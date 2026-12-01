@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The main sentinel's cycle over a scratch origin: what it records, and when it reverts.
 
-A tree is red when `lib` or `other` holds the word BROKEN; the build is a stand-in
-that reads them, and landing is a plain push to the scratch origin.
+A tree is red when `lib` or `other` holds the word BROKEN, and its canary inputs are
+red when `canary` does; the build is a stand-in that reads them, and landing is a
+plain push to the scratch origin. Canary builds start in a stand-in unit and finish
+when a test says so, in a second clone.
 """
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -22,8 +24,22 @@ class Tree(entry.Checkout):
 
     def build(self, prepared, targets=None):
         self.builds += 1
-        broken = [name for name in ('lib', 'other') if 'BROKEN' in (self.root / name).read_text()]
+        names = ('canary',) if targets == [entry.CANARY] else ('lib', 'other')
+        broken = [name for name in names if 'BROKEN' in (self.root / name).read_text()]
         return ('red', [f'Action failed: {broken[0]}'], ['//:' + broken[0]], prepared) if broken else ('green', [], [], prepared)
+
+
+class Unit:
+    """A canary unit whose builds run when the test finishes them."""
+
+    def __init__(self):
+        self.runs, self.busy = [], False
+
+    def running(self):
+        return self.busy
+
+    def start(self, sha, full, token):
+        self.runs.append((sha, full, token))
 
 
 class Cycle(unittest.TestCase):
@@ -38,13 +54,16 @@ class Cycle(unittest.TestCase):
         self.git('remote', 'add', 'origin', str(self.origin))
         for key, value in (('user.name', 'Fixture'), ('user.email', 'fixture@example.invalid')):
             self.git('config', key, value)
-        self.commit('base', lib='one\ntwo\nthree\n', other='fine\n', notes='')
-        subprocess.run(['git', 'clone', '-q', self.origin, self.top / 'checkout'], check=True)
+        self.base = self.commit('base', lib='one\ntwo\nthree\n', other='fine\n', canary='fine\n', notes='')
+        for name in ('checkout', 'canary-checkout'):
+            subprocess.run(['git', 'clone', '-q', self.origin, self.top / name], check=True)
         self.tree = Tree(self.top / 'checkout', self.top / 'tmp')
+        self.canary_tree = Tree(self.top / 'canary-checkout', self.top / 'canary-tmp')
         for key, value in (('user.name', 'Fixture'), ('user.email', 'fixture@example.invalid')):
             self.tree.git('config', key, value)
-        self.journal = []
-        self.sentinel = entry.Sentinel(self.tree, self.share, land=self.land, journal=self.journal.append)
+        self.journal, self.unit = [], Unit()
+        self.sentinel = entry.Sentinel(self.tree, self.share, land=self.land, journal=self.journal.append,
+                                       canary=self.unit)
 
     def git(self, *arguments):
         return subprocess.run(['git', '-C', str(self.author), *arguments], check=True, capture_output=True,
@@ -73,6 +92,12 @@ class Cycle(unittest.TestCase):
             if state['state'] == 'green' or state['first_red_sha']:
                 return state
         self.fail(f'no verdict after 12 cycles: {state}')
+
+    def finish(self):
+        """Run the canary build the sentinel started; the SHA it judged."""
+        sha, full, token = self.unit.runs[-1]
+        entry.judge_canary(self.canary_tree, self.share, sha, full, token)
+        return sha
 
     def main(self):
         self.git('fetch', '-q', 'origin', 'main')
@@ -153,6 +178,66 @@ class Cycle(unittest.TestCase):
         self.assertEqual((state['state'], state['first_red_sha']), ('red', offender))
         self.assertEqual((self.main(), self.alerts()), (head, ['revert-still-red']))
         self.assertEqual(self.tree.git('rev-parse', 'HEAD'), head)
+
+    def test_a_head_green_on_the_toolchain_but_red_on_its_canary_inputs_closes_the_tree_until_reverted(self):
+        self.assertEqual(self.tick()['state'], 'green')
+        self.assertEqual(self.finish(), self.base)
+        self.assertEqual(self.tick()['canary_green_sha'], self.base)
+        self.commit('before', notes='before\n')
+        offender = self.commit('break the canary inputs', canary='BROKEN\n')
+        last = self.commit('after', notes='after\n')
+        # The toolchain verdict comes first: green, with the canary build of `last` started.
+        state = self.tick()
+        self.assertEqual((state['sha'], state['state'], self.unit.runs[-1][:2]), (last, 'green', (last, False)))
+        self.finish()
+        state = self.tick()
+        self.assertEqual((state['state'], state['stage'], state['last_green_sha'], state['first_red_sha']),
+                         ('red', 'canary', last, None))
+        for _ in range(6):
+            if state['first_red_sha']:
+                break
+            self.finish()
+            state = self.tick()
+        self.assertEqual(state['first_red_sha'], offender)
+        self.assertIn(f'This reverts commit {offender}', self.git('log', '-1', '--format=%B', self.main()))
+        self.assertEqual((self.at_main('canary'), self.at_main('notes')), ('fine', 'after'))
+        reverted = self.main()
+        state = self.tick()
+        self.assertEqual((state['sha'], state['state'], state['canary_green_sha']), (reverted, 'green', reverted))
+        self.assertEqual(self.alerts(), [])
+
+    def test_newer_heads_get_their_toolchain_verdicts_while_a_canary_build_is_in_flight(self):
+        self.tick()
+        self.unit.busy = True
+        for index in range(2):
+            green = self.commit(f'next {index}', notes=f'next {index}\n')
+            state = self.tick()
+            self.assertEqual((state['sha'], state['state'], state['last_green_sha']), (green, 'green', green))
+        # One canary build at a time: the base's is still the only one started.
+        self.assertEqual([run[0] for run in self.unit.runs], [self.base])
+        self.unit.busy = False
+        self.finish()
+        self.tick()
+        self.assertEqual([run[0] for run in self.unit.runs], [self.base, green])
+
+    def test_a_canary_red_behind_toolchain_reds_is_not_reverted(self):
+        self.tick()
+        self.finish()
+        self.tick()
+        self.commit('break the toolchain', lib='one\nBROKEN\nthree\n')
+        self.commit('break the canary inputs', canary='BROKEN\n')
+        repair = self.commit('repair the toolchain', lib='one\ntwo\nthree\n')
+        self.assertEqual(self.tick()['state'], 'green')
+        self.finish()
+        state = self.tick()
+        for _ in range(6):
+            if state['first_red_sha']:
+                break
+            self.finish()
+            state = self.tick()
+        # Both commits before the repair are red on the toolchain, so the canary break cannot be placed.
+        self.assertEqual((state['state'], state['first_red_sha']), ('red', repair))
+        self.assertEqual((self.main(), self.alerts()), (repair, ['canary-hidden']))
 
 
 if __name__ == '__main__':

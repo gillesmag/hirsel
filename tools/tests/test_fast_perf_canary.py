@@ -179,7 +179,7 @@ class CanaryLaw(CanaryFixture):
 
         schedule = Schedule(self.root)
         self.addCleanup(schedule.close)
-        schedule.select(SHA2, (), self.now, {SHA2: 0}, canonical=(), canary_target=TARGET)
+        schedule.select(SHA2, (), self.now, {SHA2: 0}, canonical=(), canary_target=TARGET, canary_sha=SHA2)
         for tick, status in ((self.now, "infrastructure"), (self.now + 61, "ok")):
             request, = schedule.claim(tick)
             self.assertTrue(schedule.start(request["id"], tick))
@@ -200,8 +200,18 @@ class CanaryLaw(CanaryFixture):
                 self.assertEqual((options["materialize"], options["fast_class"]), (False, True))
             self.assertEqual(outcome, status)
             schedule.finish(request["id"], outcome, tick + 1, detail)
-            schedule.select(SHA2, (), tick + 2, {SHA2: 0}, canonical=(), canary_target=TARGET)
+            schedule.select(SHA2, (), tick + 2, {SHA2: 0}, canonical=(), canary_target=TARGET, canary_sha=SHA2)
         self.assertEqual(schedule.claim(self.now + 122), [])
+
+    def test_board_prebuild_builds_the_newest_canary_green_head_not_the_newest_green_head(self):
+        from perf_schedule import Schedule
+
+        schedule = Schedule(self.root)
+        self.addCleanup(schedule.close)
+        # SHA2 is green on the toolchain and red on its canary inputs; SHA1 is green on both.
+        schedule.select(SHA2, (), self.now, {SHA2: 0, SHA1: 1}, canonical=(), canary_target=TARGET, canary_sha=SHA1)
+        request, = schedule.claim(self.now)
+        self.assertEqual((request["phase"], request["sha"]), ("canary-prebuild", SHA1))
 
     def test_known_ten_percent_slowdown_queues_one_routed_alert(self):
         self.seed()

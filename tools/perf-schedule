@@ -73,11 +73,13 @@ def registrations(path, catalog):
     return result
 
 
-def green_head(sentinel):
-    """The newest main head the sentinel built green, or None before its first green build."""
+def green_heads(sentinel):
+    """The newest main head the sentinel built green and the newest it judged green on its
+    canary inputs too; each None before its first."""
     if not sentinel.is_file():
-        return None
-    return json.loads(sentinel.read_text())["last_green_sha"]
+        return None, None
+    state = json.loads(sentinel.read_text())
+    return state["last_green_sha"], state["canary_green_sha"]
 
 
 def first_parent(repository):
@@ -169,11 +171,11 @@ class Controller:
                  *throttle, HERE, "--root", root, "--repository", self.repository,
                  "--catalog", self.receiver.catalog_path, "worker", request["id"]], check=True)
 
-    def tick(self, green, jobs, distances, *, canary=True):
+    def tick(self, green, canary_green, jobs, distances, *, canary=True):
         now = int(self.clock())
         self.reconcile(now)
         self.schedule.select(green, [job for job in jobs if job.suite != "row-bisect"], now, distances,
-                             canary_target=CANARY_TARGET if canary else None)
+                             canary_target=CANARY_TARGET if canary else None, canary_sha=canary_green)
         for job in jobs:
             if job.suite == "row-bisect":
                 from perf_board.remaining_jobs import bisect_candidates
@@ -355,7 +357,7 @@ def main():
             return
         with closing(Schedule(args.root)) as schedule:
             Controller(schedule, args.repository, receiver).tick(
-                green_head(args.sentinel), registrations(args.registrations, receiver.catalog),
+                *green_heads(args.sentinel), registrations(args.registrations, receiver.catalog),
                 first_parent(args.repository), canary=not args.no_canary_prebuild)
 
 

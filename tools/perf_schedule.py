@@ -169,11 +169,13 @@ class Schedule:
             return built and built["sha"]
         return green
 
-    def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS, canary_target=None):
+    def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS, canary_target=None, canary_sha=None):
         """Snap each due release selection to the one build SHA of this tick.
 
         `green` is the newest main head the sentinel built green and `distance` maps main's
-        first-parent SHAs to their distance from the tip. A red or unchecked head is never built."""
+        first-parent SHAs to their distance from the tip. A red or unchecked head is never built.
+        The canary prebuild builds `canary_sha`, the newest head the sentinel judged green on its
+        canary inputs too, and nothing without one."""
         with self.transaction():
             sha = self.build_sha(green, distance, canonical)
             if sha is None:
@@ -218,13 +220,13 @@ class Schedule:
                             previous["state"] != "terminal" or now - freshness_from < job.freshness)):
                         continue
                 self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now, asdict(job))
-            self.plan_builds(sha, now, canonical, canary_target)
+            self.plan_builds(sha, now, canonical, canary_target, canary_sha)
 
     def artifacts(self, address):
         return {row["target"]: json.loads(row["artifact"]) for row in self.db.execute(
             "SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,))}
 
-    def plan_builds(self, head, now, canonical, canary_target):
+    def plan_builds(self, head, now, canonical, canary_target, canary_sha):
         observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (head,)).fetchone()[0]
         wanted = {}
         wanted_scopes = {}
@@ -239,8 +241,8 @@ class Schedule:
                 wanted_scopes.setdefault(scope, set()).update(targets)
 
         require(head, RELEASE_PLATFORM, "release", "build", canonical, observed)
-        if canary_target:
-            require(head, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
+        if canary_target and canary_sha:
+            require(canary_sha, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
         for row in self.db.execute("""
             SELECT sha, selected, payload FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'
         """):
