@@ -14,6 +14,12 @@ source = "member:auth"
 edges = ["effect@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "blob@1"
+version = "1.0.0"
+source = "member:blob"
+edges = ["auth@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
 id = "certs@1"
 version = "1.0.0"
 source = "member:certs"
@@ -66,12 +72,6 @@ id = "fleet_kernel@1"
 version = "1.0.0"
 source = "member:fleet_kernel"
 edges = ["std@1"]
-
-[[package]]
-id = "hirsel.ai/blob@1"
-version = "1.0.0"
-source = "member:blob"
-edges = ["auth@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/checkbox@1"
@@ -180,12 +180,6 @@ id = "hirsel.ai/tz@1"
 version = "1.0.0"
 source = "member:tz"
 edges = ["std@1"]
-
-[[package]]
-id = "hirsel.ai/vector@1"
-version = "1.0.0"
-source = "member:vector"
-edges = ["std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/wasm_laws@1"
@@ -359,6 +353,12 @@ id = "turn@1"
 version = "1.0.0"
 source = "member:turn"
 edges = ["std@1", "stun_ice@1"]
+
+[[package]]
+id = "vector@1"
+version = "1.0.0"
+source = "member:vector"
+edges = ["std@1", "store@1"]
 
 [[package]]
 id = "webrtc_sfu@1"

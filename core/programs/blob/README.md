@@ -1,6 +1,6 @@
 # Store Blob HTTP routes
 
-The `hirsel.ai/blob@1` package exposes the `http` module over Store Format 15
+The `blob@1` package exposes the `http` module over Store Format 15
 `store.Blobs[K]` collections.
 
 ## Uploads

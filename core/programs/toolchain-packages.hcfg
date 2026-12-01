@@ -36,5 +36,7 @@ toolchain_v1.Packages(
         "dns_cloudflare",
         "certs",
         "tenants",
+        "vector",
+        "blob",
     ],
 )
