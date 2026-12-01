@@ -153,7 +153,8 @@ fn f(take s: String) -> String { let t = s; s }           // refused: OWN-5, s w
 
 A counted payload is immutable except through `rc.with_unique` and `arc.with_unique`, so
 sharing is safe. A scoped value cannot sit in an own type's field, enter a collection, or
-return past what it reads.
+return past what it reads. That makes an opaque scoped type a permission that lasts one call:
+see [Authorization with proofs](COOKBOOK.md#8-authorization-with-proofs).
 
 ## 5. Views, `mut` and `take`
 

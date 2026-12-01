@@ -647,6 +647,8 @@ completion authority and paging state needed to try again.
 
 The store does no authorization. A Tx may read and write every key of its store, and a program decides access itself from the Caller the runner gives it. A `transact` or `granted` body receives the calling session's Caller. A query receives one only when it is registered as caller-dependent (`runner.query_as`, body `fn(Tx, H, Caller, take A)`, RUNNER-SPEC rule 2). The runner then gives the body the subscribing session's bound Caller at its first run, at every rerun and at every repair. A caller-independent query (`runner.query`, body `fn(Tx, H, take A)`) receives no Caller. In both kinds each subscription keeps its own Cover and read set, so no query result passes between subscriptions. Nothing in the store changes: the Tx, `look` and the read set are the same for both kinds. A handle from another store is still `Foreign` (§1.12).
 
+To make access checks something the checker enforces, an application keeps its protected tables in one access module that turns the Caller into scoped, resource-bound proofs and registers every entry through `runner.transact_via_recovered`, `runner.query_as_via` and `runner.triggers.transact_via`. The store is unchanged by this; see [Authorization with proofs](../../../docs/COOKBOOK.md#8-authorization-with-proofs).
+
 ### 1.5 Snapshots and queries on any task
 
 Reads that can fetch a frame take a per-task `Reader` and wait. This includes keyset pages and their resumes. See §13.4 for the current signatures and §13.3 for `look` with its `inert` environment and `fn(Tx, E)` body. The listing below records the earlier API shapes.

@@ -1,6 +1,6 @@
 # Hirsel cookbook
 
-Seven complete, checked recipes bridging the [Primer](PRIMER.md) and the
+Eight complete, checked recipes bridging the [Primer](PRIMER.md) and the
 [Specification](spec/index.md). Every Hirsel snippet below is checked against the
 compiler. Always run `hirsel explain primer` and `hirsel inspect --std --interface` from your
 installed binary as the exact authority for your installed version.
@@ -661,3 +661,215 @@ hirsel prof diff run1.hprof run2.hprof                         # what a change m
 `self_total`, the sampled event periods. Read `verdict` and `warnings` first: `degraded` means
 samples were lost or stacks failed to unwind, so trust the ranking but not small differences.
 `--out` refuses an existing file, so give each capture a fresh path.
+
+## 8. Authorization with proofs
+
+The store does no authorization (STORE-SPEC §1.4, Ruling C): a body decides access itself, from the Caller the runner gives it. A `store.Caller` is not a permission, though. It is a transparent codec type, so any code can build or decode one, and a check that reads it proves nothing about the key the body acts on next. The pattern below makes "this entry read the authorizing rows, in this transaction, for this resource" a fact the checker enforces. It costs no language feature and no runtime mechanism beyond the reads the check already makes.
+
+Put one *access module* in your package. It is the only module that names the protected tables, and the only one that can make a proof:
+
+- `Tables` is `pub opaque`, so no other module can name `t.docs` or call `store.put` on it.
+- `Principal` is a `pub opaque scoped type` that wraps the runner's Caller view. Only the module's private adapters make one, so every entry body receives a `Principal` and never a raw `store.Caller`.
+- `OnDoc[Op]` and `InSpace[Op]` are `pub opaque scoped` proofs for one resource. A `can_*` check returns one anchored to the Principal (`in p`), so it lives exactly one entry attempt.
+- Guarded operations such as `get`, `put` and `cover_space` take a proof and read the key from it. They have no key parameter.
+
+Each fence in this cookbook is a single module, so this one holds both sides. In your package the part above `module notes` is `access.hirsel`, and the entries call `access.can_edit`, `access.put` and so on.
+
+```hirsel
+// ---- module access: the only module that names the tables or mints a proof ----
+pub type SpaceId: codec + key + ordered { n: u64 }
+pub type DocId: codec + key + ordered { space: SpaceId, n: u64 }
+pub type Doc: codec { title: String, body: String, public: bool }
+pub type Role: codec + key + ordered = Viewer | Editor | Admin | Owner
+pub type Denied: codec = Forbidden | Unavailable
+
+// Operations: phantom markers, never values.
+pub type Read = Read()
+pub type Edit = Edit()
+
+pub opaque type Tables: shareable + send {
+    docs: store.Table[DocId, Doc],
+    members: store.Table[(SpaceId, Bytes), Role]
+}
+
+/// The runner-given caller of this entry call. Only this module's adapters make one.
+pub opaque scoped type Principal { who: View[store.Caller] }
+/// Permission to perform `Op` on one document, for this entry call.
+pub opaque scoped type OnDoc[Op] { id: DocId }
+/// Permission to perform `Op` on one space, for this entry call.
+pub opaque scoped type InSpace[Op] { id: SpaceId }
+
+fn table[K: codec + key, V: codec](mut d: store.Declare, name: String) -> Result[store.Table[K, V], store.Error] {
+    let kc: std.codec.Key[K] = std.codec.key_of()
+    let value: std.codec.Codec[V] = std.codec.of()
+    let def = store.declare_table(mut d, name, take kc, take value)?
+    store.finish(mut d, take def)
+}
+
+pub fn declare(mut d: store.Declare) -> Result[Tables, store.Error] {
+    Ok(Tables(docs: table(mut d, "docs")?, members: table(mut d, "members")?))
+}
+
+fn gone(take e: store.Error) -> Denied { Unavailable }
+
+fn role(tx: store.Tx, t: Tables, p: Principal, s: SpaceId) -> Result[Option[Role], Denied] {
+    if p.who.issuer == 1u8 { return Ok(None) } // issuer 1 is the anonymous caller
+    Ok(store.fetch(tx, t.members, (s, clone(p.who.subject))) ?=> gone)
+}
+
+// Checks: each proof is anchored to the Principal, so it never outlives the entry call.
+pub fn can_read(tx: store.Tx, t: Tables, p: Principal, d: DocId) -> Result[OnDoc[Read], Denied] in p {
+    if let Some(_) = role(tx, t, p, d.space)? { return Ok(OnDoc(id: d)) }
+    match store.fetch(tx, t.docs, d) ?=> gone {
+        Some(doc) => if doc.public { Ok(OnDoc(id: d)) } else { Error(Forbidden) },
+        None => Error(Forbidden),
+    }
+}
+
+pub fn can_edit(tx: store.Tx, t: Tables, p: Principal, d: DocId) -> Result[OnDoc[Edit], Denied] in p {
+    match role(tx, t, p, d.space)? {
+        Some(r) => if r >= Editor { Ok(OnDoc(id: d)) } else { Error(Forbidden) },
+        None => Error(Forbidden),
+    }
+}
+
+pub fn can_view_space(tx: store.Tx, t: Tables, p: Principal, s: SpaceId) -> Result[InSpace[Read], Denied] in p {
+    match role(tx, t, p, s)? { Some(_) => Ok(InSpace(id: s)), None => Error(Forbidden) }
+}
+
+/// Edit implies Read: an explicit, free downgrade.
+pub fn read[Op](g: OnDoc[Op]) -> OnDoc[Read] in g { OnDoc(id: g.id) }
+
+// Guarded operations: every key comes from a proof, never from a separate argument.
+pub fn get(tx: store.Tx, t: Tables, g: OnDoc[Read]) -> Result[Option[Doc], Denied] {
+    Ok(store.fetch(tx, t.docs, g.id) ?=> gone)
+}
+
+pub fn put(mut tx: store.Tx, t: Tables, g: OnDoc[Edit], take d: Doc) -> Result[(), Denied] {
+    Ok(store.put(mut tx, t.docs, g.id, take d) ?=> gone)
+}
+
+/// Publishes exactly the space's key span: the key layout makes the filter structural.
+pub fn cover_space(mut c: runner.CoverSet, t: Tables, g: InSpace[Read]) -> Result[(), Denied] {
+    let lo = DocId(space: g.id, n: 0u64)
+    let hi = DocId(space: SpaceId(n: g.id.n + 1u64), n: 0u64)
+    Ok(runner.cover(mut c, "docs", t.docs, Included(lo), Excluded(hi)) ?=> gone)
+}
+
+fn docs_table(t: Tables) -> store.Table[DocId, Doc] { clone(t.docs) }
+
+pub fn slots() -> Result[runner.Slots[Tables], runner.RegisterError] {
+    runner.table_slot("docs", code.describe(docs_table))
+}
+
+// Registration: the only place a Principal is minted.
+fn as_transact[A, R](mut tx: store.Tx, t: Tables, c: store.Caller, take a: A,
+    f: StaticFn[fn(mut store.Tx, Tables, Principal, take A) -> Result[R, Denied]]) -> Result[R, Denied] {
+    (code.callable(f))(mut tx, t, Principal(who: view c), take a)
+}
+
+fn as_query[A, R](tx: store.Tx, t: Tables, c: store.Caller, take a: A,
+    f: StaticFn[fn(store.Tx, Tables, Principal, take A) -> Result[runner.Answer[R], Capacity]])
+    -> Result[runner.Answer[R], Capacity] {
+    (code.callable(f))(tx, t, Principal(who: view c), take a)
+}
+
+pub fn transact[G: send, A: codec, R: codec](mut reg: runner.Registry[G, Tables],
+    f: StaticFn[fn(mut store.Tx, Tables, Principal, take A) -> Result[R, Denied]], n: u64, s: u64)
+    -> Result[(), runner.RegisterError] {
+    runner.transact_via_recovered(mut reg, f, f, as_transact, n, s)
+}
+
+pub fn query[G: send, A: codec, R: codec](mut reg: runner.Registry[G, Tables],
+    f: StaticFn[fn(store.Tx, Tables, Principal, take A) -> Result[runner.Answer[R], Capacity]],
+    n: u64, s: u64) -> Result[(), runner.RegisterError] {
+    runner.query_as_via(mut reg, f, f, as_query, slots()?, n, s)
+}
+
+/// The trigger target of an entry registered with `transact`.
+pub fn trigger[A: codec, R: codec](f: StaticFn[fn(mut store.Tx, Tables, Principal, take A) -> Result[R, Denied]])
+    -> Result[runner.triggers.Entry[A], std.codec.EncodeError] {
+    let run: fn(mut store.Tx, Tables, store.Caller, take A, StaticFn[fn(mut store.Tx, Tables, Principal,
+        take A) -> Result[R, Denied]]) -> Result[R, Denied] = as_transact
+    runner.triggers.transact_via(f, run)
+}
+
+// ---- module notes: the application. Every body takes a Principal, never a Caller ----
+pub type Rename: codec { doc: DocId, title: String }
+pub type Browse: codec { space: SpaceId }
+
+pub fn rename(mut tx: store.Tx, t: Tables, p: Principal, take a: Rename) -> Result[(), Denied] {
+    let edit = can_edit(tx, t, p, a.doc)?
+    let Some(take doc) = get(tx, t, read(edit))? else { return Error(Forbidden) }
+    let mut next = take doc
+    next.title = string.from(a.title)
+    put(mut tx, t, edit, take next)
+}
+
+pub fn browse(tx: store.Tx, t: Tables, p: Principal, take a: Browse) -> Result[runner.Answer[()], Capacity] {
+    let mut covers = runner.covers()
+    if let Ok(member) = can_view_space(tx, t, p, a.space) {
+        let _ = cover_space(mut covers, t, member)
+    }
+    Ok(runner.Answer(value: (), covers: take covers))
+}
+
+pub fn place(mut reg: runner.Registry[(), Tables]) -> Result[(), runner.RegisterError] {
+    transact(mut reg, code.describe(rename), 1048576u64, 1000000u64)?
+    query(mut reg, code.describe(browse), 1048576u64, 1000000u64)
+}
+
+/// A transaction schedules `rename` with `runner.triggers.write(mut tx, ..., rename_later()?, ...)`;
+/// the trigger's body gets a Principal for the trigger's Caller, like any other call.
+pub fn rename_later() -> Result[runner.triggers.Entry[Rename], std.codec.EncodeError] {
+    trigger(code.describe(rename))
+}
+```
+
+Every entry kind goes through the same door. `transact` registers with `runner.transact_via_recovered`, `query` with `runner.query_as_via`, and `trigger` names the entry with `runner.triggers.transact_via`. Each passes the app's body as the descriptor and a private adapter as `run`. The runner hands the adapter the session's Caller, and the adapter calls the body with a `Principal` made from it. No body in the app ever holds a `store.Caller`, so none can build one to forge a Principal. Register app entries only through these three functions; `runner.query_as` and `runner.triggers.transact` would hand the body a raw Caller again.
+
+**Confused deputy.** `put` takes no key: it writes the document its `OnDoc[Edit]` names. "Check document a, write document b" cannot be written, and code outside `access` cannot read or rebuild the id inside a proof. An operation on two resources takes two proofs. A creation derives the new id from a container proof, for example `create_in(g: InSpace[Edit], n: u64) -> OnDoc[Edit] in g`.
+
+**Freshness.** The check's reads join the attempt's read set (RUNNER-SPEC rule 13). A concurrent change to `members` conflicts with the write instead of racing it, and a retry reruns the entry, so it reruns the check. For a live `browse` view, removing the member reruns the view and fences the content queued for that session.
+
+**Why `in p`, not `in tx`.** A proof must not outlive the attempt whose reads justify it. Anchoring it to `tx` would say that too, but a scoped value freezes its anchor while it lives, so `put(mut tx, …)` could no longer be called while you hold the proof. The Principal has exactly the attempt's lifetime and is never mutated, so it is the right anchor. A proof cannot leave the call another way either: it cannot sit in a type's field, enter a collection, be encoded, be sent, or enter or leave `store.run` (OWN-19, OWN-20).
+
+```hirsel
+scoped type OnDoc { id: u64 }
+fn can_edit(tx: store.Tx, d: u64) -> OnDoc in tx { OnDoc(id: d) }
+fn rename(mut tx: store.Tx, t: store.Table[u64, u64]) -> Result[(), store.Error] {
+    let g = can_edit(tx, 1u64)
+    store.put(mut tx, t, g.id, 2u64)                    // refused: OWN-10, tx is frozen by g
+}
+```
+
+**Roles.** The order Viewer < Editor < Admin < Owner lives in one place, the `can_*` functions (`r >= Editor`). At the type level `OnDoc[Read]` and `OnDoc[Edit]` are different types with no subtyping. Each implication is an explicit downgrade such as `read`, which costs nothing and is visible in the module's interface. Public documents are policy, not types: `can_read` gives the anonymous caller (issuer 1) an `OnDoc[Read]` for a `public` document, and `can_edit` never does. Both paths yield the same proof, so a guarded read has one code path.
+
+**Lists.** The runner publishes a query's cover spans as raw rows to the subscriber, so a cover is the leak channel of a list view. Never cover a span you then filter in code: the subscriber gets every row in it.
+
+- Only the access module can cover a protected table, because only it can name `t.docs`, and its `cover_space` takes a proof.
+- Make the unit of authorization a key prefix. `DocId { space, n }` puts "the documents of space S" in one contiguous span, so one `InSpace[Read]` gives exactly one cover, well within `runner.COVER_MAX` (16 spans).
+- For rows authorized one by one (documents shared with the caller), return them as the query's **value**, read through the kernel, and cover nothing.
+
+**Audit.** The access module is the whole trusted base, and the checker lists who can write a table. `hirsel inspect . --dependents store@1/store/put` prints every definition that calls `store.put`; outside the toolchain's own packages it should name only `access` functions. `hirsel inspect . --interface --module access` prints the policy as a reviewer reads it: the opaque scoped types and the `in p` signatures.
+
+**What the checker refuses.** Outside `access`, naming `t.docs`, building `OnDoc(id: d)` or `Principal(who: view c)`, calling the private adapters, or reading `g.id` is refused with PROG-2 (the type is opaque or private outside its module). Registering a body that takes a `store.Caller` through `access.transact` is refused with LANG-11. Inside one module:
+
+```hirsel
+type Read = Read()
+type Edit = Edit()
+scoped type OnDoc[Op] { id: u64 }
+fn put(g: OnDoc[Edit]) -> u64 { g.id }
+fn upgrade(g: OnDoc[Read]) -> u64 { put(g) }           // refused: LANG-11, Read is not Edit
+```
+
+```hirsel
+scoped type Principal { who: View[Bytes] }
+scoped type OnDoc { id: u64 }
+fn can_edit(p: Principal, d: u64) -> OnDoc { OnDoc(id: d) } // refused: OWN-20, no anchor named
+```
+
+```hirsel
+scoped type OnDoc { id: u64 }
+type Cache { g: Option[OnDoc] }                        // refused: OWN-19, a proof in a field
+```
