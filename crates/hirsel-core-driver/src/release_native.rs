@@ -401,6 +401,7 @@ fn emit_release_image(
     reached: &[Identity],
     body_identities: &[ContentHash],
     (mut joined, entry_function): (Module, FuncId),
+    entered: &[Identity],
     options: &NativeOptions,
     runtime: ContentHash,
     store: &Store,
@@ -432,7 +433,19 @@ fn emit_release_image(
     // capabilities, and spawn, flow, cleanup and the task entry adapters
     // call back into the same image. Drop glue calls finalizers by type.
     // The std's step summaries stand for the bodies the program calls in it.
-    let roots = [entry_function];
+    // A Place executable's launcher also enters its activation and factory.
+    let mut roots = vec![entry_function];
+    for identity in entered {
+        let function = joined
+            .functions
+            .iter()
+            .position(|f| f.body.is_some() && &joined.identity(f.instance) == identity)
+            .ok_or_else(|| NativeStop::Emit {
+                definition: identity.definition.clone(),
+                message: "a Place executable's image lacks this entry".into(),
+            })?;
+        roots.push(FuncId(function as u32));
+    }
     let planner_roots = (closed_executable && !joined.external_call_sites).then_some(&roots[..]);
     hirsel_core_ir::residue::specialize(&mut joined, planner_roots).map_err(|message| {
         NativeStop::Emit {
@@ -446,12 +459,12 @@ fn emit_release_image(
     })?;
     hirsel_core_ir::extent::specialize_view_results(&mut joined, &recipes);
     if closed_executable && !joined.external_call_sites && joined.coverage.is_none() {
-        hirsel_core_ir::called::retain(&mut joined, vec![entry_function]);
+        hirsel_core_ir::called::retain(&mut joined, roots.clone());
     }
     let contained =
         closed_executable && hirsel_core_ir::step_contexts::self_contained_over(&joined, summaries);
     if contained {
-        hirsel_core_ir::step_contexts::specialize_over(&mut joined, entry_function, summaries);
+        hirsel_core_ir::step_contexts::specialize_over(&mut joined, &roots, summaries);
     }
     // Owned network waits give their task's stack back where every frame
     // down to them, from a spawned task's entry, is represented
@@ -535,7 +548,7 @@ fn emit_release_image(
         &generator,
         !hirsel_llvm_lazy::core::facts_enabled(),
         partition_bound(),
-        instance,
+        (instance, entered),
         closed_executable,
         options.output_kind,
         std_key,
@@ -578,7 +591,10 @@ fn emit_release_image(
         shared,
         remote: remote.as_deref(),
     };
-    let exports = [instance.symbol()];
+    let exports: Vec<String> = std::iter::once(instance)
+        .chain(entered)
+        .map(Identity::symbol)
+        .collect();
     let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some();
     let cached = if printed {
         None
@@ -717,13 +733,14 @@ fn emitted(
 
 /// The release objects of `units`, which hold `entry`'s closure apart from
 /// the exports of `std`, over `std`: the program's image parts and the std's
-/// objects. `closed_executable`: the hirsel launcher alone enters the image.
+/// objects. `closed_executable`: the hirsel launcher alone enters the image,
+/// at `entry` and, for a Place, at each of `entered`.
 pub(super) fn release_objects(
     units: BTreeMap<Identity, Unit>,
     entry: &Identity,
     std: StdSide,
     options: &NativeOptions,
-    (runtime, codegen): (ContentHash, Option<ContentHash>),
+    (runtime, codegen, entered): (ContentHash, Option<ContentHash>, &[Identity]),
     store: &Store,
     closed_executable: bool,
 ) -> Result<Emitted, NativeStop> {
@@ -758,7 +775,7 @@ pub(super) fn release_objects(
         None => {
             let prepared = prepare_release_unit(
                 units,
-                entry,
+                (entry, entered),
                 &std,
                 options,
                 runtime,
@@ -780,7 +797,7 @@ pub(super) fn release_objects(
 
 fn prepare_release_unit(
     units: BTreeMap<Identity, Unit>,
-    entry: &Identity,
+    (entry, entered): (&Identity, &[Identity]),
     std: &StdSide,
     options: &NativeOptions,
     runtime: ContentHash,
@@ -831,6 +848,7 @@ fn prepare_release_unit(
         &reached,
         &body_keys,
         joined,
+        entered,
         options,
         runtime,
         store,

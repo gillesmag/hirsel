@@ -53,6 +53,12 @@ def build(backend, kind, output, base, packages):
         for name in ("main.hirsel", "hirsel.hcfg"):
             shutil.copy(fixture / name, package / name)
         subprocess.run([driver, "lock", package], check=True, cwd=work, env=env)
+        if kind == "exe":
+            subprocess.run([driver, "build", package, "--backend", backend, "--locked", "--grant",
+                            "Clock", "--grant", "Random", "--entry", "local/mixed@1/main/main",
+                            "-o", output / "place"],
+                           check=True, cwd=work, env=env)
+            return
         options = [package, "--backend", backend, "--emit", "module"]
         if kind == "callers":
             rows = "".join(json.dumps(caller_selection(name)) + "\n" for name in CALLERS)

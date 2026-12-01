@@ -122,22 +122,23 @@ pub fn program() -> Result[(), Exit] {
     Ok(())
 }
 
-pub fn main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    let Some(factory) = runner.launch_factory(clock, code.describe(place), code.describe(schema),
-        code.describe(serve))? else {
-        return Ok(())
-    }
-    let start = code.callable(factory)
-    start(args, clock, random)
+// A Serve root names its Place and serves nothing: only `serve` ends with 71.
+fn unserved(clock: Clock, random: Random) -> Result[(), Exit] waits {
+    let (take db, _) = opened(clock, random)
+    result.unwrap(store.close(take db))
+    Ok(())
 }
 
-pub fn dispatch_main(args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    let Some(factory) = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(
-        schema), code.describe(serve))? else {
-        return Ok(())
-    }
-    let start = code.callable(factory)
-    start(args, clock, random)
+pub fn main(_args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
+    let _ = runner.launch_factory(clock, code.describe(place), code.describe(schema),
+        code.describe(serve))?
+    unserved(clock, random)
+}
+
+pub fn dispatch_main(_args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
+    let _ = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(schema),
+        code.describe(serve))?
+    unserved(clock, random)
 }
 
 fn dispatch_place(mut r: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {

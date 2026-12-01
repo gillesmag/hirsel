@@ -153,6 +153,12 @@ typedef uint8_t (*HirselCoreEntry)(HirselCoreContext *, const HirselCoreProcessC
 uint8_t hirsel_core_run(const HirselCoreProcessConfig *, HirselCoreEntry);
 void hirsel_core_main_error(HirselCoreContext *, const uint8_t *value, const uint8_t *program,
                             size_t len, HirselCoreMainResult *);
+/* PACK-17: a Place executable's entry. `enter` activates the registration and
+   installs it when a host serves the process through its Front, writing 1 to
+   *factory; `leave` releases the table once that factory has returned. */
+uint8_t hirsel_core_place_enter(HirselCoreContext *, uint8_t *factory, uintptr_t activate,
+                                uint64_t size, uint64_t align, uint64_t fact, uint64_t release);
+uint8_t hirsel_core_place_leave(HirselCoreContext *);
 uint64_t hirsel_core_args_len(const HirselCoreContext *, uint64_t args);
 uint64_t hirsel_core_launch_word(const HirselCoreContext *, uint64_t field, uint64_t index);
 void hirsel_core_launch_target(const HirselCoreContext *, HirselCoreBuffer *output);

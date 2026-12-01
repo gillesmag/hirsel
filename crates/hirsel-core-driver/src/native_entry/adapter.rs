@@ -32,7 +32,10 @@ pub(super) fn emit(
         }
     }
     args.push(f.constant(0));
-    let failed = f.value_call(&plan.symbol, I8, &args)?;
+    let failed = match &plan.activation {
+        None => f.value_call(&plan.symbol, I8, &args)?,
+        Some(place) => entered(&mut f, plan, place, &args)?,
+    };
     let (failure, success) = f.if_nonzero(failed);
     f.b.switch_to_block(failure);
     f.b.ins().return_(&[failed]);
@@ -94,4 +97,43 @@ pub(super) fn emit(
     f.b.seal_all_blocks();
     f.b.finalize(f.object.target_config());
     unwind.define(object, entry, &mut context).map_err(error)
+}
+
+/// PACK-17: a Place a host serves through its Front registers once, here, and
+/// enters its named factory; the runtime holds the table until that returns.
+/// Any other launch of the executable runs `main`.
+fn entered(
+    f: &mut Code<'_, '_>,
+    plan: &Plan<'_>,
+    place: &Activation,
+    args: &[ir::Value],
+) -> Result<ir::Value> {
+    let context = args[0];
+    let choice = f.stack(1, 0);
+    let activation = f.function(&place.symbol, &[I64, I64, I64])?;
+    let layout = [place.size, place.align, place.fact, place.release].map(|n| f.constant(n));
+    let mut enter = vec![context, choice, activation];
+    enter.extend(layout);
+    let refused = f.value_call("hirsel_core_place_enter", I8, &enter)?;
+    let done = f.b.create_block();
+    f.b.append_block_param(done, I8);
+    let (stopped, activated) = f.if_nonzero(refused);
+    f.b.switch_to_block(stopped);
+    f.b.ins().jump(done, &[refused.into()]);
+    f.b.switch_to_block(activated);
+    let hosted = f.load(I8, choice, 0);
+    let (factory, main) = f.if_nonzero(hosted);
+    f.b.switch_to_block(main);
+    let status = f.value_call(&plan.symbol, I8, args)?;
+    f.b.ins().jump(done, &[status.into()]);
+    f.b.switch_to_block(factory);
+    let status = f.value_call(&place.factory, I8, args)?;
+    let (failed, returned) = f.if_nonzero(status);
+    f.b.switch_to_block(failed);
+    f.b.ins().jump(done, &[status.into()]);
+    f.b.switch_to_block(returned);
+    let status = f.value_call("hirsel_core_place_leave", I8, &[context])?;
+    f.b.ins().jump(done, &[status.into()]);
+    f.b.switch_to_block(done);
+    Ok(f.b.block_params(done)[0])
 }

@@ -84,7 +84,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
     # Native assembly for each root is independent. The law compares both installed images.
     mixed = "crates/hirsel-pack/tests/pack_export_abi/mixed_place"
     for backend in ("cranelift", "llvm"):
-        for kind in ("place", "callers", "starter"):
+        for kind in ("place", "callers", "starter", "exe"):
             out.append("\n" + call(
                 "genrule", name=f"mixed-place-{backend}-{kind}", out=kind, remote=True,
                 srcs=Raw(f'{{p: p for p in glob(["{mixed}/*.hirsel", "{mixed}/hirsel.hcfg", "{mixed}/build_image.py"])}}'),

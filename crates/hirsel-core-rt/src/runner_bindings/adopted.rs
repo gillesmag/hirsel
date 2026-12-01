@@ -191,7 +191,7 @@ pub(super) struct Row {
 }
 
 #[derive(Default)]
-pub(super) struct Table(Vec<Row>);
+pub(super) struct Table(pub(super) Vec<Row>);
 
 impl Table {
     pub(super) unsafe fn invoke(
@@ -361,13 +361,13 @@ impl Drop for Directory {
 }
 
 /// The code a PROG-9 descriptor names: its first word is the distance to it.
-unsafe fn described(descriptor: u64) -> usize {
+pub(super) unsafe fn described(descriptor: u64) -> usize {
     let distance = unsafe { (descriptor as *const u64).read_unaligned() };
     descriptor.wrapping_add(distance) as usize
 }
 
 /// Read a registered table's rows through its own `fact` adapter.
-unsafe fn read(
+pub(super) unsafe fn read(
     context: *mut Context,
     table: *const u8,
     fact: u64,

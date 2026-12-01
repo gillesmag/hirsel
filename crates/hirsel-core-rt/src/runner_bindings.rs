@@ -8,6 +8,7 @@ use std::io;
 use std::sync::Arc;
 mod adopted;
 mod leases;
+mod own;
 pub use adopted::{Adapters, RowCall};
 pub use leases::{RegistrationLease, StagedRegistration};
 
@@ -19,6 +20,7 @@ pub(crate) struct Runner {
     pub(crate) startup: std::sync::OnceLock<std::sync::Arc<ServingStartup>>,
     generations: leases::Generations,
     adopted: std::sync::OnceLock<Box<adopted::Directory>>,
+    own: std::sync::OnceLock<Arc<own::Table>>,
 }
 
 impl Runner {
@@ -94,6 +96,11 @@ pub struct WriteOperands {
 pub trait Installed: Send + Sync {
     /// The closed return type of the handoff. The getter verifies it before writing.
     fn handoff(&self) -> (usize, ContentHash);
+
+    /// Whether `witness`, the handoff a factory linked, is this registration's.
+    fn admits(&self, witness: (usize, ContentHash)) -> bool {
+        self.handoff() == witness
+    }
 
     /// # Safety
     /// The caller owns an uninitialized place of the checked output type. Exactly

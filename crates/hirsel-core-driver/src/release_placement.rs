@@ -36,4 +36,72 @@ impl CheckProduct {
             activation: binding(private)?,
         })
     }
+
+    /// Whether the entry hosts a Place, and what a `Place(binding)` executable's
+    /// entry activates and enters (PACK-17).
+    pub(crate) fn place<'i>(
+        &self,
+        instances: impl IntoIterator<Item = &'i Identity>,
+        options: &NativeOptions,
+    ) -> Result<(bool, Option<crate::native_entry::Activation>), NativeStop> {
+        let place = self.reaches_place(instances);
+        let Some(selection) = self
+            .serving_selection
+            .as_ref()
+            .filter(|_| options.output_kind == hirsel_core_layout::OutputKind::Executable)
+        else {
+            return Ok((place, None));
+        };
+        let activation = &self.pack_exports[&selection.registration];
+        let module = &activation.module;
+        let function = &module.functions[activation.adapter.index()];
+        crate::native_entry::Activation::of(
+            module,
+            activation.adapter,
+            module.identity(function.instance).symbol(),
+            Identity::plain(selection.factory.definition.clone()).symbol(),
+        )
+        .map(|activation| (place, Some(activation)))
+        .map_err(NativeStop::Entry)
+    }
+}
+
+impl Publication {
+    /// PACK-17: a Place executable's entry activates its registration and
+    /// enters its factory, so both are entered from outside the image.
+    pub(super) fn place_entry(
+        &self,
+        options: &NativeOptions,
+    ) -> Result<(Option<crate::native_entry::Activation>, Vec<Identity>), NativeStop> {
+        let serve = self.recipe.serve().expect("a checked recipe has main");
+        let Role::Serve(wire::Serve::Place(placement)) = &serve.role else {
+            return Ok((None, vec![]));
+        };
+        if options.output_kind != hirsel_core_layout::OutputKind::Executable {
+            return Ok((None, vec![]));
+        }
+        let (activation, factory) = (&placement.activation.identity, &placement.factory.identity);
+        let module = match (self.units.get(activation), self.memos.get(activation)) {
+            (Some(unit), _) => unit.unbound(),
+            (None, Some((_, memo))) => std::borrow::Cow::Owned(
+                self.index
+                    .as_ref()
+                    .expect("a memo has a publication index")
+                    .module(activation, memo)?,
+            ),
+            (None, None) => {
+                return Err(NativeStop::Entry(
+                    "a Place executable lacks its activation".into(),
+                ));
+            }
+        };
+        let entry = crate::native_entry::Activation::of(
+            &module,
+            FuncId(0),
+            activation.symbol(),
+            factory.symbol(),
+        )
+        .map_err(NativeStop::Entry)?;
+        Ok((Some(entry), vec![activation.clone(), factory.clone()]))
+    }
 }

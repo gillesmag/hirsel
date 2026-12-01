@@ -206,7 +206,7 @@ impl CheckProduct {
             )?
             .units;
         drop(reached);
-        let generator = (inputs.toolchain.runtime, None);
+        let generator = (inputs.toolchain.runtime, None, &[][..]);
         let library = self.image.as_ref().map(|image| image.store_root());
         let std = std_release::std_side(&units, &root, library.as_deref(), options)?;
         units.retain(|identity, _| identity == &root || !std.roots.contains(identity));
@@ -719,7 +719,7 @@ impl CheckProduct {
             &launch,
             options,
         )?
-        .with_place(self.reaches_place(instances), options)?
+        .with_place(self.place(instances, options)?, options)?
         .with_store_teardown(options.store_teardown, instances.iter())
         .with_reach(self.reach(options).map(|sites| &**sites))
         .with_foreign(foreign_modules.values(), Some(&link_archives));

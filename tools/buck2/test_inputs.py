@@ -48,7 +48,8 @@ TEST_FILES_ENV = {
         "HIRSEL_RECIPE_TEST_KIT": "//:hirsel-toolchain-base",
         "HIRSEL_PREPARED_INSTALL": "//:prepared-install-fixture",
         **{f"HIRSEL_MIXED_{engine.upper()}_{kind.upper()}": f"//:mixed-place-{engine}-{kind}"
-           for engine in ("cranelift", "llvm") for kind in ("place", "callers", "starter")},
+           for engine in ("cranelift", "llvm")
+           for kind in ("place", "callers", "starter", "exe")},
         "HIRSEL_COMPILER_WORKER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",

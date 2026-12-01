@@ -243,6 +243,7 @@ impl OsProcess {
             };
             let mut os = Box::new(OsProvider::from_streams(stdout, stderr));
             os.resolver = broker;
+            let listening = inherited.is_some();
             if !describe_mode && isolated_store.is_none() {
                 *os.inherited_listener.get_mut().unwrap() = inherited;
                 *os.inherited_unix.get_mut().unwrap() = operator;
@@ -445,7 +446,9 @@ impl OsProcess {
                         handle,
                         terminal: false,
                     });
-                    let startup = (ops.serving_startup)(streams, metadata.len() as u64, &launch);
+                    let mut startup =
+                        (ops.serving_startup)(streams, metadata.len() as u64, &launch);
+                    startup.listening = listening;
                     (std::sync::Arc::new(startup), ops.install_serving)
                 });
             let metadata = metadata.into_boxed_slice();

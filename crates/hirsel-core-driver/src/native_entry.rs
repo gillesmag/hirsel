@@ -74,6 +74,61 @@ impl crate::CheckProduct {
     }
 }
 
+/// The private activation of a `Place(binding)` executable and the factory its
+/// entry enters once the registration is installed (PACK-17).
+#[derive(Clone, Serialize)]
+pub(crate) struct Activation {
+    symbol: String,
+    factory: String,
+    /// The layout of the activation's `BoundTable`, and where that table keeps
+    /// the descriptors of its `fact` and `release` adapters.
+    size: u64,
+    align: u64,
+    fact: u64,
+    release: u64,
+}
+
+impl Activation {
+    /// `function` is the activation in `module`; its result is the table.
+    pub(crate) fn of(
+        module: &hirsel_core_ir::Module,
+        function: hirsel_core_ir::FuncId,
+        symbol: String,
+        factory: String,
+    ) -> Result<Self> {
+        let table = module.signatures[module.functions[function.index()].signature.index()]
+            .dest
+            .ok_or("a Place activation has no table")?;
+        let recipes = hirsel_core_layout::compute(&module.types)
+            .map_err(|e| format!("Place activation layout: {e:?}"))?;
+        let (hirsel_core_layout::Body::Record(fields), Layout::Fixed(fixed)) = (
+            &module.types[table.index()].body,
+            &recipes[table.index()].layout,
+        ) else {
+            return Err("a Place activation's table is not a fixed record".into());
+        };
+        let word = |name: &str| {
+            fields
+                .iter()
+                .position(|field| field.name == name)
+                .and_then(|at| fixed.offsets.first()?.get(at).copied())
+                .ok_or_else(|| format!("a Place activation's table has no `{name}` word"))
+        };
+        Ok(Self {
+            symbol,
+            factory,
+            size: fixed.size,
+            align: fixed.align,
+            fact: word("fact")?,
+            release: word("release")?,
+        })
+    }
+
+    pub(crate) fn symbols(&self) -> [&str; 2] {
+        [&self.symbol, &self.factory]
+    }
+}
+
 /// A cheap link-key input. Machine code is emitted only after a link-cache miss.
 #[derive(Serialize)]
 pub(crate) struct Plan<'a> {
@@ -121,6 +176,10 @@ pub(crate) struct Plan<'a> {
     /// plain plan's encoding, which keeps every other program's link key.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     place: bool,
+    /// The registration a `Place(binding)` executable's entry activates before
+    /// its factory (PACK-17). Absent from every other plan's encoding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activation: Option<Activation>,
     place_allowance: Option<u64>,
     #[serde(skip)]
     backend: Backend,
@@ -365,6 +424,7 @@ impl<'a> Plan<'a> {
             coverage: options.coverage.is_some(),
             law_timing: options.law_timing,
             place: false,
+            activation: None,
             place_allowance: launch.place_allowance,
             backend: options.backend,
             store_teardown_fn: None,
@@ -389,13 +449,15 @@ impl<'a> Plan<'a> {
         self
     }
 
-    /// Marks a program that hosts the Runner launch protocol.
+    /// Marks a program that hosts the Runner launch protocol. A `Place(binding)`
+    /// executable's entry activates its registration.
     pub(crate) fn with_place(
         mut self,
-        place: bool,
+        (place, activation): (bool, Option<Activation>),
         options: &NativeOptions,
     ) -> std::result::Result<Self, NativeStop> {
         self.place = place;
+        self.activation = activation;
         self.root_limit = options.launch_root(place);
         if let Some(bytes) = options.place_allowance {
             hirsel_config_schema::launch::check_place_budget(bytes, self.root_limit)

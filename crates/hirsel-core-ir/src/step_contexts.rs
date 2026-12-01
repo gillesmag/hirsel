@@ -123,15 +123,16 @@ pub fn self_contained_over(module: &Module, external: &BTreeMap<ContentHash, Sum
 /// Specialize a closed, [`self_contained`] executable whose launcher enters
 /// `entry` with no step bound current. Fills [`Module::step_free`].
 pub fn specialize(module: &mut Module, entry: FuncId) {
-    specialize_over(module, entry, &BTreeMap::new());
+    specialize_over(module, &[entry], &BTreeMap::new());
 }
 
-/// [`specialize`] for a module [`self_contained_over`] `external`: a free call
+/// [`specialize`] for a module [`self_contained_over`] `external`, which its
+/// launcher enters at each of `entries`: a free call
 /// of a summarized function whose [`Summary::free`] holds reaches its step-free
 /// symbol, and a summarized function that opens a bound makes the image bounded.
 pub fn specialize_over(
     module: &mut Module,
-    entry: FuncId,
+    entries: &[FuncId],
     external: &BTreeMap<ContentHash, Summary>,
 ) {
     let summaries: Vec<Option<Summary>> = (0..module.functions.len())
@@ -149,7 +150,7 @@ pub fn specialize_over(
         })
         .collect();
     let bounded_image = opens_bound(module) || summaries.iter().flatten().any(|s| s.opens_bound);
-    let entered = entered(module, &[entry]);
+    let entered = entered(module, entries);
     let pending = if bounded_image {
         contexts(module, &entered, &summaries)
     } else {

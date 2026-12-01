@@ -657,6 +657,7 @@ impl Publication {
         let (abi, cleanup) = bound_entry_abi(&decl, &entry.definition, root.module(), FuncId(0))
             .map_err(NativeStop::Entry)?;
         let root_body = root.code.body.hash;
+        let (activation, entered) = self.place_entry(&options)?;
         let layered = library.map_or_else(|| store.clone(), |root| store.clone().over(root));
         let mut release_sites = Vec::new();
         let mut release_debug_sites = Vec::new();
@@ -672,6 +673,7 @@ impl Publication {
                 (
                     tools.runtime,
                     Some(key("hirsel.release-program.v1", &(self.root, codegen))?),
+                    &entered,
                 ),
                 &store,
                 options.output_kind == OutputKind::Executable
@@ -860,7 +862,7 @@ impl Publication {
             &launch,
             &options,
         )?
-        .with_place(is_place, &options)?
+        .with_place((is_place, activation), &options)?
         .with_store_teardown(options.store_teardown, self.addresses.keys())
         .with_release_sites(&release_sites, &release_debug_sites, &remarks)
         .with_foreign(&self.recipe.foreign_modules, Some(&self.link_archives))

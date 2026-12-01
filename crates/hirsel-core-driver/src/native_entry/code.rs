@@ -52,6 +52,16 @@ impl Code<'_, '_> {
         let call = self.b.ins().call(reference, args);
         Ok(result.map(|_| self.b.inst_results(call)[0]))
     }
+    /// The address of the linked function `name`, which takes `parameters`.
+    pub fn function(&mut self, name: &str, parameters: &[ir::Type]) -> Result<Value> {
+        let signature = signature(self.object, parameters, Some(I8));
+        let id = self
+            .object
+            .declare_function(name, Linkage::Import, &signature)
+            .map_err(error)?;
+        let reference = self.object.declare_func_in_func(id, self.b.func);
+        Ok(self.b.ins().func_addr(I64, reference))
+    }
     pub fn value_call(&mut self, name: &str, ty: ir::Type, args: &[Value]) -> Result<Value> {
         Ok(self.call(name, Some(ty), args)?.expect("valued C call"))
     }

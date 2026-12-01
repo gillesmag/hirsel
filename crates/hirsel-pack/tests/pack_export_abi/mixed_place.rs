@@ -300,6 +300,46 @@ fn mixed_place_registration_uses_its_activation_budget() {
     hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, exercise_mixed_place).unwrap();
 }
 
+/// The same Place as a process of its own. A host serves it through a Front,
+/// so its entry registers under the launch's allowance and enters the factory.
+fn exercise_own_process(backend: &str, image: &Path) {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    let serve = |n_place: u64| {
+        let scratch = tempfile::tempdir().unwrap();
+        let (control, _host) = UnixStream::pair().unwrap();
+        let (front, _peer) = UnixStream::pair().unwrap();
+        Command::new("sh")
+            .args(["-c", r#"exec "$0" "$@" 4<&0 7<&1 </dev/null >/dev/null"#])
+            .arg(image)
+            .args(["--hirsel-wake", "--hirsel-generation=1"])
+            .arg(format!("--hirsel-n-place={n_place}"))
+            .env("HIRSEL_CONTROL_FD", "4")
+            .env("HIRSEL_HOST_PID", std::process::id().to_string())
+            .env("HIRSEL_SCRATCH", scratch.path())
+            .stdin(Stdio::from(OwnedFd::from(control)))
+            .stdout(Stdio::from(OwnedFd::from(front)))
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+    let served = serve(262144);
+    assert_eq!(
+        served.status.code(),
+        Some(71),
+        "{backend}: a hosted Place process must enter its factory: {}",
+        String::from_utf8_lossy(&served.stderr)
+    );
+    let refused = serve(16 << 20);
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !matches!(refused.status.code(), Some(0 | 71)) && diagnostic.contains("AlreadyRegistered"),
+        "{backend}: a refused registration must stop the process before its factory: \
+         {:?} {diagnostic}",
+        refused.status
+    );
+}
+
 fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
     let _alone = alone();
     let root = hirsel_core_driver::ExportSelection::plain(
@@ -309,6 +349,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
     let mut tables = Vec::new();
     for backend in ["cranelift", "llvm"] {
         let artifact = |kind| input(&format!("HIRSEL_MIXED_{}_{kind}", backend.to_uppercase()));
+        exercise_own_process(backend, &artifact("EXE").join("place"));
         let place = artifact("PLACE");
         let read = |name| std::fs::read(place.join(name)).unwrap();
         placement::assert_placement(

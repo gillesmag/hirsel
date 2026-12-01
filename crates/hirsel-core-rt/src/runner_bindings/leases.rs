@@ -22,6 +22,8 @@ struct Registrations {
     last_id: u64,
     current: Option<Weak<Registration>>,
     other: Option<Other>,
+    /// The registration of a Place that owns its process, held for its entry.
+    resident: Option<Arc<Registration>>,
 }
 
 /// The generations of one Execution. Installation, staging, the cut and
@@ -119,6 +121,36 @@ impl RegistrationLease {
             execution: execution.clone(),
             record,
         })
+    }
+}
+
+/// Install the one registration of a Place hosted in its own process. Its
+/// Execution is the process's root, which no lease can share, so the record
+/// holds the registration until `retire_resident`. A restart replaces it.
+pub(super) fn install_resident(
+    execution: &Execution,
+    installed: Arc<dyn Installed>,
+) -> io::Result<()> {
+    execution.serving_startup().ok_or(ErrorKind::NotFound)?;
+    let mut records = runner(execution).generations.records();
+    if records.last_id != 0 {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    let record = records.allocate(installed)?;
+    records.current = Some(Arc::downgrade(&record));
+    records.resident = Some(record);
+    Ok(())
+}
+
+/// End dispatch to the resident registration. Its factory has returned.
+pub(super) fn retire_resident(execution: &Execution) {
+    let generations = &runner(execution).generations;
+    let mut records = generations.records();
+    if let Some(record) = records.resident.take() {
+        for slot in &generations.serving {
+            slot.clear(record.id);
+        }
+        records.remove(&record);
     }
 }
 
@@ -235,7 +267,7 @@ pub(super) unsafe fn take(
     });
     if let (Some(generations), Some(record)) = (generations, record) {
         let record = unsafe { &*record };
-        if record.installed.handoff() == witness {
+        if record.installed.admits(witness) {
             let status = unsafe { record.take(context, out) };
             // The handoff has returned, so no guard is left on a guest stack. A
             // candidate waits for its cut.

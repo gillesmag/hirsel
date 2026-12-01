@@ -1212,7 +1212,11 @@ a published function cannot select either root. PACK-7 admits their combined imp
 before activation. On entry the packed endpoint pins the installed checkout. The
 factory runs on that Place’s Execution and the pin covers its return or contained
 stop. The endpoint retires its registration before reporting its end. A
-process-hosted Place enters through the Serve root.
+process-hosted Place enters through its named factory: the native entry runs the
+activation once under the launch's Place allowance, installs the registration on
+the root Execution and enters the factory, and the runtime holds the table until
+the factory returns. A refused registration stops the process before the factory.
+A launch that no host serves through a Front enters the Serve root.
 
 The installer stages registration under the candidate's allowance before it publishes
 a checkout. A replacement stages in the resident head's Execution and retains its
