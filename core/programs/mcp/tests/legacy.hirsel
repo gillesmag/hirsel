@@ -361,8 +361,9 @@ fn serve_fixture(take job: (LiveServer, Dir)) waits {
         weather_tools(fixture_weather)
     }, fn() -> Dir {
         directory
-    }, fn(_token: Option[String], dir: Dir) -> Option[FixtureContext] {
-        Some(FixtureContext(directory: dir, path: string.from("weather.txt")))
+    }, fn(_token: Option[String], dir: Dir) -> Option[server.Admitted[FixtureContext]] {
+        Some(server.Admitted(principal: list.new(), value: FixtureContext(directory: dir,
+            path: string.from("weather.txt"))))
     })
 }
 
@@ -381,8 +382,8 @@ fn live_config() -> std.http.Config {
 fn serve_weather(take job: LiveServer) waits {
     serve_weather_with(take job, fn() -> List[server.Tool[()]] {
         weather_tools(weather)
-    }, fn() {}, fn(_token: Option[String], _app: ()) -> Option[()] {
-        Some(())
+    }, fn() {}, fn(_token: Option[String], _app: ()) -> Option[server.Admitted[()]] {
+        Some(server.Admitted(principal: list.new(), value: ()))
     })
 }
 
@@ -401,14 +402,15 @@ fn weather_tools[Ctx: send](handler: fn(WeatherInput, mut server.Call, Clock, se
 
 fn serve_weather_with[App: send, Ctx: send](take job: LiveServer, tools: fn() -> List[server.Tool[
     Ctx]], make: scoped[view] fn() -> App, verify: fn(Option[String], App) -> Option[
-    Ctx] waits) waits {
+    server.Admitted[Ctx]] waits) waits {
     let LiveServer(listener: take listener, clock, tasks, registry: take registry,
         stop: take stop) = take job
     let mut listeners: List[Listener] = list.new()
     list.push(mut listeners, take listener)
     let identity = rpc.Identity(name: string.from("ExampleServer"), version: string.from("1.0.0"))
     let state = server.Server(identity: take identity, origins: list.new(), tools: Fixed(tools),
-        resources: list.new(), event_max: 4096, producer_bytes: 65536, producer_steps: 1000000)
+        resources: list.new(), event_max: 4096, producer_bytes: 65536, producer_steps: 1000000,
+        challenge: string.from("Bearer"))
     let mut routes: std.router.Builder[server.Endpoint[App, Ctx]] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, server.handle))
     result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),

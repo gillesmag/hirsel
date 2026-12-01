@@ -4,12 +4,13 @@ pub opaque type Registry: send {
 
 pub type Action: send = Inspect | Use | MarkReady | Delete
 
-type Request: send = Open(String, Sender[Option[String]]) | Access(String, Option[String], Action,
-    Sender[Result[(), u16]])
+type Request: send = Open(String, Bytes, Sender[Option[String]]) | Access(String, Option[String],
+    Bytes, Action, Sender[Result[(), u16]])
 
 type Session: send {
     id: String,
     version: String,
+    principal: Bytes,
     expires: u64,
     ready: bool
 }
@@ -53,7 +54,8 @@ fn remove(mut rows: List[Session], index: u64) {
     let _ = list.pop(mut rows)
 }
 
-fn create(table: Table, mut rows: List[Session], version: String, now: u64) -> Option[String] {
+fn create(table: Table, mut rows: List[Session], version: String, principal: Bytes, now: u64) ->
+    Option[String] {
     if list.len(rows) == table.limit {
         let mut i = list.len(rows)
         while i > 0 {
@@ -73,14 +75,18 @@ fn create(table: Table, mut rows: List[Session], version: String, now: u64) -> O
         return None
     }
     let expires = std.clock.deadline_after_ms(now, table.lifetime_ms)
-    list.push(mut rows, Session(id: string.from(id), version: string.from(version), expires,
-        ready: false))
+    list.push(mut rows, Session(id: string.from(id), version: string.from(version),
+        principal: clone(principal), expires, ready: false))
     Some(take id)
 }
 
-fn check(mut rows: List[Session], id: String, version: Option[String], action: Action, now: u64) ->
-    Result[(), u16] {
+// A session answers only the principal that opened it; to anyone else it does not exist.
+fn check(mut rows: List[Session], id: String, version: Option[String], principal: Bytes,
+    action: Action, now: u64) -> Result[(), u16] {
     let Some(i) = find(rows, id) else {
+        return Error(404)
+    }
+    if rows[i].principal != principal {
         return Error(404)
     }
     if rows[i].expires <= now {
@@ -115,21 +121,23 @@ fn run(take table: Table) waits {
     while let Ok(take request) = channel.receive(table.requests) {
         let now = host.mono_ns(table.clock)
         match take request {
-            Open(take version, take reply) => {
-                let take session = create(table, mut rows, version, now)
+            Open(take version, take principal, take reply) => {
+                let take session = create(table, mut rows, version, principal, now)
                 let _ = channel.try_send(reply, take session)
             },
-            Access(take id, take version, action, take reply) => {
-                let status = check(mut rows, id, version, action, now)
+            Access(take id, take version, take principal, action, take reply) => {
+                let status = check(mut rows, id, version, principal, action, now)
                 let _ = channel.try_send(reply, status)
             },
         }
     }
 }
 
-pub fn open(registry: Registry, version: String) -> Option[String] waits {
+/// Opens a session that only `principal`, the admitted caller's identity, may use.
+pub fn open(registry: Registry, version: String, principal: Bytes) -> Option[String] waits {
     let (to, from): (Sender[Option[String]], Receiver[Option[String]]) = channel.new(1)
-    if let Error(_) = channel.send(registry.requests, Open(string.from(version), take to)) {
+    if let Error(_) = channel.send(registry.requests, Open(string.from(version), clone(principal),
+        take to)) {
         return None
     }
     match channel.receive(from) {
@@ -138,11 +146,11 @@ pub fn open(registry: Registry, version: String) -> Option[String] waits {
     }
 }
 
-pub fn access(registry: Registry, take id: String, take version: Option[String], action: Action) ->
-    Result[(), u16] waits {
+pub fn access(registry: Registry, take id: String, take version: Option[String], principal: Bytes,
+    action: Action) -> Result[(), u16] waits {
     let (to, from): (Sender[Result[(), u16]], Receiver[Result[(), u16]]) = channel.new(1)
-    if let Error(_) = channel.send(registry.requests, Access(take id, take version, action,
-        take to)) {
+    if let Error(_) = channel.send(registry.requests, Access(take id, take version, clone(
+        principal), action, take to)) {
         return Error(503)
     }
     match channel.receive(from) {

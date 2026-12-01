@@ -79,7 +79,7 @@ fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) 
     let state = server.Server(identity: rpc.Identity(name: string.from("hirsel-mcp"),
         version: string.from("1")), origins: take origins, tools: Dynamic(dir, string.from(
         "catalog.changed"), 100u64, loader), resources: take resources, event_max: 65536,
-        producer_bytes: MEMORY, producer_steps: 10000000)
+        producer_bytes: MEMORY, producer_steps: 10000000, challenge: string.from("Bearer"))
     let (take registry, _owner) = result.unwrap(sessions.start(tasks, c, random, 256, 3600000))
     let mut routes: std.router.Builder[server.Endpoint[(), ()]] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", MEMORY, 2 * MEMORY, server.handle))
@@ -90,8 +90,8 @@ fn serve(n: Net, c: Clock, tasks: Tasks, random: Random, dir: Dir, out: Stdout) 
     let (errors, _) = provide.stderr(bytes 0, None)
     result.unwrap(server.serve(take listeners, c, tasks, errors, config(), result.unwrap(
         std.router.build(take routes)), take state, take registry, 4096, fn() {}, fn(_token: Option[
-        String], _app: ()) -> Option[()] {
-        Some(())
+        String], _app: ()) -> Option[server.Admitted[()]] {
+        Some(server.Admitted(principal: list.new(), value: ()))
     }, None))
 }
 

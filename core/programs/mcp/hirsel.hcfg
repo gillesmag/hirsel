@@ -7,15 +7,27 @@ pkg_v1.Package(
         ("metadata.hirsel", "metadata"),
         ("client.hirsel", "client"),
         ("server.hirsel", "server"),
+        ("bearer.hirsel", "server"),
         ("sessions.hirsel", "sessions"),
         ("tests/interop.hirsel", "interop"),
     ],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
+            Tasks])),
+        ("jwtbind", Path(
+            package: "jwtbind",
+            major: 1,
+            path: "../jwtbind",
+            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+        )),
+    ],
     tests: Some(Tests(
         sources: [
             ("tests/rpc.hirsel", "laws"),
             ("tests/legacy.hirsel", "laws"),
             ("tests/composition.hirsel", "laws"),
+            ("tests/bearer.hirsel", "laws"),
             ("example.hirsel", "example"),
         ],
         root_limit: Some(33554432),
@@ -26,7 +38,8 @@ pkg_v1.Package(
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
         ],
         runs: [
-            ("mcp@1/laws/tool_context_reads_fixture", TestRun(grant_change: Some(ReplaceDirs([Dir(".")])))),
+            ("mcp@1/laws/tool_context_reads_fixture", TestRun(grant_change: Some(ReplaceDirs([Dir(
+                ".")])))),
         ],
     )),
 )

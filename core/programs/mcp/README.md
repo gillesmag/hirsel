@@ -37,12 +37,47 @@ resume with `Last-Event-ID` or use the HTTP+SSE transport.
 
 Each mounted POST, GET and DELETE checks the Origin allowlist and verifies the
 credential on that request before touching a session or dispatching an RPC.
-Supply a verifier of type `fn(Option[String], App) -> Option[Ctx] waits`.
+Supply a verifier of type
+`fn(Option[String], App) -> Option[server.Admitted[Ctx]] waits`.
 It receives the bearer from Authorization or the decoded `token` query
 parameter. Missing credentials reach the verifier as `None`. A public
 endpoint may admit an anonymous caller. Malformed or multiple credentials and
-a verifier refusal return HTTP 401 with a Bearer challenge. Session IDs and progress tokens play no
-part in verification. Use verified HTTPS when sending credentials.
+a verifier refusal return HTTP 401 with the server's `challenge` as
+`WWW-Authenticate` (`Bearer` unless `mount_bearer` set it). Session IDs and
+progress tokens play no part in verification. Use verified HTTPS when sending
+credentials.
+
+An `Admitted` carries the caller's `principal` bytes and the tool context.
+A session belongs to the principal whose request opened it. A request from
+any other principal gets HTTP 404 for that session, as if it did not exist,
+and cannot end it. A public endpoint's callers share one principal (empty
+bytes).
+
+## Bearer JWT admission
+
+`server.mount_bearer` makes an endpoint an OAuth protected resource
+(MCP Authorization 2025-06-18, RFC 9728) whose tokens a jwtbind verifier
+checks. The jwtbind issuer's `aud` is the resource identifier: an absolute
+http(s) URL with no query or fragment.
+
+- The endpoint is mounted at the path of `aud`. The RFC 9728 metadata
+  document is mounted at `/.well-known/oauth-protected-resource` followed by
+  that path. For `https://mcp.example/mcp` the document is at
+  `/.well-known/oauth-protected-resource/mcp`.
+- The document lists `resource`, which is `aud`, and `authorization_servers`,
+  which is the issuer's `iss`.
+- Every 401 carries
+  `WWW-Authenticate: Bearer resource_metadata="<document URL>"`.
+- jwtbind refuses a token whose `aud` is not this resource (RFC 8707). It
+  also refuses another `iss`, an expired token, an unknown `kid` and a bad
+  signature.
+- A token jwtbind binds becomes the principal: the issuer byte followed by
+  `sub`. Sessions are bound to it.
+
+Use `server.Bearer(grant: jwtbind.share(grant), app, admit)` as each
+connection's state, and `server.bearer` as the verifier. `admit` receives the
+token's bound `store.Caller` and builds the tool context. Route the endpoint to
+`server.handle`, and the document to `server.protected_resource`.
 
 Build a tool with `server.tool(name, description, format, annotations, handler)`.
 Supply a `std.json.Format[A]`, such as one from `std.json.interop()`. The format
@@ -85,8 +120,10 @@ the valid ones, and it is never dropped silently.
 A notice callback can stop the current SSE stream by returning false.
 
 The package covers discovery, tool listing and calls, resource listing
-and reads, progress, cancellation and tool-list subscriptions. Prompts,
-sampling, elicitation, OAuth, and resource subscriptions are out of scope.
+and reads, progress, cancellation, tool-list subscriptions and bearer
+admission as an OAuth protected resource. Prompts, sampling, elicitation,
+OAuth authorization-server and client flows, and resource subscriptions are
+out of scope.
 The client does not support multi-round-trip input requests.
 
 ## TypeScript SDK oracle

@@ -10,15 +10,17 @@ type Visibility: send {
     calls: Sender[(Player, u32)]
 }
 
-fn verify_player(token: Option[String], calls: Sender[(Player, u32)]) -> Option[Visibility] {
-    let player: Player = if token == Some("north-key") {
-        North
+fn verify_player(token: Option[String], calls: Sender[(Player, u32)]) -> Option[server.Admitted[
+    Visibility]] {
+    let (player, principal): (Player, Bytes) = if token == Some("north-key") {
+        (North, b"north")
     } else if token == Some("south-key") {
-        South
+        (South, b"south")
     } else {
         return None
     }
-    Some(Visibility(player, calls: channel.sender(calls)))
+    Some(server.Admitted(principal: take principal, value: Visibility(player, calls: channel.sender(
+        calls))))
 }
 
 fn visibility(arguments: VisibilityInput, mut call: server.Call, clock: Clock,
@@ -77,7 +79,8 @@ fn serve_game(take job: (LiveServer, Sender[(Player, u32)])) waits {
     list.push(mut listeners, take listener)
     let state = arc.new(server.Server(identity: rpc.Identity(name: "ExampleServer",
         version: "1.0.0"), origins: list.new(), tools: Fixed(game_tools), resources: list.new(),
-        event_max: 4096, producer_bytes: 65536, producer_steps: 1000000))
+        event_max: 4096, producer_bytes: 65536, producer_steps: 1000000, challenge: string.from(
+        "Bearer")))
     let mut routes: std.router.Builder[GameConnection] = std.router.builder()
     result.unwrap(server.mount(mut routes, "/mcp", 8192, 262144, mcp_route))
     result.unwrap(std.router.add(mut routes, "GET", "/game", std.router.raw(game_route)))
@@ -149,7 +152,7 @@ fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] 
     string.push_u64(mut authority, int.widen(address.port))
     let mut peer = WirePeer(net: n, clock: c, address, authority: take authority, target: "/mcp",
         authorization: Some("Bearer north-key"), deadline: end)
-    let (take registry, owner) = result.unwrap(sessions.start(tasks, c, provide.random(17), 1,
+    let (take registry, owner) = result.unwrap(sessions.start(tasks, c, provide.random(17), 2,
         60000))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (calls, seen): (Sender[(Player, u32)], Receiver[(Player, u32)]) = channel.new(8)
@@ -179,8 +182,19 @@ fn players_share_one_listener(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] 
     peer.authorization = Some("Bearer south-key")
     let south_request =
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"visibility\",\"arguments\":{\"player\":\"north\",\"zoom\":5}}}"
-    expect_tool_text(wire_request(peer, "POST", south_request, version, session, false), false,
-        "south private map", false)
+    if wire_request(peer, "POST", south_request, version, session, false).status != 404 {
+        fail("south used north's session")
+    }
+    let south_session = Some(open_weather_session(peer, LEGACY_INITIALIZE, "2025-06-18"))
+    if wire_request(peer, "POST", LEGACY_INITIALIZED, version, south_session, false).status != 202 {
+        fail("south's session did not become ready")
+    }
+    expect_tool_text(wire_request(peer, "POST", south_request, version, south_session, false),
+        false, "south private map", false)
+    peer.authorization = Some("Bearer north-key")
+    if wire_request(peer, "DELETE", "", version, south_session, false).status != 404 {
+        fail("north deleted south's session")
+    }
     peer.authorization = Some("Bearer wrong")
     if wire_request(peer, "POST", request, version, session, false).status != 401 {
         fail("bad bearer reached a ready session")

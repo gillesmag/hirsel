@@ -221,7 +221,7 @@ edges = ["std@1", "store@1"]
 id = "mcp@1"
 version = "1.0.0"
 source = "member:mcp"
-edges = ["std@1"]
+edges = ["jwtbind@1", "std@1", "store@1"]
 
 [[package]]
 id = "media_bits@1"
