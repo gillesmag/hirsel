@@ -16,7 +16,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -819,7 +819,15 @@ fn supervise(invocation: Request<Opt>) -> Result<i32, Error> {
     workspace::run(invocation)
 }
 
-fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> Result<i32, Error> {
+/// Serves one member. `current` is shared with the dev edges that route to
+/// it; `edges` maps each such edge's name to its address.
+fn serve_place(
+    options: Options,
+    public: TcpListener,
+    listener: TcpListener,
+    current: session::Current,
+    edges: serde_json::Value,
+) -> Result<i32, Error> {
     let discovery = sources(&options.server);
     let directory = directory::Directory::open(
         &options.server,
@@ -843,6 +851,7 @@ fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> 
         "place": options.name,
         "public": address.to_string(),
         "link": link_address.map(|link| link.to_string()),
+        "edges": edges,
     });
     let control = control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
     let state = directory.root.join(ADDRESSES);
@@ -851,8 +860,7 @@ fn serve_place(options: Options, public: TcpListener, listener: TcpListener) -> 
     recorded["pid"] = std::process::id().into();
     hirsel_pkg::fs::atomic_write(&state, &serde_json::to_vec(&recorded)?)?;
     let control_server = control::Server::start(&options.server, control.clone())?;
-    let current: session::Current = Arc::new(Mutex::new(None));
-    let proxy = proxy::Proxy::start(public, backend, Arc::clone(&current))?;
+    let proxy = proxy::Proxy::start(public, proxy::Front::Member(backend, Arc::clone(&current)))?;
     let mut dev = Supervisor {
         options: &options,
         directory: &directory,

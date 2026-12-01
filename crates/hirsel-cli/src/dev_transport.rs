@@ -264,6 +264,33 @@ impl Request {
         Ok(reader.head()?.map(|head| Self { reader, head }))
     }
 
+    /// The request target: the second word of the request line.
+    pub(super) fn target(&self) -> Option<&[u8]> {
+        let line = self.head.split(|&byte| byte == b'\n').next()?;
+        line.split(|&byte| byte == b' ').nth(1)
+    }
+
+    pub(super) fn not_found(mut self) -> Result<(), Error> {
+        self.reader.stream.write_all(
+            b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )?;
+        Ok(())
+    }
+
+    /// Passes a request to a plain program's backend as bytes. A WebSocket
+    /// upgrade keeps the connection; any other request ends it, so the next
+    /// request on the browser's connection is routed again.
+    pub(super) fn pass_through(self, backend: SocketAddr) -> Result<(), Error> {
+        let Self { reader, head } = self;
+        if !is_websocket(&head) {
+            return relay_http(reader, backend, String::from_utf8(head)?);
+        }
+        let mut server = TcpStream::connect_timeout(&backend, HANDSHAKE)?;
+        server.write_all(&head)?;
+        server.write_all(&reader.buffered)?;
+        Ok(relay_streams(reader.stream, server)?)
+    }
+
     pub(super) fn manifest_request(&self) -> Option<bool> {
         let head_only = match self.head.split(|&byte| byte == b'\n').next()? {
             b"GET /hirsel/manifest.json HTTP/1.1\r" => false,
@@ -388,7 +415,10 @@ impl Drop for Socket {
 }
 
 pub(super) fn relay_plain(client: TcpStream, backend: SocketAddr) -> io::Result<()> {
-    let server = TcpStream::connect_timeout(&backend, HANDSHAKE)?;
+    relay_streams(client, TcpStream::connect_timeout(&backend, HANDSHAKE)?)
+}
+
+fn relay_streams(client: TcpStream, server: TcpStream) -> io::Result<()> {
     for socket in [&client, &server] {
         hirsel_host_tools::socket_option(socket.set_read_timeout(Some(CONTROL_POLL)))?;
         hirsel_host_tools::socket_option(socket.set_write_timeout(Some(CONTROL_POLL)))?;

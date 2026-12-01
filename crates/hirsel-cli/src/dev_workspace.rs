@@ -1,4 +1,4 @@
-use super::{Error, Options, STOP, directory, serve_place};
+use super::{Error, LOOPBACK, Options, STOP, control, directory, proxy, serve_place, session};
 use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_config_schema::pkg_v1::{DevArgument, DevPlace, DevSdk};
 use hirsel_pkg::{package_dir::MANIFEST, package_manifest::Manifest};
@@ -7,7 +7,7 @@ use std::{
     fs,
     net::{SocketAddr, TcpListener},
     path::{Component, Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{Arc, Mutex, atomic::Ordering},
     thread,
 };
 
@@ -32,7 +32,19 @@ struct Member {
     arguments: Vec<DevArgument>,
 }
 
-fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
+/// A served dev edge: one listener whose request paths reach members.
+struct Edge {
+    name: String,
+    /// Path prefix to the dev member it reaches.
+    routes: Vec<(String, String)>,
+}
+
+struct Plan {
+    members: Vec<Member>,
+    edges: Vec<Edge>,
+}
+
+fn plan(invocation: Request<Opt>) -> Result<Plan, Error> {
     let root = fs::canonicalize(invocation.positional.as_deref().unwrap_or("."))?;
     let file = hirsel_pkg::package_workspace::read_manifest(&fs::File::open(&root)?, &root)?;
     let manifest = file
@@ -48,9 +60,14 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
     }
     let config = manifest.and_then(|m| {
         let workspace = m.workspace?;
-        Some((workspace.dev?, workspace.members, m.package.is_some()))
+        Some((
+            workspace.dev?,
+            workspace.dev_edges,
+            workspace.members,
+            m.package.is_some(),
+        ))
     });
-    let Some((places, members, root_package)) = config else {
+    let Some((places, edges, members, root_package)) = config else {
         if !selected.is_empty() {
             return Err("--member requires a workspace dev declaration".into());
         }
@@ -60,10 +77,13 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
             .to_string_lossy()
             .into_owned();
         let launch = hirsel_pkg::package_workspace::launch_settings(&root)?;
-        return Ok(vec![Member {
-            options: Options::read(&invocation, root, name, false, &launch)?,
-            arguments: Vec::new(),
-        }]);
+        return Ok(Plan {
+            members: vec![Member {
+                options: Options::read(&invocation, root, name, false, &launch)?,
+                arguments: Vec::new(),
+            }],
+            edges: Vec::new(),
+        });
     };
     if places.is_empty() {
         return Err("workspace dev declares no Places".into());
@@ -72,6 +92,7 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
     let workspace = hirsel_pkg::package_workspace::Workspace::discover_for(&root, false)?
         .ok_or("dev requires a workspace")?;
     let all = selected.is_empty();
+    let declared: BTreeSet<String> = places.iter().map(|(name, _)| name.clone()).collect();
     let mut result = Vec::new();
     let mut outputs: Vec<PathBuf> = Vec::new();
     for (
@@ -182,25 +203,81 @@ fn plan(invocation: Request<Opt>) -> Result<Vec<Member>, Error> {
             }
         }
     }
-    Ok(result)
+    // An edge serves when every member it routes to is selected, and is left
+    // out when none is. A partly selected edge would answer some paths with 404.
+    let mut served = Vec::new();
+    for (name, routes) in edges {
+        let mut unselected = Vec::new();
+        for (_, member) in &routes {
+            if !declared.contains(member) {
+                return Err(
+                    format!("dev edge {name:?} routes to unknown member {member:?}").into(),
+                );
+            }
+            if !result.iter().any(|m| &m.options.name == member) {
+                unselected.push(member);
+            }
+        }
+        if unselected.is_empty() {
+            served.push(Edge { name, routes });
+        } else if unselected.len() < routes.len() {
+            let member = unselected[0];
+            return Err(format!("dev edge {name:?} routes to unselected member {member:?}").into());
+        }
+    }
+    Ok(Plan {
+        members: result,
+        edges: served,
+    })
 }
 
 pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
-    let members = plan(invocation)?;
+    let Plan { members, edges } = plan(invocation)?;
+    let json = members.first().is_some_and(|member| member.options.json);
     // Every dev listener takes an OS-assigned loopback port; there is no fixed port.
     let bind = |name: &str| {
-        TcpListener::bind(super::LOOPBACK).map_err(|error| format!("{name}: listen: {error}"))
+        TcpListener::bind(LOOPBACK).map_err(|error| format!("{name}: listen: {error}"))
     };
     let mut addresses = BTreeMap::<String, SocketAddr>::new();
     let mut workers = Vec::new();
+    let mut backends = BTreeMap::new();
     for member in members {
         let options = &member.options;
         let public = bind(&options.name)?;
         let backend = bind(&options.name)?;
+        let current: session::Current = Arc::new(Mutex::new(None));
         addresses.insert(options.name.clone(), public.local_addr()?);
-        workers.push((member, public, backend));
+        backends.insert(
+            options.name.clone(),
+            (backend.local_addr()?, Arc::clone(&current)),
+        );
+        workers.push((member, public, backend, current, serde_json::Map::new()));
     }
-    for (member, _, _) in &mut workers {
+    let mut fronts = Vec::new();
+    for edge in &edges {
+        let listener = bind(&edge.name)?;
+        let address = listener.local_addr()?;
+        addresses.insert(edge.name.clone(), address);
+        for (member, .., member_edges) in &mut workers {
+            if edge.routes.iter().any(|(_, m)| m == &member.options.name) {
+                member_edges.insert(edge.name.clone(), address.to_string().into());
+            }
+        }
+        let routes: Vec<session::Route> = edge
+            .routes
+            .iter()
+            .map(|(prefix, member)| {
+                let (backend, current) = &backends[member];
+                session::Route {
+                    prefix: prefix.clone(),
+                    backend: *backend,
+                    current: Arc::clone(current),
+                }
+            })
+            .collect();
+        fronts.push((edge.name.as_str(), listener, routes));
+    }
+    for (member, ..) in &mut workers {
         let options = &mut member.options;
         let peer = |peer: &str| {
             addresses
@@ -230,13 +307,39 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         options.arguments = arguments;
         options.validate_arguments()?;
     }
-    let (first, public, backend) = workers.pop().expect("a nonempty selection");
+    let mut proxies = Vec::new();
+    for (name, listener, routes) in fronts {
+        let address = listener.local_addr()?;
+        listener.set_nonblocking(true)?;
+        proxies.push(proxy::Proxy::start(
+            listener,
+            proxy::Front::Edge(Arc::from(routes)),
+        )?);
+        control::announce_edge(json, name, address)?;
+    }
+    let result = serve_members(workers);
+    for proxy in proxies {
+        proxy.stop()?;
+    }
+    result
+}
+
+type Worker = (
+    Member,
+    TcpListener,
+    TcpListener,
+    session::Current,
+    serde_json::Map<String, serde_json::Value>,
+);
+
+fn serve_members(mut workers: Vec<Worker>) -> Result<i32, Error> {
+    let first = workers.pop().expect("a nonempty selection");
     thread::scope(|scope| {
         let mut threads = Vec::new();
-        for (member, public, backend) in workers {
+        for worker in workers {
             let started = thread::Builder::new()
-                .name(member.options.name.clone())
-                .spawn_scoped(scope, move || run_member(member, public, backend));
+                .name(worker.0.options.name.clone())
+                .spawn_scoped(scope, move || run_member(worker));
             match started {
                 Ok(worker) => threads.push(worker),
                 Err(error) => {
@@ -246,7 +349,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
             }
         }
         // Keep the terminal thread as the parent of the one-Place session.
-        let mut results = vec![run_member(first, public, backend)];
+        let mut results = vec![run_member(first)];
         for worker in threads {
             results.push(worker.join().map_err(|_| "dev worker panicked")?);
         }
@@ -262,11 +365,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     })
 }
 
-fn run_member(
-    member: Member,
-    public: TcpListener,
-    backend: TcpListener,
-) -> Result<i32, (bool, String)> {
+fn run_member((member, public, backend, current, edges): Worker) -> Result<i32, (bool, String)> {
     struct StopSession;
     impl Drop for StopSession {
         fn drop(&mut self) {
@@ -275,6 +374,6 @@ fn run_member(
     }
     let _stop = StopSession;
     let name = member.options.name.clone();
-    serve_place(member.options, public, backend)
+    serve_place(member.options, public, backend, current, edges.into())
         .map_err(|error| (error.is::<super::HeldStore>(), format!("{name}: {error}")))
 }

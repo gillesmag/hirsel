@@ -295,6 +295,7 @@ The [`Workspace` schema][pkg-schema] declares the following fields.
 | Field | Type | Meaning |
 |---|---|---|
 | `dev` | `Option[Map[String, DevPlace]]` | Member directory to [dev Place configuration](#workspace-dev). |
+| `dev_edges` | `Option[Map[String, Map[String, String]]]` | Edge name to its routes, each a path prefix and the `dev` member it reaches. See [dev edges](#dev-edges). Requires `dev`. |
 | `members` | `List[String]` | Explicit member directories relative to the workspace. The root package belongs to the workspace through `root_package`. |
 | `charge` | `Option[Charge]` | Charge policy for packages that use `WorkspaceCharge`. Only `ChargeV1` is allowed here. |
 | `dependencies` | `Option[Map[String, Dependency]]` | Explicit bindings available to members through `Inherit`. |
@@ -317,7 +318,7 @@ the following fields.
 |---|---|---|
 | `workdir` | `Option[String]` | Working directory relative to the workspace root. Defaults to the member's package directory. |
 | `sdk` | `Option[List[DevSdk]]` | `Ts(String)` or `Swift(String)` with a workspace-relative output directory. |
-| `arguments` | `Option[List[DevArgument]]` | `Literal(String)` passes an argument verbatim. `Peer(String)` passes the named member's public address. `Origin(String)` passes `http://` and that address. A member may name itself. |
+| `arguments` | `Option[List[DevArgument]]` | `Literal(String)` passes an argument verbatim. `Peer(String)` passes the named member's or [edge's](#dev-edges) public address. `Origin(String)` passes `http://` and that address. A member may name itself. |
 
 Use a listed member directory as the key, or `.` for the root package.
 Dev listeners have no configured address: each takes an OS-assigned loopback port, which dev
@@ -340,6 +341,45 @@ pkg_v1.Workspace(
             arguments: Some([Literal("--api"), Peer("api")]),
             sdk: Some([Swift("swift/Chat")]),
         )),
+    ]),
+)
+```
+
+#### Dev edges
+
+A dev edge is one listener that serves several members under one address, so a
+browser reaches all of them from one origin. `dev_edges` maps each edge name to
+its routes. A route maps a path prefix to a `dev` member key. A request goes to
+the route with the longest prefix that matches its path. A prefix matches only
+at a path-segment boundary: `/b` matches `/b`, `/b/x` and `/b?q`, but not `/bx`.
+`/` matches every path. Dev compares the prefix byte for byte with the
+undecoded request path and passes the request on unchanged, prefix included.
+A path that no route matches gets `404`.
+
+Edge names share one namespace with the `dev` member keys: `Peer(NAME)` and
+`Origin(NAME)` resolve either. The loader refuses an edge named like a
+workspace member or `.`, an edge with no routes, a repeated prefix in one edge,
+and a prefix that does not start with `/`, ends with `/` (other than `/`
+itself), has an empty segment, or holds anything but visible ASCII other
+than `?` and `#`. The dev planner refuses a route to a member that has no
+`dev` entry. It serves an edge when every member it routes to is selected,
+leaves it out when none is, and refuses an edge with only some of them
+selected. A selected member that is not routed is served on its own listener
+only.
+
+This workspace serves a page from `site` and its WebSocket from `site/live`
+at one origin. Both members compare the browser's `Origin` header with the
+origin argument dev passes them:
+
+```hcfg
+pkg_v1.Workspace(
+    members: ["site", "site/live"],
+    dev: Some([
+        ("site", DevPlace(arguments: Some([Literal("--origin"), Origin("web")]))),
+        ("site/live", DevPlace(arguments: Some([Literal("--origin"), Origin("web")]))),
+    ]),
+    dev_edges: Some([
+        ("web", [("/", "site"), ("/live/wire", "site/live")]),
     ]),
 )
 ```

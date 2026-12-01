@@ -162,6 +162,8 @@ pub struct Package {
 
 pub struct Workspace {
     pub dev: Option<Vec<(String, cfg::DevPlace)>>,
+    /// Dev edge name to its routes, each a path prefix and the dev member it reaches.
+    pub dev_edges: Vec<(String, Vec<(String, String)>)>,
     pub members: Vec<String>,
     pub charge: Option<String>,
     pub dependencies: BTreeMap<String, Dependency>,
@@ -289,6 +291,26 @@ impl Manifest {
                             return Err(format!("workspace.members: {member:?} is listed twice"));
                         }
                     }
+                    let dev_edges = root.dev_edges.unwrap_or_default();
+                    if !dev_edges.is_empty() && root.dev.is_none() {
+                        return Err("workspace.dev_edges: requires workspace.dev".into());
+                    }
+                    for (edge, routes) in &dev_edges {
+                        // Edges share the Peer and Origin namespace with dev members.
+                        if edge.is_empty() || edge == "." || dirs.contains(edge) {
+                            return Err(format!(
+                                "workspace.dev_edges: {edge:?} is a member name or empty"
+                            ));
+                        }
+                        if routes.is_empty() {
+                            return Err(format!("workspace.dev_edges: {edge:?} has no routes"));
+                        }
+                        for (prefix, _) in routes {
+                            edge_prefix(prefix).map_err(|e| {
+                                format!("workspace.dev_edges: {edge:?} prefix {prefix:?} {e}")
+                            })?;
+                        }
+                    }
                     let charge = match root.charge {
                         Some(cfg::Charge::WorkspaceCharge) => {
                             return Err("a workspace cannot inherit its own charge policy".into());
@@ -300,6 +322,7 @@ impl Manifest {
                         toolchain: root.toolchain,
                         workspace: Some(Workspace {
                             dev: root.dev,
+                            dev_edges,
                             members: root.members,
                             charge,
                             dependencies: dependencies(
@@ -734,6 +757,24 @@ fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
         mask |= bit;
     }
     Ok(mask)
+}
+
+/// A dev edge route prefix: an absolute request path of nonempty segments,
+/// compared byte for byte with the request's undecoded path.
+fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
+    if !prefix.starts_with('/') {
+        return Err("must start with /");
+    }
+    if prefix != "/" && (prefix.ends_with('/') || prefix.contains("//")) {
+        return Err("must not end with / or contain an empty segment");
+    }
+    if !prefix
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && b != b'?' && b != b'#')
+    {
+        return Err("must be visible ASCII without ? or #");
+    }
+    Ok(())
 }
 
 fn dependencies(

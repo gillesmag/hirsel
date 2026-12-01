@@ -39,6 +39,7 @@ pub type DevPlace: codec {
 pub type Workspace: codec {
     toolchain: Option[ToolchainPin],
     dev: Option[Map[String, DevPlace]],
+    dev_edges: Option[Map[String, Map[String, String]]],
     members: List[String],
     charge: Option[Charge],
     dependencies: Option[Map[String, Dependency]],

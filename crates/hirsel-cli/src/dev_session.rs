@@ -21,6 +21,34 @@ pub(super) enum Release {
 
 pub(super) type Current = Arc<Mutex<Option<Arc<Release>>>>;
 
+/// One dev edge route: requests under `prefix` reach this member's backend.
+pub(super) struct Route {
+    pub(super) prefix: String,
+    pub(super) backend: SocketAddr,
+    pub(super) current: Current,
+}
+
+/// The longest prefix that matches `target`'s path at a segment boundary.
+fn route<'a>(routes: &'a [Route], target: &[u8]) -> Option<&'a Route> {
+    let end = target
+        .iter()
+        .position(|&byte| byte == b'?' || byte == b'#')
+        .unwrap_or(target.len());
+    let path = &target[..end];
+    routes
+        .iter()
+        .filter(|route| {
+            let prefix = route.prefix.as_bytes();
+            path.starts_with(prefix)
+                && (prefix == b"/" || path.len() == prefix.len() || path[prefix.len()] == b'/')
+        })
+        .max_by_key(|route| route.prefix.len())
+}
+
+fn plain(current: &Current) -> bool {
+    matches!(current.lock().unwrap().as_deref(), Some(Release::Plain))
+}
+
 #[derive(Default)]
 struct Session {
     hello: Option<Value>,
@@ -248,13 +276,40 @@ pub(super) fn serve(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
-    let plain = matches!(current.lock().unwrap().as_deref(), Some(Release::Plain));
-    if plain {
+    if plain(&current) {
         return Ok(super::transport::relay_plain(stream, backend)?);
     }
     let Some(incoming) = Request::read(stream)? else {
         return Ok(());
     };
+    serve_request(incoming, backend, current, codec)
+}
+
+/// Serves one connection on a dev edge. The request goes to its route's
+/// member as that member's public listener would send it, unchanged.
+pub(super) fn serve_edge(
+    stream: TcpStream,
+    routes: &[Route],
+    codec: Arc<Schema>,
+) -> Result<(), Error> {
+    let Some(incoming) = Request::read(stream)? else {
+        return Ok(());
+    };
+    let Some(route) = incoming.target().and_then(|target| route(routes, target)) else {
+        return incoming.not_found();
+    };
+    if plain(&route.current) {
+        return incoming.pass_through(route.backend);
+    }
+    serve_request(incoming, route.backend, Arc::clone(&route.current), codec)
+}
+
+fn serve_request(
+    incoming: Request,
+    backend: SocketAddr,
+    current: Current,
+    codec: Arc<Schema>,
+) -> Result<(), Error> {
     let mut observed = current.lock().unwrap().clone();
     if let Some(head_only) = incoming.manifest_request() {
         return incoming.serve_manifest(

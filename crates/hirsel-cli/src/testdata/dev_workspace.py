@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 from queue import Empty, Queue
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,132 @@ pub fn main(token: Secret) -> Result[(), Exit] {
     Error(Exit(status: 1u8))
 }
 '''
+
+
+# Answers every GET with its member name and the --origin it was given, and
+# upgrades a WebSocket whose Origin header equals that argument.
+EDGE_MEMBER = r"""
+fn reply(req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    origin: String) -> Result[std.http.Outcome, std.http.HandlerError] {
+    if let Some(_) = std.http.field(req, b"upgrade") {
+        let mut origins: List[String] = list.new()
+        let allowed: String = clone(origin)
+        list.push(mut origins, take allowed)
+        let policy = result.unwrap(std.http_origin.origin_policy(take origins, true))
+        return std.http.websocket_upgrade(req, policy, None, 4096, Encoded(list.new(), session))
+    }
+    let mut body: Bytes = list.new()
+    list.append(mut body, b"NAME ")
+    list.append(mut body, string.as_bytes(origin))
+    Ok(Reply(std.http.response(200, take body, false)?))
+}
+
+fn session(take handover: std.upgrade.Taken) waits {
+    let mut started: std.upgrade.Started[()] = result.unwrap(std.upgrade.start(take handover))
+    if !std.upgrade.established(mut started.socket) {
+        fail("edge member could not establish its session")
+    }
+    let frame = b"\x82\x01NAME"
+    let mut sent = 0u64
+    while sent < list.len(frame) {
+        let count = result.unwrap(std.upgrade.write(mut started.socket, list.slice(frame, sent,
+            list.len(frame)), Never))
+        if count == 0 {
+            fail("edge member could not write its frame")
+        }
+        sent += count
+    }
+}
+
+pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) -> Result[(), Exit] waits {
+    if args.get(argv, 0) != Some("--origin") {
+        return Error(Exit(status: 2))
+    }
+    let origin: String = clone(option.unwrap(args.get(argv, 1)))
+    let (take listener, _) = result.unwrap(host.listen(net, Addr(ip: V4(127, 0, 0, 1), port: 0u16), 8u16))
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: std.router.Builder[String] = std.router.builder()
+    result.unwrap(std.router.add(mut routes, "GET", "/", std.router.Route(handler: reply,
+        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    result.unwrap(std.router.add(mut routes, "GET", "/{rest...}", std.router.Route(handler: reply,
+        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    let mut cfg = std.http.defaults()
+    cfg.upgrades_max = 4
+    cfg.state_max = 64
+    result.unwrap(std.http.serve(take listeners, clock, tasks, errors, take cfg, result.unwrap(
+        std.router.build(take routes)), take origin))
+    Ok(())
+}
+"""
+
+
+def edge(cli, root):
+    """Bug: a dev edge request reaches the wrong member at a prefix boundary,
+    the WebSocket upgrade does not pass through, or Origin(edge) names an
+    address the edge is not on. Routing is hand-derived from the rule: the
+    longest prefix wins at a path-segment boundary."""
+    root.mkdir()
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
+    (root / "run").mkdir(mode=0o700)
+    for name in ("a", "b"):
+        (root / name).mkdir()
+        (root / name / "hirsel.hcfg").write_text(f'''pkg_v1.Package(
+            name: "local/edge_{name}", version: "1.0.0", charge: ChargeV1,
+            sources: [("main.hirsel", "main")],
+            dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+            build: Some(Build(root_limit: Some(1610612736))),
+            program: Some(Program(grants: Some([Clock, Tasks, Stderr,
+                Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+            ]))),
+        )''')
+        (root / name / "main.hirsel").write_text(EDGE_MEMBER.replace("NAME", name))
+    origin = 'Literal("--origin"), Origin("web")'
+    (root / "hirsel.hcfg").write_text(f'''pkg_v1.Workspace(
+        members: ["a", "b"],
+        dev: Some([("a", DevPlace(arguments: Some([{origin}]))),
+                   ("b", DevPlace(arguments: Some([{origin}])))]),
+        dev_edges: Some([("web", [("/", "a"), ("/b", "b")])]),
+    )''')
+    child = subprocess.Popen([cli, "dev", ".", "--json"], cwd=root, env=env,
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        address, serving = None, set()
+        deadline = monotonic() + 300
+        while address is None or serving != {"a", "b"}:
+            assert monotonic() < deadline, "dev did not serve the edge"
+            line = child.stdout.readline()
+            assert line, f"dev exited {child.wait()}"
+            event = json.loads(line)
+            state = event["payload"].get("state")
+            assert state not in ("Failed", "RestartFailed"), event
+            if event["kind"] == "address" and event["subject"].get("edge") == "web":
+                address = event["payload"]["address"]
+            if state == "Serving":
+                serving.add(event["subject"]["place"])
+        for path, member in (("/", "a"), ("/b", "b"), ("/b/x", "b"), ("/bx", "a")):
+            with urlopen(f"http://{address}{path}", timeout=10) as page:
+                assert page.read() == f"{member} http://{address}".encode(), path
+        host, port = address.rsplit(":", 1)
+        with socket.create_connection((host, int(port)), timeout=10) as stream:
+            stream.sendall(("GET /b HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\n"
+                            "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                            "Origin: http://" + address + "\r\n\r\n").encode())
+            reply = b""
+            while b"\r\n\r\n" not in reply or len(reply.split(b"\r\n\r\n", 1)[1]) < 3:
+                more = stream.recv(4096)
+                assert more, reply
+                reply += more
+            head, frame = reply.split(b"\r\n\r\n", 1)
+            assert head.startswith(b"HTTP/1.1 101 "), head
+            assert frame[:3] == b"\x82\x01b", frame
+        child.terminate()
+        assert child.wait(timeout=30) == 0
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=30)
 
 
 def exercise(cli, root):
@@ -280,4 +407,5 @@ def exercise(cli, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
+        edge(str(Path(sys.argv[1]).resolve()), Path(directory) / "edge")
         exercise(str(Path(sys.argv[1]).resolve()), Path(directory))

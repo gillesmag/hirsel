@@ -1086,7 +1086,7 @@ Dev starts every declared member. Repeat `--member NAME` to select a subset.
 Each selected peer must also be in the subset.
 
 **Addresses.** Dev has no fixed port. Every listener it binds, the public listener, the
-inherited listener behind the public proxy and the `--link` relay, binds `127.0.0.1` port 0,
+inherited listener behind the public proxy, the `--link` relay and each dev edge, binds `127.0.0.1` port 0,
 and the OS assigns the port. Two sessions from two checkouts therefore run side by side on
 one host. Dev binds every selected member's listeners before it starts any member, and an
 address stays the same for the life of the `hirsel dev` process, across rebuilds and
@@ -1104,13 +1104,32 @@ grant that permits port 0. Dev reports each address in three places:
   same facts arrive as one `address` record per service, with payload
   `{"service":SERVICE,"address":ADDRESS}`.
 - **Dev state.** `SERVER/.hirsel-dev/addresses.json` holds
-  `{"place":NAME,"public":ADDRESS,"link":ADDRESS|null,"session":ID,"pid":PID}` from the moment
+  `{"place":NAME,"public":ADDRESS,"link":ADDRESS|null,"edges":{EDGE:ADDRESS},"session":ID,"pid":PID}` from the moment
   the listeners are bound. Dev removes it when the session ends. A file whose `session` does
   not match the live session's is left over from a session that did not end cleanly.
 - **Status.** The live session's `hirsel status SERVER --context dev` reply carries the same
   `addresses` object.
 
-A `Peer(NAME)` argument supplies the named member's public socket address, and
+**Edges.** A [dev edge](hcfg.md#dev-edges) is a further client-facing listener, bound like
+the others before any member starts. It sends each request to the backend of the member its
+longest matching route names, exactly as that member's own public listener would: the same
+hold while the member rebuilds or restarts, the same session replay for a Runner Place, and
+bodies, streamed responses and WebSocket upgrades passed through. It keeps the browser's
+`Origin` and `Host` headers. A request to a plain member that is not a WebSocket upgrade
+ends its connection, so the browser's next request is routed again. Dev reports each edge:
+
+- **stdout.** Once bound, one line per edge:
+
+  ```stdout
+  hirsel dev listen service=edge address=127.0.0.1:PORT edge=NAME
+  ```
+
+  With `--json`, an `address` record whose subject carries `"edge":NAME` in place of
+  `place`, with payload `{"service":"edge","address":ADDRESS}`.
+- **Dev state and status.** The `addresses` object of every member an edge routes to
+  carries `"edges":{NAME:ADDRESS}`. A member with no edge has `"edges":{}`.
+
+A `Peer(NAME)` argument supplies the named member's or edge's public socket address, and
 `Origin(NAME)` supplies `http://` followed by that address. A member may name itself.
 Program arguments after `--` require one selected Place and follow its member arguments.
 Among them, an argument that is exactly `{listen}` becomes the Place's own public address
