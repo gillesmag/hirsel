@@ -372,55 +372,153 @@ fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p:
 }
 
 /// Runs each pending trigger that is due by the Store's clock once, in due order, through the
-/// head's own trigger transaction: a cancelled row settles `Cancelled`; a queue row that is not
-/// exhausted becomes claimable; a transact or emitting
-/// target decodes its argument, runs, and settles its row with `finish_transact` in the same
-/// transaction; a row whose target is not registered settles `Gone`. Each settlement is durable
-/// before the next row starts. A row whose run asks for a retry stays pending and is not run
-/// again in this call. A granted row needs a head's attempt task and is refused with
-/// `Missing("granted trigger")`. An emitting target's events are not published. The registry
-/// must name its trigger tables (`use_trigger_tables`). Answers how many rows settled.
-pub fn run_due_triggers[G: send, H: shareable + inert + send](mut db: store.Db, r: Registry[G, H],
-    h: H, config: TriggerConfig) -> Result[u64, store.Error] waits {
-    let Some(select) = view r.trigger_tables else {
-        return Error(Missing("trigger tables"))
+/// head's own trigger code: a cancelled row settles `Cancelled`; a queue row that is not
+/// exhausted becomes claimable; a transact or emitting target decodes its argument, runs, and
+/// settles its row with `finish_transact` in the same transaction; a granted row starts an
+/// attempt stamped with `revision`, runs its body under the `attempts` mint, answers the body's
+/// boundaries, snapshots and calls as the head does, and settles with the body's outcome; a
+/// row whose target is not registered settles `Gone`. Each settlement is durable before the
+/// next row starts. A row whose run asks for a retry stays pending and is not run again in this
+/// call; a granted row held by a revision change stays parked. An emitting target's events are
+/// not published. The registry must name its trigger tables (`use_trigger_tables`). Hands back
+/// the Store and the registry with how many rows settled.
+pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G,
+    H], h: H, take config: TriggerConfig, revision: Bytes, clock: Clock, tasks: Tasks,
+    take attempts: Option[Sender[MintRequest[TriggerContext, G]]]) -> (store.Db, Registry[G, H],
+    Result[u64, store.Error]) waits {
+    let found = registry_tables(r, h)
+    let Some(tables) = take found else {
+        return (take db, take r, Error(Missing("trigger tables")))
     }
-    let tables = select(h)
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(DUE_INBOX)
+    let drive = match make_trigger_drive(clone(tables), clock, tasks, take to, revision,
+        take config, take attempts) {
+        Ok(take made) => take made,
+        Error(take problem) => return (take db, take r, Error(take problem)),
+    }
+    let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(DUE_PUBLISHED,
+        RowsOnly)
+    let mut hd = Head(publisher_funded: false, db: take db, publish_images: false,
+        anonymous: anonymous_streams(), r: take r, h: arc.new(clone(h)), out: take out,
+        busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
+        wakes: false, minted: 0u64, ports: head_ports(), cut: false, trigger_drive: Some(
+        take drive), parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        operator.upkeep_defaults()))
+    let settled = run_due_rows(mut hd, tables, inbox, published)
+    if let Some(take stopping) = replace(mut hd.trigger_drive, None) {
+        let _ = stop_triggers(take stopping)
+    }
+    let Head(db: take kept, r: take kept_r, ..) = take hd
+    (take kept, take kept_r, take settled)
+}
+
+fn registry_tables[G: send, H: shareable + inert + send](r: Registry[G, H], h: H) -> Option[
+    triggers.Tables] {
+    match r.trigger_tables {
+        Some(select) => Some(select(h)),
+        None => None,
+    }
+}
+
+// run_due_triggers' head inbox and publisher capacity. One granted row's turns send at most
+// one message each before the loop reads them.
+const DUE_INBOX: u64 = 8u64
+
+const DUE_PUBLISHED: u64 = 32u64
+
+fn drain_published(inbox: PublisherInbox) {
+    match inbox {
+        PlainInbox(from) => while let Ok(_) = channel.try_receive(from) {},
+        EventInbox(from) => while let Ok(_) = channel.try_receive(from) {},
+    }
+}
+
+fn run_due_rows[G: send, H: shareable + inert + send](mut hd: Head[G, H], tables: triggers.Tables,
+    inbox: Receiver[HeadInput], published: PublisherInbox) -> Result[u64, store.Error] waits {
     let mut tried: Map[triggers.Id, ()] = map.new()
     let mut settled = 0u64
     loop {
-        let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(
-            db), tables, scoped fn(id: triggers.Id) -> bool {
+        drain_published(published)
+        if hd.cut {
+            return Error(Missing("trigger publisher"))
+        }
+        let next = triggers.next_pending(store.reader(hd.db, store.READER_PIN_MIN)?, store.snapshot(
+            hd.db), tables, scoped fn(id: triggers.Id) -> bool {
             map.contains(tried, id)
         })?
         let Some(take p) = take next else {
             return Ok(settled)
         }
-        if store.next_call_info(db).at < triggers.due_time(p) {
+        if store.next_call_info(hd.db).at < triggers.due_time(p) {
             return Ok(settled)
         }
         map.insert(mut tried, triggers.pending_id(p), ())
         let ticket = if triggers.cancelling(p) {
-            cancel_trigger(mut db, tables, p)?
+            cancel_trigger(mut hd.db, tables, p)?
         } else if triggers.is_queued(p) && !triggers.exhausted(p) {
-            let Some(ticket) = requeue_trigger(mut db, tables, p)? else {
+            let Some(ticket) = requeue_trigger(mut hd.db, tables, p)? else {
                 continue
             }
             ticket
         } else if triggers.is_granted(p) && !triggers.is_alarm(p) {
-            return Error(Missing("granted trigger"))
+            if run_due_granted(mut hd, p, inbox, published)? {
+                settled += 1u64
+            }
+            continue
         } else {
-            let key = trigger_entry_key(r, p, config.entries)?
-            match invoke_trigger_transaction(mut db, r, h, tables, config.entries, config.author, p,
-                key)? {
+            let Some(drive) = view hd.trigger_drive else {
+                return Error(Missing("trigger drive"))
+            }
+            let key = trigger_entry_key(hd.r, p, drive.entries)?
+            match invoke_trigger_transaction(mut hd.db, hd.r, hd.h, tables, drive.entries,
+                drive.author, p, key)? {
                 TriggerPublished(ticket, _, _) => ticket,
                 TriggerApplied(ticket, _) => ticket,
                 TriggerRetry => continue,
                 TriggerNotDue => continue,
             }
         }
-        store.durable(mut db, ticket)?
+        store.durable(mut hd.db, ticket)?
         settled += 1u64
+    }
+}
+
+// One due granted row through the head's start, then the head's answers to its body until
+// the body's watcher reports it done. True when the row settled.
+fn run_due_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], p: triggers.Pending,
+    inbox: Receiver[HeadInput], published: PublisherInbox) -> Result[bool, store.Error] waits {
+    let Some(take selected) = replace(mut hd.trigger_drive, None) else {
+        return Error(Missing("trigger drive"))
+    }
+    let mut drive = take selected
+    let started = match trigger_entry_key(hd.r, p, drive.entries) {
+        Ok(take key) => start_granted(mut hd, mut drive, p, take key),
+        Error(take problem) => Error(take problem),
+    }
+    hd.trigger_drive = Some(take drive)
+    match started? {
+        GrantedRunning => (),
+        GrantedSettled => return Ok(true),
+        GrantedCut => return Error(Missing("trigger publisher")),
+        GrantedNotDue => return Ok(false),
+        GrantedHeld => return Ok(false),
+    }
+    loop {
+        drain_published(published)
+        let running = match hd.trigger_drive {
+            Some(live) => map.len(live.active) != 0u64,
+            None => false,
+        }
+        // finish_trigger's release gate made the settlement durable.
+        if !running {
+            return Ok(true)
+        }
+        match channel.receive(inbox) {
+            Ok(TriggerMessage(take message)) => trigger_message(mut hd, take message, false)?,
+            Ok(TriggerDone(a, take outcome)) => trigger_done(mut hd, a, take outcome, false)?,
+            Ok(_) => (),
+            Error(_) => return Error(Missing("trigger inbox")),
+        }
     }
 }
 
@@ -579,6 +677,25 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
     if triggers.is_alarm(p) || !triggers.is_granted(p) {
         return run_trigger_transaction(mut hd, mut drive, p, take key)
     }
+    match start_granted(mut hd, mut drive, p, take key)? {
+        GrantedNotDue => Ok(false),
+        GrantedCut => Ok(false),
+        GrantedHeld => Ok(true),
+        GrantedRunning => Ok(true),
+        GrantedSettled => Ok(true),
+    }
+}
+
+type GrantedStart = GrantedNotDue | GrantedCut | GrantedHeld | GrantedRunning | GrantedSettled
+
+// The head's start of a due granted row: the start transaction stamps the revision and
+// opens an attempt, then the body launches under the attempt mint. A launch the mint or
+// the task budget refuses, or a row whose entry is gone, settles at once (a refused
+// launch as `OutOfBytes`, like a body that failed for bytes).
+fn start_granted[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut drive: Box[
+    TriggerDrive[G]], p: triggers.Pending, take key: Option[Bytes]) -> Result[GrantedStart,
+    store.Error] waits {
+    let due = triggers.due_time(p)
     let revision: Bytes = clone(drive.revision)
     let ran = store.run(mut hd.db, None, (store.copy_env(drive.tables), store.copy_env(p),
         take revision), fn(mut tx, call_env) -> Result[triggers.Started, triggers.Error] {
@@ -587,27 +704,29 @@ fn advance_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H], mut
     let committed = match take ran {
         Ok(Aborted(store.Undone(value: NotDue, ..))) => {
             arm_trigger_timer(mut drive, due)?
-            return Ok(false)
+            return Ok(GrantedNotDue)
         },
         other => trigger_commit(take other)?,
     }
     publish_trigger(mut hd, committed.ticket)?
     if hd.cut {
-        return Ok(false)
+        return Ok(GrantedCut)
     }
     match committed.value {
-        Held => (),
+        Held => Ok(GrantedHeld),
         Body(a) => {
             if let Some(wanted) = key {
                 if let Error(take problem) = launch_trigger(hd.r, mut drive, p, a, wanted) {
                     finish_trigger(mut hd, drive, a, trigger_terminal(Refused(take problem)))?
+                    return Ok(GrantedSettled)
                 }
+                Ok(GrantedRunning)
             } else {
                 finish_trigger(mut hd, drive, a, Gone)?
+                Ok(GrantedSettled)
             }
         },
     }
-    Ok(true)
 }
 
 fn advance_triggers[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[bool,
