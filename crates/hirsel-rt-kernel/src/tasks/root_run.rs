@@ -69,17 +69,14 @@ impl SpillHome for std::cell::UnsafeCell<RunSpill> {
 /// Mount-only references. A standalone root keeps its membership and any
 /// lazily created language Unit here for the lifetime of the scheduler.
 pub struct RootBindings<'a> {
-    directory: std::pin::Pin<&'a Continuations>,
+    directory: DirectoryRef,
     unit: Option<&'a mut crate::units_lang::LangUnit>,
     owned: *mut crate::units_lang::LangUnit,
     pub(crate) member: Option<Member>,
 }
 
 impl<'a> RootBindings<'a> {
-    pub fn new(
-        directory: std::pin::Pin<&'a Continuations>,
-        unit: Option<&'a mut crate::units_lang::LangUnit>,
-    ) -> Self {
+    pub fn new(directory: DirectoryRef, unit: Option<&'a mut crate::units_lang::LangUnit>) -> Self {
         Self {
             directory,
             unit,
@@ -158,9 +155,9 @@ pub(crate) unsafe fn cancel_root(directory: Option<&Continuations>) {
             } else {
                 task
             };
-            task.as_ref().map(|t| &*(*t.run).tasks)
+            task.as_ref().map(|t| &**(*t.run).tasks)
         });
-        if let Some(root) = directory.and_then(|d| d.resolve(TaskKey::ROOT)) {
+        if let Some(root) = directory.and_then(Continuations::root) {
             before_commit();
             cancel_mounted(root.as_ptr());
         }
@@ -515,7 +512,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
     }
 }
 
-impl Continuations {
+impl DirectoryRef {
     /// Switch allocation custody while every task in this helper is off CPU.
     /// Each context in the creation list borrows the serial dispatcher's heap.
     /// # Safety
@@ -568,8 +565,8 @@ pub unsafe fn run_root_scheduler(
     unsafe {
         let homes = RootHomes::new(input_bytes, result_bytes).map_err(EndReason::RunStop)?;
         ptr::copy_nonoverlapping(argument, homes.input(), input_bytes);
-        let directory = std::pin::pin!(Continuations::default());
-        let mut bindings = RootBindings::new(directory.as_ref(), unit);
+        let directory = std::pin::pin!(StandaloneDirectory::default());
+        let mut bindings = RootBindings::new(DirectoryRef::standalone(directory.as_ref()), unit);
         let (operations, registered, stack) = open_root(&mut bindings, context, provider, group)?;
         let worker = operations.mount(&mut bindings, registered.waiter().clone(), true, false);
         let Turn::Done(result) = dispatch_root::<false>(

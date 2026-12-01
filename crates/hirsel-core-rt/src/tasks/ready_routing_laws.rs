@@ -10,6 +10,7 @@ use hirsel_rt_kernel::tasks::POLLS_PER_TURN;
 use hirsel_rt_kernel::tasks::ROUTE_WAKES;
 use hirsel_rt_kernel::tasks::Scheduler;
 use hirsel_rt_kernel::tasks::State;
+use hirsel_rt_kernel::tasks::continuations::{DirectoryRef, StandaloneDirectory};
 use std::{io::Write, os::unix::net::UnixStream};
 unsafe extern "C" fn no_body(_: *mut Context, _: *mut u8, _: *mut u8) -> u8 {
     0
@@ -66,7 +67,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             },
             site: 0,
         };
-        let directory = std::pin::pin!(Continuations::default());
+        let directory = std::pin::pin!(StandaloneDirectory::default());
         let mut run = Scheduler {
             share_heap: false,
             shared: Default::default(),
@@ -90,7 +91,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             net: ptr::null_mut(),
             probes_left: LIVE_PROBE_INTERVAL,
             // SAFETY: directory stays pinned for all of this run's tasks.
-            tasks: unsafe { MountedDirectory::bind(directory.as_ref()) },
+            tasks: unsafe { MountedDirectory::bind(DirectoryRef::standalone(directory.as_ref())) },
             parked: WaitArms::default(),
             lang: ptr::null_mut(),
             lang_owned: false,

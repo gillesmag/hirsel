@@ -65,6 +65,21 @@ pub struct PortAllocation<H, T> {
     tail: T,
 }
 
+impl<H, T> PortAllocation<H, T> {
+    /// The record ahead of a tail in its allocation.
+    /// # Safety
+    /// `tail` addresses the tail of a live allocation of these types.
+    pub unsafe fn record_of(tail: *const T) -> *const H {
+        // SAFETY: the tail and record share one allocation.
+        unsafe {
+            let slot = tail
+                .byte_sub(std::mem::offset_of!(Self, tail))
+                .cast::<Self>();
+            &raw const (*slot).header.record
+        }
+    }
+}
+
 /// A pin on the published inbox. The generation that created it can finish
 /// and the directory can reuse its Unit key while publishers retain this pin.
 #[repr(transparent)]

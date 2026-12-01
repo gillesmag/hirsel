@@ -115,6 +115,7 @@ struct HelperAllocation {
 }
 
 /// Only the typed owner opens the record. Public inbox pins can outlive it.
+#[repr(transparent)]
 struct HelperSlot(std::cell::UnsafeCell<std::mem::ManuallyDrop<HelperAllocation>>);
 
 // SAFETY: the dispatcher transfers one typed owner, which holds the Unit's
@@ -132,6 +133,37 @@ impl std::ops::Deref for HelperSlot {
 }
 
 type SchedulerHeader = crate::units::Unit;
+
+impl HelperAllocation {
+    fn directory(&self) -> tasks::DirectoryRef {
+        // SAFETY: this directory is a field of a pinned pooled helper record.
+        unsafe { tasks::DirectoryRef::pooled(std::pin::Pin::new_unchecked(&self.directory)) }
+    }
+}
+
+/// A helper's root deadline and child table wait in its Unit's extensions.
+/// # Safety
+/// The directory is the field of a live helper record, and the caller holds
+/// its Unit's claim.
+unsafe fn pooled_rare(
+    directory: *const tasks::Continuations,
+    install: bool,
+) -> Option<*mut tasks::RootRare> {
+    // SAFETY: the record is the tail of its Unit's pooled port allocation.
+    unsafe {
+        let tail = directory
+            .byte_sub(std::mem::offset_of!(HelperAllocation, directory))
+            .cast::<HelperSlot>();
+        let unit =
+            crate::unit::ledger::PortAllocation::<SchedulerHeader, HelperSlot>::record_of(tail);
+        let extensions = if install {
+            Some((*unit).extensions())
+        } else {
+            (*unit).installed_extensions()
+        };
+        extensions.map(|extensions| extensions.root.get())
+    }
+}
 
 impl crate::unit::ledger::PooledPort<SchedulerHeader> for HelperSlot {
     const POOL: &'static crate::slot_pool::SlotPool<
@@ -157,6 +189,7 @@ pub(crate) struct HelperRecord(crate::unit::ledger::PortRecord<SchedulerHeader, 
 
 impl HelperRecord {
     pub(super) fn new(layout: &SpawnLayout) -> Self {
+        tasks::DirectoryRef::route_pooled(pooled_rare);
         let slot = HelperAllocation {
             state: std::cell::UnsafeCell::new(HelperState::Idle),
             language: std::cell::UnsafeCell::new(None),
@@ -181,7 +214,7 @@ impl HelperRecord {
     fn mount(&mut self) -> (&mut Helper, tasks::RootBindings<'_>) {
         // SAFETY: the worker has the sole claim and the three fields are disjoint.
         unsafe {
-            let directory = std::pin::Pin::new_unchecked(&self.0.directory);
+            let directory = self.0.directory();
             let unit = (*self.0.language.get())
                 .as_mut()
                 .expect("launched language Unit");
@@ -220,10 +253,8 @@ impl Drop for HelperRecord {
         // before the root frame and homes, code pins and grants after them.
         unsafe {
             let slot: *mut HelperAllocation = self.0.0.get().cast();
-            let mut spill = self
-                .0
-                .header()
-                .installed_extensions()
+            let extensions = self.0.header().installed_extensions();
+            let mut spill = extensions
                 .map(|extensions| std::mem::take(&mut *extensions.spill.get()))
                 .unwrap_or_default();
             if let HelperState::Running(helper) = &mut *(*slot).state.get()
@@ -240,6 +271,9 @@ impl Drop for HelperRecord {
             std::ptr::drop_in_place(&raw mut (*slot).state);
             drop(spill);
             std::ptr::drop_in_place(&raw mut (*slot).language);
+            if let Some(extensions) = extensions {
+                drop(std::mem::take(&mut *extensions.root.get()));
+            }
             std::ptr::drop_in_place(&raw mut (*slot).directory);
         }
     }
@@ -365,7 +399,7 @@ impl HelperJob {
                     .installed_extensions()
                     .and_then(|extensions| (*extensions.spill.get()).abi.take());
                 let mut context = record.0.abi.mount(control, scopes, &*launch);
-                record.0.directory.bind_helper_heap(&mut context, heap);
+                record.0.directory().bind_helper_heap(&mut context, heap);
                 (record, context, None)
             },
         };
@@ -405,7 +439,7 @@ impl HelperJob {
         match turn {
             tasks::Turn::Parked(deadline) => {
                 unsafe {
-                    record.0.directory.bind_helper_heap(&mut context, None);
+                    record.0.directory().bind_helper_heap(&mut context, None);
                     let (_, launch) = record.parked();
                     let (control, scopes) = record.0.abi.park(context, &*launch);
                     if scopes.is_some() {
@@ -508,8 +542,7 @@ fn helper_begin(
         };
         // The directory is a field of the pinned allocation and remains in place
         // until every wait and the run have finished.
-        let directory = std::pin::Pin::new_unchecked(&record.0.directory);
-        let mut bindings = tasks::RootBindings::new(directory, Some(lu));
+        let mut bindings = tasks::RootBindings::new(record.0.directory(), Some(lu));
         bindings.member = Some(member);
         let (run, registration, first) = match tasks::RootRun::begin(
             &mut bindings,

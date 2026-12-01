@@ -195,6 +195,9 @@ pub struct UnitExtensions {
     /// What a helper's run keeps between turns only while it has it.
     /// Only the Unit's claim owner touches it.
     pub(crate) spill: UnsafeCell<crate::tasks::root_run::RunSpill>,
+    /// A helper root's deadline and child table, once it has either. Only
+    /// the claim owner touches it.
+    pub(crate) root: UnsafeCell<crate::tasks::RootRare>,
     /// A host body, suspended stack or test turns its dispatch left, whose
     /// kind is in the port's wake. Only the claim owner touches it.
     parked: std::sync::atomic::AtomicUsize,
@@ -208,6 +211,7 @@ impl Default for UnitExtensions {
             pending: AtomicBool::new(false),
             timer_slot: AtomicU32::new(NONE),
             spill: UnsafeCell::default(),
+            root: UnsafeCell::default(),
             parked: std::sync::atomic::AtomicUsize::new(0),
         }
     }

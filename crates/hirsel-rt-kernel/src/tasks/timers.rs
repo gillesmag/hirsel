@@ -88,6 +88,7 @@ impl<K: Copy> TimerHeap<K> {
         storage.sift(positions, index, entry);
     }
 
+    #[inline(never)]
     pub fn remove(&mut self, positions: &mut impl Positions<K>, key: K) {
         if let Some(position) = positions.remove_timer(key).and_then(|timer| timer.position) {
             let storage = self.active.as_mut().unwrap();

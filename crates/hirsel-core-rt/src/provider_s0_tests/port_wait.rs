@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_rt_kernel::tasks::continuations::Continuations;
+use hirsel_rt_kernel::tasks::continuations::{DirectoryRef, StandaloneDirectory};
 use hirsel_rt_kernel::tasks::root_run::RootRun;
 use hirsel_rt_kernel::tasks::root_run::Turn;
 
@@ -61,7 +61,7 @@ pub(crate) fn issue_after_port_wait() -> u8 {
     causes::task_start(&mut context).unwrap();
     let homes = RootHomes::new(size_of::<Input>(), 0).unwrap();
     let input = homes.input().cast::<Input>();
-    let directory = std::pin::pin!(Continuations::default());
+    let directory = std::pin::pin!(StandaloneDirectory::default());
     let spill = std::cell::UnsafeCell::new(hirsel_rt_kernel::tasks::root_run::RunSpill::default());
     // SAFETY: this worker owns both turns. The directory, input and context
     // remain live until the final turn has consumed the inbox and the operation.
@@ -71,8 +71,10 @@ pub(crate) fn issue_after_port_wait() -> u8 {
             inbox: ptr::null_mut(),
             client: ptr::null_mut(),
         });
-        let mut bindings =
-            hirsel_rt_kernel::tasks::root_run::RootBindings::new(directory.as_ref(), None);
+        let mut bindings = hirsel_rt_kernel::tasks::root_run::RootBindings::new(
+            DirectoryRef::standalone(directory.as_ref()),
+            None,
+        );
         let (mut run, registration, first) = RootRun::begin(
             &mut bindings,
             &mut context,
