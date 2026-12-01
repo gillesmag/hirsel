@@ -119,6 +119,9 @@ def read_json(path):
         return {}
 
 
+RE_INFRA = re.compile(r"Internal error \(stage: remote_\w+\)|Remote Execution Error")
+
+
 def first_errors(text):
     """At most 20 lines saying what failed: the failed action, then each compiler
     error with its location."""
@@ -230,7 +233,10 @@ class Checkout:
         red = {name.removeprefix("root") for name, result in record.get("results", {}).items()
                if result.get("success") != "SUCCESS"}
         failed = [target for target in targets if target.split("[")[0] in red]
-        compile_red = done.returncode == 3 and record.get("error_category") == "USER" and "Action failed" in done.stdout
+        # Buck2 files a Kiln RE failure (a worker that keeps dropping the job) under USER as
+        # well, so an action that never ran to completion on RE is the pool's, not main's.
+        compile_red = (done.returncode == 3 and record.get("error_category") == "USER" and "Action failed" in done.stdout
+                       and not RE_INFRA.search(done.stdout))
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
 
