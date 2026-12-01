@@ -26,6 +26,7 @@ pkg_v1.Workspace(
         "quic",
         "registry",
         "registry_auth",
+        "replay",
         "replay_receive_laws",
         "reservation",
         "rtp",

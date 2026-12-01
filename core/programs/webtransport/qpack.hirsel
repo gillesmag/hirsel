@@ -1,4 +1,4 @@
-// WT-6: static-only QPACK (RFC 9204) over std.field_coding's RFC 7541 primitives.
+// WT-6: static-only QPACK (RFC 9204) over field_coding's RFC 7541 primitives.
 // The encoder writes static references and literals and never inserts; the decoder
 // advertises a table capacity of 0, so any dynamic reference is an error.
 pub type Field: key {
@@ -37,14 +37,14 @@ pub fn push_static_value(i: u64, mut out: Bytes) {
     list.append(mut out, list.slice(string.as_bytes(STATIC_TEXT), c, d))
 }
 
-fn coding_error(take e: std.field_coding.CodingError) -> QpackError {
+fn coding_error(take e: field_coding.CodingError) -> QpackError {
     match e {
         Malformed => Decompression,
         TooLong => TooLarge,
     }
 }
 
-fn need(r: Result[Option[u64], std.field_coding.CodingError]) -> Result[u64, QpackError] {
+fn need(r: Result[Option[u64], field_coding.CodingError]) -> Result[u64, QpackError] {
     match r {
         Ok(Some(n)) => Ok(n),
         Ok(None) => Error(Decompression),
@@ -57,12 +57,12 @@ fn read_string(input: Bytes, mut at: u64, end: u64, bits: u64, h_bit: u8, limit:
     mut out: Bytes) -> Result[(), QpackError] {
     let huffman = input[at] & h_bit != 0
     let mut i = at
-    let len = need(std.field_coding.read_prefixed(input, mut i, end, bits))?
+    let len = need(field_coding.read_prefixed(input, mut i, end, bits))?
     if len > end - i {
         return Error(Decompression)
     }
     if huffman {
-        result.map_err(std.field_coding.huffman_decode(input, i, i + len, limit, mut out),
+        result.map_err(field_coding.huffman_decode(input, i, i + len, limit, mut out),
             coding_error)?
     } else {
         if len > limit {
@@ -75,12 +75,12 @@ fn read_string(input: Bytes, mut at: u64, end: u64, bits: u64, h_bit: u8, limit:
 }
 
 fn write_string(s: Bytes, bits: u64, flags: u8, h_bit: u8, mut out: Bytes) {
-    let h = std.field_coding.huffman_len(s)
+    let h = field_coding.huffman_len(s)
     if h < list.len(s) {
-        std.field_coding.write_prefixed(h, bits, flags | h_bit, mut out)
-        std.field_coding.huffman_encode(s, mut out)
+        field_coding.write_prefixed(h, bits, flags | h_bit, mut out)
+        field_coding.huffman_encode(s, mut out)
     } else {
-        std.field_coding.write_prefixed(list.len(s), bits, flags, mut out)
+        field_coding.write_prefixed(list.len(s), bits, flags, mut out)
         list.append(mut out, s)
     }
 }
@@ -109,9 +109,9 @@ pub fn encode_section(fields: List[Field], mut out: Bytes) {
     list.push(mut out, 0)
     for f in fields {
         match find_static(f.name, f.value) {
-            (Some(i), _) => std.field_coding.write_prefixed(i, 6, 0xc0, mut out),
+            (Some(i), _) => field_coding.write_prefixed(i, 6, 0xc0, mut out),
             (None, Some(i)) => {
-                std.field_coding.write_prefixed(i, 4, 0x50, mut out)
+                field_coding.write_prefixed(i, 4, 0x50, mut out)
                 write_string(f.value, 7, 0, 0x80, mut out)
             },
             (None, None) => {
@@ -158,10 +158,10 @@ fn left(used: u64, limit: u64) -> u64 {
 pub fn decode_section(input: Bytes, at: u64, end: u64, max_size: u64, mut fields: List[Field]) ->
     Result[(), QpackError] {
     let mut i = at
-    if need(std.field_coding.read_prefixed(input, mut i, end, 8))? != 0 {
+    if need(field_coding.read_prefixed(input, mut i, end, 8))? != 0 {
         return Error(Decompression)
     }
-    let _ = need(std.field_coding.read_prefixed(input, mut i, end, 7))?
+    let _ = need(field_coding.read_prefixed(input, mut i, end, 7))?
     let mut used = 0u64
     while i < end {
         let b = input[i]
@@ -170,14 +170,14 @@ pub fn decode_section(input: Bytes, at: u64, end: u64, max_size: u64, mut fields
             if b & 0x40 == 0 {
                 return Error(Decompression)
             }
-            let index = need(std.field_coding.read_prefixed(input, mut i, end, 6))?
+            let index = need(field_coding.read_prefixed(input, mut i, end, 6))?
             push_static(index, mut used, max_size, mut fields)?
         } else if b & 0x40 != 0 {
             // Literal with name reference: 01 N T index(4).
             if b & 0x10 == 0 {
                 return Error(Decompression)
             }
-            let index = need(std.field_coding.read_prefixed(input, mut i, end, 4))?
+            let index = need(field_coding.read_prefixed(input, mut i, end, 4))?
             if index >= STATIC_COUNT {
                 return Error(Decompression)
             }
@@ -234,7 +234,7 @@ pub fn read_decoder_stream(input: Bytes, at: u64, end: u64) -> Result[u64, Qpack
             return Error(DecoderStream)
         }
         let start = i
-        match std.field_coding.read_prefixed(input, mut i, end, 6) {
+        match field_coding.read_prefixed(input, mut i, end, 6) {
             Ok(Some(_)) => (),
             Ok(None) => return Ok(start - at),
             Error(_) => return Error(DecoderStream),

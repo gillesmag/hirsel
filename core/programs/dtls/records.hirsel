@@ -56,7 +56,7 @@ pub opaque type Ahead {
 type ReceiveKeys {
     cipher: packet.Opener,
     explicit: u64,
-    window: std.replay.Window
+    window: replay.Window
 }
 
 type SendKeys {
@@ -177,7 +177,7 @@ pub fn start_receiving_protected(mut r: Records, s: schedule.Schedule, suite: sc
     match schedule.opener(s, Application) {
         Ok(take cipher) => {
             r.read = Some(ReceiveKeys(cipher: take cipher, explicit: explicit_nonce(suite),
-                window: result.unwrap(std.replay.window(REPLAY_WIDTH))))
+                window: result.unwrap(replay.window(REPLAY_WIDTH))))
             Ok(())
         },
         Error(Capacity(c)) => Error(Capacity(c)),
@@ -186,14 +186,14 @@ pub fn start_receiving_protected(mut r: Records, s: schedule.Schedule, suite: sc
 }
 
 /// The snapshot includes receipts that a provisional advance may evict (DTLS-8).
-fn read_window(r: Records) -> Option[std.replay.Window] {
+fn read_window(r: Records) -> Option[replay.Window] {
     match r.read {
-        Some(k) => Some(result.unwrap(std.replay.try_copy(k.window))),
+        Some(k) => Some(result.unwrap(replay.try_copy(k.window))),
         None => None,
     }
 }
 
-fn restore_window(mut r: Records, take snapshot: Option[std.replay.Window]) {
+fn restore_window(mut r: Records, take snapshot: Option[replay.Window]) {
     if let Some(take window) = take snapshot {
         if let Some(mut k) = r.read {
             k.window = take window
@@ -329,7 +329,7 @@ fn receive_plain(mut r: Records, datagram: Bytes, h: RecordHeader) -> Result[Rec
 fn receive_protected(mut k: ReceiveKeys, mut a: Ahead, connected: bool, mut dropped: Discards,
     mut closed: Option[Close], datagram: Bytes, h: RecordHeader) -> Result[RecordEvent,
     RecordError] {
-    if std.replay.seen(k.window, h.sequence) != Fresh {
+    if replay.seen(k.window, h.sequence) != Fresh {
         dropped.replayed += 1
         return Ok(Discarded)
     }
@@ -378,10 +378,10 @@ fn receive_protected(mut k: ReceiveKeys, mut a: Ahead, connected: bool, mut drop
             return Ok(overflow(mut dropped))
         }
         enqueue(mut a.application, take body)?
-        let _ = std.replay.mark(mut k.window, h.sequence)
+        let _ = replay.mark(mut k.window, h.sequence)
         return Ok(Held)
     }
-    let _ = std.replay.mark(mut k.window, h.sequence)
+    let _ = replay.mark(mut k.window, h.sequence)
     match h.kind {
         kind if kind == HANDSHAKE => Ok(HandshakeRecord(h, take body)),
         kind if kind == APPLICATION => Ok(ApplicationData(take body)),

@@ -55,9 +55,9 @@ def library(name, extra=()):
              'signatures': name == 'core'} for f in files]
 
 
-def program(directory, core, std):
+def program(directory, *dependencies):
     manifest = hcfg.package(directory)
-    return {'package': {'name': manifest['name'], 'version': '1'}, 'dependencies': [core, std],
+    return {'package': {'name': manifest['name'], 'version': '1'}, 'dependencies': list(dependencies),
             'sources': [{'file': str(directory / f), 'modules': m.split('.'), 'signatures': False}
                         for f, m in manifest['sources'].items()]}
 
@@ -65,10 +65,12 @@ def program(directory, core, std):
 def build(args):
     core, std = {'name': 'core', 'version': '1'}, {'name': 'std', 'version': '1'}
     dtls, srtp = {'name': 'dtls', 'version': '1'}, {'name': 'srtp', 'version': '1'}
+    rtp, replay = {'name': 'rtp', 'version': '1'}, {'name': 'replay', 'version': '1'}
     packages = [
         {'package': core, 'dependencies': [], 'sources': library('core')},
         {'package': std, 'dependencies': [core], 'sources': library('std', ['sim'])},
-        program(HERE, core, std), program(HERE.parent / 'srtp', core, std),
+        program(HERE.parent / 'replay', core, std), program(HERE.parent / 'rtp', core, std),
+        program(HERE, core, std, replay), program(HERE.parent / 'srtp', core, std, rtp, replay),
         {'package': {'name': 'dtls_interop', 'version': '1'}, 'dependencies': [core, std, dtls, srtp],
          'sources': [{'file': str(HERE / 'interop.hirsel'), 'modules': ['main'], 'signatures': False}]},
     ]

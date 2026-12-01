@@ -13,7 +13,10 @@ pkg_v1.Package(
         ("flights.hirsel", "dtls"),
         ("receive.hirsel", "dtls"),
     ],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("replay", Path(package: "replay", major: 1, path: "../replay", authority: [])),
+    ],
     tests: Some(Tests(
         sources: [
             ("laws.hirsel", "laws"),

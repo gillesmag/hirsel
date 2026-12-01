@@ -197,7 +197,7 @@ pub fn ratchet_key(base: Bytes) -> Bytes {
 type Slot {
     opener: packet.Opener,
     floor: u64,
-    window: std.replay.Window
+    window: replay.Window
 }
 
 // The most steps one call moves a schedule from the step of its imported bytes (TLS-8).
@@ -411,8 +411,8 @@ pub fn seal(mut s: Sender, metadata: Bytes, plain: Bytes, mut out: Bytes) -> Res
 }
 
 // ---------------------------------------------------------------- replay window (SFRAME-7)
-fn window(size: u64) -> Result[std.replay.Window, Capacity] {
-    match std.replay.window(size) {
+fn window(size: u64) -> Result[replay.Window, Capacity] {
+    match replay.window(size) {
         Ok(take w) => Ok(take w),
         Error(Capacity(c)) => Error(c),
         Error(ZeroWidth) => fail("sframe: replay width was validated"),
@@ -424,14 +424,14 @@ fn check_window(slot: Slot, jump: u64, ctr: u64) -> Result[(), Discard] {
         return Error(TooOld)
     }
     // Before the first frame the floor is the anchor of the jump bound.
-    let anchor = match std.replay.top(slot.window) {
+    let anchor = match replay.top(slot.window) {
         Some(top) => top,
         None => slot.floor,
     }
     if jump != 0 && ctr > anchor && ctr - anchor > jump {
         return Error(TooFar)
     }
-    match std.replay.seen(slot.window, ctr) {
+    match replay.seen(slot.window, ctr) {
         Fresh => Ok(()),
         Duplicate => Error(Replayed),
         TooOld => Error(TooOld),
@@ -843,7 +843,7 @@ fn intermediates(mut r: Receiver, first: u64, d: u64) -> Result[(), OpenError] {
 
 // After the candidate authenticated and its intermediates are held: move the schedule `d` steps,
 // release the steps the new window drops, and make the candidate the step's opener.
-fn commit(mut r: Receiver, first: u64, d: u64, id: u64, take w: std.replay.Window) {
+fn commit(mut r: Receiver, first: u64, d: u64, id: u64, take w: replay.Window) {
     let (bits, step, keep) = {
         let g = option.unwrap(map.get(r.generations, first))
         (g.bits, g.step, g.keep)
@@ -893,7 +893,7 @@ fn open_core(mut r: Receiver, h: Header, found: Found, src: Bytes, aad_at: u64, 
                     mut plain) ?=> |take e| opened(e)
             }
             let _ = map.update(mut r.slots, h.kid, scoped fn(mut slot: Slot) -> () {
-                let _ = std.replay.mark(mut slot.window, h.ctr)
+                let _ = replay.mark(mut slot.window, h.ctr)
             })
             Ok(())
         },
@@ -919,7 +919,7 @@ fn open_core(mut r: Receiver, h: Header, found: Found, src: Bytes, aad_at: u64, 
                     return Error(e)
                 },
             }
-            let _ = std.replay.mark(mut w, h.ctr)
+            let _ = replay.mark(mut w, h.ctr)
             commit(mut r, first, d, h.kid, take w)
             Ok(())
         },

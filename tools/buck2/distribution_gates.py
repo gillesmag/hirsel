@@ -204,8 +204,8 @@ def distribution_gates(out, call, Raw, reads, slots):
                             packages=[f":toolchain-package-{package}" for package in packages]))
     out.append("\n" + call("hirsel_toolchain_packages", name="place-starter-packages",
                             packages=[f":toolchain-package-{package}" for package in ("store", "runner", "jwtbind")]))
-    sfu_packages = ("dtls", "lease_directory", "media_bits", "moq", "quic", "rtp", "rtp_jitter", "runner", "sframe",
-                    "srtp", "store", "stun_ice", "turn", "webrtc_sfu", "webtransport")
+    sfu_packages = ("dtls", "lease_directory", "media_bits", "moq", "quic", "replay", "rtp", "rtp_jitter", "runner",
+                    "sframe", "srtp", "store", "stun_ice", "turn", "webrtc_sfu", "webtransport")
     sources = ["core/core/**/*.hirsel", "core/std/**/*.hirsel"]
     sources += [f"core/programs/{name}/**/{pattern}" for name in sfu_packages
                 for pattern in ("*.hirsel", "hirsel.hcfg")]

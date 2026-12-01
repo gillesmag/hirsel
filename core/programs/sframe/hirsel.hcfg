@@ -10,6 +10,7 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("replay", Path(package: "replay", major: 1, path: "../replay", authority: [])),
         ("media_bits", Path(package: "media_bits", major: 1, path: "../media_bits", authority: [])),
     ],
     tests: Some(Tests(

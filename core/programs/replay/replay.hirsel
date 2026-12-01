@@ -1,5 +1,5 @@
 // Module `replay`: a receive window over absolute indices (RFC 3711 §3.3.2, RFC 6347
-// §4.1.2.6, RFC 9605 §9.3). Field legend: API.md; design: api/replay.md.
+// §4.1.2.6, RFC 9605 §9.3). Design: README.md.
 //
 // Representation: bit k of the window is the index `highest - k`. Words run in increasing
 // distance from highest. Widths through 128 keep their two words inline and `wide` empty;
@@ -21,7 +21,7 @@ const INLINE_BITS: u64 = 128
 
 /// An empty window of exactly n bits. Fails: n of zero is ZeroWidth; a refused wide
 /// reservation is Capacity. Alloc: none through 128 bits, else the word list, current limit.
-/// Cost: O(ceil(n / 64)). Ex: `let mut w = std.replay.window(64)?`
+/// Cost: O(ceil(n / 64)). Ex: `let mut w = replay.window(64)?`
 pub fn window(n: u64) -> Result[Window, WindowError] {
     if n == 0 {
         return Error(ZeroWidth)
@@ -40,7 +40,7 @@ pub fn window(n: u64) -> Result[Window, WindowError] {
 }
 
 /// The highest committed index, or None before the first mark. Cost: O(1).
-/// Ex: `std.replay.top(w)`
+/// Ex: `replay.top(w)`
 pub fn top(w: Window) -> Option[u64] {
     w.highest
 }
@@ -63,7 +63,7 @@ fn put_word(mut w: Window, i: u64, value: u64) {
 
 /// Classify idx without changing w: Fresh above highest, in an empty window, or at an
 /// unmarked offset below width; Duplicate at a marked offset; TooOld at width or more
-/// behind highest. Cost: O(1), no allocation. Ex: `std.replay.seen(w, 7) == Fresh`
+/// behind highest. Cost: O(1), no allocation. Ex: `replay.seen(w, 7) == Fresh`
 pub fn seen(w: Window, idx: u64) -> Receipt {
     let Some(highest) = w.highest else {
         return Fresh
@@ -114,7 +114,7 @@ fn advance(mut w: Window, distance: u64) {
 /// Commit idx after the caller has authenticated and admitted it, returning its prior
 /// classification. Only Fresh changes w: above highest it moves the receipts older and
 /// makes idx highest, below it marks the hole. Cost: O(ceil(width / 64)), no allocation.
-/// Ex: `let _ = std.replay.mark(mut w, 7)`
+/// Ex: `let _ = replay.mark(mut w, 7)`
 pub fn mark(mut w: Window, idx: u64) -> Receipt {
     let before = seen(w, idx)
     if before != Fresh {
@@ -140,7 +140,7 @@ pub fn mark(mut w: Window, idx: u64) -> Receipt {
 
 /// An independent window with w's width and receipts. Fails: a refused wide reservation is
 /// Capacity, with w unchanged. Alloc: the word list above 128 bits, current limit.
-/// Cost: O(ceil(width / 64)). Ex: `let snapshot = std.replay.try_copy(w)?`
+/// Cost: O(ceil(width / 64)). Ex: `let snapshot = replay.try_copy(w)?`
 pub fn try_copy(w: Window) -> Result[Window, Capacity] {
     let mut wide: List[u64] = list.new()
     let count = list.len(w.wide)

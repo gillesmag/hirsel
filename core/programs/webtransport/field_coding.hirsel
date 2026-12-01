@@ -1,9 +1,18 @@
-// RFC 7541 §5.1 prefixed integers and §5.2/Appendix B Huffman coding, shared by
-// HPACK and QPACK. The tables are transcribed mechanically from the RFC text.
+// RFC 7541 §5.1 prefixed integers and §5.2/Appendix B Huffman coding, which QPACK
+// (RFC 9204 §4.1.1, §4.1.2) reuses. The tables are transcribed mechanically from the RFC text.
+//
+// `read_prefixed(input, mut at, end, bits)` advances `at` only when it returns an integer
+// from `input[at..end)`; `Ok(None)` means the input ends before the integer is complete.
+// `write_prefixed(n, bits, flags, mut out)` appends the integer with `flags` in the bits above
+// the prefix of the first byte. Prefix widths are one through eight bits and integer values
+// are at most 2^62 - 1. `huffman_len` counts coded bytes including padding. `huffman_encode`
+// appends the coding most significant bit first, padded with the high bits of EOS (RFC 7541
+// §5.2). `huffman_decode` appends decoded bytes to a caller-owned buffer; its limit counts
+// only bytes appended by that call, and a decode error leaves the appended prefix in place.
 /// Malformed is an integer encoding that overflows the bounded integer range of 2^62 - 1 or
 /// a Huffman string with EOS inside it, padding longer than 7 bits, or padding that is not all
 /// ones. TooLong is a Huffman decode that would grow its output past the caller's limit.
-pub type CodingError: key = Malformed | TooLong
+pkg type CodingError: key = Malformed | TooLong
 
 const MAX_INTEGER: u64 = 0x3fffffffffffffff
 
@@ -74,7 +83,7 @@ const HUFFMAN_LENGTHS: Inline[(u32, u16, u16), 26] =[(0, 0, 10), (20, 10, 26), (
 /// the first byte. Requires at <= end <= list.len(input) and a prefix width of 1 through 8.
 /// Advances at only when it returns Ok(Some(n)). Ok(None) means the input ends before the
 /// integer is complete. Alloc: none. Fails: Malformed. Cost: O(bytes inspected).
-pub fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[Option[u64],
+pkg fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[Option[u64],
     CodingError] {
     if at >= end {
         return Ok(None)
@@ -112,7 +121,7 @@ pub fn read_prefixed(input: Bytes, mut at: u64, end: u64, bits: u64) -> Result[O
 /// Appends n as an RFC 7541 §5.1 integer with a prefix of bits bits. flags are the bits above
 /// the prefix in the first byte. bits is the prefix width, 1 through 8, and n is at most
 /// 2^62 - 1. Alloc: growth of out. Fails: Capacity. Cost: O(bytes written).
-pub fn write_prefixed(n: u64, bits: u64, flags: u8, mut out: Bytes) {
+pkg fn write_prefixed(n: u64, bits: u64, flags: u8, mut out: Bytes) {
     let mask: u64 = (1u64 << bits) - 1
     if n < mask {
         let low: u8 = int.narrow(n)
@@ -130,7 +139,7 @@ pub fn write_prefixed(n: u64, bits: u64, flags: u8, mut out: Bytes) {
 }
 
 /// The Huffman-coded length of s in bytes, padding included. Alloc: none. Cost: O(input bytes).
-pub fn huffman_len(s: Bytes) -> u64 {
+pkg fn huffman_len(s: Bytes) -> u64 {
     let mut bits = 0u64
     for b in s {
         let i: u64 = int.widen(b)
@@ -143,7 +152,7 @@ pub fn huffman_len(s: Bytes) -> u64 {
 
 /// Appends s in RFC 7541 §5.2 Huffman coding, most significant bit first and padded with the
 /// high bits of EOS. Alloc: growth of out. Fails: Capacity. Cost: O(input bytes).
-pub fn huffman_encode(s: Bytes, mut out: Bytes) {
+pkg fn huffman_encode(s: Bytes, mut out: Bytes) {
     let mut acc = 0u64
     let mut held = 0u64
     for b in s {
@@ -170,7 +179,7 @@ pub fn huffman_encode(s: Bytes, mut out: Bytes) {
 /// padding containing a zero bit is Malformed (RFC 7541 §5.2). Alloc: growth of out.
 /// Fails: Capacity, Malformed or TooLong. A decode error leaves the appended prefix in
 /// out. Cost: O(input bytes).
-pub fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Bytes) -> Result[(),
+pkg fn huffman_decode(input: Bytes, at: u64, end: u64, limit: u64, mut out: Bytes) -> Result[(),
     CodingError] {
     let mut code = 0u64
     let mut len = 0u64

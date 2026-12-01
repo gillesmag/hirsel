@@ -10,6 +10,7 @@ pkg_v1.Package(
         ("rtp", Path(package: "rtp", major: 1, path: "../rtp", authority: [])),
         ("srtp", Path(package: "srtp", major: 1, path: "../srtp", authority: [])),
         ("sframe", Path(package: "sframe", major: 1, path: "../sframe", authority: [])),
+        ("replay", Path(package: "replay", major: 1, path: "../replay", authority: [])),
     ],
     tests: Some(Tests(
         sources: [("replay_prop_laws.hirsel", "laws")],

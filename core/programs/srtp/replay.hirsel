@@ -30,15 +30,15 @@ type Floor {
 
 type ReceiveWindow {
     floor: Floor,
-    receipts: std.replay.Window
+    receipts: replay.Window
 }
 
 fn window(floor: Floor) -> ReceiveWindow {
-    ReceiveWindow(floor, receipts: result.unwrap(std.replay.window(REPLAY_WIDTH)))
+    ReceiveWindow(floor, receipts: result.unwrap(replay.window(REPLAY_WIDTH)))
 }
 
 fn copy_window(w: ReceiveWindow) -> ReceiveWindow {
-    ReceiveWindow(floor: w.floor, receipts: result.unwrap(std.replay.try_copy(w.receipts)))
+    ReceiveWindow(floor: w.floor, receipts: result.unwrap(replay.try_copy(w.receipts)))
 }
 
 fn start_floor(index: Option[u64]) -> Floor {
@@ -46,14 +46,14 @@ fn start_floor(index: Option[u64]) -> Floor {
 }
 
 fn estimate_base(w: ReceiveWindow) -> Option[u64] {
-    match std.replay.top(w.receipts) {
+    match replay.top(w.receipts) {
         Some(top) => Some(top),
         None => w.floor.reference,
     }
 }
 
 fn kept_floor(w: ReceiveWindow) -> Floor {
-    match std.replay.top(w.receipts) {
+    match replay.top(w.receipts) {
         Some(top) => Floor(reference: Some(top), minimum: top + 1),
         None => w.floor,
     }
@@ -63,7 +63,7 @@ fn check_window(w: ReceiveWindow, index: u64) -> Result[(), SrtpError] {
     if index < w.floor.minimum {
         return Error(Discarded(TooOld))
     }
-    match std.replay.seen(w.receipts, index) {
+    match replay.seen(w.receipts, index) {
         Fresh => Ok(()),
         Duplicate => Error(Discarded(Replayed)),
         TooOld => Error(Discarded(TooOld)),

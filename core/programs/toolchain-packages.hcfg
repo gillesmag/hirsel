@@ -13,6 +13,7 @@ toolchain_v1.Packages(
         "coordination",
         "auth",
         "media_bits",
+        "replay",
         "sframe",
         "media_container",
         "rtp",

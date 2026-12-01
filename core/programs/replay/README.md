@@ -1,6 +1,7 @@
 # Replay
 
-[API overview](../API.md). [Operations and contracts](../replay.hirsel).
+`replay` 1.0.0, a toolchain package. [Operations and contracts](replay.hirsel). `dtls`,
+`srtp` and `sframe` use it; `replay_receive_laws` holds its property laws.
 
 A Window is an opaque receive window over absolute u64 indices, as RFC 3711 §3.3.2,
 RFC 6347 §4.1.2.6 and RFC 9605 §9.3 describe it. It holds the highest committed index

@@ -128,8 +128,8 @@ TEST_DATA = {
         "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
         *[f"core/programs/{package}/{pattern}"
-          for package in ("auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "rtp",
-                          "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "turn",
+          for package in ("auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "replay",
+                          "rtp", "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "turn",
                           "webrtc_sfu", "webtransport")
           for pattern in ("*.hirsel", "hirsel.hcfg")],
         "core/programs/webrtc_sfu/cascade/*.hirsel",

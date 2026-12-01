@@ -35,7 +35,7 @@ BYTE_LAWS = ('refused_reply', 'directory_overwrite_images',
 
 
 # package_content::TOOLCHAIN in hirsel-core-driver, std aside.
-TOOLCHAIN_PACKAGES = {'store', 'doc', 'runner', 'lease_directory', 'media_bits', 'sframe', 'media_container', 'rtp', 'srtp', 'dtls',
+TOOLCHAIN_PACKAGES = {'store', 'doc', 'runner', 'lease_directory', 'media_bits', 'replay', 'sframe', 'media_container', 'rtp', 'srtp', 'dtls',
                       'stun_ice', 'turn', 'webrtc_sfu', 'rtp_jitter', 'media_record', 'platform', 'search',
                       'mcp', 'cli'}
 

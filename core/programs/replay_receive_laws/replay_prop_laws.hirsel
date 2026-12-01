@@ -62,7 +62,7 @@ fn set_key(m: Model, c: u64, idx: u64) -> u64 {
 
 /// RFC 3711 §3.3.2 over the set: above the highest committed index or with none committed
 /// is fresh; `width` or more behind it is too old; otherwise a member is a duplicate.
-fn receipt(m: Model, c: u64, idx: u64) -> std.replay.Receipt {
+fn receipt(m: Model, c: u64, idx: u64) -> replay.Receipt {
     let Some(top) = m.tops[c] else {
         return Fresh
     }
@@ -744,11 +744,11 @@ fn replay_reference_law(c: ReplayCase) -> Result[(), String] {
 
 // ---------------------------------------------------------------- the shared type's boundary
 fn boundary() -> Result[(), String] {
-    if let Error(ZeroWidth) = std.replay.window(0) {} else {
+    if let Error(ZeroWidth) = replay.window(0) {} else {
         return Error(string.from("width zero was accepted"))
     }
     let refused = result.unwrap(bound bytes 64 {
-        match std.replay.window(4096) {
+        match replay.window(4096) {
             Error(Capacity(_)) => true,
             _ => false,
         }
@@ -758,30 +758,30 @@ fn boundary() -> Result[(), String] {
     }
     // Hand-derived receipts at the top of u64, width 4096.
     let max = 0xffffffffffffffffu64
-    let mut w = result.unwrap(std.replay.window(4096))
-    let steps: Inline[(u64, std.replay.Receipt), 10] =[(max - 8192, Fresh), (max - 8191, Fresh), (
+    let mut w = result.unwrap(replay.window(4096))
+    let steps: Inline[(u64, replay.Receipt), 10] =[(max - 8192, Fresh), (max - 8191, Fresh), (
         max - 4096, Fresh), (max - 4097, Fresh), (max, Fresh), (max - 4095, Fresh), (max,
         Duplicate), (max - 4096, TooOld), (max - 4097, TooOld), (max - 4095, Duplicate)]
     for (index, wanted) in steps {
-        if std.replay.seen(w, index) != wanted || std.replay.mark(mut w, index) != wanted {
+        if replay.seen(w, index) != wanted || replay.mark(mut w, index) != wanted {
             return Error(string.from("a receipt near the top of u64"))
         }
     }
-    if std.replay.top(w) != Some(max) {
+    if replay.top(w) != Some(max) {
         return Error(string.from("top near the top of u64"))
     }
     let copy_refused = result.unwrap(bound bytes 64 {
-        match std.replay.try_copy(w) {
+        match replay.try_copy(w) {
             Error(_) => true,
             Ok(_) => false,
         }
     })
-    if !copy_refused || std.replay.seen(w, max - 4095) != Duplicate {
+    if !copy_refused || replay.seen(w, max - 4095) != Duplicate {
         return Error(string.from("a refused copy changed its source"))
     }
-    let mut snapshot = result.unwrap(std.replay.try_copy(w))
-    let _ = std.replay.mark(mut snapshot, max - 1)
-    if std.replay.seen(w, max - 1) != Fresh || std.replay.seen(snapshot, max - 1) != Duplicate {
+    let mut snapshot = result.unwrap(replay.try_copy(w))
+    let _ = replay.mark(mut snapshot, max - 1)
+    if replay.seen(w, max - 1) != Fresh || replay.seen(snapshot, max - 1) != Duplicate {
         return Error(string.from("a copy shares receipts with its source"))
     }
     Ok(())

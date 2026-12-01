@@ -232,7 +232,7 @@ pub fn unprotect_rtp(mut s: Session, mut buf: Bytes) -> Result[Opened, SrtpError
         let _ = packet.open(s.rtp, int.widen(header.ssrc), index, mut buf, 0, header.end,
             extra) ?=> |take e| opened_error(e)
     }
-    let _ = std.replay.mark(mut stream.rtp.receipts, index)
+    let _ = replay.mark(mut stream.rtp.receipts, index)
     commit_receive(mut s, header.ssrc, live, take stream)?
     Ok(Opened(length: list.len(buf), ssrc: header.ssrc, index))
 }
@@ -297,7 +297,7 @@ pub fn unprotect_rtcp(mut s: Session, mut buf: Bytes) -> Result[u64, SrtpError] 
     if clear_gcm {
         list.truncate(mut buf, plain_length)
     }
-    let _ = std.replay.mark(mut stream.rtcp.receipts, index)
+    let _ = replay.mark(mut stream.rtcp.receipts, index)
     commit_receive(mut s, ssrc, live, take stream)?
     Ok(plain_length)
 }

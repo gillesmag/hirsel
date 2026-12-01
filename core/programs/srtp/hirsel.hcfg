@@ -9,6 +9,7 @@ pkg_v1.Package(
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("replay", Path(package: "replay", major: 1, path: "../replay", authority: [])),
         ("rtp", Path(package: "rtp", major: 1, path: "../rtp", authority: [])),
     ],
     tests: Some(Tests(

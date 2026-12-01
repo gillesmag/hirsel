@@ -4,6 +4,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("h3_wire.hirsel", "h3_wire"),
+        ("field_coding.hirsel", "field_coding"),
         ("qpack_tables.hirsel", "qpack"),
         ("qpack.hirsel", "qpack"),
         ("endpoint.hirsel", "webtransport"),

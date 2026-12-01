@@ -29,7 +29,7 @@ edges = ["std@1", "store@1"]
 id = "dtls@1"
 version = "1.0.0"
 source = "member:dtls"
-edges = ["std@1"]
+edges = ["replay@1", "std@1"]
 
 [[package]]
 id = "effect@1"
@@ -101,7 +101,7 @@ edges = ["std@1"]
 id = "hirsel.ai/replay_receive_laws@1"
 version = "1.0.0"
 source = "member:replay_receive_laws"
-edges = ["dtls@1", "rtp@1", "sframe@1", "srtp@1", "std@1"]
+edges = ["dtls@1", "replay@1", "rtp@1", "sframe@1", "srtp@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/runner_fixtures@1"
@@ -260,6 +260,12 @@ source = "member:quic"
 edges = ["std@1"]
 
 [[package]]
+id = "replay@1"
+version = "1.0.0"
+source = "member:replay"
+edges = ["std@1"]
+
+[[package]]
 id = "reservation@1"
 version = "1.0.0"
 source = "member:reservation"
@@ -293,13 +299,13 @@ edges = ["std@1", "store@1"]
 id = "sframe@1"
 version = "1.0.0"
 source = "member:sframe"
-edges = ["media_bits@1", "std@1"]
+edges = ["media_bits@1", "replay@1", "std@1"]
 
 [[package]]
 id = "srtp@1"
 version = "1.0.0"
 source = "member:srtp"
-edges = ["rtp@1", "std@1"]
+edges = ["replay@1", "rtp@1", "std@1"]
 
 [[package]]
 id = "std@1"
