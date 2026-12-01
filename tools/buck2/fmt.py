@@ -281,7 +281,8 @@ def run(argv):
         docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
                 or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
                                   cwd=ROOT).returncode
-                or check_settings_reference())
+                or check_settings_reference()
+                or subprocess.run([sys.executable, str(ROOT / 'tools/doc_gate.py')], cwd=ROOT).returncode)
         if docs or not check_runners(ROOT):
             return docs or 1
         return check_compiler_metadata() or check_cases(changed_cases())

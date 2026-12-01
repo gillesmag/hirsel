@@ -272,11 +272,10 @@ impl CheckProduct {
     pub fn render_refusal(&self, refusal: &Refusal) -> io::Result<String> {
         use std::fmt::Write;
 
-        let mut text = format!(
-            "{}: {} {}",
-            self.render_site(&refusal.primary)?,
-            refusal.rule,
-            refusal.message
+        let mut text = headline(
+            &self.render_site(&refusal.primary)?,
+            &refusal.rule,
+            &refusal.message,
         );
         for cause in &refusal.causal {
             write!(
@@ -727,6 +726,11 @@ impl DiagnosticPaths {
             format!("{path}:{line}:{column}-{end_line}:{end_column}")
         }
     }
+}
+
+/// A refusal's first line: its primary site, rule code and message.
+pub fn headline(site: &str, rule: &str, message: &str) -> String {
+    format!("{site}: {rule} {message}")
 }
 
 /// Source snapshots used to render PROG-7 sites, including request record hits.

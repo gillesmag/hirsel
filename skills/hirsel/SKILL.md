@@ -18,10 +18,15 @@ and repeat each `mut` and `take` mode at the call site.
 
 1. Write the code. Start a package with `hirsel new app` (`--lib` for a library).
 2. Run `hirsel check` in the package directory. Each refusal starts with one line naming its
-   rule code and primary site:
+   rule code and primary site. For this `main.hirsel`, it prints the line after it:
 
-   ```text
-   ./main.hirsel:2:32-34: <RULE> a moving place is passed as `take xs`
+   ```hirsel
+   fn eat(take xs: List[u64]) {}
+   fn f(take xs: List[u64]) { eat(xs) } // refused: OWN-7
+   ```
+
+   ```text check
+   ./main.hirsel:2:32-34: OWN-7 a moving place is passed as `take xs`
    ```
 
 3. Read the rule code and the span first, then the message. For automation,

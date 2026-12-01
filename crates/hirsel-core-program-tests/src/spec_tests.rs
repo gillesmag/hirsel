@@ -1,5 +1,6 @@
 //! Check the source and output in the spec without maintaining a second fixture corpus.
 use crate::{Checked, library_manifest, package, repo, std_manifest};
+use hirsel_core_driver::diagnostics::{DiagnosticPaths, headline};
 use hirsel_core_driver::{SourceSite, line_column};
 use hirsel_core_eval as eval;
 use hirsel_core_ids::{DefPath, PackageId};
@@ -30,7 +31,11 @@ struct Fence {
     /// The packages besides `core` the fence names, each loaded with its dependencies.
     libraries: BTreeSet<&'static str>,
     entry: bool,
+    /// The `// refused: RULE` markers: the fence must be refused with exactly these rules.
     rules: BTreeSet<String>,
+    /// A following `text check` fence: its Markdown line and the refusal headlines it
+    /// quotes, which must equal the live ones.
+    quoted: Option<(usize, String)>,
     run: Option<Run>,
 }
 
@@ -59,13 +64,14 @@ impl Fence {
 
 type Lines<'a> = std::iter::Enumerate<std::str::SplitInclusive<'a, char>>;
 
-fn body(lines: &mut Lines<'_>, location: &str) -> String {
+/// A fence's body, less the opening fence's indentation (as in CommonMark).
+fn body(lines: &mut Lines<'_>, indent: &str, location: &str) -> String {
     let mut source = String::new();
     for (_, line) in lines {
         if line.trim() == "```" {
             return source;
         }
-        source.push_str(line);
+        source.push_str(line.strip_prefix(indent).unwrap_or(line));
     }
     panic!("{location}: unclosed fence");
 }
@@ -79,7 +85,8 @@ fn expected_run(lines: &mut Lines<'_>, location: &str) -> Run {
         "```text",
         "{location}: expected stdout fence"
     );
-    let stdout = body(lines, location);
+    let indent = &output[..output.len() - output.trim_start().len()];
+    let stdout = body(lines, indent, location);
     let (_, outcome) = lines
         .find(|(_, line)| !line.trim().is_empty())
         .unwrap_or_else(|| panic!("{location}: missing outcome"));
@@ -198,38 +205,71 @@ const LIBRARIES: [&str; 7] = [
     "sqlite",
 ];
 
-/// The Markdown files besides `docs/spec/*.md` whose fences this harness checks, with
-/// whether their fences start from `hirsel new` (which declares std). The skill's
-/// primer is generated from `docs/PRIMER.md` (`tools/skill_primer.py`) and the
-/// `core/std/api` recipes compile under `core/tools/check_std_api_recipes.py`.
-const DOCUMENTS: [(&str, bool); 15] = [
-    ("README.md", false),
-    ("docs/PRIMER.md", true),
-    ("docs/COOKBOOK.md", true),
-    ("docs/examples.md", false),
-    ("docs/coverage.md", false),
-    ("docs/internal/containment-generator.md", false),
-    ("core/std/API.md", true),
-    ("core/programs/auth/README.md", false),
-    ("core/programs/ffi_laws/VERIFICATION.md", false),
-    ("core/programs/rtp_jitter/README.md", false),
-    ("core/programs/runner/RUNNER-SPEC.md", false),
-    ("core/programs/search/README.md", false),
-    ("core/programs/store/MODULES.md", false),
-    ("core/programs/store/STORE-SPEC.md", false),
-    ("crates/hirsel-cli/src/package_add/VERIFICATION.md", false),
-];
+/// The registry of gated documents; `tools/doc_gate.py` checks that it is complete.
+const REGISTRY: &str = "docs/gated-documents.txt";
+
+/// The registry's entries for existing files: each path with its gates.
+fn registry() -> Vec<(PathBuf, Vec<String>)> {
+    let registry = fs::read_to_string(repo().join(REGISTRY)).unwrap();
+    registry
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let path = repo().join(words.next().unwrap());
+            path.is_file()
+                .then(|| (path, words.map(str::to_owned).collect()))
+        })
+        .collect()
+}
+
+/// The Markdown files besides `docs/spec/*.md` whose fences this harness checks: the
+/// registry's `fences` entries, and its `fences-std` ones, whose fences start from
+/// `hirsel new` (which declares std).
+fn documents() -> Vec<(bool, PathBuf)> {
+    let mut documents = Vec::new();
+    for (path, gates) in registry() {
+        for gate in gates {
+            if gate == "fences" || gate == "fences-std" {
+                documents.push((gate == "fences-std", path.clone()));
+            }
+        }
+    }
+    documents
+}
+
+/// The file a quoted refusal names: the `main.hirsel` that `hirsel new` writes.
+const QUOTED_FILE: &str = "./main.hirsel";
 
 fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) -> Vec<Fence> {
     let markdown = fs::read_to_string(path).unwrap();
     let mut lines = markdown.split_inclusive('\n').enumerate();
-    let mut fences = Vec::new();
+    let mut fences: Vec<Fence> = Vec::new();
+    // The last fence, while only blank lines follow it.
+    let mut after_fence = None;
     while let Some((at, line)) = lines.next() {
         let Some(info) = line.trim().strip_prefix("```") else {
+            if !line.trim().is_empty() {
+                after_fence = None;
+            }
             continue;
         };
+        let indent = &line[..line.len() - line.trim_start().len()];
         let location = format!("{}:{}", path.display(), at + 1);
-        let source = body(&mut lines, &location);
+        let source = body(&mut lines, indent, &location);
+        if info == "text check" {
+            match fences.last_mut() {
+                Some(fence) if after_fence == Some(fence.line) && !fence.rules.is_empty() => {
+                    fence.quoted = Some((at + 1, source));
+                }
+                _ => failures.push(format!(
+                    "{location}: a `text check` fence must directly follow a refusing hirsel fence"
+                )),
+            }
+            after_fence = None;
+            continue;
+        }
+        after_fence = None;
         let signature_module = info.strip_prefix("hirsel signatures ");
         let context = info.strip_prefix("hirsel in ").map(|module| {
             let (name, path) = module
@@ -301,7 +341,7 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
                 source[token.span.start as usize..token.span.end as usize]
                     .strip_prefix("// refused:")
             })
-            .filter_map(|comment| {
+            .map(|comment| {
                 let rule = comment
                     .split_whitespace()
                     .next()
@@ -313,7 +353,7 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
                         && !number.is_empty()
                         && number.bytes().all(|c| c.is_ascii_digit())
                 }) {
-                    Some(rule.to_owned())
+                    rule.to_owned()
                 } else {
                     panic!("{location}: expected a rule ID after // refused:");
                 }
@@ -358,8 +398,10 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
             unbuilt,
             entry,
             rules,
+            quoted: None,
             run,
         });
+        after_fence = Some(at + 2);
     }
     fences
 }
@@ -445,8 +487,21 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     let checked = Checked::check(CorpusManifest { core, packages }, files, entry.clone());
     let product = &checked.product;
     let mut seen = BTreeSet::new();
+    let mut headlines = BTreeMap::<String, Vec<String>>::new();
     for diagnostic in product.machine_diagnostics().unwrap() {
         let fence = origins.get(&diagnostic.primary.module).copied();
+        if let Some(fence) = fence {
+            let site = DiagnosticPaths::default().render_span(
+                Path::new(QUOTED_FILE),
+                None,
+                fence.source.as_bytes(),
+                diagnostic.primary.span,
+            );
+            headlines
+                .entry(diagnostic.primary.module.clone())
+                .or_default()
+                .push(headline(&site, diagnostic.rule, diagnostic.message));
+        }
         if fence.is_some_and(|f| f.rules.contains(diagnostic.rule)) {
             seen.insert((diagnostic.primary.module, diagnostic.rule));
         } else {
@@ -464,7 +519,23 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     for (module, fence) in &origins {
         for rule in &fence.rules {
             if !seen.contains(&(module.clone(), rule.as_str())) {
-                failures.push((Some(fence), format!("{}: missing {rule}", fence.location())));
+                let location = fence.location();
+                failures.push((
+                    Some(fence),
+                    format!("{location}: stale marker: the fence is not refused with {rule}"),
+                ));
+            }
+        }
+        if let Some((line, quoted)) = &fence.quoted {
+            let live = headlines
+                .get(module)
+                .map_or(String::new(), |lines| lines.join("\n"));
+            if quoted.trim_end() != live {
+                let path = fence.path.display();
+                failures.push((
+                    Some(fence),
+                    format!("{path}:{line}: quoted refusal differs from live output:\n{live}"),
+                ));
             }
         }
     }
@@ -665,7 +736,7 @@ fn every_live_spec_fence_checks_its_claim() {
         })
         .collect::<Vec<_>>();
     paths.sort();
-    paths.extend(DOCUMENTS.map(|(path, uses_std)| (uses_std, repo().join(path))));
+    paths.extend(documents());
     let mut failures = Vec::new();
     let fences = paths
         .iter()
