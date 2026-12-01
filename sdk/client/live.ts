@@ -45,7 +45,8 @@ const isError = (value: unknown) => value !== null && typeof value === 'object' 
 export class Client extends Session implements EventTransport {
   static async open(options: Options): Promise<Client> {
     if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
-      (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
+      (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')) ||
+      (options.stubs !== undefined && options.stubs.length !== options.wants.length))
       throw new ClientError('InvalidBindings');
     if (Object.hasOwn(options, 'deadlineMs')) throw new RangeError('Unknown client option deadlineMs');
     // A driver that does not hold this version's three record kinds is refused (sdk.md "Storage records").
@@ -104,6 +105,7 @@ export class Client extends Session implements EventTransport {
         queue: new Uint8Array(), order: pending.order, entry: pending.want, arguments: pending.args, phase: {tag: 'Persisted', value: pending.p}}});
     }
     for (const intent of restore) this.reduce({tag: 'Restore', intent});
+    this.intentsChanged();
     return {fates, changed: Object.keys(edits).length > 0};
   }
   /** Resolves once the stored installation, queues and retained failures are loaded. It never waits for a connection. */
@@ -325,6 +327,12 @@ export class Client extends Session implements EventTransport {
   pending(access?: 'arguments'): (PendingIntent | Omit<PendingIntent, 'arguments'>)[] {
     return pendingIntents(this.kernel, access === 'arguments');
   }
+  /** The stub path and decoded arguments of an intent whose entry, with its fingerprints and
+   * recovery, is one the loaded bindings name; undefined for any other entry or without `stubs`. */
+  decodeIntent(intent: Pick<PendingIntent, 'entry' | 'arguments'>): {path: string; args: unknown} | undefined {
+    const slot = this.kernel.findWant(intent.entry), stub = slot === undefined ? undefined : this.options.stubs?.[slot];
+    return stub && {path: stub.path, args: stub.args.decode(intent.arguments)};
+  }
   /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
   acknowledge(intent: bigint): Promise<void> {
     return this.enqueue(() => this.queues.acknowledge(intent));
@@ -405,7 +413,9 @@ export class Client extends Session implements EventTransport {
     if (stored) {
       let call!: QueuedCall;
       const answer = new Promise<Outcome<Uint8Array>>((resolve, reject) => { call = {...fields, failed, resolve, reject}; });
-      return Object.assign(answer, {intent, stored: this.queues.submit(call, key, host.state.order, deadlineMs, signal)});
+      const stored = this.queues.submit(call, key, host.state.order, deadlineMs, signal);
+      this.intentsChanged();
+      return Object.assign(answer, {intent, stored});
     }
     const [call, answer] = queueWaiter(this.clock, fields, signal, deadlineMs,
       (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => {}); });

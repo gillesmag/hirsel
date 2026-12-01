@@ -80,7 +80,9 @@ Result is `{tag: "Ok", value: T} | {tag: "Error", value: E}`. Nested Options
 retain every tag, including Some(None) and Some(unit). Nominal `via` types
 expose their representation type.
 
-`entries.js` exports the Want list, launch identity and `bind(client)`, whose
+`entries.js` exports the Want list, launch identity, `stub` and `bind(client)`.
+`stub` holds one `{path, args}` per Want, in Want order: the entry's stub path
+joined with `.`, such as `board.rename`, and its argument codec. `bind`'s
 result supplies `call`, `subscribe`, `subscribeDecoded` and `room` entry stubs,
 each namespaced by module: `api.call.<module>.<name>(args, options?)`,
 `api.subscribe.<module>.<name>`, `api.subscribeDecoded.<module>.<name>` and
@@ -94,7 +96,11 @@ returns every namespace from `bind` together with `http`, `observe`,
 `whenReady` and `close`. Under the [offline queue](#offline-queue) it also
 returns `whenOpen`, `pending` and `acknowledge`.
 It accepts the same options as `Client.open`, including `socket`, with browser
-storage, the generated bindings and same-origin endpoints supplied by default.
+storage, the generated bindings, `stubs: stub` and same-origin endpoints
+supplied by default. `Client.open` takes `stubs`, one per Want, to decode stored
+intents for [L3 reconciliation](#l3-reconciliation), and refuses a list of
+another length with `InvalidBindings`. A client opened without `stubs` decodes no
+stored intent, so each of its intents shows only as pending.
 
 The production profile is the default. It requires an HTTPS page and endpoint
 with the same origin and a `credential` source for Hello bytes.
@@ -512,9 +518,6 @@ belongs to the member: the relay forwards a state when it arrives, and a browser
 publishes from its own frame clock.
 
 ### L3 reconciliation
-
-*Not built: the preview registry and the projection of restored intents. The
-built adapter takes one projection per pending call.*
 
 Use the `@hirsel/client/signals` adapter to project pending intents over a
 subscription. Track the committed handle with `signals(client, options).track(handle,

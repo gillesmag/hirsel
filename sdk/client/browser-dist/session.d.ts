@@ -52,6 +52,7 @@ export declare abstract class Session {
     protected publications: PublicationDriver;
     protected readonly intentPrefix: bigint;
     protected readonly stateListeners: Set<(state: State, lastCloseCode?: number) => void>;
+    protected readonly intentListeners: Set<() => void>;
     protected nextIntent: bigint;
     protected makeSubscriptions(): Subscriptions;
     protected calls: Set<QueuedCall>;
@@ -69,6 +70,10 @@ export declare abstract class Session {
     protected setState(state: State): void;
     /** Reports each later change of `state`, with the close code that caused it when there is one. */
     observeState(listener: (state: State, lastCloseCode?: number) => void): () => void;
+    /** Reports each stored intent the host submits or withdraws and each set of intents loaded from
+     * storage, before the call returns. A Fate reaches observers in its publication instead. */
+    observeIntents(listener: () => void): () => void;
+    protected intentsChanged(): void;
     protected unavailable(error: unknown): Promise<void>;
     protected installation<T>(fn: (state: Installation) => Promise<T>): Promise<T | undefined>;
     protected installationLock<T>(fn: () => Promise<T>): Promise<T>;

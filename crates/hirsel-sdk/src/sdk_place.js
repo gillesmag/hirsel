@@ -1,6 +1,6 @@
 import {BrowserStorage} from '../client/durable-browser.js';
 import {Client, ClientError} from '../client/live.js';
-import {bind, identity, kind, want} from './entries.js';
+import {bind, identity, kind, stub, want} from './entries.js';
 
 /**
  * Decode auth.Challenge.challenge before passing it to navigator.credentials.
@@ -35,7 +35,7 @@ export async function openPlace(path, options = {}) {
   const {
     url: socketUrl = socket.href, http: httpOptions = {url: url.href},
     crashDurable = true, storage,
-    wants = want, kinds = kind, identity: expected = identity, ...forwarded
+    wants = want, kinds = kind, stubs = stub, identity: expected = identity, ...forwarded
   } = clientOptions;
   const socketEndpoint = new URL(socketUrl);
   const httpUrl = new URL(httpOptions.url);
@@ -69,7 +69,7 @@ export async function openPlace(path, options = {}) {
 
   const httpOptionsForClient = {...httpOptions, url: httpUrl.href, fetch: send};
   const connection = await Client.open({
-    ...forwarded, crashDurable, url: socketUrl, storage: installStorage, wants, kinds, identity: expected,
+    ...forwarded, crashDurable, url: socketUrl, storage: installStorage, wants, kinds, stubs, identity: expected,
     http: httpOptionsForClient,
   });
   client = connection;

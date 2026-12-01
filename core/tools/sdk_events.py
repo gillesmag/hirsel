@@ -74,9 +74,9 @@ import {{Client}} from '../client/live.js';
 import {{MemoryStorage}} from '../client/memory.js';
 import {{Frame}} from '../client/protocol/frame.js';
 import {{signals}} from '../client/signals.js';
-import {{bind, want, kind}} from './entries.js';
+import {{bind, want, kind, stub}} from './entries.js';
 import {{eventBatches}} from {source};
-await eventBatches({{Client, MemoryStorage, Frame, bind, want, kind, signals}});
+await eventBatches({{Client, MemoryStorage, Frame, bind, want, kind, stub, signals}});
 console.log('SDK events and connection queue passed in Node');
 """)
         subprocess.run(['node', entry], check=True, cwd=work)
@@ -111,9 +111,9 @@ try {{
     await Promise.all([
       import('/sdk/client/live.js'), import('/sdk/client/memory.js'),
       import('/sdk/client/protocol/frame.js'), import('/sdk/client/signals.js'), import('/sdk/board/entries.js'),
-    ]).then(async ([{{Client}}, {{MemoryStorage}}, {{Frame}}, {{signals}}, {{bind, want, kind}}]) => {{
+    ]).then(async ([{{Client}}, {{MemoryStorage}}, {{Frame}}, {{signals}}, {{bind, want, kind, stub}}]) => {{
       const {{eventBatches}} = await import('/events.mjs');
-      await eventBatches({{Client, MemoryStorage, Frame, bind, want, kind, signals}});
+      await eventBatches({{Client, MemoryStorage, Frame, bind, want, kind, stub, signals}});
     }});
     const [board, other] = await Promise.all([import('/sdk/board/place.js'), import('/sdk/other/place.js')]);
     const refusal = async (path, options) => {{

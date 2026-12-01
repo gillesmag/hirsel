@@ -46,6 +46,7 @@ interface Host {
         fate: Fate;
         call?: Waiter;
     }): void;
+    withdrawn(): void;
     enqueue(fn: () => Promise<void>): Promise<void>;
     expired(item: Item): Promise<void>;
     pump(): void;

@@ -2,8 +2,15 @@
  * @import {Change, Frozen, ImageChange, ImageEdits, ImageSlots, ImageState, RowChange, Sub, Subscription} from './image.js'
  */
 import { applyImage, freezeDecoded, invalidation, key, sameImageValue, slotEdits, subscriptionHandle, subscriptionReader } from './image.js';
+import { equal } from './bindings.js';
 /**
- * @import {PendingCall, Publication, Publications} from './publication.js'
+ * @import {Want} from './protocol/frame.js'
+ */
+/**
+ * @import {PendingIntent} from './protocol/step.js'
+ */
+/**
+ * @import {Publication, Publications} from './publication.js'
  */
 /**
  * @typedef {{ get<V, Slots extends object, Keys extends Record<keyof Slots, unknown>, S extends keyof Slots>(
@@ -17,11 +24,25 @@ import { applyImage, freezeDecoded, invalidation, key, sameImageValue, slotEdits
  */
 /**
  * @typedef {{
+  // Absent once the intent succeeded: only its edits and touched handles wait for their repairs.
   project?: (projection: Projection) => void;
-  domainError?: () => boolean;
+  readonly order: bigint;
   touches: Set<View>;
   last: Layer;
 }} Preview
+ */
+/**
+ * @typedef {<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(
+  handle: Subscription<V, Slots, Keys>) => Subscription<V, Slots, Keys>} Live
+ */
+/**
+ * @typedef {(args: any, projection: Projection, live: Live) => void} PreviewFn
+ */
+/**
+ * @typedef {{ readonly previews?: Readonly<Record<string, PreviewFn>>; readonly onError?: (error: unknown) => void }} SignalOptions
+ */
+/**
+ * @typedef {Publications & { pending(access: 'arguments'): PendingIntent[]; decodeIntent(intent: PendingIntent): {path: string; args: unknown} | undefined; observeIntents(listener: () => void): () => void }} PreviewSession
  */
 /**
  * @param {Layer} layer
@@ -144,6 +165,9 @@ function applyProjection(preview, layer, handles) {
   codec: Sub['codec'];
   active: boolean;
   handle: number;
+  want?: Want;
+  args?: Uint8Array;
+  signal?: object;
   notify(change: ImageChange): void;
 }} View
  */
@@ -193,12 +217,18 @@ function reconcile(view, previous, next, replaced = false) {
         ...(changedValue && { value: Object.freeze({ ...(image && { old: image.value.decoded }), new: value.decoded }) }),
         rows: Object.freeze(rows) });
 }
-/** Session adapter. A tracked reader exposes projections while its source reader stays committed. */
-/**
- * @param {Publications} session
- * @param {(error: unknown) => void} [onError]
+const intentKey = (/**
+ * @param {Uint8Array} bytes
  */
-export function signals(session, onError) {
+(bytes) => bytes.reduce((n, byte) => n << 8n | BigInt(byte), 0n));
+/** Session adapter. A tracked reader exposes projections while its source reader stays committed.
+ * Every unsettled stored intent of an entry in `options.previews`, submitted here or restored from
+ * storage, is projected in submission order; any other intent shows only as pending. */
+/**
+ * @param {PreviewSession} session
+ * @param {SignalOptions} [arg1]
+ */
+export function signals(session, { previews: registry = {}, onError } = {}) {
     const views = (/**
      * @type {Map<number, View>}
      */
@@ -211,19 +241,88 @@ export function signals(session, onError) {
      * @type {Map<bigint, Preview>}
      */
     (new Map()));
+    // Intents whose preview threw or whose arguments did not decode: they show only as pending.
+    const dropped = (/**
+     * @type {Set<bigint>}
+     */
+    (new Set()));
     /**
      * @type {Layer}
      */
     let layer = new Map();
     /**
+     * @type {Live}
+     */
+    const live = handle => {
+        if (handles.has(handle))
+            return handle;
+        const source = subscriptionReader(handle)?.state;
+        for (const view of views.values()) {
+            if (view.signal && source?.want && view.want && view.args && source.args && equal(view.want.identity, source.want.identity) &&
+                view.want.args_fp === source.want.args_fp && view.want.result_fp === source.want.result_fp && equal(view.args, source.args)) {
+                handle.unsubscribe();
+                return (/**
+                 * @type {typeof handle}
+                 */
+                (view.signal));
+            }
+        }
+        // Inside a running projection: the new view joins this refresh.
+        return attach(handle, () => { });
+    };
+    // Projects each unsettled stored intent of a registered entry from the session's `pending`.
+    /**
+     * @returns {void}
+     */
+    function collect() {
+        const unsettled = (/**
+         * @type {Set<bigint>}
+         */
+        (new Set()));
+        for (const intent of session.pending('arguments')) {
+            if (intent.queue.length === 0 || intent.phase.tag === 'Retained')
+                continue;
+            const id = intentKey(intent.intent);
+            unsettled.add(id);
+            if (previews.has(id) || dropped.has(id))
+                continue;
+            let decoded;
+            try {
+                decoded = session.decodeIntent(intent);
+            }
+            catch (error) {
+                dropped.add(id);
+                onError?.(error);
+                continue;
+            }
+            const preview = decoded && Object.hasOwn(registry, decoded.path) ? registry[decoded.path] : undefined;
+            if (!preview) {
+                dropped.add(id);
+                continue;
+            }
+            const { args } = (/**
+             * @type {{ path: string; args: unknown; }}
+             */
+            (decoded));
+            previews.set(id, { project: projection => preview(args, projection, live), order: intent.order, touches: new Set(), last: new Map() });
+        }
+        for (const [id, preview] of previews)
+            if (preview.project && !unsettled.has(id))
+                previews.delete(id);
+        for (const id of dropped)
+            if (!unsettled.has(id))
+                dropped.delete(id);
+    }
+    /**
      * @param {Publication} [unit]
      */
     function refresh(unit) {
+        collect();
         /**
          * @type {Layer}
          */
         const next = new Map();
-        const inOrder = [...previews].sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1);
+        const inOrder = [...previews].sort(([, a], [, b]) => a.order < b.order ? -1 : a.order === b.order ? 0 : 1);
         for (const [id, preview] of inOrder) {
             if (!preview.project) {
                 if ([...preview.touches].every(view => !view.active || view.committed.image))
@@ -237,6 +336,7 @@ export function signals(session, onError) {
                 }
                 catch (error) {
                     previews.delete(id);
+                    dropped.add(id);
                     onError?.(error);
                 }
             }
@@ -259,23 +359,65 @@ export function signals(session, onError) {
             view.notify(change);
     }
     const stop = session.observe(unit => {
-        if (unit.tag !== 'Room') {
+        if (unit.tag !== 'Room' && unit.fates.length > 0) {
+            // A failed intent is still listed, as `Retained`; a succeeded one is not.
+            const retained = new Set(session.pending('arguments').filter(intent => intent.phase.tag === 'Retained')
+                .map(intent => intentKey(intent.intent)));
             for (const fate of unit.fates) {
                 const preview = previews.get(fate.intent);
                 if (!preview)
                     continue;
-                if (fate.outcome.tag === 'Returned' && !preview.domainError?.()) {
+                if (fate.outcome.tag === 'Returned' && !retained.has(fate.intent)) {
                     // The committed call is gone. Only the reconciliation edits and touched handles survive.
-                    previews.set(fate.intent, { touches: preview.touches, last: preview.last });
+                    previews.set(fate.intent, { order: preview.order, touches: preview.touches, last: preview.last });
                 }
                 else
                     previews.delete(fate.intent);
             }
         }
-        if ((unit.tag === 'Gap' && unit.scopeChanged) || (unit.tag === 'Ended' && unit.handle === undefined))
+        if ((unit.tag === 'Gap' && unit.scopeChanged) || (unit.tag === 'Ended' && unit.handle === undefined)) {
             previews.clear();
+            dropped.clear();
+        }
         refresh(unit);
     });
+    const stopIntents = session.observeIntents(() => refresh());
+    /**
+     * @template V
+     * @template {object} Slots
+     * @template {Record<keyof Slots, unknown>} Keys
+     * @param {Subscription<V, Slots, Keys>} sub
+     * @param {(signal: Subscription<V, Slots, Keys>, change: Change<V, Slots>) => void} receive
+     * @returns {Subscription<V, Slots, Keys>}
+     */
+    function attach(sub, receive) {
+        const reader = subscriptionReader(sub);
+        if (!reader || views.has(sub.id))
+            throw new TypeError('Expected a new session subscription');
+        /**
+         * @type {View}
+         */
+        const view = { committed: reader.state, codec: reader.codec, active: true, handle: sub.id,
+            want: reader.state.want, args: reader.state.args,
+            // A projection over a restored image is not current either.
+            get restored() { return reader.state.restored; }, notify: change => receive(signal, (/**
+             * @type {Change<V, Slots>}
+             */
+            (change))) };
+        const signal = (/**
+         * @type {typeof subscriptionHandle<V, Slots, Keys>}
+         */
+        (subscriptionHandle))(view, reader.codec, () => {
+            sub.unsubscribe();
+            views.delete(sub.id);
+            view.active = false;
+        });
+        view.signal = signal;
+        views.set(sub.id, view);
+        handles.set(signal, view);
+        handles.set(sub, view);
+        return signal;
+    }
     return {
         /**
          * @template V
@@ -286,47 +428,10 @@ export function signals(session, onError) {
          * @returns {Subscription<V, Slots, Keys>}
          */
         track(sub, receive) {
-            const reader = subscriptionReader(sub);
-            if (!reader || views.has(sub.id))
-                throw new TypeError('Expected a new session subscription');
-            // A projection over a restored image is not current either.
-            /**
-             * @type {View}
-             */
-            const view = { committed: reader.state, codec: reader.codec, active: true, handle: sub.id,
-                get restored() { return reader.state.restored; }, notify: change => receive(signal, (/**
-                 * @type {Change<V, Slots>}
-                 */
-                (change))) };
-            const signal = (/**
-             * @type {typeof subscriptionHandle<V, Slots, Keys>}
-             */
-            (subscriptionHandle))(view, reader.codec, () => {
-                sub.unsubscribe();
-                views.delete(sub.id);
-                view.active = false;
-            });
-            views.set(sub.id, view);
-            handles.set(signal, view);
-            handles.set(sub, view);
+            const signal = attach(sub, receive);
             refresh();
             return signal;
         },
-        /**
-         * @template T
-         * @param {PendingCall<T>} call
-         * @param {(projection: Projection) => void} project
-         * @returns {PendingCall<T>}
-         */
-        preview(call, project) {
-            if (previews.has(call.intent))
-                throw new TypeError('Intent already has a projection');
-            previews.set(call.intent, { project, domainError: call.domainError, touches: new Set(), last: new Map() });
-            refresh();
-            void call.catch(() => { if (previews.delete(call.intent))
-                refresh(); });
-            return call;
-        },
-        close() { stop(); previews.clear(); refresh(); },
+        close() { stop(); stopIntents(); previews.clear(); dropped.clear(); refresh(); },
     };
 }

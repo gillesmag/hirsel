@@ -131,6 +131,8 @@ export declare const invalidation: ImageChange;
 type ReaderState = ImageState & {
     active: boolean;
     handle?: number;
+    want?: Want;
+    args?: Uint8Array;
 };
 export declare function subscriptionReader(handle: object): {
     state: ReaderState;

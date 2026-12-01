@@ -50,6 +50,9 @@
  * @typedef {{ digest: Uint8Array; target: string; n_place: bigint }} Identity
  */
 /**
+ * @typedef {{ readonly path: string; readonly args: {decode(bytes: Uint8Array): unknown} }} Stub
+ */
+/**
  * @typedef {'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event'} EntryKind
  */
 // Each tuple gives the default and the largest exact value accepted by the host API.
@@ -105,7 +108,7 @@ export function resolveSettings(settings = {}) {
         imagesBytes: resolve('client.images.bytes_max') };
 }
 /**
- * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean }} Options
+ * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; stubs?: readonly Stub[]; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean }} Options
  */
 /**
  * @extends {Error}

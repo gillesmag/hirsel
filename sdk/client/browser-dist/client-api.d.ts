@@ -24,6 +24,12 @@ export interface Identity {
     target: string;
     n_place: bigint;
 }
+export interface Stub {
+    readonly path: string;
+    readonly args: {
+        decode(bytes: Uint8Array): unknown;
+    };
+}
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
 declare const clientFields: {
     readonly 'client.call.deadline_ms': readonly [30000, 4294967295];
@@ -53,6 +59,7 @@ export interface Options {
     wants: Want[];
     kinds: readonly EntryKind[];
     identity?: Identity;
+    stubs?: readonly Stub[];
     credential?: () => Promise<Uint8Array | undefined>;
     http?: HttpOptions;
     socket?: (url: string, protocol: string) => Socket;

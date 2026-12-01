@@ -169,6 +169,10 @@ export class Session {
      * @type {Set<(state: State, lastCloseCode?: number) => void>}
      */
     (new Set()));
+    intentListeners = (/**
+     * @type {Set<() => void>}
+     */
+    (new Set()));
     nextIntent = 0n;
     /**
      * @returns {Subscriptions}
@@ -251,6 +255,7 @@ export class Session {
             clock: this.clock, ageMs: settings.queueAgeMs, caller: () => this.caller, bindingFor, returnedError: options.returnedError,
             locked: fn => this.installationLock(fn), patch: (streams, queue) => this.patchStorage(streams, queue),
             reduce: event => this.reduce(event), record: delivery => this.publications.record(delivery),
+            withdrawn: () => this.intentsChanged(),
             enqueue: fn => this.enqueue(fn), pump: () => this.schedulePump(), expired: item => this.expire(item),
             leaseLost: () => this.apply({ tag: 'LeaseLost', value: this.kernel.lease ?? 0n }) });
         this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined, (cause, retried) => this.run({ tag: retried ? 'Unbound' : 'CredentialLost', cause }), work => this.enqueue(work));
@@ -354,6 +359,23 @@ export class Session {
     observeState(listener) {
         this.stateListeners.add(listener);
         return () => this.stateListeners.delete(listener);
+    }
+    /** Reports each stored intent the host submits or withdraws and each set of intents loaded from
+     * storage, before the call returns. A Fate reaches observers in its publication instead. */
+    /**
+     * @param {() => void} listener
+     * @returns {() => void}
+     */
+    observeIntents(listener) {
+        this.intentListeners.add(listener);
+        return () => this.intentListeners.delete(listener);
+    }
+    /**
+     * @returns {void}
+     */
+    intentsChanged() {
+        for (const listen of [...this.intentListeners])
+            eventCallback(listen);
     }
     /**
      * @param {unknown} error

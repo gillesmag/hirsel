@@ -273,7 +273,7 @@ const emptyMap = (/**
  */
 export const invalidation = Object.freeze({ invalidated: true, replaced: false, rows: emptyRows });
 /**
- * @typedef {ImageState & {active: boolean; handle?: number}} ReaderState
+ * @typedef {ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array}} ReaderState
  */
 const readers = (/**
  * @type {WeakMap<object, { state: ReaderState; codec: Sub["codec"]; }>}

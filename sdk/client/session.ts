@@ -58,6 +58,7 @@ export abstract class Session {
   protected publications: PublicationDriver;
   protected readonly intentPrefix = randomGeneration() & (maxU64 << 64n);
   protected readonly stateListeners = new Set<(state: State, lastCloseCode?: number) => void>();
+  protected readonly intentListeners = new Set<() => void>();
   protected nextIntent = 0n;
   protected makeSubscriptions(): Subscriptions {
     return new Subscriptions(this.kernel.findWant, {
@@ -92,6 +93,7 @@ export abstract class Session {
       clock: this.clock, ageMs: settings.queueAgeMs, caller: () => this.caller, bindingFor, returnedError: options.returnedError,
       locked: fn => this.installationLock(fn), patch: (streams, queue) => this.patchStorage(streams, queue),
       reduce: event => this.reduce(event), record: delivery => this.publications.record(delivery),
+      withdrawn: () => this.intentsChanged(),
       enqueue: fn => this.enqueue(fn), pump: () => this.schedulePump(), expired: item => this.expire(item),
       leaseLost: () => this.apply({tag: 'LeaseLost', value: this.kernel.lease ?? 0n})});
     this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined,
@@ -159,6 +161,15 @@ export abstract class Session {
   observeState(listener: (state: State, lastCloseCode?: number) => void): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
+  }
+  /** Reports each stored intent the host submits or withdraws and each set of intents loaded from
+   * storage, before the call returns. A Fate reaches observers in its publication instead. */
+  observeIntents(listener: () => void): () => void {
+    this.intentListeners.add(listener);
+    return () => this.intentListeners.delete(listener);
+  }
+  protected intentsChanged(): void {
+    for (const listen of [...this.intentListeners]) eventCallback(listen);
   }
   protected async unavailable(error: unknown): Promise<void> {
     if (this.phase.tag === 'Closed') return;

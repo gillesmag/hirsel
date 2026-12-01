@@ -88,7 +88,7 @@ The step may coalesce state to the latest value, because only the latest matters
 
 ## 6. Pending and preview
 
-*Not built: law Q5: the built step takes one projection per call. Two limits of the built queue: the count and byte bounds cover the intents the client holds, its own queues and those it adopted, and not the intents another live client of the installation holds; and a client adopts queues when it opens and when its Caller changes, not while it runs.*
+*Two limits of the built queue: the count and byte bounds cover the intents the client holds, its own queues and those it adopted, and not the intents another live client of the installation holds; and a client adopts queues when it opens and when its Caller changes, not while it runs.*
 
 Core exposes bounded `pending` data: each intent's identity, queue, submission order, entry, arguments and phase. The phase is `Queued`, `Preparing`, `Persisted(p)`, `Sent(p)` or `Retained(outcome)`, where `p` is the intent's position on its stream and `outcome` is the `FateOutcome` that ended it. The host reads the arguments only with authorization. The publication that delivers an intent's Fate, including a Fate the step decided, either retires the intent or moves it to `Retained`. A storage driver that groups writes must preserve this publication boundary.
 

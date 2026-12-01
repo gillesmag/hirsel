@@ -81,7 +81,8 @@ export class Client extends Session {
      * @returns {Promise<Client>}
      */
     static async open(options) {
-        if (options.kinds.length !== options.wants.length || options.wants.some((want, i) => (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
+        if (options.kinds.length !== options.wants.length || options.wants.some((want, i) => (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')) ||
+            (options.stubs !== undefined && options.stubs.length !== options.wants.length))
             throw new ClientError('InvalidBindings');
         if (Object.hasOwn(options, 'deadlineMs'))
             throw new RangeError('Unknown client option deadlineMs');
@@ -168,6 +169,7 @@ export class Client extends Session {
         }
         for (const intent of restore)
             this.reduce({ tag: 'Restore', intent });
+        this.intentsChanged();
         return { fates, changed: Object.keys(edits).length > 0 };
     }
     /** Resolves once the stored installation, queues and retained failures are loaded. It never waits for a connection. */
@@ -528,6 +530,16 @@ export class Client extends Session {
     pending(access) {
         return pendingIntents(this.kernel, access === 'arguments');
     }
+    /** The stub path and decoded arguments of an intent whose entry, with its fingerprints and
+     * recovery, is one the loaded bindings name; undefined for any other entry or without `stubs`. */
+    /**
+     * @param {Pick<PendingIntent, 'entry' | 'arguments'>} intent
+     * @returns {{path: string; args: unknown} | undefined}
+     */
+    decodeIntent(intent) {
+        const slot = this.kernel.findWant(intent.entry), stub = slot === undefined ? undefined : this.options.stubs?.[slot];
+        return stub && { path: stub.path, args: stub.args.decode(intent.arguments) };
+    }
     /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
     /**
      * @param {bigint} intent
@@ -680,7 +692,9 @@ export class Client extends Session {
              * @type {Promise<Outcome<Uint8Array<ArrayBufferLike>>>}
              */
             (new Promise((resolve, reject) => { call = { ...fields, failed, resolve, reject }; })));
-            return Object.assign(answer, { intent, stored: this.queues.submit(call, key, host.state.order, deadlineMs, signal) });
+            const stored = this.queues.submit(call, key, host.state.order, deadlineMs, signal);
+            this.intentsChanged();
+            return Object.assign(answer, { intent, stored });
         }
         const [call, answer] = queueWaiter(this.clock, fields, signal, deadlineMs, (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => { }); });
         this.calls.add(call);
@@ -1523,7 +1537,7 @@ export class Client extends Session {
          * @type {Sub}
          */
         ((/**
-         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; }; codec: Sub["codec"]; }}
+         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; want?: Want; args?: Uint8Array; }; codec: Sub["codec"]; }}
          */
         (subscriptionReader(handle))).state)));
         return handle;

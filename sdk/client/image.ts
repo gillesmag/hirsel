@@ -190,7 +190,7 @@ const emptyRows: readonly never[] = Object.freeze([]);
 const emptyMap: ReadonlyMap<string, never> = new Map<string, never>();
 export const invalidation: ImageChange = Object.freeze({invalidated: true, replaced: false, rows: emptyRows});
 
-type ReaderState = ImageState & {active: boolean; handle?: number};
+type ReaderState = ImageState & {active: boolean; handle?: number; want?: Want; args?: Uint8Array};
 const readers = new WeakMap<object, {state: ReaderState; codec: Sub['codec']}>();
 export function subscriptionReader(handle: object) { return readers.get(handle); }
 

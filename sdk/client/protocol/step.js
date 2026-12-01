@@ -28,4 +28,4 @@ export const StepEffect = makeCodec([19,47], definitions);
 export const Completion = makeCodec([19,48], definitions);
 export const StepInput = makeCodec([19,49], definitions);
 export const StepOutput = makeCodec([19,50], definitions);
-export const clientContractDigest = "7e3b4f89c8fcff0663c3771a82238322804fec380ca32be46dbae032bd9bfead";
+export const clientContractDigest = "d793ef6c20f359f3a059835e8e75503dabf37ffecf49c0317c72d9c9ffc7308d";

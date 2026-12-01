@@ -39,7 +39,7 @@ import { intentBytes } from './publication-driver.js';
  * @typedef {{ readonly edits: QueueEdits; readonly restore: PendingIntent[]; readonly fates: Fate[] }} Adopted
  */
 /**
- * @typedef {{ readonly storage: Storage; readonly scope: InstallationScope; readonly clock: Clock; readonly ageMs: number; caller(): Caller | null; bindingFor(want: Want): Binding | undefined; returnedError?: (want: Want, bytes: Uint8Array) => boolean; locked<T>(fn: () => Promise<T>): Promise<T>; patch(streams: StreamEdits, queue: QueueEdits): Promise<boolean>; reduce(event: KernelEvent): Transition; record(delivery: {fate: Fate; call?: Waiter}): void; enqueue(fn: () => Promise<void>): Promise<void>; expired(item: Item): Promise<void>; pump(): void; leaseLost(): Promise<void> }} Host
+ * @typedef {{ readonly storage: Storage; readonly scope: InstallationScope; readonly clock: Clock; readonly ageMs: number; caller(): Caller | null; bindingFor(want: Want): Binding | undefined; returnedError?: (want: Want, bytes: Uint8Array) => boolean; locked<T>(fn: () => Promise<T>): Promise<T>; patch(streams: StreamEdits, queue: QueueEdits): Promise<boolean>; reduce(event: KernelEvent): Transition; record(delivery: {fate: Fate; call?: Waiter}): void; withdrawn(): void; enqueue(fn: () => Promise<void>): Promise<void>; expired(item: Item): Promise<void>; pump(): void; leaseLost(): Promise<void> }} Host
  */
 const silent = () => { };
 /**
@@ -507,6 +507,7 @@ export class Queues {
             return;
         this.forget(item);
         this.host.reduce({ tag: 'Forget', intents: [item.record.intent] });
+        this.host.withdrawn();
         this.detach(item, reason);
         this.host.pump();
     }

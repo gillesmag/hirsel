@@ -557,6 +557,15 @@ fn generate_with_frame(
     for entry in &ir.entries {
         entries.push_str(&format!("{},", json!(entry.kind())));
     }
+    // Each entry's stub path and argument codec, so a preview registry keyed by stub path can
+    // decode a stored intent that no caller of this process submitted (sdk.md "L3 reconciliation").
+    entries.push_str("]);\n/** @type {typeof import('./entries.js').stub} */\nexport const stub = Object.freeze([");
+    for (i, entry) in ir.entries.iter().enumerate() {
+        entries.push_str(&format!(
+            "{{path:{},args:codec.Args{i}}},",
+            json!(entry.path.join("."))
+        ));
+    }
     entries.push_str(&format!(
         "]);\n/** @param {{import('../client/live.js').{transport}}} client */\nexport function bind(client) {{\n"
     ));
@@ -690,7 +699,7 @@ fn generate_with_frame(
            import('../client/live.js').SubscriptionCodec<V, Record<string, ProjectionRow>, Record<string, unknown>>;\n"
     };
     let entry_dts = format!(
-        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: 'table' | 'index' | 'cell' | 'log' | 'blobs' | 'seqtable'}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\n{query_codec}export function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
+        "import type * as codec from './codec.js';\nimport type {{CallOptions, Option, Outcome, LiveRoom, RoomHandlers, Subscription, PendingCall, {transport}, Want}} from '../client/live.js';\nexport const identity: {{readonly digest: Uint8Array; readonly target: string; readonly n_place: bigint}};\nexport const want: Want[];\nexport const recovery: ReadonlyArray<'recovered' | 'unrecovered' | 'participating' | null>;\nexport const kind: ReadonlyArray<'compute' | 'transact' | 'query' | 'granted' | 'room'{event_kind}>;\nexport const tables: ReadonlyArray<{{name: string; id: number; owner: number; kind: 'table' | 'index' | 'cell' | 'log' | 'blobs' | 'seqtable'}}>;\nexport const stub: ReadonlyArray<{{readonly path: string; readonly args: {{decode(bytes: Uint8Array): unknown}}}}>;\nexport type DecodedRow<S, K, V> = {{slot: S; key: K; value: Option<V>}};\n{query_codec}export function bind(client: {transport}): {{call: {}; subscribe: {}; subscribeDecoded: {}; room: {} }};\n",
         calls.render(),
         subscriptions.render(),
         decoded.render(),

@@ -1,6 +1,6 @@
 // E6 oracle: DESIGN §1 and the 3718 version-v transcript. A Complete carries
 // the unit value and cannot carry occurrences. A commit can deliver equal payloads twice.
-export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind, signals}) {
+export async function eventBatches({Client, MemoryStorage, Frame, bind, want, kind, stub, signals}) {
   function equal(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -78,7 +78,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   const settle = async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
   };
-  const client = await Client.open({url: 'ws://test', frame: Frame, wants: want, kinds: kind,
+  const client = await Client.open({url: 'ws://test', frame: Frame, wants: want, kinds: kind, stubs: stub,
     storage: new MemoryStorage(), socket, credential: async () => bytes(...new Uint8Array(16)),
     open: {required: [{tag: 'SessionMemory'}], hard: {bytes: 65536n, work: 8192n},
       reserve: {bytes: 1024n, work: 256n}},
@@ -103,9 +103,15 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal((await Promise.all([first, second])).map(outcome => outcome.tag), ['Returned', 'Returned']);
     equal(early, [4, 5]);
     const row = sub => sub.get('chunks', 0).value?.value.value[0];
-    const adapter = signals(client);
+    let board;
+    const adapter = signals(client, {previews: {'main.toggle': (index, projection) => {
+      const data = new Uint8Array(64);
+      data[0] = 8;
+      equal(index, 3);
+      projection.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
+    }}});
     const left = api.subscribeDecoded.main.board(undefined);
-    const board = adapter.track(left, (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]));
+    board = adapter.track(left, (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]));
     const other = api.subscribeDecoded.main.board(undefined);
     client.observe(unit => {
       if (unit.tag === 'Batch') {
@@ -128,11 +134,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal(board.value().value, undefined);
     history.length = 0;
 
-    const call = adapter.preview(api.call.main.toggle(3), projection => {
-      const data = new Uint8Array(64);
-      data[0] = 8;
-      projection.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
-    });
+    const call = api.call.main.toggle(3);
     equal(history, [['change', 8, false]]);
     const held = await Promise.race([callSent, call.then(() => { throw new Error('reply before send'); })]);
     history.length = 0;

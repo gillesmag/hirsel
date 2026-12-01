@@ -35,6 +35,8 @@ interface Host {
   patch(streams: StreamEdits, queue: QueueEdits): Promise<boolean>;
   reduce(event: KernelEvent): Transition;
   record(delivery: {fate: Fate; call?: Waiter}): void;
+  // A waiting intent left the queue with no Fate.
+  withdrawn(): void;
   enqueue(fn: () => Promise<void>): Promise<void>;
   // The own deadline of a dispatched, unsettled intent passed.
   expired(item: Item): Promise<void>;
@@ -277,6 +279,7 @@ export class Queues {
     else if (!await this.host.locked(() => this.host.patch({}, {[item.key]: null}))) return;
     this.forget(item);
     this.host.reduce({tag: 'Forget', intents: [item.record.intent]});
+    this.host.withdrawn();
     this.detach(item, reason);
     this.host.pump();
   }

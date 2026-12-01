@@ -55,5 +55,5 @@
   "engines": {
     "node": ">=22"
   },
-  "clientContractDigest": "7e3b4f89c8fcff0663c3771a82238322804fec380ca32be46dbae032bd9bfead"
+  "clientContractDigest": "d793ef6c20f359f3a059835e8e75503dabf37ffecf49c0317c72d9c9ffc7308d"
 }

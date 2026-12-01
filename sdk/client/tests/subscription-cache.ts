@@ -1,5 +1,5 @@
 import type {bind} from './generated/entries.js';
-import {signals} from '@hirsel/client/signals';
+import {signals, type Projection} from '@hirsel/client/signals';
 
 type Api = ReturnType<typeof bind>;
 type Items = ReturnType<Api['subscribeDecoded']['packed_consumer']['packed_rows']>;
@@ -21,11 +21,12 @@ export function watchItem(adapter: Adapter, api: Api, id: bigint,
   });
 }
 
-export function reopenWhileCalling(adapter: Adapter, api: Api, sub: Items, id: bigint) {
-  return adapter.preview(api.call.packed_consumer.packed_reply(undefined), projection => {
+/** The `packed_consumer.packed_reply` preview: the item shows reopened until the call settles. */
+export function reopenItem(sub: Items, id: bigint) {
+  return (projection: Projection) => {
     const item = projection.get(sub, 'items', id);
     if (item?.value.tag === 'Some') {
       projection.put(sub, 'items', id, {...item, value: {tag: 'Some', value: {...item.value.value, done: false}}});
     }
-  });
+  };
 }

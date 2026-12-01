@@ -1,7 +1,7 @@
 import {Client} from './sdk/client/live.js';
 import {BrowserStorage} from './sdk/client/durable-browser.js';
 import {signals} from './sdk/client/signals.js';
-import {bind, identity, kind, want} from './sdk/board/entries.js';
+import {bind, identity, kind, stub, want} from './sdk/board/entries.js';
 
 // The Place stores the board as rows of 64 bytes, 512 boxes each, bit i & 7 of byte i >> 3.
 const TOTAL = 1_000_000;
@@ -525,7 +525,7 @@ resized.observe(mapBox);
 showFocus();
 
 const client = await Client.open({
-  url: url.href, crashDurable: true, wants: want, kinds: kind, identity, credential: async () => credential,
+  url: url.href, crashDurable: true, wants: want, kinds: kind, stubs: stub, identity, credential: async () => credential,
   storage: new BrowserStorage(),
 });
 const showState = state => {
@@ -536,8 +536,16 @@ const showState = state => {
 showState(client.state);
 client.observeState(showState);
 const api = bind(client);
-const adapter = signals(client, console.warn);
-const board = adapter.track(api.subscribeDecoded.main.board(undefined), onChange);
+// A toggle shows flipped from the calling tick, and again after a reload, until its Fate.
+const source = api.subscribeDecoded.main.board(undefined);
+const adapter = signals(client, {previews: {'main.toggle': (i, projection, live) => {
+  const board = live(source), key = i >> 9;
+  const row = projection.get(board, 'chunks', key);
+  const data = (row?.value.value ?? empty).slice();
+  data[(i >> 3) & (CHUNK - 1)] ^= 1 << (i & 7);
+  projection.put(board, 'chunks', key, {slot: 'chunks', key, value: {tag: 'Some', value: data}});
+}}, onError: console.warn});
+const board = adapter.track(source, onChange);
 client.observe(unit => {
   if (unit.tag !== 'Batch') return;
   for (const {handle, occurrence: {payload}} of unit.events) {
@@ -559,13 +567,7 @@ function toggle(i) {
 
 async function send(i) {
   try {
-    const outcome = await adapter.preview(api.call.main.toggle(i), projection => {
-      const key = i >> 9;
-      const row = projection.get(board, 'chunks', key);
-      const data = (row?.value.value ?? empty).slice();
-      data[(i >> 3) & (CHUNK - 1)] ^= 1 << (i & 7);
-      projection.put(board, 'chunks', key, {slot: 'chunks', key, value: {tag: 'Some', value: data}});
-    });
+    const outcome = await api.call.main.toggle(i);
     if (outcome.tag !== 'Returned' || outcome.value.tag !== 'Ok') {
       setNote(`Toggle failed (${outcome.value?.tag ?? outcome.tag}).`, 'bad');
     } else {

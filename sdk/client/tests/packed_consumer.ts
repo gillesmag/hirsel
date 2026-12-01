@@ -5,8 +5,8 @@ import {Client, type Installation, type Socket, type Storage, type Subscription}
 import {MemoryStorage} from '@hirsel/client/memory';
 import {NodeStorage} from '@hirsel/client/durable/node';
 import {Frame, type Part} from '@hirsel/client/frame';
-import {signals} from '@hirsel/client/signals';
-import {reopenWhileCalling, watchItem} from './subscription-cache.ts';
+import {signals, type Projection} from '@hirsel/client/signals';
+import {reopenItem, watchItem} from './subscription-cache.ts';
 
 // The generated codecs are frozen at module initialization. Observe their real methods
 // before freezing them, then restore Object.freeze before opening the client.
@@ -39,7 +39,7 @@ async function loadCodecs() {
   }
 }
 const codec = await loadCodecs();
-const {bind, identity, kind, tables, want} = await import('./generated/entries.js');
+const {bind, identity, kind, stub, tables, want} = await import('./generated/entries.js');
 
 const produced = await readFile(new URL('./payload.bin', import.meta.url));
 const replyEnd = 4 + produced.readUInt32LE();
@@ -156,7 +156,7 @@ const clientFrame = {
   },
 };
 const client = await Client.open({
-  url: 'ws://scripted', frame: clientFrame, wants: want, kinds: kind, identity,
+  url: 'ws://scripted', frame: clientFrame, wants: want, kinds: kind, stubs: stub, identity,
   socket: () => openSocket(undefined, () => { if (countExchange) wireCounts.sends++; }),
   storage: new CountedNodeStorage('state'),
 });
@@ -300,7 +300,12 @@ try {
     const item: ItemRow = {slot: 'items', key: 9007199254740993n,
       value: {tag: 'Some', value: {title: 'crème', done: true}}};
     const displayed: string[] = [];
-    const adapter = signals(client, error => diagnostic(error instanceof Error ? error : new Error(String(error))));
+    // The registered packed_reply preview runs whatever projection the step below sets.
+    let preview: ((projection: Projection) => void) | undefined;
+    const adapter = signals(client, {
+      previews: {'packed_consumer.packed_reply': (_args, projection) => preview?.(projection)},
+      onError: error => diagnostic(error instanceof Error ? error : new Error(String(error))),
+    });
     const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
       diagnostic = reject;
       const sub = watchItem(adapter, api, item.key, (current, change, text) => {
@@ -320,10 +325,12 @@ try {
       assert.deepEqual(sub.value(), {tag: 'Pending'});
     });
     assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
-    assert.deepEqual(await reopenWhileCalling(adapter, api, sub, item.key), expected);
+    preview = reopenItem(sub, item.key);
+    const reopened = api.call.packed_consumer.packed_reply(undefined);
+    assert.deepEqual(await reopened, expected);
     assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
     let ran = false;
-    assert.deepEqual(await adapter.preview(api.call.packed_consumer.packed_reply(undefined), projection => {
+    preview = projection => {
       if (false) {
         // @ts-expect-error The generated slot's key is a bigint.
         projection.put(sub, 'items', 1, item);
@@ -334,7 +341,9 @@ try {
       projection.put(sub, 'items', item.key, item);
       projection.value(sub, undefined);
       ran = true;
-    }), expected);
+    };
+    const confirmed = api.call.packed_consumer.packed_reply(undefined);
+    assert.deepEqual(await confirmed, expected);
     assert(ran);
   }
 } finally {

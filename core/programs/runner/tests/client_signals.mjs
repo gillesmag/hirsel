@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 
-export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}) {
+export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries}) {
+  // The board's calls are one entry, registered as `main.board`. Each call's argument names the
+  // projection the law gave it, so every intent has its own preview body.
+  const raw={decode:b=>b.slice()};
   async function board(second=false) {
-    const h=await setup(); await ready(h);
-    const adapter=signals(h.client,error=>h.diagnostics.push(String(error)));
+    const h=await setup(undefined,{stubs:[{path:'main.board',args:raw}]}); await ready(h);
+    const scripts=[];
+    const adapter=signals(h.client,{previews:{'main.board':(args,projection)=>scripts[args[0]]?.(projection)},
+      onError:error=>h.diagnostics.push(String(error))});
     const subscribe=()=>{
       const changes=[];
       const committed=h.client.subscribe(want,bytes(1));
@@ -22,10 +27,9 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     const done=(i,outcome=returned(8))=>{const {stream,p}=h.server.calls[i].frame;return {stream,p,outcome};};
     await emit(1,[complete(0,[row(0,1,10)],bytes(4)),...(second ? [complete(1,[row(0,1,20)])] : [])]);
     // Each call names its own queue, so the calls of one law are in flight together.
-    let queues=0;
     const call=project=>{
-      const call=h.client.call(want,bytes(8),x=>x,{queue:'q'+queues++});
-      return project ? adapter.preview(call,project) : call;
+      const n=scripts.push(project)-1;
+      return h.client.call(want,bytes(n),x=>x,{queue:'q'+n});
     };
     return {...h,...left,right,emit,done,call};
   }
@@ -55,6 +59,41 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       await emit(4,[delta(0,[row(0,3,13)])],[done(2)]);
       assert.deepEqual((await Promise.all([first,second,third])).map(x=>x.tag),Array(3).fill('Returned'));
     },
+    async preview_survives_reload() {
+      // CLIENT-SPEC §6 Q5. Two intents of the registered entry share the default queue and the
+      // second doubles what the first projected, so their order shows in the value; the third
+      // intent's entry has no preview. The Place answers none of them before the restart.
+      const note={...want,identity:bytes(9),args_fp:5n};
+      const keyed={decode:b=>({key:b[0],n:b[1]})};
+      const options={wants:[want,note],kinds:['transact','transact'],
+        stubs:[{path:'main.rename',args:keyed},{path:'main.note',args:keyed}]};
+      async function open(storage,registered) {
+        const h=await setup(storage,options);await ready(h);
+        const previews={'main.rename':({key,n},projection,live)=>{
+          const sub=live(h.client.subscribe(want,bytes(1))), previous=projection.get(sub,0,bytes(key));
+          projection.put(sub,0,bytes(key),row(0,key,(previous ? previous.value.value[0] : 0)*2+n));
+        }};
+        const subs=registered.map(on=>signals(h.client,{previews:on ? previews : {}})
+          .track(h.client.subscribe(want,bytes(1)),()=>{}));
+        await settle();
+        h.server.emit(h.server.sockets.at(-1),batch(1n,subs.map((_,wire)=>complete(wire,[row(0,1,10)]))));
+        await settle();
+        return {h,subs};
+      }
+      const first=await open(undefined,[true]);
+      for (const [entry,args] of [[want,bytes(1,1)],[want,bytes(1,3)],[note,bytes(2,7)]])
+        void first.h.client.call(entry,args,x=>x).catch(()=>{});
+      await settle();
+      const before=[...first.subs[0].map(0).value];
+      // Hand-derived: 10, then 10*2+1 = 21, then 21*2+3 = 45. Key 2 has no preview.
+      assert.deepEqual(before,[['01',row(0,1,45)]]);
+      await first.h.client.close();await settle();
+      const again=await open(first.h.storage,[true,false]);
+      assert.deepEqual(again.h.client.pending('arguments').map(({arguments:args,phase})=>[[...args],phase.tag==='Retained']),
+        [[[1,1],false],[[1,3],false],[[2,7],false]]);
+      assert.deepEqual([...again.subs[0].map(0).value],before,'the restored intents project as before the restart');
+      assert.deepEqual([...again.subs[1].map(0).value],[['01',row(0,1,10)]],'with no preview the committed rows show');
+    },
     async 'L-D3b_atomic_confirmation'() {
       const {sub,changes,call,emit,done}=await board();
       const result=call(projection=>{
@@ -81,28 +120,33 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       assert.strictEqual(sub.rows(0).value,visible);
 
       if (!entries) return;
-      const h=await setup(undefined,{wants:entries.want,kinds:entries.kind});
+      const h=await setup(undefined,{wants:entries.want,kinds:entries.kind,stubs:entries.stub});
       await ready(h);
       const api=entries.bind(h.client), decodedChanges=[];
-      const adapter=signals(h.client);
-      const decoded=adapter.track(api.subscribeDecoded.main.rows(3),(_,change)=>decodedChanges.push(change));
+      const inserted={slot:'rows',key:7n,value:{tag:'Some',value:bytes(9)}};
+      let decoded;
+      // `main.commit` is the fixture's transact entry, so its call is a stored intent.
+      const adapter=signals(h.client,{previews:{'main.commit':(n,projection)=>{
+        assert.equal(n,8n);
+        projection.put(decoded,'rows',7n,inserted);
+      }},onError:error=>h.diagnostics.push(String(error))});
+      decoded=adapter.track(api.subscribeDecoded.main.rows(3),(_,change)=>decodedChanges.push(change));
       await settle();
       const send=async frame=>{h.server.emit(h.server.sockets[0],frame);await settle();};
       await send(batch(1n,[complete(0,[])]));
       assert.deepEqual(decoded.rows('rows'),{tag:'Ready',value:[]});
       decodedChanges.length=0;
-      const inserted={slot:'rows',key:7n,value:{tag:'Some',value:bytes(9)}};
-      const confirmation=adapter.preview(api.call.main.toggle(8n),projection=>{
-        projection.put(decoded,'rows',7n,inserted);
-      });
+      const confirmation=api.call.main.commit(8n);
       await settle();
       const index=decoded.map('rows').value;
       assert.deepEqual([...index],[['0000000000000007',inserted]]);
       assert.deepEqual(decodedChanges[0].rows,[{slot:'rows',key:'0000000000000007',new:inserted}]);
       const wire={slot:0,key:bytes(0,0,2,31,0,0,0,0,0,0,0,7),value:{tag:'Some',value:bytes(1,0,0,0,9)}};
-      const outcome={tag:'Returned',value:bytes(8,0,0,0,0,0,0,0)};
-      await send(batch(2n,[delta(0,[wire])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome}]));
-      assert.deepEqual(await confirmation,{tag:'Returned',value:8n});
+      // Ok(Reply {n: 8}): the u32 tag 0, then n as a u64.
+      const outcome={tag:'Returned',value:bytes(0,0,0,0,8,0,0,0,0,0,0,0)};
+      const {stream,p}=h.server.calls.at(-1).frame;
+      await send(batch(2n,[delta(0,[wire])],[{stream,p,outcome}]));
+      assert.deepEqual(await confirmation,{tag:'Returned',value:{tag:'Ok',value:{n:8n}}});
       assert.equal(decodedChanges.length,1,'confirming an empty-slot insert must emit no second change');
       assert.strictEqual(decoded.map('rows').value,index);
       assert.deepEqual(decoded.get('rows',7n),{tag:'Ready',value:inserted});

@@ -1952,7 +1952,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await rm(dir,{recursive:true,force:true});
     }
   };
-  Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries,savedStream}));
+  Object.assign(tests,signalLaws({signals:runtime.signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries}));
   Object.assign(tests,tapLaws({runtime,setup,ready,settle,want,bytes,returned}));
   if(corpus)Object.assign(tests,corpusTests({tap:runtime.tap,setup,ready,settle,streamKey,codec,corpus,caller,bytes,complete,delta,row,batch,want,returned,credential}));
   let cases=0;
