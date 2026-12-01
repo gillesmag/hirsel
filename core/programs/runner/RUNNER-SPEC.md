@@ -987,7 +987,7 @@ An app route whose first path segment is `hirsel` or `place` is refused at start
 
 For generated subscriptions, Runner requires the eight-byte-rounded sum of `out_cap` and `state_max` to fit `handler_bytes`. A Place with an incompatible configuration is refused at start with `Exceeds(Bound(name: "http.handler_bytes", value, limit))`: `value` is the rounded sum and `limit` the configured `handler_bytes`. `runner.http_serve` reports the same refusal as `HandoffBudget`, which carries all three configured byte counts.
 
-`BucketBacking.cache: Option[(Dir, u64)]` gives the managed head a host directory and a disk byte limit for `store.objects_cache` (STORE §13.2). Keep the directory across process exits to reuse packs on the next open. The Bucket retains the durable state if the cache directory is deleted.
+`BucketBacking.cache: Option[(Dir, u64, u64)]` gives the managed head a host directory, a disk byte limit and a warm-up byte budget for `store.objects_cache` (STORE §13.2). A budget of 0 turns warm hints off. Keep the directory across process exits to reuse packs on the next open. The Bucket retains the durable state if the cache directory is deleted.
 
 The public [Place configuration](runner.hirsel) names the backing, selection, registration, schema, task allowances, listener, wire binding, trigger configuration and mints. A mint has its own seed, byte and step bounds. It takes H and an input by view and returns a fresh grant without waiting. The call mint also lists its eligible entries. `Stopped(next_due)`, `Unstarted` and `Forced(count)` are the supervisor's terminal results.
 

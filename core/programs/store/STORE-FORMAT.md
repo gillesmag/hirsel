@@ -284,7 +284,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 
 ## Bucket object names and frames (§12.2)
 
-**Every objects@1 object uses the AP1 format.**
+**Every objects@1 history object uses the AP1 format.** The one other object, `warm`, is described under "The warm hint" below.
 - Its HEADER carries `authority` 1 and its creating `epoch`, which is non-zero only on objects@1.
 - Frame checks keep §2.1's 33-byte binding unchanged: `identity ‖ role ‖ seq ‖ offset`, with `seq` the HEADER's (a position, generation or pack seq). **The binding never contains an object name, so it is not circular**.
 - An object's **digest** is xxh3-64 (seed 0) over its complete bytes, from offset 0 to its end, computed after every frame is sealed. The digest appears in the object's name and in whatever references it (LINK, HEAD, MARK, LOCATE). A reader recomputes it over the bytes it read, and a mismatch is `Corrupt(Fault{file: name, offset: 0, why: Checksum})`.
@@ -299,6 +299,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | `m-<generation>-<epoch>-<digest>` | 1 | a MANIFEST (AP14) | create-only |
 | `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1, 2, 3 or 4) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
 | `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame ("The pack locator") | create-only |
+| `warm` | none | the warm hint (below). Not AP1 format and not part of the history | the holder, by unconditional overwrite (STORE-SPEC §13.2 "Warm hints") |
 
 - **Create-only everywhere**. Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:
   - one holder writes an entry's (position, epoch) once. An epoch has one holder, and a holder that cannot finish an entry write is poisoned, so it never writes that position again;
@@ -314,6 +315,8 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 
   When the budget ends, the cut is refused with `Remote(e)`. Nothing is published, AP16 loses nothing, the holder stays healthy, and the next trigger retries the cut.
 - **The head's bytes differ for every (epoch, holder, position).** The residual assumption is stated as §2.1 states one for checksums: the provider's validator for two distinct head bodies is equal only with negligible probability while an old request can still arrive. This is a provider requirement. The store compares tags only for equality and never reads one as a digest of the body. Q5's exact readback covers a 412. The validator assumption covers only an `Applied` reply, which is never read back.
+
+**The warm hint.** `warm` is exactly 9,496 bytes, little-endian: `"HIRSWARM"` (8 bytes) ‖ `version u32` = 1 ‖ `count u32` ≤ 256 ‖ 256 rows of 37 bytes ‖ xxh3-64 (seed 0) of the 9,488 bytes before it. A row is `seq u64 ‖ epoch u64 ‖ len u64 ‖ digest u64 ‖ class u8 ‖ heat u32`: the pack `p-<seq>-<epoch>-<digest>`, its object length, its class (3 or 4) and its heat count. The first `count` rows are in warm-up order and have `heat` ≥ 1; the rest are zero. A reader that finds any other size, magic, version, count, class, a zero `heat` in the first `count` rows or a wrong checksum ignores the whole object. It carries no HEADER, no identity and no epoch: every reader treats it as untrusted advice, and "Create-only everywhere" above does not apply to it.
 
 **Frames of objects@1** (all MUST under §2.7 rules 1–5):
 

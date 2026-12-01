@@ -153,6 +153,9 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   never evidence. The previous holder is told nothing. Its next commit is refused by the
   Store, or its own periodic head read names another pair, and it stops serving the
   Place. No rows travel between hosts: the successor reads the Store the head names.
+  No warm set travels either: the successor's pager reads the Store's own `warm` hint and
+  fetches the packs that were hot on the previous holder (STORE-SPEC §13.2 "Warm hints").
+  The move message is unchanged, and a move whose previous holder is gone warms the same way.
 - A controller row binds to a Place's Store at the first head read after assignment, and
   the Place has no route and cannot move (`NoHead`) until then.
 
