@@ -477,7 +477,7 @@ def tick(args):
                 log(f"{tag} from {commit}")
                 work = SHARE / "work/tick"
                 release, helpers = build(tag, commit, work, timings)
-                shutil.copyfile(helpers / "hirsel-release", verifier)
+                shutil.copyfile(helpers / "release", verifier)
                 verifier.chmod(0o755)
                 source = evidence(tag, commit, now, release)
                 with phase("sign" if not publishing else "publish", timings):
