@@ -505,3 +505,97 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     }
     Ok(())
 }
+
+type LatestFloodOwner: send {
+    owner: WireOwner[WireSession[()]],
+    to: Sender[ServeInput],
+    inbox: Receiver[ServeInput],
+}
+
+// Seven Latest answers reach a row whose first write is blocked: one goes to the writer,
+// five fill the owner inbox, and the seventh overruns it.
+fn latest_flood_owner(take seed: LatestFloodOwner) -> () waits {
+    let LatestFloodOwner(owner: take owner, to: take to, inbox: take inbox) = take seed
+    let window = operator.call_window(operator.defaults())
+    let places: Registry[(), ()] = registry()
+    let allocate = allocate_event_wire(take places, owner.config.n_service, 0u64)
+    let time = owner.clock
+    let mut shared = result.unwrap(wire_shared(owner.tasks, owner.config, time,
+        wire_connection_pool_bytes(owner.config, window), 1u64, window, to, take allocate))
+    let mut row = result.unwrap(wire_row_open(take owner, 1u64, false))
+    row.st.hello_seen = true
+    for n in 0u64 .. 7u64 {
+        deque.push_back(mut row.st.mail, wire_event(LatestRead(Some(LatestPosition(store.StreamId(
+            t: 0u64, n: n), None)))))
+    }
+    let mut effects: Deque[ServeInput] = deque.new()
+    loop {
+        match wire_row_run(mut row, mut shared, mut effects) {
+            Waiting => {},
+            _ => break,
+        }
+        match channel.receive(inbox) {
+            Ok(RowEvent(_, take arrived)) => deque.push_back(mut row.st.mail, take arrived),
+            Ok(CreditsBack(take batch)) => shared_released(mut shared, take batch),
+            Ok(_) => {},
+            Error(_) => break,
+        }
+    }
+    let _ = wire_row_end(take row)
+}
+
+/// bug: answers a peer is owed (pipelined Latest reads) that outrun the session's blocked
+/// writer overrun the owner inbox and end the connection with no Close frame, so the peer
+/// cannot tell its own overrun from a network fault.
+/// oracle: RUNNER-SPEC §3 threat table, "answer flood": the frame at the writer, then Close
+/// 1008 (the hand-written bytes 88 02 03 f0).
+@test
+fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
+    let (time, _control) = provide.clock(0u64, 0u64)
+    let (link, take port) = provide.net(bytes 65536u64)
+    let network = task.spawn(tasks, bytes 4194304u64, (take port, time), event_law_net)
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    let (take sink, take input, take _output, take _unread) = event_stream_pair(link, 0u64)
+    let mut peer = take input
+    let (take up, take _local_peer, _) = event_law_dial(time, config, 1u64, false)
+    let (head, _requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let (pub_to, _rounds) = publisher_channel(4u64, RowsOnly)
+    let service: Service[WireSession[()]] = wire_service_seed(provide.random(1u64), no_wire(), head,
+        time, tasks, config, string.new())
+    let (seat_output, seat_sent): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
+    let (seat_grant, seat_messages): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
+        serve_inbox_capacity(1u64))
+    let fronting = task.spawn(tasks, bytes 1048576u64, EventLawFront(sink: take sink, clock: time,
+        tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
+    let owner = WireOwner(upgraded: take up, service: box.new(take service), publisher: take pub_to,
+        config, reclaim_ns: 0u64, clock: time, tasks, managed: None, front: FrontPort(session: 1u64,
+        output: take seat_output), to: row_port(1u64, seat_grant), read_window: WIRE_OWNER_INBOX)
+    let running = task.spawn(tasks, bytes 16777216u64, LatestFloodOwner(owner: take owner,
+        to: take seat_grant, inbox: take seat_messages), latest_flood_owner)
+    let mut received: Bytes = list.with_capacity(EVENT_PIPE)
+    if result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) != EVENT_PIPE {
+        return Error("pipe prefill did not drain")
+    }
+    list.clear(mut received)
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    let mut first: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut first, LatestPosition(store.StreamId(t: 0u64,
+        n: 0u64), None)))
+    let mut encoder = std.websocket.encoder(Server, EVENT_PIPE)
+    let mut expected: Bytes = list.new()
+    result.unwrap(std.websocket.encode(mut encoder, mut expected, true, 2u8, first,[0u8; 4]))
+    list.append(mut expected, b"\x88\x02\x03\xf0")
+    while list.len(received) < list.len(expected) {
+        if result.unwrap(host.recv_bounded(mut peer, mut received, EVENT_PIPE, Never)) == 0u64 {
+            break
+        }
+    }
+    let _ = std.task.cancel_join(take running)
+    let _ = std.task.cancel_join(take fronting)
+    let _ = std.task.cancel_join(take network)
+    if received != expected {
+        return Error("expected the blocked LatestPosition followed by Close 1008")
+    }
+    Ok(())
+}

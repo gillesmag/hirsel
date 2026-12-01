@@ -1445,8 +1445,12 @@ fn wire_owner_poll[C: send](mut st: WireLoop[C], mut frame: Option[Frame]) -> Re
     if !st.closing {
         if !none(frame) {
             let f = option.unwrap(replace(mut frame, None))
-            if let Error(e) = wire_queue_external(mut st.work, st.c, take f, None) {
-                return Error(e)
+            match wire_queue_external(mut st.work, st.c, take f, None) {
+                Ok(()) => {},
+                // A peer that outruns its writer with answers it is owed, pipelined
+                // Latest reads, is refused with a Close, not a dropped transport (§3).
+                Error(Busy) => wire_owner_refuse(mut st, 1008u16),
+                Error(e) => return Error(e),
             }
         }
         let writable = wire_ready(st.busy) && !st.write_closed && none(st.control) && (list.len(

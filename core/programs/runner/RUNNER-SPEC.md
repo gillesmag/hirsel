@@ -427,6 +427,7 @@ A session answers a Ping at its next writable poll, ahead of credit and content 
 |---|---|---|
 | oversized or malformed frame | max frame bytes; strict decode | `Close` |
 | call flood | Outstanding call and byte credit (§3.1) | Close 1008 on an over-credit Call. |
+| answer flood | Five owed answers (such as `LatestPosition`) queued behind the session's blocked writer | Close 1008 after the frame being written; never a dropped transport. |
 | session admission | `max_sessions` and `socket.pending_max` | HTTP 503 before upgrade, when sessions hold every slot. An arrival waits while a site or status request holds one. |
 | shared allocation shortage | Shared pool and session ceiling | Close 1013, or answer an identifiable unforwarded call with a commitless overload refusal when refusal room remains. |
 | incomplete message | Absolute receive deadline, including interleaved control frames | Close 1001 under the close deadline. |
