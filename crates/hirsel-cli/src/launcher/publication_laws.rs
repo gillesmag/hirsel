@@ -59,7 +59,7 @@ fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
             "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Stdout",
             "--grant", "Stderr",
         ])
-        .args(["--dir", "/dev/fd/3", "--dir", "/dev/fd/4"])
+        .args(["--dir", "/dev/fd/8", "--dir", "/dev/fd/9"])
         .args(["--set", "build.root_limit=2147483648", "--store"])
         .arg(work.join("build-cache"))
         .arg("-o")
@@ -524,6 +524,7 @@ fn refuse_bundle(
     let directory = fs::File::open(store).unwrap();
     directory.lock().unwrap();
     let mut child = crate::operator_cli::store_process::retain_command(helper, &directory)
+        .unwrap()
         .args(hirsel_core_driver::store_retain::protocol::arguments(
             root,
             1 << 29,
@@ -548,6 +549,7 @@ fn refuse_bundle(
 fn store_account(tool: &Path, store: &Path) -> [String; 2] {
     let directory = fs::File::open(store).unwrap();
     let output = crate::operator_cli::store_process::command_for(tool, &directory, &directory)
+        .unwrap()
         .arg("stats")
         .output()
         .unwrap();

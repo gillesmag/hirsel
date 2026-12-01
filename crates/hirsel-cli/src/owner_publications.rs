@@ -103,7 +103,7 @@ impl OwnerPublications {
         send: impl FnOnce(std::process::ChildStdin) -> Result<(), AdmissionError> + Send,
     ) -> Result<Vec<u8>, Error> {
         let store = self.lock_store()?;
-        let mut child = store_process::retain_command(&self.retain_tool, &store)
+        let mut child = store_process::retain_command(&self.retain_tool, &store)?
             .args(hirsel_core_driver::store_retain::protocol::arguments(
                 root,
                 self.room,
@@ -216,7 +216,7 @@ impl OwnerPublications {
     ) -> Result<Vec<u8>, Error> {
         let store = self.lock_store()?;
         let scratch = File::open(scratch)?;
-        let mut child = store_process::command_for(&self.tool, &store, &scratch)
+        let mut child = store_process::command_for(&self.tool, &store, &scratch)?
             .args([verb, &self.room.to_string(), &input_bytes.to_string()])
             .stdout(Stdio::piped())
             .spawn()?;

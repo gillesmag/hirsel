@@ -134,6 +134,88 @@ fn installed_fleet_sim_matches_source() {
     println!("fleet sim digest {installed}, simulator {simulator_bytes} bytes");
 }
 
+/// The installed `archive_tool` has a `Resolve` rule, so it needs the
+/// launcher's resolver (launch.md "Launcher services"). Bug: `hirsel store
+/// archive verify` started it bare and the helper refused at startup ("grant
+/// `net` needs the launcher's resolver"), so the bucket saw no request. Started
+/// as `hirsel run` starts an image, it reaches the bucket and signs with the
+/// operator's read key (SigV4: `Credential=<access key id>/`).
+#[test]
+#[ignore = "uses an installed toolchain"]
+fn installed_archive_verify_reaches_its_bucket() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let bucket = std::thread::spawn(move || {
+        let mut heads = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut head = String::new();
+            let mut reader = BufReader::new(&stream);
+            // Up to the blank line that ends the head, or end of stream.
+            while reader.read_line(&mut head).unwrap_or(0) > 2 {}
+            // The test's own connection after the CLI ends carries no request.
+            if head.is_empty() {
+                return heads;
+            }
+            heads.push(head);
+            let denied = "<Error><Code>AccessDenied</Code></Error>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{denied}",
+                denied.len()
+            );
+        }
+        heads
+    });
+    let descriptor = scratch.path().join("archive.json");
+    fs::write(
+        &descriptor,
+        format!(
+            r#"{{"endpoint":"http://127.0.0.1:{port}","region":"us-east-1","bucket":"law-bucket","prefix":"p","parent":"000102030405060708090a0b0c0d0e0f"}}"#
+        ),
+    )
+    .unwrap();
+    let output = Command::new(Fixture::input("HIRSEL_TOOLCHAIN_BUNDLE").join("hirsel"))
+        .current_dir(scratch.path())
+        .env("XDG_CACHE_HOME", scratch.path().join("cache"))
+        .env("XDG_RUNTIME_DIR", scratch.path().join("run"))
+        .env("HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID", "AKIDARCHIVELAW")
+        .env(
+            "HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY",
+            "archive-law-secret",
+        )
+        .env_remove("HIRSEL_ARCHIVE_READ_SESSION_TOKEN")
+        .args(["store", "archive", "verify"])
+        .arg(&descriptor)
+        .arg("--json")
+        .output()
+        .unwrap();
+    drop(TcpStream::connect(("127.0.0.1", port)).unwrap());
+    let heads = bucket.join().unwrap();
+    let context = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let first = heads
+        .first()
+        .unwrap_or_else(|| panic!("no request\n{context}"));
+    // Path-style addressing: the bucket is the first path segment.
+    let target = first.split(' ').nth(1).unwrap();
+    assert!(target.starts_with("/law-bucket"), "{first}\n{context}");
+    assert!(
+        first.lines().any(|line| {
+            line.to_ascii_lowercase().starts_with("authorization:")
+                && line.contains(" Credential=AKIDARCHIVELAW/")
+        }),
+        "{first}\n{context}"
+    );
+}
+
 fn path(path: &Path) -> &str {
     path.to_str().unwrap()
 }

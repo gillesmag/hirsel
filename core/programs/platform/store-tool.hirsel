@@ -1,14 +1,14 @@
 // Module store_tool: `libexec/hirsel/store_tool`, the installed body of `hirsel store backup`
 // and `hirsel store restore` (STORE-SPEC §15.4). The driver opens both directories, makes
-// the target if it is absent, and passes them as fds 3 and 4; the grants name them as
-// /proc/self/fd/3 and /proc/self/fd/4.
+// the target if it is absent, and passes them as fds 8 and 9, the first inherited slots;
+// the grants name them as /proc/self/fd/8 and /proc/self/fd/9.
 //
-// The backup entry captures fd 3 to fd 4. PITR planning reads fd 3.
-// Publication takes a pinned boundary and attempt and writes fd 4.
+// The backup entry captures fd 8 to fd 9. PITR planning reads fd 8.
+// Publication takes a pinned boundary and attempt and writes fd 9.
 //
-// `inspect` and `stats` (§15.6) capture fd 3, beside a live
-// writer. `verify` locks the image on fd 3 and checks its packs and journal.
-// Each ignores fd 4, which the driver points at fd 3.
+// `inspect` and `stats` (§15.6) capture fd 8, beside a live
+// writer. `verify` locks the image on fd 8 and checks its packs and journal.
+// Each ignores fd 9, which the driver points at fd 8.
 fn id_hex(hi: u64, lo: u64) -> String {
     let mut raw: Bytes = list.with_capacity(16)
     for word in[hi, lo] {

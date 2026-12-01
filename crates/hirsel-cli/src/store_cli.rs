@@ -1,7 +1,7 @@
 //! `hirsel store backup DIR TARGET`, `hirsel store backup --state DIR --group NAME TARGET`,
 //! and `hirsel store inspect DIR`,
 //! `hirsel store stats DIR` and `hirsel store verify DIR` (§15.6): open the directories and
-//! run the installed `libexec/hirsel/store_tool` with them as fds 3 and 4. Online backup
+//! run the installed `libexec/hirsel/store_tool` with them as fds 8 and 9. Online backup
 //! routes through the running host's `STATE/operator.sock` so the serving place runs
 //! `begin_backup`/`export_copy`/`release_export` without stopping, then materializes the
 //! image into `TARGET` with `EXPORT` last.

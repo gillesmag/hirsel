@@ -1558,8 +1558,11 @@ select an external host with `--platform-host FILE`. The host's grants are compi
 Its `Dir` is `/proc/self/cwd/catalog` on Linux and `./catalog` on macOS. Its Net root `ctl`
 is `/proc/self/cwd` on Linux and `.` on macOS, with `UnixConnect ctl launcher.sock` and
 `UnixListen ctl operator.sock`, beside Clock, Random and Tasks. The offline pin reader
-uses the same `Dir` path. The store backup and restore helper's two `Dir` grants are
-`/proc/self/fd/3` and `/proc/self/fd/4` on Linux and `/dev/fd/3` and `/dev/fd/4` on macOS.
+uses the same `Dir` path. The store backup and restore helper's two `Dir` grants are the
+first inherited slots, `/proc/self/fd/8` and `/proc/self/fd/9` on Linux and `/dev/fd/8` and
+`/dev/fd/9` on macOS. The CLI starts each installed helper with the launcher services its
+launch section declares, as `hirsel run` does, so a helper with a `Resolve` rule gets the
+resolver on descriptor 4.
 Nothing in the host changes its working directory. A missing host image ends the launcher
 with status 74.
 

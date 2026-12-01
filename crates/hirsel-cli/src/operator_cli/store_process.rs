@@ -1,8 +1,14 @@
-//! Pre-opened source and destination grants for the installed Store helper.
+//! Starting an installed Store helper: its pre-opened directories in the
+//! inherited slots, and the launcher services its launch section declares,
+//! as `hirsel run` gives them (launch.md "Launcher services").
+use hirsel_core_ids::launch::FIRST_INHERITED_FD;
 use std::{
     fs::File,
     io,
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::process::CommandExt,
+    },
     path::Path,
     process::{Command, Stdio},
 };
@@ -12,18 +18,24 @@ pub(crate) fn command(
     source: &File,
     destination: &File,
 ) -> Result<Command, Box<dyn std::error::Error>> {
-    Ok(command_for(&super::installed(helper)?, source, destination))
+    Ok(command_for(
+        &super::installed(helper)?,
+        source,
+        destination,
+    )?)
 }
 
-pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> Command {
-    with_descriptors(helper, 3, [source, destination])
+/// `source` and `destination` in the first two inherited slots.
+pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> io::Result<Command> {
+    with_descriptors(helper, [source, destination])
 }
 
-pub(crate) fn retain_command(helper: &Path, store: &File) -> Command {
-    with_descriptors(helper, hirsel_core_ids::launch::FIRST_INHERITED_FD, [store])
+/// `store` in the first inherited slot.
+pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command> {
+    with_descriptors(helper, [store])
 }
 
-fn with_descriptors<const N: usize>(helper: &Path, first: i32, directories: [&File; N]) -> Command {
+fn with_descriptors<const N: usize>(helper: &Path, directories: [&File; N]) -> io::Result<Command> {
     let mut command = Command::new(helper);
     for role in [
         "HIRSEL_ARCHIVE_READ",
@@ -36,25 +48,33 @@ fn with_descriptors<const N: usize>(helper: &Path, first: i32, directories: [&Fi
         }
     }
     command.stdin(Stdio::null());
-    let fds = directories.map(AsRawFd::as_raw_fd);
-    // SAFETY: Only async-signal-safe descriptor operations run between fork and exec.
-    // Stage both before placing either on the potentially overlapping grant descriptors.
+    // Above every slot, so neither the launcher's descriptors nor another
+    // directory's slot overwrites a source before it is placed.
+    let sources = directories
+        .into_iter()
+        .map(|directory| {
+            // SAFETY: fcntl reads a descriptor `directory` keeps open.
+            let fd = unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 16) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: fcntl returned a new descriptor that nothing else owns.
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    // The launcher's services first: they take descriptors below the slots.
+    hirsel_launch::services(helper)?.direct(&mut command)?;
+    // SAFETY: Only async-signal-safe descriptor operations run between fork and
+    // exec. The closure owns the sources until Command has spawned its child.
     unsafe {
         command.pre_exec(move || {
-            let mut staged = [-1; N];
-            for (slot, fd) in staged.iter_mut().zip(fds) {
-                *slot = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
-                if *slot < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            for (i, fd) in staged.into_iter().enumerate() {
-                if libc::dup2(fd, first + i as i32) < 0 {
+            for (slot, fd) in (FIRST_INHERITED_FD..).zip(&sources) {
+                if libc::dup2(fd.as_raw_fd(), slot) < 0 {
                     return Err(io::Error::last_os_error());
                 }
             }
             Ok(())
         });
     }
-    command
+    Ok(command)
 }

@@ -372,10 +372,10 @@ fn resolve_pin(state: &Path, id: [u8; 16]) -> Result<Pin, Error> {
     let Some(_catalog) = held(state.join("catalog").join("LOCK"))? else {
         return Ok(Pin::Unavailable("a writer holds the catalog".into()));
     };
-    let output = Command::new(installed("pin_reader")?)
-        .arg(hex::encode(&id))
-        .current_dir(state)
-        .output()?;
+    let reader = installed("pin_reader")?;
+    let mut command = Command::new(&reader);
+    hirsel_launch::services(&reader)?.direct(&mut command)?;
+    let output = command.arg(hex::encode(&id)).current_dir(state).output()?;
     let text = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         return Err(format!(
