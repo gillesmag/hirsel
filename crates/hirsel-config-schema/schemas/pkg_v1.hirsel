@@ -104,7 +104,7 @@ pub type Locator: codec = Store | Archive(String) | Url(String) | Git(url: Strin
     reference: Option[String], dir: Option[String]) | Registry(String)
 
 pub type Capability: codec = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
-    | Exec | Foreign | Secret | Cred | Env | Process | Loader | Telemetry
+    | Exec | Foreign | Secret | Cred | Env | Process | Loader | Places | Seed | Telemetry
 
 pub type Build: codec {
     root_limit: Option[u64],
