@@ -75,6 +75,7 @@ impl Request<'_> {
                     failed: test_failed,
                     fail_fast,
                     list: test_list,
+                    outputs,
                     repro,
                 },
             test_coverage,
@@ -152,6 +153,7 @@ impl Request<'_> {
                 instances,
                 repro,
                 fail_fast,
+                outputs,
                 failures: (!test_explain)
                     .then(|| TestCache::open(&test_cache))
                     .flatten()
@@ -221,7 +223,8 @@ impl Request<'_> {
     }
 }
 
-/// Which instances a test request runs, how it stops, and how it reproduces a failure.
+/// Which instances a test request runs, how it stops, where its runs' output
+/// goes, and how it reproduces a failure.
 #[derive(Default)]
 pub(super) struct Schedule {
     /// `--failed`: the instances that failed last in this package directory.
@@ -229,6 +232,8 @@ pub(super) struct Schedule {
     pub fail_fast: bool,
     /// `--list`: print the selection and run nothing.
     pub list: bool,
+    /// `--test-outputs`: the directory each reported run's streams are written under.
+    pub outputs: Option<PathBuf>,
     pub repro: Repro,
 }
 

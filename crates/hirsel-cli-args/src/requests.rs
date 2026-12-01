@@ -499,6 +499,7 @@ pub enum CompilerOption {
     ExplainTests,
     TestSince(String),
     TestCache(String),
+    TestOutputs(String),
     TestExact(String),
     TestJobs(String),
     TestTimeout(String),

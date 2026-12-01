@@ -26,6 +26,7 @@ pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
             Opt::TestTimeout(_) => "TestTimeout",
             Opt::ExplainTests | Opt::TestSince(_) => "ExplainTests",
             Opt::TestCache(_) => "TestCache",
+            Opt::TestOutputs(_) => "TestOutputs",
             Opt::Rerun => "Rerun",
             Opt::TestFailed => "TestFailed",
             Opt::FailFast => "FailFast",

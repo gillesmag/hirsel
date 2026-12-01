@@ -157,6 +157,7 @@ impl CompilerFlags {
                 Opt::TestFailed => flags.test_schedule.failed = true,
                 Opt::FailFast => flags.test_schedule.fail_fast = true,
                 Opt::ListTests => flags.test_schedule.list = true,
+                Opt::TestOutputs(value) => flags.test_schedule.outputs = Some(PathBuf::from(value)),
                 Opt::LinkOnly => {}
                 Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,

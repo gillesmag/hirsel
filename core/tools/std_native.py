@@ -383,7 +383,7 @@ def observation(case, result):
     return f'exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}; expected {case.expected}'
 
 
-def test_observation(case, result, entry, *, replay=False):
+def test_observation(case, result, entry, outputs, *, replay=False):
     try:
         product = json.loads(result.stdout)
     except ValueError:
@@ -392,23 +392,25 @@ def test_observation(case, result, entry, *, replay=False):
     if len(tests) != 1 or tests[0].get('definition') != entry:
         return False, f'test discovery must execute exactly {entry}: {product!r}'
     test = tests[0]
-    if 'stopped' in test:
-        return False, test['stopped']
+    if (failure := test.get('failure') or {}).get('kind') == 'stopped':
+        return False, f"runner stopped the test: {failure['detail']}"
     if test.get('timed_out'):
         return True, 'native test execution timed out'
     if result.returncode != int(not test['passed']):
         return False, f'test aggregate disagrees with its outcome: exit {result.returncode}, {test!r}'
+    # A test's stderr never enters the JSON report (docs/spec/cli.md); --test-outputs writes its exact bytes.
+    stem = outputs / entry
+    stderr = stem.with_name(stem.name + '.stderr').read_bytes()
     if replay and (result.returncode != 0 or test['status'] != 0):
-        return True, f"replay did not seal: test exited {test['status']}: {test.get('stderr', '')}"
-    stderr = test.get('stderr', '')
+        return True, f"replay did not seal: test exited {test['status']}: {stderr!r}"
     if (wanted := case.arc_releases_after_capacity) is not None:
-        observed = re.search(r'Arc releases after (\d+) capacity refusals: ([01]*)\n\Z', stderr)
+        observed = re.search(rb'Arc releases after (\d+) capacity refusals: ([01]*)\n\Z', stderr)
         if observed is None:
             return True, f'Arc release observation missing: {stderr!r}'
-        if observed.groups() != ('1', wanted):
-            return True, f'{observed[0].strip()}; expected one refusal and prefix {wanted!r}'
+        if observed.groups() != (b'1', wanted.encode()):
+            return True, f'{observed[0].strip().decode()}; expected one refusal and prefix {wanted!r}'
         stderr = stderr[:observed.start()]
-    output = subprocess.CompletedProcess([], test['status'], test['stdout'].encode(), stderr.encode())
+    output = subprocess.CompletedProcess([], test['status'], test['stdout'].encode(), stderr)
     return True, observation(case, output)
 
 
@@ -666,7 +668,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 elif case.argv is not None:
                     command.extend(['--entry', entry])
                 else:
-                    command.extend(['--exact', entry, '--test-timeout', str(timeout)])
+                    test_outputs = scratch / 'test-outputs'
+                    command.extend(['--exact', entry, '--test-timeout', str(timeout), '--test-outputs', str(test_outputs)])
                     if '(compiler)' not in case.call and case.reviewed_id is None:
                         command.extend(['--dir', str(host)])
                 compiler_worker = (compiler or evaluator) if '(compiler)' in case.call else None
@@ -810,12 +813,12 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 elif case.argv is not None:
                     row['ran'], row['cause'] = entry_observation(case, result)
                 else:
-                    row['ran'], row['cause'] = test_observation(case, result, entry, replay=replay)
+                    row['ran'], row['cause'] = test_observation(case, result, entry, test_outputs, replay=replay)
                     for name, value in case.run_env if row['cause'] is None else ():
                         test_environment = {**(os.environb if environment is None else environment),
                                             os.fsencode(name): os.fsencode(value)}
                         again = progress.run(command, cwd=host, capture_output=True, env=test_environment)
-                        _, cause = test_observation(case, again, entry, replay=replay)
+                        _, cause = test_observation(case, again, entry, test_outputs, replay=replay)
                         if cause:
                             row['cause'] = f'with {name}={value}: {cause}'
                             break
@@ -838,7 +841,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                             raise ValueError('native runtime produced no step report (use the testing runtime archive)')
 
                         invoke = lambda env: progress.run(command, cwd=host, capture_output=True, env=env)
-                        validate = lambda result: test_observation(case, result, entry)[1]
+                        validate = lambda result: test_observation(case, result, entry, test_outputs)[1]
                         row['metering'] = native_meter(invoke, validate, environment, meter_out,
                                                        initial_meter, reference)
                         row['metering']['evaluator'] = reference
@@ -850,6 +853,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     row['owner'] = owner(row['cause'], owners)
                 save_row(rows, row, output)
                 shutil.rmtree(scratch / 'programs', ignore_errors=True)
+                shutil.rmtree(scratch / 'test-outputs', ignore_errors=True)
             selected = [r for r in rows if r['engine'] == engine and r['profile'] == profile]
             if compare_revisions and engine == 'evaluator':
                 applicable = [r for r in selected if r['applicable']]

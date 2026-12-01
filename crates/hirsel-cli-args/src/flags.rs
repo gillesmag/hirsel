@@ -157,6 +157,7 @@ flags! {
     ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
     TestCache ["--test-cache"] "DIR" => "Read and write recorded passes under DIR instead of the user's cache.";
+    TestOutputs ["--test-outputs"] "DIR" => "Write each reported run's standard output and error to DIR/DEFINITION[.SEED].stdout and .stderr.";
     PropertyCorpus ["--property-corpus"] "DIR" => "Replay and save minimized failures from opt-in properties in DIR.";
     Sim ["--sim"] => "Run fresh simulations and grant their seed through Env as HIRSEL_TEST_SIM_SEED.";
     SimSeeds ["--seeds"] "N" => "With --sim, run once per seed starting at zero.";

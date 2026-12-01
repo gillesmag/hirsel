@@ -396,7 +396,7 @@ commands! {
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, HELP,
             Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
-            LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, ListTests, TestCache, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
+            LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, ListTests, TestCache, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
             CoverageRuns, SeedBase, Emit;

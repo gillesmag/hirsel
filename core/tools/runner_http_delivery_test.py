@@ -176,16 +176,22 @@ def expect_wall_reads(name, events, expected):
         raise RuntimeError(f"{name} clock reads {reads}, expected {expected}")
 
 
-def check_keyed_clock(test):
+def test_stderr(outputs, test):
+    """A test's stderr: never in the JSON report, written by --test-outputs (docs/spec/cli.md)."""
+    seed = f".{test['seed']}" if test.get("seed") is not None else ""
+    return (Path(outputs) / f"{test['definition']}{seed}.stderr").read_text()
+
+
+def check_keyed_clock(test, stderr):
     name = test["definition"].rsplit("/", 1)[-1]
     events = []
-    for line in test["stderr"].splitlines():
+    for line in stderr.splitlines():
         fields = line.split()
         if fields and fields[0] in ("wall", "mono", "sleep"):
             kind, clock, value = fields
             events.append((kind, int(clock), int(value)))
     if name == "test_upkeep_rest_at_max_store_time":
-        lines = test["stderr"].splitlines()
+        lines = stderr.splitlines()
         begin = lines.index("mono 0 37471")
         end = lines.index("mono 0 37472", begin + 1)
         if "read_at" in lines[begin:end] or "read_at" not in lines[end:]:
@@ -226,7 +232,8 @@ def keyed_clock_linker(work):
 def keyed_replay(compiler, runtime, engine, cc, work):
     for package, cases in KEYED_REPLAY_CASES.items():
         command = [compiler, "test", RUNNER.parent / package, "--libraries", ROOT / "core",
-                   "--backend", engine, "--replay", "--rerun", "--cc", cc, "-j", "1", "--json"]
+                   "--backend", engine, "--replay", "--rerun", "--cc", cc, "-j", "1", "--json",
+                   "--test-outputs", work / "test-outputs" / package]
         if runtime is not None:
             command.extend(["--runtime", runtime])
         names = {f"{package}@1/{package}/{name}" for name in cases}
@@ -237,7 +244,7 @@ def keyed_replay(compiler, runtime, engine, cc, work):
         if not verdict["passed"] or passed != names:
             raise RuntimeError(f"{engine} keyed replay missing laws: {names - passed}")
         for test in verdict["tests"]:
-            check_keyed_clock(test)
+            check_keyed_clock(test, test_stderr(work / "test-outputs" / package, test))
         print(f"{engine} {package} | {len(passed)} keyed replay laws")
     keyed_claim_rebuild(work, compiler, runtime, engine, cc)
 
@@ -275,8 +282,10 @@ def main():
         verdict = run([
             compiler, "test", RUNNER, "--backend", "cranelift", "--source-std",
             "--libraries", ROOT / "core", "--filter", "/test_l15", "--cc", cc, "-j", "4", "--json",
+            "--test-outputs", work / "l15-outputs",
         ], expected=3, json_output=True)
-        if not verdict["passed"] or len(verdict["tests"]) != 1 or "L15 body runs: 3\n" not in verdict["tests"][0]["stderr"]:
+        if (not verdict["passed"] or len(verdict["tests"]) != 1
+                or "L15 body runs: 3\n" not in test_stderr(work / "l15-outputs", verdict["tests"][0])):
             raise RuntimeError(f"L15 trace missing from test verdict {verdict}")
         print("L15 | 3 body runs, bounded expiry and retirement")
         # L17: two equal keyed sends while the first run is parked on a cold
@@ -284,8 +293,10 @@ def main():
         joined = run([
             compiler, "test", RUNNER, "--backend", "cranelift", "--source-std",
             "--libraries", ROOT / "core", "--filter", "/keyed_http_join_on_cold_read", "--cc", cc, "-j", "4", "--json",
+            "--test-outputs", work / "l17-outputs",
         ], expected=2, json_output=True)
-        if not joined["passed"] or len(joined["tests"]) != 1 or "L15 body runs: 2\n" not in joined["tests"][0]["stderr"]:
+        if (not joined["passed"] or len(joined["tests"]) != 1
+                or "L15 body runs: 2\n" not in test_stderr(work / "l17-outputs", joined["tests"][0])):
             raise RuntimeError(f"L17 trace missing from test verdict {joined}")
         print("L17 | 2 body runs, one per claim")
         fixture(work, compiler, cc)

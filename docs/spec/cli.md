@@ -1308,6 +1308,17 @@ Every unsuccessful run carries the same two facts on both outputs:
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
 terminal row still shows it.
 
+### Test outputs
+
+- **`--test-outputs DIR`** writes the standard output and standard error of every
+  reported run, executed or replayed from a recorded pass, to
+  `DIR/DEFINITION.stdout` and `DIR/DEFINITION.stderr`, or `DIR/DEFINITION.S.stdout`
+  and `.stderr` for seed S, creating the directories the definition path names and
+  replacing an existing file. A run the runner stopped, a not-run instance and a
+  refusal case write nothing. A failed write fails the request after its report. This
+  is the machine channel for a test's exact output bytes; the JSON report carries
+  `stdout` only. It cannot be combined with `--link-only`.
+
 The package's [refusal cases](programs.md#refusal-cases) run before its tests.
 They run in every round and are not affected by test selection. `--explain` and
 `--link-only` run no case. The terminal prints `pass checked refusal PATH` or

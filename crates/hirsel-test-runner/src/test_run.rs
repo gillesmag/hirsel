@@ -17,6 +17,7 @@ mod replay;
 pub mod session;
 mod slots;
 mod snapshot;
+mod streams;
 mod tripwires;
 pub use cache::{Recorded, TestCache};
 use coverage::CoverageCapture;

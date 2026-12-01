@@ -30,7 +30,7 @@ def ffi_laws(args, root, backend):
         ]
         compiler = str(args.compiler.resolve())
         command = [compiler, 'test', '.', *native, '-o', str(Path(store) / 'tests'),
-                   '--test-timeout', '20', '--json']
+                   '--test-timeout', '20', '--json', '--test-outputs', str(Path(store) / 'outputs')]
         env = os.environ | {'XDG_CACHE_HOME': str(Path(store) / 'cache')}
         # Buck's loader path would make the driver treat every test as live.
         env.pop('LD_LIBRARY_PATH', None)
@@ -52,7 +52,9 @@ def ffi_laws(args, root, backend):
                    ('fl6_reaches_without_calling', 'fl6_reaches_in_finalizer')):
                 raise AssertionError(sources)
         queue = next(row for row in cold if row['definition'].endswith('/fl18_full_helper_pool'))
-        if queue['stderr'].splitlines() != ['freed 2', 'freed 1']:
+        # A test's stderr never enters the JSON report; --test-outputs writes it.
+        stderr = (Path(store) / 'outputs' / (queue['definition'] + '.stderr')).read_text()
+        if stderr.splitlines() != ['freed 2', 'freed 1']:
             raise AssertionError(queue)
         output = subprocess.run(
             [compiler, 'run', '.', *native, '-o', str(Path(store) / 'release')],

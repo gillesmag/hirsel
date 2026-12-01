@@ -374,6 +374,8 @@ pub struct Prepare {
     pub repro: Repro,
     /// Start no unit after the first failure.
     pub fail_fast: bool,
+    /// `--test-outputs`: each reported run's stdout and stderr are written under it.
+    pub outputs: Option<PathBuf>,
     /// Where the runs that failed are recorded, and the package directory they
     /// are recorded under.
     pub failures: Option<(TestCache, PathBuf)>,
@@ -425,6 +427,9 @@ pub struct TestSession {
     snapshot: Option<Snapshot>,
     repro: Repro,
     fail_fast: bool,
+    outputs: Option<PathBuf>,
+    /// The first `--test-outputs` write that failed; it fails the request.
+    outputs_error: Option<std::io::Error>,
     /// A unit has ended without passing.
     failed: bool,
     failures: Option<(TestCache, PathBuf)>,
@@ -539,6 +544,8 @@ impl TestSession {
             snapshot,
             repro: prepare.repro,
             fail_fast: prepare.fail_fast,
+            outputs: prepare.outputs,
+            outputs_error: None,
             failed: false,
             failures: prepare.failures,
             ended: BTreeMap::new(),
@@ -673,6 +680,9 @@ impl TestSession {
             reach.as_ref(),
         )?;
         self.meter.finish("test execution/output");
+        if let Some(error) = self.outputs_error.take() {
+            return Err(format!("could not write --test-outputs: {error}").into());
+        }
         if let Some(path) = &self.metrics {
             self.meter.write_metrics(path.clone())?;
         }
@@ -699,6 +709,12 @@ impl TestSession {
         let repro = self.repro.line(&test, seed);
         let mut row = match result {
             Ok((outcome, source)) => {
+                if let Some(dir) = &self.outputs
+                    && self.outputs_error.is_none()
+                    && let Err(error) = super::streams::write(dir, &test, seed, &outcome.output)
+                {
+                    self.outputs_error = Some(error);
+                }
                 let passed = outcome.passed();
                 let wall_ms =
                     (source == Source::Executed).then(|| outcome.wall_time.as_secs_f64() * 1000.0);

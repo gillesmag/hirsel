@@ -445,7 +445,8 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
         for index, definition in enumerate(entries.values()):
             covered = recording if definition in probes else normal
             for leg, launch in (('bin', covered), ('recording', recording)):
-                command = base + ['-o', str(scratch / leg)] + launch + libraries + package
+                command = (base + ['-o', str(scratch / leg), '--test-outputs', str(scratch / f'{leg}-outputs')]
+                           + launch + libraries + package)
                 report = reports / f'prepare-{leg}-{index}.json'
                 prepared, _ = prepare_leg(command, scratch, report, leg, [definition], errors)
                 if leg == 'bin':
@@ -472,7 +473,8 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             expected = [definition for definition in entries.values() if definition not in errors]
             if not expected:
                 break
-            prepared, refused = prepare_leg(base + ['-o', str(scratch / leg)] + launch, scratch, report,
+            prepared, refused = prepare_leg(base + ['-o', str(scratch / leg), '--test-outputs',
+                                                    str(scratch / f'{leg}-outputs')] + launch, scratch, report,
                                             leg, expected, errors)
             rejected = {law for module in refused for law in source_laws.get(module, ())}
             if results is not None and rejected and rejected != group.keys():
@@ -498,8 +500,14 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             continue
         binary = scratch / 'bin' / output_name(definition)
         row = rows[definition]
+        # A test's stderr never enters the JSON report; --test-outputs writes it (docs/spec/cli.md).
+        streams = scratch / 'bin-outputs' / f"{definition}.{row.get('seed', 0)}.stderr"
+        failure = row.get('failure') or {}
+        # A run the runner stopped writes no streams; its reason is the failure detail.
+        stderr = (failure.get('detail') or '' if failure.get('kind') == 'stopped'
+                  else streams.read_text(errors='replace'))
         seed_zero = {'status': 0 if row['passed'] else (row.get('status') or 1),
-                     'stdout': row.get('stdout', ''), 'stderr': row.get('stderr', row.get('stopped', ''))}
+                     'stdout': row.get('stdout', ''), 'stderr': stderr}
         if row.get('timed_out'):
             seed_zero.update(status=124, timed_out=True)
         # Two consecutive allocated seeds always exercise both canary residues.
