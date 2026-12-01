@@ -8,9 +8,7 @@ pub opaque scoped type Tx {
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.
 /// Nested drafts inherit the allowance.
 pub fn bind_reply_room(mut tx: Tx, room: u64) {
-    if let Some(_) = tx.reply_room {
-        fail("store: transaction already has a reply room")
-    }
+    assert(tx.reply_room == None)
     tx.reply_room = Some(room)
 }
 

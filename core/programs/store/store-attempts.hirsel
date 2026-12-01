@@ -98,9 +98,7 @@ fn capture_page_source(requests: Option[View[Sender[pager.TieredPagerMessage]]],
     let Some(held) = view bases else {
         fail("store: a miss names a tail base its capture does not carry")
     }
-    if source > list.len(held) {
-        fail("store: a miss names a tail base its capture does not carry")
-    }
+    assert(source <= list.len(held))
     failure_result_from_rep(pager.tx_page_source(requests, held[source - 1].roots.collections))
 }
 

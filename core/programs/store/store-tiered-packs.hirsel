@@ -66,9 +66,7 @@ pub fn add_tiered_pack_frame(mut draft: TieredPackDraft, frame: manifest.PackFra
         PageBody(_) => (3, 0x21),
         BlobBody(_) => (4, 0x22),
     }
-    if draft.class != class {
-        fail("store: attempted to mix Tiered pack classes")
-    }
+    assert(draft.class == class)
     let (next_size, next_index_room) = tiered_frame_extent(draft.planned_bytes, draft.index_room,
         frame.size, list.len(key))?
     if list.len(draft.rows) != 0 && (next_size > draft.cap || list.len(draft.rows) == 4294967295) {
@@ -98,9 +96,7 @@ pub fn finish_tiered_pack(take draft: TieredPackDraft) -> Result[(Bytes, pages.P
     types.Failure] {
     let TieredPackDraft(context, class, raw: take bytes_out, rows: take rows, live: live_bytes,
         ..) = take draft
-    if list.len(rows) == 0 {
-        fail("store: attempted to seal an empty Tiered pack")
-    }
+    assert(list.len(rows) != 0)
     let mut raw = take bytes_out
     let index_offset = manifest.append_pack_index(mut raw, context, rows)?
     let pack = pages.PagePack(foreign: None, class: class, frames: int.truncate(list.len(rows)),

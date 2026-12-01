@@ -41,9 +41,7 @@ fn frame_charge(location: FrameLocation) -> u64 {
 
 fn image_width(image: std.page.Image) -> u16 {
     let width = list.capacity(std.page.payload(image))
-    if width > 65535 {
-        fail("store: page image above 65,535 bytes")
-    }
+    assert(width <= 65535)
     int.truncate(width)
 }
 
@@ -117,9 +115,7 @@ pub fn add_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdg
             fn(mut location: FrameLocation) {
             list.push(mut location.incoming, source)
         }))?
-        if let None = changed {
-            fail("store: missing live frame")
-        }
+        assert(changed != None)
     }
     Ok(())
 }

@@ -345,9 +345,7 @@ fn walk_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: Stri
 
 // The compiler inserts the verifier call in test builds.
 fn teardown_hook(db: Db) {
-    if list.len(pages.holder_heads(db.holders)) == 18446744073709551615u64 {
-        fail("store trust teardown")
-    }
+    assert(list.len(pages.holder_heads(db.holders)) != 18446744073709551615u64)
 }
 
 // Applies to this handle's test teardown, even if recovery reuses the same
@@ -427,9 +425,10 @@ fn verify_teardown(db: Db) waits {
         return
     }
     if let Some(state) = view db.disk {
-        if let Some(_) = queue_accounting(state).poison {
-            fail("store trust teardown: database is Poisoned")
-        }
+        assert(match queue_accounting(state).poison {
+            Some(_) => false,
+            None => true
+        })
         if let Some(d) = disk_directory(state) {
             match failure_result_from_rep(capture.read_only_manifest(d)) {
                 Ok((_, id, take manifest)) => match validate_directory_graph(d, store_key_from_rep(

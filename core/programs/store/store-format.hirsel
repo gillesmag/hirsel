@@ -183,9 +183,7 @@ pub fn frame_length(frame: DraftFrame) -> u64 {
 pub fn seal_frame_at(mut out: Bytes, start: u64, ctx: DiskContext, offset: u64) -> Result[(),
     Capacity] {
     let end = list.len(out)
-    if list.capacity(out) - end < BINDING_BYTES {
-        fail("store: frame has no room for its check binding")
-    }
+    assert(list.capacity(out) - end >= BINDING_BYTES)
     put_binding(mut out, ctx, offset)?
     let mut state = std.check.start()
     std.check.add(mut state, out, end, end + BINDING_BYTES)
