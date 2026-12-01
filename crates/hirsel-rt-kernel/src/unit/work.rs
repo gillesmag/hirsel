@@ -1,5 +1,6 @@
 //! Work queues for untied units. The worker owns its private slot. Other workers
-//! steal from the back of its local queue.
+//! steal from the back of its local queue when they run dry, and take from its
+//! front on their fairness turn.
 use super::Mutex;
 use super::atomics::{AtomicPtr, AtomicU32, AtomicUsize};
 use std::{cell::Cell, collections::VecDeque, ptr, sync::atomic::Ordering};
@@ -33,9 +34,9 @@ pub struct WorkQueues<T> {
 }
 
 const LIFO_RUNS: u32 = 3;
-const INJECTOR_EVERY: u32 = 61;
+const FAIR_EVERY: u32 = 61;
 thread_local! {
-    // Turns this worker has taken since it last looked at the injector first.
+    // Turns this worker has taken since it last looked past its own work first.
     static TURNS: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -90,6 +91,18 @@ impl<T> WorkQueues<T> {
         self.injector.lock().unwrap().extend(batch);
         self.queued.fetch_add(len, Ordering::SeqCst);
     }
+    /// The longest-queued unit that is not worker `ix`'s own: the injector's
+    /// front, else the front of the next other worker's queue that holds one.
+    fn waiting_elsewhere(&self, ix: usize) -> Option<(UnitPointer<T>, Queue)> {
+        if let Some(u) = self.injector.lock().unwrap().pop_front() {
+            return Some((u, Queue::Injector));
+        }
+        (1..self.locals.len()).find_map(|j| {
+            let v = (ix + j) % self.locals.len();
+            let u = self.locals[v].lock().unwrap().pop_front()?;
+            Some((u, Queue::Stolen))
+        })
+    }
     /// The next unit for worker `ix`, taken off the queues and the count.
     pub fn find(
         &self,
@@ -100,16 +113,30 @@ impl<T> WorkQueues<T> {
         #[cfg(feature = "testing")] found: impl Fn(Queue),
     ) -> Option<UnitPointer<T>> {
         // A worker kept busy by its private slot or its own queue still takes
-        // from the injector every INJECTOR_EVERY turns (Go's schedtick % 61), so
-        // yielded and outside-woken units are not held back behind it for ever.
+        // from the injector, and then from the front of another worker's
+        // queue, every FAIR_EVERY turns (Go's schedtick % 61). Yielded and
+        // outside-woken units are not held back behind it for ever, and
+        // neither are the units queued on a worker whose running unit
+        // computes without bound (PACK-13).
         let turns = TURNS.get() + 1;
         TURNS.set(turns);
-        if turns >= INJECTOR_EVERY {
+        if turns >= FAIR_EVERY {
             TURNS.set(0);
-            if let Some(u) = self.injector.lock().unwrap().pop_front() {
+            if self.queued.load(Ordering::SeqCst) != 0
+                && let Some((u, from)) = self.waiting_elsewhere(ix)
+            {
                 self.queued.fetch_sub(1, Ordering::SeqCst);
+                // This unit may itself compute without bound, and no other
+                // worker reaches this worker's private slot.
+                if !self.lifo[ix].load(Ordering::Relaxed).is_null() {
+                    self.share_private(ix);
+                    notify();
+                }
+                if matches!(from, Queue::Stolen) {
+                    count(Queue::Stolen);
+                }
                 #[cfg(feature = "testing")]
-                found(Queue::Injector);
+                found(from);
                 return Some(u);
             }
         }

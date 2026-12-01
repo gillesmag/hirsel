@@ -9,6 +9,8 @@ mod placement;
 mod recipe_edits;
 #[path = "mixed_place/serving.rs"]
 mod serving;
+#[path = "mixed_place/sibling_liveness.rs"]
+mod sibling_liveness;
 #[path = "mixed_place/staging.rs"]
 mod staging;
 use serving::{caller_entry, checked_schema, exercise_checkout};
