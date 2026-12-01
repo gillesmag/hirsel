@@ -72,6 +72,15 @@ single codec value and advances the offset past it. Use it for a value embedded
 in a larger encoding.
 Use [`http.response_typed`](http.md) to send a typed JSON response.
 
+`write_walked(s, binary, mut out)` appends the `typed()` JSON of one value of
+`s`'s root type, read by [`codec_walk.walk`](codec_walk.md) from the description alone.
+It renders a value written under any schema a store keeps, from
+`codec.restore_schema` over the stored schema bytes, with no type in scope.
+For a type's own bytes it equals what the typed writer prints for that type;
+a field the schema removed or lacks is absent. It refuses nesting over 64 with
+`DepthLimit`, bytes that are not a value with `Binary`, and bytes after the
+value with `Binary(Trailing)`. On an error `out` holds a prefix.
+
 The `typed()` format follows the
 [HTTP JSON lexical rules](../../../docs/spec/http.md#b-4-lexical-forms-json-path-and-query).
 In particular, 64-bit integers are strings, Bytes use padded base64, and maps

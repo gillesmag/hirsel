@@ -115,6 +115,10 @@ pre-encoded reader defaults. The `schema_root`, `schema_definition`,
 `schema_definitions`, `schema_word`, `schema_next` and `schema_default`
 operations walk that description. [Typed JSON](json.md#json-for-codec-types)
 uses it to prepare its format and passes assembled bytes to `decode`.
+`schema_path(s, i)` is definition i's nominal path, `fixture.main.Order`.
+
+[Walking a value by its schema](codec_walk.md) and [printing schemas as Hirsel
+source](codec_source.md) have their own modules.
 
 **Structural codecs.** Each is `emit_list`, `take_list` and `schema_list` (and the Map,
 Option and Result twins) over `of()` of its arguments, which is the code a derived field

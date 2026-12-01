@@ -1673,3 +1673,97 @@ fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_snapshot_same(old, c, tasks, rekey_rows, code.describe(ev_rekeyed), "a rekeyed table")?
     Ok(())
 }
+
+// L-D1 (store desk S1): the desk's JSON for a stored row, which std.json's walker renders
+// from the catalog's schema bytes for the row's number alone, equals the JSON of the
+// release's typed read: the codec that wrote the row decodes it and std.json's plan writer
+// prints that value. L34's rows: row 1 (schema 0) is {"balance":"10"}, its bonus absent and
+// not the 7 a current read defaults to; row 2 (schema 1) is {"balance":"20","bonus":"9"}.
+// Wrong walkers: one that reads the row under the current number, or mis-skips a field.
+fn typed_json[V](c: std.codec.Codec[V], raw: Bytes) -> Bytes waits {
+    let value = result.unwrap(std.codec.decode(c, raw))
+    let mut wire: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, value, mut wire))
+    let plan = result.unwrap(std.json.prepare_schema(result.unwrap(std.codec.describe(c)), Strict))
+    let mut out: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(64)
+    if !result.unwrap(std.json.write_wire(plan, plan.root, wire, mut chunk, scoped fn(
+        data: Bytes) -> bool {
+        list.append(mut out, data)
+        true
+    })) {
+        fail("an unbounded flush takes every chunk")
+    }
+    take out
+}
+
+pub fn law_desk_decode(c: Clock) -> bool waits {
+    let mut db = test_db(c, 1073741824)
+    result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), old_codec()))
+    let old = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), old_codec()))
+    let first = run(mut db, None, old, fn(mut tx, call_env) -> Result[(), Error] {
+        put(mut tx, call_env, 1, OldAccount(balance: 10))
+    })
+    match take first {
+        Ok(Committed(_)) => {},
+        _ => return false
+    }
+    let current = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), new_codec()))
+    let second = run(mut db, None, current, fn(mut tx, call_env) -> Result[(), Error] {
+        put(mut tx, call_env, 2, NewAccount(balance: 20, bonus: 9))
+    })
+    match take second {
+        Ok(Committed(_)) => {},
+        _ => return false
+    }
+    let now = snapshot(db)
+    let record = result.unwrap(catalog_entry(db, current.catalog_key))
+    let rows = result.unwrap(span_changes(result.unwrap(reader(db, 0u64)), now, result.unwrap(
+        failure_result_from_rep(catalog.prefix(current.id))), result.unwrap(failure_result_from_rep(
+        catalog.prefix(current.id + 1)))))
+    let expected: Inline[String, 2] =["{\"balance\":\"10\"}",
+        "{\"balance\":\"20\",\"bonus\":\"9\"}"]
+    if list.len(rows) != 2 {
+        return false
+    }
+    for i in 0u64 .. 2 {
+        let Some(stored) = rows[i].value else {
+            return false
+        }
+        let low: u16 = int.widen(stored[0])
+        let high: u16 = int.widen(stored[1])
+        let number = low | (high << 8)
+        let raw = list.slice(stored, 2, list.len(stored))
+        let mut found = list.len(record.schemas)
+        for j in 0u64 .. list.len(record.schemas) {
+            if record.schemas[j].number == number {
+                found = j
+            }
+        }
+        if found == list.len(record.schemas) {
+            return false
+        }
+        let described = result.unwrap(std.codec.restore_schema(record.schemas[found].schema,
+            list.new()))
+        let mut desk: Bytes = list.new()
+        result.unwrap(std.json.write_walked(described, raw, mut desk))
+        let typed = if number == 0 {
+            typed_json(old_codec(), raw)
+        } else {
+            typed_json(new_codec(), raw)
+        }
+        if desk != typed || desk != string.as_bytes(expected[i]) {
+            return false
+        }
+    }
+    true
+}
+
+@test
+fn test_desk_decode(c: Clock) -> Result[(), ()] waits {
+    if law_desk_decode(c) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

@@ -1,0 +1,207 @@
+/// What a walk meets, in value order. Items, Pairs, Present, Outcome, Group, Record and
+/// Variant open a value that one Close ends; Scalar, Blob and Absent stand alone.
+/// - Scalar(op, at): an atom (opcodes 0 to 12) or a String (13) whose encoding starts at `at`.
+/// - Blob(lo, hi): a `List[u8]` whose bytes are `lo .. hi`.
+/// - Items(n) and Pairs(n): a List of n values, a Map of n keys each followed by its value.
+/// - Absent, Present: an Option's None, or its Some and one value.
+/// - Outcome(ok): a Result's Ok (true) or Error, and one value.
+/// - Group(n): a tuple of n values.
+/// - Record(def, n): a record of definition `def` with n live fields, each a Field and a value.
+/// - Field(def, at) and Variant(def, at, width): the name at `at` in
+///   `codec.schema_definition(s, def)`, which `codec.take_string` reads; a variant's `width`
+///   values follow.
+pub type Step = Scalar(u8, u64) | Blob(u64, u64) | Items(u64) | Pairs(u64) | Absent | Present
+    | Outcome(bool) | Group(u64) | Record(u64, u64) | Field(u64, u64) | Variant(u64, u64, u64)
+    | Close
+
+/// Why a walk stopped: the bytes are not a value of the schema, or the visitor said stop.
+pub type Walked[E] = Malformed(codec.DecodeError) | Stopped(E)
+
+// The deepest nesting a walk follows. A deeper value is Invalid at its start.
+const WALK_DEPTH: u64 = 256
+
+/// Walks one value of the type at `at` in `expr` (the schema's root or a definition body of
+/// s) from `pos` in b, and leaves pos after it. It checks what decode checks (bool, char,
+/// UTF-8, tags, a removed variant's tag is Invalid), so any schema number a store retains
+/// can be read without its type. Removed record fields take no bytes and are not visited.
+pub fn walk[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
+    Step) -> Result[(), E]) -> Result[(), Walked[E]] {
+    walk_at(s, expr, at, b, mut pos, visit, 0)
+}
+
+/// Skips one value of the type at `at` in `expr`, checked as `walk` checks it.
+pub fn skip_value(s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64) -> Result[(),
+    codec.DecodeError] {
+    match walk(s, expr, at, b, mut pos, scoped fn(_step: Step) -> Result[(), ()] {
+        Ok(())
+    }) {
+        Ok(()) => Ok(()),
+        Error(Malformed(e)) => Error(e),
+        Error(Stopped(())) => fail("a skip never stops"),
+    }
+}
+
+fn walk_atom(op: u8, b: Bytes, mut pos: u64) -> Result[(), codec.DecodeError] {
+    match op {
+        0 => Ok(()),
+        1 => {
+            codec.take_bool(b, mut pos)?
+            Ok(())
+        },
+        2 => {
+            codec.take_char(b, mut pos)?
+            Ok(())
+        },
+        13 => {
+            codec.take_string(b, mut pos)?
+            Ok(())
+        },
+        _ => {
+            let n: u64 = if op == 3 || op == 7 {
+                1
+            } else {
+                if op == 4 || op == 8 {
+                    2
+                } else {
+                    if op == 5 || op == 9 || op == 11 {
+                        4
+                    } else {
+                        8
+                    }
+                }
+            }
+            codec.need(b, pos, n)?
+            pos += n
+            Ok(())
+        },
+    }
+}
+
+fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
+    Step) -> Result[(), E], depth: u64) -> Result[(), Walked[E]] {
+    let op = expr[at]
+    if op <= 13 {
+        let start = pos
+        walk_atom(op, b, mut pos) ?=> Malformed
+        visit(Scalar(op, start)) ?=> Stopped
+        return Ok(())
+    }
+    if depth == WALK_DEPTH {
+        return Error(Malformed(Invalid(pos)))
+    }
+    let child = at + 1
+    match op {
+        14 => {
+            let n: u64 = int.widen(codec.take_u32(b, mut pos) ?=> Malformed)
+            if expr[child] == 3 {
+                codec.need(b, pos, n) ?=> Malformed
+                visit(Blob(pos, pos + n)) ?=> Stopped
+                pos += n
+                return Ok(())
+            }
+            visit(Items(n)) ?=> Stopped
+            for _ in 0u64 .. n {
+                walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+            }
+        },
+        15 => {
+            let n: u64 = int.widen(codec.take_u32(b, mut pos) ?=> Malformed)
+            let value = codec.schema_next(expr, child)
+            visit(Pairs(n)) ?=> Stopped
+            for _ in 0u64 .. n {
+                walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+                walk_at(s, expr, value, b, mut pos, visit, depth + 1)?
+            }
+        },
+        16 => {
+            let tag = codec.take_tag(b, mut pos, 2) ?=> Malformed
+            if tag == 0 {
+                visit(Absent) ?=> Stopped
+                return Ok(())
+            }
+            visit(Present) ?=> Stopped
+            walk_at(s, expr, child, b, mut pos, visit, depth + 1)?
+        },
+        17 => {
+            let tag = codec.take_tag(b, mut pos, 2) ?=> Malformed
+            let ok = tag == 0
+            visit(Outcome(ok)) ?=> Stopped
+            let item = if ok {
+                child
+            } else {
+                codec.schema_next(expr, child)
+            }
+            walk_at(s, expr, item, b, mut pos, visit, depth + 1)?
+        },
+        18 => {
+            let n = codec.schema_word(expr, child)
+            visit(Group(n)) ?=> Stopped
+            let mut item = child + 4
+            for _ in 0u64 .. n {
+                walk_at(s, expr, item, b, mut pos, visit, depth + 1)?
+                item = codec.schema_next(expr, item)
+            }
+        },
+        19 => return walk_definition(s, codec.schema_word(expr, child), b, mut pos, visit, depth +
+            1),
+        _ => return Error(Malformed(Invalid(pos)))
+    }
+    visit(Close) ?=> Stopped
+    Ok(())
+}
+
+fn walk_definition[E](s: codec.Schema, def: u64, b: Bytes, mut pos: u64, visit: scoped fn(Step) ->
+    Result[(), E], depth: u64) -> Result[(), Walked[E]] {
+    let def_bytes = codec.schema_definition(s, def)
+    if def_bytes[0] == 2 {
+        return walk_at(s, def_bytes, 1, b, mut pos, visit, depth)
+    }
+    let n = codec.schema_word(def_bytes, 1)
+    let mut at = 5u64
+    if def_bytes[0] == 0 {
+        let mut live = 0u64
+        for _ in 0u64 .. n {
+            if def_bytes[at] == 0 {
+                live += 1
+            }
+            at = codec.schema_next(def_bytes, at + 5 + codec.schema_word(def_bytes, at + 1))
+        }
+        visit(Record(def, live)) ?=> Stopped
+        at = 5
+        for _ in 0u64 .. n {
+            let label = at + 1
+            let item = label + 4 + codec.schema_word(def_bytes, label)
+            if def_bytes[at] == 0 {
+                visit(Field(def, label)) ?=> Stopped
+                walk_at(s, def_bytes, item, b, mut pos, visit, depth)?
+            }
+            at = codec.schema_next(def_bytes, item)
+        }
+        visit(Close) ?=> Stopped
+        return Ok(())
+    }
+    let tag_at = pos
+    let tag: u64 = int.widen(codec.take_tag(b, mut pos, int.narrow(n)) ?=> Malformed)
+    for _ in 0u64 .. tag {
+        at += 5 + codec.schema_word(def_bytes, at + 1)
+        let width = codec.schema_word(def_bytes, at)
+        at += 4
+        for _ in 0u64 .. width {
+            at = codec.schema_next(def_bytes, at)
+        }
+    }
+    if def_bytes[at] != 0 {
+        return Error(Malformed(Invalid(tag_at)))
+    }
+    let label = at + 1
+    at = label + 4 + codec.schema_word(def_bytes, label)
+    let width = codec.schema_word(def_bytes, at)
+    at += 4
+    visit(Variant(def, label, width)) ?=> Stopped
+    for _ in 0u64 .. width {
+        walk_at(s, def_bytes, at, b, mut pos, visit, depth)?
+        at = codec.schema_next(def_bytes, at)
+    }
+    visit(Close) ?=> Stopped
+    Ok(())
+}

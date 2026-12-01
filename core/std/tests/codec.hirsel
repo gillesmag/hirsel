@@ -192,8 +192,7 @@ fn format_scalars() -> bool {
 // The hand-picked codec a and b agree: the same bytes for x, the same schema and the same
 // least.
 fn same_codec[T](a: codec.Codec[T], b: codec.Codec[T], x: T) -> bool {
-    enc(a, x) == enc(b, x) && codec_schema(a) == codec_schema(b) &&
-        codec.least(a) == codec.least(b)
+    enc(a, x) == enc(b, x) && codec_schema(a) == codec_schema(b) && codec.least(a) == codec.least(b)
 }
 
 // `of` from inside a generic body, where only the instance knows T.
@@ -699,8 +698,7 @@ fn short_schema(mut s: codec.Schema, c: codec.Codec[Row]) -> Result[(), codec.En
 
 fn schema_bytes(w: StaticFn[fn(mut codec.Schema, codec.Codec[Row]) -> Result[(),
     codec.EncodeError]]) -> Bytes {
-    codec_schema(codec.make(code.describe(row_encode), code.describe(row_decode), w,
-        20))
+    codec_schema(codec.make(code.describe(row_encode), code.describe(row_decode), w, 20))
 }
 
 fn row(id: u64, name: String) -> Row {
@@ -901,9 +899,9 @@ fn refusal_paths() -> (bool, bool, bool, bool, bool, bool, bool) {
         code.describe(retyped_schema)))
     let two = list.len(both) == 2 && both[0].path == "t.Row.extra" && both[1].path == "t.Row.id" &&
         both[1].stored == "u64" && both[1].declared == "i64"
-    (names(a, "t.Row.id", "i64", "u64"), names(b, "t.Row.extra", "bool", ""), names(c,
-        "t.Row.name", "", "String"), names(d, "t.Shape.Ring", "Ring", "Circle"), names(e,
-        "t.Shape.Rect", "(u64, u64)", ""), names(f, "t.Shape.Rect.1", "u64", "i64"), two)
+    (names(a, "t.Row.id", "i64", "u64"), names(b, "t.Row.extra", "bool", ""), names(c, "t.Row.name",
+        "", "String"), names(d, "t.Shape.Ring", "Ring", "Circle"), names(e, "t.Shape.Rect",
+        "(u64, u64)", ""), names(f, "t.Shape.Rect.1", "u64", "i64"), two)
 }
 
 // Through resolution, the writer's bytes are checked as decode checks them, at offsets
@@ -1048,8 +1046,7 @@ fn renamed_shape_schema(mut s: codec.Schema, c: codec.Codec[Shape]) -> Result[()
 
 fn shape_schema_bytes(w: StaticFn[fn(mut codec.Schema, codec.Codec[Shape]) -> Result[(),
     codec.EncodeError]]) -> Bytes {
-    codec_schema(codec.make(code.describe(shape_encode), code.describe(shape_decode),
-        w, 4))
+    codec_schema(codec.make(code.describe(shape_encode), code.describe(shape_decode), w, 4))
 }
 
 fn shape_code(x: Shape) -> u64 {
@@ -1591,8 +1588,8 @@ fn key_format() -> bool {
     key_enc(codec.key_u16(), u) == unhex("1234") && key_enc(codec.key_i8(), small) == unhex("7f") &&
         key_enc(codec.key_i64(), big) == unhex("7ffffffffffffffe") && key_enc(codec.key_i32(),
         zero) == unhex("80000000") && key_enc(codec.key_bytes(), nul) == unhex("61 00ff 62 0000") &&
-        key_enc(codec.key_string(), "") == unhex("0000") && key_schema_bytes(
-        codec.key_u64()) == unhex("04 00000000 06")
+        key_enc(codec.key_string(), "") == unhex("0000") && key_schema_bytes(codec.key_u64()) ==
+        unhex("04 00000000 06")
 }
 
 fn key_enc[T](k: codec.Key[T], x: T) -> Bytes {
@@ -1935,8 +1932,8 @@ fn at_path(b: Bytes, path: String) -> Bytes {
 // The derived codec's schema is the twin's at the derived path, and so is its fingerprint.
 fn same_schema[T](c: codec.Codec[T], twin: Bytes, path: String) -> bool {
     let want = at_path(twin, path)
-    codec_schema(c) == want && result.unwrap(codec.schema_fingerprint(c)) ==
-        codec.fingerprint_of(want)
+    codec_schema(c) == want && result.unwrap(codec.schema_fingerprint(c)) == codec.fingerprint_of(
+        want)
 }
 
 fn drow_through(writer: Bytes, b: Bytes) -> (u64, u64, i64) {
@@ -2171,8 +2168,8 @@ fn derived_tree() -> (bool, u64, bool, u64, u64, u64, u64, bool) {
         Ok(t) => enc(swapped_trees(), t),
         _ => list.new()
     }
-    let old = match through(c, at_path(codec_schema(swapped_trees()),
-        "std.tests.codec.DTree"), swapped) {
+    let old = match through(c, at_path(codec_schema(swapped_trees()), "std.tests.codec.DTree"),
+        swapped) {
         Ok(t) => dpreorder(take t),
         Error(k) => k
     }
@@ -2381,8 +2378,8 @@ fn derived_via() -> (bool, bool, u64, (u64, u64), u64, bool, (bool, u64, u64, bo
     let twin = codec_schema(ranges())
     let want = repath(repath(twin, "t.Range", "std.tests.codec.DRange"), "t.RangeWire",
         "std.tests.codec.DRangeWire")
-    let schema = codec_schema(c) == want && result.unwrap(codec.schema_fingerprint(
-        c)) == codec.fingerprint_of(want)
+    let schema = codec_schema(c) == want && result.unwrap(codec.schema_fingerprint(c)) ==
+        codec.fingerprint_of(want)
     let read = match through(c, codec_schema(c), ok) {
         Ok(x) => x.w.hi - x.w.lo,
         Error(k) => k
@@ -2417,9 +2414,9 @@ type SHold: codec {
 fn structural[T: codec](c: codec.Codec[T], x: T, hex: String, root: String, least: u64) -> bool {
     let mut want = unhex("03 00000000")
     list.append(mut want, unhex(root))
-    enc(c, x) == unhex(hex) && prefixes(c, unhex(hex)) && codec_schema(c) == want &&
-        result.unwrap(codec.schema_fingerprint(c)) == codec.fingerprint_of(want) && codec.least(
-        c) == least && same_codec(c, generic_of(), x)
+    enc(c, x) == unhex(hex) && prefixes(c, unhex(hex)) && codec_schema(c) == want && result.unwrap(
+        codec.schema_fingerprint(c)) == codec.fingerprint_of(want) && codec.least(c) == least &&
+        same_codec(c, generic_of(), x)
 }
 
 fn sample() -> SHold {
@@ -2503,8 +2500,8 @@ fn structural_via() -> (bool, bool, u64, u64, u64) {
     let written = enc(c, result.unwrap(dnonempty(take xs))) == one && prefixes(c, one)
     let schema = unhex(
         "03 01000000 19000000 7374642e74657374732e636f6465632e444e6f6e456d707479 01000000 06 02 0e06 13 00000000")
-    (written, codec_schema(c) == schema, codec.least(c), dnonempty_at(unhex(
-        "00000000")), dnonempty_at(unhex("02000000 0300000000000000 0400000000000000")))
+    (written, codec_schema(c) == schema, codec.least(c), dnonempty_at(unhex("00000000")),
+        dnonempty_at(unhex("02000000 0300000000000000 0400000000000000")))
 }
 
 // `of` two generic bodies deep: the row List[T] or DPair[T] is made where `two_deep`'s T
@@ -2793,6 +2790,47 @@ fn tuple_never_codec() -> ((bool, bool, bool), (bool, bool, bool), (u64, u64, u6
         "")), via_reader, via_plan))
 }
 
+// SEM-10 Old data: an Option field has no implicit default. Grown's reader refuses, as
+// Schema, a writer of its path that lacks `b` and one whose `b` is a u32, and resolves the
+// writer whose `b` is an Option[u32]. The writers are written out by hand.
+// Wrong resolver: one that reads a missing or plain field as None or Some.
+// expect: run option_field_needs_writer() = (true, true, true)
+fn option_field_needs_writer() -> (bool, bool, bool) {
+    let c: codec.Codec[Grown] = codec.of()
+    let described = result.unwrap(codec.describe(c))
+    let path = codec.schema_path(described, 0)
+    let lacks = grown_writer(path, unhex(""))
+    let plain = grown_writer(path, unhex("00 01000000 62 05"))
+    let optional = grown_writer(path, unhex("00 01000000 62 10 05"))
+    let resolves = match codec.resolve(c, optional) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+    (wrong_writer(c, lacks), wrong_writer(c, plain), resolves)
+}
+
+type Grown: codec {
+    a: u32,
+    b: Option[u32]
+}
+
+// A schema of one record at `path` whose field `a` is a u32, then `extra` entries.
+fn grown_writer(path: Bytes, extra: Bytes) -> Bytes {
+    let mut w = unhex("03 01000000")
+    codec.put_u32(int.narrow(list.len(path)), mut w)
+    list.append(mut w, path)
+    list.append(mut w, unhex("00000000 00"))
+    codec.put_u32(if list.len(extra) == 0 {
+        1
+    } else {
+        2
+    }, mut w)
+    list.append(mut w, unhex("00 01000000 61 05"))
+    list.append(mut w, extra)
+    list.append(mut w, unhex("13 00000000"))
+    w
+}
+
 fn wrong_writer[T](c: codec.Codec[T], writer: Bytes) -> bool {
     match codec.resolve(c, writer) {
         Error(_) => true,
@@ -2843,8 +2881,8 @@ fn key_of_opcode_21() -> bool {
         return false
     }
     let value_codec: codec.Codec[codec.Desc[i16]] = codec.of()
-    if enc(value_codec, value) != unhex("feff") || codec_schema(value_codec) !=
-        unhex("03 00000000 08") {
+    if enc(value_codec, value) != unhex("feff") || codec_schema(value_codec) != unhex(
+        "03 00000000 08") {
         return false
     }
     let nested = codec.Desc(value: codec.Desc(value: 7u8))
@@ -2874,8 +2912,7 @@ fn key_of_opcode_21() -> bool {
         return false
     }
     let unit: codec.Key[()] = codec.key_of()
-    if key_enc(unit, ()) != unhex("") || key_schema_bytes(unit) != unhex(
-        "04 00000000 00") {
+    if key_enc(unit, ()) != unhex("") || key_schema_bytes(unit) != unhex("04 00000000 00") {
         return false
     }
     let mut seed = 0x9e3779b97f4a7c15u64
@@ -2931,22 +2968,26 @@ fn storage_fingerprints() -> bool {
     let default_7 = unhex("ffc66687bda7256b0016d3b592bc317b53ccc9b54e875bfc17c3fbd69f99dd5c")
     let default_8 = unhex("cf1a12a57677d3e19402aef711018e0934cb3cd2578bbb8c91c9b095d8c75859")
     digest(codec.fingerprint(row_codec)) == Some(unhex(
-        "620678d29024628c15509b5b373c34a91a49dc58ebfd1bd662bb419429aa9b23")) && digest(codec.fingerprint(
-        sum)) == Some(unhex("3cc7e5c3e9c4ffc795f0aaf387f789e3c48527d4ebf13cead7f7c90052bd577a")) &&
-        digest(codec.fingerprint(tree)) == Some(unhex(
-        "03ddacf991924c5bc08b8b0b92604db7e7cfa38d7b5547f33c14967a87b400fb")) && digest(codec.fingerprint(
-        tree_list)) == Some(unhex(
-        "993c86878204a15b884ba24f40669436f2a4936d490d1f209654355e9a223f4c")) && digest(codec.fingerprint(
-        arg)) == Some(unhex("e332cacede6161bc22c3dbe395c36804a84faa22c96be239f39c85a3ade132c5")) &&
-        digest(codec.fingerprint(expr)) == Some(unhex(
-        "a7e22caab1941ca96b93e12ea1960ca5ef5742fb073c79c3b616892ae377f30f")) && digest(codec.fingerprint(
-        desc)) == Some(unhex("f6b05ee3949ad54684cf58ffbb902dd7cc710117d66bd92d02a8ba69102b283d")) &&
-        digest(codec.key_fingerprint(desc_key)) == Some(unhex(
-        "d31f9de7053802d8822486f203185779993e1c86d6f5b6ff7479050e4e776833")) && digest(codec.fingerprint(
-        codec.of_bytes())) == Some(clone(expected_bytes)) && digest(codec.fingerprint(byte_list)) == Some(
-        take expected_bytes) && digest(codec.key_fingerprint(codec.key_string())) == Some(take key_v1) &&
-        digest(codec.key_fingerprint(codec.key_string())) != Some(take key_v2) && digest(codec.fingerprint(def)) ==
-        Some(take default_8) && digest(codec.fingerprint(def)) != Some(take default_7) &&
+        "620678d29024628c15509b5b373c34a91a49dc58ebfd1bd662bb419429aa9b23")) && digest(
+        codec.fingerprint(sum)) == Some(unhex(
+        "3cc7e5c3e9c4ffc795f0aaf387f789e3c48527d4ebf13cead7f7c90052bd577a")) && digest(
+        codec.fingerprint(tree)) == Some(unhex(
+        "03ddacf991924c5bc08b8b0b92604db7e7cfa38d7b5547f33c14967a87b400fb")) && digest(
+        codec.fingerprint(tree_list)) == Some(unhex(
+        "993c86878204a15b884ba24f40669436f2a4936d490d1f209654355e9a223f4c")) && digest(
+        codec.fingerprint(arg)) == Some(unhex(
+        "e332cacede6161bc22c3dbe395c36804a84faa22c96be239f39c85a3ade132c5")) && digest(
+        codec.fingerprint(expr)) == Some(unhex(
+        "a7e22caab1941ca96b93e12ea1960ca5ef5742fb073c79c3b616892ae377f30f")) && digest(
+        codec.fingerprint(desc)) == Some(unhex(
+        "f6b05ee3949ad54684cf58ffbb902dd7cc710117d66bd92d02a8ba69102b283d")) && digest(
+        codec.key_fingerprint(desc_key)) == Some(unhex(
+        "d31f9de7053802d8822486f203185779993e1c86d6f5b6ff7479050e4e776833")) && digest(
+        codec.fingerprint(codec.of_bytes())) == Some(clone(expected_bytes)) && digest(
+        codec.fingerprint(byte_list)) == Some(take expected_bytes) && digest(codec.key_fingerprint(
+        codec.key_string())) == Some(take key_v1) && digest(codec.key_fingerprint(
+        codec.key_string())) != Some(take key_v2) && digest(codec.fingerprint(def)) == Some(
+        take default_8) && digest(codec.fingerprint(def)) != Some(take default_7) &&
         storage_via_vector()
 }
 

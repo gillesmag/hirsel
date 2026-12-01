@@ -628,7 +628,10 @@ writer's field or variant that the reader neither has nor removed, a matched var
 another position, and a matched type that does not resolve. So renaming or retyping a
 field, removing one without a tombstone, and reordering variants or inserting one before
 the last need an explicit migration program that decodes with the old declaration and
-builds values of the new one.
+builds values of the new one. An `Option` field has no implicit default, and `None` is not a
+literal, so it cannot be given one: an `Option[T]` field the writer lacks is `Schema`, as is
+a writer's `T` read as `Option[T]`. A reader that wants absent fields as `None` walks the
+writer's value with `std.codec_walk.walk` and builds the new value itself.
 
 A removed field or variant is not a field or variant of the type: construction, patterns,
 field access and layout never see it, and it keeps its name taken. At the declaration the

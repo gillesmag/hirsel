@@ -5,6 +5,7 @@ use hirsel_driver_fixtures::{
 };
 
 mod archives;
+mod codec_source;
 mod visibility;
 
 #[test]

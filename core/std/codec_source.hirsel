@@ -1,0 +1,562 @@
+// Hirsel declarations that a description's definitions are the schema of.
+/// One generated module: the package and module path its definitions name, and its text.
+pub type Module {
+    package: String,
+    module: String,
+    text: String
+}
+
+/// Why a schema has no source. Each names the definition path, and Clash the entry too.
+/// - Generic: a definition outside std with type arguments; its declaration is not in the bytes.
+/// - Clash: one path whose kind, or one entry whose type, differs between schemas.
+/// - Empty: a sum with no variant, which no declaration writes.
+pub type SourceError = Generic(String) | Clash(String) | Empty(String)
+
+// One field or variant of a merged definition: in how many schemas it is live, and its
+// type text (a field) or payload texts (a variant).
+type Entry {
+    name: String,
+    live: u64,
+    types: List[String]
+}
+
+type Merged {
+    path: String,
+    package: String,
+    module: String,
+    name: String,
+    kind: u8,
+    schemas: u64,
+    entries: List[Entry]
+}
+
+/// The declarations of every definition outside std in `schemas`, oldest first, one Module
+/// per package and module in the order the newest schema meets them. Each schema keeps its
+/// fields, variants and tombstones in declared order, so one schema's source declares
+/// exactly its definitions (L-D2: their codec has its fingerprint). Over several, a field
+/// some schema holding its definition lacks or removed is `Option[T]`; an entry live in
+/// none is a tombstone; entries the newest schema lacks follow its own, newest first.
+/// A `via` definition is declared `via` its written type with identity functions.
+pub fn source(schemas: List[codec.Schema]) -> Result[List[Module], SourceError] {
+    let mut merged: List[Merged] = list.new()
+    let mut k = list.len(schemas)
+    while k > 0 {
+        k -= 1
+        merge(schemas[k], mut merged)?
+    }
+    let mut modules: List[Module] = list.new()
+    for m in merged {
+        let mut found = list.len(modules)
+        for i in 0u64 .. list.len(modules) {
+            if modules[i].package == m.package && modules[i].module == m.module {
+                found = i
+            }
+        }
+        if found == list.len(modules) {
+            list.push(mut modules, Module(package: string.from(m.package), module: string.from(
+                m.module), text: string.new()))
+        } else {
+            string.push(mut modules[found].text, "\n")
+        }
+        declare(m, mut modules[found].text)?
+    }
+    Ok(take modules)
+}
+
+fn merge(s: codec.Schema, mut merged: List[Merged]) -> Result[(), SourceError] {
+    for i in 0u64 .. codec.schema_definitions(s) {
+        let d = codec.schema_nominal(s, i)
+        let path = text_at(d, 0)
+        let (package, module, short) = split_path(path)
+        if package == "std" {
+            continue
+        }
+        if codec.schema_word(d, 4 + codec.schema_word(d, 0)) != 0 {
+            return Error(Generic(take path))
+        }
+        let k = list.len(d) - list.len(codec.schema_definition(s, i))
+        let kind = d[k]
+        let mut found = list.len(merged)
+        for j in 0u64 .. list.len(merged) {
+            if merged[j].path == path {
+                found = j
+            }
+        }
+        if found == list.len(merged) {
+            list.push(mut merged, Merged(path: string.from(path), package: take package,
+                module: take module, name: take short, kind: kind, schemas: 0, entries: list.new()))
+        }
+        let m = found
+        if merged[m].kind != kind {
+            return Error(Clash(take path))
+        }
+        merged[m].schemas += 1
+        if kind == 2 {
+            let mut written = string.new()
+            type_text(s, d, k + 1, merged[m].package, merged[m].module, mut written)?
+            let mut types: List[String] = list.new()
+            list.push(mut types, take written)
+            enter(mut merged[m], "value", true, take types)?
+            continue
+        }
+        let n = codec.schema_word(d, k + 1)
+        let mut at = k + 5
+        for _ in 0u64 .. n {
+            let live = d[at] == 0
+            let entry = text_at(d, at + 1)
+            at += 5 + codec.schema_word(d, at + 1)
+            let width = if kind == 0 {
+                1u64
+            } else {
+                let w = codec.schema_word(d, at)
+                at += 4
+                w
+            }
+            let mut types: List[String] = list.new()
+            for _ in 0u64 .. width {
+                let mut t = string.new()
+                type_text(s, d, at, merged[m].package, merged[m].module, mut t)?
+                list.push(mut types, take t)
+                at = codec.schema_next(d, at)
+            }
+            enter(mut merged[m], entry, live, take types)?
+        }
+    }
+    Ok(())
+}
+
+fn enter(mut m: Merged, entry_name: String, live: bool, take types: List[String]) -> Result[(),
+    SourceError] {
+    let mut found = list.len(m.entries)
+    for i in 0u64 .. list.len(m.entries) {
+        if m.entries[i].name == entry_name {
+            found = i
+        }
+    }
+    if found == list.len(m.entries) {
+        list.push(mut m.entries, Entry(name: string.from(entry_name), live: 0, types: take types))
+    } else {
+        if m.entries[found].types != types {
+            let mut at = string.from(m.path)
+            string.push(mut at, ".")
+            string.push(mut at, entry_name)
+            return Error(Clash(take at))
+        }
+    }
+    if live {
+        m.entries[found].live += 1
+    }
+    Ok(())
+}
+
+fn declare(m: Merged, mut out: String) -> Result[(), SourceError] {
+    string.push(mut out, "pub type ")
+    string.push(mut out, m.name)
+    string.push(mut out, ": codec")
+    if m.kind == 2 {
+        let written = m.entries[0].types[0]
+        let lower = snake(m.name)
+        string.push(mut out, " via ")
+        string.push(mut out, written)
+        string.push(mut out, " (to: to_")
+        string.push(mut out, lower)
+        string.push(mut out, ", from: from_")
+        string.push(mut out, lower)
+        string.push(mut out, ") {\n    value: ")
+        string.push(mut out, written)
+        string.push(mut out, "\n}\n\nfn to_")
+        string.push(mut out, lower)
+        string.push(mut out, "(x: ")
+        string.push(mut out, m.name)
+        string.push(mut out, ") -> View[")
+        string.push(mut out, written)
+        string.push(mut out, "] in x {\n    view x.value\n}\n\nfn from_")
+        string.push(mut out, lower)
+        string.push(mut out, "(take value: ")
+        string.push(mut out, written)
+        string.push(mut out, ") -> Result[")
+        string.push(mut out, m.name)
+        string.push(mut out, ", ()] {\n    Ok(")
+        string.push(mut out, m.name)
+        string.push(mut out, "(value: take value))\n}\n")
+        return Ok(())
+    }
+    if m.kind == 0 {
+        if list.len(m.entries) == 0 {
+            string.push(mut out, " {}\n")
+            return Ok(())
+        }
+        string.push(mut out, " {")
+        for i in 0u64 .. list.len(m.entries) {
+            let e = m.entries[i]
+            string.push(mut out, if i == 0 {
+                "\n    "
+            } else {
+                ",\n    "
+            })
+            if e.live == 0 {
+                string.push(mut out, "removed ")
+            }
+            string.push(mut out, e.name)
+            string.push(mut out, ": ")
+            if e.live != 0 && e.live < m.schemas {
+                string.push(mut out, "Option[")
+                string.push(mut out, e.types[0])
+                string.push(mut out, "]")
+            } else {
+                string.push(mut out, e.types[0])
+            }
+        }
+        string.push(mut out, "\n}\n")
+        return Ok(())
+    }
+    if list.len(m.entries) == 0 {
+        return Error(Empty(string.from(m.path)))
+    }
+    string.push(mut out, " =")
+    for i in 0u64 .. list.len(m.entries) {
+        let e = m.entries[i]
+        string.push(mut out, if i == 0 {
+            " "
+        } else {
+            "\n    | "
+        })
+        if e.live == 0 {
+            string.push(mut out, "removed ")
+        }
+        string.push(mut out, e.name)
+        if list.len(e.types) == 0 && list.len(m.entries) == 1 {
+            // A lone variant keeps its parentheses, or `type T = V` is an alias of V (LANG-9).
+            string.push(mut out, "()")
+        }
+        if list.len(e.types) != 0 {
+            string.push(mut out, "(")
+            for j in 0u64 .. list.len(e.types) {
+                if j != 0 {
+                    string.push(mut out, ", ")
+                }
+                string.push(mut out, e.types[j])
+            }
+            string.push(mut out, ")")
+        }
+    }
+    string.push(mut out, "\n")
+    Ok(())
+}
+
+// A type name in snake case, for the names of its `via` functions: `OrderId` is `order_id`.
+fn snake(type_name: String) -> String {
+    let b = string.as_bytes(type_name)
+    let mut raw: Bytes = list.with_capacity(list.len(b) + 4)
+    for i in 0u64 .. list.len(b) {
+        let x = b[i]
+        if x >= b'A' && x <= b'Z' {
+            if i != 0 {
+                list.push(mut raw, b'_')
+            }
+            list.push(mut raw, x + 32)
+        } else {
+            list.push(mut raw, x)
+        }
+    }
+    slice_text(raw, 0, list.len(raw))
+}
+
+/// The type expression at `at` in b, a description of s (its root or a definition), as
+/// source in `module` of `package`: a definition of that module by its name, of another
+/// module of the package as `module.Name`, of std as `std.module.Name`, else `package.module.Name`.
+pub fn type_text(s: codec.Schema, b: Bytes, at: u64, package: String, module: String,
+    mut out: String) -> Result[(), SourceError] {
+    let op = b[at]
+    let child = at + 1
+    if op <= 13 {
+        let atoms =["()", "bool", "char", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64",
+            "f32", "f64", "String"]
+        string.push(mut out, atoms[int.widen(op)])
+        return Ok(())
+    }
+    match op {
+        14 => if b[child] == 3 {
+            string.push(mut out, "Bytes")
+        } else {
+            string.push(mut out, "List[")
+            type_text(s, b, child, package, module, mut out)?
+            string.push(mut out, "]")
+        },
+        15 => {
+            string.push(mut out, "Map[")
+            type_text(s, b, child, package, module, mut out)?
+            string.push(mut out, ", ")
+            type_text(s, b, codec.schema_next(b, child), package, module, mut out)?
+            string.push(mut out, "]")
+        },
+        16 => {
+            string.push(mut out, "Option[")
+            type_text(s, b, child, package, module, mut out)?
+            string.push(mut out, "]")
+        },
+        17 => {
+            string.push(mut out, "Result[")
+            type_text(s, b, child, package, module, mut out)?
+            string.push(mut out, ", ")
+            type_text(s, b, codec.schema_next(b, child), package, module, mut out)?
+            string.push(mut out, "]")
+        },
+        18 => {
+            // One schema: a tuple of n is also Inline of n, which spells the short ones.
+            let n = codec.schema_word(b, child)
+            if n < 2 {
+                string.push(mut out, "Inline[")
+                if n == 0 {
+                    string.push(mut out, "()")
+                } else {
+                    type_text(s, b, child + 4, package, module, mut out)?
+                }
+                string.push(mut out, if n == 0 {
+                    ", 0]"
+                } else {
+                    ", 1]"
+                })
+                return Ok(())
+            }
+            string.push(mut out, "(")
+            let mut item = child + 4
+            for i in 0u64 .. n {
+                if i != 0 {
+                    string.push(mut out, ", ")
+                }
+                type_text(s, b, item, package, module, mut out)?
+                item = codec.schema_next(b, item)
+            }
+            string.push(mut out, ")")
+        },
+        19 => {
+            let d = codec.schema_nominal(s, codec.schema_word(b, child))
+            let path = text_at(d, 0)
+            let (p, m, short) = split_path(path)
+            if p == "std" {
+                string.push(mut out, "std.")
+            } else {
+                if p != package {
+                    string.push(mut out, p)
+                    string.push(mut out, ".")
+                }
+            }
+            if m != "" && (p != package || m != module) {
+                string.push(mut out, m)
+                string.push(mut out, ".")
+            }
+            string.push(mut out, short)
+            let mut i = 4 + codec.schema_word(d, 0)
+            let args = codec.schema_word(d, i)
+            if args != 0 && p != "std" {
+                return Error(Generic(take path))
+            }
+            i += 4
+            for a in 0u64 .. args {
+                string.push(mut out, if a == 0 {
+                    "["
+                } else {
+                    ", "
+                })
+                type_text(s, d, i, package, module, mut out)?
+                i = codec.schema_next(d, i)
+            }
+            if args != 0 {
+                string.push(mut out, "]")
+            }
+        },
+        _ => string.push(mut out, "Never"),
+    }
+    Ok(())
+}
+
+// The text at `at` (a u32 length and UTF-8 the description's check admitted).
+fn text_at(b: Bytes, at: u64) -> String {
+    let n = codec.schema_word(b, at)
+    let mut raw: Bytes = list.with_capacity(n)
+    list.append(mut raw, list.slice(b, at + 4, at + 4 + n))
+    match string.from_utf8(take raw) {
+        Ok(text) => take text,
+        Error(_) => fail("a checked description holds UTF-8 names"),
+    }
+}
+
+// A definition path as (package, module path, name): the package ends at the first `.`
+// after its last `/` (SEM-10), the name follows the last `.`.
+fn split_path(path: String) -> (String, String, String) {
+    let b = string.as_bytes(path)
+    let mut start = 0u64
+    for i in 0u64 .. list.len(b) {
+        if b[i] == b'/' {
+            start = i
+        }
+    }
+    let mut package_end = list.len(b)
+    let mut name_start = 0u64
+    for i in start .. list.len(b) {
+        if b[i] == b'.' {
+            if package_end == list.len(b) {
+                package_end = i
+            }
+            name_start = i + 1
+        }
+    }
+    let package = slice_text(b, 0, package_end)
+    let module = if name_start > package_end + 1 {
+        slice_text(b, package_end + 1, name_start - 1)
+    } else {
+        string.new()
+    }
+    (package, module, slice_text(b, name_start, list.len(b)))
+}
+
+fn slice_text(b: Bytes, lo: u64, hi: u64) -> String {
+    let mut raw: Bytes = list.with_capacity(hi - lo)
+    list.append(mut raw, list.slice(b, lo, hi))
+    match string.from_utf8(take raw) {
+        Ok(text) => take text,
+        Error(_) => fail("a path splits at ASCII bytes"),
+    }
+}
+
+/// A token of the generated `schema` package for `desk@1`: a Public collection's or index's
+/// catalog name, its key's description, an index's own key, and the value's (newest).
+pub type Token {
+    name: String,
+    join: Option[codec.Schema],
+    key: codec.Schema,
+    value: codec.Schema
+}
+
+fn plain(text: String) -> bool {
+    let b = string.as_bytes(text)
+    if list.len(b) == 0 || (b[0] >= b'0' && b[0] <= b'9') || text == "_" || text == "bytes" {
+        return false
+    }
+    for x in b {
+        if !((x >= b'a' && x <= b'z') || (x >= b'0' && x <= b'9') || x == b'_') {
+            return false
+        }
+    }
+    let keywords =["fn", "let", "mut", "match", "if", "else", "loop", "while", "for", "in", "break",
+        "continue", "return", "take", "copy", "view", "type", "resource", "scoped", "region",
+        "bound", "pub", "opaque", "const", "where", "true", "false"]
+    for k in keywords {
+        if k == text {
+            return false
+        }
+    }
+    true
+}
+
+/// The function names of catalog names, in order. A name that is lower-case snake ASCII
+/// (`a`-`z`, `0`-`9`, `_`, not starting with a digit, not a keyword) is its own. Any other
+/// is lowered: ASCII upper case to lower, every other byte to `_`, `n_` before a leading digit
+/// or an empty name, and `_` after a keyword. A lowered name that another name already has
+/// takes the first free suffix `_2`, `_3`, …; the names kept come first, so they never move.
+pub fn identifiers(names: List[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(names))
+    let mut taken: List[String] = list.new()
+    for given in names {
+        if plain(given) {
+            list.push(mut taken, string.from(given))
+        }
+    }
+    for given in names {
+        if plain(given) {
+            list.push(mut out, string.from(given))
+            continue
+        }
+        let b = string.as_bytes(given)
+        let mut raw: Bytes = list.new()
+        if list.len(b) == 0 || (b[0] >= b'0' && b[0] <= b'9') {
+            list.push(mut raw, b'n')
+            list.push(mut raw, b'_')
+        }
+        for x in b {
+            list.push(mut raw, if x >= b'A' && x <= b'Z' {
+                x + 32
+            } else {
+                if (x >= b'a' && x <= b'z') || (x >= b'0' && x <= b'9') {
+                    x
+                } else {
+                    b'_'
+                }
+            })
+        }
+        let mut lowered = slice_text(raw, 0, list.len(raw))
+        if !plain(lowered) {
+            string.push(mut lowered, "_")
+        }
+        let mut chosen = string.from(lowered)
+        let mut n = 2u64
+        while list.contains(taken, chosen) {
+            chosen = string.from(lowered)
+            string.push(mut chosen, "_")
+            string.push_uint(mut chosen, n, 10, 0, '0')
+            n += 1
+        }
+        list.push(mut taken, string.from(chosen))
+        list.push(mut out, take chosen)
+    }
+    take out
+}
+
+/// The `schema` package's token functions for `desk@1`, in `module` of `package`, one per
+/// token in order and named by `identifiers`: `pub fn orders() -> desk.Table[u64, Order]`
+/// returns `desk.table("orders")`, and an index `desk.Index[J, K, V]` from `desk.index`.
+pub fn tokens(list_of: List[Token], package: String, module: String) -> Result[String,
+    SourceError] {
+    let mut names: List[String] = list.new()
+    for t in list_of {
+        list.push(mut names, string.from(t.name))
+    }
+    let functions = identifiers(names)
+    let mut out = string.new()
+    for i in 0u64 .. list.len(list_of) {
+        let t = list_of[i]
+        if i != 0 {
+            string.push(mut out, "\n")
+        }
+        string.push(mut out, "pub fn ")
+        string.push(mut out, functions[i])
+        string.push(mut out, if let Some(_) = t.join {
+            "() -> desk.Index["
+        } else {
+            "() -> desk.Table["
+        })
+        if let Some(j) = t.join {
+            type_text(j, codec.schema_root(j), 0, package, module, mut out)?
+            string.push(mut out, ", ")
+        }
+        type_text(t.key, codec.schema_root(t.key), 0, package, module, mut out)?
+        string.push(mut out, ", ")
+        type_text(t.value, codec.schema_root(t.value), 0, package, module, mut out)?
+        string.push(mut out, if let Some(_) = t.join {
+            "] {\n    desk.index(\""
+        } else {
+            "] {\n    desk.table(\""
+        })
+        let mut quoted: Bytes = list.new()
+        for x in string.as_bytes(t.name) {
+            if x == b'"' || x == b'\\' {
+                list.push(mut quoted, b'\\')
+                list.push(mut quoted, x)
+            } else {
+                if x < 32 || x == 127 {
+                    let (hi, lo) = hex.encode_byte(x, false)
+                    list.push(mut quoted, b'\\')
+                    list.push(mut quoted, b'x')
+                    list.push(mut quoted, hi)
+                    list.push(mut quoted, lo)
+                } else {
+                    list.push(mut quoted, x)
+                }
+            }
+        }
+        string.push(mut out, slice_text(quoted, 0, list.len(quoted)))
+        string.push(mut out, "\")\n}\n")
+    }
+    Ok(take out)
+}

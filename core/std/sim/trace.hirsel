@@ -105,11 +105,11 @@ fn row[E, A, S](tape: Tape[E, A, S], i: u64, format: Format, mut out: String) ->
     let b = tape.rows[i]
     let mut pos = 0u64
     string.push(mut out, ",\"event\":")
-    value(tape.event, codec.schema_root(tape.event), 0, format, b, mut pos, mut out, 0)?
+    value(tape.event, format, b, mut pos, mut out)?
     string.push(mut out, ",\"actions\":")
-    value(tape.actions, codec.schema_root(tape.actions), 0, format, b, mut pos, mut out, 0)?
+    value(tape.actions, format, b, mut pos, mut out)?
     string.push(mut out, ",\"state\":")
-    value(tape.state, codec.schema_root(tape.state), 0, format, b, mut pos, mut out, 0)?
+    value(tape.state, format, b, mut pos, mut out)?
     if pos != list.len(b) {
         return Error(DecodeCodec(Trailing(pos)))
     }
@@ -175,14 +175,171 @@ fn unit(mut out: String, format: Format) {
     })
 }
 
-// Walk the completed SEM-10 schema and canonical bytes in lockstep.
-fn value(schema: codec.Schema, expr: Bytes, at: u64, format: Format, b: Bytes, mut pos: u64,
-    mut out: String, depth: u64) -> Result[(), Error] {
-    if depth == 128 {
+// What a step opened, and how many of its parts are written: the closer it needs.
+type Open: key = InList | InTuple | InMap | InWrap | InRecord | InParts
+
+// Renders one value of schema from b at pos with the std walker.
+fn value(schema: codec.Schema, format: Format, b: Bytes, mut pos: u64, mut out: String) -> Result[
+    (), Error] {
+    let mut frames: List[(Open, u64)] = list.new()
+    let walked = codec_walk.walk(schema, codec.schema_root(schema), 0, b, mut pos, scoped fn(
+        step: codec_walk.Step) -> Result[(), Error] {
+        render(schema, format, b, step, mut frames, mut out)
+    })
+    match take walked {
+        Ok(()) => Ok(()),
+        Error(Malformed(e)) => Error(DecodeCodec(e)),
+        Error(Stopped(e)) => Error(e),
+    }
+}
+
+fn render(schema: codec.Schema, format: Format, b: Bytes, step: codec_walk.Step, mut frames: List[(
+    Open, u64)], mut out: String) -> Result[(), Error] {
+    match step {
+        Close => {
+            let Some((open, _)) = list.pop(mut frames) else {
+                fail("a walk closes only what it opened")
+            }
+            match open {
+                InList => string.push(mut out, "]"),
+                InTuple => close_sequence(mut out, format),
+                InMap => close_sequence(mut out, format),
+                InParts => {
+                    close_sequence(mut out, format)
+                    string.push(mut out, "}")
+                },
+                _ => string.push(mut out, "}"),
+            }
+            finished(mut frames, mut out)
+            return Ok(())
+        },
+        Field(def, at) => {
+            let mut cursor = at
+            let name = codec.take_string(codec.schema_definition(schema, def),
+                mut cursor) ?=> DecodeCodec
+            if format == Itf && string.starts_with(name, "#") {
+                return Error(ReservedField(take name))
+            }
+            let top = list.len(frames) - 1
+            let (open, written) = frames[top]
+            comma(mut out, written)
+            frames[top] = (open, written + 1)
+            json.push_quoted(mut out, name)
+            string.push(mut out, ":")
+            return Ok(())
+        },
+        _ => {},
+    }
+    begin(mut frames, mut out)
+    match step {
+        Scalar(op, at) => {
+            scalar(op, format, b, at, mut out)?
+            finished(mut frames, mut out)
+        },
+        Blob(lo, hi) => {
+            string.push(mut out, "[")
+            for i in lo .. hi {
+                comma(mut out, i - lo)
+                unsigned(mut out, format, int.widen(b[i]))
+            }
+            string.push(mut out, "]")
+            finished(mut frames, mut out)
+        },
+        Absent => {
+            open_variant(mut out, "None")
+            unit(mut out, format)
+            string.push(mut out, "}")
+            finished(mut frames, mut out)
+        },
+        Items(_) => {
+            nest(mut frames, InList)?
+            string.push(mut out, "[")
+        },
+        Pairs(_) => {
+            nest(mut frames, InMap)?
+            open_sequence(mut out, format, "{\"#map\":")
+        },
+        Present => {
+            nest(mut frames, InWrap)?
+            open_variant(mut out, "Some")
+        },
+        Outcome(ok) => {
+            nest(mut frames, InWrap)?
+            open_variant(mut out, if ok {
+                "Ok"
+            } else {
+                "Error"
+            })
+        },
+        Group(_) => {
+            nest(mut frames, InTuple)?
+            open_sequence(mut out, format, "{\"#tup\":")
+        },
+        Record(_, _) => {
+            nest(mut frames, InRecord)?
+            string.push(mut out, "{")
+        },
+        Variant(def, at, width) => {
+            let mut cursor = at
+            let name = codec.take_string(codec.schema_definition(schema, def),
+                mut cursor) ?=> DecodeCodec
+            open_variant(mut out, name)
+            if width == 1 {
+                nest(mut frames, InWrap)?
+            } else {
+                nest(mut frames, InParts)?
+                open_sequence(mut out, format, "{\"#tup\":")
+            }
+        },
+        _ => fail("Close and Field are rendered above"),
+    }
+    Ok(())
+}
+
+fn nest(mut frames: List[(Open, u64)], open: Open) -> Result[(), Error] {
+    if list.len(frames) == 128 {
         return Error(Depth)
     }
-    let child = at + 1
-    match expr[at] {
+    list.push(mut frames, (open, 0))
+    Ok(())
+}
+
+// Before a value: its separator in the enclosing sequence, or a map entry's bracket.
+fn begin(mut frames: List[(Open, u64)], mut out: String) {
+    let n = list.len(frames)
+    if n == 0 {
+        return
+    }
+    let (open, written) = frames[n - 1]
+    match open {
+        InList => comma(mut out, written),
+        InTuple => comma(mut out, written),
+        InParts => comma(mut out, written),
+        InMap => if written % 2 == 0 {
+            comma(mut out, written)
+            string.push(mut out, "[")
+        } else {
+            string.push(mut out, ",")
+        },
+        _ => return,
+    }
+    frames[n - 1] = (open, written + 1)
+}
+
+// After a value: a map entry closes once its value is written.
+fn finished(mut frames: List[(Open, u64)], mut out: String) {
+    let n = list.len(frames)
+    if n > 0 {
+        let (open, written) = frames[n - 1]
+        if open == InMap && written % 2 == 0 {
+            string.push(mut out, "]")
+        }
+    }
+}
+
+fn scalar(op: u8, format: Format, b: Bytes, at: u64, mut out: String) -> Result[(), Error] {
+    let mut pos = at
+    match op {
         0 => unit(mut out, format),
         1 => {
             let yes = codec.take_bool(b, mut pos) ?=> DecodeCodec
@@ -206,133 +363,11 @@ fn value(schema: codec.Schema, expr: Bytes, at: u64, format: Format, b: Bytes, m
         8 => signed(mut out, format, int.widen(codec.take_i16(b, mut pos) ?=> DecodeCodec)),
         9 => signed(mut out, format, int.widen(codec.take_i32(b, mut pos) ?=> DecodeCodec)),
         10 => signed(mut out, format, codec.take_i64(b, mut pos) ?=> DecodeCodec),
-        11 => return Error(UnsupportedFloat),
-        12 => return Error(UnsupportedFloat),
         13 => {
             let text = codec.take_string(b, mut pos) ?=> DecodeCodec
             json.push_quoted(mut out, text)
         },
-        14 => {
-            let count: u64 = int.widen(codec.take_u32(b, mut pos) ?=> DecodeCodec)
-            string.push(mut out, "[")
-            for i in 0u64 .. count {
-                comma(mut out, i)
-                value(schema, expr, child, format, b, mut pos, mut out, depth + 1)?
-            }
-            string.push(mut out, "]")
-        },
-        15 => {
-            let count: u64 = int.widen(codec.take_u32(b, mut pos) ?=> DecodeCodec)
-            let other = codec.schema_next(expr, child)
-            open_sequence(mut out, format, "{\"#map\":")
-            for i in 0u64 .. count {
-                comma(mut out, i)
-                string.push(mut out, "[")
-                value(schema, expr, child, format, b, mut pos, mut out, depth + 1)?
-                string.push(mut out, ",")
-                value(schema, expr, other, format, b, mut pos, mut out, depth + 1)?
-                string.push(mut out, "]")
-            }
-            close_sequence(mut out, format)
-        },
-        16 => {
-            let tag = codec.take_tag(b, mut pos, 2) ?=> DecodeCodec
-            if tag == 0 {
-                open_variant(mut out, "None")
-                unit(mut out, format)
-            } else {
-                open_variant(mut out, "Some")
-                value(schema, expr, child, format, b, mut pos, mut out, depth + 1)?
-            }
-            string.push(mut out, "}")
-        },
-        17 => {
-            let tag = codec.take_tag(b, mut pos, 2) ?=> DecodeCodec
-            let item = if tag == 0 {
-                open_variant(mut out, "Ok")
-                child
-            } else {
-                open_variant(mut out, "Error")
-                codec.schema_next(expr, child)
-            }
-            value(schema, expr, item, format, b, mut pos, mut out, depth + 1)?
-            string.push(mut out, "}")
-        },
-        18 => tuple(schema, expr, child + 4, codec.schema_word(expr, child), format, b, mut pos,
-            mut out, depth + 1)?,
-        19 => definition(schema, codec.schema_definition(schema, codec.schema_word(expr, child)),
-            format, b, mut pos, mut out, depth + 1)?,
-        _ => return Error(DecodeCodec(Schema(at)))
-    }
-    Ok(())
-}
-
-fn tuple(schema: codec.Schema, expr: Bytes, first: u64, count: u64, format: Format, b: Bytes,
-    mut pos: u64, mut out: String, depth: u64) -> Result[(), Error] {
-    open_sequence(mut out, format, "{\"#tup\":")
-    let mut at = first
-    for i in 0u64 .. count {
-        comma(mut out, i)
-        value(schema, expr, at, format, b, mut pos, mut out, depth)?
-        at = codec.schema_next(expr, at)
-    }
-    close_sequence(mut out, format)
-    Ok(())
-}
-
-fn definition(schema: codec.Schema, def: Bytes, format: Format, b: Bytes, mut pos: u64,
-    mut out: String, depth: u64) -> Result[(), Error] {
-    if def[0] == 2 {
-        return value(schema, def, 1, format, b, mut pos, mut out, depth)
-    }
-    let n = codec.schema_word(def, 1)
-    let mut at = 5u64
-    if def[0] == 0 {
-        string.push(mut out, "{")
-        let mut emitted = 0u64
-        for _ in 0u64 .. n {
-            let live = def[at] == 0
-            at += 1
-            let name = codec.take_string(def, mut at) ?=> DecodeCodec
-            if live {
-                if format == Itf && string.starts_with(name, "#") {
-                    return Error(ReservedField(take name))
-                }
-                comma(mut out, emitted)
-                json.push_quoted(mut out, name)
-                string.push(mut out, ":")
-                value(schema, def, at, format, b, mut pos, mut out, depth)?
-                emitted += 1
-            }
-            at = codec.schema_next(def, at)
-        }
-        string.push(mut out, "}")
-    } else {
-        let tag_at = pos
-        let tag: u64 = int.widen(codec.take_tag(b, mut pos, int.narrow(n)) ?=> DecodeCodec)
-        for i in 0u64 .. n {
-            let live = def[at] == 0
-            at += 1
-            let name = codec.take_string(def, mut at) ?=> DecodeCodec
-            let count = codec.schema_word(def, at)
-            at += 4
-            if i == tag {
-                if !live {
-                    return Error(DecodeCodec(Invalid(tag_at)))
-                }
-                open_variant(mut out, name)
-                if count == 1 {
-                    value(schema, def, at, format, b, mut pos, mut out, depth)?
-                } else {
-                    tuple(schema, def, at, count, format, b, mut pos, mut out, depth)?
-                }
-                string.push(mut out, "}")
-                break
-            }
-            for _ in 0u64 .. count {
-                at = codec.schema_next(def, at)
-            }
-        }
+        _ => return Error(UnsupportedFloat),
     }
     Ok(())
 }

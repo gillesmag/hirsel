@@ -8,37 +8,16 @@ pub opaque type Field[T]: shareable + send {
     offset: u64
 }
 
-// schema_definition exposes each body. The serialized description keeps the
-// preceding nominal path and arguments, which distinguish Doc from other via Bytes types.
-fn nominal(s: std.codec.Schema, wire: Bytes, target: u64) -> View[Bytes] in wire {
-    let mut pos = 5u64
-    for i in 0u64 .. target + 1 {
-        let width = std.codec.schema_word(wire, pos)
-        let first = pos + 4
-        pos = first + width
-        if i == target {
-            return list.slice(wire, first, pos)
-        }
-        let args = std.codec.schema_word(wire, pos)
-        pos += 4
-        for _ in 0u64 .. args {
-            pos = std.codec.schema_next(wire, pos)
-        }
-        pos += list.len(std.codec.schema_definition(s, i))
-    }
-    fail("invalid schema definition index")
-}
-
 const ATOM_BYTES: Inline[u64, 13] =[0, 1, 4, 1, 2, 4, 8, 1, 2, 4, 8, 4, 8]
 
 pub fn field[T](c: std.codec.Codec[T], name: String) -> Result[Field[T], FieldError] {
     let desc = std.codec.describe(c) ?=> |e| Schema(e)
-    let (id, take prefix, offset) = plan_prefix(c, desc, name)?
+    let (id, take prefix, offset) = plan_prefix(desc, name)?
     Ok(Field(description: take desc, record: id, prefix: take prefix, offset: offset))
 }
 
-fn plan_prefix[T](c: std.codec.Codec[T], desc: std.codec.Schema, name: String) -> Result[(u64, List[
-    (u64, u64)], u64), FieldError] {
+fn plan_prefix(desc: std.codec.Schema, name: String) -> Result[(u64, List[(u64, u64)], u64),
+    FieldError] {
     let root_type = std.codec.schema_root(desc)
     if root_type[0] != 19 {
         return Error(NotRecord)
@@ -60,13 +39,9 @@ fn plan_prefix[T](c: std.codec.Codec[T], desc: std.codec.Schema, name: String) -
                 return Error(NotDocument)
             }
             let target = std.codec.schema_word(body, stop + 1)
-            let mut actual: Bytes = list.new()
-            std.codec.schema(c, mut actual) ?=> |e| Schema(e)
             let wanted: std.codec.Codec[Doc] = std.codec.of()
-            let mut expected: Bytes = list.new()
-            std.codec.schema(wanted, mut expected) ?=> |e| Schema(e)
-            let size = std.codec.schema_word(expected, 5)
-            if nominal(desc, actual, target) != list.slice(expected, 9, 9 + size) {
+            let expected = std.codec.describe(wanted) ?=> |e| Schema(e)
+            if std.codec.schema_path(desc, target) != std.codec.schema_path(expected, 0) {
                 return Error(NotDocument)
             }
             return Ok((id, take prefix, offset))
@@ -97,106 +72,12 @@ fn count_word(raw: Bytes, mut cursor: u64) -> Result[u64, FieldError] {
     Ok(int.widen(n))
 }
 
-fn skip_expression(s: std.codec.Schema, expr: Bytes, pos: u64, raw: Bytes, mut cursor: u64) ->
-    Result[(), FieldError] {
-    let op = expr[pos]
-    let mut child_pos = pos + 1
-    if op < 13 {
-        return advance(raw, mut cursor, ATOM_BYTES[int.widen(op)])
-    }
-    if op == 19 {
-        return skip_definition(s, std.codec.schema_word(expr, child_pos), raw, mut cursor)
-    }
-    if op == 18 {
-        let count = std.codec.schema_word(expr, child_pos)
-        child_pos += 4
-        for _ in 0u64 .. count {
-            skip_expression(s, expr, child_pos, raw, mut cursor)?
-            child_pos = std.codec.schema_next(expr, child_pos)
-        }
-        return Ok(())
-    }
-    let tag_offset = cursor
-    let n = count_word(raw, mut cursor)?
-    if op == 13 {
-        return advance(raw, mut cursor, n)
-    }
-    if op == 14 || op == 15 {
-        if op == 14 && expr[child_pos] < 13 {
-            return advance(raw, mut cursor, n * ATOM_BYTES[int.widen(expr[child_pos])])
-        }
-        let next = std.codec.schema_next(expr, child_pos)
-        for _ in 0u64 .. n {
-            skip_expression(s, expr, child_pos, raw, mut cursor)?
-            if op == 15 {
-                skip_expression(s, expr, next, raw, mut cursor)?
-            }
-        }
-        return Ok(())
-    }
-    if n > 1 {
-        return Error(Payload(Invalid(tag_offset)))
-    }
-    if op == 16 && n == 0 {
-        return Ok(())
-    }
-    if op == 17 && n == 1 {
-        child_pos = std.codec.schema_next(expr, child_pos)
-    }
-    skip_expression(s, expr, child_pos, raw, mut cursor)
-}
-
-fn skip_definition(s: std.codec.Schema, id: u64, raw: Bytes, mut cursor: u64) -> Result[(),
-    FieldError] {
-    let def = std.codec.schema_definition(s, id)
-    if def[0] == 2 {
-        return skip_expression(s, def, 1, raw, mut cursor)
-    }
-    let count = std.codec.schema_word(def, 1)
-    let sum = def[0] == 1
-    let tag_offset = cursor
-    let selected = if sum {
-        count_word(raw, mut cursor)?
-    } else {
-        0u64
-    }
-    if sum && selected >= count {
-        return Error(Payload(Invalid(tag_offset)))
-    }
-    let mut p = 5u64
-    for i in 0u64 .. count {
-        let live = def[p] == 0
-        p += 5 + std.codec.schema_word(def, p + 1)
-        let width = if sum {
-            std.codec.schema_word(def, p)
-        } else {
-            1u64
-        }
-        if sum {
-            p += 4
-        }
-        if sum && i == selected && !live {
-            return Error(Payload(Invalid(tag_offset)))
-        }
-        for _ in 0u64 .. width {
-            if live && (!sum || i == selected) {
-                skip_expression(s, def, p, raw, mut cursor)?
-            }
-            p = std.codec.schema_next(def, p)
-        }
-        if sum && i == selected {
-            break
-        }
-    }
-    Ok(())
-}
-
 pub fn open[T](f: Field[T], payload: Bytes) -> Result[DocView, FieldError] in payload {
     let mut cursor = 0u64
     let def = std.codec.schema_definition(f.description, f.record)
     for (size, pos) in f.prefix {
         advance(payload, mut cursor, size)?
-        skip_expression(f.description, def, pos, payload, mut cursor)?
+        std.codec_walk.skip_value(f.description, def, pos, payload, mut cursor) ?=> |e| Payload(e)
     }
     advance(payload, mut cursor, f.offset)?
     let n = count_word(payload, mut cursor)?

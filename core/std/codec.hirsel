@@ -1529,6 +1529,13 @@ pub fn schema_definitions(s: Schema) -> u64 {
     list.len(s.defs)
 }
 
+/// A definition's whole description: its u32-prefixed nominal path, its u32 argument count and
+/// argument types, then the kind byte and body that `schema_definition` returns.
+pub fn schema_nominal(s: Schema, index: u64) -> View[Bytes] in s {
+    let d = s.defs[index]
+    list.slice(d, 0, list.len(d))
+}
+
 /// Definition bytes starting with the kind byte, after the nominal path and arguments.
 pub fn schema_definition(s: Schema, index: u64) -> View[Bytes] in s {
     let d = s.defs[index]
@@ -1601,6 +1608,13 @@ pub fn fingerprint_of(b: Bytes) -> u64 {
     crc64avro.fingerprint(b)
 }
 
+/// A definition's nominal path, as SEM-10 writes it: the package, module and type names
+/// joined by `.`. Ex: `fixture.main.Order`.
+pub fn schema_path(s: Schema, index: u64) -> View[Bytes] in s {
+    let d = s.defs[index]
+    list.slice(d, 4, 4 + count_at(d, 0))
+}
+
 // Resolution. `resolve` checks the writer's schema, then compiles a plan from the pair of
 // schemas: per type pair a node of `ops`, per pair of definitions one node, shared, so a
 // recursive type compiles once. Reading runs the plan over the writer's bytes with an
@@ -1670,8 +1684,8 @@ fn entry_place(p: Plan, name_at: u64) -> String {
 
 fn fault(mut p: Plan, at: u64, take path: String, kind: MismatchKind, take stored: String,
     take declared: String) {
-    list.push(mut p.faults, codec_mismatch.Mismatch(at, path: take path, kind,
-        stored: take stored, declared: take declared))
+    list.push(mut p.faults, codec_mismatch.Mismatch(at, path: take path, kind, stored: take stored,
+        declared: take declared))
 }
 
 const SKIP: u64 = 0xffffffffffffffff
@@ -1753,10 +1767,8 @@ fn def_end(b: Bytes, at: u64, end: u64, defs: u64) -> Result[u64, u64] {
     }
     let args = count_at(b, i)
     i += 4
-    let mut k: u64 = 0
-    while k < args {
+    for _ in 0u64 .. args {
         i = type_end(b, i, end, defs)?
-        k += 1
     }
     if i >= end {
         return Error(i)
@@ -1771,8 +1783,7 @@ fn def_end(b: Bytes, at: u64, end: u64, defs: u64) -> Result[u64, u64] {
     }
     let n = count_at(b, i)
     i += 4
-    k = 0
-    while k < n {
+    for _ in 0u64 .. n {
         if i >= end || b[i] > 1 {
             return Error(i)
         }
@@ -1788,13 +1799,10 @@ fn def_end(b: Bytes, at: u64, end: u64, defs: u64) -> Result[u64, u64] {
             }
             let fields = count_at(b, i)
             i += 4
-            let mut f: u64 = 0
-            while f < fields {
+            for _ in 0u64 .. fields {
                 i = type_end(b, i, end, defs)?
-                f += 1
             }
         }
-        k += 1
     }
     Ok(i)
 }
@@ -1813,14 +1821,12 @@ fn scan(all: Bytes, from: u64, end: u64, mut defs: List[u64]) -> Result[u64, u64
     }
     list.reserve(mut defs, n)
     let mut i = from + 5
-    let mut k: u64 = 0
-    while k < n {
+    for _ in 0u64 .. n {
         push_plain(mut defs, i)
         i = match def_end(all, i, end, n) {
             Ok(e) => e,
             Error(e) => return Error(e)
         }
-        k += 1
     }
     let root = i
     match type_end(all, i, end, n) {
@@ -1845,10 +1851,8 @@ fn kind_at(b: Bytes, d: u64) -> u64 {
     let mut i = d + 4 + count_at(b, d)
     let args = count_at(b, i)
     i += 4
-    let mut k: u64 = 0
-    while k < args {
+    for _ in 0u64 .. args {
         i = skip(b, i)
-        k += 1
     }
     i
 }
@@ -1862,8 +1866,7 @@ fn same_name(b: Bytes, x: u64, y: u64) -> bool {
 fn entries(b: Bytes, k: u64, mut out: List[(bool, u64, u64)]) {
     let n = count_at(b, k + 1)
     let mut i = k + 5
-    let mut e: u64 = 0
-    while e < n {
+    for _ in 0u64 .. n {
         let live = b[i] == 0
         let at_name = i + 1
         i = at_name + 4 + count_at(b, at_name)
@@ -1873,13 +1876,10 @@ fn entries(b: Bytes, k: u64, mut out: List[(bool, u64, u64)]) {
         } else {
             let fields = count_at(b, i)
             i += 4
-            let mut f: u64 = 0
-            while f < fields {
+            for _ in 0u64 .. fields {
                 i = skip(b, i)
-                f += 1
             }
         }
-        e += 1
     }
 }
 
@@ -2677,15 +2677,15 @@ fn relink(ops: List[u64], node: u64, before: u64, runs: List[u64], defaults: Lis
     o.last = before
     let mut q: u64 = 0
     while q < rn {
-        let source = ops[node + 4 + 2 * wn + q]
-        if source >= DEFAULT {
+        let from_slot = ops[node + 4 + 2 * wn + q]
+        if from_slot >= DEFAULT {
             let lo = list.len(o.raw)
-            list.append(mut o.raw, defaults[source - DEFAULT].value)
+            list.append(mut o.raw, defaults[from_slot - DEFAULT].value)
             let _ = chunk(mut o, lo)
         } else {
             let prev = o.last
-            link(mut o, prev, runs[2 * source])
-            o.last = runs[2 * source + 1]
+            link(mut o, prev, runs[2 * from_slot])
+            o.last = runs[2 * from_slot + 1]
         }
         q += 1
     }

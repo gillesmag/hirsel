@@ -40,9 +40,9 @@
     "reason": "std-sink-cutover-4131: websocket.accept appends to a caller buffer"
   },
   "core/std/json.hirsel": {
-    "lines": 3693,
-    "raise_revision": 7,
-    "reason": "std-sink-cutover-4157: json.list_of, read_string and push_typed append to caller buffers"
+    "lines": 3859,
+    "raise_revision": 8,
+    "reason": "store-desk-s1-6276: json.write_walked, the typed JSON of a schema-walked value"
   },
   "core/std/object.hirsel": {
     "lines": 3306,
@@ -50,9 +50,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 2965,
-    "raise_revision": 6,
-    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
+    "lines": 3006,
+    "raise_revision": 7,
+    "reason": "store-desk-s1-6276: option_field_needs_writer contract case (SEM-10 Option has no implicit default)"
   },
   "core/std/tests/http_connection.hirsel": {
     "lines": 2076,

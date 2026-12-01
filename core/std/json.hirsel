@@ -2882,6 +2882,172 @@ pub fn write_wire(plan: JsonPlan, root: u64, binary: Bytes, mut chunk: Bytes, fl
     Ok(list.len(chunk) == 0u64 || flush(chunk))
 }
 
+// What a walked value opened, for its separators and closer.
+type Walking: key = WalkList | WalkTuple | WalkMap | WalkRecord | WalkWrap | WalkObject | WalkParts
+
+/// Appends the strict B-4 JSON of one value of s's root type in `binary`, read by the std
+/// walker from the schema alone, so it renders a row under any schema number a store keeps
+/// (`codec.restore_schema` over the catalog's bytes). For the bytes of a type it equals what
+/// the typed writer prints for that type. Fields a schema removed are absent. On an error
+/// `out` holds a prefix.
+pub fn write_walked(s: codec.Schema, binary: Bytes, mut out: Bytes) -> Result[(), TypedWriteError] {
+    let mut pos = 0u64
+    let mut frames: List[(Walking, u64)] = list.new()
+    let mut length = 0u64
+    let walked = codec_walk.walk(s, codec.schema_root(s), 0, binary, mut pos, scoped fn(
+        step: codec_walk.Step) -> Result[(), TypedWriteError] {
+        walked_step(s, binary, step, mut frames, mut length, mut out)
+    })
+    match walked {
+        Ok(()) => {},
+        Error(Malformed(e)) => return Error(Binary(e)),
+        Error(Stopped(e)) => return Error(e),
+    }
+    if pos != list.len(binary) {
+        return Error(Binary(Trailing(pos)))
+    }
+    Ok(())
+}
+
+fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames: List[(Walking,
+    u64)], mut length: u64, mut out: Bytes) -> Result[(), TypedWriteError] {
+    let w = TypedWriter(byte: scoped fn(x: u8) {
+        list.push(mut out, x)
+    }, pass: CheckAndWrite)
+    match step {
+        Close => {
+            let Some((open, _)) = list.pop(mut frames) else {
+                fail("a walk closes only what it opened")
+            }
+            match open {
+                WalkList => output_byte(w, mut length, b']')?,
+                WalkTuple => output_byte(w, mut length, b']')?,
+                WalkMap => output_byte(w, mut length, b']')?,
+                WalkWrap => {},
+                WalkParts => output_literal(w, mut length, "]}")?,
+                _ => output_byte(w, mut length, b'}')?,
+            }
+            return walked_end(mut frames, w, mut length)
+        },
+        Field(def, name_at) => {
+            let top = list.len(frames) - 1
+            let (open, written) = frames[top]
+            if written != 0 {
+                output_byte(w, mut length, b',')?
+            }
+            frames[top] = (open, written + 1)
+            let body = codec.schema_definition(s, def)
+            let n = codec.schema_word(body, name_at)
+            write_quoted(w, mut length, list.slice(body, name_at + 4, name_at + 4 + n))?
+            return output_byte(w, mut length, b':')
+        },
+        _ => {},
+    }
+    let n = list.len(frames)
+    if n != 0 {
+        let (open, written) = frames[n - 1]
+        match open {
+            WalkMap => if written % 2 == 0 {
+                if written != 0 {
+                    output_byte(w, mut length, b',')?
+                }
+                output_byte(w, mut length, b'[')?
+            } else {
+                output_byte(w, mut length, b',')?
+            },
+            WalkList => if written != 0 {
+                output_byte(w, mut length, b',')?
+            },
+            WalkTuple => if written != 0 {
+                output_byte(w, mut length, b',')?
+            },
+            WalkParts => if written != 0 {
+                output_byte(w, mut length, b',')?
+            },
+            _ => {},
+        }
+        frames[n - 1] = (open, written + 1)
+    }
+    let opened = match step {
+        Scalar(op, from) => {
+            let mut p = from
+            write_atom(Strict, op, binary, mut p, w, mut length)?
+            return walked_end(mut frames, w, mut length)
+        },
+        Blob(lo, hi) => {
+            write_base64(w, mut length, list.slice(binary, lo, hi))?
+            return walked_end(mut frames, w, mut length)
+        },
+        Absent => {
+            output_literal(w, mut length, "null")?
+            return walked_end(mut frames, w, mut length)
+        },
+        Items(_) => {
+            output_byte(w, mut length, b'[')?
+            WalkList
+        },
+        Pairs(_) => {
+            output_byte(w, mut length, b'[')?
+            WalkMap
+        },
+        Present => WalkWrap,
+        Outcome(ok) => {
+            output_literal(w, mut length, if ok {
+                "{\"ok\":"
+            } else {
+                "{\"error\":"
+            })?
+            WalkObject
+        },
+        Group(_) => {
+            output_byte(w, mut length, b'[')?
+            WalkTuple
+        },
+        Record(_, _) => {
+            output_byte(w, mut length, b'{')?
+            WalkRecord
+        },
+        Variant(def, name_at, width) => {
+            let body = codec.schema_definition(s, def)
+            let name = list.slice(body, name_at + 4, name_at + 4 + codec.schema_word(body, name_at))
+            if width != 0 {
+                output_byte(w, mut length, b'{')?
+            }
+            write_quoted(w, mut length, name)?
+            if width == 0 {
+                WalkWrap
+            } else {
+                output_byte(w, mut length, b':')?
+                if width == 1 {
+                    WalkObject
+                } else {
+                    output_byte(w, mut length, b'[')?
+                    WalkParts
+                }
+            }
+        },
+        _ => fail("Close and Field are written above"),
+    }
+    if list.len(frames) == TYPED_DEPTH {
+        return Error(DepthLimit)
+    }
+    list.push(mut frames, (opened, 0))
+    Ok(())
+}
+
+// A value ended: a map entry closes after its value.
+fn walked_end(mut frames: List[(Walking, u64)], w: TypedWriter, mut length: u64) -> Result[(),
+    TypedWriteError] {
+    let n = list.len(frames)
+    if n != 0 {
+        let (open, written) = frames[n - 1]
+        if open == WalkMap && written % 2 == 0 {
+            output_byte(w, mut length, b']')?
+        }
+    }
+    Ok(())
+}
+
 fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, mut chunk: Bytes,
     flush: scoped fn(Bytes) -> bool waits) -> Result[bool, TypedWriteError] waits {
     match piece {
