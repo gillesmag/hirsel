@@ -702,7 +702,7 @@ impl CheckProduct {
             &launch,
             options,
         )?
-        .with_place(self.place(instances, options)?, options)?
+        .with_place(self.place(instances, reached, options)?, options)?
         .with_store_teardown(options.store_teardown, instances.iter())
         .with_reach(self.reach(options).map(|sites| &**sites))
         .with_foreign(foreign_modules.values(), Some(&link_archives));

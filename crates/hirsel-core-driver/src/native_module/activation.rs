@@ -180,6 +180,40 @@ pub(in crate::native) fn merge_bindings(
     Ok(())
 }
 
+/// Whether `definition` is Runner's serving handoff, which a Place factory
+/// reaches once per registration type it serves.
+pub(in crate::native) fn is_handoff(definition: &DefPath) -> bool {
+    let item = &definition.0;
+    item.modules == ["runner"]
+        && item.package.is_toolchain_runner(true)
+        && item.name == "bound_handoff"
+}
+
+/// PACK-17 at assembly: a Place executable's entry activates its registration
+/// and its factory takes that table through the handoff it reaches. A handoff
+/// that reads another registration's table is refused here, as the pack host
+/// refuses it at installation. `handoffs` are the reached handoff units, each
+/// rooted at its first function.
+pub(in crate::native) fn admit_handoff<'m>(
+    activation: &hirsel_core_ir::Module,
+    adapter: hirsel_core_ir::FuncId,
+    handoffs: impl IntoIterator<Item = &'m hirsel_core_ir::Module>,
+) -> Result<(), NativeStop> {
+    let table = activation.signatures[activation.functions[adapter.index()].signature.index()]
+        .dest
+        .ok_or_else(|| build_error("a Place activation has no table"))?;
+    let table = activation.closure(table).hash;
+    for handoff in handoffs {
+        let input = first_place(handoff, hirsel_core_ir::FuncId(0))?.capture_type;
+        if handoff.closure(input).hash != table {
+            return Err(NativeStop::Entry(
+                "serving factory requires another registration type".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Seed the ordinary instance walk with the closed arguments the checked
 /// adapter uses. These include the concrete grant and Store handle types.
 pub(super) fn dependencies(

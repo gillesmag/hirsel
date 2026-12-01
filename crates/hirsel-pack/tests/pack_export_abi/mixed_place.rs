@@ -332,6 +332,37 @@ fn packed_starter_switches_its_resident_generation() {
     .unwrap();
 }
 
+/// PACK-17 at assembly: a Place executable's entry activates its registration and
+/// its factory takes that table through its handoff, so a factory whose handoff reads
+/// another registration's table is refused before anything links.
+#[test]
+fn own_process_place_refuses_a_factory_of_another_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = fixture(dir.path());
+    let output = dir.path().join("mismatched");
+    let built = Command::new(dir.path().join("toolchain/hirsel"))
+        .arg("build")
+        .arg(&fixture)
+        .args(["--backend", "cranelift", "--locked", "--entry"])
+        .arg("local/mixed@1/main/mismatched_main")
+        .args(["--grant", "Net=Listen 127.0.0.0/8 0-65535"])
+        .args(["--grant", "Clock", "--grant", "Random", "--grant", "Tasks"])
+        .args(["--grant", "Process", "--grant", "Stderr"])
+        .args(["--grant", "Telemetry", "-o"])
+        .arg(&output)
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success()
+            && stderr.contains("serving factory requires another registration type"),
+        "{:?} {stderr}",
+        built.status
+    );
+    assert!(!output.exists());
+}
+
 /// The same Place as a process of its own. A host serves it through a Front,
 /// so its entry registers under the launch's allowance and enters the factory.
 fn exercise_own_process(backend: &str, image: &Path) {

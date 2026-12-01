@@ -39,9 +39,10 @@ impl CheckProduct {
 
     /// Whether the entry hosts a Place, and what a `Place(binding)` executable's
     /// entry activates and enters (PACK-17).
-    pub(crate) fn place<'i>(
+    pub(crate) fn place(
         &self,
-        instances: impl IntoIterator<Item = &'i Identity>,
+        instances: &[Identity],
+        reached: &crate::reachability::Reachable<'_>,
         options: &NativeOptions,
     ) -> Result<(bool, Option<crate::native_entry::Activation>), NativeStop> {
         let place = self.reaches_place(instances);
@@ -55,6 +56,20 @@ impl CheckProduct {
         let activation = &self.pack_exports[&selection.registration];
         let module = &activation.module;
         let function = &module.functions[activation.adapter.index()];
+        // A build its reach record answers was checked when it was drafted.
+        if !reached.reach.as_ref().is_some_and(|reach| reach.hit) {
+            let materialized = &reached.materialized;
+            let handoffs = instances
+                .iter()
+                .filter(|id| crate::native::module::activation::is_handoff(&id.definition))
+                .map(|id| materialized.get(id).transient_ir())
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::native::module::activation::admit_handoff(
+                module,
+                activation.adapter,
+                handoffs.iter().map(|handoff| handoff.as_ref()),
+            )?;
+        }
         crate::native_entry::Activation::of(
             module,
             activation.adapter,
@@ -102,6 +117,26 @@ impl Publication {
             factory.symbol(),
         )
         .map_err(NativeStop::Entry)?;
+        let handoffs = (self.units.keys())
+            .chain(self.memos.keys())
+            .filter(|id| crate::native::module::activation::is_handoff(&id.definition))
+            .map(
+                |identity| match (self.units.get(identity), self.memos.get(identity)) {
+                    (Some(unit), _) => Ok(unit.unbound()),
+                    (_, memo) => Ok(std::borrow::Cow::Owned(
+                        self.index
+                            .as_ref()
+                            .expect("a memo has a publication index")
+                            .module(identity, &memo.expect("a listed unit").1)?,
+                    )),
+                },
+            )
+            .collect::<Result<Vec<_>, NativeStop>>()?;
+        crate::native::module::activation::admit_handoff(
+            &module,
+            FuncId(0),
+            handoffs.iter().map(|handoff| handoff.as_ref()),
+        )?;
         Ok((Some(entry), vec![activation.clone(), factory.clone()]))
     }
 }
