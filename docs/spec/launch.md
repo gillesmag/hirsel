@@ -2402,7 +2402,9 @@ two children are the key, the seed and the store.
   against the Hub's tenant group quota. Both are checked and charged in the transaction
   that creates the child. At either bound `ensure` answers `Error(Full(limit))` and
   changes nothing: `Class(n)` for the class bound and `Tenant(n)` for the tenant quota,
-  with `n` the bound.
+  with `n` the bound. `remove` releases both charges in the commit that marks the child
+  retiring (step 1 of "`remove`"), so each bound counts registered children only, and a
+  removed child's place can be taken by a child under a new key.
 - **Sizes.** The longest key and the longest seed are the named settings
   `host.places.key_bytes` and `host.places.seed_bytes`. A longer key or seed answers
   `Error(Full(KeyBytes(n)))` or `Error(Full(SeedBytes(n)))`, with `n` the setting, and changes
@@ -2461,6 +2463,13 @@ name ("The operator CLI"). For a class child that generation is the tombstone: `
 of its key answers `Error(Gone)` in every later state, including after a host restart and
 a catalog recovery, and no later child opens its store location. A Hub that takes a
 tenant on again uses a new key.
+
+**A tombstone is a permanent catalog row.** Each removed key leaves its name generation,
+one row, and no operation removes that row. `remove` releases the child's charges, so
+neither the class bound nor the tenant quota limits the count of tombstones. A class that
+churns therefore grows the catalog by one row per removal, for ever: a class that removes
+10,000 children a day adds 10,000 rows a day. This cost stands until F1 (`retire: Delete`)
+is ruled.
 
 `list(p, after, limit)` answers up to `limit` children of the class in ascending
 `PlaceKey` order, starting after `after`. It names registered children only, never a
