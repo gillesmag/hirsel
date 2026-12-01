@@ -254,7 +254,7 @@ impl HostOp {
                 if self == Self::Listen {
                     args.push(V(short));
                 } else {
-                    args.extend([V(word), V(word)]);
+                    args.extend([V(word), V(word), V(word), V(word)]);
                     if self == Self::UdpBindGroup {
                         args.extend([V(short), V(word), V(Ty::Ptr)]);
                     }
@@ -511,6 +511,8 @@ impl HostOp {
                 vec![
                     V(u64_),
                     V(Ty::Scalar(Scalar::Bool)),
+                    V(Ty::Scalar(Scalar::U32)),
+                    V(Ty::Scalar(Scalar::U32)),
                     V(Ty::Scalar(Scalar::U32)),
                     V(Ty::Scalar(Scalar::U32)),
                 ],

@@ -26,15 +26,24 @@ const BYTE_STEP: u128 = 16 * 1024;
 pub struct Options {
     slots: u32,
     slot_bytes: u32,
+    recv_bytes: u32,
+    send_bytes: u32,
 }
 
 impl Options {
-    pub fn new(slots: u32, slot_bytes: u32) -> Option<Self> {
+    pub fn new(slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32) -> Option<Self> {
         (slots.is_power_of_two()
             && slots <= 32_768
             && (1_536..=FULL_SLOT_BYTES).contains(&slot_bytes)
-            && slot_bytes % 8 == 0)
-            .then_some(Self { slots, slot_bytes })
+            && slot_bytes % 8 == 0
+            && recv_bytes <= i32::MAX as u32
+            && send_bytes <= i32::MAX as u32)
+            .then_some(Self {
+                slots,
+                slot_bytes,
+                recv_bytes,
+                send_bytes,
+            })
     }
 
     pub fn slots(self) -> usize {
@@ -43,6 +52,14 @@ impl Options {
 
     pub fn slot_bytes(self) -> usize {
         self.slot_bytes as usize
+    }
+
+    pub fn recv_bytes(self) -> u32 {
+        self.recv_bytes
+    }
+
+    pub fn send_bytes(self) -> u32 {
+        self.send_bytes
     }
 
     pub fn payload_room(self) -> usize {

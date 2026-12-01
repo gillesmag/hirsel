@@ -300,19 +300,19 @@ pub fn background_thread() {
 /// then come from a fresh socket, whose SO_RCVBUF and SO_SNDBUF report each
 /// default doubled (socket(7)).
 #[inline]
-pub fn udp_queue_bytes() -> Option<u64> {
+pub fn udp_queue_bytes() -> Option<(u64, u64)> {
     let size = |name| {
         std::fs::read_to_string(format!("/proc/sys/net/core/{name}"))
             .ok()
             .and_then(|n| n.trim().parse::<u64>().ok())
     };
     match (size("rmem_default"), size("wmem_default")) {
-        (Some(receive), Some(send)) => receive.checked_add(send),
+        (Some(receive), Some(send)) => Some((receive, send)),
         _ => probed_udp_queue_bytes(),
     }
 }
 
-fn probed_udp_queue_bytes() -> Option<u64> {
+fn probed_udp_queue_bytes() -> Option<(u64, u64)> {
     // SAFETY: plain socket syscall; the descriptor is owned below.
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
     if fd < 0 {
@@ -335,7 +335,7 @@ fn probed_udp_queue_bytes() -> Option<u64> {
         };
         (rc == 0 && value > 0).then(|| value as u64 / 2)
     };
-    size(libc::SO_RCVBUF)?.checked_add(size(libc::SO_SNDBUF)?)
+    Some((size(libc::SO_RCVBUF)?, size(libc::SO_SNDBUF)?))
 }
 
 /// The CPU this thread is running on, for the unit observer's trace lines.

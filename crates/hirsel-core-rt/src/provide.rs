@@ -209,8 +209,8 @@ enum Queued {
 }
 
 /// The words of a Released notice for `id`'s `part` (Whole 0, Read 1, Write 2).
-fn notice(vocab: Vocab, id: u64, part: u64) -> [u64; 9] {
-    let mut words = [0; 9];
+fn notice(vocab: Vocab, id: u64, part: u64) -> [u64; 11] {
+    let mut words = [0; 11];
     match vocab {
         Vocab::Net => words[..3].copy_from_slice(&[NET_RELEASED, id, part]),
         Vocab::Exec => words[..3].copy_from_slice(&[exec::RELEASED, id, part]),
@@ -348,8 +348,8 @@ impl Port {
     }
     /// A Net call's words: an address operation on the port's Net (its rules
     /// already permitted the address), or an operation on a live key.
-    fn exec_words(&self, request: &Request) -> Option<[u64; 9]> {
-        let mut words = [0; 9];
+    fn exec_words(&self, request: &Request) -> Option<[u64; 11]> {
+        let mut words = [0; 11];
         let b = request.buffer;
         match request.operation {
             EXEC_SPAWN => {
@@ -358,7 +358,7 @@ impl Port {
                     unsafe { &mut (*request.path.cast_mut().cast::<Call<SpawnCall>>()).data };
                 let launch = &call.launch;
                 call.served_payloads = launch.served_payloads();
-                words = [
+                words[..9].copy_from_slice(&[
                     exec::SPAWN,
                     launch.program.len() as u64,
                     call.served_payloads[0].len() as u64,
@@ -368,7 +368,7 @@ impl Port {
                     u64::from(launch.piped[0]),
                     u64::from(launch.piped[1]),
                     u64::from(launch.piped[2]),
-                ];
+                ]);
             }
             EXEC_WAIT | EXEC_SIGNAL => {
                 let id = self.socket(request.handle, Kind::Proc)?;
@@ -399,7 +399,7 @@ impl Port {
 
     /// The call's words for a caller's request, or None when its handle is
     /// not one of this port's live objects of the operation's kind.
-    fn words(&self, request: &Request) -> Option<[u64; 9]> {
+    fn words(&self, request: &Request) -> Option<[u64; 11]> {
         match self.vocab {
             Vocab::Net => return self.net_words(request),
             Vocab::Exec => return self.exec_words(request),
@@ -448,7 +448,7 @@ impl Port {
         };
         let [f1, f2, f3] = fields;
         self.live(h, kind)
-            .then_some([op.word(), f1, f2, f3, 0, 0, 0, 0, 0])
+            .then_some([op.word(), f1, f2, f3, 0, 0, 0, 0, 0, 0, 0])
     }
 }
 
@@ -469,7 +469,7 @@ unsafe fn request_bytes<'a>(data: *const u8, len: usize) -> &'a [u8] {
 }
 
 /// The spare capacity a call offers for reply bytes.
-fn call_room(vocab: Vocab, words: &[u64; 9]) -> u64 {
+fn call_room(vocab: Vocab, words: &[u64; 11]) -> u64 {
     if vocab == Vocab::Dir {
         return match DirOp::from_word(words[0]) {
             Some(DirOp::Read | DirOp::NextEntries) => words[2],
@@ -798,7 +798,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             }
             let words = match p.vocab {
                 Vocab::Stream => {
-                    let mut w = [0; 9];
+                    let mut w = [0; 11];
                     w[1] = request.buffer.len as u64;
                     Some(w)
                 }

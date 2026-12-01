@@ -25,8 +25,14 @@ pub(crate) const COALESCED: Option<(i32, i32)> = None;
 const MAX_DATAGRAM: usize = 65_535;
 
 /// A nonblocking close-on-exec UDP socket with ECN reception and DF set. Darwin
-/// has no receive coalescing, so `coalesce` is moot.
-pub(crate) fn socket(v6: bool, _coalesce: bool) -> io::Result<OwnedFd> {
+/// has no receive coalescing, so `coalesce` is moot. Nonzero `recv_bytes` / `send_bytes`
+/// set `SO_RCVBUF` / `SO_SNDBUF` and verify the kernel granted at least the requested size.
+pub(crate) fn socket(
+    v6: bool,
+    _coalesce: bool,
+    recv_bytes: u32,
+    send_bytes: u32,
+) -> io::Result<OwnedFd> {
     let family = if v6 { libc::AF_INET6 } else { libc::AF_INET };
     // SAFETY: socket has no caller memory operands and returns a fresh descriptor.
     let fd = super::super::checked(unsafe {
@@ -40,6 +46,21 @@ pub(crate) fn socket(v6: bool, _coalesce: bool) -> io::Result<OwnedFd> {
         super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK))?;
     }
     let option = |level, name, value| super::super::set_option(&fd, level, name, value);
+    let set_buffer = |name, requested: u32| -> io::Result<()> {
+        if requested == 0 {
+            return Ok(());
+        }
+        let value =
+            i32::try_from(requested).map_err(|_| io::Error::from_raw_os_error(libc::ENOBUFS))?;
+        option(libc::SOL_SOCKET, name, value)?;
+        let actual = super::super::get_option(&fd, libc::SOL_SOCKET, name)?;
+        if actual < 0 || (actual as u64) < u64::from(requested) {
+            return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
+        }
+        Ok(())
+    };
+    set_buffer(libc::SO_RCVBUF, recv_bytes)?;
+    set_buffer(libc::SO_SNDBUF, send_bytes)?;
     option(libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     if v6 {
         option(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;

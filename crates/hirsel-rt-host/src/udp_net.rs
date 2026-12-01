@@ -662,6 +662,8 @@ struct Creation {
     endpoint: Address,
     slots: u32,
     slot_bytes: u32,
+    recv_bytes: u32,
+    send_bytes: u32,
     group: Option<(NonZeroU16, Steer)>,
     output: *mut Buffer,
 }
@@ -677,11 +679,13 @@ unsafe fn create(
         endpoint,
         slots,
         slot_bytes,
+        recv_bytes,
+        send_bytes,
         group,
         output,
     } = create;
     let fail = |outcome| AddressOutcome::new(outcome, Address::default());
-    let Some(options) = Options::new(slots, slot_bytes) else {
+    let Some(options) = Options::new(slots, slot_bytes, recv_bytes, send_bytes) else {
         return fail(error(libc::EINVAL));
     };
     if endpoint.family > 1 {

@@ -41,7 +41,7 @@ fn name(text: String) -> dns.Name {
 
 const RESOLVER: Addr = Addr(ip: V4(192, 0, 2, 53), port: 53)
 
-const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536)
+const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 const DEADLINE: u64 = 250
 

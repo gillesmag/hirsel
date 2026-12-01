@@ -23,18 +23,20 @@ pub(super) fn packet_charge(count: usize) -> u64 {
 }
 
 impl Port {
-    pub(super) fn udp_words(&self, r: &Request) -> Option<[u64; 9]> {
+    pub(super) fn udp_words(&self, r: &Request) -> Option<[u64; 11]> {
         // SAFETY: the provider only admits this row for a typed UDP request.
         let input = unsafe { served::inputs(r) };
         let a = input.endpoint;
-        let mut words = [0; 9];
+        let mut words = [0; 11];
         match r.operation {
             UDP_OPEN => {
-                words[..4].copy_from_slice(&[
+                words[..6].copy_from_slice(&[
                     OPEN,
                     u64::from(a.family),
                     input.slots,
                     input.slot_bytes,
+                    input.recv_bytes,
+                    input.send_bytes,
                 ]);
             }
             UDP_BIND | UDP_BIND_GROUP => {
@@ -46,6 +48,8 @@ impl Port {
                     u64::from(a.port),
                     input.slots,
                     input.slot_bytes,
+                    input.recv_bytes,
+                    input.send_bytes,
                     input.members,
                     input.steer,
                 ];
@@ -96,7 +100,7 @@ pub(super) fn answer(p: &Port, call: &PortCall, tag: u64, w: [u64; 6]) -> Option
         }
         (OPEN | BIND, SOCKETS) => {
             let actual = address(w)?;
-            let count = if op == OPEN { 1 } else { call.words[7] };
+            let count = if op == OPEN { 1 } else { call.words[9] };
             // SAFETY: the unsettled call pins the endpoint used for this admission.
             let requested = unsafe { served::inputs(&*call.request).endpoint };
             if !hirsel_rt_host::udp_net::valid_creation(

@@ -593,7 +593,8 @@ fn open_udp(n: Net, server: Addr, capacity: u64) -> Result[UdpSocket, NetError] 
         capacity
     }
     let slot_bytes: u32 = int.narrow(((room + 7) / 8) * 8 + 256)
-    host.udp_open(n, ipv6(server), UdpOptions(slots: 4, slot_bytes: slot_bytes))
+    host.udp_open(n, ipv6(server), UdpOptions(slots: 4, slot_bytes: slot_bytes, recv_bytes: 0,
+        send_bytes: 0))
 }
 
 fn send_udp(mut socket: UdpSocket, server: Addr, body: Bytes, until: Until) -> Result[(),

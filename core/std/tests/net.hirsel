@@ -317,7 +317,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let narrow = result.unwrap(net.narrow(n, one_rule(Rule(dir: UdpBind, prefix: loopback, bits: 32,
         ports: (40000u16, 40003u16), reach: Any))))
     let requested = Addr(ip: loopback, port: 0)
-    let opts = UdpOptions(slots: 1, slot_bytes: 1536)
+    let opts = UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let mut held: List[UdpSocket] = list.with_capacity(4)
     for _ in 0u64 .. 4u64 {
         let (take socket, addr) = result.unwrap(host.udp_bind(narrow, requested, opts))
@@ -332,9 +332,10 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     }
     let _ = take held
     let (take socket, addr) = result.unwrap(host.udp_bind(n, net.localhost(0), UdpOptions(slots: 2,
-        slot_bytes: 65792)))
+        slot_bytes: 65792, recv_bytes: 0, send_bytes: 0)))
     let mut receiver = take socket
-    let mut sender = result.unwrap(host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536)))
+    let mut sender = result.unwrap(host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 0, send_bytes: 0)))
     let mut data: Bytes = list.with_capacity(2400)
     for _ in 0u64 .. 1200u64 {
         list.push(mut data, 65u8)
@@ -390,7 +391,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
 
 // expect: run udp_group_recycles_a_full_member_capture(network) = true
 fn udp_group_recycles_a_full_member_capture(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
-    let opts = UdpOptions(slots: 1, slot_bytes: 1536)
+    let opts = UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let mut members: List[UdpSocket] = list.with_capacity(2)
     let addr = result.unwrap(host.udp_bind_group(n, net.localhost(0), opts, 2, Quic, mut members))
     let mut one = option.unwrap(list.pop(mut members))
@@ -435,7 +436,7 @@ fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool
     let mut members: List[UdpSocket] = list.with_capacity(2)
     let before = udp_room()
     let endpoint = net.localhost(0)
-    let options = UdpOptions(slots: 1, slot_bytes: 1536)
+    let options = UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     result.unwrap(host.udp_bind_group(n, endpoint, options, 2, Hash, mut members))
     let charged = udp_room()
     assert(charged == before - 4624)
@@ -449,7 +450,7 @@ fn udp_group_retirement_is_an_input(n: Net, clock: Clock, _tasks: Tasks) -> bool
 
 fn udp_helper_bind(take n: Net) -> UdpSocket waits {
     let (take socket, _) = result.unwrap(host.udp_bind(n, net.localhost(0), UdpOptions(slots: 1,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     take socket
 }
 
@@ -467,11 +468,55 @@ fn udp_pool_charge_outlives_its_helper(n: Net, _clock: Clock, tasks: Tasks) -> b
     endpoint.ip == net.LOCALHOST_V4 && endpoint.port != 0
 }
 
+// Bug caught: clamping a UDP kernel buffer request above host.udp.kernel_bytes
+// instead of refusing with Exhausted, or accepting > i32::MAX without EINVAL.
+// expect: run udp_buffer_over_allowance_is_refused(network) = true
+fn udp_buffer_over_allowance_is_refused(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
+    let endpoint = net.localhost(0)
+    let Error(Other(22)) = host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 0x80000000, send_bytes: 0)) else {
+        return false
+    }
+    let Error(Other(22)) = host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 0, send_bytes: 0x80000000)) else {
+        return false
+    }
+    let over_allowance: u32 = 67108865
+    let Error(Exhausted) = host.udp_bind(n, endpoint, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: over_allowance, send_bytes: 0)) else {
+        return false
+    }
+    let Error(Exhausted) = host.udp_bind(n, endpoint, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 0, send_bytes: over_allowance)) else {
+        return false
+    }
+    let Error(Exhausted) = host.udp_bind(n, endpoint, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 33554432, send_bytes: 33554433)) else {
+        return false
+    }
+    let (take recv_sock, addr) = result.unwrap(host.udp_bind(n, endpoint, UdpOptions(slots: 4,
+        slot_bytes: 1536, recv_bytes: 524288, send_bytes: 524288)))
+    let mut receiver = take recv_sock
+    let mut sender = result.unwrap(host.udp_open(n, false, UdpOptions(slots: 1, slot_bytes: 1536,
+        recv_bytes: 262144, send_bytes: 262144)))
+    let payload = string.as_bytes("buf")
+    let mut tx: List[UdpTx] = list.with_capacity(1)
+    list.push(mut tx, UdpTx(to: addr, at: 0, len: list.len(payload), ecn: 0))
+    let until = At(clock, host.mono_ns(clock) + 5000000000u64)
+    if result.unwrap(host.udp_send(mut sender, payload, tx, until)) != 1 {
+        return false
+    }
+    let mut received: Bytes = list.with_capacity(16)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    result.unwrap(host.udp_recv(mut receiver, mut received, mut packets, until)) == 1 && received ==
+        payload
+}
+
 // Bug caught: udp_try_recv parking or arming readiness on an empty queue (the case never
 // returns), or dropping, duplicating or reordering the datagrams already queued.
 // expect: run udp_try_recv_drains_without_waiting(network) = true
 fn udp_try_recv_drains_without_waiting(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
-    let opts = UdpOptions(slots: 8, slot_bytes: 1536)
+    let opts = UdpOptions(slots: 8, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let (take socket, addr) = result.unwrap(host.udp_bind(n, net.localhost(0), opts))
     let mut receiver = take socket
     let mut sender = result.unwrap(host.udp_open(n, false, opts))
@@ -526,8 +571,8 @@ fn udp_staging_server(take job: (Served[NetOp], UdpSettlement, ClockHand, Receiv
     let Some(take bind) = provide.next(mut served) else {
         return false
     }
-    let UdpBind(addr: addr, slots: 1, slot_bytes: 1536, members: 1, steer: Hash) = provide.net_op(
-        bind) else {
+    let UdpBind(addr: addr, slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0, members: 1,
+        steer: Hash) = provide.net_op(bind) else {
         return false
     }
     if addr != sock_addr {
@@ -606,7 +651,7 @@ fn udp_staging_case(tasks: Tasks, settlement: UdpSettlement) -> bool waits {
         udp_staging_server)
     let endpoint = net.localhost(4000)
     let (take socket, addr) = result.unwrap(host.udp_bind(network, endpoint, UdpOptions(slots: 1,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     let mut receiver = take socket
     let mut same = addr == endpoint
     let mut incoming: Bytes = list.with_capacity(1)

@@ -114,9 +114,9 @@ fn print_sample(out: Stdout, sample: Sample) waits {
 fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u64,
     high_rate: bool) waits {
     let options = if high_rate {
-        UdpOptions(slots: 8, slot_bytes: 65792)
+        UdpOptions(slots: 8, slot_bytes: 65792, recv_bytes: 0, send_bytes: 0)
     } else {
-        UdpOptions(slots: 32, slot_bytes: 1536)
+        UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     }
     let (take socket, _) = result.unwrap(host.udp_bind(net, to, options))
     result.unwrap(stdout.write(out, "READY\n"))
@@ -129,7 +129,7 @@ fn standalone(net: Net, clock: Clock, out: Stdout, to: Addr, stop: u64, epoch: u
 }
 
 fn group(net: Net, clock: Clock, tasks: Tasks, out: Stdout, to: Addr, stop: u64, epoch: u64) waits {
-    let options = UdpOptions(slots: 32, slot_bytes: 1536)
+    let options = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let mut members: List[UdpSocket] = list.with_capacity(8)
     result.unwrap(host.udp_bind_group(net, to, options, 8, Hash, mut members))
     let mut remote: List[Task[Sample]] = list.with_capacity(4)
@@ -169,7 +169,7 @@ fn group(net: Net, clock: Clock, tasks: Tasks, out: Stdout, to: Addr, stop: u64,
 fn transmit(net: Net, clock: Clock, out: Stdout, to: Addr, start: u64, epoch: u64,
     packets: u64) waits {
     let mut socket = result.unwrap(host.udp_open(net, false, UdpOptions(slots: 1,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     let train_bytes = 64 * S1_BYTES
     let mut data: Bytes = list.with_capacity(train_bytes)
     list.fill(mut data, train_bytes, 0)

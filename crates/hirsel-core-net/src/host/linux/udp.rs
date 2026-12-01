@@ -19,8 +19,16 @@ pub(crate) const SEGMENT: Option<(i32, i32)> = Some((libc::SOL_UDP, libc::UDP_SE
 pub(crate) const COALESCED: Option<(i32, i32)> = Some((libc::SOL_UDP, libc::UDP_GRO));
 
 /// A nonblocking close-on-exec UDP socket with ECN reception and DF set. `coalesce`
-/// asks the kernel to coalesce received trains.
-pub(crate) fn socket(v6: bool, coalesce: bool) -> io::Result<OwnedFd> {
+/// asks the kernel to coalesce received trains. Nonzero `recv_bytes` / `send_bytes`
+/// request explicit `SO_RCVBUF` / `SO_SNDBUF` sizes; Linux doubles the requested
+/// value internally (`socket(7)`) and silently clamps to `net.core.{r,w}mem_max`,
+/// so each read-back must be at least `2 * requested` or creation fails with `ENOBUFS`.
+pub(crate) fn socket(
+    v6: bool,
+    coalesce: bool,
+    recv_bytes: u32,
+    send_bytes: u32,
+) -> io::Result<OwnedFd> {
     let family = if v6 { libc::AF_INET6 } else { libc::AF_INET };
     // SAFETY: socket has no caller memory operands and returns a fresh descriptor.
     let fd = super::super::checked(unsafe {
@@ -33,6 +41,21 @@ pub(crate) fn socket(v6: bool, coalesce: bool) -> io::Result<OwnedFd> {
     // SAFETY: the successful socket call transferred its ownership.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let option = |level, name, value| super::super::set_option(&fd, level, name, value);
+    let set_buffer = |name, requested: u32| -> io::Result<()> {
+        if requested == 0 {
+            return Ok(());
+        }
+        let value =
+            i32::try_from(requested).map_err(|_| io::Error::from_raw_os_error(libc::ENOBUFS))?;
+        option(libc::SOL_SOCKET, name, value)?;
+        let actual = super::super::get_option(&fd, libc::SOL_SOCKET, name)?;
+        if actual < 0 || (actual as u64) < u64::from(requested) * 2 {
+            return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
+        }
+        Ok(())
+    };
+    set_buffer(libc::SO_RCVBUF, recv_bytes)?;
+    set_buffer(libc::SO_SNDBUF, send_bytes)?;
     if v6 {
         option(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
         option(libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS, 1)?;

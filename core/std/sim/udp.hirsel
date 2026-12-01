@@ -589,7 +589,7 @@ fn drain(mut state: State, now: u64, mut port: Served[NetOp]) {
 fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64, mut port: Served[
     NetOp], take call: Call[NetOp]) {
     match provide.net_op(call) {
-        UdpOpen(v6: ipv6, slots: slots, slot_bytes: slot_bytes) => {
+        UdpOpen(v6: ipv6, slots: slots, slot_bytes: slot_bytes, recv_bytes: _, send_bytes: _) => {
             let ip = if ipv6 {
                 net.UNSPECIFIED_V6
             } else {
@@ -598,9 +598,9 @@ fn incoming(config: Config, mut state: State, mut plan: sim.world.Plan, now: u64
             create(mut state, Addr(ip, port: 0), true, Options(slots, slot_bytes, members: 1,
                 steer: Hash), mut port, take call)
         },
-        UdpBind(addr: addr, slots: slots, slot_bytes: slot_bytes, members: members, steer: steer) =>
-            create(mut state, addr, false, Options(slots, slot_bytes, members, steer), mut port,
-            take call),
+        UdpBind(addr: addr, slots: slots, slot_bytes: slot_bytes, recv_bytes: _, send_bytes: _,
+            members: members, steer: steer) => create(mut state, addr, false, Options(slots,
+            slot_bytes, members, steer), mut port, take call),
         UdpSend(socket: id, data: data, pkts: count) => transmit(config, mut state, mut plan, now,
             id, data, count, mut port, take call),
         UdpRecv(socket: id, room: room, entries: entries) => {

@@ -75,7 +75,14 @@ pub unsafe fn arguments(request: &Request) -> Args {
         let mut header = Vec::new();
         if creates(request.operation) {
             put_address(&mut header, input.endpoint);
-            for n in [input.slots, input.slot_bytes, input.members, input.steer] {
+            for n in [
+                input.slots,
+                input.slot_bytes,
+                input.recv_bytes,
+                input.send_bytes,
+                input.members,
+                input.steer,
+            ] {
                 put_varint(&mut header, n);
             }
         }

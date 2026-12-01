@@ -28,14 +28,14 @@ impl Port {
         (PORT_KEYS..2 * PORT_KEYS).contains(&handle) && !self.keys.contains_key(&(handle & !3))
     }
 
-    pub(super) fn net_words(&self, request: &Request) -> Option<[u64; 9]> {
+    pub(super) fn net_words(&self, request: &Request) -> Option<[u64; 11]> {
         if udp_operation(request.operation) {
             return self.udp_words(request);
         }
         if let Some(op) = UnixOperation::describe(request.operation) {
             // SAFETY: the Unix adapter pins this extension through delivery.
             let n = unsafe { &*request.path.cast::<UnixRequest>() };
-            let mut w = [0; 9];
+            let mut w = [0; 11];
             w[0] = op.served;
             let b = request.buffer;
             for (word, field) in w[1..].iter_mut().zip(op.fields) {
@@ -57,7 +57,7 @@ impl Port {
         let b = request.buffer;
         let spare = (b.capacity.saturating_sub(b.len)) as u64;
         let address = [u64::from(a.family), a.hi, a.lo, u64::from(a.port)];
-        let mut w = [0; 9];
+        let mut w = [0; 11];
         match request.operation {
             CONNECT => {
                 w[0] = NET_CONNECT;

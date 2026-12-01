@@ -210,7 +210,8 @@ const PLAIN_RX: Addr = Addr(ip: V4(10, 0, 0, 3), port: 5004)
 
 const SFU_TX: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5004)
 
-const RED_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
+const RED_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536, recv_bytes: 0,
+    send_bytes: 0)
 
 const RED_FRAMES: u64 = 500
 

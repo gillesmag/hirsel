@@ -456,8 +456,11 @@ pub fn background_thread() {
 /// either cannot be read. Darwin sizes a UDP socket's receive queue from
 /// `net.inet.udp.recvspace` and its send queue from `net.inet.udp.maxdgram`.
 #[inline]
-pub fn udp_queue_bytes() -> Option<u64> {
-    sysctl_size(c"net.inet.udp.recvspace")?.checked_add(sysctl_size(c"net.inet.udp.maxdgram")?)
+pub fn udp_queue_bytes() -> Option<(u64, u64)> {
+    Some((
+        sysctl_size(c"net.inet.udp.recvspace")?,
+        sysctl_size(c"net.inet.udp.maxdgram")?,
+    ))
 }
 
 fn sysctl_size(name: &std::ffi::CStr) -> Option<u64> {

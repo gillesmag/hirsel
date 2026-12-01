@@ -12,7 +12,7 @@ const MS: u64 = 1000000
 
 const SECOND: u64 = 1000000000
 
-const SOCKET: UdpOptions = UdpOptions(slots: 16, slot_bytes: 65536)
+const SOCKET: UdpOptions = UdpOptions(slots: 16, slot_bytes: 65536, recv_bytes: 0, send_bytes: 0)
 
 const CONN: u64 = 1
 

@@ -67,7 +67,7 @@ pub fn listener_bytes(l: BridgeLink, plane: units.Plane, queues: units.MediaQueu
     let Some(socket) = units.udp_options(queues.socket_slots, queues.datagram_bytes) else {
         return 0xffffffffffffffff
     }
-    let UdpOptions(slots: slots, slot_bytes: stride) = socket
+    let UdpOptions(slots: slots, slot_bytes: stride, ..) = socket
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.config.unit, total, plane, queues)
     let buffers = seq_price(1, 64 * width) + seq_price(bytes[UdpPacket], 64) + seq_price(1,

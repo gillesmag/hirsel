@@ -25,8 +25,8 @@ recorded retirement, not at the drop, so its credit never funds new storage whil
 storage is live. A limit that ends before the retirement hands the charge over to its parent
 like any surviving charge (MEM-20), so a helper's join does not refund it
 ([CONC-15](tasks.md#conc-15-units)). The kernel's socket queues behind a `UdpSocket` are not
-charged here. The run's UDP host allowance admits them nominally, at each socket's default
-sizes read at run start. That is a per-run count, not a ceiling on kernel memory (NET-16), and
+charged here. The run's UDP host allowance admits them nominally, at each socket's requested
+or default sizes. That is a per-run count, not a ceiling on kernel memory (NET-16), and
 a refusal there is a provider error, not a refused admission.
 
 ### MEM-20: Limit records and hand-over

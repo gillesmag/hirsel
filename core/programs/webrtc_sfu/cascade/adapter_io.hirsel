@@ -62,7 +62,7 @@ pub fn listener_bytes(l: CascadeLink, plane: units.Plane, queues: units.MediaQue
     let Some(socket) = units.udp_options(queues.socket_slots, queues.datagram_bytes) else {
         return 0xffffffffffffffff
     }
-    let UdpOptions(slots: slots, slot_bytes: stride) = socket
+    let UdpOptions(slots: slots, slot_bytes: stride, ..) = socket
     let net_bytes: u64 = (int.widen(slots) : u64) * int.widen(stride)
     let rings = units.virtual_inbox_bytes(l.unit, total, plane, queues)
     let buffers = io_seq_price(1, 64 * width) + io_seq_price(bytes[UdpPacket], 64)

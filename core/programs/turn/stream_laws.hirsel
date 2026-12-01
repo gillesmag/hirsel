@@ -367,7 +367,8 @@ const SEND_NS: u64 = 10000000000
 
 const UDP_PAYLOAD: u64 = 100
 
-const LOSS_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
+const LOSS_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536, recv_bytes: 0,
+    send_bytes: 0)
 
 /// UDP payload k: k in its first 8 bytes, then payload k's pattern.
 fn numbered(k: u64) -> Bytes {

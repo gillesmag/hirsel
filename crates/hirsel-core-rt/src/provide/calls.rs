@@ -10,7 +10,7 @@ pub(super) struct PortCall {
     /// or its abort settles the call; read only while the call is unsettled.
     pub(super) request: *mut Request,
     /// The call's `Op` as scalars, copied at issue: tag, then fields.
-    pub(super) words: [u64; 9],
+    pub(super) words: [u64; 11],
     pub(super) taken: bool,
     /// The server holds this call's `Call`.
     pub(super) held: bool,

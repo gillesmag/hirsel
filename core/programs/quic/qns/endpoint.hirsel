@@ -195,7 +195,8 @@ fn write_pending(mut e: quic.Endpoint, mut exchanges: List[Exchange]) {
 
 /// Bind UDP: the server on 443, the client on any port.
 fn bind(n: Net, out: Stdout, port: u16) -> UdpSocket waits {
-    match host.udp_bind(n, std.net.unspecified(port), UdpOptions(slots: 64, slot_bytes: 2048)) {
+    match host.udp_bind(n, std.net.unspecified(port), UdpOptions(slots: 64, slot_bytes: 2048,
+        recv_bytes: 0, send_bytes: 0)) {
         Ok((take socket, _)) => take socket,
         Error(err) => {
             let mut line = string.from("UDP bind failed: ")

@@ -191,7 +191,7 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
     list.push(mut chain, take cert)
     let identity: quic.handshake.Identity = Identity(chain: take chain, key: take key, alg: P256)
     let (take sock, _) = result.unwrap(host.udp_bind(net, address(node), UdpOptions(slots: 64,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     if node == 0 {
         let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
             16777216u64, store.default_settings())))

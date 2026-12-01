@@ -19,7 +19,8 @@ fn room_name() -> Bytes {
     b"room-k10"
 }
 
-const SOCKET_OPTS: UdpOptions = UdpOptions(slots: 128, slot_bytes: 2048)
+const SOCKET_OPTS: UdpOptions = UdpOptions(slots: 128, slot_bytes: 2048, recv_bytes: 0,
+    send_bytes: 0)
 
 const HIST_BUCKETS: u64 = 5001
 

@@ -127,7 +127,7 @@ pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Res
     Exit] waits {
     let origin = option.unwrap(args.get(a, 0))
     let (sock, addr) = result.unwrap(host.udp_bind(net, std.net.localhost(0), UdpOptions(slots: 64,
-        slot_bytes: 2048)))
+        slot_bytes: 2048, recv_bytes: 0, send_bytes: 0)))
     let mut socket = take sock
     let second: i64 = int.narrow(host.wall_ms(clock) / 1000)
     let not_before = option.unwrap(std.time.from_unix(second - 60, 0))

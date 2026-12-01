@@ -7,7 +7,7 @@
 // as an application line, opened), `done`.
 const SECOND: u64 = 1000000000
 
-const SOCKET: UdpOptions = UdpOptions(slots: 8, slot_bytes: 65536)
+const SOCKET: UdpOptions = UdpOptions(slots: 8, slot_bytes: 65536, recv_bytes: 0, send_bytes: 0)
 
 const LIMITS: srtp.Limits = srtp.Limits(send_streams: 2, receive_streams: 2, ended_streams: 1)
 

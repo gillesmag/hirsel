@@ -225,7 +225,7 @@ mod tests {
         }
         assert!(!scratch_fits(1024, 1024));
 
-        let sender = Socket::open(false, Options::new(1, 1536).unwrap()).unwrap();
+        let sender = Socket::open(false, Options::new(1, 1536, 0, 0).unwrap()).unwrap();
         let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         receiver.set_nonblocking(true).unwrap();
         let to = receiver.local_addr().unwrap();

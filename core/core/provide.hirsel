@@ -223,15 +223,17 @@ pub fn net_op(c: Call[NetOp]) -> NetOp {
     } else if t == 20 {
         PeerAddr(socket: a)
     } else if t == 21 {
-        UdpOpen(v6: a == 1, slots: int.truncate(b), slot_bytes: int.truncate(d))
+        UdpOpen(v6: a == 1, slots: int.truncate(b), slot_bytes: int.truncate(d),
+            recv_bytes: int.truncate(e), send_bytes: int.truncate(word(c, 5)))
     } else if t == 22 {
-        let steer: Steer = if word(c, 8) == 0 {
+        let steer: Steer = if word(c, 10) == 0 {
             Hash
         } else {
             Quic
         }
         UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)), slot_bytes: int.truncate(
-            word(c, 6)), members: int.truncate(word(c, 7)), steer: steer)
+            word(c, 6)), recv_bytes: int.truncate(word(c, 7)), send_bytes: int.truncate(word(c, 8)),
+            members: int.truncate(word(c, 9)), steer: steer)
     } else if t == 23 {
         UdpRecv(socket: a, room: b, entries: d)
     } else if t == 24 {

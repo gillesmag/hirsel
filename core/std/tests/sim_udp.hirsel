@@ -1,6 +1,6 @@
 const loopback: Ip = net.LOCALHOST_V4
 
-const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536)
+const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 fn timed_out(outcome: Result[u64, NetError]) -> bool {
     match outcome {
@@ -28,12 +28,12 @@ fn start(tasks: Tasks, config: sim.udp.Config, seed: u64, take captures: List[si
 fn udp_bind_slot_size(tasks: Tasks) -> bool waits {
     let (network, _, take server) = start(tasks, sim.udp.defaults(), 1, list.new())
     let endpoint = Addr(ip: loopback, port: 4000)
-    let Error(Other(22)) = host.udp_bind(network, endpoint, UdpOptions(slots: 1,
-        slot_bytes: 1535)) else {
+    let Error(Other(22)) = host.udp_bind(network, endpoint, UdpOptions(slots: 1, slot_bytes: 1535,
+        recv_bytes: 0, send_bytes: 0)) else {
         fail("1535-byte UDP slot must return EINVAL")
     }
     let (take socket, _) = result.unwrap(host.udp_bind(network, endpoint, UdpOptions(slots: 1,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
     let _ = take socket
     result.unwrap(task.join(take server))
     true
@@ -128,7 +128,7 @@ fn loss_rate(tasks: Tasks) waits {
     config.loss = sim.udp.Loss(good_to_bad: 250000, bad_to_good: 750000, good_loss: 125000,
         bad_loss: 625000)
     let (network, clock, take server) = start(tasks, config, 67021, list.new())
-    let opts = UdpOptions(slots: 4096, slot_bytes: 1536)
+    let opts = UdpOptions(slots: 4096, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let (take socket, to) = result.unwrap(host.udp_bind(network, Addr(ip: loopback, port: 4001),
         opts))
     let mut receiver = take socket
@@ -287,7 +287,7 @@ fn capture_law(tasks: Tasks) waits {
         port: 50000), destination, payload: clone(payload), ecn: 1, capture: Ordinary))
     let (network, clock, take server) = start(tasks, sim.udp.defaults(), 55, take captures)
     let mut members: List[UdpSocket] = list.with_capacity(8)
-    let opts = UdpOptions(slots: 2, slot_bytes: 1536)
+    let opts = UdpOptions(slots: 2, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     // NET-16's 192.0.2.1:443 vector lands on member 2 of 8. The other
     // source hashes to member 6 of 8. Retire it before its record arrives.
     let local = result.unwrap(host.udp_bind_group(network, destination, opts, 8, Hash, mut members))

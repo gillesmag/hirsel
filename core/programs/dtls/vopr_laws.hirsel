@@ -10,7 +10,8 @@ const VOPR_NONE: u64 = 0xffffffffffffffff
 // is at most the client's last ClientHello resend at 31 s plus the link.
 const VOPR_END: u64 = 100000000000
 
-const VOPR_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
+const VOPR_SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536, recv_bytes: 0,
+    send_bytes: 0)
 
 const VOPR_CLIENT: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5000)
 

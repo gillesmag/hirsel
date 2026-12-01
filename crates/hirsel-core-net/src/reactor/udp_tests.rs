@@ -2,8 +2,8 @@
 fn udp_receive_captures_gro_and_short_slots() {
     use crate::udp::{Captured, Options, ReceivePool, Socket, TurnBudget, TxPacket, Window};
 
-    let full = Options::new(2, 65_792).unwrap();
-    let short = Options::new(1, 1_536).unwrap();
+    let full = Options::new(2, 65_792, 0, 0).unwrap();
+    let short = Options::new(1, 1_536, 0, 0).unwrap();
     let loopback = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
     let sender = Socket::open(false, short).unwrap();
     let peer = sender.bind(loopback).unwrap();
@@ -125,7 +125,7 @@ fn first_receive_into_a_fresh_pool_takes_no_page_faults() {
     }
 
     // 64 slots of 1,536 bytes span 24 pages; each datagram lands in its own slot.
-    let options = Options::new(64, 1_536).unwrap();
+    let options = Options::new(64, 1_536, 0, 0).unwrap();
     let loopback = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
     let sender = Socket::open(false, options).unwrap();
     sender.bind(loopback).unwrap();
@@ -165,7 +165,8 @@ fn member_reader_never_misses_its_wake() {
         if schedule.count_ones() != 3 {
             continue;
         }
-        let (mut producer, mut reader) = member_queue(Options::new(1, 1536).unwrap()).unwrap();
+        let (mut producer, mut reader) =
+            member_queue(Options::new(1, 1536, 0, 0).unwrap()).unwrap();
         let (mut r, mut p) = (0, 0);
         let mut waiting = false;
         let mut parked = false;
@@ -219,4 +220,79 @@ fn every_member_writer_is_woken() {
     let visits = writers.take().collect::<Vec<_>>();
     assert_eq!(visits.len(), 2, "a timed-out node still consumes one visit");
     assert_eq!(visits.into_iter().flatten().collect::<Vec<_>>(), [a]);
+}
+
+/// Bug caught: ignoring UdpOptions recv_bytes/send_bytes or silently accepting
+/// the kernel's clamp to net.core.{r,w}mem_max instead of refusing with ENOBUFS.
+#[test]
+fn udp_socket_buffers_apply_and_refuse_kernel_clamp() {
+    use crate::udp::{Options, Socket};
+    use std::os::fd::{AsFd, AsRawFd};
+
+    let get_opt = |socket: &Socket, opt: i32| -> i32 {
+        let mut value: libc::c_int = 0;
+        let mut len = size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: live descriptor and writable local int.
+        let rc = unsafe {
+            libc::getsockopt(
+                socket.as_fd().as_raw_fd(),
+                libc::SOL_SOCKET,
+                opt,
+                (&raw mut value).cast(),
+                &mut len,
+            )
+        };
+        assert_eq!(rc, 0);
+        value
+    };
+
+    assert!(Options::new(1, 1_536, (i32::MAX as u32) + 1, 0).is_none());
+    assert!(Options::new(1, 1_536, 0, (i32::MAX as u32) + 1).is_none());
+
+    let requested = 524_288u32;
+    let sized = Options::new(1, 1_536, requested, requested).unwrap();
+    let socket = Socket::open(false, sized).unwrap();
+    let expected_min = if cfg!(target_os = "linux") {
+        u64::from(requested) * 2
+    } else {
+        u64::from(requested)
+    };
+    assert!(
+        get_opt(&socket, libc::SO_RCVBUF) as u64 >= expected_min,
+        "SO_RCVBUF below requested size"
+    );
+    assert!(
+        get_opt(&socket, libc::SO_SNDBUF) as u64 >= expected_min,
+        "SO_SNDBUF below requested size"
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        let rmem_max: u64 = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let wmem_max: u64 = std::fs::read_to_string("/proc/sys/net/core/wmem_max")
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        if let Ok(over_recv) = u32::try_from(rmem_max + 4096)
+            && over_recv <= i32::MAX as u32
+        {
+            let err = Socket::open(false, Options::new(1, 1_536, over_recv, 0).unwrap())
+                .err()
+                .expect("over-rmem_max must be refused, not clamped");
+            assert_eq!(err.raw_os_error(), Some(libc::ENOBUFS));
+        }
+        if let Ok(over_send) = u32::try_from(wmem_max + 4096)
+            && over_send <= i32::MAX as u32
+        {
+            let err = Socket::open(false, Options::new(1, 1_536, 0, over_send).unwrap())
+                .err()
+                .expect("over-wmem_max must be refused, not clamped");
+            assert_eq!(err.raw_os_error(), Some(libc::ENOBUFS));
+        }
+    }
 }

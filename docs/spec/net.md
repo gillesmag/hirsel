@@ -850,7 +850,7 @@ a replay and a served Net make the same checks.
 ```hirsel core
 pub opaque resource type UdpSocket
 pub type Steer = Hash | Quic
-pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32)
+pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32)
 pub type UdpPacket = UdpPacket(peer: Addr, at: u64, len: u64, truncated: bool, ecn: u8)
 pub type UdpTx = UdpTx(to: Addr, at: u64, len: u64, ecn: u8)
 
@@ -896,11 +896,19 @@ another unit, so one unit per core can own its socket. It is move-only and never
 
 **Options.** `slots` is the number of receive slots and `slot_bytes` the size of each; both
 are explained under the receive pool below. `slots` must be a power of two from 1 to 32,768
-and `slot_bytes` a multiple of 8 from 1,536 to 65,792. Invalid option values return
-`Other(22)` (`EINVAL`) before issue. Every option has an effect on every provider;
-there is no option a host may ignore. There is no buffer-size option: `SO_RCVBUF` and
-`SO_SNDBUF` are clamped by the kernel to `net.core.rmem_max` and `wmem_max` without telling
-the caller, which a hidden cap may not do. The socket keeps the host's defaults, and the receive pool below is what a program sizes.
+and `slot_bytes` a multiple of 8 from 1,536 to 65,792. `recv_bytes` and `send_bytes` request
+the socket's kernel receive and send buffer sizes in bytes (`0` keeps the host's default;
+values above `2^31 − 1` are invalid). Invalid option values return `Other(22)` (`EINVAL`)
+before issue. Every option has an effect on every provider; there is no option a host may
+ignore. On the host, each explicit buffer size is bounded by the process's `host.udp.kernel_bytes`
+allowance (Host allowance below) and by the kernel's ceiling: a request over either bound is
+refused with `Exhausted`, never silently clamped. On Linux, `SO_RCVBUF` and `SO_SNDBUF` double
+the requested size in the kernel to account for per-datagram bookkeeping (`socket(7)`), and the
+kernel silently clamps requests above `net.core.rmem_max` or `net.core.wmem_max` before
+doubling; the host reads each option back and refuses creation with `Exhausted` if the granted
+size is below `2 × requested`. On macOS, `SO_RCVBUF` and `SO_SNDBUF` are not doubled, and the
+host likewise reads each option back and refuses creation with `Exhausted` if `setsockopt`
+fails or the granted size is below `requested`.
 
 **Datagram sizes.** A datagram payload is at most 65,507 bytes on IPv4 and 65,527 on IPv6,
 the largest a UDP header's length field and the IP header allow without jumbograms. A send
@@ -1258,22 +1266,28 @@ therefore never funds a new pool while the old one's storage is still live.
 
 A run that ends first discards its retirement events with the rest of its state.
 
-**Host allowance.** The kernel's socket queues use host memory up to the host's defaults
+**Host allowance.** The kernel's socket queues use host memory sized either by the host's defaults
 (`net.core.rmem_default` and `wmem_default` on Linux, `net.inet.udp.recvspace` and
-`net.inet.udp.maxdgram` on macOS), which no program limit pays for. The host
-therefore binds one [`host.udp.kernel_bytes`](../operator-settings.md#host-udp-kernel-bytes)
-allowance per native host process at its first native UDP open. A socket reserves the sum of
-the two kernel defaults, observed at that boundary, until retirement. A group reserves once
-for its one kernel socket. Runs in the process share the allowance. An unfunded reservation
-or a descriptor or socket the kernel refuses returns `Exhausted` with nothing created.
-The recording records the refusal. Served Net has no kernel reservation. This admission is
-independent of the program's MEM-21 charge.
+`net.inet.udp.maxdgram` on macOS) or by the socket's explicit `recv_bytes` and `send_bytes`
+options, which no program limit pays for. The host therefore binds one
+[`host.udp.kernel_bytes`](../operator-settings.md#host-udp-kernel-bytes) allowance per native
+host process at its first native UDP open. A socket reserves the sum of its receive and send
+sizes (each explicit when nonzero, else the host default observed at that boundary) until
+retirement. Each individual requested size and their sum must fit within `host.udp.kernel_bytes`
+and the remaining allowance; a request over the bound is refused with `Exhausted`, never
+clamped. A group reserves that amount once for its one kernel socket. Runs in the process
+share the allowance. An unfunded reservation, a kernel buffer ceiling refusal, or a descriptor
+or socket the kernel refuses returns `Exhausted` with nothing created. The recording records
+the refusal. Served Net has no kernel reservation. This admission is independent of the
+program's MEM-21 charge.
 
-The allowance counts nominal queue sizes. The kernel sets them at socket creation from
-the defaults current then, and an operator can change those defaults after the host opens.
-The kernel can also queue one datagram beyond the receive limit when the queue is empty.
-A physical ceiling across processes is operator policy, set through the kernel's
-`net.ipv4.udp_mem` or a cgroup memory limit.
+The allowance counts nominal queue sizes: for default-sized buffers it counts the defaults
+observed at the first native UDP open, and for explicit sizes it counts the requested
+`recv_bytes` and `send_bytes` (before Linux's `2×` kernel doubling for bookkeeping). The
+kernel sets default-sized sockets at creation from the defaults current then, and an operator
+can change those defaults after the host opens. The kernel can also queue one datagram beyond
+the receive limit when the queue is empty. A physical ceiling across processes is operator
+policy, set through the kernel's `net.ipv4.udp_mem` or a cgroup memory limit.
 
 **Steps.** Each operation is one call step ([MEM-30](budgets.md#mem-30-step-bounds)), and a
 UDP batch takes further steps, all taken from the call's arguments before issue:
@@ -1400,7 +1414,7 @@ each UDP direction, as served Unix does (NET-14); intersecting it with a concret
 the concrete rule. Its port receives these calls in addition to NET-14's:
 
 ```hirsel core
-pub type UdpNetOp = UdpOpen(v6: bool, slots: u32, slot_bytes: u32) | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, members: u16, steer: Steer) | UdpRecv(socket: u64, room: u64, entries: u64) | UdpSend(socket: u64, data: u64, pkts: u64) | UdpLocal(socket: u64) | UdpTryRecv(socket: u64, room: u64, entries: u64)
+pub type UdpNetOp = UdpOpen(v6: bool, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32) | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32, members: u16, steer: Steer) | UdpRecv(socket: u64, room: u64, entries: u64) | UdpSend(socket: u64, data: u64, pkts: u64) | UdpLocal(socket: u64) | UdpTryRecv(socket: u64, room: u64, entries: u64)
 pub type UdpNetReply = UdpSockets(first: u64, count: u16, addr: Addr) | UdpPackets(count: u64)
 pub type UdpStaged = UdpStaged(peer: Addr, len: u64, appended: u64, ecn: u8)
 pub fn fill_packets(mut s: Served[NetOp], mut c: Call[NetOp], take p: List[UdpStaged]) -> u64

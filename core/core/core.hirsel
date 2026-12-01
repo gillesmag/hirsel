@@ -240,7 +240,11 @@ pub opaque resource type SharedReceive
 
 pub type Steer = Hash | Quic
 
-pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32)
+// `recv_bytes` and `send_bytes` request the socket's kernel `SO_RCVBUF` and `SO_SNDBUF`
+// sizes in bytes (`0` keeps the host default; nonzero values are bounded by
+// `host.udp.kernel_bytes` and the kernel ceiling and are refused with `Exhausted` rather
+// than clamped; Linux doubles the requested size internally).
+pub type UdpOptions = UdpOptions(slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32)
 
 pub type UdpPacket = UdpPacket(peer: Addr, at: u64, len: u64, truncated: bool, ecn: u8)
 
@@ -438,8 +442,9 @@ pub type NetOp =
     | Ready(socket: u64)
     | LocalAddr(id: u64)
     | PeerAddr(socket: u64)
-    | UdpOpen(v6: bool, slots: u32, slot_bytes: u32)
-    | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, members: u16, steer: Steer)
+    | UdpOpen(v6: bool, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32)
+    | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, recv_bytes: u32, send_bytes: u32,
+        members: u16, steer: Steer)
     | UdpRecv(socket: u64, room: u64, entries: u64)
     | UdpSend(socket: u64, data: u64, pkts: u64)
     | UdpLocal(socket: u64)

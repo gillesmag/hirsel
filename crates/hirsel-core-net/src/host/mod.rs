@@ -76,3 +76,24 @@ pub(crate) fn set_option(
     })?;
     Ok(())
 }
+
+/// Read a socket option that yields one native int.
+pub(crate) fn get_option(
+    fd: &impl std::os::fd::AsRawFd,
+    level: i32,
+    name: i32,
+) -> std::io::Result<i32> {
+    let mut value: i32 = 0;
+    let mut len = size_of::<i32>() as libc::socklen_t;
+    // SAFETY: the descriptor is live and the kernel writes at most `len` bytes into `value`.
+    checked(unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            level,
+            name,
+            (&raw mut value).cast(),
+            &mut len,
+        )
+    })?;
+    Ok(value)
+}

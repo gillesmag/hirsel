@@ -66,7 +66,8 @@ fn datagram_path_settings() -> Result[(), ()] {
         fail("a converged PMTU search needs a positive delay before the next search")
     }
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     if let Error(std.data.Report(outcome: Invalid, ..)) = quic.read_path_settings(
         b"quic.PathSettings(stream_tie_order: Some(UnknownOrder))", limits) {} else {
         fail("an unsupported stream tie order must refuse at decode")
@@ -273,7 +274,7 @@ fn datagram_never_retransmitted(tasks: Tasks) -> Result[(), ()] waits {
 // anything over 1,496, which drive drops.
 const MTU_PATH: u64 = 1496
 
-const MTU_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1752)
+const MTU_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1752, recv_bytes: 0, send_bytes: 0)
 
 const MTU_END: u64 = 10000 * MS
 

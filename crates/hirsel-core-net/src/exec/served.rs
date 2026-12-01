@@ -14,7 +14,7 @@ pub fn exec_error_op(op: u64) -> bool {
 
 /// Validate a reply before allocating new designations or committing staged bytes.
 pub fn answer(
-    call: &[u64; 9],
+    call: &[u64],
     staged: u64,
     tag: u64,
     words: &[u64],

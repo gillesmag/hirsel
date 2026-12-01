@@ -169,7 +169,7 @@ pub fn udp_options(slots: u32, datagram_bytes: u16) -> Option[UdpOptions] {
     }
     let width: u32 = int.widen(datagram_bytes)
     let stride = order.max(1536u32, (width + 256u32 + 7u32) / 8u32 * 8u32)
-    Some(UdpOptions(slots: slots, slot_bytes: stride))
+    Some(UdpOptions(slots: slots, slot_bytes: stride, recv_bytes: 0, send_bytes: 0))
 }
 
 pub fn queues_valid(q: MediaQueues) -> bool {
@@ -204,7 +204,7 @@ pub fn fixed_bytes(index: u16, units: u16, plane: Plane, q: MediaQueues, pool: r
     let width: u64 = int.widen(q.datagram_bytes)
     let buffers = priced(1, RECEIVE_BATCH * width) + priced(bytes[UdpPacket], RECEIVE_BATCH) +
         priced(1, width)
-    let UdpOptions(slots: n, slot_bytes: each) = socket
+    let UdpOptions(slots: n, slot_bytes: each, ..) = socket
     let slots: u64 = int.widen(n)
     let rows = match router.pool_bytes(pool) {
         Some(b) => b,

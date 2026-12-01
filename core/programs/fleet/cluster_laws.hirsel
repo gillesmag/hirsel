@@ -34,7 +34,7 @@ fn bind_host(network: Net, ip: Ip) -> (UdpSocket, Addr) waits {
         reach: Any))
     let local_net = result.unwrap(net.narrow(network, rules))
     result.unwrap(host.udp_bind(local_net, Addr(ip: ip, port: 0), UdpOptions(slots: 64,
-        slot_bytes: 1536)))
+        slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)))
 }
 
 fn test_host(clock: Clock, random: Random, node: u64, incarnation: u64,

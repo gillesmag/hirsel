@@ -2,7 +2,7 @@
 // Every unit runs `units.turn` over its own simulated socket, and every browser has
 // a socket of its own. One task drives them all in turn, so each datagram a unit
 // writes is captured at its writer (the tap) in the order it was committed.
-const SOCK: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
+const SOCK: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 const KIND_RTP: u8 = 0
 

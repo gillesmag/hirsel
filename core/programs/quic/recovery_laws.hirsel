@@ -283,7 +283,7 @@ const SIM_CLIENT: Addr = Addr(ip: V4(10, 0, 0, 1), port: 4433)
 
 const SIM_SERVER: Addr = Addr(ip: V4(10, 0, 0, 2), port: 4433)
 
-const SIM_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1536)
+const SIM_SOCKET: UdpOptions = UdpOptions(slots: 64, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 pub type SimEnd: send {
     client: bool,

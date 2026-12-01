@@ -28,7 +28,7 @@ const RESOLVER: Addr = Addr(ip: V4(192, 0, 2, 53), port: 53)
 
 const OTHER: Addr = Addr(ip: V4(192, 0, 2, 54), port: 53)
 
-const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536)
+const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 fn answer_body(id: u16, flags: u16, label: u8, address: u32) -> Bytes {
     let mut out: Bytes = list.new()

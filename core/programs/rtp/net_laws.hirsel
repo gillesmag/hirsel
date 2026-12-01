@@ -6,7 +6,7 @@ const MEDIA_SSRC: u32 = 0x11111111
 
 const RTX_SSRC: u32 = 0x22222222
 
-const SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536)
+const SOCKET: UdpOptions = UdpOptions(slots: 256, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
 
 const SENDER: Addr = Addr(ip: V4(10, 0, 0, 1), port: 5004)
 
@@ -471,7 +471,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     let w = numbered(m, number)
                     let mut out: Bytes = list.with_capacity(PACKET)
                     result.unwrap(header.write(mut out, header.Fields(marker: false, pt: 96,
-                        seq: int.truncate(index), ts: int.truncate(index * 3000), ssrc: MEDIA_SSRC), view w))
+                        seq: int.truncate(index), ts: int.truncate(index * 3000), ssrc: MEDIA_SSRC),
+                        view w))
                     list.fill(mut out, PACKET - list.len(out), 0u8)
                     send_one(mut socket, to, out)
                 },
@@ -482,8 +483,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     sent += 1
                     let w = numbered(m, number)
                     let mut out: Bytes = list.with_capacity(size)
-                    let _ = result.unwrap(rtx.write_probe(mut out, header.Fields(marker: false, pt: 97,
-                        seq: rtx_seq, ts: 0, ssrc: RTX_SSRC), view w, pad))
+                    let _ = result.unwrap(rtx.write_probe(mut out, header.Fields(marker: false,
+                        pt: 97, seq: rtx_seq, ts: 0, ssrc: RTX_SSRC), view w, pad))
                     rtx_seq += 1
                     send_one(mut socket, to, out)
                 },
@@ -504,7 +505,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     let mut cursor = 0u64
                     while let Some(fb) = result.unwrap(rtcp.next(pkt, mut cursor)) {
                         if let Twcc(_, _) = fb.item {
-                            let _ = result.unwrap(twcc.on_feedback(mut log, mut acked, pkt, fb, slots))
+                            let _ = result.unwrap(twcc.on_feedback(mut log, mut acked, pkt, fb,
+                                slots))
                             result.unwrap(bwe.on_acked(mut b, view acked, at, None))
                             list.clear(mut acked)
                             pacer.set_rate(mut p, bwe.target(b), 0)
@@ -668,7 +670,7 @@ fn congestion_backoff(tasks: Tasks) -> Result[(), ()] waits {
     let server = std.sim.udp.Server(config, plan: std.sim.world.plan(2477), world: take world,
         clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
-    let wide = UdpOptions(slots: 1024, slot_bytes: 1536)
+    let wide = UdpOptions(slots: 1024, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let (take send_socket, _) = result.unwrap(host.udp_bind(network, SENDER, wide))
     let (take relay_socket, _) = result.unwrap(host.udp_bind(network, RELAY, wide))
     let (take receive_socket, _) = result.unwrap(host.udp_bind(network, RECEIVER, wide))
@@ -773,7 +775,7 @@ fn policer_converges_to_policed_rate(tasks: Tasks) -> Result[(), ()] waits {
     let server = std.sim.udp.Server(config, plan: std.sim.world.plan(2636), world: take world,
         clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
-    let wide = UdpOptions(slots: 1024, slot_bytes: 1536)
+    let wide = UdpOptions(slots: 1024, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let (take send_socket, _) = result.unwrap(host.udp_bind(network, SENDER, wide))
     let (take relay_socket, _) = result.unwrap(host.udp_bind(network, RELAY, wide))
     let (take receive_socket, _) = result.unwrap(host.udp_bind(network, RECEIVER, wide))
@@ -816,7 +818,7 @@ fn inherent_loss_does_not_collapse(tasks: Tasks) -> Result[(), ()] waits {
     let server = std.sim.udp.Server(config, plan: std.sim.world.plan(2636), world: take world,
         clock, tasks, port: take port, captures: list.new())
     let served = task.spawn(tasks, bytes 8388608, take server, std.sim.udp.serve)
-    let wide = UdpOptions(slots: 1024, slot_bytes: 1536)
+    let wide = UdpOptions(slots: 1024, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let (take send_socket, _) = result.unwrap(host.udp_bind(network, SENDER, wide))
     let (take receive_socket, _) = result.unwrap(host.udp_bind(network, RECEIVER, wide))
     let sending = task.spawn(tasks, bytes 16777216, CcSender(socket: take send_socket, clock,

@@ -121,7 +121,8 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         return Error(refuse(err, "cannot open the Fleet links", 70u8))
     }
     let mut hub = take links
-    let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536)) else {
+    let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536,
+        recv_bytes: 0, send_bytes: 0)) else {
         return Error(refuse(err, "cannot bind LISTEN", 71u8))
     }
     let mut socket = take udp

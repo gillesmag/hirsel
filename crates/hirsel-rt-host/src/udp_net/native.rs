@@ -7,15 +7,17 @@ use std::sync::{
 };
 
 pub struct KernelAllowance {
+    limit: u64,
     left: AtomicU64,
-    per_socket: u64,
+    defaults: (u64, u64),
 }
 
 impl KernelAllowance {
-    pub fn new(bytes: u64, per_socket: u64) -> Self {
+    pub fn new(bytes: u64, default_recv: u64, default_send: u64) -> Self {
         Self {
+            limit: bytes,
             left: AtomicU64::new(bytes),
-            per_socket,
+            defaults: (default_recv, default_send),
         }
     }
 
@@ -25,31 +27,45 @@ impl KernelAllowance {
         ALLOWANCE
             .get_or_init(|| {
                 if bytes == 0 {
-                    return Some(Self::new(0, 1));
+                    return Some(Self::new(0, 1, 0));
                 }
                 hirsel_rt_kernel::host::sys::udp_queue_bytes()
-                    .filter(|per_socket| *per_socket != 0)
-                    .map(|per_socket| Self::new(bytes, per_socket))
+                    .filter(|(recv, send)| recv.saturating_add(*send) != 0)
+                    .map(|(recv, send)| Self::new(bytes, recv, send))
             })
             .as_ref()
             .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOBUFS))
     }
 
-    pub fn reserve(&self) -> Option<KernelCharge<'_>> {
+    pub fn reserve(&self, options: Options) -> Option<KernelCharge<'_>> {
+        let recv = if options.recv_bytes() == 0 {
+            self.defaults.0
+        } else {
+            u64::from(options.recv_bytes())
+        };
+        let send = if options.send_bytes() == 0 {
+            self.defaults.1
+        } else {
+            u64::from(options.send_bytes())
+        };
+        if recv > self.limit || send > self.limit {
+            return None;
+        }
+        let needed = recv.checked_add(send)?;
         self.left
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(self.per_socket)
+                left.checked_sub(needed)
             })
             .ok()?;
-        Some(KernelCharge(self))
+        Some(KernelCharge(self, needed))
     }
 }
 
-pub struct KernelCharge<'a>(&'a KernelAllowance);
+pub struct KernelCharge<'a>(&'a KernelAllowance, u64);
 
 impl Drop for KernelCharge<'_> {
     fn drop(&mut self) {
-        self.0.left.fetch_add(self.0.per_socket, Ordering::Relaxed);
+        self.0.left.fetch_add(self.1, Ordering::Relaxed);
     }
 }
 
@@ -72,7 +88,8 @@ impl Call {
                 Ok(allowance) => allowance,
                 Err(problem) => return transport(problem),
             };
-            let (Some(kernel), Some(key)) = (allowance.reserve(), ledger.handles.native(keys))
+            let (Some(kernel), Some(key)) =
+                (allowance.reserve(self.options), ledger.handles.native(keys))
             else {
                 return signal(EXHAUSTED);
             };

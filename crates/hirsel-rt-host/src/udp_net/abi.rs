@@ -2,6 +2,7 @@ use super::*;
 
 /// # Safety
 /// Context and Net remain live through delivery.
+#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_host_udp_open(
     context: *mut Context,
@@ -9,6 +10,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_open(
     v6: bool,
     slots: u32,
     slot_bytes: u32,
+    recv_bytes: u32,
+    send_bytes: u32,
     site: u64,
 ) -> Outcome {
     let endpoint = Address {
@@ -23,6 +26,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_open(
                 endpoint,
                 slots,
                 slot_bytes,
+                recv_bytes,
+                send_bytes,
                 group: None,
                 output: ptr::null_mut(),
             },
@@ -46,6 +51,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_bind(
     port: u16,
     slots: u32,
     slot_bytes: u32,
+    recv_bytes: u32,
+    send_bytes: u32,
     site: u64,
 ) -> AddressOutcome {
     let endpoint = Address {
@@ -62,6 +69,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_bind(
                 endpoint,
                 slots,
                 slot_bytes,
+                recv_bytes,
+                send_bytes,
                 group: None,
                 output: ptr::null_mut(),
             },
@@ -84,6 +93,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_bind_group(
     port: u16,
     slots: u32,
     slot_bytes: u32,
+    recv_bytes: u32,
+    send_bytes: u32,
     members: u16,
     steer: u32,
     out: *mut Buffer,
@@ -108,6 +119,8 @@ pub unsafe extern "C" fn hirsel_core_host_udp_bind_group(
                 endpoint,
                 slots,
                 slot_bytes,
+                recv_bytes,
+                send_bytes,
                 group: Some((members, steer)),
                 output: out,
             },

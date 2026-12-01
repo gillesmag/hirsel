@@ -50,7 +50,7 @@ type DatagramForward: send {
 }
 
 fn datagram_reader_bytes(options: UdpOptions) -> u64 {
-    let UdpOptions(slots: count, slot_bytes) = options
+    let UdpOptions(slots: count, slot_bytes, ..) = options
     let slots: u64 = int.widen(count)
     let stride: u64 = int.widen(slot_bytes)
     option.unwrap(charge.seq(1u64, slots * stride)) + option.unwrap(charge.seq(bytes[UdpPacket],
@@ -77,7 +77,7 @@ fn read_datagrams(take job: DatagramWork) -> UdpSocket waits {
     let DatagramWork(socket: take owned, interrupt, commands: take commands, sent: take sent,
         batches: take batches, ready: take ready, options) = take job
     let mut socket = take owned
-    let UdpOptions(slots: count, slot_bytes) = options
+    let UdpOptions(slots: count, slot_bytes, ..) = options
     let slots: u64 = int.widen(count)
     let mut buffer = Some(DatagramBatch(data: list.with_capacity(slots * int.widen(slot_bytes)),
         packets: list.with_capacity(slots)))

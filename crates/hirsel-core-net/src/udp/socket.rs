@@ -22,7 +22,12 @@ impl AsFd for Socket {
 
 impl Socket {
     pub fn open(v6: bool, options: Options) -> io::Result<Self> {
-        let fd = host::socket(v6, options.slot_bytes == FULL_SLOT_BYTES)?;
+        let fd = host::socket(
+            v6,
+            options.slot_bytes == FULL_SLOT_BYTES,
+            options.recv_bytes(),
+            options.send_bytes(),
+        )?;
         Ok(Self {
             fd: Arc::new(fd),
             v6,

@@ -32,7 +32,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 let ty = self.p.fns[f].params[2].ty;
                 let (_, at) = self.runtime_place(ty, vals[2], n)?;
-                for field in 0..2 {
+                for field in 0..4 {
                     let (_, address) = self.net_case_field(ty, at, 0, field, n)?;
                     operands.push(self.read_bits(address, Ty::Scalar(Scalar::U32), n));
                 }

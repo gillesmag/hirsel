@@ -13,7 +13,7 @@ fn tls_settings_with_incorrect_types_refuse_the_document() {
 fn turn_budget_starts_only_what_fits() {
     const LARGE: usize = 65_507;
     let poller = Poller::new_readiness().unwrap();
-    let options = Options::new(8, 65_792).unwrap();
+    let options = Options::new(8, 65_792, 0, 0).unwrap();
     let loopback = "127.0.0.1:0".parse().unwrap();
     let sender = std::net::UdpSocket::bind(loopback).unwrap();
     // Darwin caps a datagram at the send buffer, 9216 bytes by default.
@@ -153,7 +153,7 @@ fn network_turn_settings_refuse_invalid_work_and_rotate_funded_sources() {
         })
     );
 
-    let options = Options::new(8, 65_792).unwrap();
+    let options = Options::new(8, 65_792, 0, 0).unwrap();
     for field in ["ingress_measure", "group_measure"] {
         let input = format!("host_v1.Network(udp: Some(UdpSettings({field}: Some(1))))");
         assert!(matches!(
@@ -266,7 +266,7 @@ fn udp_batch_128_captures_all_queued_datagrams_without_panic() {
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
     // 128 slots of 1,536 bytes (payload_room = 1,280); 262,144 / 1,280 = 204 >= 128.
-    let options = Options::new(128, 1_536).unwrap();
+    let options = Options::new(128, 1_536, 0, 0).unwrap();
     let loopback = "127.0.0.1:0".parse().unwrap();
     let receiver = Socket::open(false, options).unwrap();
     let to = receiver.bind(loopback).unwrap();
@@ -340,7 +340,7 @@ fn udp_bytes_65536_captures_and_dispatches_40000_byte_datagram_in_one_turn() {
         .bind(super::super::ReactorPlan::readiness())
         .unwrap();
     let poller = Poller::new_readiness_with(plan).unwrap();
-    let options = Options::new(8, 65_792).unwrap();
+    let options = Options::new(8, 65_792, 0, 0).unwrap();
     let loopback = "127.0.0.1:0".parse().unwrap();
     let socket = Socket::open(false, options).unwrap();
     let to = socket.bind(loopback).unwrap();

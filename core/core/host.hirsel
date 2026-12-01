@@ -201,6 +201,9 @@ pub fn recv_datagram(mut d: UnixDatagram, mut buf: Bytes, until: Until) -> Resul
 fn recv_datagram_raw(mut d: UnixDatagram, mut buf: Bytes, until: Until) -> Result[Received,
     NetError] waits
 
+// `opts.recv_bytes` and `opts.send_bytes` request `SO_RCVBUF`/`SO_SNDBUF` in bytes (`0` keeps
+// the host default; nonzero sizes above `host.udp.kernel_bytes` or clamped by the kernel
+// return `Exhausted`, with Linux doubling the requested value internally).
 pub fn udp_open(n: Net, v6: bool, opts: UdpOptions) -> Result[UdpSocket, NetError] waits
 
 pub fn udp_bind(n: Net, a: Addr, opts: UdpOptions) -> Result[(UdpSocket, Addr), NetError] waits

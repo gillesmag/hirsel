@@ -329,7 +329,7 @@ fn u5_survivors_and_refunds_replay() {
 
 const SERVED_UDP_HELPER: &str = r#"
 fn open(take net: Net) -> bool waits {
-    match host.udp_open(net, false, UdpOptions(slots: 1, slot_bytes: 1536)) {
+    match host.udp_open(net, false, UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)) {
         Ok(take socket) => {
             drop(take socket)
             true
