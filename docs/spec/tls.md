@@ -475,7 +475,7 @@ most once:
 | `seed(<alg>)` | `secret.sign_key_from_seed` with the secret as the seed of an `<alg>` key, `<alg>` one of `ed25519` and `mldsa65` (signing keys, below) |
 | `aead(<alg>)` | `secret.aead_seal` and `secret.aead_open` with `<alg>`, one of `chacha20-poly1305`, `aes128-gcm` and `aes256-gcm` (the AEAD sink, below) |
 | `open(<alg>)` | `secret.aead_open` only, with `<alg>` |
-| `nonce(<alg>)` | the secret as the `Sealed` nonce of `secret.aead_seal` and `secret.aead_open` with `<alg>`, and nothing else (sealed nonces, below; specified, not built) |
+| `nonce(<alg>)` | the secret as the `Sealed` nonce of `secret.aead_seal` and `secret.aead_open` with `<alg>`, and nothing else (sealed nonces, below) |
 | `wrap` | `secret.wrap` and `secret.unwrap` with the secret as the key-encryption key (KEK) |
 | `redact(<max bytes>)` | `secret.redactor` and `secret.redactor_add` with the secret as the bytes to hide (redaction, below). `<max bytes>` is the secret's **length class**, a decimal `u64` without a sign or leading zeros: a secret that holds the use is at most that many bytes long |
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
@@ -1060,9 +1060,11 @@ which RFC 9106 §3.4 designs in.
 
 ```hirsel core
 pub type AeadAlg = ChaCha20Poly1305 | Aes128Gcm | Aes256Gcm
-pub fn aead_seal(key: Secret, alg: AeadAlg, nonce: Bytes, aad: Bytes, plain: Bytes, mut out: Bytes) -> Result[u64, KeyError]
-pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Bytes, aad: Bytes, sealed: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn aead_seal(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, plain: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, sealed: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 ```
+
+`Nonce` is defined under sealed nonces below.
 
 `aead_seal` encrypts `plain` and authenticates it with `aad` under the secret as key, and
 appends to the spare of `out` the ciphertext followed by the 16-byte tag, answering
@@ -1125,7 +1127,7 @@ Timing and memory addresses are independent of key and plaintext values. Time ma
 depend on public input lengths. Every CPU gives the same result.
 [MEM-30](budgets.md#mem-30-step-bounds).
 
-**Sealed nonces (specified, not built).** Some protocols derive the AEAD nonce from the
+**Sealed nonces.** Some protocols derive the AEAD nonce from the
 key material and never transmit it: RFC 8188 content coding
 ([§2.3](https://www.rfc-editor.org/rfc/rfc8188#section-2.3)) and the web push built on it
 ([RFC 8291 §3.4](https://www.rfc-editor.org/rfc/rfc8291#section-3.4)), HPKE
@@ -1134,8 +1136,8 @@ key material and never transmit it: RFC 8188 content coding
 HKDF output bytes, which is below the derivation floor, and it cannot be program bytes:
 HKDF output is a prefix stream, so 12 bytes derived with a key's `salt` and `info` are that
 key's first 12 bytes. A derived nonce is therefore a sealed secret that only the AEAD sink
-takes. This replaces the sink's signatures above. No `Bytes` nonce parameter remains, and a
-caller with a public nonce passes `Public(nonce)`.
+takes. No `Bytes` nonce parameter remains, and a caller with a public nonce passes
+`Public(nonce)`.
 
 ```hirsel core
 pub type Nonce = Public(Bytes) | Sealed(Secret, u64)

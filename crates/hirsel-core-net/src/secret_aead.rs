@@ -1,7 +1,7 @@
 //! The TLS-5 AEAD sink over ring.
 
 use crate::{
-    SecretUse,
+    SecretPolicy, SecretUse,
     key_wrap::KeyFailure,
     packet_cipher::{PacketCipher, TAG_LEN},
     secret_kdf::Wiped,
@@ -80,10 +80,22 @@ pub enum AeadRefusal {
     Capacity { requested: usize, available: usize },
 }
 
+/// The sink's nonce operand (TLS-5, sealed nonces): bytes the program holds, or a
+/// sealed secret `S` whose bytes take `seq` XORed big-endian into bytes 4..11.
+#[derive(Clone, Copy)]
+pub enum AeadNonce<'a, S> {
+    Public(&'a [u8]),
+    Sealed(S, u64),
+}
+
+/// What preflight reads of a sealed nonce: its policy and whether it is opaque.
+pub type NonceFacts<'a> = AeadNonce<'a, (&'a SecretPolicy, bool)>;
+
 pub struct AeadInput<'a> {
     pub alg: AeadAlg,
     pub mode: AeadMode,
-    pub nonce: &'a [u8],
+    /// A sealed nonce carries its secret's bytes, read only inside the provider.
+    pub nonce: AeadNonce<'a, &'a [u8]>,
     pub aad: &'a [u8],
     pub bytes: &'a [u8],
 }
@@ -128,17 +140,30 @@ impl Deref for SecretBytes {
 }
 
 /// The size to reserve in the caller's spare capacity before issuing a sink.
+/// `key_opaque` is whether the key is opaque. A sealed nonce's length is checked
+/// at delivery, with the key's.
 pub fn output_len(
     policy: SecretUse,
+    key_opaque: bool,
     alg: AeadAlg,
     mode: AeadMode,
-    nonce_len: usize,
+    nonce: NonceFacts<'_>,
     input_len: usize,
     spare: usize,
 ) -> Result<usize, AeadRefusal> {
     if !policy.permits(SecretUse::aead(alg, mode)) {
         return Err(AeadRefusal::Denied);
     }
+    let public_len = match nonce {
+        AeadNonce::Public(bytes) => bytes.len(),
+        // Under a key the program knows, the output would give the nonce up.
+        AeadNonce::Sealed((policy, opaque), _) => {
+            if policy.nonce() != Some(alg) || (opaque && !key_opaque) {
+                return Err(AeadRefusal::Denied);
+            }
+            aead::NONCE_LEN
+        }
+    };
     let (message_len, requested) = match mode {
         AeadMode::Seal => (input_len, input_len.saturating_add(TAG_LEN)),
         AeadMode::Open => {
@@ -146,7 +171,7 @@ pub fn output_len(
             (len, len)
         }
     };
-    if nonce_len != aead::NONCE_LEN || message_len as u64 > alg.max_input() {
+    if public_len != aead::NONCE_LEN || message_len as u64 > alg.max_input() {
         return Err(AeadRefusal::Invalid);
     }
     if requested > spare {
@@ -163,17 +188,29 @@ impl AeadInput<'_> {
     /// The caller publishes its bytes only on success.
     pub fn apply(&self, key: &SecretBytes, out: &mut [MaybeUninit<u8>]) -> Result<(), KeyFailure> {
         let key = key.key(self.alg)?;
-        let nonce = self.nonce.try_into().map_err(|_| KeyFailure::Invalid)?;
+        let nonce = Zeroizing::new(self.nonce()?);
         match self.mode {
             AeadMode::Seal => {
-                key.seal_into(nonce, self.aad, self.bytes, out)
+                key.seal_into(*nonce, self.aad, self.bytes, out)
                     .expect("AEAD message length checked before issue");
                 Ok(())
             }
             AeadMode::Open => key
-                .open_into(nonce, self.aad, self.bytes, out)
+                .open_into(*nonce, self.aad, self.bytes, out)
                 .map_err(|_| KeyFailure::Tampered),
         }
+    }
+
+    fn nonce(&self) -> Result<[u8; aead::NONCE_LEN], KeyFailure> {
+        let (bytes, seq) = match self.nonce {
+            AeadNonce::Public(bytes) => (bytes, 0),
+            AeadNonce::Sealed(bytes, seq) => (bytes, seq),
+        };
+        let mut nonce: [u8; aead::NONCE_LEN] = bytes.try_into().map_err(|_| KeyFailure::Invalid)?;
+        for (byte, s) in nonce[4..].iter_mut().zip(seq.to_be_bytes()) {
+            *byte ^= s;
+        }
+        Ok(nonce)
     }
 }
 
@@ -199,7 +236,7 @@ fn seal_and_open_expand_one_key() {
     let mut op = AeadInput {
         alg: AeadAlg::Aes128Gcm,
         mode: AeadMode::Seal,
-        nonce: &nonce,
+        nonce: AeadNonce::Public(&nonce),
         aad: &[],
         bytes: &plain,
     };
@@ -268,7 +305,7 @@ fn a_released_secret_frees_no_block_holding_its_aes_key() {
     let mut op = AeadInput {
         alg: AeadAlg::Aes128Gcm,
         mode: AeadMode::Seal,
-        nonce: &nonce,
+        nonce: AeadNonce::Public(&nonce),
         aad: b"aad",
         bytes: &plain,
     };

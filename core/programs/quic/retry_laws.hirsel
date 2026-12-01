@@ -46,7 +46,8 @@ fn tag_verifies(retry: Bytes, odcid: Bytes) -> bool {
     list.append(mut aad, odcid)
     list.append(mut aad, list.slice(retry, 0, n - 16))
     let mut empty: Bytes = list.new()
-    match secret.aead_open(key, Aes128Gcm, nonce, aad, list.slice(retry, n - 16, n), mut empty) {
+    match secret.aead_open(key, Aes128Gcm, Public(nonce), aad, list.slice(retry, n - 16, n),
+        mut empty) {
         Ok(0) => true,
         _ => false,
     }
@@ -229,7 +230,8 @@ fn token_lifetime(mut server: quic.Endpoint, life: u64) {
 
 fn retry_with_settings() {
     let limits = std.data.Limits(input_bytes: 1024, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 1024, comparison_bytes: 1024, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     let mut bad_life = endpoint_config()
     bad_life.retry = quic.Retry(life_ns: 0, policy: Always)
     if let Error(RetrySetting(RetryLife)) = quic.endpoint(provide.random(18), take bad_life,

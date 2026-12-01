@@ -27,8 +27,8 @@ fn only_import(send: String, receive: String) -> bool {
         Error(Invalid) => true,
         _ => false,
     }
-    let denied_aead = match secret.aead_seal(key, Aes128Gcm, b"0123456789ab", b"", b"message",
-        mut out) {
+    let denied_aead = match secret.aead_seal(key, Aes128Gcm, Public(b"0123456789ab"), b"",
+        b"message", mut out) {
         Error(Denied) => true,
         _ => false,
     }

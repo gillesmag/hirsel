@@ -153,11 +153,12 @@ fn retry_vector() {
     let mut tag: Bytes = list.with_capacity(16)
     list.append(mut tag, list.slice(wire, end - 16, end))
     let mut empty: Bytes = list.new()
-    if result.unwrap(secret.aead_open(key, Aes128Gcm, nonce, aad, tag, mut empty)) != 0 {
+    let iv: secret.Nonce = Public(take nonce)
+    if result.unwrap(secret.aead_open(key, Aes128Gcm, iv, aad, tag, mut empty)) != 0 {
         fail("RFC 9001 A.4 Retry integrity")
     }
     tag[0] = tag[0] ^ 1
-    if let Error(Tampered) = secret.aead_open(key, Aes128Gcm, nonce, aad, tag, mut empty) {} else {
+    if let Error(Tampered) = secret.aead_open(key, Aes128Gcm, iv, aad, tag, mut empty) {} else {
         fail("changed Retry tag was accepted")
     }
 }

@@ -3,6 +3,34 @@ use super::*;
 impl Cx<'_, '_, '_> {
     /// Secret key operations: the runtime's error tag is the
     /// `KeyError` case plus one; `Capacity` carries requested and available.
+    /// `secret.Nonce` as the AEAD sink's four operands: the case, the `Public` carrier,
+    /// and the `Sealed` secret's designation and `seq` (TLS-5, sealed nonces). The
+    /// adapter reads only the operands of the case it is given.
+    fn aead_nonce(&mut self, ty: TyId, at: AddressId, n: NodeId) -> Option<[ValueId; 4]> {
+        let (k, u) = (Ty::Scalar(Scalar::U8), Ty::Scalar(Scalar::U64));
+        let tag = self.net_case(at, n);
+        let public = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 0, n)?;
+        let yes = self.new_block(&[]);
+        let no = self.new_block(&[]);
+        let join = self.new_block(&[k, Ty::Ptr, u, u]);
+        self.runtime_branch(public, yes, no, n);
+        self.start(yes);
+        let zero = self.konst(k, 0, n)?;
+        let carrier = self.net_read_case(ty, at, 0, 0, n)?;
+        let none = self.konst(u, 0, n)?;
+        self.jump(join, &[zero, carrier, none, none], n);
+        self.start(no);
+        let one = self.konst(k, 1, n)?;
+        let unused = self.pointer(at, n);
+        let secret = self.net_read_case(ty, at, 1, 0, n)?;
+        let secret = self.runtime_key(secret, n);
+        let seq = self.net_read_case(ty, at, 1, 1, n)?;
+        self.jump(join, &[one, unused, secret, seq], n);
+        self.start(join);
+        let values = self.block_params(join);
+        Some([values[0], values[1], values[2], values[3]])
+    }
+
     pub(super) fn runtime_secret_key(
         &mut self,
         op: HostOp,
@@ -37,19 +65,19 @@ impl Cx<'_, '_, '_> {
             HostOp::SecretSignKeyFromSeed => {
                 operands.extend([self.runtime_key(vals[1]?, n), vals[2]?, vals[3]?])
             }
-            HostOp::SecretSign
-            | HostOp::SecretPublicKey
-            | HostOp::SecretAeadSeal
-            | HostOp::SecretAeadOpen
-            | HostOp::SecretKeyShare => {
+            HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
+                operands.push(self.runtime_alg(f, 1, vals[1], n)?);
+                let ty = self.p.fns[f].params[2].ty;
+                let (_, at) = self.runtime_place(ty, vals[2], n)?;
+                operands.extend(self.aead_nonce(ty, at, n)?);
+                operands.extend([vals[3]?, vals[4]?, vals[5]?]);
+            }
+            HostOp::SecretSign | HostOp::SecretPublicKey | HostOp::SecretKeyShare => {
                 let alg = self.runtime_alg(f, 1, vals[1], n)?;
                 if matches!(op, HostOp::SecretKeyShare | HostOp::SecretPublicKey) {
                     operands.extend([alg, vals[2]?]);
                 } else {
                     operands.extend([alg, vals[2]?, vals[3]?, vals[4]?]);
-                    if op != HostOp::SecretSign {
-                        operands.push(vals[5]?);
-                    }
                 }
             }
             _ => unreachable!(),

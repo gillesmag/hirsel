@@ -160,6 +160,6 @@ fn sframe_wire(kid: u64, ctr: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(17 + list.len(plain) + 16)
     let _ = result.unwrap(sframe.encode_header(sframe.Header(kid, ctr), mut out))
     let aad = copy_of(out)
-    let _ = result.unwrap(secret.aead_seal(key, Aes128Gcm, iv, aad, plain, mut out))
+    let _ = result.unwrap(secret.aead_seal(key, Aes128Gcm, Public(iv), aad, plain, mut out))
     out
 }

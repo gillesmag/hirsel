@@ -191,7 +191,7 @@ fn forge(base: Bytes, kid: u64, ctr: u64, metadata: Bytes, plain: Bytes) -> Byte
     let _ = result.unwrap(sframe.encode_header(sframe.Header(kid, ctr), mut out))
     let mut aad = copy_of(out)
     list.append(mut aad, metadata)
-    let _ = result.unwrap(secret.aead_seal(key, Aes128Gcm, iv, aad, plain, mut out))
+    let _ = result.unwrap(secret.aead_seal(key, Aes128Gcm, Public(iv), aad, plain, mut out))
     out
 }
 

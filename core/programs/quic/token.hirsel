@@ -100,8 +100,8 @@ fn seal_retry(r: Random, key: Secret, from: Addr, scid: Bytes, odcid: Bytes, now
     list.append(mut plain, odcid)
     list.put_word_be(mut plain, now)
     let mut sealed: Bytes = list.with_capacity(list.len(plain) + 16)
-    let Ok(_) = secret.aead_seal(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(salt,
-        from, scid), plain, mut sealed) else {
+    let Ok(_) = secret.aead_seal(k, ChaCha20Poly1305, Public(clone(bytebuf.as_bytes(ZERO_NONCE))),
+        token_aad(salt, from, scid), plain, mut sealed) else {
         return b""
     }
     let mut out: Bytes = list.with_capacity(17 + list.len(sealed))
@@ -124,8 +124,8 @@ fn open_retry(key: Secret, token: Bytes, from: Addr, scid: Bytes, now: u64, life
         return None
     }
     let mut plain: Bytes = list.with_capacity(n)
-    let Ok(_) = secret.aead_open(k, ChaCha20Poly1305, bytebuf.as_bytes(ZERO_NONCE), token_aad(salt,
-        from, scid), list.slice(token, 17, n), mut plain) else {
+    let Ok(_) = secret.aead_open(k, ChaCha20Poly1305, Public(clone(bytebuf.as_bytes(ZERO_NONCE))),
+        token_aad(salt, from, scid), list.slice(token, 17, n), mut plain) else {
         return None
     }
     let p = list.len(plain)
@@ -201,8 +201,8 @@ fn send_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: Byte
         return
     }
     let mut tag: Bytes = list.with_capacity(16)
-    let Ok(_) = secret.aead_seal(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(odcid,
-        out), b"", mut tag) else {
+    let Ok(_) = secret.aead_seal(key, Aes128Gcm, Public(clone(bytebuf.as_bytes(RETRY_NONCE))),
+        retry_aad(odcid, out), b"", mut tag) else {
         return
     }
     consume_cid(mut e.issuer)
@@ -241,8 +241,8 @@ fn client_retry(mut e: Endpoint, now: u64, from: Addr, h: codec.Header, wire: By
         let packet = list.slice(wire, h.packet.at, h.body.at)
         let tag = list.slice(wire, h.body.at, h.body.at + h.body.len)
         let mut empty: Bytes = list.new()
-        if let Error(_) = secret.aead_open(key, Aes128Gcm, bytebuf.as_bytes(RETRY_NONCE), retry_aad(
-            c.original_id, packet), tag, mut empty) {
+        if let Error(_) = secret.aead_open(key, Aes128Gcm, Public(clone(bytebuf.as_bytes(
+            RETRY_NONCE))), retry_aad(c.original_id, packet), tag, mut empty) {
             dropped(mut e.drops, PacketProtection)
             return
         }

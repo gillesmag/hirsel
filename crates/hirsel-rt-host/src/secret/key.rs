@@ -5,7 +5,7 @@ use crate::host_file;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::{
     key_wrap::{SignAlg, SigningRandom},
-    secret_aead::{self, AeadAlg, AeadInput, AeadMode, AeadRefusal},
+    secret_aead::{self, AeadAlg, AeadInput, AeadMode, AeadNonce, AeadRefusal},
 };
 
 /// Tape modes of SECRET_MAC for the key operations (recording.md).
@@ -43,7 +43,11 @@ pub enum KeyOp<'a> {
         msg: &'a [u8],
     },
     Aead {
-        input: AeadInput<'a>,
+        alg: AeadAlg,
+        mode: AeadMode,
+        nonce: AeadNonce<'a, &'a Secret>,
+        aad: &'a [u8],
+        bytes: &'a [u8],
         len: usize,
     },
     Public(SignAlg),
@@ -104,7 +108,26 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 ..
             } => key_wrap::sign(*alg, key, msg, *source, *drawn),
             KeyOp::Public(alg) => hirsel_core_net::sign_key::public_key(*alg, key),
-            KeyOp::Aead { input, len } => {
+            KeyOp::Aead {
+                alg,
+                mode,
+                nonce,
+                aad,
+                bytes,
+                len,
+            } => {
+                let input = AeadInput {
+                    alg: *alg,
+                    mode: *mode,
+                    nonce: match *nonce {
+                        AeadNonce::Public(bytes) => AeadNonce::Public(bytes),
+                        AeadNonce::Sealed(secret, seq) => {
+                            AeadNonce::Sealed(secret.bytes.as_deref().unwrap(), seq)
+                        }
+                    },
+                    aad,
+                    bytes,
+                };
                 let buffer = &mut request.buffer;
                 let spare = if *len == 0 {
                     &mut []
@@ -418,29 +441,49 @@ pub unsafe extern "C" fn hirsel_core_secret_public_key(
     }
 }
 
+/// The nonce operand as the entry adapters receive it: `kind` 0 is `Public(carrier)`,
+/// 1 is `Sealed(secret, seq)`.
+pub struct NonceArg {
+    pub kind: u8,
+    pub carrier: *const Buffer,
+    pub secret: u64,
+    pub seq: u64,
+}
+
 unsafe fn secret_aead(
     context: *mut Context,
     key: u64,
     alg: u64,
     mode: AeadMode,
-    inputs: [*const Buffer; 3],
+    nonce: NonceArg,
+    inputs: [*const Buffer; 2],
     out: *mut Buffer,
     site: u64,
 ) -> Outcome {
-    // SAFETY: the entry adapters pin the key and all four carriers.
+    // SAFETY: the entry adapters pin both Secrets and all carriers.
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         let key = resolve(context, key);
         let Some(alg) = AeadAlg::from_case(alg) else {
             hirsel_rt_kernel::run_stop::stop_static(b"AeadAlg")
         };
-        let [nonce, aad, bytes] = inputs;
+        let sealed = (nonce.kind != 0).then(|| resolve(context, nonce.secret));
+        let nonce = match &sealed {
+            None => AeadNonce::Public(crate::tls::bytes(&*nonce.carrier)),
+            Some(secret) => AeadNonce::Sealed(secret, nonce.seq),
+        };
+        let [aad, bytes] = inputs;
         let spare = (*out).capacity - (*out).len;
+        let facts = match nonce {
+            AeadNonce::Public(bytes) => AeadNonce::Public(bytes),
+            AeadNonce::Sealed(s, seq) => AeadNonce::Sealed((&s.policy, s.origin.opaque()), seq),
+        };
         let len = match secret_aead::output_len(
             key.policy.uses(),
+            key.origin.opaque(),
             alg,
             mode,
-            (*nonce).len,
+            facts,
             (*bytes).len,
             spare,
         ) {
@@ -456,16 +499,16 @@ unsafe fn secret_aead(
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &units, site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
-        let input = AeadInput {
-            alg,
-            mode,
-            nonce: crate::tls::bytes(&*nonce),
-            aad: crate::tls::bytes(&*aad),
-            bytes: crate::tls::bytes(&*bytes),
-        };
         let args = KeyRequest {
             key: &key,
-            op: KeyOp::Aead { input, len },
+            op: KeyOp::Aead {
+                alg,
+                mode,
+                nonce,
+                aad: crate::tls::bytes(&*aad),
+                bytes: crate::tls::bytes(&*bytes),
+                len,
+            },
         };
         let mode = match mode {
             AeadMode::Seal => KEY_AEAD_SEAL,
@@ -476,20 +519,30 @@ unsafe fn secret_aead(
 }
 
 /// # Safety
-/// `context` and `key` are live. The three input carriers and their initialized
-/// bytes are pinned through delivery. `out` and its backing buffer are pinned,
+/// `context` and `key` are live, as is `nonce_secret` when `nonce_kind` is 1; when it
+/// is 0, `nonce` is a carrier. The input carriers and their initialized bytes are
+/// pinned through delivery. `out` and its backing buffer are pinned,
 /// exclusive, and disjoint from the inputs, with their full capacity writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_secret_aead_seal(
     context: *mut Context,
     key: u64,
     alg: u64,
+    nonce_kind: u8,
     nonce: *const Buffer,
+    nonce_secret: u64,
+    seq: u64,
     aad: *const Buffer,
     plain: *const Buffer,
     out: *mut Buffer,
     site: u64,
 ) -> Outcome {
+    let nonce = NonceArg {
+        kind: nonce_kind,
+        carrier: nonce,
+        secret: nonce_secret,
+        seq,
+    };
     // SAFETY: the caller supplies the live, pinned carriers.
     unsafe {
         secret_aead(
@@ -497,7 +550,8 @@ pub unsafe extern "C" fn hirsel_core_secret_aead_seal(
             key,
             alg,
             AeadMode::Seal,
-            [nonce, aad, plain],
+            nonce,
+            [aad, plain],
             out,
             site,
         )
@@ -505,20 +559,30 @@ pub unsafe extern "C" fn hirsel_core_secret_aead_seal(
 }
 
 /// # Safety
-/// `context` and `key` are live. The three input carriers and their initialized
-/// bytes are pinned through delivery. `out` and its backing buffer are pinned,
+/// `context` and `key` are live, as is `nonce_secret` when `nonce_kind` is 1; when it
+/// is 0, `nonce` is a carrier. The input carriers and their initialized bytes are
+/// pinned through delivery. `out` and its backing buffer are pinned,
 /// exclusive, and disjoint from the inputs, with their full capacity writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_secret_aead_open(
     context: *mut Context,
     key: u64,
     alg: u64,
+    nonce_kind: u8,
     nonce: *const Buffer,
+    nonce_secret: u64,
+    seq: u64,
     aad: *const Buffer,
     sealed: *const Buffer,
     out: *mut Buffer,
     site: u64,
 ) -> Outcome {
+    let nonce = NonceArg {
+        kind: nonce_kind,
+        carrier: nonce,
+        secret: nonce_secret,
+        seq,
+    };
     // SAFETY: the caller supplies the live, pinned carriers.
     unsafe {
         secret_aead(
@@ -526,7 +590,8 @@ pub unsafe extern "C" fn hirsel_core_secret_aead_open(
             key,
             alg,
             AeadMode::Open,
-            [nonce, aad, sealed],
+            nonce,
+            [aad, sealed],
             out,
             site,
         )

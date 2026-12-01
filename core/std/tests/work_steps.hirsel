@@ -184,7 +184,7 @@ fn rsa_verify_steps() -> bool {
 fn aead_seal_steps() -> bool {
     let mut raw = input(32)
     let key = result.unwrap(secret.seal(take raw, "aead(chacha20-poly1305)"))
-    let nonce = input(12)
+    let nonce: secret.Nonce = Public(input(12))
     let aad = input(8200)
     let plain = input(57336)
     let out: Bytes = list.with_capacity(57352)

@@ -657,8 +657,11 @@ impl HostOp {
                 (vec![V(u64_), V(p), V(p), V(u64_)], outcome)
             }
             HostOp::SecretSign => (vec![V(u64_), V(u64_), V(u64_), V(p), V(p)], outcome),
+            // key, alg, the Nonce (kind, Public carrier, Sealed secret and seq), aad, input, out
             HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
-                (vec![V(u64_), V(u64_), V(p), V(p), V(p), V(p)], outcome)
+                let mut args = vec![V(u64_), V(u64_), V(u8_), V(p), V(u64_), V(u64_)];
+                args.extend([V(p), V(p), V(p)]);
+                (args, outcome)
             }
             HostOp::NetNarrowTls => (
                 vec![

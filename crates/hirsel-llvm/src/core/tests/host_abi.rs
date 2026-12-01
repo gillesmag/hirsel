@@ -150,7 +150,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::PacketOpenInto => &["u64", "u64", "u64", "ptr", "u64", "u64", "ptr", "ptr"],
         HostOp::PacketMask => &["u64", "ptr", "u64", "ptr"],
         HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
-            &["u64", "u64", "ptr", "ptr", "ptr", "ptr"]
+            &["u64", "u64", "u8", "ptr", "u64", "u64", "ptr", "ptr", "ptr"]
         }
         HostOp::SleepUntil | HostOp::SleepUntilWall => &["u64", "u64"],
         HostOp::Sync | HostOp::SyncDir | HostOp::ZeroExtension | HostOp::StatFile => &["u64"],

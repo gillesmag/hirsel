@@ -7,7 +7,8 @@ fn match_vector(alg: AeadAlg, policy: String, mode: u8, key: Bytes, nonce: Bytes
     let handle = result.unwrap(secret.seal(take raw, policy))
     if mode == 0 || mode == 2 {
         let mut out: Bytes = list.with_capacity(list.len(plain) + 16)
-        let n = result.unwrap(secret.aead_seal(handle, alg, nonce, aad, plain, mut out))
+        let n = result.unwrap(secret.aead_seal(handle, alg, Public(clone(nonce)), aad, plain,
+            mut out))
         if out != sealed || n != list.len(sealed) {
             return false
         }
@@ -16,7 +17,7 @@ fn match_vector(alg: AeadAlg, policy: String, mode: u8, key: Bytes, nonce: Bytes
         }
     }
     let mut opened: Bytes = list.with_capacity(list.len(sealed))
-    let result = secret.aead_open(handle, alg, nonce, aad, sealed, mut opened)
+    let result = secret.aead_open(handle, alg, Public(clone(nonce)), aad, sealed, mut opened)
     match result {
         Ok(n) => (mode == 1 || mode == 2) && n == list.len(plain) && opened == plain,
         Error(Tampered) => mode == 3 && list.len(opened) == 0,

@@ -30,6 +30,7 @@ pub(super) unsafe fn designation_delivery(r: &Request) -> bool {
 /// A key operation's canonical arguments: each Secret's origin and policy,
 /// never its bytes, then the operation's public operands and the spare.
 pub(super) unsafe fn key_args(r: &Request) -> Args {
+    use hirsel_core_net::secret_aead::AeadNonce;
     use hirsel_rt_host::secret::key::KeyOp;
     // SAFETY: the key adapter pins its request for the issue.
     let key = unsafe { &*r.path.cast::<hirsel_rt_host::secret::key::KeyRequest<'_>>() };
@@ -63,12 +64,31 @@ pub(super) unsafe fn key_args(r: &Request) -> Args {
             put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);
             &[]
         }
-        KeyOp::Aead { input, .. } => {
-            head.push(input.alg.case());
-            put_varint(&mut head, input.nonce.len() as u64);
-            put_varint(&mut head, input.aad.len() as u64);
-            aead_inputs = Some([input.nonce, input.aad]);
-            input.bytes
+        KeyOp::Aead {
+            alg,
+            nonce,
+            aad,
+            bytes,
+            ..
+        } => {
+            head.push(alg.case());
+            // A sealed nonce records its designation and seq, never its bytes.
+            let public = match *nonce {
+                AeadNonce::Public(bytes) => {
+                    head.push(0);
+                    put_varint(&mut head, bytes.len() as u64);
+                    bytes
+                }
+                AeadNonce::Sealed(s, seq) => {
+                    head.push(1);
+                    secret(&mut head, s);
+                    put_varint(&mut head, seq);
+                    &[]
+                }
+            };
+            put_varint(&mut head, aad.len() as u64);
+            aead_inputs = Some([public, *aad]);
+            bytes
         }
     };
     for text in &texts {

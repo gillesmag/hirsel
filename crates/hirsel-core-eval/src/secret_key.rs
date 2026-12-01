@@ -388,24 +388,34 @@ impl Machine<'_> {
 
     pub(super) fn secret_aead(&mut self, t: &mut Task, op: HostOp, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::key_wrap::KeyFailure;
-        use hirsel_core_net::secret_aead::{self, AeadAlg, AeadInput, AeadMode, AeadRefusal};
+        use hirsel_core_net::secret_aead::{
+            self, AeadAlg, AeadInput, AeadMode, AeadNonce, AeadRefusal,
+        };
 
+        // Operands: key, alg, the nonce as kind, carrier, secret and seq, aad, input, out.
         let key = self.secret(a[0]).unwrap().clone();
+        let sealed = (a[2] != 0).then(|| self.secret(a[4]).unwrap().clone());
         let alg = AeadAlg::from_case(a[1]).expect("an AeadAlg case");
         let mode = if op == HostOp::SecretAeadSeal {
             AeadMode::Seal
         } else {
             AeadMode::Open
         };
-        let out = a[5];
+        let out = a[8];
         let len = self.load(out + 8, 8);
         let spare = self.load(out + 16, 8) - len;
+        // A sealed nonce's carrier is a placeholder, never read.
+        let facts = match &sealed {
+            None => AeadNonce::Public(self.carrier_bytes(a[3])),
+            Some(s) => AeadNonce::Sealed((&s.policy, s.opaque), a[5]),
+        };
         let size = match secret_aead::output_len(
             key.policy.uses(),
+            key.opaque,
             alg,
             mode,
-            self.load(a[2] + 8, 8) as usize,
-            self.load(a[4] + 8, 8) as usize,
+            facts,
+            self.load(a[7] + 8, 8) as usize,
             spare as usize,
         ) {
             Ok(size) => size,
@@ -418,15 +428,18 @@ impl Machine<'_> {
                 return Ok(vec![requested as u64, 4, 0, available as u64]);
             }
         };
-        let units = [self.load(a[3] + 8, 8), self.load(a[4] + 8, 8)];
+        let units = [self.load(a[6] + 8, 8), self.load(a[7] + 8, 8)];
         self.take_work(t, table::AEAD, &units)?;
         let apply = |machine: &Self, spare| {
             let input = AeadInput {
                 alg,
                 mode,
-                nonce: machine.carrier_bytes(a[2]),
-                aad: machine.carrier_bytes(a[3]),
-                bytes: machine.carrier_bytes(a[4]),
+                nonce: match &sealed {
+                    None => AeadNonce::Public(machine.carrier_bytes(a[3])),
+                    Some(s) => AeadNonce::Sealed(&s.bytes[..], a[5]),
+                },
+                aad: machine.carrier_bytes(a[6]),
+                bytes: machine.carrier_bytes(a[7]),
             };
             input.apply(&key.bytes, spare)
         };
