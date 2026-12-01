@@ -56,7 +56,9 @@ type SchemaPlan: send {
     migrate_sources: List[transfer.MigrateSource],
     pending_migrates: List[transfer.DeferredMigrate],
     pending_indexes: List[transfer.DeferredIndexBuild],
-    preview: Option[List[MigrationBackfill]],
+    // What this declaration refused and, under `plan_evolution`, built (§1.2 "The
+    // evolution plan").
+    evolution: Evolution,
     // The staging head's collection map (a shared root). A hot Tiered build's
     // publish judges untouched ids against it (§13.10a re-base rule, F3).
     staged_map: pages.PageTree,
@@ -68,7 +70,7 @@ fn schema_plan(db: Db) -> SchemaPlan {
         db.accounting.resident, txn.available_resident(db.accounting, db.call_streams.keyed_credit),
         retaining(db), db.limits.value), store: db.store, bindings: indexes.empty_bindings(),
         chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_migrates: list.new(), pending_indexes: list.new(), preview: None,
+        pending_migrates: list.new(), pending_indexes: list.new(), evolution: no_evolution(),
         staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections))
 }
 
@@ -163,62 +165,412 @@ pub fn run_migration(mut db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migrat
     Ok(())
 }
 
-pub type ConflictKeys: send {
+pub type ConflictKeys: codec + shareable + cross {
     first: Bytes,
     second: Bytes
 }
 
-// `Deferred(rows)`: a hot Tiered build (§13.10a), which the preview cannot
-// run because only writer cuts build it; `rows` is the source's row count from
-// its collection descriptor, and the backfill's read and written stay 0.
-pub type BackfillOutcome: send = Filled | Conflict(ConflictKeys) | Deferred(u64)
-
-pub type MigrationBackfill: send {
+// One build of an evolution plan. `index` None: a `migrate_table` target.
+// `cause`, an index build's reason: "new index", "unfinished build", or the
+// changed inputs ("row codec", "extractor code", ...). `deferred`: a hot
+// Tiered build (§13.10a), which the planner cannot run because only writer
+// cuts build it; the value is the source's row count, and read and written
+// stay 0.
+pub type Build: send {
     table: String,
     index: Option[String],
-    // An index build's reason: "new index", "unfinished build", or the
-    // changed inputs ("row codec", "extractor code", ...).
     cause: Option[String],
     read: u64,
     written: u64,
-    outcome: BackfillOutcome
+    deferred: Option[u64]
 }
 
-pub type MigrationChange = CollectionAdded(DeclaredCollection) | CollectionDropped(
-    DeclaredCollection) | CollectionRenamed(DeclaredCollection, String)
+// `Resolves(collection, number, rows)`: the declared value schema is appended
+// as `number`, and the collection's `rows` rows keep reading under the numbers
+// they were written in. `Drops(collection, rows)`: its rows are deleted.
+// `Renames(collection, to)`.
+pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredCollection) | Builds(
+    Build) | Drops(DeclaredCollection, u64) | Renames(DeclaredCollection, String)
 
-pub type MigrationPreview {
-    changes: List[MigrationChange],
-    backfills: List[MigrationBackfill],
+pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored | VariantNotDeclared
+    | VariantMoved | TypeChanged | KeyChanged | KindChanged | CollectionNotDeclared
+    | UniqueConflict(ConflictKeys)
+
+// Why the declaration cannot activate on the stored data. `path` is the
+// field path of `std.codec.Mismatch`, empty for a refusal of the whole
+// collection. `schema` is the stored value schema number the path is in.
+// `rows` is the collection's row count. `stored` and `declared` are the two
+// types at the path, empty where a side has none.
+pub type EvolutionRefusal: codec + shareable + cross {
+    reason: RefusalReason,
+    collection: String,
+    index: Option[String],
+    path: String,
+    schema: Option[u16],
+    rows: u64,
+    stored: String,
+    declared: String
+}
+
+pub fn refusal_code(reason: RefusalReason) -> String {
+    match reason {
+        FieldNotDeclared => "SE101",
+        FieldNotStored => "SE102",
+        VariantNotDeclared => "SE103",
+        VariantMoved => "SE104",
+        TypeChanged => "SE105",
+        KeyChanged => "SE106",
+        CollectionNotDeclared => "SE201",
+        KindChanged => "SE202",
+        UniqueConflict(_) => "SE301",
+    }
+}
+
+// What the refusal is, in words that follow its code, collection and path.
+pub fn refusal_cause(reason: RefusalReason) -> String {
+    match reason {
+        FieldNotDeclared => "a stored field is not declared",
+        FieldNotStored => "a declared field is not stored and has no default",
+        VariantNotDeclared => "a stored variant is not declared",
+        VariantMoved => "the variant at this index was stored under another name",
+        TypeChanged => "the stored type differs from the declared type",
+        KeyChanged => "the stored key schema differs from the declared key",
+        CollectionNotDeclared => "a stored collection is not declared",
+        KindChanged => "the stored collection is of another kind",
+        UniqueConflict(_) => "two rows give one Unique key",
+    }
+}
+
+// The change to the declaration or to `on_migrate` that lifts the refusal.
+pub fn refusal_remedy(reason: RefusalReason) -> String {
+    match reason {
+        FieldNotDeclared =>
+            "keep the field, or write `removed NAME: TYPE` in its place with the stored type",
+        FieldNotStored => "give the field a literal default, `NAME: TYPE = LITERAL`",
+        VariantNotDeclared =>
+            "keep the variant, or write `removed NAME(TYPES)` in its place with the stored types",
+        VariantMoved =>
+            "restore the stored variant order: append new variants last and write `removed` in place of a deleted one",
+        TypeChanged =>
+            "keep the stored type and add a field for the new one, or rewrite the rows with `migrate_table` in `on_migrate`",
+        KeyChanged => "rewrite the rows under the new key with `migrate_table` in `on_migrate`",
+        CollectionNotDeclared =>
+            "declare the collection, or in `on_migrate` delete it with `drop_named_table`, rename it with `rename_table` or move its rows with `migrate_table`",
+        KindChanged =>
+            "declare the collection under its stored kind, or delete it with `drop_named_table` in `on_migrate` first",
+        UniqueConflict(_) => "change one of the two rows, or declare the index `Many`",
+    }
+}
+
+// `SE101 accounts Account.note`: the part a refusal's line and a rollback
+// verdict's line share, and the part `hirsel rollback` prints when the
+// retained release is refused.
+pub fn refusal_headline(r: EvolutionRefusal) -> String {
+    let mut text = string.new()
+    string.push(mut text, refusal_code(r.reason))
+    string.push(mut text, " ")
+    string.push(mut text, r.collection)
+    if let Some(name) = r.index {
+        string.push(mut text, ".")
+        string.push(mut text, name)
+    }
+    if r.path != "" {
+        string.push(mut text, " ")
+        string.push(mut text, r.path)
+    }
+    take text
+}
+
+// One line, no newline: `CODE COLLECTION PATH: CAUSE (stored schema N, R
+// rows, stored T, declared U); remedy: REMEDY`.
+pub fn refusal_line(r: EvolutionRefusal) -> String {
+    let mut text = string.new()
+    string.push(mut text, refusal_headline(r))
+    string.push(mut text, ": ")
+    string.push(mut text, refusal_cause(r.reason))
+    string.push(mut text, " (")
+    if let Some(number) = r.schema {
+        string.push(mut text, "stored schema \(number), ")
+    }
+    string.push(mut text, "\(r.rows) rows")
+    if r.stored != "" {
+        string.push(mut text, ", stored ")
+        string.push(mut text, r.stored)
+    }
+    if r.declared != "" {
+        string.push(mut text, ", declared ")
+        string.push(mut text, r.declared)
+    }
+    if let UniqueConflict(keys) = r.reason {
+        string.push(mut text, ", keys ")
+        std.hex.encode(mut text, keys.first)
+        string.push(mut text, " and ")
+        std.hex.encode(mut text, keys.second)
+    }
+    string.push(mut text, "); remedy: ")
+    string.push(mut text, refusal_remedy(r.reason))
+    take text
+}
+
+fn push_headlines(mut text: String, found: List[EvolutionRefusal]) {
+    for i in 0u64 .. list.len(found) {
+        if i != 0 {
+            string.push(mut text, ", ")
+        }
+        string.push(mut text, refusal_headline(found[i]))
+    }
+}
+
+// One line, no newline.
+pub fn rollback_line(verdict: Rollback) -> String {
+    let mut text = string.new()
+    match verdict {
+        Opens => string.push(mut text,
+            "rollback: the previous release opens this store after activation"),
+        Depends(fields) => {
+            string.push(mut text,
+                "rollback: the previous release opens this store after activation only if it declares a default for each of: ")
+            push_headlines(mut text, fields)
+        },
+        Refused(reasons) => {
+            string.push(mut text,
+                "rollback: the previous release is refused this store after activation: ")
+            push_headlines(mut text, reasons)
+        },
+    }
+    take text
+}
+
+// Whether the release the store last activated still opens it after this
+// plan activates (§1.2 "The rollback verdict"). `Depends`: it opens only if
+// that release declares a default for each listed field. `Refused`: it is
+// refused for each listed reason.
+pub type Rollback: send = Opens | Depends(List[EvolutionRefusal]) | Refused(List[EvolutionRefusal])
+
+// `partial`: a `KeyChanged` or `KindChanged` refusal ended the declaration,
+// so the collections declared after it are not classified. `failure`: an
+// error that is no refusal (a capacity, a fault, a repeated name).
+pub type EvolutionPlan {
+    steps: List[EvolutionStep],
+    refusals: List[EvolutionRefusal],
+    rollback: Rollback,
+    partial: bool,
     failure: Option[Error]
 }
 
-// Run the ordinary migration operations against shared roots. Only the
-// diagnostics leave this function. No staged roots can be installed.
-pub fn preview_migration[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
+// `planning`: `plan_evolution` is classifying, so a refusal that leaves the
+// rest of the declaration classifiable does not end it, and builds are
+// recorded. Otherwise the first refusal is recorded and ends the declaration.
+type Evolution: send {
+    planning: bool,
+    builds: List[Build],
+    refusals: List[EvolutionRefusal],
+    // Tables with a stored schema that does not resolve: their indexes are not built.
+    unreadable: List[u32],
+    stopped: bool
+}
+
+fn no_evolution() -> Evolution {
+    Evolution(planning: false, builds: list.new(), refusals: list.new(), unreadable: list.new(),
+        stopped: false)
+}
+
+// What the declaration refused so far: after a failed `Migrate` declaration,
+// why it failed, with the collection, path, stored schema number and rows.
+// Empty for a failure that is no refusal.
+pub fn declaration_refusals(d: Declare) -> List[EvolutionRefusal] {
+    clone(d.plan.evolution.refusals)
+}
+
+fn unreadable(plan: SchemaPlan, id: u32) -> bool {
+    for seen in plan.evolution.unreadable {
+        if seen == id {
+            return true
+        }
+    }
+    false
+}
+
+fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, rows: u64) ->
+    EvolutionRefusal {
+    let reason: RefusalReason = match found.kind {
+        FieldNotDeclared => FieldNotDeclared,
+        FieldNotStored => FieldNotStored,
+        VariantNotDeclared => VariantNotDeclared,
+        VariantMoved => VariantMoved,
+        _ => TypeChanged,
+    }
+    EvolutionRefusal(reason: take reason, collection: clone(collection), index: None, path: clone(
+        found.path), schema: Some(number), rows: rows, stored: clone(found.stored),
+        declared: clone(found.declared))
+}
+
+// A refusal of the whole collection that ends the declaration.
+fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: String, id: u32) {
+    let rows = maintenance.collection_rows(plan.schema.roots.collections, id)
+    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason, collection: clone(name),
+        index: None, path: string.new(), schema: None, rows: rows, stored: string.new(),
+        declared: string.new()))
+    plan.evolution.stopped = true
+}
+
+// Classify the declaration against the stored catalog and data: run the
+// ordinary migration operations against shared roots, keep every refusal
+// instead of stopping at the first, and return what activation would do. No
+// staged roots can be installed.
+pub fn plan_evolution[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
     Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
-    MigrationPreview, Error] waits {
+    EvolutionPlan, Error] waits {
     healthy(db)?
     let mut plan = schema_plan(db)
-    plan.preview = Some(list.new())
+    plan.evolution.planning = true
     let ready = match configure {
         Some(callback) => stage_migration_plan(db, tasks, callback, take plan)?,
         None => take plan,
     }
     let mut declared = new_declaration(Migrate, declaration_base(db), take ready, is_disk(db))
     let checked = match (code.callable(schema))(mut declared) {
-        Ok(_) => complete_declaration(declared),
+        Ok(_) => refuse_undeclared(mut declared),
         Error(take problem) => Error(take problem),
+    }
+    let before = pages.share_roots(pages.holder_heads(db.holders)[0].roots)
+    let old = catalog_descriptions(before.catalog)?
+    let new = catalog_descriptions(declared.plan.schema.roots.catalog)?
+    let old_numbers = catalog_numbers(before.catalog)?
+    let new_numbers = catalog_numbers(declared.plan.schema.roots.catalog)?
+    let old_positions = catalog_positions(old)
+    let new_positions = catalog_positions(new)
+    let rollback = rollback_verdict(before.catalog, declared.plan.schema.roots.catalog)?
+    let Declare(plan: SchemaPlan(evolution: take kept, ..), ..) = take declared
+    let Evolution(builds: take builds, refusals: take refusals, stopped, ..) = take kept
+    let refused = list.len(refusals) != 0
+    let mut steps: List[EvolutionStep] = list.new()
+    for current in new {
+        if map.contains(old_positions, current.id) {
+            let stored = schema_count(old_numbers, current.id)
+            let appended = schema_count(new_numbers, current.id)
+            // A collection with a stored schema that does not resolve appends nothing.
+            let mut refused_here = false
+            for noted in refusals {
+                if let Some(_) = noted.schema {
+                    refused_here = refused_here || noted.collection == current.name
+                }
+            }
+            if appended > stored && !refused_here {
+                list.push(mut steps, Resolves(clone(current.name), appended - 1,
+                    maintenance.collection_rows(before.collections, current.id)))
+            }
+        }
+    }
+    for current in new {
+        if !map.contains(old_positions, current.id) {
+            list.push(mut steps, Creates(clone(current)))
+        }
+    }
+    for built in builds {
+        list.push(mut steps, Builds(clone(built)))
+    }
+    for previous in old {
+        match map.get(new_positions, previous.id) {
+            None => list.push(mut steps, Drops(clone(previous), maintenance.collection_rows(
+                before.collections, previous.id))),
+            Some(i) => {
+                if previous.name != new[i].name {
+                    list.push(mut steps, Renames(clone(previous), clone(new[i].name)))
+                }
+            },
+        }
     }
     let failure: Option[Error] = match take checked {
         Ok(()) => None,
-        Error(take problem) => Some(take problem),
+        // The error of a refusal says nothing its refusal does not.
+        Error(take problem) => if refused {
+            None
+        } else {
+            Some(take problem)
+        },
     }
-    let catalog_delta = preview_catalog_changes(pages.holder_heads(db.holders)[0].roots.catalog,
-        declared.plan.schema.roots.catalog)?
-    let Declare(plan: SchemaPlan(preview: take records, ..), ..) = take declared
-    Ok(MigrationPreview(changes: take catalog_delta, backfills: option.unwrap(take records),
-        failure: take failure))
+    Ok(EvolutionPlan(steps: take steps, refusals: take refusals, rollback: take rollback,
+        partial: stopped, failure: take failure))
+}
+
+// The reverse classification (§1.2 "The rollback verdict"): the release the
+// store last activated declared the `before` catalog, and its value schema
+// for a collection is the last number `before` lists. It is refused a
+// collection it does not name, and each value schema the plan appends must
+// resolve against its own. Schema bytes carry no defaults, so a field only
+// it has decides `Depends`.
+fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rollback, Error] {
+    let mut names: List[(String, u32)] = list.new()
+    let mut latest: Map[u32, Bytes] = map.new()
+    let mut numbers: Map[u32, u16] = map.new()
+    let mut old_rows = failure_result_from_rep(pages.open_page_range(before, None, true, false,
+        None))?
+    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut old_rows))? {
+        let stored = decode_catalog(raw)?
+        list.push(mut names, (failure_result_from_rep(catalog.catalog_collection_name(key))?,
+            stored.id))
+        map.insert(mut numbers, stored.id, stored.next)
+        for schema in stored.schemas {
+            if schema.number + 1 == stored.next {
+                map.insert(mut latest, stored.id, clone(schema.schema))
+            }
+        }
+    }
+    let mut refused: List[EvolutionRefusal] = list.new()
+    let mut depends: List[EvolutionRefusal] = list.new()
+    let mut new_rows = failure_result_from_rep(pages.open_page_range(after, None, true, false,
+        None))?
+    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut new_rows))? {
+        let stored = decode_catalog(raw)?
+        let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
+        if failure_result_from_rep(catalog.checked_kind(key, raw))? == IndexKind ||
+            std.string.starts_with(name, "hirsel.") {
+            continue
+        }
+        // A table `migrate_table` rewrote keeps its name under a new id (I3),
+        // and every number it lists is new.
+        let mut earlier: Option[u32] = None
+        for i in 0u64 .. list.len(names) {
+            if names[i].0 == name {
+                earlier = Some(names[i].1)
+            }
+        }
+        let Some(old_id) = earlier else {
+            list.push(mut refused, EvolutionRefusal(reason: CollectionNotDeclared, collection: take name,
+                index: None, path: string.new(), schema: None, rows: 0, stored: string.new(),
+                declared: string.new()))
+            continue
+        }
+        let Some(previous) = map.get(latest, old_id) else {
+            continue
+        }
+        let first_new = if old_id == stored.id {
+            schema_count(numbers, old_id)
+        } else {
+            0
+        }
+        for schema in stored.schemas {
+            if schema.number < first_new {
+                continue
+            }
+            for found in std.codec.schema_mismatches(schema.schema, previous) {
+                let noted = mismatch_refusal(found, name, schema.number, 0)
+                if let FieldNotStored = noted.reason {
+                    list.push(mut depends, take noted)
+                } else {
+                    list.push(mut refused, take noted)
+                }
+            }
+        }
+    }
+    if list.len(refused) != 0 {
+        return Ok(Refused(take refused))
+    }
+    if list.len(depends) != 0 {
+        return Ok(Depends(take depends))
+    }
+    Ok(Opens)
 }
 
 fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCollection], Error] {
@@ -236,39 +588,31 @@ fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCol
     Ok(take descriptions)
 }
 
+fn schema_count(numbers: Map[u32, u16], id: u32) -> u16 {
+    match option.copied(map.get(numbers, id)) {
+        Some(held) => held,
+        None => 0,
+    }
+}
+
+// Each collection's next value schema number.
+fn catalog_numbers(catalog_tree: pages.PageTree) -> Result[Map[u32, u16], Error] {
+    let mut rows = failure_result_from_rep(pages.open_page_range(catalog_tree, None, true, false,
+        None))?
+    let mut numbers: Map[u32, u16] = map.new()
+    while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
+        let stored = decode_catalog(raw)?
+        map.insert(mut numbers, stored.id, stored.next)
+    }
+    Ok(take numbers)
+}
+
 fn catalog_positions(descriptions: List[DeclaredCollection]) -> Map[u32, u64] {
     let mut positions: Map[u32, u64] = map.new()
     for i in 0u64 .. list.len(descriptions) {
         map.insert(mut positions, descriptions[i].id, i)
     }
     take positions
-}
-
-fn preview_catalog_changes(before: pages.PageTree, after: pages.PageTree) -> Result[List[
-    MigrationChange], Error] {
-    let old = catalog_descriptions(before)?
-    let new = catalog_descriptions(after)?
-    let old_positions = catalog_positions(old)
-    let new_positions = catalog_positions(new)
-    let mut catalog_delta: List[MigrationChange] = list.new()
-    for previous in old {
-        match map.get(new_positions, previous.id) {
-            None => list.push(mut catalog_delta, CollectionDropped(clone(previous))),
-            Some(i) => {
-                let current = new[i]
-                if previous.name != current.name {
-                    list.push(mut catalog_delta, CollectionRenamed(clone(previous), clone(
-                        current.name)))
-                }
-            },
-        }
-    }
-    for current in new {
-        if !map.contains(old_positions, current.id) {
-            list.push(mut catalog_delta, CollectionAdded(clone(current)))
-        }
-    }
-    Ok(take catalog_delta)
 }
 
 fn keep_schema(mut plan: SchemaPlan, take roots: pages.Roots, live_bytes: u64, next_table: u32) ->

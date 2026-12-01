@@ -82,6 +82,7 @@ pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(s
     Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | ReplyBoundOwed(
     store.OwedReply) | BindNoGrant | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause,
     store.Error) | CallNotGranted(Bytes) | Unsettled(fate.HeldReport) | Operator(OperatorRefusal)
+    | Refused(List[store.EvolutionRefusal])
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 

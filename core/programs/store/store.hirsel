@@ -1123,21 +1123,31 @@ fn stage_create_table[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
     stage_create_named(mut plan, name, key, value, NamedPrefix)
 }
 
-fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schema: Bytes) -> Result[
-    Arc[Readers[V]], Error] {
+// A stored schema that does not resolve is recorded, one refusal for each part. It is
+// `Schema` at its first part, except that a plan carries on and leaves it without a Reader.
+fn readers[V](value: std.codec.Codec[V], c: indexes.Catalog, current: u16, schema: Bytes,
+    mut noted: Evolution, name: String, rows: u64) -> Result[Arc[Readers[V]], Error] {
     let mut older: List[Option[std.codec.Reader[V]]] = list.with_capacity(int.widen(c.next))
     for _ in 0u64 .. int.widen(c.next) {
         list.push(mut older, None)
     }
     for old in c.schemas {
         if old.number != current {
-            let resolution = std.codec.resolve(value, old.schema)
-            let resolved = match take resolution {
-                Error(Schema(i)) => return Error(Schema(i)),
-                Error(e) => return Error(Decode(e)),
-                Ok(take read_source) => take read_source
+            match std.codec.resolve(value, old.schema) {
+                Ok(take resolved) => {
+                    let _ = list.set(mut older, int.widen(old.number), Some(take resolved))
+                },
+                Error(found) => {
+                    for part in found {
+                        list.push(mut noted.refusals, mismatch_refusal(part, name, old.number,
+                            rows))
+                    }
+                    if !noted.planning {
+                        return Error(Schema(found[0].at))
+                    }
+                    list.push(mut noted.unreadable, c.id)
+                },
             }
-            let _ = list.set(mut older, int.widen(old.number), Some(take resolved))
         }
     }
     let schemas = arc.new(RowSchemas(key: failure_result_from_rep(types.copied(c.key))?,
@@ -1175,6 +1185,7 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
     }
     let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)
     if key_schema != c.key {
+        refuse_collection(mut plan, KeyChanged, name, c.id)
         return Error(Schema(0))
     }
     let schema = std.codec.schema(value) ?=> |_| Schema(0)
@@ -1188,7 +1199,8 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
         }
     }
     // Resolve before publishing a schema addition: Schema is always without effect.
-    let resolved = readers(value, c, number, schema)?
+    let rows = maintenance.collection_rows(plan.schema.roots.collections, c.id)
+    let resolved = readers(value, c, number, schema, mut plan.evolution, name, rows)?
     let key_handle = failure_result_from_rep(catalog.catalog_key_handle(take k))?
     let seen = failure_result_from_rep(catalog.catalog_page(plan.schema.roots.catalog))?
     if !found {
@@ -1235,7 +1247,8 @@ fn named_table_handle[K, V](store_id: StoreId, catalog_tree: pages.PageTree, tak
     for prior in c.schemas {
         if prior.fingerprint == fp && prior.schema == schema {
             let number = prior.number
-            let resolved = readers(value, c, number, schema)?
+            let mut none = no_evolution()
+            let resolved = readers(value, c, number, schema, mut none, name, 0)?
             return Ok(Table(store: store_id, id: c.id, catalog_key: failure_result_from_rep(
                 catalog.catalog_key_handle(take k))?, catalog_page: failure_result_from_rep(
                 catalog.catalog_page(catalog_tree))?, key: key, readers: take resolved))

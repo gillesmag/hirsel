@@ -1,0 +1,189 @@
+// Module `codec_mismatch`: what `codec.resolve` reports for a writer's schema that does
+// not resolve against a reader's (SEM-10), and the text of a schema's types and paths.
+// The functions read schema bytes `codec` has already checked.
+/// How one part of a writer's schema fails to resolve against a reader's (SEM-10).
+/// `FieldNotDeclared`: the writer has a field the reader neither has nor removed.
+/// `FieldNotStored`: the reader has a field the writer lacks, with no default.
+/// `VariantNotDeclared`: the writer has more variants than the reader.
+/// `VariantMoved`: the writer's and the reader's variants at one index differ in name.
+/// `TypeChanged`: the types at the path differ. `Malformed`: the bytes are no schema.
+pub type MismatchKind: send = Malformed | TypeChanged | FieldNotDeclared | FieldNotStored
+    | VariantNotDeclared | VariantMoved
+
+/// One part of a writer's schema that does not resolve. `at` is the byte offset into
+/// the writer's schema. `path` names the part from the root type: `Account.owner.zip`,
+/// with `[]` for a List element, `{key}` and `{value}` for a Map, `?` for an Option,
+/// `.Ok` and `.Error` for a Result, `.2` for a tuple component and `.Paid.0` for a
+/// variant's field. `stored` and `declared` are the writer's and the reader's type (or
+/// variant name) at the path, empty where a side has none.
+pub type Mismatch: send {
+    at: u64,
+    path: String,
+    kind: MismatchKind,
+    stored: String,
+    declared: String
+}
+
+fn count_at(b: Bytes, at: u64) -> u64 {
+    let a: u64 = int.widen(b[at])
+    let c: u64 = int.widen(b[at + 1])
+    let d: u64 = int.widen(b[at + 2])
+    let e: u64 = int.widen(b[at + 3])
+    a | (c << 8) | (d << 16) | (e << 24)
+}
+
+/// The name whose u32 count is at `at`.
+pub fn name_text(b: Bytes, at: u64) -> String {
+    let n = count_at(b, at)
+    let mut raw: Bytes = list.with_capacity(n)
+    list.append(mut raw, list.slice(b, at + 4, at + 4 + n))
+    match string.from_utf8(take raw) {
+        Ok(s) => take s,
+        Error(_) => string.new()
+    }
+}
+
+// The definition a reference at `at` names: `all` is the writer's schema, `wlen` bytes,
+// then the reader's, and each side's references index its own definitions.
+fn def_at(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64) -> u64 {
+    let index = count_at(all, at + 1)
+    if at < wlen {
+        wdefs[index]
+    } else {
+        rdefs[index]
+    }
+}
+
+/// Appends the type at `at` as text and returns its end, without recursion: `todo`
+/// holds the text still owed, an empty entry standing for the next type in the bytes.
+pub fn push_type(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64,
+    mut out: String) -> u64 {
+    let mut todo: List[String] = list.new()
+    list.push(mut todo, string.new())
+    let mut i = at
+    while let Some(piece) = list.pop(mut todo) {
+        if string.byte_len(piece) != 0 {
+            string.push(mut out, piece)
+            continue
+        }
+        let x = all[i]
+        i += 1
+        if x == 14 || x == 16 {
+            string.push(mut out, if x == 14 {
+                "List["
+            } else {
+                "Option["
+            })
+            list.push(mut todo, string.from("]"))
+            list.push(mut todo, string.new())
+        } else if x == 15 || x == 17 {
+            string.push(mut out, if x == 15 {
+                "Map["
+            } else {
+                "Result["
+            })
+            list.push(mut todo, string.from("]"))
+            list.push(mut todo, string.new())
+            list.push(mut todo, string.from(", "))
+            list.push(mut todo, string.new())
+        } else if x == 18 {
+            let n = count_at(all, i)
+            i += 4
+            string.push(mut out, "(")
+            list.push(mut todo, string.from(")"))
+            let mut k: u64 = 0
+            while k < n {
+                if k != 0 {
+                    list.push(mut todo, string.from(", "))
+                }
+                list.push(mut todo, string.new())
+                k += 1
+            }
+        } else if x == 19 {
+            string.push(mut out, name_text(all, def_at(all, wlen, wdefs, rdefs, i - 1)))
+            i += 4
+        } else {
+            string.push(mut out, match x {
+                0 => "()",
+                1 => "bool",
+                2 => "char",
+                3 => "u8",
+                4 => "u16",
+                5 => "u32",
+                6 => "u64",
+                7 => "i8",
+                8 => "i16",
+                9 => "i32",
+                10 => "i64",
+                11 => "f32",
+                12 => "f64",
+                13 => "String",
+                _ => "Never",
+            })
+        }
+    }
+    i
+}
+
+/// The fields of the variant whose field count is at `fields_at`: `(u64, String)`.
+pub fn variant_text(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], fields_at: u64) ->
+    String {
+    let n = count_at(all, fields_at)
+    let mut out = string.from("(")
+    let mut at = fields_at + 4
+    let mut k: u64 = 0
+    while k < n {
+        if k != 0 {
+            string.push(mut out, ", ")
+        }
+        at = push_type(all, wlen, wdefs, rdefs, at, mut out)
+        k += 1
+    }
+    string.push(mut out, ")")
+    take out
+}
+
+/// The path of task t's type from the writer's root type at `root`; t past the tasks
+/// is the root itself. `steps[t]` is (the task t came from, step, a, b). Steps: 1 List
+/// element, 2 Map key, 3 Map value, 4 Option, 5 Ok, 6 Error, 7 tuple component a, 8 the
+/// record field named at a, 9 field b of the variant named at a, 10 a via's inner type.
+pub fn place(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], root: u64, steps: List[(
+    u64, u64, u64, u64)], t: u64) -> String {
+    let mut chain: List[u64] = list.new()
+    let mut c = t
+    while c < list.len(steps) {
+        list.push(mut chain, c)
+        c = steps[c].0
+    }
+    let mut out = string.new()
+    if all[root] == 19 {
+        string.push(mut out, name_text(all, def_at(all, wlen, wdefs, rdefs, root)))
+    }
+    while let Some(k) = list.pop(mut chain) {
+        let (_, step, a, b) = steps[k]
+        match step {
+            1 => string.push(mut out, "[]"),
+            2 => string.push(mut out, "{key}"),
+            3 => string.push(mut out, "{value}"),
+            4 => string.push(mut out, "?"),
+            5 => string.push(mut out, ".Ok"),
+            6 => string.push(mut out, ".Error"),
+            7 => {
+                string.push(mut out, ".")
+                string.push_uint(mut out, a, 10, 0, '0')
+            },
+            8 => {
+                string.push(mut out, ".")
+                string.push(mut out, name_text(all, a))
+            },
+            9 => {
+                string.push(mut out, ".")
+                string.push(mut out, name_text(all, a))
+                string.push(mut out, ".")
+                string.push_uint(mut out, b, 10, 0, '0')
+            },
+            _ => {},
+        }
+    }
+    take out
+}

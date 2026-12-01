@@ -55,7 +55,11 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
             reg.t.exported)) ?=> Store)?
         let h = if installing {
             let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
-            let made = (code.callable(schema))(mut declaration) ?=> Migrate
+            let made = match (code.callable(schema))(mut declaration) {
+                Ok(take made) => take made,
+                Error(take problem) => return Error(migrate_refused(declaration, take problem)),
+            }
+            complete_migration(mut declaration)?
             if !none(reg.lifecycle) || (store.has_session_contract(db) ?=> Store) ||
                 store.reply_expiry_changes(db, expiry) {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
@@ -150,7 +154,11 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         return Ok((take reg, take h, take release))
     }
     let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
-    let h = (code.callable(schema))(mut declaration) ?=> Migrate
+    let h = match (code.callable(schema))(mut declaration) {
+        Ok(take made) => take made,
+        Error(take problem) => return Error(migrate_refused(declaration, take problem)),
+    }
+    complete_migration(mut declaration)?
     let stage = store.finish_migration(db, take declaration) ?=> Migrate
     let _ = commit_registered(mut db, take stage, selection, reg, h, current, description, record,
         expiry)?
@@ -469,6 +477,7 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
             Open(Store(_)) => InstallStore,
             Open(Place(_)) => InstallPlace,
             Open(Migrate(_)) => InstallMigration,
+            Open(Refused(_)) => InstallMigration,
             Open(NotCurrent(_)) => InstallCurrent,
             Open(IdentityUnknown) => InstallIdentity,
             Open(InstallVersion(next)) => InstallWrongVersion(next),
@@ -527,4 +536,23 @@ fn owed_reply_text(debt: store.OwedReply) -> String {
 fn declared_debt(debt: store.OwedReply) -> store.OwedReply {
     store.OwedReply(entry: clone(debt.entry), proposed: debt.proposed + DONE_POSITION_BYTES,
         owed: debt.owed + DONE_POSITION_BYTES, clears_at: debt.clears_at)
+}
+
+// A failed Migrate declaration: its refusals when Store recorded any (STORE-SPEC §1.2
+// "The evolution plan"), else its error.
+fn migrate_refused(d: store.Declare, take problem: store.Error) -> OpenError {
+    let found = store.declaration_refusals(d)
+    if list.len(found) == 0 {
+        Migrate(take problem)
+    } else {
+        Refused(take found)
+    }
+}
+
+// Every stored collection the declaration does not name is one refusal.
+fn complete_migration(mut d: store.Declare) -> Result[(), OpenError] {
+    match store.refuse_undeclared(mut d) {
+        Ok(()) => Ok(()),
+        Error(take problem) => Error(migrate_refused(d, take problem)),
+    }
 }

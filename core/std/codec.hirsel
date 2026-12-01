@@ -1623,8 +1623,50 @@ type Plan {
     ops: List[u64],
     memo: Map[(u64, u64), u64],
     tasks: List[(u64, u64, u64)],
+    // Each task's place in the writer's type: (the task it came from or SKIP, step, a, b),
+    // the steps of `codec_mismatch.place`.
+    steps: List[(u64, u64, u64, u64)],
+    // The task being compiled, SKIP at the root, and the writer's root type.
+    at_task: u64,
+    root: u64,
+    faults: List[Mismatch],
     defaults: List[SchemaDefault],
     has_never: bool
+}
+
+/// One part of a writer's schema that does not resolve against a reader's, with its
+/// field path (SEM-10; fields in `codec_mismatch`).
+pub type Mismatch = codec_mismatch.Mismatch
+
+pub type MismatchKind = codec_mismatch.MismatchKind
+
+fn type_text(p: Plan, at: u64) -> String {
+    let mut out = string.new()
+    let _ = codec_mismatch.push_type(p.all, p.wlen, p.wdefs, p.rdefs, at, mut out)
+    take out
+}
+
+fn variant_text(p: Plan, fields_at: u64) -> String {
+    codec_mismatch.variant_text(p.all, p.wlen, p.wdefs, p.rdefs, fields_at)
+}
+
+// The path of task t's type from the root (SKIP: the root itself).
+fn place(p: Plan, t: u64) -> String {
+    codec_mismatch.place(p.all, p.wlen, p.wdefs, p.rdefs, p.root, p.steps, t)
+}
+
+// The path of the entry named at `name_at` in the definition being compiled.
+fn entry_place(p: Plan, name_at: u64) -> String {
+    let mut out = place(p, p.at_task)
+    string.push(mut out, ".")
+    string.push(mut out, codec_mismatch.name_text(p.all, name_at))
+    take out
+}
+
+fn fault(mut p: Plan, at: u64, take path: String, kind: MismatchKind, take stored: String,
+    take declared: String) {
+    list.push(mut p.faults, codec_mismatch.Mismatch(at, path: take path, kind,
+        stored: take stored, declared: take declared))
 }
 
 const SKIP: u64 = 0xffffffffffffffff
@@ -1851,8 +1893,9 @@ fn emit(mut p: Plan, x: u64) {
     push_plain(mut p.ops, x)
 }
 
-fn task(mut p: Plan, w: u64, r: u64, slot: u64) {
+fn task(mut p: Plan, w: u64, r: u64, slot: u64, step: u64, a: u64, b: u64) {
     list.push(mut p.tasks, (w, r, slot))
+    list.push(mut p.steps, (p.at_task, step, a, b))
 }
 
 fn def_at(p: Plan, at: u64) -> u64 {
@@ -1864,11 +1907,21 @@ fn def_at(p: Plan, at: u64) -> u64 {
     }
 }
 
-// The node of the type pair at w (the writer's) and r; Error: the writer offset at fault.
-fn type_node(mut p: Plan, w: u64, r: u64) -> Result[u64, u64] {
+// A fault at the type pair at w and r: the two types differ.
+fn type_changed(mut p: Plan, w: u64, r: u64) {
+    let path = place(p, p.at_task)
+    let stored = type_text(p, w)
+    let declared = type_text(p, r)
+    fault(mut p, w, take path, TypeChanged, take stored, take declared)
+}
+
+// The node of the type pair at w (the writer's) and r. A pair that does not resolve adds
+// its faults to the plan, and its node is then meaningless.
+fn type_node(mut p: Plan, w: u64, r: u64) -> u64 {
     let x = p.all[w]
     if x != p.all[r] {
-        return Error(w)
+        type_changed(mut p, w, r)
+        return 0
     }
     let index = list.len(p.ops)
     if x == 20 {
@@ -1885,7 +1938,11 @@ fn type_node(mut p: Plan, w: u64, r: u64) -> Result[u64, u64] {
             3
         })
         emit(mut p, 0)
-        task(mut p, w + 1, r + 1, index + 1)
+        task(mut p, w + 1, r + 1, index + 1, if x == 14 {
+            1
+        } else {
+            4
+        }, 0, 0)
     } else if x == 15 || x == 17 {
         emit(mut p, if x == 15 {
             2
@@ -1894,14 +1951,23 @@ fn type_node(mut p: Plan, w: u64, r: u64) -> Result[u64, u64] {
         })
         emit(mut p, 0)
         emit(mut p, 0)
-        task(mut p, w + 1, r + 1, index + 1)
+        task(mut p, w + 1, r + 1, index + 1, if x == 15 {
+            2
+        } else {
+            5
+        }, 0, 0)
         let w2 = skip(p.all, w + 1)
         let r2 = skip(p.all, r + 1)
-        task(mut p, w2, r2, index + 2)
+        task(mut p, w2, r2, index + 2, if x == 15 {
+            3
+        } else {
+            6
+        }, 0, 0)
     } else if x == 18 {
         let n = count_at(p.all, w + 1)
         if n != count_at(p.all, r + 1) {
-            return Error(w)
+            type_changed(mut p, w, r)
+            return 0
         }
         emit(mut p, 5)
         emit(mut p, n)
@@ -1910,7 +1976,7 @@ fn type_node(mut p: Plan, w: u64, r: u64) -> Result[u64, u64] {
         let mut k: u64 = 0
         while k < n {
             emit(mut p, 0)
-            task(mut p, cw, cr, index + 2 + k)
+            task(mut p, cw, cr, index + 2 + k, 7, k, 0)
             cw = skip(p.all, cw)
             cr = skip(p.all, cr)
             k += 1
@@ -1919,33 +1985,48 @@ fn type_node(mut p: Plan, w: u64, r: u64) -> Result[u64, u64] {
         let wd = def_at(p, w)
         let rd = def_at(p, r)
         match map.get(p.memo, (wd, rd)) {
-            Some(known) => return Ok(known),
+            Some(known) => return known,
             None => {}
         }
         return definition(mut p, wd, rd)
     }
-    Ok(index)
+    index
+}
+
+fn kind_text(kind: u8) -> String {
+    match kind {
+        0 => "record",
+        1 => "sum",
+        _ => "via",
+    }
 }
 
 // The node of a pair of definitions, entered in the memo before its fields, so a
 // recursive type reaches it again as a reference.
-fn definition(mut p: Plan, wd: u64, rd: u64) -> Result[u64, u64] {
+fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
     if !same_name(p.all, wd, rd) {
-        return Error(wd)
+        let path = place(p, p.at_task)
+        let stored = codec_mismatch.name_text(p.all, wd)
+        let declared = codec_mismatch.name_text(p.all, rd)
+        fault(mut p, wd, take path, TypeChanged, take stored, take declared)
+        return 0
     }
     let wk = kind_at(p.all, wd)
     let rk = kind_at(p.all, rd)
     let kind = p.all[wk]
     if kind != p.all[rk] {
-        return Error(wk)
+        let path = place(p, p.at_task)
+        let other = p.all[rk]
+        fault(mut p, wk, take path, TypeChanged, kind_text(kind), kind_text(other))
+        return 0
     }
     let index = list.len(p.ops)
     map.insert(mut p.memo, (wd, rd), index)
     if kind == 2 {
         emit(mut p, 8)
         emit(mut p, 0)
-        task(mut p, wk + 1, rk + 1, index + 1)
-        return Ok(index)
+        task(mut p, wk + 1, rk + 1, index + 1, 10, 0, 0)
+        return index
     }
     let mut ws: List[(bool, u64, u64)] = list.new()
     let mut rs: List[(bool, u64, u64)] = list.new()
@@ -1964,7 +2045,7 @@ fn definition(mut p: Plan, wd: u64, rd: u64) -> Result[u64, u64] {
 // Identity (1): the same fields in the same order, copied as they come; otherwise (0)
 // the record's fields are relinked in the reader's order when it ends.
 fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
-    u64)]) -> Result[u64, u64] {
+    u64)]) -> u64 {
     let index = list.len(p.ops)
     let mut wn: u64 = 0
     for (live, _, _) in ws {
@@ -1990,7 +2071,10 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
         }
         let q = find(p.all, rs, name_at)
         if q == SKIP {
-            return Error(name_at - 1)
+            let path = entry_place(p, name_at)
+            let stored = type_text(p, type_at)
+            fault(mut p, name_at - 1, take path, FieldNotDeclared, take stored, string.new())
+            continue
         }
         let slot = list.len(p.ops) + 1
         if rs[q].0 {
@@ -2000,18 +2084,18 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
             }
             emit(mut p, position)
             emit(mut p, 0)
-            task(mut p, type_at, rs[q].2, slot)
+            task(mut p, type_at, rs[q].2, slot, 8, name_at, 0)
         } else {
             identity = false
             emit(mut p, SKIP)
             emit(mut p, 0)
-            task(mut p, type_at, rs[q].2, slot)
+            task(mut p, type_at, rs[q].2, slot, 8, name_at, 0)
         }
         j += 1
     }
     emit(mut p, rn)
     let reader_def = def_index(p.rdefs, rd)
-    for (live, name_at, _) in rs {
+    for (live, name_at, type_at) in rs {
         if !live {
             continue
         }
@@ -2022,7 +2106,10 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
             identity = false
             let d = default_of(p, reader_def, name_at)
             if d == SKIP {
-                return Error(wd)
+                let path = entry_place(p, name_at)
+                let declared = type_text(p, type_at)
+                fault(mut p, wd, take path, FieldNotStored, string.new(), take declared)
+                continue
             }
             emit(mut p, DEFAULT + d)
         }
@@ -2032,7 +2119,7 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
     } else {
         0
     })
-    Ok(index)
+    index
 }
 
 fn live_position(es: List[(bool, u64, u64)], k: u64) -> u64 {
@@ -2075,11 +2162,15 @@ fn default_of(p: Plan, def: u64, name_at: u64) -> u64 {
 // removed resolves, and a value holding it is Schema at the writer's entry for it; a
 // variant the writer removed resolves whatever the reader has, and a value holding it is
 // Invalid at its tag. The reader may append variants.
-fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> Result[
-    u64, u64] {
+fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> u64 {
     let wn = list.len(ws)
-    if wn > list.len(rs) {
-        return Error(wk)
+    let rn = list.len(rs)
+    let mut extra = rn
+    while extra < wn {
+        let path = entry_place(p, ws[extra].1)
+        let stored = variant_text(p, ws[extra].2)
+        fault(mut p, wk, take path, VariantNotDeclared, take stored, string.new())
+        extra += 1
     }
     let index = list.len(p.ops)
     emit(mut p, 7)
@@ -2091,9 +2182,17 @@ fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u6
     }
     t = 0
     for (live, name_at, fields_at) in ws {
+        if t >= rn {
+            break
+        }
         let (rlive, rname, rfields) = rs[t]
         if !same_name(p.all, name_at, rname) {
-            return Error(name_at - 1)
+            let path = entry_place(p, name_at)
+            let stored = codec_mismatch.name_text(p.all, name_at)
+            let declared = codec_mismatch.name_text(p.all, rname)
+            fault(mut p, name_at - 1, take path, VariantMoved, take stored, take declared)
+            t += 1
+            continue
         }
         let here = list.len(p.ops)
         let _ = list.set(mut p.ops, index + 2 + t, here)
@@ -2103,7 +2202,12 @@ fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u6
             // writer's entry for it.
             let m = count_at(p.all, fields_at)
             if m != count_at(p.all, rfields) {
-                return Error(name_at - 1)
+                let path = entry_place(p, name_at)
+                let stored = variant_text(p, fields_at)
+                let declared = variant_text(p, rfields)
+                fault(mut p, name_at - 1, take path, TypeChanged, take stored, take declared)
+                t += 1
+                continue
             }
             if rlive {
                 emit(mut p, 0)
@@ -2118,7 +2222,7 @@ fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u6
             let mut k: u64 = 0
             while k < m {
                 emit(mut p, 0)
-                task(mut p, cw, cr, base + k)
+                task(mut p, cw, cr, base + k, 9, name_at, k)
                 cw = skip(p.all, cw)
                 cr = skip(p.all, cr)
                 k += 1
@@ -2130,28 +2234,24 @@ fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u6
         }
         t += 1
     }
-    Ok(index)
+    index
 }
 
 // The plan: the root pair's node first (index 0), then every task until none is left.
-fn compile(mut p: Plan, w: u64, r: u64) -> Result[(), u64] {
-    let root = type_node(mut p, w, r)
-    if let Error(e) = root {
-        return Error(e)
-    }
-    // In the order met, so the error reported is the writer's first, level by level.
+// Faults are kept in the order met, the writer's first, level by level; a plan with
+// faults is not run.
+fn compile(mut p: Plan, w: u64, r: u64) {
+    let _ = type_node(mut p, w, r)
     let mut t: u64 = 0
     while t < list.len(p.tasks) {
         let (cw, cr, slot) = p.tasks[t]
-        match type_node(mut p, cw, cr) {
-            Ok(n) => {
-                let _ = list.set(mut p.ops, slot, n)
-            }
-            Error(e) => return Error(e)
+        p.at_task = t
+        let n = type_node(mut p, cw, cr)
+        if slot < list.len(p.ops) {
+            let _ = list.set(mut p.ops, slot, n)
         }
         t += 1
     }
-    Ok(())
 }
 
 // A product is empty when a required field is empty. Repeat over the compiled
@@ -2227,15 +2327,16 @@ fn empty_fields(ops: List[u64], start: u64, count: u64, stride: u64) -> bool {
     false
 }
 
-/// Resolves the writer's schema against c's: Error(Schema(i)) at the writer's part
-/// that does not resolve (SEM-10). Equal schemas read with c's own decode.
-/// Ex: `let r = codec.resolve(rows, stored)?`
-pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], DecodeError] {
-    let mut s = built(c) ?=> |_| Schema(0)
-    let mine = finish(s) ?=> |_| Schema(0)
-    if mine == writer {
-        return Ok(Reader(c, same: true, ops: list.new(), defaults: list.new()))
-    }
+fn malformed(at: u64) -> List[Mismatch] {
+    let mut found: List[Mismatch] = list.new()
+    list.push(mut found, codec_mismatch.Mismatch(at, path: string.new(), kind: Malformed,
+        stored: string.new(), declared: string.new()))
+    take found
+}
+
+// The plan that reads the writer's schema as `mine`, or every part that does not resolve.
+fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault]) -> Result[Plan, List[
+    Mismatch]] {
     let wlen = list.len(writer)
     let mut all: Bytes = list.with_capacity(wlen + list.len(mine))
     list.append(mut all, writer)
@@ -2243,19 +2344,49 @@ pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], DecodeError] 
     let mut wdefs: List[u64] = list.new()
     let wroot = match scan(all, 0, wlen, mut wdefs) {
         Ok(root) => root,
-        Error(e) => return Error(Schema(e))
+        Error(e) => return Error(malformed(e))
     }
     let mut rdefs: List[u64] = list.new()
     let rroot = match scan(all, wlen, list.len(all), mut rdefs) {
         Ok(root) => root,
-        Error(e) => return Error(Schema(e))
+        Error(e) => return Error(malformed(e))
+    }
+    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
+        memo: map.new(), tasks: list.new(), steps: list.new(), at_task: SKIP, root: wroot,
+        faults: list.new(), defaults: take defaults, has_never: false)
+    compile(mut p, wroot, rroot)
+    if list.len(p.faults) != 0 {
+        return Error(replace(mut p.faults, list.new()))
+    }
+    Ok(take p)
+}
+
+/// Every part of the schema `writer` that does not resolve against the schema `reader`
+/// (SEM-10), in the writer's order; empty when a reader of that schema reads the writer's
+/// values. Schema bytes carry no defaults, so a field only the reader has is always a
+/// `FieldNotStored`: it resolves only if the reader's declaration gives it a default.
+pub fn schema_mismatches(writer: Bytes, reader: Bytes) -> List[Mismatch] {
+    if writer == reader {
+        return list.new()
+    }
+    match planned(writer, reader, list.new()) {
+        Ok(_) => list.new(),
+        Error(found) => take found,
+    }
+}
+
+/// Resolves the writer's schema against c's (SEM-10). Error: every part of the writer's
+/// schema that does not resolve, at least one, each with its field path, in the writer's
+/// order. Equal schemas read with c's own decode.
+/// Ex: `let r = codec.resolve(rows, stored)?`
+pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], List[Mismatch]] {
+    let mut s = built(c) ?=> |_| malformed(0)
+    let mine = finish(s) ?=> |_| malformed(0)
+    if mine == writer {
+        return Ok(Reader(c, same: true, ops: list.new(), defaults: list.new()))
     }
     let defaults = replace(mut s.defaults, list.new())
-    let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
-        memo: map.new(), tasks: list.new(), defaults: take defaults, has_never: false)
-    if let Error(e) = compile(mut p, wroot, rroot) {
-        return Error(Schema(e))
-    }
+    let mut p = planned(writer, mine, take defaults)?
     if p.has_never {
         mark_empty(mut p.ops)
     }

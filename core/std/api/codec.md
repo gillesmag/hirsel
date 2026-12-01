@@ -31,8 +31,11 @@ Avro's 256-entry Rabin table and allocates nothing.
 They include structural rule versions and their inputs, or the exact code revisions
 for opaque parts. They return None when a reached revision is unavailable. `resolve(c, writer)` resolves
 an older writer's schema against c (defaulted fields, tombstones and removed variants) into a `Reader[T]`,
-and `read` and `read_at` decode under it. Resolution and both reads return
-`DecodeError` for data or schema errors. `key_make`, `encode_key` and `decode_key`
+and `read` and `read_at` decode under it. Both reads return `DecodeError` for data
+errors. A schema that does not resolve returns every part that fails, each a
+[`codec_mismatch.Mismatch`](codec_mismatch.md) with its field path and both sides' types.
+`schema_mismatches(writer, reader)` gives the same list for two schemas' bytes. Schema
+bytes carry no defaults, so it lists a field only the reader has as `FieldNotStored`. `key_make`, `encode_key` and `decode_key`
 are the hand-written key codec protocol. The encoder takes a borrowed `codec.KeySink`.
 Pass it to a `key_sink.write_*` operation or to `codec.emit_key_with` for a component.
 `encoded_key_len(k, x)` counts the emitted bytes without allocating.

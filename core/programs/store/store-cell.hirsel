@@ -42,15 +42,27 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
     let key = failure_result_from_rep(catalog.table_key(name))?
     let schema = std.codec.schema(value) ?=> |_| Schema(0)
     let fp = std.codec.fingerprint_of(schema)
-    let (take selected, created) = match pages.get_page_row(d.plan.schema.roots.catalog, key) {
+    let recast: Option[u32] = match pages.get_page_row(d.plan.schema.roots.catalog, key) {
         Some(raw) => {
             let existing = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
             if indexes.catalog_kind(existing.record) != indexes.catalog_kind(form) {
-                if let Migrate = d.mode {
-                    return Error(Exists(failure_result_from_rep(catalog.named(name))?))
-                }
-                return Error(Changed(failure_result_from_rep(catalog.named(name))?))
+                Some(existing.id)
+            } else {
+                None
             }
+        },
+        None => None,
+    }
+    if let Some(id) = recast {
+        if let Migrate = d.mode {
+            refuse_collection(mut d.plan, KindChanged, name, id)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+        return Error(Changed(failure_result_from_rep(catalog.named(name))?))
+    }
+    let (take selected, created) = match pages.get_page_row(d.plan.schema.roots.catalog, key) {
+        Some(raw) => {
+            let existing = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
             if map.contains(d.tables, existing.id) {
                 return Error(Exists(failure_result_from_rep(catalog.named(name))?))
             }
@@ -84,7 +96,8 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
             return Error(Limit(Ids))
         }
     }
-    let resolved = readers(value, record, number, schema)?
+    let rows = maintenance.collection_rows(d.plan.schema.roots.collections, record.id)
+    let resolved = readers(value, record, number, schema, mut d.plan.evolution, name, rows)?
     if number == record.next {
         list.push(mut record.schemas, catalog.ValueSchema(number: number, fingerprint: fp,
             schema: take schema))

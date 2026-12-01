@@ -607,10 +607,8 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
                 ctx.dir, ctx.store, mut ctx.next_pack, ctx.pack_bytes, plan.schema.next_node))?
         }
         if let Some(slot) = job.preview_slot {
-            if let Some(mut backfills) = plan.preview {
-                backfills[slot].read = read
-                backfills[slot].written = written
-            }
+            plan.evolution.builds[slot].read = read
+            plan.evolution.builds[slot].written = written
         }
     }
     Ok(())

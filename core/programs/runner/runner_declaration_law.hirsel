@@ -57,13 +57,13 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     }
     let failed_install = head_prepare(mut db, Install(fate.none()), false, place, None,
         code.describe(declaration_law_missing), 1048576u64, tasks)
-    if let Error(Migrate(Undeclared(take name))) = take failed_install {
-        if name != "data" {
+    if let Error(Refused(take found)) = take failed_install {
+        if list.len(found) != 1 || found[0].collection != "data" {
             return Error("install reported the wrong undeclared table")
         }
-        let message = start_text(Open(Migrate(Undeclared(take name))))
+        let message = start_text(Open(Refused(take found)))
         if message !=
-            "place: migration failed: undeclared table or index: data. Declare it in schema, or remove it during an upgrade. For a table, call store.drop_named_table in on_migrate. For an index, omit it from its table's declaration." {
+            "place: migration refused: SE201 data: a stored collection is not declared (0 rows); remedy: declare the collection, or in `on_migrate` delete it with `drop_named_table`, rename it with `rename_table` or move its rows with `migrate_table`" {
             return Error(take message)
         }
     } else {

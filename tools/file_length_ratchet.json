@@ -10,9 +10,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 2926,
-    "raise_revision": 11,
-    "reason": "std-sink-cutover-4140: hex.encode appends to a caller buffer"
+    "lines": 2917,
+    "raise_revision": 12,
+    "reason": "schema-evolution-plan-3974"
   },
   "core/programs/store/store.hirsel": {
     "lines": 2320,
@@ -20,9 +20,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
-    "lines": 3049,
-    "raise_revision": 4,
-    "reason": "hirsel-fmt-width-wrap-3525"
+    "lines": 3113,
+    "raise_revision": 5,
+    "reason": "schema-evolution-plan-3974"
   },
   "core/std/float.hirsel": {
     "lines": 3900,
@@ -60,9 +60,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 2892,
-    "raise_revision": 4,
-    "reason": "std-sink-cutover-4140: hex.decode appends to a caller buffer"
+    "lines": 2931,
+    "raise_revision": 5,
+    "reason": "schema-evolution-plan-3974"
   },
   "core/std/tests/http_connection.hirsel": {
     "lines": 2076,

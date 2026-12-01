@@ -324,6 +324,21 @@ fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error
 
 Include `("store", Toolchain(package: "store", major: 1, authority: []))` in `dependencies` and put `Clock` and `Random` in `tests`'s `grants` in `hirsel.hcfg`.
 
+Before you deploy a release that changes a stored type, run `hirsel store rehearse DIR --release EXE` on the offline store. It prints the evolution plan and changes nothing. A change Store cannot read old rows through is a `refuse` line that names the field and the fix. Adding `bonus: u64` to `Account` without a default prints:
+
+```text
+refuse SE102 accounts Account.bonus: a declared field is not stored and has no default (stored schema 0, 2 rows, declared u64); remedy: give the field a literal default, `NAME: TYPE = LITERAL`
+```
+
+With `bonus: u64 = 7` the same rehearsal prints:
+
+```text
+resolve accounts: value schema 1 appended, 2 rows keep their stored schemas
+rollback: the previous release is refused this store after activation: SE101 accounts Account.bonus
+```
+
+Old rows read `bonus` as 7 and are not rewritten. The `rollback:` line says whether the release you are replacing can still open the store afterwards: here it cannot, because it does not declare `bonus`. Read it before you activate. `store.plan_evolution` returns the same plan as a value.
+
 ## 5. Task fan-out over channels and isolated units
 
 Tasks within a unit share nothing except values moved through `task.spawn`, channels, and

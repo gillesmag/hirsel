@@ -78,20 +78,30 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     let db = store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem))
     opening.settings.limits = Some(store.store_limits(db))
     let mut text = dry_run_sizes(opening)
-    let previewed = store.preview_migration(db, p.tasks, p.on_migrate, p.schema)
+    let planned = store.plan_evolution(db, p.tasks, p.on_migrate, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
-    let migration = previewed ?=> |problem| Open(Migrate(problem))
-    for change in migration.changes {
-        match change {
-            CollectionAdded(item) => {
+    let plan = planned ?=> |problem| Open(Migrate(problem))
+    // STORE-SPEC §1.2 "The evolution plan": each step, each refusal, then the
+    // rollback verdict.
+    for each in plan.steps {
+        match each {
+            Resolves(name, number, rows) => {
+                string.push(mut text, "resolve ")
+                string.push(mut text, name)
+                string.push(mut text,
+                    ": value schema \(number) appended, \(rows) rows keep their stored schemas")
+            },
+            Creates(item) => {
                 string.push(mut text, "add ")
                 dry_run_collection(mut text, item)
             },
-            CollectionDropped(item) => {
+            Builds(built) => dry_run_build(mut text, built),
+            Drops(item, rows) => {
                 string.push(mut text, "drop ")
                 dry_run_collection(mut text, item)
+                string.push(mut text, ": \(rows) rows deleted")
             },
-            CollectionRenamed(item, to) => {
+            Renames(item, to) => {
                 string.push(mut text, "rename ")
                 dry_run_collection(mut text, item)
                 string.push(mut text, " to ")
@@ -100,41 +110,46 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
         }
         string.push(mut text, "\n")
     }
-    let mut failure: Option[store.Error] = clone(migration.failure)
-    for filled in migration.backfills {
-        string.push(mut text, "backfill ")
-        string.push(mut text, filled.table)
-        if let Some(name) = filled.index {
-            string.push(mut text, ".")
-            string.push(mut text, name)
-        }
-        // Why the candidate rebuilds it (STORE-SPEC §15.6): the revision input
-        // that changed, and the rows it reads (the table's exact count).
-        if let Some(why) = filled.cause {
-            string.push(mut text, " (")
-            string.push(mut text, why)
-            string.push(mut text, ")")
-        }
-        string.push(mut text, ": read \(filled.read), wrote \(filled.written)")
-        if let Conflict(keys) = filled.outcome {
-            string.push(mut text, ", Conflict: ")
-            std.hex.encode(mut text, keys.first)
-            string.push(mut text, " and ")
-            std.hex.encode(mut text, keys.second)
-            if let None = failure {
-                if let Some(name) = filled.index {
-                    failure = Some(Conflict(clone(name)))
-                }
-            }
-        }
+    for refusal in plan.refusals {
+        string.push(mut text, "refuse ")
+        string.push(mut text, store.refusal_line(refusal))
         string.push(mut text, "\n")
     }
+    if plan.partial {
+        string.push(mut text,
+            "partial: the refusal above ended the declaration; collections declared after it are not classified\n")
+    }
+    string.push(mut text, store.rollback_line(plan.rollback))
+    string.push(mut text, "\n")
     if !launch_emit(string.as_bytes(text)) {
         return Error(Missing("dry-run report output"))
     }
-    match take failure {
-        Some(take problem) => Error(Open(Migrate(take problem))),
+    if list.len(plan.refusals) != 0 {
+        return Error(Open(Refused(clone(plan.refusals))))
+    }
+    match plan.failure {
+        Some(problem) => Error(Open(Migrate(clone(problem)))),
         None => Ok(Unstarted),
+    }
+}
+
+// Why the candidate rebuilds an index (STORE-SPEC §15.6): the revision input
+// that changed, and the rows it reads (the table's exact count).
+fn dry_run_build(mut text: String, built: store.Build) {
+    string.push(mut text, "backfill ")
+    string.push(mut text, built.table)
+    if let Some(name) = built.index {
+        string.push(mut text, ".")
+        string.push(mut text, name)
+    }
+    if let Some(why) = built.cause {
+        string.push(mut text, " (")
+        string.push(mut text, why)
+        string.push(mut text, ")")
+    }
+    string.push(mut text, ": read \(built.read), wrote \(built.written)")
+    if let Some(rows) = built.deferred {
+        string.push(mut text, ", deferred to activation: \(rows) rows")
     }
 }
 

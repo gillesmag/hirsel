@@ -258,6 +258,16 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "migration failed: ");
             push_store_error(mut line, e)
         },
+        // STORE-SPEC §1.2 "The evolution plan": the first refusal in full, the same text
+        // `hirsel store rehearse` prints after `refuse `.
+        Open(Refused(found)) => {
+            string.push(mut line, "migration refused: ")
+            string.push(mut line, store.refusal_line(found[0]))
+            if list.len(found) > 1 {
+                string.push(mut line,
+                    "; and \(list.len(found) - 1) more (`hirsel store rehearse` prints each)")
+            }
+        },
         Open(NotCurrent(Empty)) => string.push(mut line,
             "the store is empty, but --hirsel-activation named a version; start without --hirsel-activation for genesis"),
         Open(NotCurrent(Active(version, description, _))) => {

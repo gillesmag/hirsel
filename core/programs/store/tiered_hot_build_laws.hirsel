@@ -193,27 +193,31 @@ fn l102_preview_indexed(mut decl: Declare) -> Result[(), Error] {
     Ok(())
 }
 
-// The one backfill a hot Tiered build previews: `Deferred` with the 500
-// seeded source rows, nothing read or written, and no failure.
-fn l102_deferred(preview: MigrationPreview, name: String, ix: Option[String]) -> bool {
-    if let Some(_) = preview.failure {
+// The one build a hot Tiered build plans: deferred with the 500 seeded
+// source rows, nothing read or written, and no failure or refusal.
+fn l102_deferred(plan: EvolutionPlan, name: String, ix: Option[String]) -> bool {
+    if let Some(_) = plan.failure {
         return false
     }
-    if list.len(preview.backfills) != 1 {
+    if list.len(plan.refusals) != 0 {
         return false
     }
-    let backfill = preview.backfills[0]
-    let Deferred(rows) = backfill.outcome else {
-        return false
+    let mut builds = 0u64
+    let mut right = false
+    for step in plan.steps {
+        if let Builds(built) = step {
+            builds = builds + 1
+            right = built.deferred == Some(500u64) && built.read == 0u64 && built.written == 0u64 &&
+                built.table == name && built.index == ix
+        }
     }
-    rows == 500u64 && backfill.read == 0u64 && backfill.written == 0u64 && backfill.table == name &&
-        backfill.index == ix
+    builds == 1u64 && right
 }
 
 // §13.10a "Hot Tiered builds" (ruling 1, closing 3224 open question 1):
-// `preview_migration` cannot cut, so a step that needs a hot Tiered build, a
-// `migrate_table` from the Tiered `rows` or a new index on it, previews as
-// `Deferred` carrying the source's 500 rows from its collection descriptor,
+// `plan_evolution` cannot cut, so a step that needs a hot Tiered build, a
+// `migrate_table` from the Tiered `rows` or a new index on it, is planned as
+// a deferred `Build` carrying the source's 500 rows from its collection descriptor,
 // with read and written 0. Neither preview moves the head, lists an owner-3
 // pin or changes a file, and `rows` still holds its model rows. Red on main:
 // both previews fail `Tiered(Migrate)`.
@@ -225,12 +229,12 @@ fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let _ = hot_seed(mut db, 500)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))
-    let moved = preview_migration(db, tasks, Some(code.describe(hot_migrate)), code.describe(
+    let moved = plan_evolution(db, tasks, Some(code.describe(hot_migrate)), code.describe(
         l102_preview_moved))?
     if !l102_deferred(moved, string.from("moved"), None) {
         fail("L102 preview: the Tiered migrate_table is not one Deferred(500) backfill")
     }
-    let indexed = preview_migration(db, tasks, None, code.describe(l102_preview_indexed))?
+    let indexed = plan_evolution(db, tasks, None, code.describe(l102_preview_indexed))?
     if !l102_deferred(indexed, string.from("rows"), Some(string.from("by_v"))) {
         fail("L102 preview: the index on the Tiered table is not one Deferred(500) backfill")
     }

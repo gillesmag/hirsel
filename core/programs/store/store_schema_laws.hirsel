@@ -1074,3 +1074,498 @@ fn test_typed_foreign(c: Clock) -> Result[(), ()] waits {
         Error(())
     }
 }
+
+// Schema evolution (§1.2 "The evolution plan"). `accounts` is stored as
+// Old {balance}, as Bare {balance, bonus} or as the sum Tag = Plain |
+// Marked(u64), and each declaration below changes it in one SEM-10 way.
+fn bare_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[NewAccount]) -> Result[(),
+    std.codec.EncodeError] {
+    std.codec.define(mut s, "store.tests.Account", 0)?
+    if std.codec.record(mut s, 2)? {
+        return Ok(())
+    }
+    std.codec.field(mut s, "balance")?
+    std.codec.schema_u64(mut s)
+    std.codec.field(mut s, "bonus")?
+    std.codec.schema_u64(mut s)
+    std.codec.close(mut s)
+    Ok(())
+}
+
+fn tomb_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[OldAccount]) -> Result[(),
+    std.codec.EncodeError] {
+    std.codec.define(mut s, "store.tests.Account", 0)?
+    if std.codec.record(mut s, 2)? {
+        return Ok(())
+    }
+    std.codec.field(mut s, "balance")?
+    std.codec.schema_u64(mut s)
+    std.codec.removed_field(mut s, "bonus")?
+    std.codec.schema_u64(mut s)
+    std.codec.close(mut s)
+    Ok(())
+}
+
+fn retyped_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[OldAccount]) -> Result[(),
+    std.codec.EncodeError] {
+    std.codec.define(mut s, "store.tests.Account", 0)?
+    if std.codec.record(mut s, 1)? {
+        return Ok(())
+    }
+    std.codec.field(mut s, "balance")?
+    std.codec.schema_i64(mut s)
+    std.codec.close(mut s)
+    Ok(())
+}
+
+fn bare_codec() -> std.codec.Codec[NewAccount] {
+    std.codec.make(code.describe(new_put), code.describe(new_take), code.describe(bare_schema), 16)
+}
+
+fn tomb_codec() -> std.codec.Codec[OldAccount] {
+    std.codec.make(code.describe(old_put), code.describe(old_take), code.describe(tomb_schema), 8)
+}
+
+fn retyped_codec() -> std.codec.Codec[OldAccount] {
+    std.codec.make(code.describe(old_put), code.describe(old_take), code.describe(retyped_schema),
+        8)
+}
+
+type EvTag = Plain | Marked(u64)
+
+fn tag_put(v: EvTag, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
+    match v {
+        Plain => std.codec_sink.write_u32(0, b),
+        Marked(n) => {
+            std.codec_sink.write_u32(1, b)
+            std.codec_sink.write_u64(n, b)
+        },
+    }
+    Ok(())
+}
+
+fn tag_take(b: Bytes, mut at: u64) -> Result[EvTag, std.codec.DecodeError] {
+    if std.codec.take_u32(b, mut at)? == 0 {
+        return Ok(Plain)
+    }
+    Ok(Marked(std.codec.take_u64(b, mut at)?))
+}
+
+// The second variant: 0 leaves it out, 1 is `Marked(u64)`, 2 is
+// `Flagged(u64)`, 3 is `removed Marked(u64)`.
+fn tag_shape(mut s: std.codec.Schema, second: u8) -> Result[(), std.codec.EncodeError] {
+    std.codec.define(mut s, "store.tests.Tag", 0)?
+    let variants: u64 = if second == 0 {
+        1
+    } else {
+        2
+    }
+    if std.codec.sum(mut s, variants)? {
+        return Ok(())
+    }
+    std.codec.variant(mut s, "Plain", 0)?
+    if second == 1 {
+        std.codec.variant(mut s, "Marked", 1)?
+    }
+    if second == 2 {
+        std.codec.variant(mut s, "Flagged", 1)?
+    }
+    if second == 3 {
+        std.codec.removed_variant(mut s, "Marked", 1)?
+    }
+    if second != 0 {
+        std.codec.schema_u64(mut s)
+    }
+    std.codec.close(mut s)
+    Ok(())
+}
+
+fn tag_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[EvTag]) -> Result[(),
+    std.codec.EncodeError] {
+    tag_shape(mut s, 1)
+}
+
+fn plain_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[EvTag]) -> Result[(),
+    std.codec.EncodeError] {
+    tag_shape(mut s, 0)
+}
+
+fn flagged_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[EvTag]) -> Result[(),
+    std.codec.EncodeError] {
+    tag_shape(mut s, 2)
+}
+
+fn cut_schema(mut s: std.codec.Schema, dictionary: std.codec.Codec[EvTag]) -> Result[(),
+    std.codec.EncodeError] {
+    tag_shape(mut s, 3)
+}
+
+fn ev_accounts[V](mut d: Declare, take value: std.codec.Codec[V]) -> Result[(), Error] {
+    let declared = declare_table(mut d, "accounts", std.codec.key_u64(), value)?
+    let _ = finish(mut d, take declared)?
+    Ok(())
+}
+
+fn ev_old(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, old_codec())
+}
+
+fn ev_new(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, new_codec())
+}
+
+fn ev_bare(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, bare_codec())
+}
+
+fn ev_tomb(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, tomb_codec())
+}
+
+fn ev_retyped(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, retyped_codec())
+}
+
+fn ev_tag(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, std.codec.make(code.describe(tag_put), code.describe(tag_take),
+        code.describe(tag_schema), 12))
+}
+
+fn ev_plain(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, std.codec.make(code.describe(tag_put), code.describe(tag_take),
+        code.describe(plain_schema), 12))
+}
+
+fn ev_flagged(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, std.codec.make(code.describe(tag_put), code.describe(tag_take),
+        code.describe(flagged_schema), 12))
+}
+
+fn ev_cut(mut d: Declare) -> Result[(), Error] {
+    ev_accounts(mut d, std.codec.make(code.describe(tag_put), code.describe(tag_take),
+        code.describe(cut_schema), 12))
+}
+
+fn ev_rekeyed(mut d: Declare) -> Result[(), Error] {
+    let declared = declare_table(mut d, "accounts", std.codec.key_i64(), old_codec())?
+    let _ = finish(mut d, take declared)?
+    Ok(())
+}
+
+fn ev_cell(mut d: Declare) -> Result[(), Error] {
+    let _ = declare_cell(mut d, "accounts", old_codec())?
+    Ok(())
+}
+
+fn ev_indexed(mut d: Declare, shape: IndexKind) -> Result[(), Error] {
+    let mut declared = declare_table(mut d, "accounts", std.codec.key_u64(), old_codec())?
+    let _ = index(mut d, mut declared, "by_balance", shape, code.describe(old_balance),
+        std.codec.key_u64())?
+    let _ = finish(mut d, take declared)?
+    Ok(())
+}
+
+fn ev_unique(mut d: Declare) -> Result[(), Error] {
+    ev_indexed(mut d, Unique)
+}
+
+fn ev_many(mut d: Declare) -> Result[(), Error] {
+    ev_indexed(mut d, Many)
+}
+
+fn ev_rekey(k: u64, v: OldAccount) -> Result[Option[(i64, OldAccount)], Capacity] {
+    let moved: i64 = if k == 1 {
+        1
+    } else {
+        2
+    }
+    Ok(Some((moved, OldAccount(balance: v.balance))))
+}
+
+fn ev_rekey_rows(mut m: Migration) -> Result[(), Error] {
+    migrate_table(mut m, "accounts", std.codec.key_u64(), old_codec(), "accounts",
+        std.codec.key_i64(), old_codec(), ev_rekey)
+}
+
+fn ev_drop_other(mut m: Migration) -> Result[(), Error] {
+    drop_named_table(mut m, "other")
+}
+
+// `accounts` holds keys 1 and 2, both Old {balance: 10}.
+fn ev_old_store(c: Clock) -> Result[Db, Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let _ = law_table(mut db, "accounts", std.codec.key_u64(), old_codec())?
+    let t = table(mut db, "accounts", std.codec.key_u64(), old_codec())?
+    let _ = run(mut db, None, t, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 1, OldAccount(balance: 10))?
+        put(mut tx, rows, 2, OldAccount(balance: 10))
+    })?
+    Ok(take db)
+}
+
+// `accounts` holds keys 1 and 2 as Bare {balance: 10, bonus: 3}.
+fn ev_bare_store(c: Clock) -> Result[Db, Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let _ = law_table(mut db, "accounts", std.codec.key_u64(), bare_codec())?
+    let t = table(mut db, "accounts", std.codec.key_u64(), bare_codec())?
+    let _ = run(mut db, None, t, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 1, NewAccount(balance: 10, bonus: 3))?
+        put(mut tx, rows, 2, NewAccount(balance: 10, bonus: 3))
+    })?
+    Ok(take db)
+}
+
+// `accounts` holds key 1 = Plain and key 2 = Marked(5).
+fn ev_tag_store(c: Clock) -> Result[Db, Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let mut d = declare(db, Migrate)?
+    ev_tag(mut d)?
+    let _ = seal(mut db, take d)?
+    let t = table(mut db, "accounts", std.codec.key_u64(), std.codec.make(code.describe(tag_put),
+        code.describe(tag_take), code.describe(tag_schema), 12))?
+    let _ = run(mut db, None, t, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 1, Plain)?
+        put(mut tx, rows, 2, Marked(5))
+    })?
+    Ok(take db)
+}
+
+// The plan's one refusal, each field by hand.
+fn ev_refusal(plan: EvolutionPlan, wanted: String, path: String, schema: Option[u16], stored: String,
+    declared: String) -> bool {
+    if list.len(plan.refusals) != 1 || list.len(plan.steps) != 0 {
+        return false
+    }
+    let found = plan.refusals[0]
+    refusal_code(found.reason) == wanted && found.collection == "accounts" && found.index == None &&
+        found.path == path && found.schema == schema && found.rows == 2 && found.stored == stored &&
+        found.declared == declared
+}
+
+// The plan is one appended value schema, number 1, over the two stored rows.
+fn ev_resolves(plan: EvolutionPlan) -> bool {
+    if list.len(plan.refusals) != 0 || list.len(plan.steps) != 1 || plan.partial {
+        return false
+    }
+    if let Some(_) = plan.failure {
+        return false
+    }
+    let Resolves(name, number, rows) = plan.steps[0] else {
+        return false
+    }
+    name == "accounts" && number == 1 && rows == 2
+}
+
+// EV-1: the plan is the verdict. One declaration for each SEM-10 change kind,
+// with its class written by hand from SEM-10. Resolves: a field added with a
+// literal default; a field removed by tombstone. Refused, with the collection,
+// the field path, stored schema 0 and the two rows: a field added without a
+// default (SE102, the declared type); a field removed without a tombstone
+// (SE101, the stored type); a field retyped (SE105, both types); a variant
+// removed (SE103); a variant renamed in place (SE104, both names); the key
+// retyped (SE106) and the table declared as a cell (SE202), which refuse the
+// collection whole and leave the plan partial; a stored collection left out
+// (SE201, with its own row count). A plan that stopped at the first refusal,
+// that listed a schema step for a refused collection or that named the
+// enclosing type instead of the field fails it. Red before 3974: there is no
+// plan, and a refusal is `Schema(offset)`.
+@test
+fn test_evolution_plan_classes(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let old = ev_old_store(c)?
+    let bare = ev_bare_store(c)?
+    let tagged = ev_tag_store(c)?
+    if !ev_resolves(plan_evolution(old, tasks, None, code.describe(ev_new))?) {
+        fail("EV-1: a field added with a default does not resolve")
+    }
+    if !ev_resolves(plan_evolution(bare, tasks, None, code.describe(ev_tomb))?) {
+        fail("EV-1: a field removed by tombstone does not resolve")
+    }
+    if !ev_refusal(plan_evolution(old, tasks, None, code.describe(ev_bare))?, "SE102",
+        "store.tests.Account.bonus", Some(0), "", "u64") {
+        fail("EV-1: a field added without a default is not SE102 at the field")
+    }
+    if !ev_refusal(plan_evolution(bare, tasks, None, code.describe(ev_old))?, "SE101",
+        "store.tests.Account.bonus", Some(0), "u64", "") {
+        fail("EV-1: a field removed without a tombstone is not SE101 at the field")
+    }
+    if !ev_refusal(plan_evolution(old, tasks, None, code.describe(ev_retyped))?, "SE105",
+        "store.tests.Account.balance", Some(0), "u64", "i64") {
+        fail("EV-1: a retyped field is not SE105 at the field")
+    }
+    let removed = plan_evolution(tagged, tasks, None, code.describe(ev_plain))?
+    if list.len(removed.refusals) != 1 || refusal_code(removed.refusals[0].reason) != "SE103" ||
+        removed.refusals[0].path != "store.tests.Tag.Marked" || removed.refusals[0].rows != 2 {
+        fail("EV-1: a removed variant is not SE103 at the variant")
+    }
+    if !ev_refusal(plan_evolution(tagged, tasks, None, code.describe(ev_flagged))?, "SE104",
+        "store.tests.Tag.Marked", Some(0), "Marked", "Flagged") {
+        fail("EV-1: a renamed variant is not SE104 at the variant")
+    }
+    let rekeyed = plan_evolution(old, tasks, None, code.describe(ev_rekeyed))?
+    if !ev_refusal(rekeyed, "SE106", "", None, "", "") || !rekeyed.partial {
+        fail("EV-1: a retyped key is not a partial plan refused SE106")
+    }
+    let recast = plan_evolution(old, tasks, None, code.describe(ev_cell))?
+    if !ev_refusal(recast, "SE202", "", None, "", "") || !recast.partial {
+        fail("EV-1: a table declared as a cell is not a partial plan refused SE202")
+    }
+    let mut pair = test_db(c, 1073741824)
+    let (_, other) = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
+        std.codec.key_u64(), std.codec.of_u64())?
+    let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 4, 44)
+    })?
+    let left = plan_evolution(pair, tasks, None, code.describe(ev_old))?
+    if list.len(left.refusals) != 1 || refusal_code(left.refusals[0].reason) != "SE201" ||
+        left.refusals[0].collection != "other" || left.refusals[0].rows != 1 || left.partial {
+        fail("EV-1: a stored collection left out is not SE201 with its row count")
+    }
+    Ok(())
+}
+
+// A real Migrate declaration of `refused` records the refusal `wanted` and
+// publishes nothing.
+fn ev_refuse(db: Db, refused: StaticFn[fn(mut Declare) -> Result[(), Error]], wanted: String) ->
+    Result[String, Error] {
+    let head = version(snapshot(db))
+    let mut d = declare(db, Migrate)?
+    let ended = match (code.callable(refused))(mut d) {
+        Ok(()) => refuse_undeclared(mut d),
+        Error(take problem) => Error(take problem),
+    }
+    let noted = declaration_refusals(d)
+    if let Ok(()) = ended {
+        fail("EV-7: the declaration was not refused")
+    }
+    if list.len(noted) == 0 || refusal_code(noted[0].reason) != wanted {
+        fail("EV-7: the refused declaration did not record its refusal")
+    }
+    if version(snapshot(db)) != head {
+        fail("EV-7: a refused declaration published")
+    }
+    Ok(refusal_headline(noted[0]))
+}
+
+fn ev_activate(mut db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) -> Result[(),
+    Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[(), Error]]) -> Result[(),
+    Error] waits {
+    let mut d = match configure {
+        Some(callback) => declare_migration(db, tasks, callback)?,
+        None => declare(db, Migrate)?,
+    }
+    (code.callable(schema))(mut d)?
+    let _ = seal(mut db, take d)?
+    Ok(())
+}
+
+// EV-3 and EV-7: for each refusal reason, the declaration it refuses and the
+// declaration its remedy text leads to. The refused one records the reason
+// and leaves the head where it was, and the release that was serving still
+// reads its rows; the remedied one activates, and old rows read through it:
+// SE101 by `removed bonus: u64` (balance 10 kept), SE102 by the default
+// (`bonus` reads 7), SE103 by `removed Marked(u64)`, SE104 by the stored
+// name, SE105 by the stored type with a new defaulted field, SE106 by
+// `migrate_table` under the new key, SE201 by `drop_named_table`, SE202 by
+// the stored kind, SE301 by `Many`. A remedy text that names a change the
+// declaration still refuses fails it.
+@test
+fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut bare = ev_bare_store(c)?
+    let _ = ev_refuse(bare, code.describe(ev_old), "SE101")?
+    ev_activate(mut bare, tasks, None, code.describe(ev_tomb))?
+    let cut = table(mut bare, "accounts", std.codec.key_u64(), tomb_codec())?
+    let Some(kept) = get(reader(bare, 0u64)?, snapshot(bare), cut, 1)? else {
+        fail("EV-3: the tombstone lost a row")
+    }
+    if kept.balance != 10 {
+        fail("EV-3: the tombstone read the wrong balance")
+    }
+    let mut old = ev_old_store(c)?
+    let _ = ev_refuse(old, code.describe(ev_bare), "SE102")?
+    let serving = table(mut old, "accounts", std.codec.key_u64(), old_codec())?
+    let Some(still) = get(reader(old, 0u64)?, snapshot(old), serving, 2)? else {
+        fail("EV-7: the serving release lost a row to a refusal")
+    }
+    if still.balance != 10 {
+        fail("EV-7: the serving release reads another row after a refusal")
+    }
+    ev_activate(mut old, tasks, None, code.describe(ev_new))?
+    let wide = table(mut old, "accounts", std.codec.key_u64(), new_codec())?
+    let Some(grown) = get(reader(old, 0u64)?, snapshot(old), wide, 1)? else {
+        fail("EV-3: the default lost a row")
+    }
+    if grown.balance != 10 || grown.bonus != 7 {
+        fail("EV-3: an old row did not take the default")
+    }
+    let mut removed = ev_tag_store(c)?
+    let _ = ev_refuse(removed, code.describe(ev_plain), "SE103")?
+    ev_activate(mut removed, tasks, None, code.describe(ev_cut))?
+    let mut renamed = ev_tag_store(c)?
+    let _ = ev_refuse(renamed, code.describe(ev_flagged), "SE104")?
+    ev_activate(mut renamed, tasks, None, code.describe(ev_tag))?
+    let mut retyped = ev_old_store(c)?
+    let _ = ev_refuse(retyped, code.describe(ev_retyped), "SE105")?
+    ev_activate(mut retyped, tasks, None, code.describe(ev_new))?
+    let mut rekeyed = ev_old_store(c)?
+    let _ = ev_refuse(rekeyed, code.describe(ev_rekeyed), "SE106")?
+    ev_activate(mut rekeyed, tasks, Some(code.describe(ev_rekey_rows)), code.describe(ev_rekeyed))?
+    let mut recast = ev_old_store(c)?
+    let _ = ev_refuse(recast, code.describe(ev_cell), "SE202")?
+    ev_activate(mut recast, tasks, None, code.describe(ev_old))?
+    let mut doubled = ev_old_store(c)?
+    let _ = ev_refuse(doubled, code.describe(ev_unique), "SE301")?
+    ev_activate(mut doubled, tasks, None, code.describe(ev_many))?
+    let mut pair = test_db(c, 1073741824)
+    let _ = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
+        std.codec.key_u64(), std.codec.of_u64())?
+    let _ = ev_refuse(pair, code.describe(ev_old), "SE201")?
+    ev_activate(mut pair, tasks, Some(code.describe(ev_drop_other)), code.describe(ev_old))
+}
+
+fn ev_rollback(take plan: EvolutionPlan) -> Rollback {
+    let EvolutionPlan(rollback: take verdict, ..) = take plan
+    take verdict
+}
+
+// SE-R8: the plan's rollback verdict is what the previous declaration meets
+// after activation. (a) Old {balance} to New {balance, bonus = 7}: New rows
+// carry `bonus`, which Old does not declare, so the verdict is Refused with
+// SE101 at `bonus`; after activation the Old declaration is refused, and its
+// refusal has the verdict's headline. (b) Old with a new `Many` index: the
+// rows are as Old wrote them, so the verdict is Opens, and after activation
+// the Old declaration activates. (c) Bare to the tombstone: the rows now lack
+// `bonus`, which Bare declares without a default, so the verdict is Depends
+// on that field. A verdict taken from the forward classification, which
+// resolves in all three, fails it.
+@test
+fn test_rollback_verdict(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut grown = ev_old_store(c)?
+    let Refused(reasons) = ev_rollback(plan_evolution(grown, tasks, None, code.describe(
+        ev_new))?) else {
+        fail("SE-R8: a release that cannot read the new rows is not Refused")
+    }
+    if list.len(reasons) != 1 || refusal_headline(reasons[0]) !=
+        "SE101 accounts store.tests.Account.bonus" {
+        fail("SE-R8: the verdict does not name the field")
+    }
+    ev_activate(mut grown, tasks, None, code.describe(ev_new))?
+    if ev_refuse(grown, code.describe(ev_old), "SE101")? != refusal_headline(reasons[0]) {
+        fail("SE-R8: the rollback's refusal is not the verdict's")
+    }
+    let mut indexed = ev_old_store(c)?
+    let Opens = ev_rollback(plan_evolution(indexed, tasks, None, code.describe(ev_many))?) else {
+        fail("SE-R8: a release that reads every row is not Opens")
+    }
+    ev_activate(mut indexed, tasks, None, code.describe(ev_many))?
+    ev_activate(mut indexed, tasks, None, code.describe(ev_old))?
+    let bare = ev_bare_store(c)?
+    let Depends(fields) = ev_rollback(plan_evolution(bare, tasks, None, code.describe(
+        ev_tomb))?) else {
+        fail("SE-R8: a field only the previous release declares is not Depends")
+    }
+    if list.len(fields) != 1 || refusal_headline(fields[0]) !=
+        "SE102 accounts store.tests.Account.bonus" {
+        fail("SE-R8: Depends does not name the field")
+    }
+    Ok(())
+}

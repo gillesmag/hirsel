@@ -155,7 +155,7 @@ pub fn declare_read_only(source: ReadOnly) -> Declare {
         stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
         bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
         step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(),
-        pending_indexes: list.new(), preview: None, staged_map: pages.share_page_tree(
+        pending_indexes: list.new(), evolution: no_evolution(), staged_map: pages.share_page_tree(
         roots.collections))
     new_declaration(Follower, read_only_base(source), take plan, true)
 }
@@ -202,7 +202,7 @@ pub fn declare_follower(f: Follower) -> Declare {
         f.slot.plan.options.resident_limit, false, VALUE_LIMIT), store: store_key_from_rep(
         capture.store), bindings: indexes.empty_bindings(), chunk_freed: None,
         step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_migrates: list.new(), pending_indexes: list.new(), preview: None,
+        pending_migrates: list.new(), pending_indexes: list.new(), evolution: no_evolution(),
         staged_map: pages.share_page_tree(capture.state.tips[0].roots.collections))
     new_declaration(Follower, catalog.follower_base(f.capture.store.hi, f.capture.store.lo, f.open,
         f.capture.state.tips[0].head, f.capture.watermark, f.capture.resident), take plan, true)
@@ -301,14 +301,24 @@ fn declare_named_table[K, V](mut d: Declare, name: String, take key: std.codec.K
     } else {
         TableKind
     }
+    let recast: Option[u32] = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
+        Some(record) => if failure_result_from_rep(catalog.checked_kind(lookup_key, record))? !=
+            wanted {
+            Some(int.truncate(format.read_le(record, 1, 4)))
+        } else {
+            None
+        },
+        None => None,
+    }
+    if let Some(id) = recast {
+        if let Migrate = d.mode {
+            refuse_collection(mut d.plan, KindChanged, name, id)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+        return Error(Changed(failure_result_from_rep(catalog.named(name))?))
+    }
     let exists = match pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) {
         Some(record) => {
-            if failure_result_from_rep(catalog.checked_kind(lookup_key, record))? != wanted {
-                if let Migrate = d.mode {
-                    return Error(Exists(failure_result_from_rep(catalog.named(name))?))
-                }
-                return Error(Changed(failure_result_from_rep(catalog.named(name))?))
-            }
             let id: u32 = int.truncate(format.read_le(record, 1, 4))
             if map.contains(d.tables, id) {
                 return Error(Exists(failure_result_from_rep(catalog.named(name))?))
@@ -594,6 +604,10 @@ fn build_declared_record[K, V](mut d: Declare, t: Table[K, V], lookup_key: Bytes
         Some(take why) => take why,
         None => string.from("unfinished build"),
     }
+    // A plan does not build over a table whose stored rows it cannot read.
+    if unreadable(d.plan, t.id) {
+        return Ok(())
+    }
     match stage_index_build(mut d.plan, t, lookup_key, name, failure_result_from_rep(
         maintenance.copied_record(proposed))?, extractor, needs_rebuild, take cause) {
         Error(Conflict(take conflict)) => {
@@ -613,8 +627,7 @@ fn index_payload_readers[P](codec: std.codec.Codec[P], key_schema: Bytes, payloa
             list.push(mut older, None)
         } else {
             let resolved_payload = match std.codec.resolve(codec, payload_schemas[i]) {
-                Error(Schema(at)) => return Error(Schema(at)),
-                Error(problem) => return Error(Decode(problem)),
+                Error(found) => return Error(Schema(found[0].at)),
                 Ok(take resolved) => take resolved,
             }
             list.push(mut older, Some(take resolved_payload))
@@ -659,13 +672,9 @@ fn finish_declared_row[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[
     Ok(take handle)
 }
 
-fn complete_declaration(d: Declare) -> Result[(), Error] {
-    if let Some(name) = d.conflict {
-        return Error(Conflict(clone(name)))
-    }
-    if d.failed {
-        return Error(MigrationFault)
-    }
+// Each app collection the catalog holds and the declaration does not name.
+fn undeclared_collections(d: Declare) -> Result[List[(String, u32)], Error] {
+    let mut found: List[(String, u32)] = list.new()
     let prefixes: Inline[catalog.CatalogPrefix, 2] =[NamedPrefix, SequencePrefix]
     for tag in prefixes {
         let mut cursor = failure_result_from_rep(catalog.named_catalog(d.plan.schema.roots.catalog,
@@ -676,10 +685,46 @@ fn complete_declaration(d: Declare) -> Result[(), Error] {
             if !std.string.starts_with(name, "hirsel.") {
                 let id: u32 = int.truncate(format.read_le(raw, 1, 4))
                 if option.copied(map.get(d.tables, id)) != Some(true) {
-                    return Error(Undeclared(take name))
+                    list.push(mut found, (take name, id))
                 }
             }
         }
+    }
+    Ok(take found)
+}
+
+fn complete_declaration(d: Declare) -> Result[(), Error] {
+    if let Some(name) = d.conflict {
+        return Error(Conflict(clone(name)))
+    }
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    let found = undeclared_collections(d)?
+    if list.len(found) != 0 {
+        return Error(Undeclared(clone(found[0].0)))
+    }
+    Ok(())
+}
+
+// `complete_declaration`'s check, with every undeclared collection recorded
+// as a refusal (§1.2 "The evolution plan"). The seal makes the check again.
+pub fn refuse_undeclared(mut d: Declare) -> Result[(), Error] {
+    if let Some(name) = d.conflict {
+        return Error(Conflict(clone(name)))
+    }
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    let found = undeclared_collections(d)?
+    for (name, id) in found {
+        let rows = maintenance.collection_rows(d.plan.schema.roots.collections, id)
+        list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: CollectionNotDeclared,
+            collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
+            stored: string.new(), declared: string.new()))
+    }
+    if list.len(found) != 0 {
+        return Error(Undeclared(clone(found[0].0)))
     }
     Ok(())
 }

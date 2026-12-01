@@ -221,6 +221,7 @@ fn install_refusal(problem: OpenError) -> InstallRefusal {
         Store(_) => InstallStore,
         Place(_) => InstallPlace,
         Migrate(_) => InstallMigration,
+        Refused(_) => InstallMigration,
         NotCurrent(_) => InstallCurrent,
         IdentityUnknown => InstallIdentity,
         InstallVersion(next) => InstallWrongVersion(next),

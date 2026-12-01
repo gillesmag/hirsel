@@ -689,7 +689,7 @@ fn through[T](c: codec.Codec[T], writer: Bytes, b: Bytes) -> Result[T, u64] {
             Ok(x) => Ok(take x),
             Error(e) => Error(code(e)),
         },
-        Error(e) => Error(code(e)),
+        Error(found) => Error(6000 + found[0].at),
     }
 }
 
@@ -840,6 +840,45 @@ fn evolution_refused() -> (u64, u64, u64, u64, u64, u64) {
     let f = refusal(codec.make(code.describe(row_encode), code.describe(row_decode), code.describe(
         tomb_u64_schema), 20), schema_bytes(code.describe(noted_schema)), none)
     (a, b, c, d, e, f)
+}
+
+fn names(found: List[codec.Mismatch], path: String, stored: String, declared: String) -> bool {
+    list.len(found) == 1 && found[0].path == path && found[0].stored == stored &&
+        found[0].declared == declared
+}
+
+fn refused_parts[T](c: codec.Codec[T], writer: Bytes) -> List[codec.Mismatch] {
+    match codec.resolve(c, writer) {
+        Ok(_) => list.new(),
+        Error(found) => take found,
+    }
+}
+
+// A refusal names the part by its path from the root type and gives both sides' types,
+// by hand from the fixtures: id retyped; a writer field the reader lacks; a reader field
+// without a default (score has one, so name alone); a renamed variant; a variant the
+// reader lacks; a tombstone's second payload type, three levels down. Two parts that do
+// not resolve are both listed, in the writer's order: the entry met in the record, then
+// the field type met a level below. A resolver that stops at the first part, or that
+// names the enclosing type instead of the field, fails it.
+// expect: run refusal_paths() = (true, true, true, true, true, true, true)
+fn refusal_paths() -> (bool, bool, bool, bool, bool, bool, bool) {
+    let a = refused_parts(rows(), schema_bytes(code.describe(retyped_schema)))
+    let b = refused_parts(rows(), schema_bytes(code.describe(extra_schema)))
+    let c = refused_parts(rows(), schema_bytes(code.describe(short_schema)))
+    let d = refused_parts(shapes(), shape_schema_bytes(code.describe(renamed_shape_schema)))
+    let old_reader = codec.make(code.describe(shape_encode), code.describe(shape_decode),
+        code.describe(old_shape_schema), 4)
+    let e = refused_parts(old_reader, shape_schema_bytes(code.describe(shape_schema)))
+    let f = refused_parts(codec.make(code.describe(shape_encode), code.describe(cut_shape_decode),
+        code.describe(cut_i64_shape_schema), 4), shape_schema_bytes(code.describe(shape_schema)))
+    let both = codec.schema_mismatches(schema_bytes(code.describe(extra_schema)), schema_bytes(
+        code.describe(retyped_schema)))
+    let two = list.len(both) == 2 && both[0].path == "t.Row.extra" && both[1].path == "t.Row.id" &&
+        both[1].stored == "u64" && both[1].declared == "i64"
+    (names(a, "t.Row.id", "i64", "u64"), names(b, "t.Row.extra", "bool", ""), names(c,
+        "t.Row.name", "", "String"), names(d, "t.Shape.Ring", "Ring", "Circle"), names(e,
+        "t.Shape.Rect", "(u64, u64)", ""), names(f, "t.Shape.Rect.1", "u64", "i64"), two)
 }
 
 // Through resolution, the writer's bytes are checked as decode checks them, at offsets
@@ -2730,8 +2769,8 @@ fn tuple_never_codec() -> ((bool, bool, bool), (bool, bool, bool), (u64, u64, u6
 
 fn wrong_writer[T](c: codec.Codec[T], writer: Bytes) -> bool {
     match codec.resolve(c, writer) {
-        Error(Schema(_)) => true,
-        _ => false,
+        Error(_) => true,
+        Ok(_) => false,
     }
 }
 

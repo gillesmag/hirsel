@@ -123,7 +123,8 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     | InstallUncertain(store.Error) | KeyedOpDropped(store.DroppedClaimOp) | KeyedOpQuotaChanged(
     Bytes, u64, u64) | KeyedOpChanged(Bytes, String) | KeyedNoGrant(Bytes) | ReplyBoundOwed(
     store.OwedReply) | BindNoGrant | TriggerNoGrant(Bytes) | SessionCleanup(SessionId, CloseCause,
-    store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal)
+    store.Error) | CallNotGranted(Bytes) | Unsettled(Bytes) | Operator(OperatorRefusal) | Refused(
+    Bytes)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
     | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
@@ -139,12 +140,20 @@ fn held_report_image(report: fate.HeldReport) -> Bytes {
     take image
 }
 
+fn refusals_image(found: List[store.EvolutionRefusal]) -> Bytes {
+    let mut image: Bytes = list.new()
+    let codec: std.codec.Codec[List[store.EvolutionRefusal]] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, found, mut image))
+    take image
+}
+
 fn open_image(take problem: OpenError) -> OpenImage {
     match take problem {
         SessionCleanup(id, cause, take failure) => SessionCleanup(id, cause, take failure),
         Store(take first) => Store(take first),
         Place(take first) => Place(take first),
         Migrate(take first) => Migrate(take first),
+        Refused(found) => Refused(refusals_image(found)),
         NotCurrent(take first) => NotCurrent(take first),
         IdentityUnknown => IdentityUnknown,
         StoreMismatch(expected, found) => StoreMismatch(expected, found),
@@ -173,6 +182,8 @@ fn open_of_image(problem: OpenImage) -> OpenError {
         Store(first) => Store(clone(first)),
         Place(first) => Place(clone(first)),
         Migrate(first) => Migrate(clone(first)),
+        Refused(image) => Refused(result.unwrap(std.codec.decode((std.codec.of() : std.codec.Codec[
+            List[store.EvolutionRefusal]]), image))),
         NotCurrent(first) => NotCurrent(clone(first)),
         IdentityUnknown => IdentityUnknown,
         StoreMismatch(expected, found) => StoreMismatch(expected, found),

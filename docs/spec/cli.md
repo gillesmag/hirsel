@@ -973,7 +973,12 @@ text, guest bytes and tape frames are excluded.
 
 `hirsel rollback ACTIVATION --group NAME[@INCARNATION] [--wait] [--json]` resolves a
 retained release in this incarnation and submits it through the deploy path against
-the current predecessor and store.
+the current predecessor and store. A retained release that cannot read what the
+current release stored is refused as any deploy is: `migration refused: ` and the
+refusal's line, with its code, collection, field path, stored schema number, row count
+and remedy ([STORE-SPEC §1.2](../../core/programs/store/STORE-SPEC.md) "The evolution
+plan"). Its headline, `SE101 accounts Account.bonus`, is the one the deploying release's
+rehearsal printed in its `rollback:` line.
 
 ## Tape commands
 
@@ -1054,7 +1059,7 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store archive expire ARCHIVE (--keep-from BASE or --at MS) [--json]` | returns the proposed floor and reviewed head. An approved typed decision uses the expiry credential to advance that floor and reclaim unreachable objects. |
 | `hirsel store inspect DIR` | captures the store beside a live writer and prints its identity and head, then each table and index with its state, revision and exact row count |
 | `hirsel store stats DIR` | the `inspect` lines with each collection's charged bytes, plus the journal's segments and bytes, the account at the cut, pins and pack rows |
-| `hirsel store rehearse DIR --release EXE [--json]` | Runs the candidate migration on a private copy of the offline store. |
+| `hirsel store rehearse DIR --release EXE [--json]` | Runs the candidate migration on a private copy of the offline store and prints its evolution plan: each step, a `refuse` line for each refusal, and the `rollback:` line. |
 | `hirsel store verify DIR` | scrubs a copy of the store and prints each fault |
 | `hirsel store verify DIR --release EXE` | on a copy, declares the release's schema, scrubs, and checks every Public index against its table under the release's extractors; prints each changed revision, fault and wrong entry; changes nothing |
 | `hirsel store repair DIR --release EXE` | on DIR itself: demotes each index with a wrong entry and builds every index to the end; refuses while a deploy's export lease is held |
@@ -1073,6 +1078,20 @@ restored store keeps its source's identity: restore replaces a lost store and do
 An interrupted restore leaves a directory that no `open` accepts; remove it and run the restore
 again. The `--release` forms exit as the release does when it refuses to start (nonzero,
 `store verify found N problems` on stderr).
+
+`store rehearse` prints one line for each step of the plan: `resolve T: value schema N
+appended, R rows keep their stored schemas`, `add table T`, `backfill T.IX (CAUSE): read
+N, wrote M`, `drop table T: R rows deleted` and `rename table T to U`. Each refusal is
+`refuse CODE COLLECTION PATH: CAUSE (stored schema N, R rows, stored T, declared U);
+remedy: REMEDY`. The codes are SE101 (a stored field is not declared), SE102 (a declared
+field is not stored and has no default), SE103 (a stored variant is not declared), SE104
+(a variant moved), SE105 (a type changed), SE106 (the key changed), SE201 (a stored
+collection is not declared), SE202 (a collection changed kind) and SE301 (two rows give
+one Unique key). The last line is the rollback verdict: `rollback: the previous release
+opens this store after activation`, the same with `only if it declares a default for
+each of: …`, or `rollback: the previous release is refused this store after activation:
+…`. A plan with a refusal exits 1, and stderr carries `migration refused: ` and the first
+refusal.
 
 | Exit status | Meaning |
 |---|---|

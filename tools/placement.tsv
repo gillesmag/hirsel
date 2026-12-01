@@ -1143,11 +1143,13 @@ stage_migration	store-migration.hirsel	store	store	-
 stage_migration_plan	store-migration.hirsel	store	store	-
 run_migration	store-migration.hirsel	store	store	-
 ConflictKeys	store-migration.hirsel	store	store	-
-BackfillOutcome	store-migration.hirsel	store	store	-
-MigrationBackfill	store-migration.hirsel	store	store	-
-MigrationChange	store-migration.hirsel	store	store	-
-MigrationPreview	store-migration.hirsel	store	store	-
-preview_migration	store-migration.hirsel	store	store	-
+Build	store-migration.hirsel	store	store	-
+EvolutionStep	store-migration.hirsel	store	store	-
+RefusalReason	store-migration.hirsel	store	store	-
+EvolutionRefusal	store-migration.hirsel	store	store	-
+Rollback	store-migration.hirsel	store	store	-
+EvolutionPlan	store-migration.hirsel	store	store	-
+plan_evolution	store-migration.hirsel	store	store	-
 catalog_collection_name	store-migration.hirsel	catalog	catalog	L3
 catalog_descriptions	store-migration.hirsel	catalog	store	-	Public root type boundary (L10)
 catalog_positions	store-migration.hirsel	catalog	store	-	Root types at the catalog boundary (L3)

@@ -804,22 +804,26 @@ fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     durable(mut db, done.ticket)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))
-    let result = preview_migration(db, tasks, None, code.describe(preview_law_schema))?
-    if let Some(_) = result.failure {
+    let plan = plan_evolution(db, tasks, None, code.describe(preview_law_schema))?
+    if let Some(_) = plan.failure {
         return Error(MigrationFault)
     }
-    if list.len(result.changes) != 1u64 || list.len(result.backfills) != 1u64 {
+    if list.len(plan.steps) != 2u64 || list.len(plan.refusals) != 1u64 {
         return Error(MigrationFault)
     }
-    let CollectionAdded(added) = result.changes[0] else {
+    let Creates(added) = plan.steps[0] else {
         return Error(MigrationFault)
     }
-    let backfill = result.backfills[0]
-    let Conflict(keys) = backfill.outcome else {
+    let Builds(built) = plan.steps[1] else {
         return Error(MigrationFault)
     }
-    if added.kind != 2u8 || added.name != "unique" || backfill.table != "rows" || backfill.index !=
-        Some("unique") || backfill.read != 3u64 || backfill.written != 2u64 || keys.first !=
+    let refused = plan.refusals[0]
+    let UniqueConflict(keys) = refused.reason else {
+        return Error(MigrationFault)
+    }
+    if added.kind != 2u8 || added.name != "unique" || built.table != "rows" || built.index != Some(
+        "unique") || built.read != 3u64 || built.written != 2u64 || refused.collection != "rows" ||
+        refused.index != Some("unique") || refused.rows != 3u64 || keys.first !=
         b"\x00\x00\x00\x00\x00\x00\x00\x03" || keys.second != b"\x00\x00\x00\x00\x00\x00\x00\x09" ||
         head != version(snapshot(db)) || !refusal_directory_unchanged(directory, before) {
         return Error(MigrationFault)

@@ -259,13 +259,13 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         plan.schema.next_table = next_table
     }
     if owner_tiered || target_tiered {
-        let preview_slot: Option[u64] = if let Some(mut backfills) = plan.preview {
-            let slot = list.len(backfills)
+        let source_rows = maintenance.collection_rows(plan.schema.roots.collections, t.id)
+        let preview_slot: Option[u64] = if plan.evolution.planning {
+            let slot = list.len(plan.evolution.builds)
             let table_name = failure_result_from_rep(catalog.catalog_collection_name(
                 t.catalog_key))?
-            list.push(mut backfills, MigrationBackfill(table: take table_name, index: Some(clone(
-                name)), cause: Some(take cause), read: 0, written: 0, outcome: Deferred(
-                maintenance.collection_rows(plan.schema.roots.collections, t.id))))
+            list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(name)),
+                cause: Some(take cause), read: 0, written: 0, deferred: Some(source_rows)))
             Some(slot)
         } else {
             None
@@ -280,26 +280,23 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         plan.schema.changed = true
         return Ok(())
     }
-    let preview = if let Some(_) = plan.preview {
-        true
-    } else {
-        false
-    }
+    let preview = plan.evolution.planning
     let (take duplicate, read, written) = failure_result_from_rep(maintenance.build_declared_index(
         mut plan.schema, key, current, extractor, preview))?
-    let outcome: BackfillOutcome = match take duplicate {
-        Some((take first, take second)) => {
-            if !preview {
-                return Error(Conflict(failure_result_from_rep(catalog.named(name))?))
-            }
-            Conflict(ConflictKeys(first: take first, second: take second))
-        },
-        None => Filled,
+    let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key))?
+    if let Some((take first, take second)) = take duplicate {
+        list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: UniqueConflict(ConflictKeys(
+            first: take first, second: take second)), collection: clone(table_name),
+            index: Some(clone(name)), path: string.new(), schema: None,
+            rows: maintenance.collection_rows(plan.schema.roots.collections, t.id),
+            stored: string.new(), declared: string.new()))
+        if !preview {
+            return Error(Conflict(failure_result_from_rep(catalog.named(name))?))
+        }
     }
-    if let Some(mut backfills) = plan.preview {
-        let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key))?
-        list.push(mut backfills, MigrationBackfill(table: take table_name, index: Some(clone(name)),
-            cause: Some(take cause), read: read, written: written, outcome: take outcome))
+    if preview {
+        list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(
+            name)), cause: Some(take cause), read: read, written: written, deferred: None))
     }
     Ok(())
 }
@@ -392,10 +389,10 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
         }
         keep_schema(mut plan, take roots, live_bytes, next_table)?
         record_migrate_source(mut plan, from.id, id)?
-        let preview_slot: Option[u64] = if let Some(mut backfills) = plan.preview {
-            let slot = list.len(backfills)
-            list.push(mut backfills, MigrationBackfill(table: failure_result_from_rep(catalog.named(
-                to_name))?, index: None, cause: None, read: 0, written: 0, outcome: Deferred(
+        let preview_slot: Option[u64] = if plan.evolution.planning {
+            let slot = list.len(plan.evolution.builds)
+            list.push(mut plan.evolution.builds, Build(table: failure_result_from_rep(catalog.named(
+                to_name))?, index: None, cause: None, read: 0, written: 0, deferred: Some(
                 source_rows)))
             Some(slot)
         } else {
@@ -441,9 +438,9 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
     let catalog.Built(roots: take roots, live: live_bytes, read, written) = built?
     keep_schema(mut plan, take roots, live_bytes, id + 1)?
     record_migrate_source(mut plan, from.id, id)?
-    if let Some(mut backfills) = plan.preview {
-        list.push(mut backfills, MigrationBackfill(table: failure_result_from_rep(catalog.named(
-            to_name))?, index: None, cause: None, read: read, written: written, outcome: Filled))
+    if plan.evolution.planning {
+        list.push(mut plan.evolution.builds, Build(table: failure_result_from_rep(catalog.named(
+            to_name))?, index: None, cause: None, read: read, written: written, deferred: None))
     }
     Ok(())
 }

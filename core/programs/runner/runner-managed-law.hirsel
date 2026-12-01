@@ -121,6 +121,7 @@ fn opened_text(e: runner.OpenError) -> String {
         StoreMismatch(_, _) => "calls: place_head: store mismatch",
         Place(_) => "calls: place_head: place registration failed",
         Migrate(_) => "calls: place_head: migration failed",
+        Refused(_) => "calls: place_head: migration refused",
         NotCurrent(_) => "calls: place_head: activation is not current",
         IdentityUnknown => "calls: place_head: image identity is unavailable",
         Unsettled(_) => "calls: place_head: a held run has no fate",
