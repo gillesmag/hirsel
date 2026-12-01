@@ -207,30 +207,31 @@ pub fn worker_genesis(mut w: Worker, clock: Clock, random: Random, place: u64,
 // epoch + 1 only over the permit's expected pair. One transaction then bumps the
 // directory epoch, which starts the D4 quarantine.
 fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random, i: u64,
-    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
+    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Option[(store.Claim, Option[store.Origin])],
+    MoveError] waits {
     let mut reopen = false
     if let Some(h) = w.held[i] {
         if h.attempt == Some(auth.attempt) {
             send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
-            return Ok(())
+            return Ok(None)
         }
         if Some(h.pair) != auth.expect {
-            return Ok(())
+            return Ok(None)
         }
         reopen = true
     }
     if w.refused[i] == Some(auth.attempt) || (!reopen && held_count(w) >= w.slots) {
-        return Ok(())
+        return Ok(None)
     }
     // A recovery permit names this host's own pair: it reopens under the permit.
     drop_place(mut w, i)
     let mut db = match open_place(w, i, clock, random, false, Some(head_auth(auth))) {
         Ok(take opened) => take opened,
-        Error(Superseded(_)) => {
+        Error(Superseded(take actual, take origin)) => {
             w.refused[i] = Some(auth.attempt)
-            return Ok(())
+            return Ok(Some((take actual, take origin)))
         },
-        Error(_) => return Ok(()),
+        Error(_) => return Ok(None),
     }
     let part = place_schema(mut db)?
     let now = std.clock.boot_ns(clock)
@@ -244,23 +245,25 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
     let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
     send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
-    Ok(())
+    Ok(None)
 }
 
 /// Open `place` as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
 /// `Permit` or `Continue` claim it carries and under nothing else. A launch with an empty
 /// envelope, or one that carries `Adopt`, opens nothing, so this host serves nothing of
-/// the Place.
+/// the Place. A refused open answers the head that refused it, the pair and ORIGIN the
+/// launch's runner reports to its host as `PlaceDeposed`.
 pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
-    place: u64, envelope: Bytes) -> Result[(), MoveError] waits {
+    place: u64, envelope: Bytes) -> Result[Option[(store.Claim, Option[store.Origin])],
+    MoveError] waits {
     let Some(i) = slot(place) else {
         return Error(UnknownPlace)
     }
     let Some(auth) = envelope_claim(envelope) else {
-        return Ok(())
+        return Ok(None)
     }
     if auth.class == Adopt {
-        return Ok(())
+        return Ok(None)
     }
     claim_place(mut w, mut hub, clock, random, i, auth)
 }
@@ -307,7 +310,7 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
             Permit {
             return Ok(())
         }
-        claim_place(mut w, mut hub, clock, random, i, auth)?
+        let _ = claim_place(mut w, mut hub, clock, random, i, auth)?
     }
     Ok(())
 }

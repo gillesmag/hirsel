@@ -28,8 +28,9 @@ fn history_claim_matches_pair(expected: Claim, current: history.HistoryPair) -> 
     hi == current.holder.hi && lo == current.holder.lo
 }
 
-fn history_check_claim_auth(options: BucketChoice, current: history.HistoryPair) -> Result[
-    ClaimAuth, Error] {
+fn history_check_claim_auth(options: BucketChoice, head: history.HistoryHead) -> Result[ClaimAuth,
+    Error] {
+    let current = head.pair
     let Some(auth) = view options.claim_auth else {
         return Error(Missing("claim_auth"))
     }
@@ -42,7 +43,7 @@ fn history_check_claim_auth(options: BucketChoice, current: history.HistoryPair)
                 return Error(Missing("claim_auth"))
             }
             if !history_claim_matches_pair(expected, current) {
-                return Error(Superseded(claim_from_pair(current)?))
+                return Error(history_superseded_head(head)?)
             }
         },
         None => {
@@ -62,6 +63,17 @@ fn history_check_claim_auth(options: BucketChoice, current: history.HistoryPair)
     })
 }
 
+// The refusal of a stale `expect`: the head's pair and the ORIGIN decoded from the
+// same head, so the two always describe one head (STORE-SPEC §12.3).
+fn history_superseded_head(head: history.HistoryHead) -> Result[Error, Error] {
+    let actual = claim_from_pair(head.pair)?
+    let origin = match head.origin {
+        Some(o) => Some(origin_from_history(o)?),
+        None => None,
+    }
+    Ok(Superseded(take actual, take origin))
+}
+
 // A validated successor (STORE-SPEC §12.3): the head that replaced the
 // caller's is the same Store at this namespace, so its pair is the claim
 // that deposed the caller. A head that does not decode or names another
@@ -78,8 +90,8 @@ fn history_superseded_by(client: std.object.Client, store: StoreId, observed: By
     if let Error(_) = failure_result_from_rep(history.history_check_namespace(capture, client)) {
         return Lost
     }
-    match claim_from_pair(capture.head.pair) {
-        Ok(take actual) => Superseded(take actual),
+    match history_superseded_head(capture.head) {
+        Ok(take refusal) => take refusal,
         Error(take problem) => take problem,
     }
 }
@@ -105,7 +117,7 @@ fn history_check_open(client: std.object.Client, selected: history.HistoryCaptur
             1])))
     }
     // Check ClaimAuth before any write, slot_attach, or Held row (STORE-SPEC §12.3).
-    let auth = history_check_claim_auth(options, current.pair)?
+    let auth = history_check_claim_auth(options, current)?
     if let Some(version_number) = options.activation {
         if version_number != current.activation {
             return Error(NotCurrent(current.activation))
@@ -404,7 +416,7 @@ fn history_open_select(mut read_source: history.ObjectPackRead, r: Random, optio
                         options.expect), capture.head.store))?
                     failure_result_from_rep(history.history_check_namespace(capture,
                         read_source.client))?
-                    let _ = history_check_claim_auth(options, capture.head.pair)?
+                    let _ = history_check_claim_auth(options, capture.head)?
                     return Error(Attached(optional_host_stream_id_from_rep(
                         format.stream_attached_sid(a))))
                 }

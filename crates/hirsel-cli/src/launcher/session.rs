@@ -133,13 +133,32 @@ pub(crate) enum HostReply {
     StoreMismatch(u64, u64, u64, u64),
     InstallRefused(InstallRefusal),
     BackedUp(u64, u64, u64, String),
-    Deposed(u64, Vec<u8>),
+    /// The deposing head's pair and its ORIGIN (RUNNER-SPEC §14.6).
+    Deposed(u64, Vec<u8>, Option<Origin>),
     WakeReport(Option<u64>),
     /// The codec bytes of the serving Store's catalog snapshot.
     Snapshot(Vec<u8>),
 }
 
 pub(crate) use super::places::InstallRefusal;
+
+/// `store.ClaimClass`, as its codec tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimClass {
+    Permit,
+    Continue,
+    Adopt,
+}
+
+/// `store.Origin`: how the head's epoch was claimed (STORE-SPEC §12.3 "ORIGIN").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub(crate) epoch: u64,
+    pub(crate) attempt: Vec<u8>,
+    pub(crate) class: ClaimClass,
+    pub(crate) permit_epoch: u64,
+    pub(crate) permit_attempt: Vec<u8>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {

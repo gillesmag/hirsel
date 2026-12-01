@@ -128,9 +128,12 @@ fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
     opts_b.claim_auth = Some(clone(msg_b.value))
     match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
         opts_b) {
-        Error(Refusal(error: Superseded(actual), ..)) => {
+        Error(Refusal(error: Superseded(actual, origin), ..)) => {
             if actual != pair_c {
                 fail("race (a): Superseded did not name C's pair")
+            }
+            if origin != origin_of(c_db)? {
+                fail("race (a): Superseded did not carry the ORIGIN of C's head")
             }
         },
         Ok(take bad) => {
@@ -188,9 +191,12 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
         0x41), class: Continue))
     match open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 3)?, s.time, r,
         opts_retry) {
-        Error(Refusal(error: Superseded(actual), ..)) => {
+        Error(Refusal(error: Superseded(actual, origin), ..)) => {
             if actual != pair_b {
                 fail("race (b): local restart Superseded did not name B's pair")
+            }
+            if origin != origin_of(b)? {
+                fail("race (b): local restart Superseded did not carry the ORIGIN of B's head")
             }
         },
         Ok(take bad) => {
@@ -305,7 +311,7 @@ fn race_c_janitor_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
         stream_janitor_options(false), JanitorOrphanHold(stale_store, take pfx, stale_pair)) {
-        Error(Superseded(actual)) => {
+        Error(Superseded(actual, _)) => {
             if actual != pair_b {
                 fail("race (c): janitor Superseded did not name B's pair")
             }

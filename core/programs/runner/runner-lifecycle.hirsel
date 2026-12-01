@@ -857,7 +857,7 @@ fn finish_hosted(take task_handle: Task[()], take ended: Result[Ended, MainError
             let _ = stderr.write(errors, line)
             Error(full)
         },
-        Ok(Deposed(pair)) => {
+        Ok(Deposed(pair, _)) => {
             let _ = stderr.write(errors, deposed_line(pair))
             Error(full)
         },

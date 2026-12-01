@@ -49,7 +49,7 @@ fn stream_janitor_close_unless_stale(tasks: Tasks, mut service: JournalService,
     match stream_janitor_close_place(tasks, mut service, take authority, c, r,
         stream_janitor_options(false), ask) {
         Ok(_) => Ok(()),
-        Error(Superseded(_)) => Ok(()),
+        Error(Superseded(_, _)) => Ok(()),
         Error(take other) => Error(take other),
     }
 }

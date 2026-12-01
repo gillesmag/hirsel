@@ -680,7 +680,7 @@ fn stream_unhold_race_claim(take job: RaceWinner) -> Result[bool, Error] waits {
             Ok(true)
         },
         // §12.3: the loser's H meets the winner's pair and is refused Superseded.
-        Error(Refusal(error: Superseded(_), ..)) => Ok(false),
+        Error(Refusal(error: Superseded(_, _), ..)) => Ok(false),
         Error(Refusal(error: take other, ..)) => Error(take other),
     }
 }

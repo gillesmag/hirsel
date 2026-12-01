@@ -345,7 +345,7 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
     let first = last(r, "g")
     let deposer = bytes_of(16u64, 0x77u8)
     let mut notice: List[launcher.Event] = list.new()
-    list.push(mut notice, Placed(clone(first), PlaceDeposed(2u64, clone(deposer))))
+    list.push(mut notice, Placed(clone(first), PlaceDeposed(2u64, clone(deposer), None)))
     feed(mut r, take notice)
     finish(mut r, first, Code(1i32), None)
     expect(launches(r, "g") == 1u64, "Deposed: the end started a §14.5 retry")
@@ -367,7 +367,7 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
     expect(launches(probed, "g") == 1u64, "Deposed: a host restart did not probe exactly once")
     let probe = last(probed, "g")
     let mut again: List[launcher.Event] = list.new()
-    list.push(mut again, Placed(clone(probe), PlaceDeposed(2u64, clone(deposer))))
+    list.push(mut again, Placed(clone(probe), PlaceDeposed(2u64, clone(deposer), None)))
     feed(mut probed, take again)
     finish(mut probed, probe, Code(1i32), None)
     at_mono(mut probed, probed.now.mono_ns + 600u64 * SECOND_NS)
@@ -379,7 +379,7 @@ fn deposed_parks_assignment_and_stops_retry_duel(c: Clock, rnd: Random) -> Resul
     add(mut lost, "g", "t")
     op_wake(mut lost, "g")
     let child = last(lost, "g")
-    launcher.remember_place_answer(mut lost.f, child, PlaceDeposed(2u64, clone(deposer)))
+    launcher.remember_place_answer(mut lost.f, child, PlaceDeposed(2u64, clone(deposer), None))
     let _ = launcher.end(mut lost.f, child, Code(1i32), None)
     let back = restart(take lost, 4u64)
     expect(launches(back, "g") == 0u64,
@@ -405,7 +405,7 @@ fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
         clone(old)
     }
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, Placed(clone(from), PlaceDeposed(3u64, bytes_of(16u64, 0x55u8))))
+    list.push(mut events, Placed(clone(from), PlaceDeposed(3u64, bytes_of(16u64, 0x55u8), None)))
     feed(mut r, take events)
     let failed = match deploy_outcome(r.h, "g") {
         Some(Failed(why)) => why == "Deposed at epoch 3 holder 55555555555555555555555555555555",

@@ -47,3 +47,7 @@ pub fn full_refusal(cause: StoreCapacity) -> String {
     string.push(mut line, ")")
     take line
 }
+
+pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(
+    Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity)
+    | OpeningShare(Capacity)

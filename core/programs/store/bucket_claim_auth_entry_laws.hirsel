@@ -25,7 +25,7 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
             let _ = take db
             Ok(true)
         },
-        Error(Refusal(error: Superseded(_), ..)) => Ok(false),
+        Error(Refusal(error: Superseded(_, _), ..)) => Ok(false),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
     }
 }
@@ -143,8 +143,13 @@ fn deposed_attached_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Err
         0x72), class: Continue))
     match open_authority_funded(tasks, object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
         s.time, r, options_a) {
-        Error(Refusal(error: Superseded(take actual), ..)) => if actual != pair_b {
-            fail("race (b): A's retry did not name B's pair")
+        Error(Refusal(error: Superseded(take actual, take origin), ..)) => {
+            if actual != pair_b {
+                fail("race (b): A's retry did not name B's pair")
+            }
+            if origin != origin_of(b)? {
+                fail("race (b): A's retry did not carry the ORIGIN of B's head")
+            }
         },
         Error(Refusal(error: Attached(_), ..)) => fail(
             "race (b): A's stale retry read Attached before its ClaimAuth"),

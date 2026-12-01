@@ -248,28 +248,107 @@ fn permit_epoch(claim: Bytes) -> Option[u64] {
     }
 }
 
-// The claim a serving start of `g` at `gen` opens the group's Store under, as its move
-// envelope (fleet.md FLT-2, RUNNER-SPEC §14.6). While the move's `Permit` can still apply
-// it is that `Permit`. Once a start has recorded the Store's pair on this host, the
-// permit is consumed and every later start (restart, install candidate, recovery) is a
-// same-host `Continue` that expects that pair; the Store copies the permit pair into the
-// new head's ORIGIN. Its attempt is the start's recording ID, unique to the start and
-// the same when the host sends that start again. A group with no recorded pair gets an
-// empty envelope.
-fn start_claim(g: GroupRow, gen: u64) -> Bytes {
+// The one claim on the group's row (fleet.md FLT-2, RUNNER-SPEC §14.6 "The group's
+// claim"). While the move's `Permit` can still apply it is that `Permit`. Once a start has
+// recorded the Store's pair on this host, the permit is consumed and the claim is a
+// same-host `Continue` that expects that pair under the row's `claim_attempt`; the Store
+// copies the permit pair into the new head's ORIGIN. A group with no recorded pair and no
+// permit has none.
+fn row_claim(g: GroupRow) -> Option[store.ClaimAuth] {
     if list.len(g.moved) != 0u64 {
-        return clone(g.moved)
+        let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+        let Ok(permit) = std.codec.decode(codec, g.moved) else {
+            return None
+        }
+        return Some(permit)
     }
     let recorded: Option[(u64, (u64, Bytes))] = clone(g.store_claim)
     let Some((_, (epoch, take holder))) = take recorded else {
+        return None
+    }
+    Some(store.ClaimAuth(expect: Some(store.Claim(epoch, holder: take holder)), attempt: clone(
+        g.claim_attempt), class: Continue))
+}
+
+// The move envelope of every serving start of `g`: the row's claim, so all starts over one
+// recorded pair, or under one permit, present the same claim.
+fn start_claim(g: GroupRow) -> Bytes {
+    if list.len(g.moved) != 0u64 {
+        return clone(g.moved)
+    }
+    let Some(auth) = row_claim(g) else {
         return list.new()
     }
-    let auth = store.ClaimAuth(expect: Some(store.Claim(epoch, holder: take holder)),
-        attempt: recording_id(g.incarnation, gen), class: Continue)
     let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
     let mut raw: Bytes = list.new()
     let _ = std.codec.encode(codec, mut raw, auth)
     take raw
+}
+
+// A fresh `claim_attempt`, drawn from the host's entry `Random`.
+fn fresh_claim_attempt(h: Host) -> Bytes {
+    let mut attempt: Bytes = list.with_capacity(16u64)
+    host.random(h.random, mut attempt)
+    attempt
+}
+
+// fleet.md FLT-2 "Own-claim recovery": the head that refused a start is the group's own
+// lost claim when its ORIGIN names the class and the attempt of the claim on the row. By
+// ORIGIN's I1 a start of this group on this host installed it, and nothing has claimed
+// since; any other head is a successor's.
+fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
+    let Some(auth) = row_claim(g) else {
+        return false
+    }
+    match origin {
+        Some(o) => list.len(auth.attempt) == 16u64 && o.class == auth.class && o.attempt ==
+            auth.attempt,
+        None => false,
+    }
+}
+
+// Adopt a start's own lost claim (RUNNER-SPEC §14.6 "Own-claim recovery"): one transaction
+// rechecks the group's incarnation, that it is not retiring and that the row's claim is still
+// the one the head names, then records `(epoch, holder)` as the pair of the reporting start
+// `gen`, draws a fresh attempt for it and clears a permit the pair is past. It writes
+// nothing to the bucket. False leaves the row as it was.
+fn adopt_own_claim(mut h: Host, name: String, incarnation: u64, gen: u64, epoch: u64, holder: Bytes,
+    origin: Option[store.Origin]) -> bool waits {
+    if is_none(origin) {
+        return false
+    }
+    let fresh = fresh_claim_attempt(h)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(incarnation), store.copy_env(name),
+            store.copy_env(gen), store.copy_env(epoch), store.copy_env(holder), store.copy_env(
+            origin), store.copy_env(fresh), store.copy_env(t)), fn(mut tx, call_env) -> Result[bool,
+            Refused] {
+            let Some(found) = st(store.fetch(tx, call_env.7 .groups, call_env.1))? else {
+                return Ok(false)
+            }
+            if found.incarnation != call_env.0 || !own_claim(found, call_env.5) {
+                return Ok(false)
+            }
+            if let Some(_) = found.retiring {
+                return Ok(false)
+            }
+            let mut g = found
+            g.store_claim = Some((call_env.2, (call_env.3, clone(call_env.4))))
+            g.claim_attempt = clone(call_env.6)
+            if let Some(expected) = permit_epoch(g.moved) {
+                if call_env.3 > expected {
+                    g.moved = list.new()
+                }
+            }
+            st(store.put(mut tx, call_env.7 .groups, call_env.1, g))?
+            Ok(true)
+        })
+    }
+    match decided(mut h, take made) {
+        Ok(true) => true,
+        _ => false,
+    }
 }
 
 // A signed move of a group to this node (§14.12.2, fleet.md FLT-2): an assignment that

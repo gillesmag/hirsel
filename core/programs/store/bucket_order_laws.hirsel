@@ -535,7 +535,7 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
     bucket_law_checkpoint(mut successor)?
     reclaim_barrier(successor)?
     // C is the same Store, a validated successor: B names C's pair (§12.3).
-    let Error(Superseded(deposer)) = result.unwrap(task.join(take pending_claim)) else {
+    let Error(Superseded(deposer, _)) = result.unwrap(task.join(take pending_claim)) else {
         fail("L52-W: B did not return Superseded")
     }
     let successor_ticket = bucket_order_commit(mut successor)?

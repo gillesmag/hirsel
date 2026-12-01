@@ -150,7 +150,7 @@ pub type TriggerConfig: send {
 }
 
 pub type Ended: codec + shareable + cross = Stopped(Option[u64]) | Unstarted | Forced(u64)
-    | Deposed(store.Claim)
+    | Deposed(store.Claim, Option[store.Origin])
 
 // Private runtime-supplied launch metadata. The body is a declaration placeholder;
 // the call is lowered to the immutable launch transport on every engine.
@@ -785,9 +785,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         next_due = due
                     },
                     Error(take problem) => {
-                        if let Some(take actual) = open_deposed(problem) {
-                            depose(mut serving, hosting, actual)
-                            return Ok(Deposed(take actual))
+                        if let Some((take actual, take origin)) = open_deposed(problem) {
+                            depose(mut serving, hosting, actual, origin)
+                            return Ok(Deposed(take actual, take origin))
                         }
                         if place_online(phase) {
                             // A failed head cannot settle calls or participate in a drain.
@@ -1473,8 +1473,8 @@ pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, B
     | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration)
     | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
     | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
-    u64, u64, u64, String) | PlaceDeposed(u64, Bytes) | WakeReport(Option[u64]) | PlaceSnapshot(
-    Bytes)
+    u64, u64, u64, String) | PlaceDeposed(u64, Bytes, Option[store.Origin]) | WakeReport(Option[
+    u64]) | PlaceSnapshot(Bytes)
 
 pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
     | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)

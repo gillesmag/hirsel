@@ -1,22 +1,25 @@
-// The host control socket's wire helpers, and the v2.90 Deposed end (RUNNER-SPEC
-// CHANGES-v2.90): a place whose open was refused Superseded(actual) stops serving,
-// tells the host the deposing pair, and ends Deposed.
+// The host control socket's wire helpers, and the Deposed end (RUNNER-SPEC §14.6): a
+// place whose open was refused Superseded(actual, origin) stops serving, tells the host
+// the deposing pair and that head's ORIGIN, and ends Deposed. The host decides from the
+// ORIGIN whether the head is its own lost claim (fleet.md FLT-2 "Own-claim recovery").
 // Only an open's ClaimAuth check names the deposing pair. A running writer's
 // Fenced(e) knows no holder: it ends as an error, and the host's retry with the
-// same ClaimAuth is refused Superseded(actual) before any write.
-fn open_deposed(problem: StartError) -> Option[store.Claim] {
+// same ClaimAuth is refused Superseded before any write.
+fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin])] {
     match problem {
-        Open(Store(Superseded(actual))) => Some(clone(actual)),
+        Open(Store(Superseded(actual, origin))) => Some((clone(actual), clone(origin))),
         _ => None,
     }
 }
 
-fn depose(mut serving: Option[Task[()]], hosting: Option[HostControl], actual: store.Claim) waits {
+fn depose(mut serving: Option[Task[()]], hosting: Option[HostControl], actual: store.Claim,
+    origin: Option[store.Origin]) waits {
     if let Some(take handle) = replace(mut serving, None) {
         let _ = task.cancel_join(take handle)
     }
     if let Some(host) = hosting {
-        let _ = channel.send(host.answer, PlaceDeposed(actual.epoch, clone(actual.holder)))
+        let _ = channel.send(host.answer, PlaceDeposed(actual.epoch, clone(actual.holder), clone(
+            origin)))
         if let Ok(()) = channel.receive(host.sent) {}
     }
 }

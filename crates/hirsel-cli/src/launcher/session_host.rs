@@ -1,4 +1,7 @@
-use super::{HostCommand, HostReply, InstallRefusal, PlaceReady, Reader, Wire, Writer, malformed};
+use super::{
+    ClaimClass, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer,
+    malformed,
+};
 use std::io;
 
 impl Wire for HostCommand {
@@ -141,10 +144,11 @@ impl Wire for HostReply {
                 w.u32(14);
                 w.option(due, |w, value| w.u64(*value));
             }
-            Self::Deposed(epoch, holder) => {
+            Self::Deposed(epoch, holder, origin) => {
                 w.u32(13);
                 w.u64(*epoch);
                 w.bytes(holder);
+                w.option(origin, |w, origin| origin.put(w));
             }
             Self::Snapshot(bytes) => (w.u32(15), w.bytes(bytes)).1,
         }
@@ -174,10 +178,38 @@ impl Wire for HostReply {
             10 => Self::StoreMismatch(r.u64()?, r.u64()?, r.u64()?, r.u64()?),
             11 => Self::InstallRefused(InstallRefusal::get(r)?),
             12 => Self::BackedUp(r.u64()?, r.u64()?, r.u64()?, r.string()?),
-            13 => Self::Deposed(r.u64()?, r.bytes()?),
+            13 => Self::Deposed(r.u64()?, r.bytes()?, r.option(Origin::get)?),
             14 => Self::WakeReport(r.option(Reader::u64)?),
             15 => Self::Snapshot(r.bytes()?),
             _ => return Err(malformed("host reply tag")),
+        })
+    }
+}
+
+impl Wire for Origin {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.epoch);
+        w.bytes(&self.attempt);
+        w.u32(match self.class {
+            ClaimClass::Permit => 0,
+            ClaimClass::Continue => 1,
+            ClaimClass::Adopt => 2,
+        });
+        w.u64(self.permit_epoch);
+        w.bytes(&self.permit_attempt);
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            epoch: r.u64()?,
+            attempt: r.bytes()?,
+            class: match r.u32()? {
+                0 => ClaimClass::Permit,
+                1 => ClaimClass::Continue,
+                2 => ClaimClass::Adopt,
+                _ => return Err(malformed("claim class tag")),
+            },
+            permit_epoch: r.u64()?,
+            permit_attempt: r.bytes()?,
         })
     }
 }

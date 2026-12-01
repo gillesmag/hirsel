@@ -331,8 +331,8 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                             if let ServingMode(gen, serve) = launch.mode {
                                 cl.child2 = Some(platform.launcher.Child(group: clone(launch.group),
                                     role: Serving(gen)))
-                                result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
-                                    random, place, serve.move_envelope))
+                                let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub,
+                                    clock, random, place, serve.move_envelope))
                             }
                         }
                     }
@@ -652,7 +652,7 @@ fn fleet_moved_place_restarts_under_continue(network: Net, clock: Clock, random:
         if let Start(launch) = request {
             if let ServingMode(_, serve) = launch.mode {
                 restarted = true
-                result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1,
+                let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1,
                     serve.move_envelope))
             }
         }
@@ -680,6 +680,303 @@ fn fleet_moved_place_restarts_under_continue(network: Net, clock: Clock, random:
         if row.term != term {
             fail("an acknowledged key changed across the restart")
         }
+    }
+    move_done(take cl)
+}
+
+// The serving starts among a host's requests: each child with its launch's move envelope.
+fn serving_starts(requests: List[platform.launcher.Request]) -> List[(platform.launcher.Child,
+    Bytes)] {
+    let mut out: List[(platform.launcher.Child, Bytes)] = list.new()
+    for request in requests {
+        if let Start(launch) = request {
+            if let ServingMode(gen, serve) = launch.mode {
+                list.push(mut out, (platform.launcher.Child(group: clone(launch.group),
+                    role: Serving(gen)), clone(serve.move_envelope)))
+            }
+        }
+    }
+    take out
+}
+
+// The one serving start among a host's requests, which the law requires.
+fn one_start(requests: List[platform.launcher.Request], why: String) -> (platform.launcher.Child,
+    Bytes) {
+    let starts = serving_starts(requests)
+    if list.len(starts) != 1 {
+        fail(clone(why))
+    }
+    clone(starts[0])
+}
+
+fn exited(code: i32) -> platform.launcher.End {
+    platform.launcher.End(status: Code(code), report: None, readable: false)
+}
+
+// Every object under place `place`'s prefix, by key and ETag: a PUT of any object, the
+// head's included, changes it.
+fn place_objects(cl: MoveCluster, network: Net, clock: Clock, random: Random, place: u64) -> List[(
+    String, std.object.ETag)] waits {
+    let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
+        cl.tasks, clock, random))
+    let due = std.object.deadline_after_ms(client, 15000u64)
+    let mut found: List[std.object.Entry] = list.with_capacity(1000)
+    let page = result.unwrap(std.object.list(mut client, mut found, "", "", due))
+    if page.truncated {
+        fail("fixture: the place holds more objects than one listing")
+    }
+    let mut out: List[(String, std.object.ETag)] = list.new()
+    for entry in found {
+        let mut name = string.new()
+        std.object.push_key(mut name, entry.key)
+        list.push(mut out, (take name, entry.etag))
+    }
+    take out
+}
+
+// Place 1, group `a`, moves to node 2 with node 2's platform host deciding its starts, as in
+// `fleet_moved_place_restarts_under_continue`. Answers the acknowledged pairs and the move's
+// attempt once the move settled from the head.
+fn hosted_move(mut cl: MoveCluster, clock: Clock, random: Random) -> (List[(u64, u64)],
+    fleet_kernel.move_kernel.Id16) waits {
+    cl.w1.check_ns = 3600000000000
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let _ = seed_group(mut cl, clock, random, 1, "a")
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
+    }
+    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move did not settle from the head")
+    }
+    (take acked, attempt)
+}
+
+// A fresh process of worker 2: the one before it ended.
+fn fresh_worker2(mut cl: MoveCluster, network: Net) {
+    cl.w2 = result.unwrap(live.open_worker(0, live.PLACES, cl.tasks, place_buckets(network, cl.port,
+        cl.key), 20000000))
+}
+
+// Worker 2 serves place 1 at `epoch` under a `Continue` whose permit pair is (2, the move's
+// attempt), the bucket's head is that pair, and every acknowledged key reads back there.
+fn continued_at(mut cl: MoveCluster, network: Net, clock: Clock, random: Random, epoch: u64,
+    attempt: fleet_kernel.move_kernel.Id16, acked: List[(u64, u64)], why: String) waits {
+    let Some(pair) = live.holding(cl.w2, 1) else {
+        fail(clone(why))
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail(clone(why))
+    }
+    if pair.epoch != epoch || head.pair != pair || origin.class != Continue ||
+        origin.permit_epoch != 2 || origin.permit_attempt != attempt {
+        fail(clone(why))
+    }
+    let mut epochs: List[u64] = list.new()
+    for entry in acked {
+        let (key, term) = entry
+        let Found(take row) = place_ask(mut cl, clock, random, 1, OpRead(key), Some((2, epoch)),
+            mut epochs) else {
+            fail("an acknowledged key is missing after the own claim was recovered")
+        }
+        if row.term != term {
+            fail("an acknowledged key changed across the recovered claim")
+        }
+    }
+}
+
+/// bug: A restart's `Continue` claims the moved head and its process dies before the host records the pair, so every later start presents the same `Continue` over the pair the head has left, is refused `Superseded` by its own claim and parks: the Place is served by no host.
+/// oracle: FLT-2 "Own-claim recovery" and RUNNER-SPEC §14.6. Place 1 moves to node 2 and the move's start reports the moved head (epoch 2), so the host records that pair. That child exits 1, the host starts the group again at once, and a fresh worker 2 claims epoch 3 under that start's envelope; that start ends before reporting its open. After its backoff the host starts the group with the same envelope, and the fresh worker's open is refused by the epoch 3 head, whose `ORIGIN` is `Continue` with that envelope's attempt. Reported as `PlaceDeposed` with that `ORIGIN`, the host starts the group again as soon as the refused start ends, under a `Continue` over (3, the head's holder), and the worker then serves epoch 4 whose `ORIGIN` keeps the permit pair (2, the move's attempt) and the four acknowledged keys.
+@test
+fn fleet_own_continue_window_is_recovered(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (acked, attempt) = hosted_move(mut cl, clock, random)
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the moved place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl.child2)
+    let first = option.unwrap(take started)
+    let mut now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
+    fresh_worker2(mut cl, network)
+    let (second, envelope) = one_start(platform.event(mut h, Ended(clone(first), exited(1i32)),
+        now), "the host did not start the group again after its child ended")
+    let _ = platform.event(mut h, Launched(clone(second), Started), now)
+    if result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, clone(
+        envelope))) != None {
+        fail("fixture: the restart's Continue was refused")
+    }
+    let Some(claimed) = live.holding(cl.w2, 1) else {
+        fail("fixture: the restart did not claim the head")
+    }
+    // The restart's process dies before it reports the open.
+    fresh_worker2(mut cl, network)
+    let ended = platform.event(mut h, Ended(clone(second), exited(1i32)), now)
+    if list.len(serving_starts(ended)) != 0 {
+        fail("fixture: the second failure was started again outside its backoff")
+    }
+    now = platform.Now(wall_ms: 2000000u64, mono_ns: now.mono_ns + 3600000000000u64)
+    let (third, same) = one_start(platform.tick(mut h, now),
+        "the host did not start the group again after its backoff")
+    if same != envelope {
+        fail("fixture: the start after the lost open presents another claim")
+    }
+    let _ = platform.event(mut h, Launched(clone(third), Started), now)
+    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
+        random, 1, envelope)) else {
+        fail("fixture: the start over the left pair was not refused")
+    }
+    if actual.epoch != claimed.epoch {
+        fail("fixture: the refusal names another head")
+    }
+    let _ = platform.event(mut h, Placed(clone(third), PlaceDeposed(actual.epoch, clone(
+        actual.holder), origin)), now)
+    fresh_worker2(mut cl, network)
+    let (_, next) = one_start(platform.event(mut h, Ended(clone(third), exited(1i32)), now),
+        "the host parked its own lost Continue claim")
+    cl.host2 = Some(take h)
+    let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, next))
+    continued_at(mut cl, network, clock, random, 4, attempt, acked,
+        "the recovered claim did not continue the head the lost start installed")
+    move_done(take cl)
+}
+
+/// bug: The move's first start claims the head under the `Permit` and dies before the host records the pair, so the restart presents the same `Permit`, is refused `Superseded` by the head its own permit installed and parks: the moved Place is served by no host.
+/// oracle: FLT-2 "Own-claim recovery" and RUNNER-SPEC §14.6. Place 1 moves to node 2: the head is epoch 2 with an `ORIGIN` of class `Permit` and the move's attempt, and the host never hears the move's start opened. That child exits 1, the host starts the group again at once with the move's `Permit`, and a fresh worker 2's open is refused by that head. Reported as `PlaceDeposed` with that `ORIGIN`, the host starts the group again as soon as the refused start ends, under a `Continue` over (2, the head's holder), and the worker then serves epoch 3 whose `ORIGIN` has the permit pair (2, the move's attempt) and the four acknowledged keys.
+@test
+fn fleet_own_permit_window_is_recovered(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (acked, attempt) = hosted_move(mut cl, clock, random)
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the moved place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl.child2)
+    let first = option.unwrap(take started)
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    // The move's start dies before it reports the open.
+    fresh_worker2(mut cl, network)
+    let (second, envelope) = one_start(platform.event(mut h, Ended(clone(first), exited(1i32)),
+        now), "the host did not start the group again after its child ended")
+    let _ = platform.event(mut h, Launched(clone(second), Started), now)
+    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
+        random, 1, envelope)) else {
+        fail("fixture: the repeated Permit was not refused")
+    }
+    if actual.epoch != moved.epoch {
+        fail("fixture: the refusal names another head")
+    }
+    let _ = platform.event(mut h, Placed(clone(second), PlaceDeposed(actual.epoch, clone(
+        actual.holder), origin)), now)
+    fresh_worker2(mut cl, network)
+    let (_, next) = one_start(platform.event(mut h, Ended(clone(second), exited(1i32)), now),
+        "the host parked its own lost Permit claim")
+    cl.host2 = Some(take h)
+    let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, next))
+    continued_at(mut cl, network, clock, random, 3, attempt, acked,
+        "the recovered claim did not continue the head the move installed")
+    move_done(take cl)
+}
+
+/// bug: Two hosts derive a group's `Continue` attempt from counters they share, the group's incarnation and the start's generation, so the host a Place moved away from finds its own attempt in the moved head's `ORIGIN`, adopts that head as its own lost claim and claims the Place back.
+/// oracle: FLT-2 "Own-claim recovery". Node 1 runs a platform host for group `a` at the same group incarnation as node 2's; its first start reports the genesis head and exits 1, so its second start presents a `Continue` over the genesis pair. Place 1 has moved to node 2, whose second start claimed epoch 3 under its own `Continue`. Node 1's start is refused, and its host, told `PlaceDeposed` with the head's `ORIGIN`, starts nothing more; every serving start it does send is forwarded to worker 1. The place's objects, by key and ETag, and its head are then the same as before node 1's second start.
+@test
+fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.w1.check_ns = 3600000000000
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let genesis = seed_group(mut cl, clock, random, 1, "a")
+    let ordered = host.mono_ns(clock)
+    while list.len(cl.orders1) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, ordered, "the deploy order did not reach node 1")
+    }
+    let got: Ordered = clone(cl.orders1[0])
+    let Ordered(order: deployed, signature: signed, ..) = take got
+    let mut h1 = fleet_host(clock, random, 1, 6, "a")
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let (first1, _) = one_start(result.unwrap(platform.assign(mut h1, platform.Assignment(
+        group: clone(deployed.group), node: deployed.node, incarnation: deployed.incarnation,
+        generation: deployed.generation), signed)),
+        "node 1's host did not start the deployed group")
+    let _ = platform.event(mut h1, Launched(clone(first1), Started), now)
+    let _ = platform.event(mut h1, Placed(clone(first1), PlaceOpened(opened_at(genesis))), now)
+    let mut epochs: List[u64] = list.new()
+    for key in 0u64 .. 4 {
+        let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
+    }
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move did not settle from the head")
+    }
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the moved place")
+    }
+    let started2: Option[platform.launcher.Child] = clone(cl.child2)
+    let first2 = option.unwrap(take started2)
+    let mut h2 = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h2, Launched(clone(first2), Started), now)
+    let _ = platform.event(mut h2, Placed(clone(first2), PlaceOpened(opened_at(moved))), now)
+    fresh_worker2(mut cl, network)
+    let (second2, envelope2) = one_start(platform.event(mut h2, Ended(clone(first2), exited(1i32)),
+        now), "node 2's host did not start the group again")
+    cl.host2 = Some(take h2)
+    let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, envelope2))
+    let Serving(gen2) = second2.role else {
+        fail("fixture: node 2's restart is not a serving start")
+    }
+    if gen2 != 2 || live.holding(cl.w2, 1) == None {
+        fail("fixture: node 2's second start did not claim the moved head")
+    }
+    let objects = place_objects(cl, network, clock, random, 1)
+    let head = head_of(cl, network, clock, random, 1)
+    if head.pair.epoch != 3 {
+        fail("fixture: the moved head is not node 2's Continue")
+    }
+    // Node 1's first start ends, and its host starts the group again over the genesis pair.
+    let (second1, envelope1) = one_start(platform.event(mut h1, Ended(clone(first1), exited(1i32)),
+        now), "node 1's host did not start the group again")
+    let Serving(gen1) = second1.role else {
+        fail("fixture: node 1's restart is not a serving start")
+    }
+    if gen1 != 2 {
+        fail("fixture: node 1's restart is not the group's second generation")
+    }
+    let _ = platform.event(mut h1, Launched(clone(second1), Started), now)
+    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock,
+        random, 1, envelope1)) else {
+        fail("node 1's start over the genesis pair was not refused")
+    }
+    let deposed = platform.event(mut h1, Placed(clone(second1), PlaceDeposed(actual.epoch, clone(
+        actual.holder), origin)), now)
+    let ended = platform.event(mut h1, Ended(clone(second1), exited(1i32)), now)
+    let mut started1 = 0u64
+    for (_, envelope) in serving_starts(deposed) {
+        started1 += 1
+        let _ = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1,
+            envelope))
+    }
+    for (_, envelope) in serving_starts(ended) {
+        started1 += 1
+        let _ = result.unwrap(live.worker_launch(mut cl.w1, mut cl.b.hub, clock, random, 1,
+            envelope))
+    }
+    if started1 != 0 || place_objects(cl, network, clock, random, 1) != objects || head_of(cl,
+        network, clock, random, 1) != head {
+        fail("the host the Place moved away from claimed it back")
     }
     move_done(take cl)
 }

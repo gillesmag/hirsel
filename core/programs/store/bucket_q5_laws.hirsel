@@ -283,7 +283,7 @@ fn q5_verify(operation: Q5Operation, fault: Q5Fault, observed: Q5Observation,
             (ActivationWrite, Error(Store(Fenced(1)))) => (),
             (GenesisWrite, Error(Store(Lost))) => (),
             // The other claimant is the same Store, a validated successor (§12.3).
-            (ClaimWrite, Error(Store(Superseded(actual)))) => {
+            (ClaimWrite, Error(Store(Superseded(actual, _)))) => {
                 let final_write = report.head_writes[list.len(report.head_writes) - 1]
                 let won = result.unwrap(failure_result_from_rep(history.history_decode_head(
                     final_write.data))).head.pair

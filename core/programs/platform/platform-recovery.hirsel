@@ -65,12 +65,13 @@ fn start_current(found: u64, selected: launcher.Selection) -> String {
 fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.PlaceReady,
     authoritative: bool, gen: u64, claim: Option[(u64, Bytes)], accepting_restore: bool) -> Result[
     (), Refused] waits {
+    let fresh = fresh_claim_attempt(h)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(authoritative), store.copy_env(incarnation),
             store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen),
-            store.copy_env(claim), store.copy_env(accepting_restore)), fn(mut tx, call_env) ->
-            Result[(), Refused] {
+            store.copy_env(claim), store.copy_env(accepting_restore), store.copy_env(fresh)), fn(
+            mut tx, call_env) -> Result[(), Refused] {
             let Some(found) = st(store.fetch(tx, call_env.4 .groups, call_env.2))? else {
                 return Error(Unknown)
             }
@@ -106,7 +107,16 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                     None => true
                 }
                 if newest {
+                    // A new pair takes a fresh attempt for the group's Continue over it
+                    // (RUNNER-SPEC §14.6 "The group's claim").
+                    let changed = match g.store_claim {
+                        Some((_, prior)) => prior != pair,
+                        None => true,
+                    }
                     g.store_claim = Some((call_env.5, clone(pair)))
+                    if changed {
+                        g.claim_attempt = clone(call_env.8)
+                    }
                 }
                 // The Store is past the pair the move's permit expects, so the permit can
                 // never apply again: a later start must not present it.
@@ -179,6 +189,17 @@ fn park_deposed(mut h: Host, name: String, epoch: u64, holder: Bytes) {
     v.failing = true
     v.retry_at = None
     vol_put(mut h, name, take v)
+}
+
+// A start's PlaceDeposed (RUNNER-SPEC §14.6): the group adopts the head when it is the
+// group's own lost claim (true); any other deposing head parks the assignment.
+fn place_deposed(mut h: Host, name: String, incarnation: u64, gen: u64, epoch: u64, holder: Bytes,
+    origin: Option[store.Origin]) -> bool waits {
+    if adopt_own_claim(mut h, name, incarnation, gen, epoch, holder, origin) {
+        return true
+    }
+    park_deposed(mut h, name, epoch, holder)
+    false
 }
 
 // The end of a parked Deposed run (park_deposed): no §14.5 retry, no reprobe.
@@ -663,10 +684,12 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                             finish_ended_cut(mut h, name, take cut, now, mut out)
                         }
                     },
-                    // RUNNER-SPEC §14.6: another writer owns the store. The cutover
-                    // fails, never counts as opened, and the assignment parks.
-                    PlaceDeposed(epoch, holder) => {
-                        park_deposed(mut h, name, epoch, holder)
+                    // RUNNER-SPEC §14.6: the candidate's open was refused. The cutover
+                    // fails and never counts as opened; the group adopts its own lost
+                    // claim, or the assignment parks.
+                    PlaceDeposed(epoch, holder, origin) => {
+                        let _ = place_deposed(mut h, name, g.incarnation, gen, epoch, holder,
+                            origin)
                         abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
                             mut out)
                     },
@@ -677,9 +700,11 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                     // The launcher can refuse to forward a cutover to a missing endpoint.
                     PlaceRefused(why) if !cut.held => abort_cut(mut h, name, g, take cut, why, now,
                         mut out),
-                    // OLD lost the store, held or not: OLD's end then parks.
-                    PlaceDeposed(epoch, holder) => {
-                        park_deposed(mut h, name, epoch, holder)
+                    // OLD lost the store, held or not: OLD's end then parks, unless the
+                    // head is the group's own lost claim.
+                    PlaceDeposed(epoch, holder, origin) => {
+                        let _ = place_deposed(mut h, name, g.incarnation, gen, epoch, holder,
+                            origin)
                         abort_cut(mut h, name, g, take cut, deposed_text(epoch, holder), now,
                             mut out)
                     },
@@ -727,7 +752,15 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                         v.cause = Some(string.from(why))
                         vol_put(mut h, name, take v)
                     },
-                    PlaceDeposed(epoch, holder) => park_deposed(mut h, name, epoch, holder),
+                    // The start's own lost claim is adopted, and its end launches the next
+                    // generation at once, outside backoff (fleet.md FLT-2).
+                    PlaceDeposed(epoch, holder, origin) => {
+                        if place_deposed(mut h, name, g.incarnation, gen, epoch, holder, origin) {
+                            let mut v = vol_read(h, name)
+                            v.reprobe = true
+                            vol_put(mut h, name, take v)
+                        }
+                    },
                     _ => (),
                 }
             }

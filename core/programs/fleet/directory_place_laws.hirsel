@@ -359,7 +359,7 @@ fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, ne
         attempt: fleet_kernel.move_kernel.id16_from_u64(99), class: Continue)
     match directory_open(move_bucket_backing(net, at.port, key, Some(live.head_auth(retry))), clock,
         random, tasks, net) {
-        Error(Ok(Deposed(actual))) => {
+        Error(Ok(Deposed(actual, _))) => {
             if actual != live.head_claim(moved.pair) {
                 fail("Deposed did not name the pair the permit installed")
             }
