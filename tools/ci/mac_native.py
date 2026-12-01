@@ -255,6 +255,7 @@ def place_test_install(compiler, inputs, install, env):
     )
     for package in (inputs / "place-packages").glob("*.hpkg"):
         shutil.copyfile(package, install / "core-packages" / package.name)
+    subprocess.run([compiler, "toolchain-images", install], check=True, env=env, stdout=subprocess.DEVNULL)
 
 
 def driver_inventory(harness, env, *flags, cwd=DRIVER_DIR):

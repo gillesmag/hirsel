@@ -239,6 +239,31 @@ pub(super) fn selected(
     Ok(selected.clone())
 }
 
+/// Check `request` over the explicit `--image` read from `path`, or else the
+/// installed std product. The package images [`images`] composes stack on
+/// the installed std product, as the toolchain's shipped images were checked.
+pub(super) fn base_image(
+    request: &mut hirsel_core_driver::CheckRequest,
+    explicit: Option<Arc<hirsel_core_driver::CoreImage>>,
+    path: Option<&Path>,
+    installed_std: Option<Arc<hirsel_core_driver::CoreImage>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(image) = explicit {
+        if !request.use_image(image)? {
+            return Err(format!(
+                "--image {} does not hold exactly this request's packages",
+                path.unwrap().display()
+            )
+            .into());
+        }
+    } else if let Some(image) = installed_std
+        && !request.use_image(image)?
+    {
+        return Err("installed std product does not match the bundled libraries".into());
+    }
+    Ok(())
+}
+
 /// The remote a `command` request may receive package images from: a build,
 /// run or test request's own. Every other request, as every platform host,
 /// reads no received image (PKG L50).

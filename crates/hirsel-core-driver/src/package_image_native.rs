@@ -441,6 +441,69 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// The compiler of `law`'s copy of the test installation
+/// (`//:place-test-install`): std product, toolchain package archives and
+/// their package images, laid out as a shipped toolchain.
+fn installed_compiler(law: &PackageLaw) -> std::path::PathBuf {
+    let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
+        .canonicalize()
+        .unwrap();
+    // The installation is relocatable and its requests may write it.
+    let install = law.path("install");
+    let copied = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "mkdir -p \"$2\" && cp -R \"$1\"/. \"$2\" && chmod -R u+w \"$2\"",
+            "install",
+        ])
+        .args([&seed, &install])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    install.join("hirsel")
+}
+
+/// L57. On an installed toolchain, a program over store@1 reads store@1
+/// from the image the toolchain shipped, composed over the installed std
+/// product: the check keys the program's own two bodies and none of
+/// store@1's. (An installed std product once took the place of the package
+/// images, and every check re-checked all of store@1 from source.)
+#[test]
+fn package_l57_an_installed_toolchain_reads_its_shipped_images() {
+    let law = PackageLaw::new();
+    let compiler = installed_compiler(&law);
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")],
+        dependencies: [("store", Toolchain(package: "store", major: 1, authority: []))],"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        "fn schema(mut d: store.Declare) -> Result[(), store.Error] { Ok(()) }\n\
+         pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    );
+    let checked = std::process::Command::new(&compiler)
+        .args(["check", "app", "--metrics", "metrics.json", "--store"])
+        .arg(law.path("compiler-store"))
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let metrics: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
+    assert_eq!(metrics["image_selection"], "image used: package images");
+    assert_eq!(metrics["counters"]["body_keys"], 2);
+}
+
 /// One `CheckLibrary` worker over a host's package image cache, as a
 /// platform host runs it: the installed compiler, its request on standard
 /// input, and the cache directory its images are opened from and written to.
@@ -452,27 +515,8 @@ struct CheckLibraryHost {
 impl CheckLibraryHost {
     fn new() -> Self {
         let law = PackageLaw::new();
-        let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
-            .canonicalize()
-            .unwrap();
-        // The installation is relocatable and its requests may write it.
-        let install = law.path("install");
-        let copied = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                "mkdir -p \"$2\" && cp -R \"$1\"/. \"$2\" && chmod -R u+w \"$2\"",
-                "install",
-            ])
-            .args([&seed, &install])
-            .status()
-            .unwrap();
-        assert!(copied.success());
-        Self {
-            law,
-            compiler: install.join("hirsel"),
-        }
+        let compiler = installed_compiler(&law);
+        Self { law, compiler }
     }
 
     /// Pack library `name` over `rows` and reply with its root.

@@ -883,9 +883,10 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
 
 def _place_test_install_impl(ctx):
     # The installation the place_starter laws copy: the test compiler, its std
-    # product with the test runtime and link kit, and the starter's toolchain
-    # packages. The cold std install runs here, once per compiler, outside the
-    # laws' waits; an installation is relocatable, so each law copies it.
+    # product with the test runtime and link kit, the starter's toolchain
+    # packages and their package images, as a shipped toolchain holds them.
+    # The cold std install runs here, once per compiler, outside the laws'
+    # waits; an installation is relocatable, so each law copies it.
     install = ctx.actions.declare_output("install", dir = True)
     script = ctx.actions.write("install.sh", [
         "set -eu",
@@ -896,6 +897,7 @@ def _place_test_install_impl(ctx):
         'export LLVM_SYS_231_PREFIX="$(cd "$6" && pwd)" TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"',
         '"$compiler" std-product --install "$root" --runtime "$runtime" --link-kit "$kit" > /dev/null',
         'cp "$packages"/*.hpkg "$root/core-packages/"',
+        '"$compiler" toolchain-images "$root"',
     ])
     llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
     ctx.actions.run(

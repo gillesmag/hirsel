@@ -612,19 +612,9 @@ fn run_compiler_request(
     }
     let sources = hirsel_core_driver::SourceFiles::of(&request, diagnostic_paths);
     if let Some(owner) = &test_owner {
-        if let Some(image) = image {
-            if !request.use_image(image)? {
-                return Err(format!(
-                    "--image {} does not hold exactly this request's packages",
-                    image_path.unwrap().display()
-                )
-                .into());
-            }
-        } else if let Some(image) = installed_std {
-            if !request.use_image(image)? {
-                return Err("installed std product does not match the bundled libraries".into());
-            }
-        } else if request.manifest.is_some()
+        packages::base_image(&mut request, image, image_path.as_deref(), installed_std)?;
+        if image_path.is_none()
+            && request.manifest.is_some()
             && !(source_core || source_std)
             && let Some(composed) = packages::images(
                 &request,
