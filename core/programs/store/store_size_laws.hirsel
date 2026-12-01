@@ -104,23 +104,25 @@ fn check_directory_sizing_boundary(o: Settings) {
 
 // §1.1: a Directory grant covers the journal worker's own grant. A 64 MiB
 // group used to size inside a 39,839,262 B share. At the resident floor:
-//   journal worker and buffers: 67,108,864 + 8,192 + 80 + 32,768 + 288 + 64 = 67,150,256
+//   journal worker and buffers: 67,108,864 + 8,192 + 80 + 32,768 + 288 + 128 = 67,150,320
+//     (the worker task is 256 + 32 + its 128 B Result[(), Failure] + its 32,768 grant)
 //   segment creation block: 4,096
-//   six journal channels: 640
+//   six journal channels: 6 × 64 + 64 + 4 × 24 + 24 + 2 × 20 + 0 + 24 = 632
+//     (DirJournalMsg, DirAck, Result[(), Capacity], WriteNotice, (), Bytes)
 //   writer state excluding directory handles: 1,768
 //   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
 //   cut phase: round8(16,777,734) + 65,536 + 2 × 95,326 + (4,096 + 16,711,680)
 //            = 33,749,700, above the write peak of 2 × 16,777,296
-//   total: 102,053,932
+//   total: 102,053,988
 @test
 fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    if journal_channel_bytes() != 640 {
-        fail("§1.1: the six Directory channels cost 640 bytes")
+    if journal_channel_bytes() != 632 {
+        fail("§1.1: the six Directory channels cost 632 bytes")
     }
     let o = group_override(67108864)
-    let need = 102053932u64
+    let need = 102053988u64
     match (bound bytes 0u64 {
         directory_writer_need(o)
     }) {
@@ -156,19 +158,20 @@ fn directory_grant_covers_journal_worker(d: Dir, c: Clock, r: Random, tasks: Tas
 // §1.1 and §11.1 AP4a: a small Directory Place records the small limits
 // (frame 327,760, value 262,144, meta 65,536) and reserves under 2 MiB.
 // With a 64 KiB group, 64 commits and the 1 MiB resident floor:
-//   journal worker and buffers: 65,536 + 8,192 + 80 + 32,768 + 288 + 64 = 106,928
+//   journal worker and buffers: 65,536 + 8,192 + 80 + 32,768 + 288 + 128 = 106,992
 //   segment creation block: 4,096
-//   six journal channels: 640
+//   six journal channels: 632
 //   writer state excluding directory handles: 1,768
 //   directory: 2 × (64 + 232 + 44 × 1,024) + 8,192 = 98,896
 //   resident: 1,048,576
 //   write peak: 2 × 327,760 = 655,520, above the cut phase
 //     max(65,536, round8(72 + 16 + 244 + 65,536 + 20 + 166)) + 65,536 + 2 × 95,326
 //     + (4,096 + 262,144) = 588,484 and recovery 2 × 65,536 + 327,760 = 458,832
-//   total: 1,916,424 <= 2,097,152
-// The same sizes with the ceilings need 35,010,604 (the cut phase,
-// 33,749,700, wins there; directory_grant_covers_journal_worker keeps the
-// default figure).
+//   total: 106,992 + 4,096 + 632 + 1,768 + 98,896 + 1,048,576 + 655,520
+//        = 1,916,480 <= 2,097,152
+// The same sizes with the ceilings need 1,260,960 + 33,749,700 = 35,010,660
+// (the cut phase, 33,749,700, wins there; directory_grant_covers_journal_worker
+// keeps the default figure).
 @test
 fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -176,12 +179,12 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     o.pack_bytes = Some(65536)
     o.resident_limit = Some(history.MIB)
     o.limits = Some(small_place_limits())
-    let need = 1916424u64
+    let need = 1916480u64
     if directory_writer_need(o) != need || need > 2 * history.MIB {
         fail("§11.1 AP4a: the small Directory Place need")
     }
     o.limits = None
-    if directory_writer_need(o) != 35010604u64 {
+    if directory_writer_need(o) != 35010660u64 {
         fail("§1.1: the same sizes at the ceilings")
     }
     o.limits = Some(small_place_limits())
