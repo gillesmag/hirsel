@@ -433,8 +433,146 @@ mod key;
 pub(crate) type LowerPartition<'a> =
     Box<dyn FnOnce() -> Result<(crate::construction::NativeModule, crate::ReleaseSites)> + 'a>;
 
-/// Prepare a release unit, then visit its partitions in link order. A
-/// partition's key is available before its LLVM context or module exists.
+/// One partition of a release unit as [`emit_release_unit`] visits it: its
+/// position in link order, its key (present when the unit was partitioned and
+/// the printed oracle is off), and its lowering, which builds its LLVM
+/// context and module on the calling thread.
+#[cfg(hirsel_lazy_core)]
+pub(crate) struct Visit<'a> {
+    pub(crate) index: usize,
+    pub(crate) key: Option<hirsel_core_ids::ContentHash>,
+    pub(crate) lower: LowerPartition<'a>,
+}
+
+/// What a release unit's partitions share once prepared: each partition
+/// lowers from these alone, so any thread may lower any partition.
+#[cfg(hirsel_lazy_core)]
+struct Prepared<'u> {
+    module: &'u Module,
+    recipes: &'u [hirsel_core_layout::RecipeRow],
+    analyses: &'u Analyses,
+    keys: Option<&'u key::Keys>,
+    plan: Option<&'u (usize, Vec<usize>)>,
+    debug_items: Option<&'u std::sync::Arc<[hirsel_core_ids::DefPath]>>,
+    printed: Option<&'u std::ffi::OsStr>,
+    target: Target,
+    observe_charge: bool,
+    number_sites: bool,
+    facts: bool,
+    source: SourceEmission<'u>,
+    provided: EmissionFacts<'u>,
+}
+
+#[cfg(hirsel_lazy_core)]
+impl Prepared<'_> {
+    fn members(&self, partition: usize) -> Option<Vec<bool>> {
+        self.plan
+            .map(|(_, of)| of.iter().map(|&p| p == partition).collect())
+    }
+
+    /// Key partition `partition` of `members` and hand its lowering to `each`.
+    fn visit(
+        &self,
+        partition: usize,
+        members: Option<&[bool]>,
+        each: &(dyn Fn(Visit<'_>) -> std::result::Result<(), String> + Sync),
+    ) -> Result<()> {
+        let module = self.module;
+        let namespace = members.map(|_| u32::try_from(partition).expect("Core function indices"));
+        let key = self
+            .keys
+            .zip(members)
+            .map(|(keys, members)| {
+                keys.partition(module, self.analyses, members, namespace.unwrap())
+            })
+            .transpose()
+            .map_err(|e| Error::Llvm(e.to_string()))?;
+        // Match the whole-unit emitter's context on the former composed
+        // paths, and the direct emitter's context on the x86 executable path.
+        let anonymous = self.number_sites;
+        let lower = Box::new(move || {
+            let context = std::rc::Rc::new(
+                crate::construction::Context::with_anonymous_locals(anonymous)
+                    .map_err(Error::Llvm)?,
+            );
+            let debug = || {
+                self.debug_items
+                    .map(|items| sites::ReleaseDebug::new(items.clone(), namespace))
+            };
+            let mut native = match debug() {
+                Some(debug) => sink::native::NativeSink::release(context, debug),
+                None => sink::native::NativeSink::new(context),
+            };
+            let produce = |sink: &mut dyn Sink| {
+                let mut sites = self.number_sites.then(|| ReleaseSites {
+                    partition: namespace,
+                    ..ReleaseSites::default()
+                });
+                let foreign = emit_prepared(
+                    module,
+                    self.recipes,
+                    self.analyses,
+                    self.target,
+                    self.observe_charge,
+                    self.facts,
+                    self.source,
+                    self.provided,
+                    members,
+                    &mut sites,
+                    sink,
+                )?;
+                Ok::<_, Error>((foreign, sites.map_or_else(Vec::new, |sites| sites.bindings)))
+            };
+            let (foreign, sites) = produce(&mut native)?;
+            let unresolved = members
+                .map(|_| native.unresolved().map_err(Error::Llvm))
+                .transpose()?;
+            if let Some(names) = &unresolved {
+                close_partition(module, self.recipes, &foreign, names, &mut native);
+            }
+            if let Some(dir) = self.printed {
+                let text = debug().map_or_else(sink::TextSink::default, sink::TextSink::release);
+                printed_oracle(
+                    std::path::Path::new(dir),
+                    module,
+                    &native.print().map_err(Error::Llvm)?,
+                    anonymous,
+                    text,
+                    |text| {
+                        let (foreign, _) = produce(text)?;
+                        if let Some(names) = &unresolved {
+                            close_partition(module, self.recipes, &foreign, names, text);
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+            let debug_sites = native.release_debug_sites();
+            let mut native = native.finish().map_err(Error::Llvm)?;
+            native.share_cleanup(self.target);
+            Ok((native, crate::ReleaseSites { sites, debug_sites }))
+        });
+        each(Visit {
+            index: partition,
+            key,
+            lower,
+        })
+        .map_err(Error::Llvm)
+    }
+}
+
+/// The stack of a partition worker: lowering and the optimiser recurse as
+/// the calling thread's do (`parts.cpp`'s `worker_stack`).
+#[cfg(hirsel_lazy_core)]
+const WORKER_STACK: usize = 16 << 20;
+
+/// Prepare a release unit, then hand each partition to `each` on up to
+/// `workers` threads, the caller's among them. A partition's key is available
+/// before its LLVM context or module exists, and each partition lowers from
+/// the prepared unit alone, so the threads change no partition's output:
+/// `each` gets each partition's position in link order to join them in it.
+/// One worker visits the partitions in link order on the calling thread and
+/// frees each partition's bodies once `each` returns ([`release_bodies`]).
 #[cfg(hirsel_lazy_core)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_release_unit(
@@ -445,10 +583,8 @@ pub(crate) fn emit_release_unit(
     number_sites: bool,
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
-    each: &mut dyn FnMut(
-        Option<hirsel_core_ids::ContentHash>,
-        LowerPartition<'_>,
-    ) -> std::result::Result<(), String>,
+    workers: usize,
+    each: &(dyn Fn(Visit<'_>) -> std::result::Result<(), String> + Sync),
 ) -> Result<()> {
     let versions = match target.arch() {
         hirsel_core_layout::Arch::X86_64 => Some(versions::program(&[&module])),
@@ -471,7 +607,7 @@ pub(crate) fn emit_release_unit(
         no_jump_tables: false,
     };
     let recipes = hirsel_core_layout::compute(&module.types).expect("producer layouts");
-    let debug_items = number_sites.then(|| std::rc::Rc::<[_]>::from(module.items.clone()));
+    let debug_items = number_sites.then(|| std::sync::Arc::<[_]>::from(module.items.clone()));
     let mut module = prepare(Cow::Owned(module), &recipes, source, provided);
     let plan = partitions(&module, bound);
     let facts = facts_enabled();
@@ -483,101 +619,94 @@ pub(crate) fn emit_release_unit(
         .map(|_| key::Keys::new(&module, &analyses, roles, facts))
         .transpose()
         .map_err(|e| Error::Llvm(e.to_string()))?;
-    for partition in 0..plan.as_ref().map_or(1, |(count, _)| *count) {
-        let members = plan
-            .as_ref()
-            .map(|(_, of)| of.iter().map(|&p| p == partition).collect::<Vec<_>>());
-        let namespace = members
-            .as_ref()
-            .map(|_| u32::try_from(partition).expect("Core function indices"));
-        let key = keys
-            .as_ref()
-            .zip(members.as_deref())
-            .map(|(keys, members)| keys.partition(&module, &analyses, members, namespace.unwrap()))
-            .transpose()
-            .map_err(|e| Error::Llvm(e.to_string()))?;
-        // Match the whole-unit emitter's context on the former composed
-        // paths, and the direct emitter's context on the x86 executable path.
-        let anonymous = number_sites;
-        let mut lowered = false;
-        each(
-            key,
-            Box::new(|| {
-                let context = std::rc::Rc::new(
-                    crate::construction::Context::with_anonymous_locals(anonymous)
-                        .map_err(Error::Llvm)?,
-                );
-                let debug = || {
-                    debug_items
-                        .as_ref()
-                        .map(|items| sites::ReleaseDebug::new(items.clone(), namespace))
-                };
-                let mut native = match debug() {
-                    Some(debug) => sink::native::NativeSink::release(context, debug),
-                    None => sink::native::NativeSink::new(context),
-                };
-                let produce = |sink: &mut dyn Sink| {
-                    let mut sites = number_sites.then(|| ReleaseSites {
-                        partition: namespace,
-                        ..ReleaseSites::default()
-                    });
-                    let foreign = emit_prepared(
-                        &module,
-                        &recipes,
-                        &analyses,
-                        target,
-                        observe_charge,
-                        facts,
-                        source,
-                        provided,
-                        members.as_deref(),
-                        &mut sites,
-                        sink,
-                    )?;
-                    Ok::<_, Error>((foreign, sites.map_or_else(Vec::new, |sites| sites.bindings)))
-                };
-                let (foreign, sites) = produce(&mut native)?;
-                let unresolved = members
-                    .as_ref()
-                    .map(|_| native.unresolved().map_err(Error::Llvm))
-                    .transpose()?;
-                if let Some(names) = &unresolved {
-                    close_partition(&module, &recipes, &foreign, names, &mut native);
-                }
-                if let Some(dir) = &printed {
-                    let text =
-                        debug().map_or_else(sink::TextSink::default, sink::TextSink::release);
-                    printed_oracle(
-                        std::path::Path::new(dir),
-                        &module,
-                        &native.print().map_err(Error::Llvm)?,
-                        anonymous,
-                        text,
-                        |text| {
-                            let (foreign, _) = produce(text)?;
-                            if let Some(names) = &unresolved {
-                                close_partition(&module, &recipes, &foreign, names, text);
-                            }
-                            Ok(())
-                        },
-                    )?;
-                }
-                let debug_sites = native.release_debug_sites();
-                let mut native = native.finish().map_err(Error::Llvm)?;
-                native.share_cleanup(target);
-                if let Some(members) = &members {
-                    release_bodies(module.to_mut(), members);
-                }
-                lowered = true;
-                Ok((native, crate::ReleaseSites { sites, debug_sites }))
-            }),
-        )
-        .map_err(Error::Llvm)?;
-        if !lowered && let Some(members) = &members {
-            release_bodies(module.to_mut(), members);
+    let count = plan.as_ref().map_or(1, |(count, _)| *count);
+    // The printed oracle writes each partition's text as it lowers.
+    let workers = if printed.is_some() {
+        1
+    } else {
+        workers.clamp(1, count)
+    };
+    if workers == 1 {
+        for partition in 0..count {
+            let prepared = Prepared {
+                module: &module,
+                recipes: &recipes,
+                analyses: &analyses,
+                keys: keys.as_ref(),
+                plan: plan.as_ref(),
+                debug_items: debug_items.as_ref(),
+                printed: printed.as_deref(),
+                target,
+                observe_charge,
+                number_sites,
+                facts,
+                source,
+                provided,
+            };
+            let members = prepared.members(partition);
+            prepared.visit(partition, members.as_deref(), each)?;
+            if let Some(members) = &members {
+                release_bodies(module.to_mut(), members);
+            }
         }
+        return Ok(());
     }
-    Ok(())
+    let prepared = Prepared {
+        module: &module,
+        recipes: &recipes,
+        analyses: &analyses,
+        keys: keys.as_ref(),
+        plan: plan.as_ref(),
+        debug_items: debug_items.as_ref(),
+        printed: None,
+        target,
+        observe_charge,
+        number_sites,
+        facts,
+        source,
+        provided,
+    };
+    // Each worker takes the next partition in link order until none is left
+    // or one has stopped; the first stop in link order is the unit's.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let stops = std::sync::Mutex::new(Vec::new());
+    let work = || {
+        use std::sync::atomic::Ordering;
+        loop {
+            let partition = next.fetch_add(1, Ordering::Relaxed);
+            if partition >= count {
+                return;
+            }
+            let members = prepared.members(partition);
+            if let Err(error) = prepared.visit(partition, members.as_deref(), each) {
+                next.store(count, Ordering::Relaxed);
+                stops
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((partition, error));
+                return;
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        // A thread that cannot start leaves its partitions to the others.
+        for _ in 1..workers {
+            if std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
+                .spawn_scoped(scope, work)
+                .is_err()
+            {
+                break;
+            }
+        }
+        work();
+    });
+    let mut stops = stops.into_inner().unwrap_or_else(|e| e.into_inner());
+    stops.sort_by_key(|(partition, _)| *partition);
+    match stops.into_iter().next() {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Free the bodies of a lowered partition's `members` that no later partition

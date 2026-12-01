@@ -28,6 +28,14 @@ fn release_parts() -> String {
 /// plus `ping(3)` ([`release_parts`]): 24 + 8 = 32, then 30 + 8 = 38.
 /// With `scale(x) = x / x`, the sums are 6 and 2. Parsing the suffixes of
 /// "6 2" adds 1 + 1 + 2, so the last exit is 6 + 2 + 4 + 8 = 20.
+/// The partitioned builds lower on four workers; one worker, which lowers
+/// the partitions in link order and frees each one's bodies as it goes, links
+/// the same executable bytes. Catches a partition whose output depends on the
+/// thread or order it is lowered in, or a join out of link order. Eight jobs
+/// with memory left for two partitions at their peak (`2 * PARTITION_PEAK`
+/// and a little over) never optimise three at once, and link the same bytes:
+/// catches parallel O3 sized by jobs alone, which a wide machine takes past
+/// the memory limit.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_partitions_edit_is_the_cold_build() {
@@ -52,9 +60,12 @@ fn release_partitions_edit_is_the_cold_build() {
         &apart("whole"),
     );
     assert_eq!(status, Some(32), "whole");
+    let peak = super::release::PARTITION_PEAK;
     super::release::RELEASE_PARTITION.set(Some(1));
+    super::release::RELEASE_JOBS.set(Some(4));
+    super::release::RELEASE_BUDGET.set(Some(4 * peak));
     super::release::RELEASE_LOWERED.set(0);
-    let (cold, _, cold_status) = reach_build(
+    let (cold, cold_bytes, cold_status) = reach_build(
         &record_check(&program, &core, dir.path(), "store"),
         &options,
     );
@@ -74,10 +85,39 @@ fn release_partitions_edit_is_the_cold_build() {
         &record_check(&fallible, &core, dir.path(), "abi-fresh"),
         &apart("abi-fresh"),
     );
+    super::release::RELEASE_JOBS.set(Some(1));
+    let (_, serial_bytes, serial_status) = reach_build(
+        &record_check(&program, &core, dir.path(), "serial"),
+        &apart("serial"),
+    );
+    super::release::RELEASE_JOBS.set(Some(8));
+    super::release::RELEASE_BUDGET.set(Some(2 * peak + peak / 2));
+    super::release::RELEASE_PEAK.set(0);
+    let (_, capped_bytes, capped_status) = reach_build(
+        &record_check(&program, &core, dir.path(), "capped"),
+        &apart("capped"),
+    );
+    let capped_peak = super::release::RELEASE_PEAK.get();
+    super::release::RELEASE_JOBS.set(None);
+    super::release::RELEASE_BUDGET.set(None);
     super::release::RELEASE_PARTITION.set(None);
     assert_eq!(
-        (cold_status, edit_status, fresh_status),
-        (Some(32), Some(38), Some(38))
+        (
+            cold_status,
+            edit_status,
+            fresh_status,
+            serial_status,
+            capped_status
+        ),
+        (Some(32), Some(38), Some(38), Some(32), Some(32))
+    );
+    assert!(
+        serial_bytes == cold_bytes && capped_bytes == cold_bytes,
+        "one partition worker, and two, link the executable four do"
+    );
+    assert!(
+        capped_peak <= 2,
+        "memory for two partitions lowered {capped_peak} at once"
     );
     assert!(
         edit.compiled >= 1 && edit.compiled < cold.compiled,

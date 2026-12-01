@@ -56,7 +56,7 @@ b0(v0: ptr):
     let symbols = module.link_symbols();
     let callee = format!("{}.infallible", symbols[0]);
     let caller = format!("{}.infallible", symbols[1]);
-    let mut partitions = Vec::new();
+    let partitions = std::sync::Mutex::new(Vec::new());
     hirsel_llvm_lazy::lower_release(
         module,
         &facts,
@@ -64,12 +64,15 @@ b0(v0: ptr):
         false,
         true,
         1,
-        &mut |partition| {
-            partitions.push(partition.print()?);
+        1,
+        &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
+            let ir = partition.print()?;
+            partitions.lock().unwrap().push(ir);
             Ok(())
         },
     )
     .unwrap();
+    let partitions = partitions.into_inner().unwrap();
 
     let definition = partitions
         .iter()
