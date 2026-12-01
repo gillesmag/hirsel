@@ -32,7 +32,7 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
         clock: clock, random: random, stop: stop, wire: Some(ingress_fixture.binding()),
-        grants: Some(ingress_fixture.bind_grants()), triggers: None, idle: None)
+        grants: Some(ingress_fixture.bind_grants()), triggers: None, idle: None, http: None)
 }
 
 fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],

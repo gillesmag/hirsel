@@ -753,6 +753,7 @@ fn start_refused(e: runner.StartError) -> Refused {
         Listen(_) => Failed(string.from("listen")),
         DuplicateSetting(_) => Failed(runner.start_text(e)),
         InapplicableSetting(_) => Failed(runner.start_text(e)),
+        Route(_) => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),
         Full(_) => Full,

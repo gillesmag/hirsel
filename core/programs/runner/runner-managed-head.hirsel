@@ -104,6 +104,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     fields: ServingFields,
     generations: Option[Generations[G, H]],
     publishing: Option[PublisherGenerations[G, H]],
+    http: Option[HeadHttp[G, H]],
 }
 
 fn head_advance(to: Sender[LifeEvent], inbox: Receiver[HeadInput], take progress: LifeEvent) ->
@@ -280,11 +281,15 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         settings: take settings, on_migrate: on_migrate, schema: schema, n_place: n_place,
         n_publisher: n_publisher, inbox: take inbox, finish_from: take finish_from, to: take to,
         drain: take drain, head_to: take head_to, cut: take cut, triggering: take triggering,
-        granting: take granting, idle: idle, fields: take fields, publishing: take reads, ..) =
-        take job
+        granting: take granting, idle: idle, fields: take fields, publishing: take reads,
+        http: take app_http, ..) = take job
     let expected_store = fields.store_id
     let persistent = persistent_backing(backing)
     let mut opening = take options
+    let app_place = match head_registry {
+        LocalRegistration(local_placing) => Some(local_placing.place),
+        InstalledRegistration(_) => None,
+    }
     let mut head_source = Some(take head_registry)
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
     if fields.wake {
@@ -354,13 +359,14 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         None => head_prepare_for(mut db, selection, persistent, task_registry(option.unwrap(
             take head_source)), on_migrate, schema, n_place, tasks, None, fields, None),
     }
-    let (reg, local, release) = match take prepared {
+    let (take prepared_reg, local, release) = match take prepared {
         Ok(take values) => take values,
         Error(take problem) => {
             let _ = close_store(take db);
             return Error(Open(take problem))
         },
     }
+    let mut reg = take prepared_reg
     // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
     let version = if persistent {
         match activation_version(db) {
@@ -401,6 +407,23 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
             Some(start_read_grants(tasks, local, take starting, take reading))
         },
         None => None
+    }
+    if let Some(take routes) = take app_http {
+        let Some(place) = app_place else {
+            stop_grants(take running_grants)
+            let _ = close_store(take db)
+            return Error(Missing("HTTP routes for an installed registration"))
+        }
+        let claim_grants = match running_grants {
+            Some(running) => grant_claims_of(running),
+            None => None
+        }
+        if let Error(take problem) = prepare_place_http(db, mut reg, take routes, place, n_place,
+            settings, take claim_grants) {
+            stop_grants(take running_grants)
+            let _ = close_store(take db)
+            return Error(take problem)
+        }
     }
     let attempt_grants = match running_grants {
         Some(running) => grant_attempts_of(running),

@@ -1928,10 +1928,19 @@ pub fn serve_front_group(take listener: Listener, take place: Socket, tasks: Tas
 // A framed session's whole message crosses the link in one frame, so the link frame
 // has room for the largest message and its batch header.
 fn wire_front_funding(owners: u64, max_frame: u64) -> Result[FrontFunding, Capacity] {
+    place_front_funding(owners, 0u64, max_frame)
+}
+
+// A Place with app routes also carries its app router's sockets on the one stream.
+fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[FrontFunding,
+    Capacity] {
     if owners > WIRE_OWNER_LIMIT {
         return Error(Capacity(requested: owners, available: WIRE_OWNER_LIMIT))
     }
-    let connections = owners + 1u64
+    if app_sockets > WIRE_OWNER_LIMIT {
+        return Error(Capacity(requested: app_sockets, available: WIRE_OWNER_LIMIT))
+    }
+    let connections = owners + 1u64 + app_sockets
     let row = std.wsock.RECEIVE_LOAN_BYTES
     let frame = order.max(row + 28u64, int.saturating_add(max_frame, 128u64))
     let reader = 131072u64
@@ -1947,22 +1956,42 @@ fn wire_front_funding(owners: u64, max_frame: u64) -> Result[FrontFunding, Capac
 
 // Until the Front is its own Unit its tasks run under the Place task's limit.
 fn wire_front_bytes(owners: u64, max_frame: u64) -> Result[u64, Capacity] {
-    let f = wire_front_funding(owners, max_frame)?
+    place_front_bytes(owners, 0u64, max_frame)
+}
+
+fn place_front_bytes(owners: u64, app_sockets: u64, max_frame: u64) -> Result[u64, Capacity] {
+    let f = place_front_funding(owners, app_sockets, max_frame)?
     // The served Net and its Unit have independent grants.
     Ok(charged_task(f.group_bytes) + charged_task(f.reader_bytes + 2u64 * f.frame_limit) +
         charged_task(f.writer_bytes + 2u64 * f.frame_limit) + charged_task(f.service_bytes) +
-        f.service_bytes + 65536u64 + (owners + 1u64) * (bytes[FrontAdmission] + bytes[Bytes]))
+        f.service_bytes + 65536u64 + (owners + 1u64 + app_sockets) * (bytes[FrontAdmission] +
+        bytes[Bytes] + bytes[std.http_front.Exchange]))
 }
 
 fn start_wire_front(take source: FrontIntake, owners: u64, settings: WireConfig, tasks: Tasks,
     clock: Clock) -> Result[(PlaceFront, LocalHttpFront), StartError] {
-    let funding = wire_front_funding(owners, settings.socket.max_frame) ?=> hosting_shortage
+    let (take place, take owner, _) = start_shared_front(take source, owners, settings, tasks,
+        clock, None)?
+    Ok((take place, take owner))
+}
+
+// `app` is the count of Wire routes and the app router's socket limit. The one listener
+// then serves both tables, and the returned Front is the app router's intake.
+fn start_shared_front(take source: FrontIntake, owners: u64, settings: WireConfig, tasks: Tasks,
+    clock: Clock, app: Option[(u64, u64)]) -> Result[(PlaceFront, LocalHttpFront, Option[
+    std.http_front.Front]), StartError] {
+    let app_sockets = match app {
+        Some((_, sockets)) => sockets,
+        None => 0u64,
+    }
+    let funding = place_front_funding(owners, app_sockets, settings.socket.max_frame) ?=>
+        hosting_shortage
     let mut config = std.http.defaults()
-    config.sockets_max = owners + 1u64
+    config.sockets_max = owners + 1u64 + app_sockets
     config.first_head_ms = settings.socket.upgrade_ms
     let (take host_link, take place_link) = local_front_link()
-    let (take place, take sessions) = start_front_sessions(take place_link, tasks, 1u64,
-        config.sockets_max, funding)?
+    let (take place, take sessions, take app_front) = start_place_front(take place_link, tasks,
+        1u64, config.sockets_max, funding, app)?
     let group = local_front_group(take source, take host_link, tasks, clock, config, funding)?
-    Ok((take place, LocalHttpFront(group: take group, sessions: take sessions)))
+    Ok((take place, LocalHttpFront(group: take group, sessions: take sessions), take app_front))
 }

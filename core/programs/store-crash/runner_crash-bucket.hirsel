@@ -71,7 +71,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
         max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
         std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()),
-        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None))
+        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None))
 }
 
 fn say(out: Stdout, take line: String) waits {
@@ -354,7 +354,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
                 random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
                 runner_fixtures.ingress.binding()), grants: Some(
-                runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
+                runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
             Ok(take config)
         }
         let start = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[

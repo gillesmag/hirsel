@@ -142,7 +142,7 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
             random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-            triggers: None, idle: None)
+            triggers: None, idle: None, http: None)
         Ok(take config)
     }
     let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
@@ -173,7 +173,7 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
             random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-            triggers: None, idle: None)
+            triggers: None, idle: None, http: None)
         Ok(take config)
     }
     let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
@@ -797,7 +797,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
         publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         wire: Some(runner_fixtures.ingress.binding()), grants: Some(
-        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
+        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
@@ -920,7 +920,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64,
         grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
-        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
+        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
     let allowance = deadline_disk_bytes(config)
     let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(
         status), watch: take watch)

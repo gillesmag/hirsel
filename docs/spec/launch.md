@@ -2912,6 +2912,12 @@ A client receives exactly one of these for each exchange:
 | The registrant ends during an upgraded session | A WebSocket Close frame with code 1012 and the reason `place_stopped`, between two of the registrant's frames, then the connection closes |
 | The registrant ends inside an HTTP response, or inside a WebSocket frame | The connection closes |
 
+A Place's own routes are one table on its Front: the Wire routes under `/hirsel`, then
+the app HTTP routes the Place configured (`PlaceConfig.http`, RUNNER-SPEC §12.1), all on
+the Place's one listener and one Front stream. The Place refuses at start an app route
+whose first path segment is `hirsel` or `place`, so an app route never shadows the Wire
+or a Place route.
+
 `/place` and every path below it are reserved on every listener: a Front with no
 directory answers them with the `404`. A session reached through another group's
 listener also ends, without the close frame, when that group's own Place stream ends.

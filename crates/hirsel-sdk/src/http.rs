@@ -114,6 +114,7 @@ pub(super) fn bind_error(r: &mut Reader<'_>) -> Result<String, Error> {
         8 => format!("StreamStatus({:?})", r.name()?),
         9 => "Route".to_owned(),
         10 => "MetadataBytes".to_owned(),
+        11 => "Reserved".to_owned(),
         _ => return Err("Malformed: HTTP binding check".into()),
     };
     Ok(format!("InvalidBinding({op:?}, {check})"))

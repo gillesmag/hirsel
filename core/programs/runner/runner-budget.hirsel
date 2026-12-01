@@ -192,7 +192,7 @@ pub fn operate_bytes[G: send, H: shareable + inert + send, S: send](p: PlaceConf
 pub fn placed_bytes[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
     p: PlaceConfig[G, H, S]) -> Result[u64, StartError] {
     let n_place = launch_n_place(p)
-    let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
+    let n_publisher = place_publisher_allowance(placing.settings, p)?
     let mut wire_config: WireConfig = clone(p.session)
     wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> hosting_shortage
@@ -238,7 +238,9 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     let serving = room_serving_bytes(wire_config, p.max_sessions, n_place, rooms,
         wire_owner_bind_bytes(p.wire), listen_sockets(p.listen))?
     let tasks = add_place_bytes(funded_head, serving)?
-    let local = add_place_bytes(tasks, wire_front_bytes(p.max_sessions,
+    let wired = add_place_bytes(tasks, wire_front_bytes(p.max_sessions,
+        wire_config.socket.max_frame)?)?
+    let local = add_place_bytes(wired, place_http_bytes(p.http, p.max_sessions,
         wire_config.socket.max_frame)?)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, !none(p.startup))?)?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
@@ -324,7 +326,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send](placing: P
     p: PlaceConfig[G, H, S], n_place: u64, registered: bool, opening: bool, report: scoped fn(
     store.Shortage, Capacity) -> () waits) -> Result[(store.Opening, u64, u64, Option[
     store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
-    let n_publisher = wire_publisher_allowance(placing.settings, p.publisher_bytes)?
+    let n_publisher = place_publisher_allowance(placing.settings, p)?
     let mut wire_config: WireConfig = clone(p.session)
     wire_config.room_policy = operator.room_at_open(placing.settings, wire_config.room_policy)?
     let (claims, rooms) = place_reservations(placing, n_place, wire_config) ?=> hosting_shortage

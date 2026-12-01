@@ -128,6 +128,7 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
     | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
+    | Route(BindError)
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]
@@ -215,6 +216,7 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(InapplicableSetting(take what)) => Error(InapplicableSetting(take what)),
         Error(Exceeds(take b)) => Error(Exceeds(take b)),
         Error(Full(c)) => Error(Full(c)),
+        Error(Route(take refused)) => Error(Route(take refused)),
     }
     shared.new(EndImage(result: take result))
 }
@@ -229,5 +231,6 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(InapplicableSetting(what)) => Error(InapplicableSetting(string.from(what))),
         Error(Exceeds(b)) => Error(Exceeds(clone(b))),
         Error(Full(c)) => Error(Full(c)),
+        Error(Route(refused)) => Error(Route(clone(refused))),
     }
 }

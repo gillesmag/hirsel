@@ -196,7 +196,7 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
         67108864u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(
         runner.wire(code.describe(checkbox_caller), 4096u64, 65536u64)), grants: Some(runner.Grants(
-        attempt: None, call: None, claim: None, bind: Some(bind))), triggers: None, idle: None)
+        attempt: None, call: None, claim: None, bind: Some(bind))), triggers: None, idle: None, http: None)
 }
 
 fn serving(mut p: runner.PlaceConfig[(), Handles, ()], a: Args) -> Result[(), Exit] {

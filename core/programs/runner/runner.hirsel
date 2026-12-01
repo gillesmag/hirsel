@@ -138,6 +138,8 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     grants: Option[Grants[G, H, S]],
     triggers: Option[TriggerConfig],
     idle: Option[u64],
+    /// App HTTP routes on the Place's own listener. None serves only the Wire.
+    http: Option[PlaceHttp[G, H]],
 }
 
 // A granted attempt takes its G from the place's `Grants.attempt` mint.
@@ -307,12 +309,21 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     if p.stop.grace_ms == 0u64 {
         return Error(Missing("grace_ms"))
     }
-    let n_publisher = wire_publisher_allowance(settings, p.publisher_bytes)?
+    let app_funds: Option[HttpFunding] = match p.http {
+        Some(routes) => Some(place_http_funding(settings, p.publisher_bytes, routes)?),
+        None => None,
+    }
+    let n_publisher = match app_funds {
+        Some(selected) => selected.publisher_bytes,
+        None => wire_publisher_allowance(settings, p.publisher_bytes)?,
+    }
+    let app_bytes = place_http_bytes(p.http, p.max_sessions, p.session.socket.max_frame) ?=>
+        hosting_shortage
     let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
         on_migrate: on_migrate, schema: schema, session: take supplied_config, max_sessions: limit,
         proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
         random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants,
-        triggers: take trigger_config, idle: configured_idle, ..) = take p
+        triggers: take trigger_config, idle: configured_idle, http: take app_http, ..) = take p
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let idle = if fields.idle_ms == 0u64 {
@@ -345,8 +356,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let serving_total = room_serving_bytes(wire_config, limit, n_place, rooms,
+    let wire_total = room_serving_bytes(wire_config, limit, n_place, rooms,
         wire_owner_bind_bytes(supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
+    let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
     let serving_reserve = serving_total - option.unwrap(charge.channel(bytes[ServeInput],
@@ -379,6 +391,25 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         Some(starting) => (grant_calls(starting), grant_binds(starting, supplied_wire)),
         None => (None, None)
     }
+    let wire_routes = wire_route_count(wire_config)
+    let (app_sockets, app_drain_ms) = match app_http {
+        Some(routes) => (routes.http.sockets_max, routes.http.drain_ms),
+        None => (0u64, 0u64),
+    }
+    let (take head_http, take split_http, take app_stop) = match (take app_http, take app_funds) {
+        (Some(take routes), Some(take selected)) => {
+            let (take for_head, take for_serving, take stopping_app) = split_place_http(
+                take routes, take selected, copy_bind_grant(session_binds), settings, !none(
+                wire_config.site))
+            (Some(take for_head), Some(take for_serving), Some(take stopping_app))
+        },
+        _ => (None, None, None),
+    }
+    let shared_routes = match split_http {
+        Some(_) => Some((wire_routes, app_sockets)),
+        None => None,
+    }
+    let mut serve_http = take split_http
     let funded_head = add_place_bytes(head, claims - recovery_inbox_slot()) ?=> hosting_shortage
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> hosting_shortage
     let activity = cut_activity()?
@@ -392,7 +423,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         drain: latest.handle(drain), head_to: channel.sender(head_to), cut: take activity,
         triggering: take trigger_config, granting: take granting, idle: idle, fields: take fields,
         generations: Some(Generations(staged: take staged_from, publisher: take reads_to)),
-        publishing: Some(take reads_from))
+        publishing: Some(take reads_from), http: take head_http)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
@@ -506,11 +537,15 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         registration: take for_sessions, digest: arc.new(clone(current.digest)),
                         n_place, rooms, head: channel.sender(head_to), inbox: take from_serve,
                         to: channel.sender(serve_to), events: channel.sender(to),
-                        drain: latest.handle(drain), status: latest.handle(status), idle,
-                        first_write: match hosting {
+                        drain: latest.handle(drain), status: latest.handle(status),
+                        idle: if none(serve_http) {
+                        idle
+                    } else {
+                        None
+                    }, first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
-                    }, report, pool: Some(take session_pool))
+                    }, report, pool: Some(take session_pool), http: replace(mut serve_http, None))
                     let run: fn(take ServePlace[G, H]) -> () waits = run_serve_place
                     serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config,
                         run))
@@ -565,6 +600,10 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                     stop_config
                 }
                 drain_waiter = Some(start_drain(bounds, started, clock, tasks, to, drain)?)
+                if let Some(app_to) = app_stop {
+                    let _ = channel.try_send(app_to, order.min(std.clock.deadline_after_ms(started,
+                        bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms)))
+                }
                 publish_phase(status, watch, observer, mut current, Draining)?
                 idle_state = IdleWaiting
                 if idle_stop {
@@ -604,12 +643,15 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
             } else if let Some(take attached) = replace(mut connected, None) {
-                let funding = wire_front_funding(limit,
+                let funding = place_front_funding(limit, app_sockets,
                     wire_config.socket.max_frame) ?=> hosting_shortage
-                match start_front_sessions(Connected(take attached), tasks, front_generation,
-                    limit + 1u64, funding) {
-                    Ok((take intake, take owners)) => {
+                match start_place_front(Connected(take attached), tasks, front_generation, limit +
+                    1u64 + app_sockets, funding, shared_routes) {
+                    Ok((take intake, take owners, take app_front)) => {
                         _attached_sessions = Some(take owners)
+                        if let Some(mut pending) = serve_http {
+                            pending.front = take app_front
+                        }
                         ready = Some((take intake, take pub_to))
                     },
                     Error(take problem) => {
@@ -639,9 +681,13 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         continue
                     },
                 }
-                match start_wire_front(take source, limit, wire_config, tasks, clock) {
-                    Ok((take intake, take owner)) => {
+                match start_shared_front(take source, limit, wire_config, tasks, clock,
+                    shared_routes) {
+                    Ok((take intake, take owner, take app_front)) => {
                         _front_owner = Some(take owner)
+                        if let Some(mut pending) = serve_http {
+                            pending.front = take app_front
+                        }
                         ready = Some((take intake, take pub_to))
                     },
                     Error(take problem) => {
@@ -2835,56 +2881,9 @@ fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) 
     round(mut b, mut fenced)
 }
 
-fn join_with(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]],
-    take progress: Option[Receiver[()]]) -> u64 waits {
-    let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: take ev, told: take told, mark: take mark,
-        closed: None, identity: None, fence: None, progress: take progress, taken: None,
-        first: None, http_credit: None))) {
-        return 0u64
-    }
-    match channel.receive(hear) {
-        Ok(a) => a.who,
-        Error(_) => 0u64,
-    }
-}
-
 fn none[T](x: Option[T]) -> bool {
     match x {
         Some(_) => false,
         None => true,
     }
-}
-
-type New: codec {
-    balance: u64,
-    bonus: u64 = 7u64
-}
-
-// Publisher harness: a joined inbox whose consumer the law can hold still.
-// This fixture does not create a session or a second call transport.
-// The owner subscribes as `caller`, the Caller a session binds at Hello.
-pub type FixtureOwner {
-    inbox: Receiver[WireEvent],
-    out: Sender[Down],
-    from: Receiver[Down],
-    post: PublisherPost,
-    who: u64,
-    progress: Sender[()],
-    caller: Caller
-}
-
-pub fn fixture_owner(pub_in: PublisherPost, take caller: Caller) -> FixtureOwner waits {
-    let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(64u64)
-    let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let who = join_with(pub_in, wire_port(take to), None, Some(take progress))
-    let (out, from): (Sender[Down], Receiver[Down]) = channel.new(64u64)
-    FixtureOwner(inbox: take inbox, out: take out, from: take from, post: share_post(pub_in),
-        who: who, progress: take progressed, caller: take caller)
-}
-
-pub fn fixture_subscribe(owner: FixtureOwner, sub: u32, take key: Bytes, take arg: Bytes) ->
-    () waits {
-    let copied: Caller = clone(owner.caller)
-    let _ = send_input(owner.post, Subscribed(owner.who, sub, take copied, take key, take arg))
 }

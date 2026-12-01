@@ -787,7 +787,7 @@ fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> Plac
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
         0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
-        wire: None, grants: None, triggers: None, idle: None)
+        wire: None, grants: None, triggers: None, idle: None, http: None)
 }
 
 @test

@@ -186,7 +186,18 @@ pub opaque type FrontFence: send {
     responses: Sender[Bytes],
 }
 
+// A Place with app routes publishes its Wire routes first. A key below their count is
+// a Wire route. Every other exchange, matched or not, belongs to the app router.
 type FrontRecipient: send = Router(Sender[std.http_front.Exchange]) | Place(Sender[FrontAdmission])
+    | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
+
+fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[FrontAdmission]]] in recipient {
+    match recipient {
+        Place(to) => Some(to),
+        Shared(_, _, to) => Some(to),
+        Router(_) => None,
+    }
+}
 
 type FrontReceiver: send {
     generation: u64,
@@ -233,13 +244,26 @@ fn receive_front(take job: FrontReceiver) waits {
                                 take exchange)) {
                                 return
                             },
+                            Shared(wire_routes, app, to) => {
+                                let own = match route_key {
+                                    Some(key) => key < wire_routes,
+                                    None => false,
+                                }
+                                if own {
+                                    if let Error(_) = channel.send(to, HttpOpen(take exchange)) {
+                                        return
+                                    }
+                                } else if let Error(_) = channel.send(app, take exchange) {
+                                    return
+                                }
+                            },
                         }
                     },
                     None => {
                         if method != b"GET" || uri != b"/hirsel" || none(route_key) {
                             break
                         }
-                        let Place(to) = view incoming else {
+                        let Some(to) = front_admissions(incoming) else {
                             return
                         }
                         if let Error(_) = channel.send(to, LocalOpen(FrontLocalExchange(
@@ -255,7 +279,7 @@ fn receive_front(take job: FrontReceiver) waits {
                 if g != generation {
                     break
                 }
-                let Place(to) = view incoming else {
+                let Some(to) = front_admissions(incoming) else {
                     return
                 }
                 if let Error(_) = channel.send(to, Parked(g, heads, active)) {
@@ -264,7 +288,7 @@ fn receive_front(take job: FrontReceiver) waits {
             },
             // A framed session's messages and its one Closed go to the session task.
             Messages(take spans, take data) => {
-                let Place(to) = view incoming else {
+                let Some(to) = front_admissions(incoming) else {
                     break
                 }
                 if let Error(_) = channel.send(to, Traffic(Messages(take spans, take data))) {
@@ -272,7 +296,7 @@ fn receive_front(take job: FrontReceiver) waits {
                 }
             },
             Control(id, kind, take payload) => {
-                let Place(to) = view incoming else {
+                let Some(to) = front_admissions(incoming) else {
                     break
                 }
                 if let Error(_) = channel.send(to, Traffic(Control(id, kind, take payload))) {
@@ -280,7 +304,7 @@ fn receive_front(take job: FrontReceiver) waits {
                 }
             },
             Sent(id) => {
-                let Place(to) = view incoming else {
+                let Some(to) = front_admissions(incoming) else {
                     break
                 }
                 if let Error(_) = channel.send(to, Traffic(Sent(id))) {
@@ -684,6 +708,8 @@ fn serve_front(take job: FrontService) waits {
 
 pub type PlaceFront: send {
     routes: Sender[List[(String, String)]],
+    // The app router's routes, published once after the Place's own Wire routes.
+    app: Option[Receiver[List[(String, String)]]],
     incoming: Receiver[FrontAdmission],
     fence: FrontFence,
 }
@@ -696,10 +722,35 @@ pub opaque type FrontTasks {
 
 fn start_front_sessions(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding) -> Result[(PlaceFront, FrontTasks), StartError] {
+    let (take place, take handles, _) = start_place_front(take stream, tasks, generation, limit,
+        funding, None)?
+    Ok((take place, take handles))
+}
+
+// `app` is the count of Wire routes and the app router's exchange queue. The Front
+// returned for the app router shares this Place's one stream and one route table.
+fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
+    funding: FrontFunding, app: Option[(u64, u64)]) -> Result[(PlaceFront, FrontTasks, Option[
+    std.http_front.Front]), StartError] {
     let (incoming, opens): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let mut app_front: Option[std.http_front.Front] = None
+    let mut app_routes: Option[Receiver[List[(String, String)]]] = None
+    let recipient: FrontRecipient = match app {
+        Some((wire_routes, queue)) => {
+            let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[
+                std.http_front.Exchange]) = channel.new(queue)
+            let (listed, listing): (Sender[List[(String, String)]], Receiver[List[(String,
+                String)]]) = channel.new(1u64)
+            app_front = Some(std.http_front.Front(routes: take listed, exchanges: take exchanges))
+            app_routes = Some(take listing)
+            Shared(wire_routes, take to, take incoming)
+        },
+        None => Place(take incoming),
+    }
     let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
-        generation, limit, funding, Place(take incoming))?
-    Ok((PlaceFront(routes: take routes, incoming: take opens, fence: take fence), take handles))
+        generation, limit, funding, take recipient)?
+    Ok((PlaceFront(routes: take routes, app: take app_routes, incoming: take opens,
+        fence: take fence), take handles, take app_front))
 }
 
 fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,

@@ -185,7 +185,7 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
         publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
         wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
-        idle: None)
+        idle: None, http: None)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandles, Control]) ->
@@ -212,6 +212,7 @@ fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandle
                     Ok(Error(InapplicableSetting(take name))) => fail(take name),
                     Ok(Error(Exceeds(_))) => fail("steps public law: place exceeds bound"),
                     Ok(Error(Full(_))) => fail("steps public law: place capacity"),
+                    Ok(Error(Route(_))) => fail("steps public law: place route refused"),
                     Ok(Ok(_)) => fail("steps public law: place ended before ready"),
                     Error(_) => fail("steps public law: place task failed"),
                 }

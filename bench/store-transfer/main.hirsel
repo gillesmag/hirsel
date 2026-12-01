@@ -181,7 +181,7 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
         tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
         grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(transfer_caller), 4096u64,
         65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
-        bind))), triggers: None, idle: None)
+        bind))), triggers: None, idle: None, http: None)
 }
 
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,

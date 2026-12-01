@@ -211,6 +211,20 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "this Place transport cannot bind ")
             string.push(mut line, name)
         },
+        Route(refused) => {
+            match refused.check {
+                Reserved => {
+                    string.push(mut line, "app route ")
+                    string.push(mut line, refused.op)
+                    string.push(mut line,
+                        " is under a path the Place's Front reserves (/hirsel, /place/ or the site's root)")
+                },
+                _ => {
+                    string.push(mut line, "HTTP binding refused for ")
+                    string.push(mut line, refused.op)
+                },
+            }
+        },
         Missing(name) => {
             string.push(mut line, "missing or invalid ");
             string.push(mut line, name)
@@ -344,4 +358,4 @@ pub type Bound: shareable + cross {
 }
 
 pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
-    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
+    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity) | Route(BindError)

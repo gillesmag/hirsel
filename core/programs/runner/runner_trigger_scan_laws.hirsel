@@ -197,7 +197,7 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
         n_place: n_place, n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from,
         to: take to, drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(
         cut_activity()), triggering: take triggering, granting: take granting, idle: None,
-        fields: standalone_fields(launch_env()), generations: None, publishing: None)
+        fields: standalone_fields(launch_env()), generations: None, publishing: None, http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher + mint_bytes
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)

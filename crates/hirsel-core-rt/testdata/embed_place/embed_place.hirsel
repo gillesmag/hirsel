@@ -200,7 +200,7 @@ pub fn main(
             grants: Some(take grants),
             triggers: None,
             idle: None,
-        )
+         http: None)
         Ok(take cfg)
     }, scoped fn(take cfg: runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None,

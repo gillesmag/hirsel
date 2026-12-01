@@ -269,7 +269,7 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
             lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(dev_fixture_caller),
             4096u64, 65536u64)), grants: Some(take grants), triggers: Some(TriggerConfig(
             entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
-            subject: list.new()))), idle: None)
+            subject: list.new()))), idle: None, http: None)
         Ok(take configured)
     }, scoped fn(take configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()],
         take stop: Receiver[()]) -> Result[Ended, MainError] waits {

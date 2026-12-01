@@ -368,6 +368,7 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     report: Option[Stderr],
     // Where the serve task leaves its session pool for a generation switch.
     pool: Option[Sender[SessionPool[WireSession[G]]]],
+    http: Option[ServeHttp[G, H]],
 }
 
 fn run_serve_place[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> () waits {
@@ -383,10 +384,16 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         proxies: take proxies, target: take target, publisher: take pub_to,
         registration: take source, digest: take digest, n_place: n_place, rooms, head: take head_to,
         inbox: take inbox, to: take to, events: take events, drain: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report, pool: take announce) = take seed
+        idle: idle, first_write: take first_write, report: report, pool: take announce,
+        http: take app_http) = take seed
     let registered = match task_registry(take source) {
         Ok(take r) => take r,
         Error(take problem) => return Error(Open(Place(take problem)))
+    }
+    let app_tasks = match take app_http {
+        Some(take routes) => Some(start_place_http(take routes, head_to, pub_to, clock, tasks,
+            random)?),
+        None => None,
     }
     let relay = start_room_relay(rooms, config, limit, pub_to, tasks, random)?
     let events_enabled = has_event_entries(registered)
@@ -428,6 +435,9 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     if let Some((_, take relay_task)) = take relay {
         let _ = task.cancel_join(take relay_task)
     }
+    if let Some(take running_app) = take app_tasks {
+        finish_place_http(take running_app, clock)?
+    }
     match take served {
         Ok(count) => Ok(count),
         Error(Allocation(cap)) => Error(hosting_shortage(cap)),
@@ -468,8 +478,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             return Ok(0u64)
         }
     }
-    let PlaceFront(routes: take routes, incoming: take incoming, fence: take front_fence) =
-        take listener
+    let PlaceFront(routes: take routes, app: take app_routes, incoming: take incoming,
+        fence: take front_fence) = take listener
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/hirsel"))
     list.push(mut table, ("GET", "/hirsel/status"))
@@ -477,6 +487,14 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     if let Some(_) = config.site {
         list.push(mut table, ("GET", "/{asset...}"))
         list.push(mut table, ("HEAD", "/{asset...}"))
+    }
+    if let Some(take listing) = take app_routes {
+        let Ok(take listed) = channel.receive(listing) else {
+            return Error(Network(Reset))
+        }
+        for take route in take listed {
+            list.push(mut table, take route)
+        }
     }
     if let Error(_) = channel.send(routes, take table) {
         return Error(Network(Reset))

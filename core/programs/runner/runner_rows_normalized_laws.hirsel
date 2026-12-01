@@ -9,6 +9,11 @@ type Old {
     balance: u64
 }
 
+type New: codec {
+    balance: u64,
+    bonus: u64 = 7u64
+}
+
 fn old_put(v: Old, b: std.codec.Sink) -> Result[(), std.codec.EncodeError] {
     std.codec_sink.write_u64(v.balance, b)
     Ok(())

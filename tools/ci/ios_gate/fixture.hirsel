@@ -173,7 +173,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             grants: Some(take grants),
             triggers: None,
             idle: None,
-        )
+         http: None)
         Ok(take config)
     }, scoped fn(take config: runner.PlaceConfig[Net, Handles, Net], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,

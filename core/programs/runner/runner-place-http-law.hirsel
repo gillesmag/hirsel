@@ -1,0 +1,105 @@
+// A Place's one Front route table (docs/spec/launch.md "Place routes", RUNNER-SPEC §14
+// "Transport"): the listener that upgrades the Place's Wire also serves the app HTTP
+// routes the Place configured, and refuses at start an app route under a path the Front
+// reserves.
+fn shared_session(_req: std.http.Request, _scratch: Region, mut _out: std.http.Responder,
+    _state: runner.HttpConnection[Probe, Hd]) -> Result[std.http.Outcome, std.http.HandlerError] {
+    Ok(Reply(std.http.response(200u16, b"session", false)?))
+}
+
+fn shared_http(method: String, path: String) -> runner.PlaceHttp[Probe, Hd] {
+    let mut raw: std.router.Builder[runner.HttpConnection[Probe, Hd]] = std.router.builder()
+    result.unwrap(std.router.add(mut raw, method, path, std.router.raw(shared_session)))
+    let (err, _) = provide.stderr(bytes 0, None)
+    let limits = std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64,
+        upgrades_max: 0u64, conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64,
+        refuse_ms: 1000u64, inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64,
+        pipeline_max: 8192u64, body_inline: 16384u64, body_max: 4096u64, out_cap: 1024u64,
+        handler_bytes: 262144u64, first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64,
+        body_ms: 1000u64, handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
+        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
+        lease: std.stream.DEFAULT_LEASE)
+    runner.PlaceHttp(raw: take raw, managed: list.new(), http: take limits, err: err,
+        relay: runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64,
+        arg_max: 4096u64), server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64), frame_bytes: Some(65536u64), stream_queue: Some(4u64))
+}
+
+fn shared_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
+    method: String, path: String) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
+    let mut p = probe_settings(clock, random, tasks, net, report, true)
+    p.publisher_bytes = Some(8388608u64)
+    p.http = Some(shared_http(method, path))
+    take p
+}
+
+// Everything the server sends for one request that asks it to close the connection.
+fn shared_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> Bytes waits {
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64))
+    let (take read_half, take write_half) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take read_half
+    let mut output = take write_half
+    if result.unwrap(host.send_pair(mut output, request, b"", until)) != list.len(request) {
+        fail("short request")
+    }
+    let mut received: Bytes = list.with_capacity(8192u64)
+    loop {
+        let available = list.capacity(received) - list.len(received)
+        if available == 0u64 {
+            break
+        }
+        if result.unwrap(host.recv_bounded(mut input, mut received, available, until)) == 0u64 {
+            break
+        }
+    }
+    take received
+}
+
+fn shared_refused(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
+    path: String) -> bool waits {
+    match fixture.start(shared_settings(clock, random, tasks, net, report, "GET", path), 5000u64) {
+        Error(Start(Route(refused))) => match refused.check {
+            Reserved => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+@test
+fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
+    let wired = result.unwrap(fixture.start(shared_settings(clock, random, tasks, net, report,
+        "POST", "/auth/session"), 5000u64))
+    let address = option.unwrap(fixture.status(wired).addr)
+    // The Wire upgrade binds a session on the listener.
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
+    if fixture.bound_caller(c).subject != b"\x02" {
+        fail("the Wire upgrade did not bind the session")
+    }
+    // The same address answers the app route from the Place's handler.
+    let answered = shared_exchange(net, clock, address,
+        b"POST /auth/session HTTP/1.1\r\nHost: test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let size = list.len(answered)
+    if size < 19u64 || list.slice(answered, 0u64, 12u64) != b"HTTP/1.1 200" || list.slice(answered,
+        size - 7u64, size) != b"session" {
+        fail("the app route did not answer on the Wire's listener")
+    }
+    // The session bound before the request still commits a call after it.
+    let put_entry = fixture.transact_entry(code.describe(write))
+    match result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32)).answer {
+        Returned(Ok(_)) => (),
+        _ => fail("the Wire session stopped serving after the app request"),
+    }
+    fixture.close(take c)
+    let _ = result.unwrap(fixture.end(take wired, 5000u64))
+    // An app route under the Front's own prefixes never starts the Place.
+    if !shared_refused(clock, random, tasks, net, report, "/hirsel/session") || !shared_refused(
+        clock, random, tasks, net, report, "/place/lobby/session") {
+        fail("a reserved app route was not refused at start")
+    }
+    let _ = quiet(reports)
+    Ok(())
+}

@@ -60,7 +60,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
             std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: random,
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-            triggers: None, idle: None)
+            triggers: None, idle: None, http: None)
         Ok(take configured)
     }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
