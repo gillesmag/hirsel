@@ -1426,3 +1426,124 @@ fn tiered_repair_case(d: Dir, c: Clock, r: Random, tasks: Tasks, source: u8, for
     trust_opt_out("scrub/tiered-repair", mut reopened)
     close(take reopened)
 }
+
+// §15.7 The archive as a repair source. A Directory Tiered store archives to
+// a sink; its class-4 pack T is damaged while the store is closed, and the
+// store reopens archived with `repair_sources: [Archive]`. `case`:
+// 0, the default budget: the round GETs the head, the index pages and T's
+// archived pack, the cut relocates T's frame, T leaves the listing and row 1
+// reads its value. 1, `repair_ops` 1: the head GET spends the round's only
+// op, T is starved, so it stays listed and damaged with nothing counted as
+// unrepaired, and row 1 reads Corrupt naming T. 2, the archived pack object
+// was replaced: its bytes fail the index's length and digest, no copy
+// verifies, T stays listed with its frame counted as unrepaired, and row 1
+// reads Corrupt naming T. Row 0 reads its value in every case.
+@test
+fn disk_test_scrub_repair_tiered_from_archive(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let mut seed = 51770u64
+    for case in[0u8, 1u8, 2u8] {
+        seed += 1
+        let sim = df_complete_expired_sim(tasks, c, seed)
+        let outcome = archive_repair_case(d, sim, tasks, r, case)
+        let _ = bucket_law_report(take sim)
+        outcome?
+    }
+    Ok(())
+}
+
+fn archive_repair_settings() -> ArchiveSettings {
+    ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(DF_OP_MS),
+        tick_ms: Some(60000u64), hold_bytes: Some(67108864u64), task_bytes: None)
+}
+
+fn archive_repair_open(path: Dir, sim: BucketSim, tasks: Tasks, r: Random, seed: u64,
+    take plan: OpenPlan) -> Result[Db, Error] waits {
+    let sink = arch_law_sink_client(sim, tasks, seed, "repair-arch/")?
+    let auth = archived(log_authority(path), take sink, 1)?
+    Ok(open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(plan,
+        archive_repair_settings())) ?=> |Refusal(error: take e, ..)| take e)
+}
+
+fn archive_repair_case(d: Dir, sim: BucketSim, tasks: Tasks, r: Random, case: u8) -> Result[(),
+    Error] waits {
+    let path = disk_test_directory(d)
+    let mut db = archive_repair_open(path, sim, tasks, r, 201, tiered_repair_plan()?)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
+    l96_put_bytes(mut db, rows, 1, l96_blob_value(2, 2000))?
+    set_residency(mut db, rows.id, Tiered)?
+    let cut = checkpoint(mut db)?
+    durable(mut db, cut)?
+    let _ = archive_drain(mut db, 32)?
+    let mut target: Option[u64] = None
+    let mut listed = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
+    while let Some((seq, pack)) = std.omap.next(mut listed) {
+        if pack.class == 4 {
+            target = Some(seq)
+        }
+    }
+    let Some(t) = target else {
+        fail("the blob must seal a class-4 pack")
+    }
+    let owner = store_key_to_rep(db.store)
+    let mut probe = arch_law_sink_client(sim, tasks, 202, "repair-arch/")?
+    let head = archive_verify_closure(mut probe, db.store, DF_OP_MS)?
+    close(take db)?
+    let t_name = failure_result_from_rep(manifest.paged_pack_path(t))?
+    if case == 2 {
+        let raw = failure_result_from_rep(manifest.disk_read_paged_file(path, t_name, 67108864))?
+        let digest = std.check.xxh3(raw, 0, list.len(raw))
+        arch_law_put_garbage(mut probe, format.archive_key(owner, head.incarnation,
+            format.archive_log_pack_rel(t, digest)), 0x5a, list.len(raw), DF_OP_MS)?
+    }
+    let _ = repair_damage_first_frame(path, t)?
+    let mut options = tiered_repair_plan()?
+    if case == 1 {
+        options.repair_ops = 1
+    }
+    let mut sources: List[RepairSource] = list.new()
+    list.push(mut sources, Archive)
+    options.repair_sources = take sources
+    let mut reopened = archive_repair_open(path, sim, tasks, r, 203, take options)?
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut reopened)?
+    let _ = scrub_to_end(mut tour, 1048576, mut faults)?
+    drop(take tour)
+    if list.len(faults) != 1 || faults[0u64].file != t_name {
+        fail("the tour must report exactly the damaged Tiered pack")
+    }
+    let _ = scrub_repair(mut reopened)?
+    let status = repair_status(mut reopened)
+    let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let readable = reader(reopened, VALUE_LIMIT + 1048576)?
+    let at = snapshot(reopened)
+    if get(readable, at, back, 0)? != Some(l96_blob_value(1, 32)) {
+        fail("repair changed an undamaged row")
+    }
+    if case == 0 {
+        if repair_listed(reopened, t) || status.damaged != 0 || status.unrepaired != 0 {
+            fail("the store's own archive must repair the damaged Tiered pack")
+        }
+        if get(readable, at, back, 1)? != Some(l96_blob_value(2, 2000)) {
+            fail("the repaired row must read its value")
+        }
+        return close(take reopened)
+    }
+    let unrepaired = if case == 1 {
+        0u64
+    } else {
+        1u64
+    }
+    if !repair_listed(reopened, t) || status.damaged != 1 || status.unrepaired != unrepaired {
+        fail("a starved or unverified archive copy leaves the pack listed and damaged")
+    }
+    match get(readable, at, back, 1) {
+        Error(Corrupt(fault)) if fault.file == t_name => (),
+        _ => fail("the unrepaired row must read Corrupt naming its pack"),
+    }
+    trust_opt_out("scrub/tiered-repair", mut reopened)
+    close(take reopened)
+}

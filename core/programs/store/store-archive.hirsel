@@ -287,6 +287,13 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
     while let Ok(take msg) = channel.receive(control) forever {
         match take msg {
             ArchiveStop => return,
+            ArchiveSinkGet(take get_req) => {
+                let history.ArchiveSinkGetReq(key: get_key, max_bytes: get_max, ms: get_ms,
+                    reply: take get_reply) = take get_req
+                let due = std.object.deadline_after_ms(sink, get_ms)
+                let res = history.archive_sink_get(mut sink, get_key, get_max, due)
+                let _ = channel.send(get_reply, take res)
+            },
             ArchiveSinkHeadProbe(take probe_req) => {
                 let history.ArchiveHeadProbeReq(store: probe_store, deadline: probe_due,
                     reply: take probe_reply) = take probe_req

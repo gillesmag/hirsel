@@ -113,12 +113,13 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
     }
     let pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: take moved,
         queue: take moving, unrepaired: take unrepaired, spent_bytes: spent_bytes,
-        spent_ops: spent_ops) = take compacted
+        spent_ops: spent_ops, spent_ms: spent_ms) = take compacted
     let journal = manifest.direct_packs(disk_state(db).packs)
     let folded = std.omap.len(journal.stamps.values) != 0 || loaded || promoted || materialized ||
         list.len(retiring) != 0 || tiered_without_paging(roots)
     let compaction = pager.TieredCompaction(probes: take probes, held: take leases,
-        unrepaired: take unrepaired, spent_bytes: spent_bytes, spent_ops: spent_ops)
+        unrepaired: take unrepaired, spent_bytes: spent_bytes, spent_ops: spent_ops,
+        spent_ms: spent_ms)
     let mut queue = drain_cut(db, pager_link, take queued, take replaced, moving, next_stamp)?
     queue.moved = take moved
     queue.retiring = take retiring

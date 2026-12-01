@@ -15,6 +15,23 @@ pub type ArchiveFetchReq: send {
     reply: Sender[Result[(Bytes, std.object.ETag), types.Failure]]
 }
 
+// §11.17 "Repair sources": one exact GET of an archive object through the
+// archiver's own sink client, with a deadline of `ms` from when the lane
+// takes it. Repair reads only: no PUT, DELETE, LIST or head write.
+pub type ArchiveSinkGetReq: send {
+    key: String,
+    max_bytes: u64,
+    ms: u64,
+    reply: Sender[Result[Bytes, types.Failure]]
+}
+
+pub fn archive_sink_get(mut sink: std.object.Client, key: String, max_bytes: u64, deadline: u64) ->
+    Result[Bytes, types.Failure] waits {
+    let mut raw = manifest.disk_read_buffer(max_bytes)?
+    let _ = history_fetch(mut sink, key, mut raw, deadline)?
+    Ok(take raw)
+}
+
 pub type ArchiveHeadProbeReq: send {
     store: types.StoreKey,
     deadline: u64,

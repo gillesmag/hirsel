@@ -745,6 +745,7 @@ pkg_v1.Package(
             ("store@1/store/test_blobs_tiered_resume_after_reopen_and_pinned_read", TestRun(root_limit: Some(268435456))),
             ("store@1/store/disk_test_scrub_pack_index_names_its_frames", TestRun(root_limit: Some(536870912))),
             ("store@1/store/disk_test_scrub_repair_tiered_from_image", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/disk_test_scrub_repair_tiered_from_archive", TestRun(root_limit: Some(536870912))),
             ("store@1/store/disk_test_scrub_paced_and_history", TestRun(root_limit: Some(536870912))),
             ("store@1/store/disk_test_scrub_paced_mixed_pack_bytes", TestRun(root_limit: Some(268435456))),
             ("store@1/store/read_only_replay_step_budget", TestRun(root_limit: Some(134217728))),

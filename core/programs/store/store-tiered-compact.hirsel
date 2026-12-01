@@ -31,13 +31,21 @@ pub type TieredCompaction: send {
     // What this cut's repairing probes took from the round's account. The
     // install charges it once.
     spent_bytes: u64,
-    spent_ops: u64
+    spent_ops: u64,
+    spent_ms: u64
 }
 
 pub fn no_tiered_compaction() -> TieredCompaction {
     TieredCompaction(probes: map.new(), held: list.new(), unrepaired: map.new(), spent_bytes: 0,
-        spent_ops: 0)
+        spent_ops: 0, spent_ms: 0)
 }
+
+// A repair source a cut may read (§11.17 "Repair sources"), after check 1.
+// An image is read frame by frame in the cut. The archive's copies of the
+// cohort's damaged packs were fetched whole before the cut, by exact GET
+// under the head's incarnation, and verified against the archive index's
+// digest; the cut reads none.
+pub type RepairCopy = ImageCopy(Dir) | ArchiveCopy(Arc[Map[u64, Bytes]])
 
 // §11.17 "Classes 3-4": what a repairing probe reads beyond the pack's own
 // bytes and the pager's copy. A cut makes one; it is empty unless a tour
@@ -45,9 +53,11 @@ pub fn no_tiered_compaction() -> TieredCompaction {
 pub type TieredRepairReads {
     // The damage set. A probe of one of these packs repairs.
     damaged: Map[u64, ()],
-    // The image sources whose EXPORT stamp names this store (check 1), in the
-    // open plan's order.
-    images: List[Dir],
+    // The sources that passed check 1, in the open plan's order.
+    copies: List[RepairCopy],
+    // Damaged packs whose archive copy the account could not pay for: a
+    // frame of one with no verifying copy is pending, not unrepaired.
+    starved: Map[u64, ()],
     owner: types.StoreKey,
     ops_left: u64,
     // Copies that verified, by stamp, so a frame the cut loads again costs no
@@ -60,20 +70,23 @@ pub type TieredRepairReads {
     // Frames each damaged pack's probe passed in this cut.
     passed: Map[u64, u64],
     spent_bytes: u64,
-    spent_ops: u64
+    spent_ops: u64,
+    spent_ms: u64
 }
 
 pub fn no_repair_reads() -> TieredRepairReads {
-    TieredRepairReads(damaged: map.new(), images: list.new(), owner: types.StoreKey(hi: 0, lo: 0),
-        ops_left: 0, verified: map.new(), failed: None, stalled: false, passed: map.new(),
-        spent_bytes: 0, spent_ops: 0)
+    TieredRepairReads(damaged: map.new(), copies: list.new(), starved: map.new(),
+        owner: types.StoreKey(hi: 0, lo: 0), ops_left: 0, verified: map.new(), failed: None,
+        stalled: false, passed: map.new(), spent_bytes: 0, spent_ops: 0, spent_ms: 0)
 }
 
-pub fn repair_reads(take damaged: Map[u64, ()], take images: List[Dir], owner: types.StoreKey,
-    ops_left: u64) -> TieredRepairReads {
-    TieredRepairReads(damaged: take damaged, images: take images, owner, ops_left,
-        verified: map.new(), failed: None, stalled: false, passed: map.new(), spent_bytes: 0,
-        spent_ops: 0)
+// `spent_ops` and `spent_ms` are what fetching the archive copies took.
+pub fn repair_reads(take damaged: Map[u64, ()], take copies: List[RepairCopy], take starved: Map[
+    u64, ()], owner: types.StoreKey, ops_left: u64, spent_ops: u64, spent_ms: u64) ->
+    TieredRepairReads {
+    TieredRepairReads(damaged: take damaged, copies: take copies, starved: take starved, owner,
+        ops_left, verified: map.new(), failed: None, stalled: false, passed: map.new(),
+        spent_bytes: 0, spent_ops, spent_ms)
 }
 
 // An image holds a leased pack as the source wrote it, so its frame at the
@@ -92,8 +105,27 @@ fn image_frame(image: Dir, owner: types.StoreKey, target: format.TieredTarget, n
     })
 }
 
+// The archive holds the pack as the writer shipped it, so its frame at the
+// same offset passes checks 2 and 3 exactly as an image's does.
+fn archived_frame(packs: Map[u64, Bytes], owner: types.StoreKey, target: format.TieredTarget,
+    next_stamp: u64) -> Result[Arc[format.TieredFrame], types.Failure] {
+    let wanted = format.tiered_frame_id(target)
+    let path = manifest.paged_pack_path(wanted.pack)?
+    let Some(raw) = map.get(packs, wanted.pack) else {
+        return Error(format.disk_fault(path, wanted.offset, Absent))
+    }
+    let end = int.saturating_add(wanted.offset, 16 + wanted.len)
+    if end > list.len(raw) {
+        return Error(format.disk_fault(path, wanted.offset, Truncated))
+    }
+    let frame: Bytes = types.copied(list.slice(raw, wanted.offset, end))?
+    manifest.disk_allocation(fn() -> Result[Arc[format.TieredFrame], types.Failure] {
+        manifest.read_tiered_frame(path, owner, target, frame, wanted.offset, next_stamp)
+    })
+}
+
 // §11.17's order for a frame of a damaged pack: the pack's own bytes or the
-// pager's copy (one pager read), then each image. A frame no copy verifies
+// pager's copy (one pager read), then each source. A frame no copy verifies
 // keeps the pager's Corrupt and is noted in `failed`. A frame outside the
 // damage set reads as it always does.
 fn compact_fold(source: TieredPageSource, mut reads: TieredRepairReads,
@@ -118,14 +150,20 @@ fn compact_fold(source: TieredPageSource, mut reads: TieredRepairReads,
     }
     reads.failed = Some((wanted.pack, wanted.offset))
     reads.stalled = false
-    for image in reads.images {
-        if reads.ops_left == 0 {
-            reads.stalled = true
-            return Error(Corrupt(take fault))
+    for held in reads.copies {
+        let tried = match held {
+            ImageCopy(image) => {
+                if reads.ops_left == 0 {
+                    reads.stalled = true
+                    return Error(Corrupt(take fault))
+                }
+                reads.ops_left -= 1
+                reads.spent_ops += 1
+                image_frame(image, reads.owner, target, source.next_stamp)
+            },
+            ArchiveCopy(packs) => archived_frame(packs, reads.owner, target, source.next_stamp),
         }
-        reads.ops_left -= 1
-        reads.spent_ops += 1
-        match image_frame(image, reads.owner, target, source.next_stamp) {
+        match take tried {
             Ok(take found) => {
                 types.capacity(map.try_reserve(mut reads.verified, 1))?
                 map.insert(mut reads.verified, wanted.stamp, arc.share(found))
@@ -138,6 +176,9 @@ fn compact_fold(source: TieredPageSource, mut reads: TieredRepairReads,
             Error(Io(_)) => (),
             Error(take problem) => return Error(take problem),
         }
+    }
+    if map.contains(reads.starved, wanted.pack) {
+        reads.stalled = true
     }
     Error(Corrupt(take fault))
 }
@@ -216,7 +257,8 @@ pub type TieredCompactStep {
     // repairing probes spent.
     unrepaired: Map[u64, u64],
     spent_bytes: u64,
-    spent_ops: u64
+    spent_ops: u64,
+    spent_ms: u64
 }
 
 fn compact_load(source: TieredPageSource, mut reads: TieredRepairReads, edge: page_layout.Slot) ->
