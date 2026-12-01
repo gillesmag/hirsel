@@ -175,6 +175,13 @@ def peer_tools(inputs, output):
     # Ubuntu's linker scripts use the merged-/usr aliases created by the base image.
     for directory in ("lib", "lib64"):
         (sysroot / directory).symlink_to(f"usr/{directory}", target_is_directory=True)
+    # The gcc-13 dev packages link sanitizer, OpenMP and shared libstdc++ runtimes
+    # (and share docs) from packages the sysroot does not carry. No peer links
+    # them, and the board snapshots kits by following every link, so the sysroot
+    # holds only links that resolve inside it.
+    for path in sorted(sysroot.rglob("*")):
+        if path.is_symlink() and not path.exists():
+            path.unlink()
     shutil.copytree(inputs / "llvm", output / "llvm")
     bin_dir = output / "bin"
     bin_dir.mkdir()
