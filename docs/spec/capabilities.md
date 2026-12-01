@@ -286,7 +286,7 @@ key was built, so a caller that builds composite keys must make them prefix-free
 keys of the form tenant id followed by session id, `within(sessions, "ab")` also reaches
 the sessions of tenant `abc`. In `tenants@1`, keys are built only by `keys.join`, which
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
-components to narrow by. A `Seed` has no narrowing.
+components to narrow by ([TEN-1](tenants.md#ten-1-keys)). A `Seed` has no narrowing.
 
 ```hirsel signatures core/places
 pub fn ensure_only(p: Places) -> Places

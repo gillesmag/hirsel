@@ -34,6 +34,7 @@ docs/spec/sframe.md
 docs/spec/sfu_cascade.md
 docs/spec/syntax.md
 docs/spec/tasks.md
+docs/spec/tenants.md
 docs/spec/tls.md
 docs/spec/turn.md
 docs/spec/unicode.md
