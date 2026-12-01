@@ -111,10 +111,11 @@ def source_manifest(root, package, modules, source, *, replace=False):
 
 
 def build_result(stdout):
-    """The `result` of a `hirsel build --json` document (docs/spec/cli.md, "Building
-    packages"). A request that could not be made stops at its error."""
+    """The `result` of the v1 document `hirsel check`, `build` and `image` print with
+    `--json` (docs/spec/cli.md, "Checking packages" and "Building packages"). A request
+    that could not be made is not accepted and stops at its error."""
     document = json.loads(stdout)
-    return document['result'] or {'stopped': document['error']['detail']}
+    return document['result'] or {'accepted': False, 'stopped': document['error']['detail']}
 
 
 def first_stop(product):

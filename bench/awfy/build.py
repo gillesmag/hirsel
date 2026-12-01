@@ -158,7 +158,7 @@ def whole_std_image(out, inputs, artifacts, env):
     report = out / "release-std-build.json"
     report.write_bytes(result.stdout)
     result.check_returncode()
-    built = json.loads(result.stdout)
+    built = json.loads(result.stdout)["result"]
     if built["accepted"] is not True or not built["image"]:
         raise ValueError(f"whole std image was not produced: {report}")
     return image

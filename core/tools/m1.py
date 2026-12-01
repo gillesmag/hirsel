@@ -290,7 +290,7 @@ def run(compiler, runtime, engines, manifest_path, root, store, cc=None, only=No
                 row['diagnostics'] = product.get('diagnostics', [])
                 row['incomplete'] = product.get('incomplete', [])
                 row['gap_sites'] = gap_sites(row['incomplete'], sources, product.get('reachable', {}).get('first_stops', []), modules)
-                row['checked'] = bool(product.get('accepted'))
+                row['checked'] = product['accepted']
                 row['native'] = product.get('native')
                 row['artifact_linked'] = build.returncode == 0 and bool(row['native'])
                 row['census'] = product.get('reachable', {}).get('census', {})
@@ -340,8 +340,8 @@ def run(compiler, runtime, engines, manifest_path, root, store, cc=None, only=No
                        checked=False, built=False, passed=0, cases=0, first_failure=None, stopped=None)
             rows.append(row)
             try:
-                product = json.loads(result.stdout)
-                row['checked'] = bool(product['accepted'])
+                product = build_result(result.stdout)
+                row['checked'] = product['accepted']
                 row['built'] = result.returncode == 0 and bool(product.get('image'))
                 if not row['built']:
                     row['stopped'] = first_stop(product, {'package': manifest['core']})

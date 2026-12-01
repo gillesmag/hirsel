@@ -717,7 +717,7 @@ def main():
                         print(f'{name}: accepted, zero diagnostics', flush=True)
                 with self.subTest(mode='image'):
                     image = work / 'image'
-                    accepted(invoke('image', ['--libraries', str(libraries)], image))
+                    accepted(invoke('image', ['--libraries', str(libraries)], image)['result'])
                     accepted(invoke('check', [str(app), '--image', str(image)], work / 'image-check')['result'])
                     print('image: accepted, zero diagnostics', flush=True)
                 # Structural exclusion must not conceal a refusal in library code.

@@ -37,7 +37,7 @@ class Milestone(unittest.TestCase):
 import json, pathlib, sys
 args=sys.argv
 if args[1]=='image':
-    print(json.dumps({'accepted':True, 'image':'canonical'}))
+    print(json.dumps({'result':{'accepted':True, 'image':'canonical'}}))
     raise SystemExit(0)
 output=pathlib.Path(args[args.index('-o')+1])
 pathlib.Path(__file__).with_suffix('.count').open('a').write('build\\n')
@@ -156,11 +156,11 @@ raise SystemExit(not linked)
     sources=[s for p in inputs['packages'] for s in p['sources']]
     for source in sources:
         if 'expected refusal' in pathlib.Path(source['file']).read_text():
-            print(json.dumps({'accepted':False,'diagnostics':[{'rule':'OWN-9','message':'refused source','primary':{'module':'std@1/values','span':{'start':0,'end':1}}}]}))
+            print(json.dumps({'result':{'accepted':False,'diagnostics':[{'rule':'OWN-9','message':'refused source','primary':{'module':'std@1/values','span':{'start':0,'end':1}}}]}}))
             raise SystemExit(2)
     assert sorted(pathlib.Path(s['file']).name for s in sources)==['core.hirsel','values.hirsel']
-    print(json.dumps({'accepted':True, 'image':'canonical'}))"""
-        self.compiler.write_text(original.replace("    print(json.dumps({'accepted':True, 'image':'canonical'}))", image))
+    print(json.dumps({'result':{'accepted':True, 'image':'canonical'}}))"""
+        self.compiler.write_text(original.replace("    print(json.dumps({'result':{'accepted':True, 'image':'canonical'}}))", image))
         row = self.rows()[1]
         self.assertTrue(row['checked'])
         self.assertTrue(row['built'])
