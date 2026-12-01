@@ -210,7 +210,7 @@ pub(super) fn exercise_factory(
         // SAFETY: the grants come from the plan of the release this image was
         // built from, and nothing else enters its Execution.
         unsafe {
-            place.serve(&mut loader.worker(), pool, grants, move |result| {
+            place.serve(runtime, &mut loader.worker(), pool, grants, move |result| {
                 ended.send(result).unwrap();
             })
         }

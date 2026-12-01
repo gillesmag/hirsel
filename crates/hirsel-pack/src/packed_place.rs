@@ -43,38 +43,15 @@ impl PackedImage {
         &self.bindings.registration
     }
 
-    fn routes(&self, rows: Vec<BoundRow>, frozen: bool) -> (Arc<Routes>, Box<[Capture]>) {
-        let mut entries = Vec::with_capacity(rows.len());
-        let mut captures = Vec::new();
-        let mut offset = 0;
-        for row in rows {
-            let capture_offset = offset;
-            if frozen {
-                // FrozenCaptures has already checked the total of these slot sizes.
-                offset += row.candidate.size as usize + row.candidate.align as usize - 1;
-            } else {
-                captures.push(Capture {
-                    address: row.capture,
-                    declarations: row.declarations,
-                });
-            }
-            entries.push(Entry {
-                capture_offset,
-                key: row.key,
-                candidate: row.candidate,
-                adapters: row.adapters,
-                bytes: row.bytes,
-                steps: row.steps,
-            });
-        }
+    fn routes(&self, entries: Vec<Entry>, n_place: u64, limit: u64) -> Arc<Routes> {
         let mut held = self.routes.lock().unwrap();
         held.retain(|r| r.strong_count() != 0);
         if let Some(routes) = held
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|r| r.entries == entries)
+            .find(|r| r.entries == entries && r.n_place == n_place && r.limit == limit)
         {
-            return (routes, captures.into());
+            return routes;
         }
         let mut by_key: Vec<_> = (0..entries.len()).collect();
         by_key.sort_unstable_by(|&a, &b| entries[a].key.cmp(&entries[b].key));
@@ -82,10 +59,40 @@ impl PackedImage {
             entries,
             by_key,
             image: self.bindings.clone(),
+            n_place,
+            limit,
         });
         held.push(Arc::downgrade(&routes));
-        (routes, captures.into())
+        routes
     }
+}
+
+/// The rows of one registration as shared entries and this table's captures.
+/// `copied` rows take their captures from a host copy at the entry's offset.
+fn entries(rows: Vec<BoundRow>, copied: bool) -> (Vec<Entry>, Box<[Capture]>) {
+    let mut entries = Vec::with_capacity(rows.len());
+    let mut captures = Vec::with_capacity(rows.len());
+    let mut offset = 0;
+    for row in rows {
+        let capture_offset = offset;
+        if copied {
+            // FrozenCaptures has already checked the total of these slot sizes.
+            offset += row.candidate.size as usize + row.candidate.align as usize - 1;
+        }
+        captures.push(Capture {
+            address: row.capture,
+            declarations: row.declarations,
+        });
+        entries.push(Entry {
+            capture_offset,
+            key: row.key,
+            candidate: row.candidate,
+            adapters: row.adapters,
+            bytes: row.bytes,
+            steps: row.steps,
+        });
+    }
+    (entries, captures.into())
 }
 
 /// An immutable row in the activation's registration order.
@@ -110,6 +117,9 @@ struct Routes {
     by_key: Vec<usize>,
     // Descriptor words in plain captures also borrow the installed image.
     image: Arc<Bindings>,
+    // What registered these rows. A dormant handoff Place registers again with them at wake.
+    n_place: u64,
+    limit: u64,
 }
 
 impl From<std::io::Error> for PackedError {
@@ -243,14 +253,18 @@ impl PackedSlot {
             unsafe {
                 activation.storage.initialize(ctx, n_place)?;
                 activation.storage.read_rows(ctx, &mut rows)?;
-                if resident.is_none()
-                    && image.bindings.handoff.is_none()
-                    && !activation.storage.keeps_registry(ctx)?
-                {
-                    frozen = FrozenCaptures::from_rows(&rows)?;
-                }
-                if frozen.is_some() {
-                    activation.storage.finish(ctx)?;
+                if resident.is_none() {
+                    let captures = if activation.storage.keeps_registry(ctx)? {
+                        None
+                    } else {
+                        FrozenCaptures::from_rows(&rows)?
+                    };
+                    // A handoff Place registers again at wake, so its table can go
+                    // even when a row's capture cannot be copied.
+                    if captures.is_some() || image.bindings.handoff.is_some() {
+                        frozen = Some(captures);
+                        activation.storage.finish(ctx)?;
+                    }
                 }
                 Ok(())
             }
@@ -261,12 +275,13 @@ impl PackedSlot {
             activation.close(worker)?;
             return Err(error);
         }
-        let (routes, captures) = image.routes(rows, frozen.is_some());
+        let (entries, captures) = entries(rows, matches!(frozen, Some(Some(_))));
+        let routes = image.routes(entries, n_place, root_limit);
         let mut lease = None;
         let instance = match frozen {
-            Some(data) => Instance::Frozen {
+            Some(captures) => Instance::Frozen {
                 execution: Arc::new(activation.execution.dormant_successor()),
-                captures: data,
+                captures,
             },
             None => {
                 if resident.is_none() {
@@ -368,9 +383,12 @@ pub struct HeadCheckout {
 }
 
 enum Instance {
+    /// The dormant form. It owns nothing in the guest.
     Frozen {
         execution: Arc<DormantExecution>,
-        captures: FrozenCaptures,
+        // None when a row's capture has guest owners. Only a handoff image freezes
+        // then, and its rows are called through its Runner after wake.
+        captures: Option<FrozenCaptures>,
     },
     Guest {
         activation: Box<Activation>,
@@ -520,8 +538,66 @@ impl PackedPlace {
         }
     }
 
+    /// Register a dormant handoff Place again, in its serving Execution, and install
+    /// the new table for the factory's one take. The rows must be the installed ones.
+    fn wake(
+        &mut self,
+        runtime: &mut ContainedWorker,
+        execution: &Arc<Execution>,
+        transfer: hirsel_code::BindingHandoff,
+    ) -> Result<(), PackedError> {
+        let Instance::Frozen { captures, .. } = &self.instance else {
+            return Err(PackedError::Activation(ActivationError::Contract));
+        };
+        let copied = captures.is_some();
+        let routes = &self.routes;
+        let mut activation = Activation {
+            lease: None,
+            execution: execution.clone(),
+            storage: Storage::new(routes.image.clone()).map_err(PackedError::Activation)?,
+            limit: routes.limit,
+        };
+        let mut rows = Vec::new();
+        let registered = bound_worker::run(runtime, execution, routes.limit, |ctx| {
+            // SAFETY: this worker is in the image's pool. All owners stay on its host stack.
+            unsafe {
+                activation.storage.initialize(ctx, routes.n_place)?;
+                activation.storage.read_rows(ctx, &mut rows)
+            }
+        })
+        .map_err(PackedError::Worker)?
+        .map_err(PackedError::Activation);
+        let (woken, captures) = entries(rows, copied);
+        let installed = registered.and_then(|()| {
+            if woken != routes.entries {
+                return Err(PackedError::Activation(ActivationError::Contract));
+            }
+            let directory = ServingDirectory {
+                routes: routes.clone(),
+                captures,
+                table: activation.storage.table() as usize,
+                transfer,
+            };
+            // SAFETY: the activation holds the table and its image, and drops the lease first.
+            Ok(unsafe { RegistrationLease::install(execution, Arc::new(directory)) }?)
+        });
+        match installed {
+            Ok(lease) => activation.lease = Some(lease),
+            Err(error) => {
+                activation.close(runtime)?;
+                return Err(error);
+            }
+        }
+        self.instance = Instance::Guest {
+            activation: Box::new(activation),
+            captures: Box::default(),
+        };
+        Ok(())
+    }
+
     /// Admit the installed factory to a running pool with its Execution's
-    /// grants. The retirement callback receives its status after its last Unit
+    /// grants. A handoff image registers again first, under its installed
+    /// allowance. The retirement callback receives its status after its last Unit
     /// and its registration have retired, and the grants are released then.
     ///
     /// # Safety
@@ -531,6 +607,7 @@ impl PackedPlace {
     /// except for its stop handle.
     pub unsafe fn serve(
         mut self,
+        runtime: &mut ContainedWorker,
         worker: &mut Worker,
         pool: &hirsel_rt_kernel::units::HostPool,
         grants: hirsel_core_rt::entry::ExecutionGrants,
@@ -552,22 +629,7 @@ impl PackedPlace {
                         .map_err(|err| PackedError::Admission(err.kind()))?;
                 }
                 if let Some(transfer) = self.routes.image.handoff {
-                    let Instance::Guest {
-                        activation,
-                        captures,
-                    } = &mut self.instance
-                    else {
-                        return Err(PackedError::Activation(ActivationError::Contract));
-                    };
-                    let directory = ServingDirectory {
-                        routes: self.routes.clone(),
-                        captures: std::mem::take(captures),
-                        table: activation.storage.table() as usize,
-                        transfer,
-                    };
-                    activation.lease = Some(unsafe {
-                        RegistrationLease::install(&execution, Arc::new(directory))
-                    }?);
+                    self.wake(runtime, &execution, transfer)?;
                 }
                 // SAFETY: the loader checked the factory ABI. The retirement callback
                 // retains the installed image and every grant through the last Unit.
@@ -612,7 +674,9 @@ impl PackedPlace {
             .map_err(|_| PackedError::Entry(Refusal::NoEntry))?;
         let index = routes.by_key[pos];
         let entry = &routes.entries[index];
-        if entry.candidate.operation.kind() != kind {
+        if entry.candidate.operation.kind() != kind
+            || matches!(self.instance, Instance::Frozen { captures: None, .. })
+        {
             return Err(PackedError::Entry(Refusal::NoEntry));
         }
         let result = worker
@@ -620,6 +684,8 @@ impl PackedPlace {
                 let capture = match &self.instance {
                     Instance::Frozen { captures, .. } => Capture {
                         address: captures
+                            .as_ref()
+                            .expect("checked above")
                             .capture(entry.capture_offset, entry.candidate.align as usize),
                         declarations: None,
                     },

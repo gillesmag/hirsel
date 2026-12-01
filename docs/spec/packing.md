@@ -1217,8 +1217,11 @@ no operands and returns an empty option when the stream is absent or already tak
 no listener grant. The packed factory takes its bindings from the startup record
 once. The handle names the activated checkout and exposes its checked registration,
 HTTP bindings, hooks and captures to Runner. The checkout pins those bindings
-through the factory's use. Registration runs once at installation, including for
-a Place that later wakes from dormancy. Only the serving endpoint may enter the factory. A request for
+through the factory's use. Registration runs once at installation. A Place whose
+factory takes its registration through `installed_bindings` registers once more when
+it wakes from dormancy, in its serving Execution and under the allowance and limit of
+its installation. The wake refuses rows that differ from the installed ones. Only the
+serving endpoint may enter the factory. A request for
 a published function cannot select either root. PACK-7 admits their combined imports
 before activation. On entry the packed endpoint pins the installed checkout. The
 factory runs on that Place’s Execution and the pin covers its return or contained
@@ -1236,9 +1239,11 @@ checkout. Publication compares the slot version with the staged predecessor. A
 stale candidate releases its captures and leaves the current checkout callable.
 
 A registration whose admitted factory closure reaches `installed_bindings` keeps its
-own Registry live in its Execution. Its generation reclaims the Registry after its
-last Unit retires. Only dormant Places count toward G8c. Each such generation holds
-one lease in its Execution. An Execution holds the current lease and at most one
+own Registry live in its Execution from its wake. Its generation reclaims the Registry
+after its last Unit retires. While dormant it holds no Registry and takes the same
+frozen form as every other dormant Place, and it counts toward G8c. A row whose capture
+has guest owners is then callable only through the Place's Runner after the wake. Each
+serving generation holds one lease in its Execution. An Execution holds the current lease and at most one
 other, either a staged candidate or a draining predecessor, and refuses a second
 stage. The resident Runner takes a staged candidate's typed owners once, through
 `installed_bindings`, and only when the candidate's handoff type equals the current
@@ -1280,8 +1285,8 @@ tables at once. Their directory is allocated at the first adoption and adds noth
 to the frozen instance or to a dormant Place. A Runner call finds its lease or its
 adopted table without taking a lock.
 
-The launcher keeps a stop handle for each installed Place. For a registration
-whose captures freeze into host storage, that handle names the dormant successor.
+The launcher keeps a stop handle for each installed Place. For a dormant Place
+that handle names the dormant successor.
 Taking the handle or checking for a stop leaves the Place dormant. A Kill before
 its first call reaches the same execution that a concurrent first call would
 enter. A sibling checkout has its own stop domain.
@@ -1403,7 +1408,8 @@ grant disposal, metered bulk operations, stack refusal, capped compilation, life
 cause stability, stop isolation, accounting and replay.
 
 G8c counts the resident delta for 50,000 dormant sync/dispatch Places above the same
-warmed pool with the shared image installed. Count slot arrays, indexes, instance-owned
+warmed pool with the shared image installed, once for an image without a handoff and
+once for an image with one. Count slot arrays, indexes, instance-owned
 allocations, execution/grant backing, allocator slack and committed worker growth.
 Exclude only the shared image paid once. The target is at most 512 B per Place and
 25 MiB total on both 4 KiB Linux and 16 KiB Apple Silicon. The 64-byte hot slot in the

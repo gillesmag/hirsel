@@ -200,16 +200,26 @@ fn read_place(
 
 fn place_installer() -> &'static hirsel_code::ServingInstaller {
     static LOADER: OnceLock<&'static hirsel_code::ServingInstaller> = OnceLock::new();
-    LOADER.get_or_init(|| {
-        hirsel_pack::start_serving(hirsel_pack::config(
-            0,
-            Mask::PROVIDER,
-            256 << 20,
-            256 << 20,
-            hirsel_compiler::DEFAULT_RETIRED_BYTES,
-        ))
-        .unwrap()
-    })
+    LOADER.get_or_init(|| installer(Mask::PROVIDER))
+}
+
+/// A factory that serves through `runner.serve_installed` reads its launch words, which
+/// the PACK-7 serving mask refuses.
+fn launch_installer() -> &'static hirsel_code::ServingInstaller {
+    use hirsel_mod::Class::{Launch, Metered, Provider, Pure, Task};
+    static LOADER: OnceLock<&'static hirsel_code::ServingInstaller> = OnceLock::new();
+    LOADER.get_or_init(|| installer(Mask::of(&[Pure, Metered, Task, Provider, Launch])))
+}
+
+fn installer(mask: Mask) -> &'static hirsel_code::ServingInstaller {
+    hirsel_pack::start_serving(hirsel_pack::config(
+        0,
+        mask,
+        256 << 20,
+        256 << 20,
+        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+    ))
+    .unwrap()
 }
 
 #[test]
