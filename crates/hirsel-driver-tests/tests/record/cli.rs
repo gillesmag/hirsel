@@ -12,6 +12,10 @@ fn law_observation_preserves_native_observations() {
         let (status, stdout, stderr) = law.run(&args);
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
         let mut json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        // `--laws` adds its own report and columns; the rest is the native run's.
+        if !flags.is_empty() {
+            assert!(json.as_object_mut().unwrap().remove("reach").is_some());
+        }
         let rows = json["tests"].as_array_mut().unwrap();
         assert_eq!(rows.len(), 4);
         assert_eq!(rows.iter().filter(|r| r["passed"] == true).count(), 3);
@@ -21,6 +25,7 @@ fn law_observation_preserves_native_observations() {
             if !flags.is_empty() {
                 assert_eq!(row.remove("laws").unwrap().as_array().unwrap().len(), 1);
                 row.remove("law_strength");
+                assert!(row.remove("reach").is_some());
             }
         }
         (json, stderr)
