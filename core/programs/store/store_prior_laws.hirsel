@@ -862,8 +862,9 @@ fn directory_overwrite_images() -> Result[(), Error] {
         let Some((leaf, slot, location)) = head_directory.lookup(bank, root, 1, inner) else {
             return Error(Missing("S4 throughput: stale slot hid the shifted row"))
         }
-        if !location.walked || page_layout.value_at(leaf, slot) != page_layout.lookup(root, inner) {
-            return Error(Missing("S4 throughput: stale leaf stamp did not select the root walk"))
+        if page_layout.value_at(leaf, slot) != page_layout.lookup(root, inner) {
+            return Error(Missing(
+                "S4 throughput: the directory of the older root found another row"))
         }
         (page_layout.slot_prior(page_layout.image_of(leaf), slot), location.path)
     }

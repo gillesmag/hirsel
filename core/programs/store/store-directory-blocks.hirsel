@@ -139,6 +139,68 @@ pub fn push[T: shareable + send](mut blocks: Blocks[T], take block: T) {
     blocks.size += 1
 }
 
+// A node that only this draft holds is a copy the draft made. Dropping it
+// takes it out of the copies the draft introduces.
+fn discard_node[T: shareable + send](take node: Arc[Node[T]], mut copied: Inline[u64, 2]) {
+    match arc.try_unwrap(take node) {
+        Error(_) => {},
+        Ok(Block(_)) => {
+            copied[0] -= 1
+        },
+        Ok(Children(take kids, _)) => {
+            copied[1] -= 1
+            for take child in take kids {
+                discard_node(take child, mut copied)
+            }
+        },
+    }
+}
+
+fn pop_node[T: shareable + send](mut node: Arc[Node[T]], shift: u64, index: u64, mut copied: Inline[
+    u64, 2]) {
+    make_private(mut node, mut copied)
+    let _ = option.unwrap(arc.with_unique(mut node, scoped fn(mut held: Node[T]) {
+        if let Children(mut kids, _) = held {
+            if index & ((1u64 << shift) - 1) == 0 {
+                discard_node(option.unwrap(list.pop(mut kids)), mut copied)
+            } else {
+                pop_node(mut kids[(index >> shift) & (RADIX - 1)], int.saturating_sub(shift,
+                    RADIX_BITS), index, mut copied)
+            }
+        } else {
+            fail("pop requires a directory branch")
+        }
+    }))
+}
+
+// Remove the last block. A draft that pushed a block must not pop one: the
+// copy counts cover only nodes that the previous version also had.
+pub fn pop[T: shareable + send](mut blocks: Blocks[T]) {
+    let index = blocks.size - 1
+    blocks.size = index
+    let Some(take root) = replace(mut blocks.root, None) else {
+        fail("pop requires a directory block")
+    }
+    if index == 0 {
+        discard_node(take root, mut blocks.copied)
+        return ()
+    }
+    if blocks.height > height_for(index) {
+        // The first child holds every block that remains.
+        let first = match root {
+            Children(kids, _) => arc.share(kids[0u64]),
+            Block(_) => fail("pop requires a directory branch"),
+        }
+        blocks.height -= 1
+        blocks.root = Some(take first)
+        discard_node(take root, mut blocks.copied)
+        return ()
+    }
+    let mut held = take root
+    pop_node(mut held, root_shift(blocks.height), index, mut blocks.copied)
+    blocks.root = Some(take held)
+}
+
 fn try_edit_node[T: shareable + send, R](mut node: Arc[Node[T]], shift: u64, index: u64,
     mut copied: Inline[u64, 2], work: scoped fn(mut T) -> R) -> Option[R] {
     arc.with_unique(mut node, scoped fn(mut held: Node[T]) -> R {
@@ -206,7 +268,8 @@ pub fn introduced[T: shareable + send](blocks: Blocks[T], previous: Blocks[T], e
         extra_leaf))
     let previous_bytes = option.unwrap(storage(previous.size, previous.height, bytes[Node[T]],
         extra_leaf))
-    current_bytes - previous_bytes + copied
+    // A version with fewer blocks adds only its copies.
+    int.saturating_sub(current_bytes, previous_bytes) + copied
 }
 
 pub fn node_width[T: shareable + send](_blocks: Blocks[T]) -> u64 {

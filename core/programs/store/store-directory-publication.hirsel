@@ -21,7 +21,7 @@ fn directory_sum(base: u64, increment: Option[u64]) -> Result[u64, Error] {
 
 fn directory_shape(root: Arc[page_layout.Page]) -> Result[head_directory.Shape, Error] {
     if page_layout.count(page_layout.image_of(root)) == 0 {
-        return Ok(head_directory.Shape(rows: 0, leaves: 0))
+        return Ok(head_directory.Shape(rows: 0))
     }
     let measured = failure_result_from_rep(types.capacity(bound bytes head_directory.walk_bytes() {
         head_directory.measure(root)
@@ -61,31 +61,24 @@ fn directory_room(db: Db, requested: u64, private_bytes: u64) -> Result[(), Erro
     fund_directory(requested, paid)
 }
 
-fn prepare_root_bank(db: Db, slot: u64, root: Arc[page_layout.Page]) -> Result[head_directory.Bank,
-    Error] {
-    let shape = directory_shape(root)?
-    let remaining = pages.directory_used(db.holders) - head_directory.reserved(pages.holder_heads(
-        db.holders)[slot].bank)
-    directory_room(db, directory_sum(remaining, head_directory.credit(shape.rows))?, 0)?
-    directory_build(root, shape)
-}
-
-fn prepare_edited_bank(db: Db, slot: u64, root: Arc[page_layout.Page], rows: pages.DataRows,
-    first: u64, matching_base: bool) -> Result[head_directory.Replacement, Error] {
+// None keeps the head's bank: the commit added no key and removed none.
+fn prepare_edited_bank(db: Db, slot: u64, root: Arc[page_layout.Page], rows: pages.DataRows) ->
+    Result[Option[head_directory.Replacement], Error] {
     let head = pages.holder_heads(db.holders)[slot]
-    if matching_base && !pages.draft_has_chunks(rows) {
-        let candidate = disk_allocation(scoped fn() -> Result[Option[head_directory.Bank], Error] {
-            Ok(head_directory.patch_blocks(head.bank, head.roots.collections.root, root, rows,
-                first))
-        })?
-        if let Some(take bank) = take candidate {
-            let remaining = pages.directory_used(db.holders) - head_directory.reserved(head.bank)
-            directory_room(db, directory_sum(remaining, Some(head_directory.reserved(bank)))?,
-                head_directory.introduced(bank))?
-            return Ok(head_directory.patched(take bank))
-        }
+    let patched = disk_allocation(scoped fn() -> Result[Option[Option[head_directory.Replacement]],
+        Error] {
+        Ok(head_directory.patch(head.bank, head.roots.collections.root, root, rows))
+    })?
+    let Some(take change) = take patched else {
+        return Error(Limit(Ids))
     }
-    Ok(head_directory.rebuilt(prepare_root_bank(db, slot, root)?))
+    if let Some(replacement) = change {
+        let bank = head_directory.candidate(replacement)
+        let remaining = pages.directory_used(db.holders) - head_directory.reserved(head.bank)
+        directory_room(db, directory_sum(remaining, Some(head_directory.reserved(bank)))?,
+            head_directory.introduced(bank))?
+    }
+    Ok(take change)
 }
 
 fn prepare_head_slots(mut db: Db, credit: u64) -> Result[Option[pages.HeadSlots], Error] {

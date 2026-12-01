@@ -1081,8 +1081,6 @@ const TW_IMAGE: u64 = 4
 
 const TW_EVENT: u64 = 5
 
-const TW_STALE: u64 = 6
-
 const TWIN_SEEDS: Inline[u64, 4] =[3910, 3911, 3912, 3913]
 
 fn twin_site(k: u64) -> String {
@@ -1092,8 +1090,7 @@ fn twin_site(k: u64) -> String {
         2 => "a pin of the edited head's version",
         3 => "a commit on a followed head",
         4 => "a published head image replaced at each commit",
-        5 => "a pre-event Snapshot dropped after its commit",
-        _ => "a stale binding rejected before a root walk",
+        _ => "a pre-event Snapshot dropped after its commit",
     }
 }
 
@@ -1109,13 +1106,13 @@ type TwinNemesis {
     feeds: List[(u32, Latest[Snapshot])],
     publishing: bool,
     published: Option[TwinHeld],
-    reach: Inline[u64, 7]
+    reach: Inline[u64, 6]
 }
 
 type TwinTrace {
     lines: List[String],
     disks: List[Map[String, Bytes]],
-    reach: Inline[u64, 7]
+    reach: Inline[u64, 6]
 }
 
 type TwinPut {
@@ -1359,23 +1356,6 @@ fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
     Ok(take files)
 }
 
-// Reading a cached slot after its leaf stamp changed must walk the current tree.
-fn twin_walked(head: pages.Head, id: u32, k: u64) -> bool {
-    let key = types.key_word(k)
-    let prefix = result.unwrap(catalog.prefix(id))
-    let Some((HotPage(root), 0)) = page_layout.collection_residency(head.roots.collections.root,
-        prefix) else {
-        return false
-    }
-    if let Some((leaf, slot, location)) = head_directory.lookup(head.bank, root, id, key) {
-        if location.walked && page_layout.value_at(leaf, slot) != page_layout.lookup(root, key) {
-            fail("S4 throughput: stale binding returned a different row from the current head")
-        }
-        return location.walked
-    }
-    false
-}
-
 // One commit of 1 to 3 rows on head `slot`. Both runs first find the exact
 // step and byte grants the call needs, then commit under exactly that step
 // grant, so a charge that depended on a holder shows as a different grant or
@@ -1479,18 +1459,13 @@ fn twin_commit(mut db: Db, rows: Table[u64, Bytes], slot: u64, edits: List[(u64,
             if pin_holds {
                 by[TW_PIN] = true
             }
-            for k in TW_SNAPSHOT .. TW_STALE {
+            for k in TW_SNAPSHOT ..= TW_EVENT {
                 if k != TW_FOLLOW && by[k] && !root_alone {
                     n.reach[k] += 1
                 }
             }
             if followed {
                 n.reach[TW_FOLLOW] += 1
-            }
-            for (k, _) in edits {
-                if twin_walked(pages.holder_heads(db.holders)[slot], rows.id, k) {
-                    n.reach[TW_STALE] += 1
-                }
             }
             if root_alone && !followed {
                 n.reach[TW_PLAIN] += 1
@@ -1530,12 +1505,12 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
     let mut g = std.rand.new(seed, 3910)
     let mut nemesis: Option[TwinNemesis] = if beside {
         Some(TwinNemesis(g: std.rand.new(seed, 3911), held: list.new(), feeds: list.new(),
-            publishing: false, published: None, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]))
+            publishing: false, published: None, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64]))
     } else {
         None
     }
     let mut trace = TwinTrace(lines: list.new(), disks: list.new(), reach: [0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64])
+        0u64, 0u64])
     let (clean, clean_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
         CSIM_ROOM)
     host.mkdir(clean, "s") ?=> |_| "sharing twin: setup mkdir failed"
@@ -1724,22 +1699,22 @@ fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), St
     Ok(())
 }
 
-fn twin_seed(tasks: Tasks, seed: u64, mut reach: Inline[u64, 7]) -> Result[(), String] waits {
+fn twin_seed(tasks: Tasks, seed: u64, mut reach: Inline[u64, 6]) -> Result[(), String] waits {
     let alone = twin_run(tasks, seed, false)?
     let beside = twin_run(tasks, seed, true)?
     twin_compare(seed, alone, beside)?
-    for k in 0u64 .. 7 {
+    for k in 0u64 .. 6 {
         reach[k] += beside.reach[k]
     }
     Ok(())
 }
 
 fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
-    let mut reach: Inline[u64, 7] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let mut reach: Inline[u64, 6] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     for seed in TWIN_SEEDS {
         twin_seed(tasks, seed, mut reach)?
     }
-    for k in 0u64 .. 7 {
+    for k in 0u64 .. 6 {
         if !std.prop.sometimes(twin_site(k), reach[k] != 0) {
             let mut text = string.from("sharing twin: no in-place commit met ")
             string.push(mut text, twin_site(k))
@@ -1748,7 +1723,7 @@ fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
         }
     }
     if let Some(seed) = extra {
-        let mut unused: Inline[u64, 7] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        let mut unused: Inline[u64, 6] =[0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
         twin_seed(tasks, seed, mut unused)?
     }
     Ok(())

@@ -1,7 +1,10 @@
-pub opaque type Bank: shareable + send = EmptyBank | NarrowBank(Arc[BankColumns[u32]])
-    | NarrowBlocks(Arc[BlockBank[u32]]) | WideBlocks(Arc[BlockBank[u64]])
+pub opaque type Bank: shareable + send = EmptyBank | FlatBank(Arc[FlatRows]) | NarrowBlocks(Arc[
+    BlockBank[u32]]) | WideBlocks(Arc[BlockBank[u64]])
 
-type BankColumns[I: plain + shareable + send]: shareable + send {
+// The logical credit of a head (STORE-SPEC §1.1 "Head directory") prices
+// these columns for each slot. No bank stores them: a bank keeps two index
+// columns and one hash column, which cost less than the credit.
+type CreditColumns[I: plain + shareable + send]: shareable + send {
     buckets: List[I],
     links: List[I],
     row_leaves: List[I],
@@ -14,6 +17,15 @@ type BankColumns[I: plain + shareable + send]: shareable + send {
     leaf_count: u64,
     free_row: u64,
     bucket_mask: u64
+}
+
+// Up to 256 rows, each the low half of a key hash. The bucket count is a power
+// of two, rows 1 to `row_count` are in use, and a link of zero ends a chain.
+type FlatRows: shareable + send {
+    buckets: List[u32],
+    links: List[u32],
+    hashes: List[u32],
+    row_count: u64
 }
 
 const SLOT_GROUP: u64 = 256
@@ -55,10 +67,7 @@ fn wide_index(index: u64) -> u64 {
     index
 }
 
-pub fn bank_bytes(capacity: u64, leaf_capacity: u64) -> Option[u64] {
-    if leaf_capacity > capacity || capacity_for(capacity) != Some(capacity) {
-        return None
-    }
+fn credit_bytes(capacity: u64) -> Option[u64] {
     if capacity == 0 {
         return Some(0)
     }
@@ -67,40 +76,76 @@ pub fn bank_bytes(capacity: u64, leaf_capacity: u64) -> Option[u64] {
     } else {
         bytes[u64]
     }
-    let header = charge.counted(bytes[BankColumns[u32]])?
+    let header = charge.counted(bytes[CreditColumns[u32]])?
     let indices = int.checked_mul(charge.seq(width, capacity)?, 3)?
     let row_words = int.checked_mul(charge.seq(bytes[u16], capacity)?, 2)?
-    let leaves = charge.seq(bytes[(u64, u64)], leaf_capacity)?
-    let collections = charge.seq(bytes[u32], leaf_capacity)?
-    let routes = charge.seq(bytes[u64], leaf_capacity)?
+    let leaves = charge.seq(bytes[(u64, u64)], capacity)?
+    let collections = charge.seq(bytes[u32], capacity)?
+    let routes = charge.seq(bytes[u64], capacity)?
     let rows = int.checked_add(indices, row_words)?
     let leaf_columns = int.checked_add(int.checked_add(leaves, collections)?, routes)?
     int.checked_add(header, int.checked_add(rows, leaf_columns)?)
 }
 
 pub fn credit(rows: u64) -> Option[u64] {
-    let capacity = capacity_for(rows)?
-    bank_bytes(capacity, capacity)
+    credit_bytes(capacity_for(rows)?)
 }
 
-// FNV-1a, folding the upper bits into the bucket bits at the end.
+fn flat_bytes(capacity: u64) -> Option[u64] {
+    let header = charge.counted(bytes[FlatRows])?
+    int.checked_add(header, int.checked_mul(charge.seq(bytes[u32], capacity)?, 3)?)
+}
+
+fn fold(hash: u64, word: u64) -> u64 {
+    let mixed = int.wrapping_mul(hash ^ word, 0x9e3779b97f4a7c15)
+    mixed ^ (mixed >> 32)
+}
+
+// One multiply for each eight key bytes. The prefix and suffix are read as one
+// string, so a key has the same hash however a leaf divides it.
 fn key_hash(collection: u32, prefix: Bytes, suffix: Bytes) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64
-    for digit in 0u32 .. 4 {
-        let byte: u64 = int.widen((collection >> (24 - 8 * digit)) & 255)
-        hash = int.wrapping_mul(hash ^ byte, 0x100000001b3)
+    let id: u64 = int.widen(collection)
+    let head = list.len(prefix)
+    let tail = list.len(suffix)
+    let mut hash = fold(0xcbf29ce484222325, id)
+    let mut at = 0u64
+    while at + 8 <= head limit head {
+        let word: u64 = list.word_le(prefix, at)
+        hash = fold(hash, word)
+        at += 8
     }
-    for byte in prefix {
-        hash = int.wrapping_mul(hash ^ int.widen(byte), 0x100000001b3)
+    let mut word = 0u64
+    let mut filled = 0u64
+    while at < head limit head {
+        let byte: u64 = int.widen(prefix[at])
+        word |= byte << (8 * filled)
+        filled += 1
+        at += 1
     }
-    for byte in suffix {
-        hash = int.wrapping_mul(hash ^ int.widen(byte), 0x100000001b3)
+    let mut from = 0u64
+    while filled != 0 && filled < 8 && from < tail limit 8 {
+        let byte: u64 = int.widen(suffix[from])
+        word |= byte << (8 * filled)
+        filled += 1
+        from += 1
     }
-    hash ^ (hash >> 32)
-}
-
-fn fingerprint(hash: u64) -> u16 {
-    int.truncate(hash >> 48)
+    if filled == 8 {
+        hash = fold(hash, word)
+        word = 0
+        filled = 0
+    }
+    while from + 8 <= tail limit tail {
+        let whole: u64 = list.word_le(suffix, from)
+        hash = fold(hash, whole)
+        from += 8
+    }
+    while from < tail limit tail {
+        let byte: u64 = int.widen(suffix[from])
+        word |= byte << (8 * filled)
+        filled += 1
+        from += 1
+    }
+    fold(fold(hash, word), head + tail)
 }
 
 type WalkFrame {
@@ -138,20 +183,6 @@ fn next_leaf(mut stack: List[WalkFrame], depth: u64) -> Option[Arc[page_layout.P
     None
 }
 
-fn leaf_route(stack: List[WalkFrame], depth: u64) -> u64 {
-    let ancestors = list.len(stack) - depth
-    if ancestors >= 4 {
-        return 0
-    }
-    // A terminal 1 marks the digit to replace with the leaf slot.
-    let mut route = 1u64 << (16 * ancestors)
-    for i in 0u64 .. ancestors {
-        let child = stack[depth + i].remaining
-        route |= (child + 1) << (16 * i)
-    }
-    route
-}
-
 fn collection_id(image: page_layout.Image, slot: u64) -> u32 {
     let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
     let mut id = 0u32
@@ -165,7 +196,7 @@ fn collection_id(image: page_layout.Image, slot: u64) -> u32 {
 }
 
 fn walk_leaves(root: Arc[page_layout.Page], mut stack: List[WalkFrame], visit: scoped fn(Arc[
-    page_layout.Page], u32, u64, u64) -> Option[()]) -> Option[()] {
+    page_layout.Page], u32) -> Option[()]) -> Option[()] {
     push_frame(mut stack, arc.share(root))
     // Unbounded: walks a cursor until its rows run out.
     while let Some(take map_leaf) = next_leaf(mut stack, 0) forever {
@@ -179,15 +210,10 @@ fn walk_leaves(root: Arc[page_layout.Page], mut stack: List[WalkFrame], visit: s
                 let collection = option.unwrap(page_layout.child(map_leaf, slot))
                 let id = collection_id(image, slot)
                 let depth = list.len(stack)
-                let (total, _) = page_layout.totals(collection)
-                let mut first = total
                 push_frame(mut stack, take collection)
                 // Unbounded: walks a cursor until its rows run out.
                 while let Some(take leaf) = next_leaf(mut stack, depth) forever {
-                    if page_layout.count(page_layout.image_of(leaf)) != 0 {
-                        first -= page_layout.count(page_layout.image_of(leaf))
-                        visit(leaf, id, leaf_route(stack, depth), first)?
-                    }
+                    visit(leaf, id)?
                 }
             }
         }
@@ -195,55 +221,75 @@ fn walk_leaves(root: Arc[page_layout.Page], mut stack: List[WalkFrame], visit: s
     Some(())
 }
 
-fn insert_leaf[I: plain + shareable + send](mut bank: BankColumns[I], leaf: Arc[page_layout.Page],
-    collection: u32, route: u64, first: u64, hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(
-    u64) -> I) -> Option[()] {
-    let leaf_number = int.checked_add(bank.leaf_count, 1)?
-    list.push(mut bank.bindings, (first, page_layout.stamp(page_layout.image_of(leaf))))
-    list.push(mut bank.collections, collection)
-    list.push(mut bank.routes, route)
-    bank.leaf_count = leaf_number
-    let image = page_layout.image_of(leaf)
-    let mut slot = page_layout.count(image)
-    while slot > 0 limit slot {
-        slot -= 1
-        let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
-        let hash = hash_key(collection, prefix, suffix)
-        let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
-        let row = int.checked_add(bank.row_count, 1)?
-        list.push(mut bank.links, bank.buckets[bucket])
-        list.push(mut bank.row_leaves, encode(leaf_number))
-        list.push(mut bank.row_slots, int.truncate(slot))
-        list.push(mut bank.fingerprints, fingerprint(hash))
-        bank.buckets[bucket] = encode(row)
-        bank.row_count = row
-    }
-    Some(())
+fn flat_new(capacity: u64) -> FlatRows {
+    let mut buckets: List[u32] = list.with_capacity(capacity)
+    let mut links: List[u32] = list.with_capacity(capacity)
+    let mut hashes: List[u32] = list.with_capacity(capacity)
+    list.fill(mut buckets, capacity, 0u32)
+    list.fill(mut links, capacity, 0u32)
+    list.fill(mut hashes, capacity, 0u32)
+    FlatRows(buckets: take buckets, links: take links, hashes: take hashes, row_count: 0)
 }
 
-fn build_columns[I: plain + shareable + send](root: Arc[page_layout.Page], mut stack: List[
-    WalkFrame], capacity: u64, leaf_capacity: u64, hash_key: fn(u32, Bytes, Bytes) -> u64,
-    encode: fn(u64) -> I) -> Option[Arc[BankColumns[I]]] {
-    let mut bank: BankColumns[I] = BankColumns(buckets: list.with_capacity(capacity),
-        links: list.with_capacity(capacity), row_leaves: list.with_capacity(capacity),
-        row_slots: list.with_capacity(capacity), fingerprints: list.with_capacity(capacity),
-        bindings: list.with_capacity(leaf_capacity), collections: list.with_capacity(leaf_capacity),
-        routes: list.with_capacity(leaf_capacity), row_count: 0, leaf_count: 0, free_row: 0,
-        bucket_mask: int.next_power_of_two(capacity) - 1)
-    let zero = encode(0)
-    list.fill(mut bank.buckets, capacity, zero)
-    // Prepending a reverse ordered walk leaves each chain in full-key order.
-    walk_leaves(root, mut stack, scoped fn(leaf, collection, route, first) {
-        insert_leaf(mut bank, leaf, collection, route, first, hash_key, encode)
-    })?
-    if bank.row_count < capacity {
-        bank.free_row = int.checked_add(bank.row_count, 1)?
-        for vacant in bank.free_row .. capacity {
-            list.push(mut bank.links, encode(int.checked_add(vacant, 1u64)?))
+fn flat_bucket(flat: FlatRows, hash: u32) -> u64 {
+    widen_index(hash) & (list.len(flat.buckets) - 1)
+}
+
+fn flat_insert(mut flat: FlatRows, hash: u32) {
+    let bucket = flat_bucket(flat, hash)
+    let at = flat.row_count
+    flat.links[at] = flat.buckets[bucket]
+    flat.hashes[at] = hash
+    flat.buckets[bucket] = narrow_index(at + 1)
+    flat.row_count = at + 1
+}
+
+fn flat_holds(flat: FlatRows, hash: u32) -> bool {
+    let mut row = widen_index(flat.buckets[flat_bucket(flat, hash)])
+    // Unbounded: follows a row chain to its end.
+    while row != 0 forever {
+        if flat.hashes[row - 1] == hash {
+            return true
         }
-        list.push(mut bank.links, zero)
+        row = widen_index(flat.links[row - 1])
     }
-    Some(arc.new(take bank))
+    false
+}
+
+// A bank is a multiset of key hashes. A draft collects one before it is
+// shared: `build` fills it from the pages, a patch from another bank's rows.
+type Draft = FlatDraft(FlatRows) | NarrowDraft(BlockBank[u32]) | WideDraft(BlockBank[u64])
+
+fn new_draft(rows: u64) -> Option[Draft] {
+    let capacity = capacity_for(rows)?
+    if capacity <= SLOT_GROUP {
+        return Some(FlatDraft(flat_new(capacity)))
+    }
+    if narrow_capacity(capacity) {
+        Some(NarrowDraft(sized_blocks(capacity, narrow_index)))
+    } else {
+        Some(WideDraft(sized_blocks(capacity, wide_index)))
+    }
+}
+
+fn draft_insert(mut draft: Draft, hash: u64) {
+    match draft {
+        FlatDraft(mut flat) => flat_insert(mut flat, narrow_index(hash)),
+        NarrowDraft(mut blocks) => block_insert(mut blocks, hash, narrow_index),
+        WideDraft(mut blocks) => block_insert(mut blocks, hash, wide_index),
+    }
+}
+
+fn seal(take draft: Draft) -> Bank {
+    match take draft {
+        FlatDraft(take flat) => if flat.row_count == 0 {
+            EmptyBank
+        } else {
+            FlatBank(arc.new(take flat))
+        },
+        NarrowDraft(take blocks) => NarrowBlocks(seal_blocks(take blocks)),
+        WideDraft(take blocks) => WideBlocks(seal_blocks(take blocks)),
+    }
 }
 
 pub fn build(root: Arc[page_layout.Page]) -> Option[Bank] {
@@ -257,35 +303,35 @@ pub fn build_with_hash(root: Arc[page_layout.Page], hash_key: fn(u32, Bytes, Byt
 }
 
 pub type Shape {
-    rows: u64,
-    leaves: u64
+    rows: u64
 }
 
 pub fn shape_bytes(shape: Shape) -> Option[u64] {
     let capacity = capacity_for(shape.rows)?
+    if capacity == 0 {
+        return Some(0)
+    }
     if capacity <= SLOT_GROUP {
-        return bank_bytes(capacity, shape.leaves)
+        return flat_bytes(capacity)
     }
     if narrow_capacity(capacity) {
-        block_price(new_block_bank(0u32), capacity, shape.leaves)
+        block_price(new_block_bank(0u32), capacity)
     } else {
-        block_price(new_block_bank(0u64), capacity, shape.leaves)
+        block_price(new_block_bank(0u64), capacity)
     }
 }
 
 pub fn measure(root: Arc[page_layout.Page]) -> Option[Shape] {
     if page_layout.count(page_layout.image_of(root)) == 0 {
-        return Some(Shape(rows: 0, leaves: 0))
+        return Some(Shape(rows: 0))
     }
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
     let mut rows = 0u64
-    let mut leaves = 0u64
-    walk_leaves(root, mut stack, scoped fn(leaf, _collection, _route, _first) {
+    walk_leaves(root, mut stack, scoped fn(leaf, _collection) {
         rows = int.checked_add(rows, page_layout.count(page_layout.image_of(leaf)))?
-        leaves = int.checked_add(leaves, 1)?
         Some(())
     })?
-    Some(Shape(rows, leaves))
+    Some(Shape(rows))
 }
 
 pub fn materialize(root: Arc[page_layout.Page], shape: Shape) -> Option[Bank] {
@@ -294,30 +340,27 @@ pub fn materialize(root: Arc[page_layout.Page], shape: Shape) -> Option[Bank] {
 
 fn build_measured(root: Arc[page_layout.Page], shape: Shape, hash_key: fn(u32, Bytes, Bytes) ->
     u64) -> Option[Bank] {
-    let Shape(rows, leaves) = shape
-    if rows == 0 {
+    if shape.rows == 0 {
         return Some(EmptyBank)
     }
-    let capacity = capacity_for(rows)?
-    if capacity > SLOT_GROUP {
-        if narrow_capacity(capacity) {
-            return Some(NarrowBlocks(build_blocks(root, shape, capacity, hash_key, narrow_index)?))
-        }
-        return Some(WideBlocks(build_blocks(root, shape, capacity, hash_key, wide_index)?))
-    }
+    let mut draft = new_draft(shape.rows)?
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
-    let _ = bank_bytes(capacity, leaves)?
-    Some(NarrowBank(build_columns(root, mut stack, capacity, leaves, hash_key, narrow_index)?))
+    walk_leaves(root, mut stack, scoped fn(leaf, collection) {
+        let image = page_layout.image_of(leaf)
+        for slot in 0u64 .. page_layout.count(image) {
+            let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
+            draft_insert(mut draft, hash_key(collection, prefix, suffix))
+        }
+        Some(())
+    })?
+    Some(seal(take draft))
 }
 
 pub type Location: key {
-    path: page_inline.RowPath,
-    walked: bool
+    path: page_inline.RowPath
 }
 
 // Resolve the key and capture its collection-relative route in the same descent.
-// The transaction's step grant covers this work whether the cached stamp is
-// current or stale. A stale slot cannot change the path passed to the planner.
 fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64) -> Option[(View[
     Arc[page_layout.Page]], u64, u64)] in root {
     let image = page_layout.image_of(root)
@@ -344,87 +387,55 @@ fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64
     }
 }
 
-// A cached slot in a current leaf still needs the complete key comparison:
-// fingerprints collide. A changed stamp makes the rooted search authoritative.
-fn check_slot(root: Arc[page_layout.Page], key: Bytes, hint_slot: u64, stamp: u64) -> Option[(View[
-    Arc[page_layout.Page]], u64, Location)] in root {
-    let (leaf, slot, route) = walk_position(root, key, 0, 0)?
-    let changed = page_layout.stamp(page_layout.image_of(leaf)) != stamp
-    let same_row = hint_slot == slot
-    if !same_row && !changed {
+fn holds(bank: Bank, hash: u64) -> bool {
+    match bank {
+        EmptyBank => false,
+        FlatBank(flat) => flat_holds(flat, narrow_index(hash)),
+        NarrowBlocks(blocks) => block_holds(blocks, hash, narrow_index, widen_index),
+        WideBlocks(blocks) => block_holds(blocks, hash, wide_index, wide_index),
+    }
+}
+
+// The bank answers only whether a key with this hash is in the head, and never
+// misses one that is. The descent from `root`, the key's collection, finds the row.
+pub fn lookup_hashed(bank: Bank, root: Arc[page_layout.Page], key: Bytes, hash: u64) -> Option[(
+    View[Arc[page_layout.Page]], u64, Location)] in root {
+    if !holds(bank, hash) {
         return None
     }
-    Some((leaf, slot, Location(path: page_inline.row_path(route, slot), walked: changed)))
-}
-
-fn narrow_value(bank: BankColumns[u32], root: Arc[page_layout.Page], collection: u32, key: Bytes,
-    hash: u64) -> Option[(View[Arc[page_layout.Page]], u64, Location)] in root {
-    let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
-    let mark = fingerprint(hash)
-    let mut row = widen_index(bank.buckets[bucket])
-    // Unbounded: follows a block row chain to its end.
-    while row != 0 forever {
-        let index = row - 1
-        let n = widen_index(bank.row_leaves[index]) - 1
-        if bank.fingerprints[index] == mark && bank.collections[n] == collection {
-            let route = bank.routes[n]
-            let (first, stamp) = bank.bindings[n]
-            let slot: u64 = int.widen(bank.row_slots[index])
-            let expected = if route == 0 {
-                match page_layout.leaf_at_rank(root, first) {
-                    Some(leaf) if page_layout.stamp(page_layout.image_of(leaf)) == stamp => stamp,
-                    _ => 0u64,
-                }
-            } else {
-                stamp
-            }
-            if let Some(found) = check_slot(root, key, slot, expected) {
-                return Some(found)
-            }
-        }
-        row = widen_index(bank.links[index])
-    }
-    None
-}
-
-pub fn lookup_hashed(bank: Bank, root: Arc[page_layout.Page], collection: u32, key: Bytes,
-    hash: u64) -> Option[(View[Arc[page_layout.Page]], u64, Location)] in root {
-    match bank {
-        EmptyBank => None,
-        NarrowBank(columns) => narrow_value(columns, root, collection, key, hash),
-        NarrowBlocks(b) => block_value(b, root, collection, key, hash, narrow_index, widen_index),
-        WideBlocks(b) => block_value(b, root, collection, key, hash, wide_index, wide_index),
-    }
+    let (leaf, slot, route) = walk_position(root, key, 0, 0)?
+    Some((leaf, slot, Location(path: page_inline.row_path(route, slot))))
 }
 
 pub fn lookup(bank: Bank, root: Arc[page_layout.Page], collection: u32, key: Bytes) -> Option[(View[
     Arc[page_layout.Page]], u64, Location)] in root {
-    lookup_hashed(bank, root, collection, key, key_hash(collection, key, b""))
+    lookup_hashed(bank, root, key, key_hash(collection, key, b""))
 }
 
 pub fn empty() -> Bank {
     EmptyBank
 }
 
-pub fn reserved(bank: Bank) -> u64 {
+fn row_count(bank: Bank) -> u64 {
     match bank {
-        NarrowBlocks(b) => option.unwrap(credit(b.row_count)),
-        WideBlocks(b) => option.unwrap(credit(b.row_count)),
         EmptyBank => 0,
-        NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets), list.len(
-            columns.buckets))),
+        FlatBank(flat) => flat.row_count,
+        NarrowBlocks(blocks) => blocks.row_count,
+        WideBlocks(blocks) => blocks.row_count,
     }
+}
+
+pub fn reserved(bank: Bank) -> u64 {
+    option.unwrap(credit(row_count(bank)))
 }
 
 pub fn allocated(bank: Bank) -> u64 {
     match bank {
-        NarrowBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP,
-            b.leaf_count)),
-        WideBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP,
-            b.leaf_count)),
+        NarrowBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) *
+            SLOT_GROUP)),
+        WideBlocks(b) => option.unwrap(block_price(b, directory_blocks.count(b.rows) * SLOT_GROUP)),
         EmptyBank => 0,
-        NarrowBank(columns) => option.unwrap(bank_bytes(list.len(columns.buckets),
-            columns.leaf_count)),
+        FlatBank(flat) => option.unwrap(flat_bytes(list.len(flat.buckets))),
     }
 }
 

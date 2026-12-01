@@ -1,70 +1,6 @@
 fn copy_block_bank[I: plain + shareable + send](bank: BlockBank[I]) -> BlockBank[I] {
-    BlockBank(rows: directory_blocks.snapshot(bank.rows), leaves: directory_blocks.snapshot(
-        bank.leaves), row_count: bank.row_count, leaf_count: bank.leaf_count,
-        free_row: bank.free_row, free_leaf: bank.free_leaf, next_row: bank.next_row,
+    BlockBank(rows: directory_blocks.snapshot(bank.rows), row_count: bank.row_count,
         mask: bank.mask, introduced: 0)
-}
-
-fn block_collection[I: plain + shareable + send](bank: BlockBank[I], number: u64) -> u32 {
-    directory_blocks.get(bank.leaves, number / LEAF_GROUP).collections[number % LEAF_GROUP]
-}
-
-fn collection_for(root: Arc[page_layout.Page], id: u32) -> Option[View[Arc[
-    page_layout.Page]]] in root {
-    let mut prefix: Bytes = list.with_capacity(4)
-    list.put_word_be(mut prefix, id)
-    let (edge, residency) = page_layout.collection_residency(root, prefix)?
-    let HotPage(tree) = edge else {
-        return None
-    }
-    if residency == 0 {
-        Some(view tree)
-    } else {
-        None
-    }
-}
-
-fn matching_leaf_number[I: plain + shareable + send](bank: BlockBank[I], id: u32, slot: u64,
-    stamp: u64, hash: u64, decode: fn(I) -> u64) -> Option[u64] {
-    let bucket = block_bucket(bank, hash)
-    let mut row = first_row(bank, bucket, decode)
-    // Unbounded: follows a block row chain to its end.
-    while row != 0 forever {
-        let (n, s) = row_position(bank, row, decode)
-        if slot == s && leaf_stamp(bank, n) == stamp && block_collection(bank, n) == id {
-            return Some(n)
-        }
-        row = block_next(bank, row, decode)
-    }
-    None
-}
-
-// None refuses a patch when the base still has the row and its binding has
-// gone stale. Some(None) proves the row is absent. A bound row comes with the
-// leaf that holds it.
-fn block_probe[I: plain + shareable + send](bank: BlockBank[I], root: Arc[page_layout.Page],
-    id: u32, key: Bytes, decode: fn(I) -> u64) -> Option[Option[(u64, View[Arc[
-    page_layout.Page]])]] in root {
-    let Some(tree) = collection_for(root, id) else {
-        return Some(None)
-    }
-    let Some((page, slot, _)) = walk_position(tree, key, 0, 0) else {
-        return Some(None)
-    }
-    let stamp = page_layout.stamp(page_layout.image_of(page))
-    let n = matching_leaf_number(bank, id, slot, stamp, key_hash(id, key, b""), decode)?
-    Some(Some((n, page)))
-}
-
-fn block_next[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
-    u64 {
-    let at = row - 1
-    decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).links[at % SLOT_GROUP])
-}
-
-fn first_row[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, decode: fn(I) -> u64) ->
-    u64 {
-    decode(directory_blocks.get(bank.rows, bucket / SLOT_GROUP).buckets[bucket % SLOT_GROUP])
 }
 
 fn set_next[I: plain + shareable + send](mut bank: BlockBank[I], previous: u64, bucket: u64,
@@ -82,17 +18,50 @@ fn set_next[I: plain + shareable + send](mut bank: BlockBank[I], previous: u64, 
     }
 }
 
-fn row_position[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
-    (u64, u64) {
-    let at = row - 1
-    let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
-    (decode(group.row_leaves[at % SLOT_GROUP]) - 1, int.widen(group.slots[at % SLOT_GROUP]))
+// The row before `row` in its bucket, or zero when `row` is first.
+fn row_before[I: plain + shareable + send](bank: BlockBank[I], bucket: u64, row: u64, decode: fn(
+    I) -> u64) -> u64 {
+    let mut previous = 0u64
+    let mut at = first_row(bank, bucket, decode)
+    // Unbounded: follows a row chain to its end.
+    while at != row forever {
+        previous = at
+        at = block_next(bank, at, decode)
+    }
+    previous
 }
 
-fn row_hash[I: plain + shareable + send](bank: BlockBank[I], row: u64, decode: fn(I) -> u64) ->
-    u64 {
-    let at = row - 1
-    decode(directory_blocks.get(bank.rows, at / SLOT_GROUP).hashes[at % SLOT_GROUP])
+// Rows stay dense: the last row moves into the place of the removed one.
+fn block_remove[I: plain + shareable + send](mut bank: BlockBank[I], hash: u64, encode: fn(u64) ->
+    I, decode: fn(I) -> u64) {
+    let mark = decode(encode(hash))
+    let bucket = block_bucket(bank, hash)
+    let mut previous = 0u64
+    let mut row = first_row(bank, bucket, decode)
+    // Unbounded: follows a row chain to its end.
+    while row != 0 && row_hash(bank, row, decode) != mark forever {
+        previous = row
+        row = block_next(bank, row, decode)
+    }
+    if row == 0 {
+        fail("head directory has no row for a removed key")
+    }
+    let follower = encode(block_next(bank, row, decode))
+    set_next(mut bank, previous, bucket, follower)
+    let last = bank.row_count
+    if row != last {
+        let moved = row_hash(bank, last, decode)
+        let home = block_bucket(bank, moved)
+        let before = row_before(bank, home, last, decode)
+        set_next(mut bank, before, home, encode(row))
+        let next = encode(block_next(bank, last, decode))
+        let at = row - 1
+        directory_blocks.edit(mut bank.rows, at / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
+            group.links[at % SLOT_GROUP] = next
+            group.hashes[at % SLOT_GROUP] = encode(moved)
+        })
+    }
+    bank.row_count = last - 1
 }
 
 // Split the 256 lower partners into their old and new buckets by the hash each
@@ -103,14 +72,13 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
     while directory_blocks.count(bank.rows) < capacity / SLOT_GROUP limit capacity / SLOT_GROUP {
         let start = directory_blocks.count(bank.rows) * SLOT_GROUP
         directory_blocks.push(mut bank.rows, row_group(zero))
-        directory_blocks.raise(mut bank.leaves, leaf_height(start + SLOT_GROUP))
         bank.mask = int.next_power_of_two(start + SLOT_GROUP) - 1
         for upper in start .. start + SLOT_GROUP {
             let lower = upper & (bank.mask >> 1)
             let mut low_tail = 0u64
             let mut high_tail = 0u64
             let mut row = first_row(bank, lower, decode)
-            // Unbounded: follows a block row chain to its end.
+            // Unbounded: follows a row chain to its end.
             while row != 0 forever {
                 let hash = row_hash(bank, row, decode)
                 let next = block_next(bank, row, decode)
@@ -129,377 +97,355 @@ fn grow_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u6
     }
 }
 
-// A bucket's rows have no order among themselves: a new row goes first.
-fn insert_block_slot[I: plain + shareable + send](mut bank: BlockBank[I], id: u32, leaf: Arc[
-    page_layout.Page], number: u64, slot: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) {
-    let (prefix, suffix) = page_inline.leaf_key_parts(page_layout.image_of(leaf), slot)
-    let hash = key_hash(id, prefix, suffix)
-    let bucket = block_bucket(bank, hash)
-    let vacated = bank.free_row
-    let assigned = if vacated != 0 {
-        bank.free_row = block_next(bank, vacated, decode)
-        vacated
-    } else {
-        let next = bank.next_row
-        bank.next_row += 1
-        next
-    }
-    link_block_row(mut bank, assigned, 0, bucket, number, slot, hash, encode)
-}
-
-fn retire_leaf[I: plain + shareable + send](mut bank: BlockBank[I], leaf: Arc[page_layout.Page],
-    n: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) {
-    let image = page_layout.image_of(leaf)
-    let id = block_collection(bank, n)
-    for slot in 0u64 .. page_layout.count(image) {
-        let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
-        let bucket = block_bucket(bank, key_hash(id, prefix, suffix))
-        let mut prev = 0u64
-        let mut row = first_row(bank, bucket, decode)
-        // Unbounded: follows a block row chain to its end.
-        while row_position(bank, row, decode) != (n, slot) forever {
-            prev = row
-            row = block_next(bank, row, decode)
-        }
-        let next = block_next(bank, row, decode)
-        set_next(mut bank, prev, bucket, encode(next))
-        let old_free = encode(bank.free_row)
-        set_next(mut bank, row, bucket, old_free)
-        bank.free_row = row
-        bank.row_count -= 1
-    }
-    let free = bank.free_leaf
-    directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % LEAF_GROUP] = free
-    })
-    bank.free_leaf = n + 1
-}
-
-type NewLeaf: send {
-    first: u64,
-    collection: u32,
-    page: Arc[page_layout.Page]
-}
-
-fn take_leaf_number[I: plain + shareable + send](mut bank: BlockBank[I]) -> u64 {
-    if bank.free_leaf != 0 {
-        let n = bank.free_leaf - 1
-        let vacant_group = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
-        bank.free_leaf = vacant_group.leaves[n % LEAF_GROUP]
-        n
-    } else {
-        let n = bank.leaf_count
-        bank.leaf_count += 1
-        n
-    }
-}
-
-fn add_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], item: NewLeaf, encode: fn(
+// The reverse of a split: each bucket of the last group joins its lower
+// partner. The caller has left no row in the last group.
+fn shrink_blocks[I: plain + shareable + send](mut bank: BlockBank[I], capacity: u64, encode: fn(
     u64) -> I, decode: fn(I) -> u64) {
-    let number = take_leaf_number(mut bank)
-    bind_block_leaf(mut bank, number, item.collection, item.page)
-    for slot in 0u64 .. page_layout.count(page_layout.image_of(item.page)) {
-        insert_block_slot(mut bank, item.collection, item.page, number, slot, encode, decode)
-    }
-}
-
-// One inserted row at `slot` of the leaf's rows in key order. A split leaf
-// keeps its number for the first `split` rows; `right` takes the rest.
-type Splice: send {
-    number: u64,
-    slot: u64,
-    split: u64,
-    collection: u32,
-    leaf: Arc[page_layout.Page],
-    right: Option[Arc[page_layout.Page]],
-    previous: Arc[page_layout.Page]
-}
-
-fn splice_key_equal(old: page_layout.Image, previous_slot: u64, left: page_layout.Image,
-    right: page_layout.Image, split: u64, slot: u64) -> bool {
-    let (old_prefix, old_suffix) = page_inline.leaf_key_parts(old, previous_slot)
-    let (prefix, suffix) = if slot < split {
-        page_inline.leaf_key_parts(left, slot)
-    } else {
-        page_inline.leaf_key_parts(right, slot - split)
-    }
-    page_inline.compare_leaf_suffixes(old_suffix, suffix, old_prefix, prefix) == Equal
-}
-
-// A single insert in each of two different collections is the usual indexed
-// put. It changes one leaf, or splits one leaf in two. If a neighbour changed
-// too, the leaf replacement below handles all its rows.
-fn local_splices[I: plain + shareable + send](base: BlockBank[I], root: Arc[page_layout.Page],
-    rows: pages.DataRows, fresh: List[NewLeaf], decode: fn(I) -> u64) -> Option[List[Splice]] {
-    let count = pages.data_row_count(rows)
-    if count > 2 {
-        return None
-    }
-    let mut edits: List[Splice] = list.with_capacity(count)
-    let mut claimed = 0u64
-    for i in 0u64 .. count {
-        let op = pages.data_row(rows, i)
-        if let None = op.value {
-            return None
-        }
-        let id: u32 = list.word_be(op.key, 0)
-        if i != 0 && edits[0u64].collection == id {
-            return None
-        }
-        let mut first = 0u64
-        while first < list.len(fresh) && fresh[first].collection != id limit list.len(fresh) {
-            first += 1
-        }
-        if first == list.len(fresh) {
-            return None
-        }
-        let parts = if first + 1 < list.len(fresh) && fresh[first + 1].collection == id {
-            2u64
-        } else {
-            1u64
-        }
-        if first + parts < list.len(fresh) && fresh[first + parts].collection == id {
-            return None
-        }
-        claimed += parts
-        let left = view fresh[first].page
-        let right = view fresh[first + parts - 1].page
-        let left_image = page_layout.image_of(left)
-        let right_image = page_layout.image_of(right)
-        let split = page_layout.count(left_image)
-        let size = if parts == 2 {
-            split + page_layout.count(right_image)
-        } else {
-            split
-        }
-        let key = list.slice(op.key, 4, list.len(op.key))
-        let (at, hit) = page_layout.search(left_image, key)
-        let slot = if hit {
-            at
-        } else if parts == 2 {
-            let (later, found) = page_layout.search(right_image, key)
-            if !found {
-                return None
-            }
-            split + later
-        } else {
-            return None
-        }
-        if size < 2 {
-            return None
-        }
-        // The insertion leaves the first untouched row at its old rank.
-        let previous_root = collection_for(root, id)?
-        let previous = page_layout.leaf_at_rank(previous_root, fresh[first].first)?
-        let before = page_layout.image_of(previous)
-        if page_layout.count(before) + 1 != size {
-            return None
-        }
-        let low = if slot == 0 {
-            1u64
-        } else {
-            0u64
-        }
-        if !splice_key_equal(before, 0, left_image, right_image, split, low) {
-            return None
-        }
-        if parts == 2 {
-            let high = if slot == size - 1 {
-                size - 2
-            } else {
-                size - 1
-            }
-            if !splice_key_equal(before, size - 2, left_image, right_image, split, high) {
-                return None
+    while directory_blocks.count(bank.rows) > capacity / SLOT_GROUP limit directory_blocks.count(
+        bank.rows) {
+        let start = (directory_blocks.count(bank.rows) - 1) * SLOT_GROUP
+        for upper in start .. start + SLOT_GROUP {
+            let head = first_row(bank, upper, decode)
+            if head != 0 {
+                let lower = upper & (bank.mask >> 1)
+                let mut tail = head
+                let mut next = block_next(bank, tail, decode)
+                // Unbounded: follows a row chain to its end.
+                while next != 0 forever {
+                    tail = next
+                    next = block_next(bank, tail, decode)
+                }
+                let joined = encode(first_row(bank, lower, decode))
+                set_next(mut bank, tail, lower, joined)
+                set_next(mut bank, 0, lower, encode(head))
             }
         }
-        let (prefix, suffix) = page_inline.leaf_key_parts(before, 0)
-        let n = matching_leaf_number(base, id, 0, page_layout.stamp(before), key_hash(id, prefix,
-            suffix), decode)?
-        list.push(mut edits, Splice(number: n, slot: slot, split: split, collection: id,
-            leaf: arc.share(left), right: if parts == 2 {
-            Some(arc.share(right))
-        } else {
-            None
-        }, previous: arc.share(previous)))
-    }
-    if claimed != list.len(fresh) {
-        return None
-    }
-    Some(take edits)
-}
-
-fn move_block_row[I: plain + shareable + send](mut bank: BlockBank[I], collection: u32,
-    image: page_layout.Image, from: (u64, u64), to: (u64, u64), encode: fn(u64) -> I, decode: fn(
-    I) -> u64) {
-    let (p, s) = page_inline.leaf_key_parts(image, from.1)
-    let bucket = block_bucket(bank, key_hash(collection, p, s))
-    let mut row = first_row(bank, bucket, decode)
-    // Unbounded: follows a block row chain to its end.
-    while row_position(bank, row, decode) != from forever {
-        row = block_next(bank, row, decode)
-    }
-    let index = row - 1
-    directory_blocks.edit(mut bank.rows, index / SLOT_GROUP, scoped fn(mut group: RowGroup[I]) {
-        group.row_leaves[index % SLOT_GROUP] = encode(to.0 + 1)
-        group.slots[index % SLOT_GROUP] = int.truncate(to.1)
-    })
-}
-
-fn splice_leaf[I: plain + shareable + send](mut bank: BlockBank[I], edit: Splice, encode: fn(u64) ->
-    I, decode: fn(I) -> u64) {
-    let image = page_layout.image_of(edit.previous)
-    let other = match edit.right {
-        Some(right) => {
-            let m = take_leaf_number(mut bank)
-            bind_block_leaf(mut bank, m, edit.collection, right)
-            m
-        },
-        None => edit.number,
-    }
-    // Rows below both the insert and the split keep their place. Walk the rest
-    // backwards so a moved row can never match a later search.
-    let mut end = page_layout.count(image)
-    while end > order.min(edit.slot, edit.split) limit end {
-        end -= 1
-        let at = if end >= edit.slot {
-            end + 1
-        } else {
-            end
-        }
-        let to = if at < edit.split {
-            (edit.number, at)
-        } else {
-            (other, at - edit.split)
-        }
-        move_block_row(mut bank, edit.collection, image, (edit.number, end), to, encode, decode)
-    }
-    bind_block_leaf(mut bank, edit.number, edit.collection, edit.leaf)
-    if edit.slot < edit.split {
-        insert_block_slot(mut bank, edit.collection, edit.leaf, edit.number, edit.slot, encode,
-            decode)
-    } else {
-        let Some(right) = view edit.right else {
-            fail("split splice without its right leaf")
-        }
-        insert_block_slot(mut bank, edit.collection, right, other, edit.slot - edit.split, encode,
-            decode)
+        directory_blocks.pop(mut bank.rows)
+        bank.mask = int.next_power_of_two(start) - 1
     }
 }
 
 fn finish_blocks[I: plain + shareable + send](base: BlockBank[I], take draft: BlockBank[I]) -> Arc[
     BlockBank[I]] {
     let mut bank = take draft
-    let r = directory_blocks.introduced(bank.rows, base.rows, option.unwrap(charge.counted(
+    bank.introduced = option.unwrap(charge.counted(bytes[BlockBank[I]])) +
+        directory_blocks.introduced(bank.rows, base.rows, option.unwrap(charge.counted(
         bytes[RowGroup[I]])))
-    let l = directory_blocks.introduced(bank.leaves, base.leaves, leaf_group_bytes())
-    bank.introduced = option.unwrap(charge.counted(bytes[BlockBank[I]])) + r + l
     arc.new(take bank)
 }
 
-fn block_delta[I: plain + shareable + send](base: BlockBank[I], base_root: Arc[page_layout.Page],
-    root: Arc[page_layout.Page], rows: pages.DataRows, first: u64, encode: fn(u64) -> I, decode: fn(
-    I) -> u64) -> Option[Arc[BlockBank[I]]] {
-    let mut fresh: List[NewLeaf] = list.new()
-    let mut collections: Map[u32, ()] = map.new()
-    let mut old: Map[u64, Arc[page_layout.Page]] = map.new()
-    let ops_count = pages.data_row_count(rows)
-    let mut first_id = 0u32
-    for i in 0u64 .. ops_count {
-        let op = pages.data_row(rows, i)
-        if let Some(_) = op.trim {
-            return None
-        }
-        let prefix = list.slice(op.key, 0, 4)
-        let id: u32 = list.word_be(prefix, 0)
-        let seen = if ops_count <= 2 {
-            i != 0 && id == first_id
-        } else {
-            map.contains(collections, id)
-        }
-        if !seen {
-            let (edge, residency) = page_layout.collection_residency(root, prefix)?
-            if residency == 0 {
-                let HotPage(tree) = view edge else {
-                    return None
-                }
-                // Ordinary transaction draws are newer than all published pages.
-                page_layout.visit_recent_leaves(tree, first, scoped fn(leaf, rank) {
-                    list.push(mut fresh, NewLeaf(first: rank, collection: id, page: arc.share(
-                        leaf)))
-                })
-            }
-            if ops_count <= 2 {
-                first_id = id
-            } else {
-                map.insert(mut collections, id, ())
-            }
-        }
-        // A zero prior establishes absence in this matching base.
-        if op.prior != Some(0) {
-            let key = list.slice(op.key, 4, list.len(op.key))
-            if let Some((n, leaf)) = block_probe(base, base_root, id, key, decode)? {
-                if !map.contains(old, n) {
-                    map.insert(mut old, n, arc.share(leaf))
-                }
-            }
-        }
-    }
-    let before = directory_blocks.count(base.rows) * SLOT_GROUP
-    if map.len(old) == 0 {
-        if let Some(take edits) = local_splices(base, base_root, rows, fresh, decode) {
-            let capacity = capacity_for(int.checked_add(base.row_count, list.len(edits))?)?
-            if narrow_capacity(before) == narrow_capacity(capacity) {
-                let mut bank = copy_block_bank(base)
-                grow_blocks(mut bank, capacity, encode, decode)
-                for edit in edits {
-                    splice_leaf(mut bank, edit, encode, decode)
-                }
-                return Some(finish_blocks(base, take bank))
-            }
-        }
-    }
-    let mut added = 0u64
-    for item in fresh {
-        let image = page_layout.image_of(item.page)
-        added += page_layout.count(image)
-        for slot in 0u64 .. page_layout.count(image) {
-            let mut key: Bytes = list.new()
-            assert(page_layout.key_at(mut key, image, slot))
-            if let Some((n, leaf)) = block_probe(base, base_root, item.collection, key, decode)? {
-                if !map.contains(old, n) {
-                    map.insert(mut old, n, arc.share(leaf))
-                }
-            }
-        }
-    }
-    let mut removed = 0u64
-    for (_, previous) in old {
-        removed += page_layout.count(page_layout.image_of(previous))
-    }
-    let count = int.checked_add(base.row_count - removed, added)?
-    let capacity = capacity_for(count)?
-    if capacity < before || narrow_capacity(before) != narrow_capacity(capacity) {
-        return None
-    }
+// The table grows before it takes rows and shrinks after it loses them, so a
+// patch never both adds a group and drops one.
+fn patch_blocks[I: plain + shareable + send](base: BlockBank[I], removed: List[u64], added: List[
+    u64], capacity: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Arc[BlockBank[I]] {
     let mut bank = copy_block_bank(base)
     grow_blocks(mut bank, capacity, encode, decode)
-    for (n, leaf) in old {
-        retire_leaf(mut bank, leaf, n, encode, decode)
+    for hash in removed {
+        block_remove(mut bank, hash, encode, decode)
     }
-    for item in fresh {
-        add_block_leaf(mut bank, item, encode, decode)
+    for hash in added {
+        block_insert(mut bank, hash, encode)
     }
-    Some(finish_blocks(base, take bank))
+    shrink_blocks(mut bank, capacity, encode, decode)
+    finish_blocks(base, take bank)
 }
 
-pub fn patch_blocks(bank: Bank, base_root: Arc[page_layout.Page], root: Arc[page_layout.Page],
-    rows: pages.DataRows, first: u64) -> Option[Bank] {
-    match bank {
-        NarrowBlocks(b) => Some(NarrowBlocks(block_delta(b, base_root, root, rows, first,
-            narrow_index, widen_index)?)),
-        WideBlocks(b) => Some(WideBlocks(block_delta(b, base_root, root, rows, first, wide_index,
-            wide_index)?)),
-        _ => None,
+fn flat_set_next(mut flat: FlatRows, previous: u64, bucket: u64, value: u32) {
+    if previous == 0 {
+        flat.buckets[bucket] = value
+    } else {
+        flat.links[previous - 1] = value
     }
+}
+
+fn flat_remove(mut flat: FlatRows, hash: u32) {
+    let bucket = flat_bucket(flat, hash)
+    let mut previous = 0u64
+    let mut row = widen_index(flat.buckets[bucket])
+    // Unbounded: follows a row chain to its end.
+    while row != 0 && flat.hashes[row - 1] != hash forever {
+        previous = row
+        row = widen_index(flat.links[row - 1])
+    }
+    if row == 0 {
+        fail("head directory has no row for a removed key")
+    }
+    flat_set_next(mut flat, previous, bucket, flat.links[row - 1])
+    let last = flat.row_count
+    if row != last {
+        let moved = flat.hashes[last - 1]
+        let home = flat_bucket(flat, moved)
+        let mut before = 0u64
+        let mut at = widen_index(flat.buckets[home])
+        // Unbounded: follows a row chain to its end.
+        while at != last forever {
+            before = at
+            at = widen_index(flat.links[at - 1])
+        }
+        flat_set_next(mut flat, before, home, narrow_index(row))
+        flat.links[row - 1] = flat.links[last - 1]
+        flat.hashes[row - 1] = moved
+    }
+    flat.row_count = last - 1
+}
+
+fn flat_copy(flat: FlatRows) -> FlatRows {
+    let capacity = list.len(flat.buckets)
+    let mut buckets: List[u32] = list.with_capacity(capacity)
+    let mut links: List[u32] = list.with_capacity(capacity)
+    let mut hashes: List[u32] = list.with_capacity(capacity)
+    list.extend(mut buckets, flat.buckets)
+    list.extend(mut links, flat.links)
+    list.extend(mut hashes, flat.hashes)
+    FlatRows(buckets: take buckets, links: take links, hashes: take hashes,
+        row_count: flat.row_count)
+}
+
+// A private copy of the bank's rows without the removed ones.
+fn remaining_rows(bank: Bank, removed: List[u64]) -> Draft {
+    match bank {
+        EmptyBank => FlatDraft(flat_new(0)),
+        FlatBank(rows) => {
+            let mut flat = flat_copy(rows)
+            for hash in removed {
+                flat_remove(mut flat, narrow_index(hash))
+            }
+            FlatDraft(take flat)
+        },
+        NarrowBlocks(base) => {
+            let mut blocks = copy_block_bank(base)
+            for hash in removed {
+                block_remove(mut blocks, hash, narrow_index, widen_index)
+            }
+            NarrowDraft(take blocks)
+        },
+        WideBlocks(base) => {
+            let mut blocks = copy_block_bank(base)
+            for hash in removed {
+                block_remove(mut blocks, hash, wide_index, wide_index)
+            }
+            WideDraft(take blocks)
+        },
+    }
+}
+
+fn pour_blocks[I: plain + shareable + send](mut into: Draft, from: BlockBank[I], decode: fn(I) ->
+    u64) {
+    for row in 1u64 ..= from.row_count {
+        draft_insert(mut into, row_hash(from, row, decode))
+    }
+}
+
+// A bank of another representation takes the rows the old one kept. The hash
+// each row keeps selects its bucket in any table no wider than the old one.
+fn repacked(bank: Bank, removed: List[u64], added: List[u64], count: u64) -> Option[Bank] {
+    let kept = remaining_rows(bank, removed)
+    let mut draft = new_draft(count)?
+    match kept {
+        FlatDraft(flat) => {
+            for at in 0u64 .. flat.row_count {
+                draft_insert(mut draft, widen_index(flat.hashes[at]))
+            }
+        },
+        NarrowDraft(blocks) => pour_blocks(mut draft, blocks, widen_index),
+        WideDraft(blocks) => pour_blocks(mut draft, blocks, wide_index),
+    }
+    for hash in added {
+        draft_insert(mut draft, hash)
+    }
+    Some(seal(take draft))
+}
+
+fn resident_tree(root: Arc[page_layout.Page], id: u32) -> Option[Arc[page_layout.Page]] {
+    let mut prefix: Bytes = list.with_capacity(4)
+    list.put_word_be(mut prefix, id)
+    let (edge, residency) = page_layout.collection_residency(root, prefix)?
+    let HotPage(tree) = edge else {
+        return None
+    }
+    if residency == 0 {
+        Some(arc.share(tree))
+    } else {
+        None
+    }
+}
+
+fn tree_holds(tree: Option[Arc[page_layout.Page]], key: Bytes) -> bool {
+    let Some(root) = view tree else {
+        return false
+    }
+    if let Some(_) = walk_position(root, key, 0, 0) {
+        true
+    } else {
+        false
+    }
+}
+
+// A Log trim removes the lowest keys of its collection. Walk them in key
+// order and return the first key that the commit kept.
+fn trimmed_rows(page: Arc[page_layout.Page], after: Option[Arc[page_layout.Page]], id: u32,
+    mut removed: List[u64]) -> Option[Bytes] {
+    let image = page_layout.image_of(page)
+    if page_layout.level(image) != 0 {
+        for slot in 0u64 .. page_layout.count(image) {
+            let child = option.unwrap(page_layout.child(page, slot))
+            if let Some(take kept) = trimmed_rows(child, after, id, mut removed) {
+                return Some(take kept)
+            }
+        }
+        return None
+    }
+    for slot in 0u64 .. page_layout.count(image) {
+        let mut key: Bytes = list.new()
+        assert(page_layout.key_at(mut key, image, slot))
+        if tree_holds(after, key) {
+            return Some(take key)
+        }
+        list.push(mut removed, key_hash(id, key, b""))
+    }
+    None
+}
+
+type Trim {
+    collection: u32,
+    // The lowest key the trim kept. None when it removed every row of the base.
+    kept: Option[Bytes]
+}
+
+fn key_before(a: Bytes, b: Bytes) -> bool {
+    let shared = order.min(list.len(a), list.len(b))
+    for i in 0u64 .. shared {
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    list.len(a) < list.len(b)
+}
+
+// Whether a trim of this commit already removed `key` from its collection.
+fn trimmed(trims: List[Trim], id: u32, key: Bytes) -> bool {
+    for trim in trims {
+        if trim.collection == id {
+            return match trim.kept {
+                Some(kept) => key_before(key, kept),
+                None => true,
+            }
+        }
+    }
+    false
+}
+
+type Changes {
+    gone: List[u64],
+    added: List[u64]
+}
+
+// The hashes of the keys that the commit's rows removed from, and added to,
+// the collections held in memory. Both trees answer for each key, so the
+// result does not depend on how the commit staged or placed its rows.
+fn changes(base_root: Arc[page_layout.Page], root: Arc[page_layout.Page], rows: pages.DataRows) ->
+    Changes {
+    let mut out = Changes(gone: list.new(), added: list.new())
+    let mut trims: List[Trim] = list.new()
+    let count = pages.data_row_count(rows)
+    for i in 0u64 .. count {
+        let op = pages.data_row(rows, i)
+        if let Some(_) = op.trim {
+            let id: u32 = list.word_be(op.key, 0)
+            if let Some(before) = resident_tree(base_root, id) {
+                let kept = trimmed_rows(before, resident_tree(root, id), id, mut out.gone)
+                list.push(mut trims, Trim(collection: id, kept: take kept))
+            }
+        }
+    }
+    let mut held: Option[u32] = None
+    let mut before: Option[Arc[page_layout.Page]] = None
+    let mut after: Option[Arc[page_layout.Page]] = None
+    for i in 0u64 .. count {
+        let op = pages.data_row(rows, i)
+        if let Some(_) = op.trim {
+            continue
+        }
+        let id: u32 = list.word_be(op.key, 0)
+        if held != Some(id) {
+            before = resident_tree(base_root, id)
+            after = resident_tree(root, id)
+            held = Some(id)
+        }
+        let key = list.slice(op.key, 4, list.len(op.key))
+        let was = tree_holds(before, key)
+        if was != tree_holds(after, key) {
+            if !was {
+                list.push(mut out.added, key_hash(id, key, b""))
+            } else if list.len(trims) == 0 || !trimmed(trims, id, key) {
+                list.push(mut out.gone, key_hash(id, key, b""))
+            }
+        }
+    }
+    take out
+}
+
+// The bank of `root`, given the bank of `base_root` and the rows that turn one
+// head into the other. The inner None keeps the bank: no key came or went.
+// The outer None is a row count that no bank can hold.
+pub fn patch(bank: Bank, base_root: Arc[page_layout.Page], root: Arc[page_layout.Page],
+    rows: pages.DataRows) -> Option[Option[Replacement]] {
+    let Changes(gone: take removed, added: take added) = changes(base_root, root, rows)
+    if list.len(removed) == 0 && list.len(added) == 0 {
+        return Some(None)
+    }
+    let count = int.checked_add(row_count(bank) - list.len(removed), list.len(added))?
+    let capacity = capacity_for(count)?
+    match bank {
+        NarrowBlocks(base) if capacity > SLOT_GROUP && narrow_capacity(capacity) => {
+            return Some(Some(Patched(NarrowBlocks(patch_blocks(base, removed, added, capacity,
+                narrow_index, widen_index)))))
+        },
+        WideBlocks(base) if !narrow_capacity(capacity) => {
+            return Some(Some(Patched(WideBlocks(patch_blocks(base, removed, added, capacity,
+                wide_index, wide_index)))))
+        },
+        FlatBank(base) if list.len(base.buckets) == capacity => {
+            let mut flat = flat_copy(base)
+            for hash in removed {
+                flat_remove(mut flat, narrow_index(hash))
+            }
+            for hash in added {
+                flat_insert(mut flat, narrow_index(hash))
+            }
+            return Some(Some(Rebuilt(FlatBank(arc.new(take flat)))))
+        },
+        WideBlocks(_) => {},
+        // A row of a narrow bank keeps too little of its hash for a wide one.
+        _ if !narrow_capacity(capacity) => return Some(Some(Rebuilt(build(root)?))),
+        _ => {},
+    }
+    Some(Some(Rebuilt(repacked(bank, removed, added, count)?)))
+}
+
+// The hashes a bank holds, in ascending order: what two banks of one head share.
+pub fn row_hashes(bank: Bank) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    match bank {
+        EmptyBank => {},
+        FlatBank(flat) => {
+            for at in 0u64 .. flat.row_count {
+                list.push(mut out, widen_index(flat.hashes[at]))
+            }
+        },
+        NarrowBlocks(blocks) => {
+            for row in 1u64 ..= blocks.row_count {
+                list.push(mut out, row_hash(blocks, row, widen_index))
+            }
+        },
+        WideBlocks(blocks) => {
+            for row in 1u64 ..= blocks.row_count {
+                list.push(mut out, row_hash(blocks, row, wide_index))
+            }
+        },
+    }
+    list.sort(mut out, scoped fn(a, b) {
+        order.compare(a, b)
+    })
+    take out
 }

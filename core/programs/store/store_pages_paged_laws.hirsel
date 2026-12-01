@@ -184,11 +184,9 @@ fn check_head_directory_prices() -> Result[(), Error] {
     // At capacity 1 the vectors cost 3*8 + 2*8 + 16 + 8 + 8 = 72.
     // At capacity 2 they cost 3*8 + 2*8 + 32 + 8 + 16 = 96.
     // At capacity 4 the bucket/row vectors cost 64 and the leaf vectors cost 112.
-    // Keeping one leaf slot instead costs 32 for the leaf vectors.
     if head_directory.credit(0) != Some(0u64) || head_directory.credit(1) != Some(304u64) ||
         head_directory.credit(2) != Some(328u64) || head_directory.credit(3) != Some(408u64) ||
-        head_directory.credit(4) != Some(408u64) || head_directory.credit(5) != Some(584u64) ||
-        head_directory.bank_bytes(4, 1) != Some(328u64) {
+        head_directory.credit(4) != Some(408u64) || head_directory.credit(5) != Some(584u64) {
         return Error(Missing("directory price at small capacities"))
     }
     // The next group above 2^31 keeps its 44-byte slots. A group that
@@ -210,7 +208,7 @@ fn check_head_directory_value(tree: pages.PageTree, bank: head_directory.Bank, c
     key: Bytes, expected: Bytes, prior: u32) -> Result[(), Error] {
     let root = option.unwrap(page_layout.collection_child(tree.root, failure_result_from_rep(
         catalog.prefix(collection))?))
-    let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, root, collection, key, 42) else {
+    let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, root, key, 42) else {
         return Error(Missing("colliding directory key"))
     }
     if page_layout.value_at(leaf, slot) != Some(view expected) || page_layout.slot_prior(
@@ -250,7 +248,7 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     check_head_directory_value(original, old_bank, 9, a, string.as_bytes("ccc"), 4)?
     let old_bank_root = option.unwrap(page_layout.collection_child(original.root,
         failure_result_from_rep(catalog.prefix(7))?))
-    if let Some(_) = head_directory.lookup_hashed(old_bank, old_bank_root, 7, string.as_bytes(
+    if let Some(_) = head_directory.lookup_hashed(old_bank, old_bank_root, string.as_bytes(
         "prefix-c"), 42) {
         return Error(Missing("absence through colliding directory chain"))
     }
@@ -277,7 +275,7 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     }
     let after_delete_root = option.unwrap(page_layout.collection_child(tree.root,
         failure_result_from_rep(catalog.prefix(7))?))
-    if let Some(_) = head_directory.lookup_hashed(after_delete, after_delete_root, 7, a, 42) {
+    if let Some(_) = head_directory.lookup_hashed(after_delete, after_delete_root, a, 42) {
         return Error(Missing("deleted directory key remained visible"))
     }
     check_head_directory_value(tree, after_delete, 7, b, string.as_bytes("newer"), 6)?
@@ -407,4 +405,114 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let replayed_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     check_shrunk_collection(mut reopened, replayed_rows, wide, short)?
     close(take reopened)
+}
+
+fn directory_parity(db: Db) -> Result[u64, Error] {
+    let head = pages.holder_heads(db.holders)[0u64]
+    let Some(oracle) = head_directory.build(head.roots.collections.root) else {
+        return Error(Missing("directory rebuild"))
+    }
+    let rows = head_directory.row_hashes(head.bank)
+    if rows != head_directory.row_hashes(oracle) {
+        return Error(Missing("patched directory rows differ from a rebuild of the head"))
+    }
+    if head_directory.reserved(head.bank) != head_directory.reserved(oracle) ||
+        head_directory.allocated(head.bank) != head_directory.allocated(oracle) {
+        return Error(Missing("patched directory size differs from a rebuild of the head"))
+    }
+    Ok(list.len(rows))
+}
+
+// One transaction of random Table puts and deletes and Log appends.
+fn directory_parity_commit(mut db: Db, rows: Table[u64, Bytes], events: Log[u64], seed: u64,
+    puts: u64, deletes: u64, appends: u64) -> Result[(), Error] waits {
+    blob_law_done(run(mut db, Some(BLOB_LAW_STEPS), (copy_env(rows), copy_env(events), seed, puts,
+        deletes, appends), fn(mut tx: Tx, env: (Table[u64, Bytes], Log[u64], u64, u64, u64, u64)) ->
+        Result[(), Error] {
+        let mut g = std.rand.new(env.2, 0x9e3779b97f4a7c15)
+        for _i in 0u64 .. env.3 {
+            let key = std.rand.below(mut g, 2048)
+            put(mut tx, env.0, key, types.key_word(std.rand.next(mut g)))?
+        }
+        for _i in 0u64 .. env.4 {
+            let _ = delete(mut tx, env.0, std.rand.below(mut g, 2048))?
+        }
+        for _i in 0u64 .. env.5 {
+            let _ = append(mut tx, env.1, std.rand.next(mut g))?
+        }
+        Ok(())
+    })?, "directory parity commit")
+}
+
+/// bug: a commit patches the head directory from the rows it changed, and leaves a row for a
+/// key it removed or none for a key it added: after a chunked draft, a multi-leaf split, a
+/// delete, a Log trim, a cut, or a change of the bank's size or representation.
+/// oracle: the directory built from the pages of the same committed head.
+@test
+fn head_directory_patch_matches_rebuild(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut schema = declare(db, Migrate)?
+    let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = finish(mut schema, take declared)?
+    let events = declare_log(mut schema, "events", std.codec.of_u64(), Keep(8))?
+    let files = declare_blobs(mut schema, "chunks", std.codec.key_u64(), BlobLimits(chunk: 4096,
+        max: 16384))?
+    let _ = seal(mut db, take schema)?
+    let mut g = std.rand.new(30005, 0x9e3779b97f4a7c15)
+    let mut upload: Option[(BlobUpload, u64)] = None
+    let mut attached: List[u64] = list.new()
+    let mut next_file = 0u64
+    let mut peak = 0u64
+    let mut emptied = false
+    for round in 0u64 .. 320 {
+        let shrinking = (round / 40) % 2 == 1
+        let roll = std.rand.below(mut g, 10)
+        if roll < 7 {
+            let pick = std.rand.below(mut g, 4)
+            let small = std.rand.below(mut g, 3)
+            let (puts, deletes) = if shrinking {
+                (small,[48u64, 400u64, 400u64, 800u64][pick])
+            } else {
+                ([1u64, 2u64, 48u64, 400u64][pick], small)
+            }
+            directory_parity_commit(mut db, rows, events, std.rand.next(mut g), puts, deletes,
+                std.rand.below(mut g, 4))?
+        } else if roll < 9 {
+            match upload {
+                None => {
+                    upload = Some((blob_law_begin(mut db, files)?, 0u64))
+                },
+                Some((staged, chunks)) if chunks < 3 => {
+                    let _ = blob_law_append(mut db, files, staged, chunks, 1, 4096)?
+                    upload = Some((staged, chunks + 1))
+                },
+                Some((staged, _)) => {
+                    let _ = blob_law_attach(mut db, files, next_file, staged)?
+                    list.push(mut attached, next_file)
+                    next_file += 1
+                    upload = None
+                },
+            }
+        } else if round % 3 == 0 {
+            let _ = retain_step(mut db, 64)?
+        } else if let Some(key) = list.pop(mut attached) {
+            let _ = blob_law_erase(mut db, files, key)?
+            let _ = blob_law_sweep(mut db, files, 0, 100)?
+        } else {
+            let cut = checkpoint(mut db)?
+            durable(mut db, cut)?
+        }
+        let held = directory_parity(db)?
+        peak = order.max(peak, held)
+        if peak > 1024 && held <= 256 {
+            emptied = true
+        }
+    }
+    if !emptied {
+        return Error(Missing("the commit sequence never shrank a grown directory to one group"))
+    }
+    close(take db)
 }

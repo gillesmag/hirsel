@@ -170,12 +170,9 @@ fn swarm_twin_arm(tasks: Tasks, world_seed: u64, swarm: StoreSwarm, beside: bool
     }
     let mut disks: List[Map[String, Bytes]] = list.new()
     list.push(mut disks, take files)
-    if beside {
-        let _ = std.prop.sometimes("stale directory binding walked", twin.stale_walks != 0)
-    }
     let met = twin.met
     let lines = replace(mut twin.lines, list.new())
-    Ok((TwinTrace(lines: take lines, disks: take disks, reach: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+    Ok((TwinTrace(lines: take lines, disks: take disks, reach: [0u64, 0u64, 0u64, 0u64, 0u64,
         0u64]), met))
 }
 

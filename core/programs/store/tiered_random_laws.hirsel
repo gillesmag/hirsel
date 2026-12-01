@@ -607,14 +607,13 @@ type RandomTwin {
     beside: bool,
     held: List[Arc[Snapshot]],
     feeds: List[(u32, Latest[Snapshot])],
-    stale_walks: u64,
     lines: List[String],
     met: u64
 }
 
 fn random_twin(seed: u64, watch: bool, beside: bool) -> RandomTwin {
     RandomTwin(g: std.rand.new(seed, 3911), watch, beside, held: list.new(), feeds: list.new(),
-        stale_walks: 0, lines: list.new(), met: 0)
+        lines: list.new(), met: 0)
 }
 
 // One seeded nemesis move before a workload step.
@@ -741,13 +740,6 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             } else {
                 RANDOM_ROWS
             })
-            if twin.beside && twin_walked(pages.holder_heads(db.holders)[slot], if on_marks {
-                marks.id
-            } else {
-                rows.id
-            }, key) {
-                twin.stale_walks += 1
-            }
             let edit: Option[u8] = if op == SWARM_DELETE {
                 None
             } else {

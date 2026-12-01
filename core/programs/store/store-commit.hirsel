@@ -28,9 +28,8 @@ fn candidate_for_admission[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
     Ok(())
 }
 
-fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], matching_base: bool) ->
-    Result[(), Error] {
-    // Inserts change directory slots even when the row fits in the existing leaf.
+fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Result[(), Error] {
+    // An insert adds a key to the directory even when its row fits in the existing leaf.
     let insert = match draft.inline_plan {
         Some(plan) => !page_layout.inline_preserves_slots(plan.data),
         None => false,
@@ -39,10 +38,11 @@ fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], match
         candidate_for_admission(mut db, i, mut draft)?
     }
     if let Some(roots) = draft.roots {
-        // The final roots may contain same-stamp relocated bodies.
-        if (!draft.keep_slots || !matching_base) && pages.data_row_count(draft.edits) != 0 {
-            draft.directory = ReplaceDirectory(prepare_edited_bank(db, i, roots.collections.root,
-                draft.edits, draft.first_stamp, matching_base)?)
+        if !draft.keep_slots && pages.data_row_count(draft.edits) != 0 {
+            if let Some(take bank) = prepare_edited_bank(db, i, roots.collections.root,
+                draft.edits)? {
+                draft.directory = ReplaceDirectory(take bank)
+            }
         }
     }
     if let Some(mut plan) = draft.inline_plan {
@@ -75,7 +75,7 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
             Error(take problem) => return Error(take problem),
         }
     }
-    match prepare_draft_directory(mut db, i, mut draft, true) {
+    match prepare_draft_directory(mut db, i, mut draft) {
         Ok(()) => (),
         Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
         Error(take problem) => return Error(take problem),
@@ -363,7 +363,7 @@ fn settle_and_wait[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[Admi
             }
             draft.frame = Some(Detached(take raw))
         }
-        match prepare_draft_directory(mut db, i, mut draft, false) {
+        match prepare_draft_directory(mut db, i, mut draft) {
             Ok(()) => (),
             Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
             Error(take problem) => return Error(take problem),
