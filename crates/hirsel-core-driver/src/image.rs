@@ -153,6 +153,9 @@ pub(crate) struct ImageDirectory {
     pub diagnostics: Table<Refusal>,
     pub incomplete: Table<Incomplete>,
     pub resources: Table<ResourceRefusal>,
+    /// Each bound package's authority facts, solved when the image was
+    /// made: a check over the image solves no bound package it holds.
+    pub authority: crate::reachability::authority::Facts,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -792,6 +795,7 @@ impl Driver {
         let reader = Reader::new(namespace, indexed.clone());
         let mut writer = crate::image_index::Writer::new(reader.clone());
         let outward = product.index.outward();
+        let authority = product.own_authority(&inputs);
         let directory = ImageDirectory {
             test_sources: product
                 .files
@@ -819,6 +823,7 @@ impl Driver {
             diagnostics: writer.table(&product.diagnostics.clone().into())?,
             incomplete: writer.table(&product.incomplete.clone().into())?,
             resources: writer.table(&product.resources.clone().into())?,
+            authority,
         };
         let directory_hash = store.put(&encode(&directory)?)?;
         let (sections, pages) = writer.finish(&store)?;

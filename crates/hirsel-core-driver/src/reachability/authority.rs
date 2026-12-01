@@ -7,12 +7,15 @@ mod declared;
 pub(crate) use card::{
     Card, Cards, Verdict, carried, carried_names, held_capabilities, holds_function, names,
 };
-pub(crate) use declared::{Declaration, Summary};
+pub(crate) use declared::Summary;
+#[cfg(test)]
+pub(crate) use declared::persisted;
 use std::collections::VecDeque;
 
 #[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct Node {
-    pub(crate) children: BTreeSet<DefPath>,
+    /// The definitions this one calls, by id, in definition order.
+    pub(crate) children: Vec<u32>,
     operations: BTreeMap<u8, String>,
     resolver_operations: BTreeSet<String>,
     unresolved: Option<String>,
@@ -204,7 +207,44 @@ impl Node {
     }
 }
 
-pub(crate) type Graph = BTreeMap<DefPath, Node>;
+/// Definitions by dense id: each id's path and node.
+#[derive(Default)]
+pub(crate) struct Graph {
+    paths: Vec<DefPath>,
+    ids: rustc_hash::FxHashMap<DefPath, u32>,
+    nodes: Vec<Node>,
+}
+
+impl Graph {
+    pub(crate) fn id(&self, path: &DefPath) -> Option<u32> {
+        self.ids.get(path).copied()
+    }
+
+    /// Add `path`, which the graph does not hold, with `node`.
+    pub(crate) fn add(&mut self, path: DefPath, node: Node) -> u32 {
+        let id = self.paths.len() as u32;
+        self.ids.insert(path.clone(), id);
+        self.paths.push(path);
+        self.nodes.push(node);
+        id
+    }
+
+    /// Sort each node's children into definition order, the order a
+    /// witness path is searched in.
+    fn order_children(&mut self) {
+        let mut order: Vec<u32> = (0..self.paths.len() as u32).collect();
+        order.sort_unstable_by(|a, b| self.paths[*a as usize].cmp(&self.paths[*b as usize]));
+        let mut rank = vec![0; order.len()];
+        for (at, id) in order.into_iter().enumerate() {
+            rank[id as usize] = at;
+        }
+        for node in &mut self.nodes {
+            node.children
+                .sort_unstable_by_key(|child| rank[*child as usize]);
+            node.children.dedup();
+        }
+    }
+}
 pub type Facts = BTreeMap<PackageId, Result<BTreeMap<u8, String>, String>>;
 
 /// The kinds `roots` reach, each with its least witness path in definition order. This is
@@ -216,21 +256,25 @@ fn reached(
     mut detail: Option<&mut card::Reached>,
 ) -> Result<BTreeMap<u8, String>, String> {
     let mut witnesses = BTreeMap::new();
-    let mut parent = BTreeMap::new();
+    let mut parent = rustc_hash::FxHashMap::<u32, Option<u32>>::default();
     let mut queue = VecDeque::new();
     for root in roots {
-        parent.insert(root, None);
-        queue.push_back(root);
-    }
-    while let Some(id) = queue.pop_front() {
-        let node = graph.get(id).ok_or_else(|| {
+        let id = graph.id(root).ok_or_else(|| {
             format!(
                 "what {} reaches cannot be resolved: missing checked declaration",
-                id
+                root
             )
         })?;
+        parent.insert(id, None);
+        queue.push_back(id);
+    }
+    while let Some(id) = queue.pop_front() {
+        let node = &graph.nodes[id as usize];
         if let Some(cause) = &node.unresolved {
-            return Err(format!("what {} reaches cannot be resolved: {cause}", id));
+            return Err(format!(
+                "what {} reaches cannot be resolved: {cause}",
+                graph.paths[id as usize]
+            ));
         }
         if let Some(detail) = detail.as_deref_mut() {
             detail.kinds |= node
@@ -248,16 +292,16 @@ fn reached(
                 let mut path = vec![operation.clone()];
                 let mut at = Some(id);
                 while let Some(id) = at {
-                    path.push(id.to_string());
-                    at = parent[id];
+                    path.push(graph.paths[id as usize].to_string());
+                    at = parent[&id];
                 }
                 path.reverse();
                 path.join(" -> ")
             });
         }
-        for child in &node.children {
-            if !parent.contains_key(child) {
-                parent.insert(child, Some(id));
+        for &child in &node.children {
+            if let std::collections::hash_map::Entry::Vacant(entry) = parent.entry(child) {
+                entry.insert(Some(id));
                 queue.push_back(child);
             }
         }
@@ -349,21 +393,7 @@ pub(crate) fn collect(
     if !inputs.packages.iter().any(|p| p.namespace.is_some()) {
         return Ok(Facts::new());
     }
-    let mut test_sources = product
-        .image
-        .as_ref()
-        .map(|image| image.directory())
-        .transpose()?
-        .map(|directory| directory.test_sources.clone())
-        .unwrap_or_default();
-    test_sources.extend(tests);
-    test_sources.extend(
-        product
-            .files
-            .iter()
-            .filter(|f| f.test_source)
-            .map(|f| f.file),
-    );
+    let test_sources = test_sources(product, tests)?;
     let cache = cache
         .map(|(prior, shape)| {
             let foreign: Vec<_> = inputs
@@ -384,5 +414,51 @@ pub(crate) fn collect(
             .map(|key| (prior, key))
         })
         .transpose()?;
-    declared::collect(product, inputs, cards, &test_sources, cache)
+    declared::collect(
+        product,
+        inputs,
+        cards,
+        &test_sources,
+        cache,
+        &declared::persisted,
+    )
+}
+
+fn test_sources(
+    product: &CheckProduct,
+    tests: impl Iterator<Item = SourceId>,
+) -> io::Result<BTreeSet<SourceId>> {
+    let mut test_sources = product
+        .image
+        .as_ref()
+        .map(|image| image.directory())
+        .transpose()?
+        .map(|directory| directory.test_sources.clone())
+        .unwrap_or_default();
+    test_sources.extend(tests);
+    test_sources.extend(
+        product
+            .files
+            .iter()
+            .filter(|f| f.test_source)
+            .map(|f| f.file),
+    );
+    Ok(test_sources)
+}
+
+/// Every bound package's facts from the links `links` gives each checked
+/// body, with no cache and no image facts.
+#[cfg(test)]
+pub(crate) fn collect_with(
+    product: &CheckProduct,
+    inputs: &CorpusManifest,
+    links: &dyn Fn(
+        &DefPath,
+        &DefinitionProduct,
+    ) -> io::Result<
+        std::sync::Arc<hirsel_core_front::authority_dependencies::Dependencies>,
+    >,
+) -> io::Result<Facts> {
+    let test_sources = test_sources(product, std::iter::empty())?;
+    declared::collect(product, inputs, None, &test_sources, None, links)
 }

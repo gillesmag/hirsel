@@ -20,6 +20,14 @@ impl CheckProduct {
     pub fn authority_refusal(&self) -> Option<&str> {
         self.authority_refusal.as_deref()
     }
+    /// The authority facts of `inputs`' packages, for an image that holds them.
+    pub(crate) fn own_authority(&self, inputs: &CorpusManifest) -> reachability::authority::Facts {
+        self.authority
+            .iter()
+            .filter(|(package, _)| inputs.packages.iter().any(|p| &p.package == *package))
+            .map(|(package, facts)| (package.clone(), facts.clone()))
+            .collect()
+    }
     pub(super) fn empty(
         compiler: hirsel_core_ids::CompilerIdentity,
         index: Arc<NameIndex>,

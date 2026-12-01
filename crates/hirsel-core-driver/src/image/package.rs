@@ -9,10 +9,13 @@ use hirsel_core_ids::relocate::{self, Kind, Relocate, Span, Spans};
 use hirsel_core_resolve::DefinitionId;
 use std::sync::Mutex;
 
+mod producing;
+use producing::Producing;
+
 const KINDS: usize = Kind::ALL.len();
 type Counts = [u32; KINDS];
-/// The image format an image key names.
-const FORMAT: u32 = 1;
+/// The image format an image key names: 2 holds its packages' authority facts.
+const FORMAT: u32 = 2;
 
 /// One composed package image: where its records are and how they are read.
 pub(crate) struct Layer {
@@ -90,111 +93,6 @@ struct Imports {
     definitions: Vec<DefPath>,
     modules: Vec<ModulePath>,
     packages: Vec<PackageId>,
-}
-
-/// The producer's side of an image's numbering: the checking request's
-/// ordinals to the image's, listing each row of another image as it is named.
-struct Producing {
-    /// The toolchain image's rows.
-    shared: Counts,
-    /// Where the rows of the images the package was checked over end.
-    base: Counts,
-    own: Counts,
-    imports: Mutex<[Imported; KINDS]>,
-}
-#[derive(Default)]
-struct Imported {
-    rows: Vec<u32>,
-    places: rustc_hash::FxHashMap<u32, u32>,
-}
-impl Relocate for Producing {
-    fn ordinal(&self, kind: Kind, ordinal: u32) -> io::Result<u32> {
-        let k = kind as usize;
-        // A file ordinal counts the request's files, and so the image's.
-        if kind == Kind::File || ordinal == u32::MAX || ordinal < self.shared[k] {
-            return Ok(ordinal);
-        }
-        if let Some(local) = ordinal.checked_sub(self.base[k]) {
-            // A row range ends one past its last row.
-            if local < self.own[k] || (local == self.own[k] && !named(kind)) {
-                return Ok(self.shared[k] + local);
-            }
-            return Err(io::Error::other(format!(
-                "internal error: a package image row names {} row {ordinal} past its package's",
-                kind.name()
-            )));
-        }
-        if !named(kind) {
-            return Err(io::Error::other(format!(
-                "internal error: a package image row names {} row {ordinal} of another image",
-                kind.name()
-            )));
-        }
-        let mut imports = self.imports.lock().unwrap();
-        let Imported { rows, places } = &mut imports[k];
-        let place = *places.entry(ordinal).or_insert_with(|| {
-            rows.push(ordinal);
-            rows.len() as u32 - 1
-        });
-        Ok(self.shared[k] + self.own[k] + place)
-    }
-}
-impl Producing {
-    fn finish(
-        self: &Arc<Self>,
-        toolchain: ContentHash,
-        index: &NameIndex,
-        base: &Library,
-        types: &Types,
-    ) -> io::Result<Imports> {
-        // A type's kind names further types, declarations and symbols.
-        let mut entries = vec![];
-        loop {
-            let next = self.imports.lock().unwrap()[Kind::Type as usize]
-                .rows
-                .get(entries.len())
-                .copied();
-            let Some(ty) = next else { break };
-            let kind = types.kind(TyId(ty)).clone();
-            let relocation: Arc<dyn Relocate> = self.clone();
-            entries.push(relocate::with(Some(relocation), || encode(&kind))?);
-        }
-        let imports = self.imports.lock().unwrap();
-        let rows = |kind: Kind| imports[kind as usize].rows.iter().map(|&row| row as usize);
-        let text = |symbol| index.symbols.text(symbol).to_owned();
-        Ok(Imports {
-            toolchain,
-            own: self.own.to_vec(),
-            symbols: rows(Kind::Symbol)
-                .map(|s| text(hirsel_core_syntax::Symbol(s as u32)))
-                .collect(),
-            types: entries,
-            decls: rows(Kind::Decl)
-                .map(|d| base.decls[d].path.clone())
-                .collect(),
-            functions: rows(Kind::Function)
-                .map(|f| base.fns[f].path.clone())
-                .collect(),
-            constants: rows(Kind::Constant)
-                .map(|c| base.constants[c].path.clone())
-                .collect(),
-            definitions: rows(Kind::Definition)
-                .map(|d| index.definition_path(DefinitionId(d as u32)))
-                .collect(),
-            modules: rows(Kind::Module)
-                .map(|m| index.module_path(ModuleId(m as u32)))
-                .collect(),
-            packages: rows(Kind::Package)
-                .map(|p| {
-                    let package = index.packages[p];
-                    PackageId {
-                        name: text(package.name),
-                        version: text(package.version),
-                    }
-                })
-                .collect(),
-        })
-    }
 }
 
 /// A composing reader's side of an image's types: each is interned by its
@@ -347,6 +245,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
     let mut offsets = base.offsets.clone();
     let mut definitions = base.definitions.clone();
     let mut values = base.values.clone();
+    let mut authority = base.authority.clone();
     // The rows of the composed images, by the identity an image names them by.
     let mut decls = rustc_hash::FxHashMap::<DefPath, u32>::default();
     let mut functions = rustc_hash::FxHashMap::<DefPath, u32>::default();
@@ -471,6 +370,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
             values.insert(*address, value.clone());
         }
         test_sources.extend(own.test_sources.iter().copied());
+        authority.extend(own.authority.iter().map(|(p, f)| (p.clone(), f.clone())));
         let Some(package) = own.inputs.packages.first().map(|p| p.package.clone()) else {
             return Err(miss());
         };
@@ -543,6 +443,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
         diagnostics: base.diagnostics.clone(),
         incomplete: base.incomplete.clone(),
         resources: base.resources.clone(),
+        authority,
     };
     let image = CoreImage {
         store: toolchain.store.clone(),
@@ -689,6 +590,7 @@ impl Driver {
                         );
                     }
                 }
+                let authority = product.own_authority(&inputs);
                 let directory = ImageDirectory {
                     test_sources: product
                         .files
@@ -711,6 +613,7 @@ impl Driver {
                     diagnostics: Table::default(),
                     incomplete: Table::default(),
                     resources: Table::default(),
+                    authority,
                 };
                 let directory = store.put(&encode(&directory)?)?;
                 // The writer encodes its tables' rows as it finishes.

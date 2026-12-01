@@ -1,21 +1,34 @@
 use super::*;
-use hirsel_core_front::authority_dependencies::{BoundUse, Call, Dependencies};
+use hirsel_core_front::authority_dependencies::{BoundUse, Dependencies};
 use hirsel_core_resolve::{Containment, DefinitionKind};
 
 use std::sync::Arc;
 
 pub(super) type Exports = BTreeMap<DefPath, BTreeSet<DefPath>>;
 
+/// The links a checked body declares. Compiled code reads the ones its
+/// record keeps; the differential law also walks the body's IR afresh.
+pub(crate) type Links<'a> =
+    &'a dyn Fn(&DefPath, &DefinitionProduct) -> io::Result<Arc<Dependencies>>;
+
+/// The links a body's record keeps.
+pub(crate) fn persisted(_: &DefPath, body: &DefinitionProduct) -> io::Result<Arc<Dependencies>> {
+    Ok(Arc::clone(&body.authority))
+}
+
+/// A body's own authority: its operations, and the links its checked record
+/// carries (`DefinitionProduct::authority`), read without its IR.
 #[derive(Default, Eq, PartialEq)]
 pub(crate) struct Declaration {
     node: Node,
-    dependencies: Dependencies,
+    dependencies: Arc<Dependencies>,
     /// The body could not be read: a later read may succeed under the same record.
     unread: bool,
 }
 
 struct Source<'a> {
     product: &'a CheckProduct,
+    links: Links<'a>,
     contained: BTreeMap<DefPath, Containment>,
     constants: BTreeSet<DefPath>,
     declarations: BTreeMap<DefPath, Arc<Declaration>>,
@@ -60,7 +73,7 @@ impl Source<'_> {
             Ok(None) => (self.product.missing_body_reason(path).to_owned(), true),
             Err(error) => (error.to_string(), true),
         };
-        let dependencies = (|| {
+        let read = (|| {
             let body = self.product.demand_body(path).map_err(|_| {
                 let (reason, unread) = missing();
                 declaration.unread = unread;
@@ -72,122 +85,202 @@ impl Source<'_> {
             if let Some(gap) = body.incomplete.first() {
                 return Err(gap.message.clone());
             }
-            let Some(root) = body.check.function else {
+            if body.check.function.is_none() {
                 if self.constants.contains(path) {
                     return Ok(Arc::new(Declaration::default()));
                 }
                 return Err(missing().0);
-            };
-            let key = (body.record != ContentHash::default()).then(|| (path.clone(), body.record));
-            crate::working_sets::AUTHORITY.get_or(key, || {
-                let module = body.transient_ir().map_err(|e| e.to_string())?;
-                let mut dependencies = hirsel_core_front::authority_dependencies::dependencies(
-                    &module,
-                    root,
-                    body.check.template.as_ref(),
-                );
-                let mut node = Node::default();
-                for op in dependencies.runtime.drain(..) {
-                    node.runtime(op);
-                }
-                Ok(Arc::new(Declaration {
-                    node,
-                    dependencies,
-                    unread: false,
-                }))
-            })
+            }
+            let dependencies = (self.links)(path, &body).map_err(|error| error.to_string())?;
+            let mut node = Node::default();
+            for op in &dependencies.runtime {
+                node.runtime(*op);
+            }
+            Ok(Arc::new(Declaration {
+                node,
+                dependencies,
+                unread: false,
+            }))
         })();
-        dependencies.unwrap_or_else(|error| {
+        read.unwrap_or_else(|error| {
             declaration.node.unresolved = Some(error);
             Arc::new(declaration)
         })
     }
 }
 
+/// A definition while the fixpoint is solved, by its dense id.
 struct State {
     declaration: Arc<Declaration>,
-    calls: BTreeSet<Call>,
+    /// Each of the declaration's calls' callee: `DEAD` while the call is not
+    /// live, `LIVE` until its callee is taken, `OUTSIDE` for a callee outside
+    /// the closure, else the callee's id.
+    callees: Vec<u32>,
+    /// The live calls, by their position in the declaration.
+    calls: Vec<u32>,
     bound: BTreeSet<BoundUse>,
-    callers: BTreeSet<DefPath>,
+    /// The definitions with a live call to this one; a repeat is harmless.
+    callers: Vec<u32>,
+    queued: bool,
 }
+
+const DEAD: u32 = u32::MAX;
+const LIVE: u32 = u32::MAX - 1;
+const OUTSIDE: u32 = u32::MAX - 2;
 
 impl State {
     fn new(declaration: Arc<Declaration>) -> Self {
+        let body = &declaration.dependencies.body;
+        let mut callees = vec![DEAD; declaration.dependencies.calls.len()];
+        for &call in &body.calls {
+            callees[call as usize] = LIVE;
+        }
         Self {
-            calls: declaration.dependencies.body.calls.clone(),
-            bound: declaration.dependencies.body.bound.clone(),
+            calls: body.calls.clone(),
+            bound: body.bound.iter().copied().collect(),
+            callees,
             declaration,
-            callers: BTreeSet::new(),
+            callers: Vec::new(),
+            queued: true,
         }
     }
 }
 
-/// Each call substitutes a callee's bound uses into a finite set of links in the
-/// caller's checked body. Recursive calls can add links or uses only once.
+struct Solver<'s, 'a> {
+    source: &'s mut Source<'a>,
+    closure: &'s BTreeSet<PackageId>,
+    graph: Graph,
+    states: Vec<State>,
+    pending: Vec<u32>,
+}
+
+impl Solver<'_, '_> {
+    fn id(&mut self, path: &DefPath) -> u32 {
+        if let Some(id) = self.graph.id(path) {
+            return id;
+        }
+        let state = State::new(self.source.body(path));
+        let id = self.graph.add(path.clone(), state.declaration.node.clone());
+        self.states.push(state);
+        self.pending.push(id);
+        id
+    }
+
+    /// The callee of `state`'s `call`, once per call.
+    fn callee(&mut self, state: u32, call: u32) -> Option<u32> {
+        let at = &self.states[state as usize];
+        match at.callees[call as usize] {
+            LIVE => {}
+            OUTSIDE => return None,
+            known => return Some(known),
+        }
+        let declaration = Arc::clone(&at.declaration);
+        let callee = &declaration.dependencies.calls[call as usize].definition;
+        if !self.closure.contains(&callee.0.package) {
+            self.states[state as usize].callees[call as usize] = OUTSIDE;
+            return None;
+        }
+        let id = self.id(callee);
+        self.states[state as usize].callees[call as usize] = id;
+        self.states[id as usize].callers.push(state);
+        Some(id)
+    }
+
+    fn step(&mut self, at: u32) {
+        let declaration = Arc::clone(&self.states[at as usize].declaration);
+        let dependencies = &declaration.dependencies;
+        let mut calls = Vec::new();
+        let mut bound = Vec::new();
+        let mut live = 0;
+        while let Some(&call) = self.states[at as usize].calls.get(live) {
+            live += 1;
+            let Some(callee) = self.callee(at, call) else {
+                continue;
+            };
+            let arguments = &dependencies.calls[call as usize].arguments;
+            for use_ in &self.states[callee as usize].bound {
+                let ty = arguments[use_.parameter as usize];
+                if let Some(links) = dependencies.argument(ty, use_.hook) {
+                    calls.extend_from_slice(&links.calls);
+                    bound.extend_from_slice(&links.bound);
+                }
+            }
+        }
+        let state = &mut self.states[at as usize];
+        let mut more = false;
+        for call in calls {
+            if state.callees[call as usize] == DEAD {
+                state.callees[call as usize] = LIVE;
+                state.calls.push(call);
+                more = true;
+            }
+        }
+        let mut wider = false;
+        for use_ in bound {
+            wider |= state.bound.insert(use_);
+        }
+        if more {
+            self.queue(at);
+        }
+        if wider {
+            let callers = std::mem::take(&mut self.states[at as usize].callers);
+            for &caller in &callers {
+                self.queue(caller);
+            }
+            self.states[at as usize].callers = callers;
+        }
+    }
+
+    fn queue(&mut self, at: u32) {
+        let state = &mut self.states[at as usize];
+        if !state.queued {
+            state.queued = true;
+            self.pending.push(at);
+        }
+    }
+}
+
+/// One fixpoint over every definition `roots` reach inside `closure`: each
+/// call substitutes a callee's bound uses into a finite set of links in the
+/// caller's checked body, so recursive calls add links or uses only once.
 fn solve(
     source: &mut Source<'_>,
     closure: &BTreeSet<PackageId>,
     roots: &BTreeSet<DefPath>,
 ) -> Graph {
-    let mut states: BTreeMap<_, _> = roots
-        .iter()
-        .map(|path| (path.clone(), State::new(source.body(path))))
-        .collect();
-    let mut pending = roots.clone();
-    while let Some(path) = pending.pop_first() {
-        let mut calls = BTreeSet::new();
-        let mut bound = BTreeSet::new();
-        let current = states[&path].calls.clone();
-        let declaration = Arc::clone(&states[&path].declaration);
-        for call in &current {
-            let callee = &call.definition;
-            if !closure.contains(&callee.0.package) {
-                continue;
-            }
-            let state = states.entry(callee.clone()).or_insert_with(|| {
-                pending.insert(callee.clone());
-                State::new(source.body(callee))
-            });
-            state.callers.insert(path.clone());
-            for use_ in &state.bound {
-                let ty = call.arguments[use_.parameter];
-                let links = &declaration.dependencies.arguments[&(ty, use_.hook)];
-                calls.extend(links.calls.iter().cloned());
-                bound.extend(&links.bound);
-            }
-        }
-        let state = states.get_mut(&path).unwrap();
-        if !calls.is_subset(&state.calls) {
-            state.calls.extend(calls);
-            pending.insert(path.clone());
-        }
-        if !bound.is_subset(&state.bound) {
-            state.bound.extend(bound);
-            pending.extend(state.callers.iter().cloned());
-        }
+    let mut solver = Solver {
+        source,
+        closure,
+        graph: Graph::default(),
+        states: Vec::new(),
+        pending: Vec::new(),
+    };
+    for root in roots {
+        solver.id(root);
     }
-    states
-        .into_iter()
-        .map(|(path, state)| {
-            let mut node = state.declaration.node.clone();
-            node.children = state
-                .calls
-                .into_iter()
-                .map(|call| call.definition)
-                .filter(|path| closure.contains(&path.0.package))
-                .collect();
-            (path, node)
-        })
-        .collect()
+    while let Some(at) = solver.pending.pop() {
+        solver.states[at as usize].queued = false;
+        solver.step(at);
+    }
+    let Solver {
+        mut graph, states, ..
+    } = solver;
+    for (node, state) in graph.nodes.iter_mut().zip(states) {
+        node.children = state
+            .calls
+            .iter()
+            .map(|&call| state.callees[call as usize])
+            .filter(|&callee| callee < OUTSIDE)
+            .collect();
+    }
+    graph.order_children();
+    graph
 }
 
 pub(crate) struct Summary {
     key: ContentHash,
     facts: Facts,
     exports: BTreeMap<PackageId, Exports>,
-    /// Each bound package's dependency closure: its facts read only bodies
-    /// of these packages.
-    closures: BTreeMap<PackageId, BTreeSet<PackageId>>,
     bodies: BTreeMap<DefPath, (ContentHash, Arc<Declaration>)>,
 }
 
@@ -207,11 +300,11 @@ impl Summary {
         true
     }
 
-    /// The packages whose bodies changed declaration since the summary,
-    /// with unchanged bodies moved to their current records. None when a
+    /// Whether a body changed declaration since the summary, with
+    /// unchanged bodies moved to their current records. None when a
     /// remembered body is gone or has no record.
-    fn refresh(&mut self, source: &mut Source<'_>) -> Option<BTreeSet<PackageId>> {
-        let mut changed = BTreeSet::new();
+    fn refresh(&mut self, source: &mut Source<'_>) -> Option<bool> {
+        let mut changed = false;
         for (path, (record, declaration)) in &mut self.bodies {
             let body = source.product.definitions.get(path)?;
             if *record == body.record {
@@ -221,9 +314,7 @@ impl Summary {
                 return None;
             }
             let current = source.body(path);
-            if current != *declaration {
-                changed.insert(path.0.package.clone());
-            }
+            changed |= current != *declaration;
             *record = body.record;
             *declaration = current;
         }
@@ -237,9 +328,11 @@ pub(super) fn collect(
     cards: Option<&mut Cards>,
     test_sources: &BTreeSet<SourceId>,
     cache: Option<(&mut Option<Summary>, ContentHash)>,
+    links: Links<'_>,
 ) -> io::Result<Facts> {
     let mut source = Source {
         product,
+        links,
         contained: BTreeMap::new(),
         constants: BTreeSet::new(),
         declarations: BTreeMap::new(),
@@ -317,12 +410,22 @@ pub(super) fn collect(
                 .insert(path, roots);
         }
     }
+    // A bound package an image holds is solved once, when the image is
+    // made: its facts are the image's.
+    let imaged = image
+        .as_ref()
+        .filter(|_| cards.is_none())
+        .map(|image| &image.authority);
     let cache = cache.filter(|_| cards.is_none() && product.accepted());
     let Some((prior, key)) = cache else {
-        return Ok(collect_packages(&mut source, inputs, cards, &exports, None).0);
+        return Ok(collect_packages(
+            &mut source,
+            inputs,
+            cards,
+            &exports,
+            imaged,
+        ));
     };
-    // A body's declaration reaches only the facts of packages whose closure
-    // holds it: solve those again over the remembered declarations.
     let reuse = match prior {
         None => Err("authority/summary absent"),
         Some(summary) if summary.key != key => Err("authority/summary shape differs"),
@@ -335,33 +438,16 @@ pub(super) fn collect(
     if let Err(miss) = &reuse {
         crate::meter::trace::mark(*miss);
     }
-    if let Ok((summary, changed)) = reuse {
-        if changed.is_empty() {
-            crate::meter::trace::mark("authority/summary unchanged");
-            return Ok(summary.facts.clone());
-        }
-        let stale = summary
-            .closures
-            .iter()
-            .filter(|(_, closure)| !closure.is_disjoint(&changed))
-            .map(|(package, _)| package.clone())
-            .collect();
-        let (facts, _) = collect_packages(&mut source, inputs, None, &exports, Some(&stale));
-        crate::meter::trace::mark("authority/summary packages solved");
-        summary.facts.extend(facts);
-        let facts = summary.facts.clone();
-        if !summary.absorb(source) {
-            *prior = None;
-        }
-        return Ok(facts);
+    if let Ok((summary, false)) = reuse {
+        crate::meter::trace::mark("authority/summary unchanged");
+        return Ok(summary.facts.clone());
     }
-    let (facts, closures) = collect_packages(&mut source, inputs, cards, &exports, None);
+    let facts = collect_packages(&mut source, inputs, None, &exports, imaged);
     crate::meter::trace::mark("authority/summary rebuilt");
     let mut summary = Summary {
         key,
         facts: facts.clone(),
         exports,
-        closures,
         bodies: BTreeMap::new(),
     };
     *prior = if summary.absorb(source) {
@@ -373,20 +459,26 @@ pub(super) fn collect(
     Ok(facts)
 }
 
+/// Each bound package's facts: an image's where it holds them, else from one
+/// fixpoint over the union of the other bound packages' closures.
 fn collect_packages(
     source: &mut Source<'_>,
     inputs: &CorpusManifest,
     mut cards: Option<&mut Cards>,
     exports: &BTreeMap<PackageId, Exports>,
-    only: Option<&BTreeSet<PackageId>>,
-) -> (Facts, BTreeMap<PackageId, BTreeSet<PackageId>>) {
+    imaged: Option<&Facts>,
+) -> Facts {
     let mut result = Facts::new();
-    let mut closures = BTreeMap::new();
+    let mut solved = Vec::new();
+    let mut closure = BTreeSet::from([crate::package("core"), crate::package("std")]);
     for bound in &inputs.packages {
-        if bound.namespace.is_none() || only.is_some_and(|only| !only.contains(&bound.package)) {
+        if bound.namespace.is_none() {
             continue;
         }
-        let mut closure = BTreeSet::from([crate::package("core"), crate::package("std")]);
+        if let Some(facts) = imaged.and_then(|imaged| imaged.get(&bound.package)) {
+            result.insert(bound.package.clone(), facts.clone());
+            continue;
+        }
         let mut pending = vec![&bound.package];
         while let Some(next) = pending.pop() {
             if closure.insert(next.clone())
@@ -395,24 +487,28 @@ fn collect_packages(
                 pending.extend(&p.dependencies);
             }
         }
-        let exports = exports.get(&bound.package);
-
-        let roots = exports
+        solved.push(&bound.package);
+    }
+    let roots = |package: &PackageId| -> BTreeSet<DefPath> {
+        exports
+            .get(package)
             .into_iter()
             .flat_map(|rows| rows.values())
             .flatten()
             .cloned()
-            .collect();
-        let graph = solve(source, &closure, &roots);
-        let facts = reached(&graph, &roots, None);
-        if let (Some(cards), Some(exports)) = (cards.as_deref_mut(), exports) {
+            .collect()
+    };
+    let all = solved.iter().flat_map(|package| roots(package)).collect();
+    let graph = solve(source, &closure, &all);
+    for package in solved {
+        let facts = reached(&graph, &roots(package), None);
+        if let (Some(cards), Some(exports)) = (cards.as_deref_mut(), exports.get(package)) {
             cards
-                .entry(bound.package.clone())
+                .entry(package.clone())
                 .or_default()
                 .set_reach(&graph, exports, &facts);
         }
-        result.insert(bound.package.clone(), facts);
-        closures.insert(bound.package.clone(), closure);
+        result.insert(package.clone(), facts);
     }
-    (result, closures)
+    result
 }

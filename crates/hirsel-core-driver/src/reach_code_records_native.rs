@@ -368,12 +368,12 @@ fn package_authority_unresolved() {
     let helper = DefPath::from_full("fixture.test/m@1/mod/helper").unwrap();
     let package = export.0.package.clone();
     let mut graph = Graph::default();
-    let mut root = Node::default();
-    root.children.insert(helper.clone());
-    graph.insert(export.clone(), root);
     let mut missing = Node::default();
     missing.runtime(RtOp::Closed(u8::MAX));
-    graph.insert(helper, missing);
+    let helper = graph.add(helper, missing);
+    let mut root = Node::default();
+    root.children.push(helper);
+    graph.add(export.clone(), root);
     let error = crate::reachability::authority::test_check(&graph, &package, export, 0x7fff)
         .unwrap_err()
         .to_string();

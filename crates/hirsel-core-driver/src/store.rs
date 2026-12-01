@@ -113,8 +113,9 @@ const BODY_HEADER: usize = 28;
 /// framed as one part. A body record's IR part is hashed by it, and so is a
 /// module no record carries.
 const IR: &str = "hirsel.core-ir.v1";
-// Every frame carries its origin; object records name content-addressed blobs.
-pub(crate) const VERSION: u32 = 47;
+// Every frame carries its origin; object records name content-addressed blobs;
+// a body head carries the body's authority links.
+pub(crate) const VERSION: u32 = 48;
 /// `MAGIC`, `VERSION` and the frame's origin.
 pub(crate) const HEADER: usize = 44;
 /// The origin of a mapping this machine made. A record signed by another

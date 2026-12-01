@@ -1,5 +1,6 @@
 //! A definition's checked body, kept with its result.
 use super::*;
+use hirsel_core_front::authority_dependencies::Dependencies;
 /// A body and its result are kept together: CoreIR ids refer only to this module.
 /// Callee rows are signature-only imports, so a callee-body edit does not alter it.
 ///
@@ -19,6 +20,11 @@ pub struct DefinitionProduct {
     pub incomplete: Vec<Incomplete>,
     /// The body record's address: the content hash of this product as published.
     pub record: ContentHash,
+    /// The links authority follows from this body (`authority_dependencies`),
+    /// computed from its module when it is checked and kept in its record's
+    /// head, so authority never reads a body's IR. Empty for a body with no
+    /// function or one that is refused or incomplete.
+    pub(crate) authority: Arc<Dependencies>,
 }
 /// The store a record-backed product's IR is read from, and for an image
 /// body the reader its published descriptors decode through.
@@ -58,6 +64,7 @@ struct DiskCheckRef<'a> {
     flow: hirsel_core_front::FlowFacts,
     function: Option<u32>,
     constructor_types: &'a std::collections::BTreeSet<DefPath>,
+    authority: &'a Dependencies,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     computed: &'a BTreeSet<DefPath>,
     #[serde(skip)]
@@ -125,6 +132,7 @@ impl<'a> DiskCheckRef<'a> {
             flow,
             function: d.check.function.map(|f| f.0),
             constructor_types: &d.check.constructor_types,
+            authority: &d.authority,
             computed: &d.check.computed,
             columns,
         })
@@ -143,6 +151,7 @@ pub(crate) struct DiskCheck {
     flow: hirsel_core_front::FlowFacts,
     pub(super) function: Option<u32>,
     constructor_types: std::collections::BTreeSet<DefPath>,
+    authority: Dependencies,
 }
 
 pub(crate) fn visit_head_sites(
@@ -219,7 +228,18 @@ impl DefinitionProduct {
         anchors: BTreeMap<ItemAt, DefPath>,
         incomplete: Vec<Incomplete>,
     ) -> Self {
+        let authority = match check.function {
+            Some(root) if check.refusals.is_empty() && incomplete.is_empty() => {
+                hirsel_core_front::authority_dependencies::dependencies(
+                    &ir,
+                    root,
+                    check.template.as_ref(),
+                )
+            }
+            _ => Dependencies::default(),
+        };
         Self {
+            authority: Arc::new(authority),
             definition,
             check,
             ir: ir.into(),
@@ -285,6 +305,7 @@ impl DefinitionProduct {
         let [nodes, uses, places, calls, types, bytes] = disk.counts;
         Some(Self {
             record,
+            authority: Arc::new(disk.authority),
             definition: disk.definition,
             anchors: (0u32..)
                 .zip(disk.anchors)

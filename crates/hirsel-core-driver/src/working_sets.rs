@@ -467,12 +467,6 @@ pub(crate) fn share_dev_closures(children: &mut [hirsel_core_materialize::Child]
     }
 }
 
-/// The authority links of a checked declaration, before type substitution.
-pub(crate) static AUTHORITY: Memo<
-    (hirsel_core_ids::DefPath, ContentHash),
-    Arc<crate::reachability::authority::Declaration>,
-> = Memo::for_dev();
-
 /// The last accepted recipe header walk for an entry and its check inputs.
 pub(crate) static RECIPE_REACH: WorkingMemo<
     ContentHash,
@@ -602,7 +596,6 @@ pub(crate) static RESOLVED: Memo<
 /// Drop, from every memo, the ownerships `drop` names.
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     MATERIALISED.release(drop);
-    AUTHORITY.release(drop);
     TYPE_CLOSURES.release(drop);
     RECIPE_REACH.0.release(drop);
     RECIPE_GROUPS.0.release(drop);

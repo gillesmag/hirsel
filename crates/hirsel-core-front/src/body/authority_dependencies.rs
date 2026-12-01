@@ -1,12 +1,14 @@
 //! The effect-relevant links of a checked body, with its type binders still rigid.
+//! They are computed once, when the body is checked, and kept in its record.
 use super::codec_glue::{CodecOp, Format};
 use super::key_glue::KeyOp;
 use super::templates::{CallOperation, CodecRecipe, GenericTemplate};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{Callee, FuncId, Inst, InstanceKey, Module, RtOp, TypeId};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum Hook {
     Finalizer,
     Clone,
@@ -25,29 +27,61 @@ impl Hook {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct BoundUse {
-    pub parameter: usize,
+    pub parameter: u32,
     pub hook: Hook,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Call {
     pub definition: DefPath,
     pub arguments: Vec<TypeId>,
 }
 
-#[derive(Default, Eq, PartialEq)]
+/// Calls by their position in [`Dependencies::calls`] and bound uses, each
+/// sorted and distinct.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Links {
-    pub calls: BTreeSet<Call>,
-    pub bound: BTreeSet<BoundUse>,
+    pub calls: Vec<u32>,
+    pub bound: Vec<BoundUse>,
 }
 
-#[derive(Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Dependencies {
+    /// Each runtime operation the body reaches, once.
     pub runtime: Vec<RtOp>,
+    /// Every call the body or an argument's hook makes, sorted and distinct.
+    pub calls: Vec<Call>,
     pub body: Links,
+    /// What a hook of an argument type adds; a pair absent here adds nothing.
     pub arguments: BTreeMap<(TypeId, Hook), Links>,
+}
+
+impl Dependencies {
+    pub fn argument(&self, ty: TypeId, hook: Hook) -> Option<&Links> {
+        self.arguments.get(&(ty, hook))
+    }
+}
+
+/// The links while they are collected, before calls are numbered.
+#[derive(Default)]
+struct Collected {
+    calls: BTreeSet<Call>,
+    bound: BTreeSet<BoundUse>,
+}
+
+impl Collected {
+    fn number(self, calls: &[Call]) -> Links {
+        Links {
+            calls: self
+                .calls
+                .iter()
+                .map(|call| calls.binary_search(call).unwrap() as u32)
+                .collect(),
+            bound: self.bound.into_iter().collect(),
+        }
+    }
 }
 
 pub fn dependencies(
@@ -55,9 +89,8 @@ pub fn dependencies(
     root: FuncId,
     template: Option<&GenericTemplate>,
 ) -> Dependencies {
-    let mut result = Dependencies::default();
     if template.is_some_and(|template| !template.admits_arguments) {
-        return result;
+        return Dependencies::default();
     }
     let source = Source { module, template };
     let mut templates = BTreeMap::new();
@@ -75,6 +108,7 @@ pub fn dependencies(
         );
     }
     let mut numeric = BTreeSet::new();
+    let mut runtime = Vec::new();
     let reach = hirsel_core_ir::normal::RetainedReach::visit(module, root, |func, body, blocks| {
         for site in templates
             .get(&func)
@@ -89,38 +123,59 @@ pub fn dependencies(
             for inst in body.blocks[block].insts.get(&body.insts).unwrap() {
                 if let Inst::Call { call } = inst
                     && let Callee::Runtime(op) = body.calls[call.index()].callee
+                    && !runtime.contains(&op)
                 {
-                    result.runtime.push(op);
+                    runtime.push(op);
                 }
             }
         }
     });
+    let mut body = Collected::default();
     let mut types = BTreeSet::new();
     for func in reach.external_functions().chain(reach.finalizers()) {
         if !numeric.contains(&func) {
-            source.function(func, &mut result.body, &mut types);
+            source.function(func, &mut body, &mut types);
         }
     }
     // The normal planner reaches finalizers through the layouts it retains.
     // At a rigid type row that link is supplied by the argument instead.
-    result.body.bound.extend(reach.layouts().filter_map(|ty| {
+    body.bound.extend(reach.layouts().filter_map(|ty| {
         source.parameter(ty).map(|parameter| BoundUse {
             parameter,
             hook: Hook::Finalizer,
         })
     }));
+    let mut arguments = BTreeMap::new();
     let mut seen = BTreeSet::new();
     while let Some(ty) = types.pop_first() {
         if !seen.insert(ty) {
             continue;
         }
         for hook in Hook::ALL {
-            let mut links = Links::default();
+            let mut links = Collected::default();
             source.hook(ty, hook, &mut links, &mut types);
-            result.arguments.insert((ty, hook), links);
+            if !links.calls.is_empty() || !links.bound.is_empty() {
+                arguments.insert((ty, hook), links);
+            }
         }
     }
-    result
+    let calls: Vec<Call> = arguments
+        .values()
+        .flat_map(|links| &links.calls)
+        .chain(&body.calls)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Dependencies {
+        runtime,
+        body: body.number(&calls),
+        arguments: arguments
+            .into_iter()
+            .map(|(row, links)| (row, links.number(&calls)))
+            .collect(),
+        calls,
+    }
 }
 
 struct Source<'a> {
@@ -129,14 +184,15 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
-    fn parameter(&self, ty: TypeId) -> Option<usize> {
+    fn parameter(&self, ty: TypeId) -> Option<u32> {
         self.template?
             .parameters
             .iter()
             .position(|row| *row == Some(ty))
+            .map(|parameter| parameter as u32)
     }
 
-    fn function(&self, func: FuncId, links: &mut Links, types: &mut BTreeSet<TypeId>) {
+    fn function(&self, func: FuncId, links: &mut Collected, types: &mut BTreeSet<TypeId>) {
         let key = &self.module.instances[self.module.functions[func.index()].instance.index()];
         let operation = self.template.and_then(|t| t.calls.get(&func)?.operation);
         match operation {
@@ -155,7 +211,7 @@ impl Source<'_> {
         }
     }
 
-    fn instance(&self, key: &InstanceKey, links: &mut Links, types: &mut BTreeSet<TypeId>) {
+    fn instance(&self, key: &InstanceKey, links: &mut Collected, types: &mut BTreeSet<TypeId>) {
         if let Some((op, ty)) = KeyOp::of(key) {
             match op {
                 KeyOp::Clone => self.hook(ty, Hook::Clone, links, types),
@@ -184,7 +240,7 @@ impl Source<'_> {
     fn call(
         definition: &DefPath,
         arguments: &[TypeId],
-        links: &mut Links,
+        links: &mut Collected,
         types: &mut BTreeSet<TypeId>,
     ) {
         types.extend(arguments.iter().copied());
@@ -194,7 +250,7 @@ impl Source<'_> {
         });
     }
 
-    fn hook(&self, ty: TypeId, hook: Hook, links: &mut Links, types: &mut BTreeSet<TypeId>) {
+    fn hook(&self, ty: TypeId, hook: Hook, links: &mut Collected, types: &mut BTreeSet<TypeId>) {
         let mut visited = BTreeSet::new();
         let mut pending = vec![ty];
         while let Some(ty) = pending.pop() {
