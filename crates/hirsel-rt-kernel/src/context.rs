@@ -82,15 +82,46 @@ pub struct Context {
     /// FAIL-17's fallible glue worklist.
     pub(crate) glue: Vec<[u64; 4]>,
     pub(crate) make_heap: fn() -> std::sync::Arc<crate::task_heap::Heap>,
-    pub(crate) scratch: Option<Box<TaskScratch>>,
+    /// Type-erased task scratch: `Context::drop` invokes `TaskScratch::teardown`
+    /// through the stored callback so images that never use isolates or
+    /// `data_decode` link neither `TaskScratch`'s drop glue nor open-isolate
+    /// settlement.
+    pub(crate) scratch: Option<std::ptr::NonNull<TaskScratch>>,
 }
 
 /// Isolate reservations and the unpublished decode journal stay with their task.
-#[derive(Default)]
 pub(crate) struct TaskScratch {
+    teardown: fn(&mut Context, std::ptr::NonNull<TaskScratch>),
     pub(crate) isolates: Vec<isolate::Reservation>,
     pub(crate) spare_isolate_cell: Option<causes::ReservedStorage>,
     pub(crate) decode: Option<std::mem::ManuallyDrop<data_decode::Pending>>,
+}
+
+impl TaskScratch {
+    fn new() -> Self {
+        Self {
+            teardown: Self::teardown,
+            isolates: Vec::new(),
+            spare_isolate_cell: None,
+            decode: None,
+        }
+    }
+
+    fn teardown(context: &mut Context, scratch: std::ptr::NonNull<TaskScratch>) {
+        // SAFETY: `scratch` owns the boxed `TaskScratch` installed by
+        // `alloc_scratch` and has already been removed from `context.scratch`.
+        let mut scratch = unsafe { Box::from_raw(scratch.as_ptr()) };
+        if let Some(pending) = scratch.decode.take() {
+            let pending = std::mem::ManuallyDrop::into_inner(pending);
+            (pending.reclaim)(pending, context);
+        }
+        // A run stop passes open isolates: their cells go back to the current
+        // limit before the bound scopes unwind into their parents.
+        for _ in &scratch.isolates {
+            context.current.isolate_refund();
+        }
+        drop(scratch);
+    }
 }
 
 const _: () = {
@@ -134,15 +165,34 @@ impl Context {
         &mut self.scratch_mut().decode
     }
 
+    #[inline]
+    pub(crate) fn scratch_ref_mut(&mut self) -> Option<&mut TaskScratch> {
+        // SAFETY: `self.scratch` exclusively owns the boxed `TaskScratch`.
+        self.scratch.map(|mut ptr| unsafe { ptr.as_mut() })
+    }
+
+    #[inline]
     pub(crate) fn scratch_mut(&mut self) -> &mut TaskScratch {
-        self.scratch.get_or_insert_with(Box::default)
+        if let Some(mut ptr) = self.scratch {
+            // SAFETY: `self.scratch` exclusively owns the boxed `TaskScratch`.
+            return unsafe { ptr.as_mut() };
+        }
+        self.alloc_scratch()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_scratch(&mut self) -> &mut TaskScratch {
+        let ptr = std::ptr::NonNull::from(Box::leak(Box::new(TaskScratch::new())));
+        self.scratch = Some(ptr);
+        // SAFETY: `ptr` was just allocated and installed in `self.scratch`.
+        unsafe { &mut *ptr.as_ptr() }
     }
 
     #[cfg(feature = "unit-check")]
     pub fn has_isolates(&self) -> bool {
         self.scratch
-            .as_ref()
-            .is_some_and(|s| !s.isolates.is_empty())
+            .is_some_and(|s| unsafe { !s.as_ref().isolates.is_empty() })
     }
 
     pub fn map_keys(&self) -> MapKeys {
@@ -396,20 +446,19 @@ impl Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
-        data_decode::discard(self);
         // Release all context-owned heap blocks and limit charges while both
         // `self.current` and `self.heap` are still live and open.
+        if let Some(scratch) = self.scratch.take() {
+            // SAFETY: `scratch` owns the boxed `TaskScratch` installed by
+            // `alloc_scratch`; its teardown discards any decode journal,
+            // refunds open isolate cells, and drops the box.
+            let teardown = unsafe { (*scratch.as_ptr()).teardown };
+            teardown(self, scratch);
+        }
         if let Some((payer, charge)) = self.admitting.take() {
             payer.settle(charge);
         }
         self.frame_lists = Default::default();
-        // A run stop passes open isolates: their cells go back to the current
-        // limit before the bound scopes unwind into their parents.
-        if let Some(scratch) = self.scratch.take() {
-            for _ in &scratch.isolates {
-                self.current.isolate_refund();
-            }
-        }
         self.causes = causes::Causes::default();
         self.primary = None;
         self.task_record = None;

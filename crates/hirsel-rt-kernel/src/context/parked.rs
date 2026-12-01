@@ -172,7 +172,7 @@ struct Scopes {
     contained: Option<crate::foreign::contained::TaskInstances>,
     root_refusal: *const crate::cause::Cause,
     glue: Vec<[u64; 4]>,
-    scratch: Option<Box<TaskScratch>>,
+    scratch: Option<std::ptr::NonNull<TaskScratch>>,
 }
 
 impl HelperBindings {

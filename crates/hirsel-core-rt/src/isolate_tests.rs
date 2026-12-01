@@ -322,16 +322,55 @@ fn a_stopped_task_returns_its_open_isolate_cell_to_the_shared_limit() {
 
 #[test]
 fn context_drop_after_task_start_releases_heap_without_orphaning() {
-    let mut context = context::new(4096);
+    let parent = context::new(4096);
+    let before = parent.available();
+
+    // Since 9426bb5c, `task_start` tracks `RootRecord(Payer)` without
+    // allocating a heap block; dropping the context returns its admission.
+    let mut bare = context::with_funding(parent.current.clone(), context::default_keys());
+    causes::task_start(&mut bare).unwrap();
+    assert!(
+        bare.existing_heap().is_none(),
+        "task_start should account for RootRecord without creating a task heap"
+    );
+    drop(bare);
+    assert_eq!(parent.available(), before);
+
+    // Dropping a Context with context-owned heap blocks in both `scratch`
+    // (saved under an open isolate) and `causes` must free them and settle
+    // every charge before closing its heap.
+    let mut context = context::with_funding(parent.current.clone(), context::default_keys());
     causes::task_start(&mut context).unwrap();
+    context.limit_enter(1024).unwrap();
+    let charge = hirsel_core_layout::charge::seq(16, 1).unwrap();
+    let alloc = unsafe {
+        object_abi::hirsel_core_alloc(
+            &context,
+            std::ptr::null_mut(),
+            16,
+            1,
+            charge,
+            false,
+            hirsel_rt_kernel::block::PLAIN,
+        )
+    };
+    assert!(!alloc.pointer.is_null());
     let heap = std::sync::Arc::downgrade(
         context
             .existing_heap()
-            .expect("task_start allocates the task record on the context heap"),
+            .expect("heap-backed cause message allocates on the context heap"),
     );
+    let message = cause::StringMessage {
+        data: alloc.pointer,
+        len: 0,
+        capacity: 16,
+    };
+    unsafe { causes::record(&mut context, Cause::fail(message, 71)) };
+    assert!(unsafe { hirsel_core_isolate_enter(&mut context) }.entered);
     drop(context);
     assert!(
         heap.upgrade().is_none(),
-        "dropping a Context after task_start must free task_record before closing its heap"
+        "dropping a Context must free context-owned heap blocks before closing its heap"
     );
+    assert_eq!(parent.available(), before);
 }

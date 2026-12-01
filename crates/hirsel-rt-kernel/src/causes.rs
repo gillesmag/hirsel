@@ -621,8 +621,11 @@ fn take_cell(context: &mut Context) -> OwnedCell {
         // SAFETY: active_resource is the live, exclusively running finalizer's state.
         unsafe { (*context.active_resource).cell.take().unwrap() }
     };
-    if let Some(reservation) = context.scratch.as_mut().and_then(|s| s.isolates.last_mut())
-        && reservation.obligation == context.active_resource
+    let active = context.active_resource;
+    if let Some(reservation) = context
+        .scratch_ref_mut()
+        .and_then(|s| s.isolates.last_mut())
+        && reservation.obligation == active
     {
         reservation.used = true;
     }
