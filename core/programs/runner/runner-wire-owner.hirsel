@@ -71,6 +71,10 @@ type WireLoop[C: send] {
     service: Option[Box[Service[C]]],
     work: WireWork,
     running: WireTasks,
+    // The one-slot channel that carries each step's job into its isolate. Out of the row
+    // only while a step runs.
+    step_to: Sender[WireStepJob[C]],
+    step_from: Option[Receiver[WireStepJob[C]]],
     window_lease: Option[CreditEpoch],
     credit_write: Option[CreditUpdate],
     credit_sent: Option[CreditUpdate],
@@ -170,18 +174,19 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool) -> Result
     let hello_at = std.wsock.hello_deadline(timers)
     let heard_by = std.clock.deadline_after_ms(host.mono_ns(clock), c.socket.idle_ms)
     let attach = WAttach(source, copy_port(to), share_post(pub_to))
+    let (step_to, step_from): (Sender[WireStepJob[C]], Receiver[WireStepJob[C]]) = channel.new(1u64)
     let mut st = WireLoop(service: Some(take initial_service), work: take work,
-        running: wire_tasks(), window_lease: None, credit_write: None, credit_sent: None,
-        credit_end: None, reclaim_ns, c: c, clock: clock, tasks: tasks, managed: take managed,
-        pub_to: take pub_to, to: take to, mail: deque.new(), idle: false, read_have: read_window,
-        read_lent: 0u64, probing: false, heard_by, read_over: false, first_write: take first_write,
-        done: None, encoder: encoder, lease: take lease, hello_at: hello_at, hello_seen: false,
-        auth_end: None, auth_guard: None, auth_watch: None, auth_tick: 0u64, deciding: false,
-        post_retry: None, run: 0u64, held: None, held_credit: false, deferred: list.new(),
-        busy: false, unit: None, control: None, hello_refusal: None, closing: false,
-        close_armed: false, room_pass: None, read_back: take read_back, writer: Some(box.new(
-        take writer)), read_closed: false, write_closed: false, close_at: None, expired: false,
-        front: take port)
+        running: wire_tasks(), step_to: take step_to, step_from: Some(take step_from),
+        window_lease: None, credit_write: None, credit_sent: None, credit_end: None, reclaim_ns,
+        c: c, clock: clock, tasks: tasks, managed: take managed, pub_to: take pub_to, to: take to,
+        mail: deque.new(), idle: false, read_have: read_window, read_lent: 0u64, probing: false,
+        heard_by, read_over: false, first_write: take first_write, done: None, encoder: encoder,
+        lease: take lease, hello_at: hello_at, hello_seen: false, auth_end: None, auth_guard: None,
+        auth_watch: None, auth_tick: 0u64, deciding: false, post_retry: None, run: 0u64, held: None,
+        held_credit: false, deferred: list.new(), busy: false, unit: None, control: None,
+        hello_refusal: None, closing: false, close_armed: false, room_pass: None,
+        read_back: take read_back, writer: Some(box.new(take writer)), read_closed: false,
+        write_closed: false, close_at: None, expired: false, front: take port)
     if let Error(code) = wire_owner_step(mut st, take attach) {
         return Error(Protocol(code))
     }
@@ -683,11 +688,13 @@ fn wire_owner_step[C: send](mut st: WireLoop[C], take input: ServiceInput) -> Re
     let Some(take service) = replace(mut st.service, None) else {
         return Ok(None)
     }
+    let Some(take job) = replace(mut st.step_from, None) else {
+        fail("runner: a session step began inside another")
+    }
     let carried = wire_owner_carry(mut st)
+    let _ = channel.try_send(st.step_to, WireStepJob(service: take service, work: take carried,
+        input: take input))
     let ran = bound bytes wire_service_job_bytes(st.c) {
-        let (wire_slot, job): (Sender[WireStepJob[C]], Receiver[WireStepJob[C]]) = channel.new(1u64)
-        let _ = channel.try_send(wire_slot, WireStepJob(service: take service, work: take carried,
-            input: take input))
         isolate(scoped fn() -> Option[WireStepped[C]] {
             match channel.try_receive(job) {
                 Ok(take next) => Some(wire_step_job(take next)),
@@ -695,6 +702,7 @@ fn wire_owner_step[C: send](mut st: WireLoop[C], take input: ServiceInput) -> Re
             }
         })
     }
+    st.step_from = Some(take job)
     match take ran {
         Ok(Ok(Ok(Some(WireStepped(service: take kept, work: take after, answer: take answer))))) =>
             {
