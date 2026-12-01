@@ -44,6 +44,9 @@ pub type GroupRow: codec + send {
     // attested or publication input. It roots the group's blobs (launch.md "Source by
     // content").
     source: Option[Bytes],
+    // The Place class this group is a child of (launch.md "Place classes"); none for a
+    // group an operator registered.
+    class: Option[ClassId],
 }
 
 // Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's
@@ -1425,7 +1428,10 @@ fn binds(h: Host, mut out: List[launcher.Request]) waits {
     }
     let mut rows = take scanned
     while let Ok(Some((name, g))) = store.next(read_handle, mut rows) {
-        list.push(mut out, bind_request(name, g))
+        // A class child has no listener (launch.md "Front route").
+        if is_none(g.class) {
+            list.push(mut out, bind_request(name, g))
+        }
     }
 }
 
@@ -2526,21 +2532,6 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
             fail_request(mut h, d.request, class_of(e), refused_text(e))
         },
     }
-}
-
-// A registering group's catalog row: no assembly yet, activation 0.
-fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
-    let author: Author = if spec.trusted {
-        Trusted
-    } else {
-        Untrusted
-    }
-    GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: author,
-        listen: string.from(spec.listen), front: clone(spec.front), store: string.from(spec.store),
-        memory: spec.memory, assembly: list.new(), activation: 0u64, retained: list.new(),
-        recovery: None, store_id: None, store_claim: None, incarnation: incarnation, retiring: None,
-        args: clone(spec.args), record: clone(spec.record), packages: clone(spec.packages),
-        source: None)
 }
 
 // Whether a catalog group already holds store directory `path`.

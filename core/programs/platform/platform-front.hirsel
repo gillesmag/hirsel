@@ -24,6 +24,10 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
                 continue
             }
         }
+        // A class child has no listener: its way in is the Front's Place route.
+        if let Some(_) = row.class {
+            continue
+        }
         let GroupRow(listen: take listen, front: take front, retiring: retiring, ..) = take row
         if let None = retiring {
             list.push(mut routes, Route(group: take name, listen: take listen, front: take front))

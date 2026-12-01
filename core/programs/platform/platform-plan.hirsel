@@ -292,3 +292,18 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
     open_input(mut h, spec.name, g, d, a, requested, false, foreign, exec, launcher.no_grants(),
         deadline, now, mut out)
 }
+
+// A registering group's catalog row: no assembly yet, activation 0.
+fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
+    let author: Author = if spec.trusted {
+        Trusted
+    } else {
+        Untrusted
+    }
+    GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: author,
+        listen: string.from(spec.listen), front: clone(spec.front), store: string.from(spec.store),
+        memory: spec.memory, assembly: list.new(), activation: 0u64, retained: list.new(),
+        recovery: None, store_id: None, store_claim: None, incarnation: incarnation, retiring: None,
+        args: clone(spec.args), record: clone(spec.record), packages: clone(spec.packages),
+        source: None, class: None)
+}

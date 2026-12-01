@@ -13,10 +13,13 @@ pub opaque type Policy: cross {
     event_retention: u64,
     event_page: u64,
     interval_ns: u64,
+    place_key_bytes: u64,
+    place_seed_bytes: u64,
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
-    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, restart: None, gc: None)
+    Settings(max_places: max_places, idle_ms: idle_ms, operator: None, restart: None, gc: None,
+        places: None)
 }
 
 fn policy_number(field: Option[u64], default_value: u64, maximum: u64, take name: String) -> Result[
@@ -76,6 +79,14 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         "host.gc.interval")?
     let _ = policy_number(gc.publication_grace, DEFAULT_PUBLICATION_GRACE, all / 1000000000,
         "host.gc.publication_grace")?
+    let places = match input.places {
+        Some(v) => v,
+        None => PlacesSettings(key_bytes: None, seed_bytes: None),
+    }
+    let place_key_bytes = policy_number(places.key_bytes, DEFAULT_PLACE_KEY_BYTES, 4294967295u64,
+        "host.places.key_bytes")?
+    let place_seed_bytes = policy_number(places.seed_bytes, DEFAULT_PLACE_SEED_BYTES, 4294967295u64,
+        "host.places.seed_bytes")?
     if backoff_first > max {
         return Error("host.restart.backoff_first exceeds host.restart.max")
     }
@@ -87,7 +98,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         cutover_pause_ms: cutover_pause_ms, backoff_first_ns: backoff_first * 1000000000,
         backoff_max_ns: max * 1000000000, healthy_reset_ns: healthy_reset * 1000000000,
         source_bytes: source_bytes, manifest_bytes: manifest_bytes, reply_bytes: reply_bytes,
-        workload_page, event_retention, event_page, interval_ns: interval * 1000000000))
+        workload_page, event_retention, event_page, interval_ns: interval * 1000000000,
+        place_key_bytes, place_seed_bytes))
 }
 
 pub fn max_places_of(policy: Policy) -> u64 {

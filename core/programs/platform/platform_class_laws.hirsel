@@ -1,0 +1,184 @@
+// Laws of Place classes (docs/spec/launch.md "Place classes": "Identity", "`ensure`",
+// "`remove`") over the platform law rig. The oracle is the spec's text. The PlaceKey
+// vectors are the spec's formula computed by an independent HMAC-SHA256 implementation
+// (Python `hmac`, `hashlib`, `base64`) for the class secret 00 01 .. 1f:
+//   "r-1" -> cqywgowna4nfawyuskx6wphjmrmjpzbpm
+//   "r-2" -> c3h2laii2mzkmcnl4w76dobt4xjb7tfbt
+//   "r-3" -> cyzuonxaxmh64jmhuvknskj7osdtrzdko
+const PLACE_R1: String = "cqywgowna4nfawyuskx6wphjmrmjpzbpm"
+
+const PLACE_R2: String = "c3h2laii2mzkmcnl4w76dobt4xjb7tfbt"
+
+const PLACE_R3: String = "cyzuonxaxmh64jmhuvknskj7osdtrzdko"
+
+fn repos() -> ClassId {
+    ClassId(hub: "hub", param: "repos")
+}
+
+// A host with the Hub `hub` of tenant `ci` and its approved class `repos`.
+fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "hub", "ci")
+    let mut secret: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut secret, int.narrow(i))
+    }
+    let line = ClassLine(template: image(), grants: list.new(), children: children, memory: None,
+        retire: Keep, prefix: "places")
+    let _ = must(class_approve(mut r.h, repos(), line, secret), "class_approve")
+    r
+}
+
+fn ensure_of(mut r: Rig, key: String, seed: String) -> Result[PlaceAnswer, PlaceRefused] waits {
+    match place_ensure(mut r.h, repos(), string.as_bytes(key), string.as_bytes(seed)) {
+        Ok((take a, take reqs)) => {
+            pump(mut r, take reqs)
+            Ok(take a)
+        },
+        Error(take e) => Error(take e),
+    }
+}
+
+fn is_created(a: Result[PlaceAnswer, PlaceRefused], place: String) -> bool {
+    match a {
+        Ok(PlaceCreated(p)) => p == place,
+        _ => false
+    }
+}
+
+fn is_existing(a: Result[PlaceAnswer, PlaceRefused], place: String) -> bool {
+    match a {
+        Ok(PlaceExists(p)) => p == place,
+        _ => false
+    }
+}
+
+fn is_gone(a: Result[PlaceAnswer, PlaceRefused]) -> bool {
+    match a {
+        Error(PlaceGone) => true,
+        _ => false
+    }
+}
+
+// The class's children as `key=PlaceKey` in the order `place_list` gives them.
+fn listed(r: Rig, after: Option[String], limit: u32) -> String waits {
+    let mut out = string.new()
+    let Ok(take children) = place_list(r.h, repos(), after, limit) else {
+        return "refused"
+    }
+    for child in children {
+        if out != "" {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, result.unwrap(string.from_utf8(clone(child.key))))
+        string.push(mut out, "=")
+        string.push(mut out, child.place)
+    }
+    out
+}
+
+fn catalog_version(r: Rig) -> u64 {
+    store.version(store.snapshot(r.h.db))
+}
+
+fn has_group(r: Rig, name: String) -> bool waits {
+    match group_row(r.h, name) {
+        Ok(Some(_)) => true,
+        _ => false
+    }
+}
+
+// `ensure` (launch.md "Identity", "`ensure`"): the child's name is the spec's HMAC of its
+// key, a second `ensure` answers `Exists` with the same PlaceKey and commits nothing, another
+// seed answers `Conflict`, a class at its bound answers `Full(Class(n))` and changes
+// nothing, and `list` names exactly the committed children in ascending PlaceKey order.
+@test
+fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 2u32)
+    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "ensure: the first call did not create the child at the spec's PlaceKey")
+    expect(is_clean(r, PLACE_R1), "ensure: the child has no Clean wake row")
+    let once = catalog_version(r)
+    expect(is_existing(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "ensure: the second call did not answer Exists with the same PlaceKey")
+    expect(catalog_version(r) == once, "ensure: the second call committed")
+    let swapped = ensure_of(mut r, "r-1", "seed-b")
+    expect(match swapped {
+        Error(PlaceConflict) => true,
+        _ => false
+    }, "ensure: another seed did not answer Conflict")
+    expect(catalog_version(r) == once, "ensure: a Conflict committed")
+    expect(listed(r, None, 10u32) == "r-1=\(PLACE_R1)", "list: not the one committed child")
+    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
+        "ensure: the second key was not created at the spec's PlaceKey")
+    let both = catalog_version(r)
+    expect(match ensure_of(mut r, "r-3", "seed-a") {
+        Error(PlaceFull(ClassBound(n))) => n == 2u32,
+        _ => false
+    }, "ensure: a full class did not answer Full(Class(2))")
+    expect(catalog_version(r) == both && !has_group(r, PLACE_R3),
+        "ensure: a refused call changed the catalog")
+    expect(listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        "list: not both children in ascending PlaceKey order")
+    expect(listed(r, Some(string.from(PLACE_R2)), 10u32) == "r-1=\(PLACE_R1)",
+        "list: `after` did not start after the named child")
+    expect(listed(r, None, 1u32) == "r-2=\(PLACE_R2)", "list: `limit` was not kept")
+    let mut again = restart(take r, 4u64)
+    expect(is_existing(ensure_of(mut again, "r-1", "seed-a"), PLACE_R1),
+        "ensure: a restarted host did not answer Exists")
+    Ok(())
+}
+
+// `remove` (launch.md "`remove`", "A removed key is gone for good"): from the commit that
+// removes a cold child or marks a live one retiring, `ensure` of its key answers `Gone`, no
+// group is created under its name again, across a host restart, `list` no longer names it,
+// and its class and tenant charges are free for another key. A repeated `remove` and a
+// `remove` of a key never ensured answer Ok and commit nothing.
+@test
+fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 1u32)
+    let cap = must(set_quota(mut r.h, "ci", Quota(groups: 2u64, live: 2u64), r.now), "quota")
+    pump(mut r, take cap)
+    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "remove: no first child")
+    let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
+        fail("remove: a cold child was not removed")
+    }
+    pump(mut r, take closing)
+    expect(is_gone(ensure_of(mut r, "r-1", "seed-a")), "remove: a removed key was not Gone")
+    expect(!has_group(r, PLACE_R1), "remove: a removed key has a group again")
+    expect(listed(r, None, 10u32) == "", "list: names a removed child")
+    let removed = catalog_version(r)
+    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
+        fail("remove: a repeated remove was refused")
+    }
+    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-9")) else {
+        fail("remove: a key never ensured was refused")
+    }
+    expect(catalog_version(r) == removed, "remove: a remove with no child committed")
+    // The class bound is 1 and the tenant's is the Hub and one child: both were released.
+    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
+        "remove: a cold child's charges were not released")
+    // A live child: its wake row is Dirty, so `remove` marks it retiring.
+    let live = {
+        let t = view r.h.t
+        store.run(mut r.h.db, None, store.copy_env(t), fn(mut tx, tables) -> Result[(), Refused] {
+            st(store.put(mut tx, tables.wake, PLACE_R2, WakeRow(wake: Dirty(1u64), gen: 1u64)))
+        })
+    }
+    let _ = must(decided(mut r.h, take live), "mark the child live")
+    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-2")) else {
+        fail("remove: a live child was not marked retiring")
+    }
+    expect(has_group(r, PLACE_R2), "remove: a live child's row did not wait for its drain")
+    expect(is_gone(ensure_of(mut r, "r-2", "seed-a")), "remove: a retiring key was not Gone")
+    expect(listed(r, None, 10u32) == "", "list: names a retiring child")
+    expect(is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3),
+        "remove: a retiring child's charges were not released")
+    let mut again = restart(take r, 4u64)
+    expect(is_gone(ensure_of(mut again, "r-1", "seed-a")) && !has_group(again, PLACE_R1),
+        "remove: a removed key came back after a restart")
+    expect(is_gone(ensure_of(mut again, "r-2", "seed-a")),
+        "remove: a retiring key came back after a restart")
+    expect(listed(again, None, 10u32) == "r-3=\(PLACE_R3)", "list: not the one live child")
+    Ok(())
+}

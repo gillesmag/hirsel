@@ -4,6 +4,7 @@ pub type Settings: cross {
     operator: Option[OperatorSettings],
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
+    places: Option[PlacesSettings],
 }
 
 pub type OperatorSettings: cross {
@@ -22,6 +23,12 @@ pub type RestartSettings: cross {
     backoff_first: Option[u64],
     max: Option[u64],
     healthy_reset: Option[u64],
+}
+
+// `host.places.key_bytes` and `host.places.seed_bytes` (launch.md "What `ensure` supplies").
+pub type PlacesSettings: cross {
+    key_bytes: Option[u64],
+    seed_bytes: Option[u64],
 }
 
 pub type GcSettings: cross {
@@ -58,3 +65,7 @@ pub const DEFAULT_WORKLOAD_PAGE: u64 = 64
 pub const DEFAULT_EVENT_RETENTION: u64 = 256
 
 pub const DEFAULT_EVENT_PAGE: u64 = 64
+
+pub const DEFAULT_PLACE_KEY_BYTES: u64 = 256
+
+pub const DEFAULT_PLACE_SEED_BYTES: u64 = 65536

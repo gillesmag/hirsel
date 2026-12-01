@@ -21,6 +21,10 @@ pub opaque type Tables {
     node: store.Table[u64, NodeRow],
     assignments: store.Table[String, AssignmentRow],
     reservations: store.Table[String, ReservationRow],
+    // Place classes and the index of each class's children by PlaceKey (launch.md "Place
+    // classes").
+    classes: store.Table[ClassId, ClassRow],
+    class_children: store.Table[ChildKey, ChildRow],
 }
 
 fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K],
@@ -55,6 +59,9 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         assignments: declared(mut d, "platform.assignments", std.codec.key_string(),
             std.codec.of())?,
         reservations: declared(mut d, "platform.reservations", std.codec.key_string(),
+            std.codec.of())?,
+        classes: declared(mut d, "platform.classes", class_id_key(), std.codec.of())?,
+        class_children: declared(mut d, "platform.class_children", class_child_key(),
             std.codec.of())?,
     ))
 }

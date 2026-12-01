@@ -1343,7 +1343,7 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                         assembly: image(), activation: 1u64, retained: list.new(), recovery: None,
                         store_id: None, store_claim: None, incarnation: 1000000u64 + i,
                         retiring: None, args: list.new(), record: None, packages: list.new(),
-                        source: None)
+                        source: None, class: None)
                     st(store.put(mut tx, call_env.3 .groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)

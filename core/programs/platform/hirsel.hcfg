@@ -26,6 +26,7 @@ pkg_v1.Package(
         ("platform-admitted.hirsel", "platform"),
         ("platform-operator.hirsel", "platform"),
         ("platform-groups.hirsel", "platform"),
+        ("platform-classes.hirsel", "platform"),
         ("platform-front.hirsel", "platform"),
         ("platform-source.hirsel", "platform"),
         ("platform-backup.hirsel", "platform"),
@@ -82,6 +83,7 @@ pkg_v1.Package(
             ("platform_request_laws.hirsel", "platform"),
             ("platform_backup_laws.hirsel", "platform"),
             ("platform_fleet_laws.hirsel", "platform"),
+            ("platform_class_laws.hirsel", "platform"),
         ],
         root_limit: Some(67108864),
         grants: [

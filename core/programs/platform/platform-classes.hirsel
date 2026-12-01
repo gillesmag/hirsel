@@ -1,0 +1,389 @@
+// Module platform: Place classes (docs/spec/launch.md "Place classes"). A class is a grant of
+// its Hub group. Its children are ordinary groups whose name is derived from the application
+// key, and every class child is created, removed and listed here and nowhere else: the
+// launcher's `places` service and the in-process harness provider both call `place_ensure`,
+// `place_remove` and `place_list`.
+pub type ClassId: codec + send {
+    // The Hub's group name and the `Places` entry parameter the class is bound to.
+    hub: String,
+    param: String
+}
+
+// The approved facts of a class line. `prefix` is the host's store prefix: a child's
+// workdir and store are `<prefix>/<PlaceKey>`.
+pub type ClassLine: send {
+    template: Bytes,
+    grants: List[String],
+    children: u32,
+    memory: Option[u64],
+    retire: Disposition,
+    prefix: String
+}
+
+// `count` is the registered children, charged by the commit that creates one and released
+// by the commit that marks it retiring. `ending` is set by the class's own retirement, from
+// which every operation answers `PlaceGone`.
+type ClassRow: codec + send {
+    template: Bytes,
+    grants: List[String],
+    children: u32,
+    count: u32,
+    memory: Option[u64],
+    retire: Disposition,
+    prefix: String,
+    secret: Bytes,
+    ending: bool
+}
+
+type ChildKey {
+    hub: String,
+    param: String,
+    place: String
+}
+
+// A registered child: its application key, the seed of its first `ensure` and that seed's
+// SHA-256.
+type ChildRow: codec + send {
+    key: Bytes,
+    seed: Bytes,
+    digest: Bytes
+}
+
+// The PlaceKey text of the child: its group name, store location and Front route key.
+pub type PlaceAnswer: send = PlaceCreated(String) | PlaceExists(String)
+
+pub type PlaceLimit: send = ClassBound(u32) | TenantBound(u64) | KeyBytes(u32) | SeedBytes(u32)
+
+// `PlaceUnavailable`: the catalog gave no answer; calling again is safe.
+pub type PlaceRefused: send = PlaceFull(PlaceLimit) | PlaceConflict | PlaceGone | PlaceUnavailable(
+    Refused)
+
+pub type PlaceChild: send {
+    key: Bytes,
+    place: String
+}
+
+// Why a class transaction commits nothing: the child is already as asked, or a refusal.
+type PlaceStop: send = Already(String) | Declined(PlaceRefused)
+
+fn put_class(k: ClassId, out: std.codec.KeySink) {
+    std.key_sink.write_string(k.hub, out)
+    std.key_sink.write_string(k.param, out)
+}
+
+fn take_class(raw: Bytes, mut at: u64) -> Result[ClassId, std.codec.DecodeError] {
+    let hub = std.codec.take_key_string(raw, mut at)?
+    let param = std.codec.take_key_string(raw, mut at)?
+    Ok(ClassId(hub: take hub, param: take param))
+}
+
+fn class_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
+    std.codec.schema_tuple(mut s, 2u64)?
+    std.codec.schema_string(mut s)
+    std.codec.schema_string(mut s)
+    Ok(())
+}
+
+fn class_id_key() -> std.codec.Key[ClassId] {
+    std.codec.key_make(code.describe(put_class), code.describe(take_class), code.describe(
+        class_schema))
+}
+
+fn put_child(k: ChildKey, out: std.codec.KeySink) {
+    std.key_sink.write_string(k.hub, out)
+    std.key_sink.write_string(k.param, out)
+    std.key_sink.write_string(k.place, out)
+}
+
+fn take_child(raw: Bytes, mut at: u64) -> Result[ChildKey, std.codec.DecodeError] {
+    let hub = std.codec.take_key_string(raw, mut at)?
+    let param = std.codec.take_key_string(raw, mut at)?
+    let place = std.codec.take_key_string(raw, mut at)?
+    Ok(ChildKey(hub: take hub, param: take param, place: take place))
+}
+
+fn child_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeError] {
+    std.codec.schema_tuple(mut s, 3u64)?
+    std.codec.schema_string(mut s)
+    std.codec.schema_string(mut s)
+    std.codec.schema_string(mut s)
+    Ok(())
+}
+
+fn class_child_key() -> std.codec.Key[ChildKey] {
+    std.codec.key_make(code.describe(put_child), code.describe(take_child), code.describe(
+        child_schema))
+}
+
+fn child_at(class: ClassId, place: String) -> ChildKey {
+    ChildKey(hub: string.from(class.hub), param: string.from(class.param), place: string.from(
+        place))
+}
+
+fn inline_head(d: Inline[u8, 32], n: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, d[i])
+    }
+    out
+}
+
+// launch.md "Identity":
+// "c" ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20]).
+fn place_key(secret: Bytes, key: Bytes) -> String {
+    let tag = string.as_bytes("hirsel.place.v1")
+    let n = list.len(key)
+    let mut m = std.hmac.start(secret)
+    std.hmac.add(mut m, tag, 0u64, list.len(tag))
+    for i in 0u64 .. 4u64 {
+        std.hmac.add_byte(mut m, int.narrow((n >> (8u64 * i)) & 255u64))
+    }
+    std.hmac.add(mut m, key, 0u64, n)
+    let digits = std.base32.encode(inline_head(std.hmac.finish(m), 20u64), false)
+    let mut out: Bytes = list.with_capacity(33u64)
+    list.push(mut out, b'c')
+    for d in digits {
+        if d >= b'A' && d <= b'Z' {
+            list.push(mut out, d + 32u8)
+        } else {
+            list.push(mut out, d)
+        }
+    }
+    result.unwrap(string.from_utf8(take out))
+}
+
+// The Front's Place route of a child; `Reach.base` is the Front's origin followed by this.
+pub fn place_route(place: String) -> String {
+    "/place/\(place)/hirsel"
+}
+
+fn place_store[T](take r: Result[T, store.Error]) -> Result[T, PlaceStop] {
+    match take r {
+        Ok(take v) => Ok(take v),
+        Error(take e) => Error(Declined(PlaceUnavailable(Store(take e))))
+    }
+}
+
+fn place_refusal[T](take r: Result[T, Refused]) -> Result[T, PlaceStop] {
+    match take r {
+        Ok(take v) => Ok(take v),
+        Error(Full(Groups(_, n))) => Error(Declined(PlaceFull(TenantBound(n)))),
+        Error(take e) => Error(Declined(PlaceUnavailable(take e)))
+    }
+}
+
+fn place_decided[R](mut h: Host, take attempted: Result[store.Outcome[R, PlaceStop],
+    store.Error]) -> Result[R, PlaceStop] {
+    match take attempted {
+        Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
+            h.unsynced = Some(ticket)
+            Ok(take value)
+        },
+        Ok(Aborted(store.Undone(value: take why, ..))) => Error(take why),
+        Ok(Refused(cap)) => Error(Declined(PlaceUnavailable(Store(Full(cap))))),
+        Ok(Failed(Conflict(take name))) => Error(Declined(PlaceUnavailable(Store(Conflict(
+            take name))))),
+        Ok(Failed(Drift(take name))) => Error(Declined(PlaceUnavailable(Store(Drift(take name))))),
+        Ok(Failed(Raised(_))) => Error(Declined(PlaceUnavailable(Missing(
+            "commit: the catalog transaction raised")))),
+        Ok(Stopped(_)) => Error(Declined(PlaceUnavailable(Missing(
+            "commit: the catalog transaction ran out of time")))),
+        Error(take e) => Error(Declined(PlaceUnavailable(Store(take e)))),
+    }
+}
+
+// The turn's sync covers the decision before its answer leaves the host.
+fn place_turned[T](mut h: Host, take r: Result[T, PlaceRefused]) -> Result[T, PlaceRefused] waits {
+    match synced(mut h) {
+        Ok(()) => take r,
+        Error(take e) => Error(PlaceUnavailable(take e))
+    }
+}
+
+fn live_class(tx: store.Tx, t: Tables, class: ClassId) -> Result[ClassRow, PlaceStop] {
+    let Some(c) = place_store(store.fetch(tx, t.classes, class))? else {
+        return Error(Declined(PlaceGone))
+    }
+    if c.ending {
+        return Error(Declined(PlaceGone))
+    }
+    Ok(c)
+}
+
+// Records an approved class line (launch.md "The class line"). A new class takes `secret`,
+// 32 bytes the caller drew from the host's `Random`. A class that exists keeps its secret
+// and its children, and takes the line's other facts.
+pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine, secret: Bytes) -> Result[(),
+    Refused] waits {
+    let r = class_approve_turn(mut h, class, line, secret)
+    turned_result(mut h, take r)
+}
+
+fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine, secret: Bytes) -> Result[(),
+    Refused] waits {
+    if list.len(line.template) != 32u64 {
+        return Error(Missing("class template"))
+    }
+    if list.len(secret) != 32u64 {
+        return Error(Missing("class secret"))
+    }
+    if let Delete = line.retire {
+        return Error(Denied("a class line that names retire: Delete is refused"))
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
+            secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
+            let Some(hub) = st(store.fetch(tx, env.3 .groups, env.0 .hub))? else {
+                return Error(Unknown)
+            }
+            if let Some(_) = hub.class {
+                return Error(Denied("a class child holds no Place class"))
+            }
+            let mut row = ClassRow(template: clone(env.1 .template), grants: clone(env.1 .grants),
+                children: env.1 .children, count: 0u32, memory: env.1 .memory,
+                retire: env.1 .retire, prefix: string.from(env.1 .prefix), secret: clone(env.2),
+                ending: false)
+            if let Some(old) = st(store.fetch(tx, env.3 .classes, env.0))? {
+                row.count = old.count
+                row.secret = clone(old.secret)
+                row.ending = old.ending
+            }
+            st(store.put(mut tx, env.3 .classes, env.0, row))
+        })
+    }
+    decided(mut h, take made)
+}
+
+// `places.ensure` (launch.md "`ensure`"): one catalog transaction that creates the child
+// or changes nothing. The requests are sent as any host turn's.
+pub fn place_ensure(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Result[(PlaceAnswer,
+    List[launcher.Request]), PlaceRefused] waits {
+    let r = place_ensure_turn(mut h, class, key, seed)
+    place_turned(mut h, take r)
+}
+
+fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Result[(PlaceAnswer,
+    List[launcher.Request]), PlaceRefused] waits {
+    if list.len(key) > h.policy.place_key_bytes {
+        return Error(PlaceFull(KeyBytes(int.narrow(h.policy.place_key_bytes))))
+    }
+    if list.len(seed) > h.policy.place_seed_bytes {
+        return Error(PlaceFull(SeedBytes(int.narrow(h.policy.place_seed_bytes))))
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(key), store.copy_env(seed),
+            store.copy_env(t)), fn(mut tx, env) -> Result[String, PlaceStop] {
+            let mut c = live_class(tx, env.3, env.0)?
+            let place = place_key(c.secret, env.1)
+            let digest = inline_head(std.sha256.hash(env.2), 32u64)
+            let at = child_at(env.0, place)
+            if let Some(g) = place_store(store.fetch(tx, env.3 .groups, place))? {
+                if let Some(_) = g.retiring {
+                    return Error(Declined(PlaceGone))
+                }
+                if let Some(child) = place_store(store.fetch(tx, env.3 .class_children, at))? {
+                    if child.digest == digest {
+                        return Error(Already(take place))
+                    }
+                }
+                return Error(Declined(PlaceConflict))
+            }
+            // A name that was ever a group keeps its generation: a removed key's tombstone.
+            if let Some(_) = place_store(store.fetch(tx, env.3 .name_generations, place))? {
+                return Error(Declined(PlaceGone))
+            }
+            if c.count >= c.children {
+                return Error(Declined(PlaceFull(ClassBound(c.children))))
+            }
+            let Some(hub) = place_store(store.fetch(tx, env.3 .groups, env.0 .hub))? else {
+                return Error(Declined(PlaceGone))
+            }
+            let mut dir = string.from(c.prefix)
+            string.push(mut dir, "/")
+            string.push(mut dir, place)
+            let spec = NewGroup(name: string.from(place), tenant: string.from(hub.tenant),
+                workdir: string.from(dir), author: hub.author, listen: string.new(), front: None,
+                store: take dir, memory: c.memory, assembly: clone(c.template), activation: 0u64,
+                args: list.new(), record: None)
+            let _ = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0))))?
+            c.count += 1u32
+            place_store(store.put(mut tx, env.3 .classes, env.0, c))?
+            place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),
+                seed: clone(env.2), digest: take digest)))?
+            Ok(take place)
+        })
+    }
+    match place_decided(mut h, take made) {
+        Ok(take place) => Ok((PlaceCreated(take place), list.new())),
+        Error(Already(take place)) => Ok((PlaceExists(take place), list.new())),
+        Error(Declined(take why)) => Error(take why),
+    }
+}
+
+// `places.remove` (launch.md "`remove`", step 1): one commit that removes a cold child's
+// rows or marks a live one retiring, removes its class index entry and releases its
+// charges. The name's generation stays. A key with no registered child changes nothing.
+pub fn place_remove(mut h: Host, class: ClassId, key: Bytes) -> Result[List[launcher.Request],
+    PlaceRefused] waits {
+    let r = place_remove_turn(mut h, class, key)
+    place_turned(mut h, take r)
+}
+
+fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[launcher.Request],
+    PlaceRefused] waits {
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(key), store.copy_env(t)),
+            fn(mut tx, env) -> Result[(String, GroupRow, bool), PlaceStop] {
+            let mut c = live_class(tx, env.2, env.0)?
+            let place = place_key(c.secret, env.1)
+            let at = child_at(env.0, place)
+            if let None = place_store(store.fetch(tx, env.2 .class_children, at))? {
+                return Error(Already(take place))
+            }
+            let (g, gone) = place_refusal(retire_rows(mut tx, env.2, place, c.retire))?
+            let _ = place_store(store.delete(mut tx, env.2 .class_children, at))?
+            c.count -= 1u32
+            place_store(store.put(mut tx, env.2 .classes, env.0, c))?
+            Ok((take place, g, gone))
+        })
+    }
+    match place_decided(mut h, take made) {
+        Ok((take place, g, gone)) => Ok(removed_requests(mut h, place, g, gone)),
+        Error(Already(_)) => Ok(list.new()),
+        Error(Declined(take why)) => Error(take why),
+    }
+}
+
+// `places.list`: up to `limit` registered children in ascending PlaceKey order after
+// `after`, read from one committed catalog state.
+pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) -> Result[List[
+    PlaceChild], PlaceRefused] waits {
+    let reader = st(store.reader(h.db, 0u64)) ?=> PlaceUnavailable
+    let snap = store.snapshot(h.db)
+    let Some(c) = st(store.get(reader, snap, h.t.classes, class)) ?=> PlaceUnavailable else {
+        return Error(PlaceGone)
+    }
+    if c.ending {
+        return Error(PlaceGone)
+    }
+    let from: store.Bound[ChildKey] = match after {
+        Some(a) => Excluded(child_at(class, a)),
+        None => Included(child_at(class, "")),
+    }
+    let mut rows = st(store.scan(reader, snap, h.t.class_children, take from,
+        Unbounded)) ?=> PlaceUnavailable
+    let mut out: List[PlaceChild] = list.new()
+    while list.len(out) < int.widen(limit) {
+        let Some((k, row)) = st(store.next(reader, mut rows)) ?=> PlaceUnavailable else {
+            break
+        }
+        if k.hub != class.hub || k.param != class.param {
+            break
+        }
+        list.push(mut out, PlaceChild(key: clone(row.key), place: string.from(k.place)))
+    }
+    Ok(take out)
+}

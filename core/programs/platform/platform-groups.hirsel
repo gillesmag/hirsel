@@ -61,40 +61,7 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(spec),
             store.copy_env(t), store.copy_env(restore)), fn(mut tx, call_env) -> Result[GroupRow,
             Refused] {
-            if let Some(_) = st(store.fetch(tx, call_env.2 .groups, call_env.1 .name))? {
-                return Error(Exists)
-            }
-            check_front_registration(tx, call_env.2, call_env.1 .listen, call_env.1 .front)?
-            let mut u = usage_of(tx, call_env.2, call_env.1 .tenant)?
-            if let Some(q) = quota_of(tx, call_env.2, call_env.1 .tenant)? {
-                if u.groups >= q.groups {
-                    return Error(Full(Groups(string.from(call_env.1 .tenant), q.groups)))
-                }
-            }
-            let mut meta = meta_of(tx, call_env.2)?
-            let expected_id = if let Some((child, intent)) = call_env.3 {
-                check_restored_peers(tx, call_env.2, call_env.1 .name, call_env.1 .listen, child)?
-                st(store.put(mut tx, call_env.2 .restored_groups, meta.next_incarnation, intent))?
-                Some((child.hi, child.lo))
-            } else {
-                None
-            }
-            let g = GroupRow(tenant: string.from(call_env.1 .tenant), workdir: string.from(
-                call_env.1 .workdir), author: call_env.1 .author, listen: string.from(
-                call_env.1 .listen), front: clone(call_env.1 .front), store: string.from(
-                call_env.1 .store), memory: call_env.1 .memory, assembly: clone(
-                call_env.1 .assembly), activation: call_env.1 .activation, retained: list.new(),
-                recovery: None, store_id: expected_id, store_claim: None,
-                incarnation: meta.next_incarnation, retiring: None, args: clone(call_env.1 .args),
-                record: clone(call_env.1 .record), packages: list.new(), source: None)
-            meta.next_incarnation += 1u64
-            st(store.put(mut tx, call_env.2 .meta, 0u64, meta))?
-            st(store.put(mut tx, call_env.2 .name_generations, call_env.1 .name, g.incarnation))?
-            st(store.put(mut tx, call_env.2 .groups, call_env.1 .name, g))?
-            st(store.put(mut tx, call_env.2 .wake, call_env.1 .name, WakeRow(wake: Clean(None),
-                gen: 0u64)))?
-            u.groups += 1u64
-            st(store.put(mut tx, call_env.2 .usage, call_env.1 .tenant, u))?
+            let g = add_group_rows(mut tx, call_env.2, call_env.1, call_env.3, None)?
             st((call_env.0 .0)(mut tx, call_env.0 .1))?
             Ok(g)
         })
@@ -129,31 +96,50 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(disposition),
             store.copy_env(name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(GroupRow,
             bool), Refused] {
-            let Some(found_g) = st(store.fetch(tx, call_env.3 .groups, call_env.2))? else {
-                return Error(Unknown)
-            }
-            let mut g = found_g
-            if let Some(_) = g.retiring {
-                return Error(Retiring)
-            }
-            let Some(w) = st(store.fetch(tx, call_env.3 .wake, call_env.2))? else {
-                return Error(Unknown)
-            }
             st((call_env.0 .0)(mut tx, call_env.0 .1))?
-            match w.wake {
-                Clean(due) => {
-                    drop_rows(mut tx, call_env.3, call_env.2, g, due, false, call_env.1)?
-                    Ok((g, true))
-                },
-                Dirty(_) => {
-                    g.retiring = Some(call_env.1)
-                    st(store.put(mut tx, call_env.3 .groups, call_env.2, g))?
-                    Ok((g, false))
-                },
-            }
+            retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
         })
     }
     let (g, gone) = decided(mut h, take made)?
+    Ok(removed_requests(mut h, name, g, gone))
+}
+
+// Removes a Clean group's rows at once, or marks a Dirty one retiring, in the caller's
+// transaction; true when the rows are gone. A class child's tenant charge is released by
+// the commit that marks it retiring (launch.md "`remove`", step 1).
+fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Disposition) -> Result[(
+    GroupRow, bool), Refused] {
+    let Some(found_g) = st(store.fetch(tx, t.groups, name))? else {
+        return Error(Unknown)
+    }
+    let mut g = found_g
+    if let Some(_) = g.retiring {
+        return Error(Retiring)
+    }
+    let Some(w) = st(store.fetch(tx, t.wake, name))? else {
+        return Error(Unknown)
+    }
+    match w.wake {
+        Clean(due) => {
+            drop_rows(mut tx, t, name, g, due, false, disposition)?
+            Ok((g, true))
+        },
+        Dirty(_) => {
+            g.retiring = Some(disposition)
+            st(store.put(mut tx, t.groups, name, g))?
+            if let Some(_) = g.class {
+                let mut u = usage_of(tx, t, g.tenant)?
+                u.groups -= 1u64
+                st(store.put(mut tx, t.usage, g.tenant, u))?
+            }
+            Ok((g, false))
+        },
+    }
+}
+
+// What the launcher is asked after a removal committed: the running admission's release,
+// then `Close` for a group whose rows are gone or `Retire` for one marked retiring.
+fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[launcher.Request] {
     dequeue(mut h, name)
     let mut out: List[launcher.Request] = list.new()
     let mut v = vol_read(h, name)
@@ -168,7 +154,46 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
     } else {
         list.push(mut out, Retire(group_of(name, g.incarnation)))
     }
-    Ok(take out)
+    take out
+}
+
+// The rows of a new group, in the caller's transaction: its name's generation, its row, its
+// wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group").
+fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(store.StoreId,
+    RestoredLaunch)], class: Option[ClassId]) -> Result[GroupRow, Refused] {
+    if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
+        return Error(Exists)
+    }
+    check_front_registration(tx, t, spec.listen, spec.front)?
+    let mut u = usage_of(tx, t, spec.tenant)?
+    if let Some(q) = quota_of(tx, t, spec.tenant)? {
+        if u.groups >= q.groups {
+            return Error(Full(Groups(string.from(spec.tenant), q.groups)))
+        }
+    }
+    let mut meta = meta_of(tx, t)?
+    let expected_id = if let Some((child, intent)) = restore {
+        check_restored_peers(tx, t, spec.name, spec.listen, child)?
+        st(store.put(mut tx, t.restored_groups, meta.next_incarnation, intent))?
+        Some((child.hi, child.lo))
+    } else {
+        None
+    }
+    let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
+        author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
+        store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
+        activation: spec.activation, retained: list.new(), recovery: None, store_id: expected_id,
+        store_claim: None, incarnation: meta.next_incarnation, retiring: None, args: clone(
+        spec.args), record: clone(spec.record), packages: list.new(), source: None, class: clone(
+        class))
+    meta.next_incarnation += 1u64
+    st(store.put(mut tx, t.meta, 0u64, meta))?
+    st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
+    st(store.put(mut tx, t.groups, spec.name, g))?
+    st(store.put(mut tx, t.wake, spec.name, WakeRow(wake: Clean(None), gen: 0u64)))?
+    u.groups += 1u64
+    st(store.put(mut tx, t.usage, spec.tenant, u))?
+    Ok(g)
 }
 
 fn encoded_key_len[K](k: std.codec.Key[K], x: K) -> u64 {
@@ -198,7 +223,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
         store_claim: None, incarnation: max, retiring: Some(Delete), args: clone(spec.args),
-        record: clone(spec.record), packages: list.new(), source: None)
+        record: clone(spec.record), packages: list.new(), source: None, class: None)
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let retirements: std.codec.Codec[Retired] = std.codec.of()
@@ -256,7 +281,10 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
         let _ = st(store.delete(mut tx, t.due, DueKey(at: at, name: string.from(name))))?
     }
     let mut u = usage_of(tx, t, g.tenant)?
-    u.groups -= 1u64
+    // A retiring class child gave its charge back when it was marked.
+    if !dirty || is_none(g.class) {
+        u.groups -= 1u64
+    }
     if dirty {
         let _ = st(store.delete(mut tx, t.dirty, name))?
         let mut meta = meta_of(tx, t)?

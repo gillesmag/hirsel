@@ -281,7 +281,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         event_retention: Some(number(argv, 17)?), event_page: Some(number(argv, 18)?))),
         restart: Some(platform.RestartSettings(backoff_first: Some(number(argv, 11)?), max: Some(
         number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
-        interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))))
+        interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
+        places: None)
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) {
