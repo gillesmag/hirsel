@@ -36,30 +36,32 @@ impl Remote {
         store: &Store,
         key: ContentHash,
     ) -> io::Result<Option<ImageOffer>> {
-        for builder in &self.checkers {
-            let Some(signed) = self.record(store, Kind::PackageImage, key, builder)? else {
-                continue;
-            };
-            let Some(record) = crate::decode::<ImageRecord>(&signed.payload)
-                .filter(|record| record.pages.len() == signed.blobs.len())
-            else {
-                continue;
-            };
-            if !self.trusts_checkers(&record.contributors) {
-                continue;
-            }
-            let mut builders = record.contributors;
-            builders.push(signed.signer);
-            builders.sort();
-            builders.dedup();
-            return Ok(Some(ImageOffer {
-                root: record.root,
-                builders,
-                signed,
-                pages: record.pages,
-            }));
-        }
-        Ok(None)
+        self.first(
+            &self.checkers,
+            Kind::PackageImage,
+            key,
+            |_| store,
+            |_, signed| {
+                let Some(record) = crate::decode::<ImageRecord>(&signed.payload)
+                    .filter(|record| record.pages.len() == signed.blobs.len())
+                else {
+                    return Ok(None);
+                };
+                if !self.trusts_checkers(&record.contributors) {
+                    return Ok(None);
+                }
+                let mut builders = record.contributors;
+                builders.push(signed.signer);
+                builders.sort();
+                builders.dedup();
+                Ok(Some(ImageOffer {
+                    root: record.root,
+                    builders,
+                    signed,
+                    pages: record.pages,
+                }))
+            },
+        )
     }
 
     /// Write `offer`'s pages into a new image directory at `image`, each
@@ -132,6 +134,9 @@ impl Remote {
         key: ContentHash,
         contributors: Vec<ContentHash>,
     ) {
+        if !self.writable() {
+            return;
+        }
         let Ok(Some(root)) = Store::image(image).and_then(|store| store.selection("image-root"))
         else {
             return;

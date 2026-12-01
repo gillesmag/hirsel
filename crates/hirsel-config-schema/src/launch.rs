@@ -346,6 +346,24 @@ pub const REMOTE_WORK_BYTES: Number = Number {
     omitted: "Default: required.",
     effect: "The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.",
 };
+pub const REMOTE_REQUESTS: Number = Number {
+    key: "host.remote.requests",
+    unit: "requests",
+    min: 1,
+    max: 256,
+    default: Some(16),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together. Uploads use at most half of them, and at least one.",
+};
+pub const REMOTE_DRAIN_S: Number = Number {
+    key: "host.remote.drain_s",
+    unit: "seconds",
+    min: 1,
+    max: TIME_S_MAX,
+    default: Some(30),
+    omitted: "",
+    effect: "The build host binds this when opening a remote cache. Bounds how long a request that exits waits for its uploads; the uploads left are dropped. `hirsel serve` answers without waiting and uploads in the background.",
+};
 
 pub const DEV_RESCAN: Number = Number {
     key: "host.dev.rescan",
@@ -615,6 +633,8 @@ pub const NUMERIC: &[Number] = &[
     REMOTE_RECORD_BYTES,
     REMOTE_BLOB_BYTES,
     REMOTE_WORK_BYTES,
+    REMOTE_REQUESTS,
+    REMOTE_DRAIN_S,
     DEV_RESCAN,
     DEV_POLL,
     DEV_STOP_GRACE,

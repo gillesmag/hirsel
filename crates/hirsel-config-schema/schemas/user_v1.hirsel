@@ -31,6 +31,8 @@ pub type RemoteSettings {
     record_bytes: Option[u64],
     blob_bytes: Option[u64],
     work_bytes: Option[u64],
+    requests: Option[u64],
+    drain_s: Option[u64],
 }
 
 pub type ForeignSettings {

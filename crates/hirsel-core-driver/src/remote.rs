@@ -15,14 +15,24 @@
 //! over remote content is keyed apart ([`bind`]).
 //!
 //! A session is opened by a build or test request (`request::run`) after the
-//! launcher, host and operator commands have returned. A dead remote costs one
-//! timeout: a failed request stops every request to it for the configured backoff, and a
-//! missing name is not asked for again until its negative cache entry expires. Uploads run on one
-//! background thread and are drained when the request concludes ([`Remote::finish_uploads`]).
+//! launcher, host and operator commands have returned. At most
+//! `host.remote.requests` requests are in flight to a remote at once
+//! ([`Slots`]): a record's blobs and every listed builder's record are asked
+//! for together ([`Remote::fan`]). A dead remote costs one timeout: a
+//! transport failure or a 5xx stops every request to it for the configured
+//! backoff, a 401 or 403 on a write stops the session's writes and nothing
+//! else, and a missing name is not asked for again until its negative cache
+//! entry expires (at most [`MISSING_NAMES`] per remote). Uploads run on a
+//! bounded pool of background threads, once per name per session; a request
+//! that exits waits for them up to `host.remote.drain_s`
+//! ([`Remote::finish_uploads`]), and a served request never waits.
 #[path = "remote_image.rs"]
 mod image;
 #[path = "portable_cache.rs"]
 pub mod portable;
+#[path = "remote_upload.rs"]
+mod upload;
+use upload::{Offer, Queue, Uploads};
 
 use super::signed::{self, Builder, Kind, Signed};
 use super::{Bare, Store};
@@ -34,13 +44,12 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::source::NativeObject;
 use hirsel_pkg::package_store::Transport;
 use sha2::Digest;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const STD_MANIFEST_SCHEMA: u32 = 1;
@@ -54,6 +63,8 @@ struct Policy {
     record_bytes: u64,
     blob_bytes: u64,
     work_bytes: u64,
+    requests: usize,
+    drain: Duration,
 }
 
 impl Policy {
@@ -88,6 +99,11 @@ impl Policy {
             )?,
             blob_bytes: number(settings::REMOTE_BLOB_BYTES, file.and_then(|s| s.blob_bytes))?,
             work_bytes: number(settings::REMOTE_WORK_BYTES, file.and_then(|s| s.work_bytes))?,
+            requests: number(settings::REMOTE_REQUESTS, file.and_then(|s| s.requests))? as usize,
+            drain: Duration::from_secs(number(
+                settings::REMOTE_DRAIN_S,
+                file.and_then(|s| s.drain_s),
+            )?),
         };
         cli.finish()?;
         if policy.blob_bytes > policy.work_bytes {
@@ -119,6 +135,10 @@ struct Signer {
     builder: Builder,
 }
 
+/// The most missing names a remote's negative cache holds: past it, the
+/// expired entries go, then the oldest.
+const MISSING_NAMES: usize = 4096;
+
 /// What a remote failed or lacked, by URL, for every session of the process.
 #[derive(Default)]
 struct Health {
@@ -127,14 +147,85 @@ struct Health {
 }
 static HEALTH: Mutex<Option<HashMap<String, Health>>> = Mutex::new(None);
 
-/// What an upload carries: a record of `kind` under `key` in `store`, or
-/// the std side under `key` whole.
-enum Offer {
-    Record(Kind, Store, ContentHash),
-    Side(Store, ContentHash),
-    /// A package image this host's checker produced: its directory, its key
-    /// and the builders of the received images its check rested on.
-    Image(std::path::PathBuf, ContentHash, Vec<ContentHash>),
+impl Health {
+    /// Whether `path` was missing less than `ttl` ago; an expired entry goes.
+    fn lacks(&mut self, path: &str, ttl: Duration) -> bool {
+        match self.missing.get(path) {
+            Some(at) if at.elapsed() < ttl => true,
+            Some(_) => {
+                self.missing.remove(path);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn miss(&mut self, path: &str, ttl: Duration) {
+        if self.missing.len() >= MISSING_NAMES && !self.missing.contains_key(path) {
+            self.missing.retain(|_, at| at.elapsed() < ttl);
+            if self.missing.len() >= MISSING_NAMES
+                && let Some(oldest) = (self.missing.iter())
+                    .min_by_key(|&(_, at)| *at)
+                    .map(|(name, _)| name.clone())
+            {
+                self.missing.remove(&oldest);
+            }
+        }
+        self.missing.insert(path.to_owned(), Instant::now());
+    }
+}
+
+/// How a remote answered a request, as the session acts on it.
+enum Answer {
+    /// The status, for any but those below.
+    Status(u16),
+    /// A write the remote's credentials do not allow: the session stops
+    /// writing and keeps reading.
+    Denied,
+    /// A transport failure or a 5xx: every request to the remote waits out
+    /// `host.remote.down_s`.
+    Failed,
+}
+
+impl Answer {
+    fn of<B>(
+        response: Result<ureq::http::Response<B>, ureq::Error>,
+    ) -> (Self, Option<ureq::http::Response<B>>) {
+        match response {
+            Ok(response) => match response.status().as_u16() {
+                401 | 403 => (Self::Denied, None),
+                status if status >= 500 => (Self::Failed, None),
+                status => (Self::Status(status), Some(response)),
+            },
+            Err(_) => (Self::Failed, None),
+        }
+    }
+}
+
+/// The requests in flight to one remote, bounded by `host.remote.requests`.
+struct Slots {
+    limit: usize,
+    busy: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Slots {
+    fn take(&self) -> Slot<'_> {
+        let mut busy = (self.freed)
+            .wait_while(self.busy.lock().unwrap(), |busy| *busy >= self.limit)
+            .unwrap();
+        *busy += 1;
+        Slot(self)
+    }
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap() -= 1;
+        self.0.freed.notify_one();
+    }
 }
 
 /// A remote cache, as one request reads and writes it.
@@ -148,7 +239,13 @@ pub struct Remote {
     policy: Policy,
     /// The builders whose records this session used.
     used: Mutex<BTreeSet<ContentHash>>,
-    uploads: Mutex<Option<(Sender<Offer>, JoinHandle<()>)>>,
+    slots: Arc<Slots>,
+    /// False once the remote refused a write as unauthorized.
+    writes: AtomicBool,
+    /// The blobs this session found on the remote or put there.
+    sent: Mutex<HashSet<ContentHash>>,
+    /// The session's upload pool, when it has a signing key.
+    uploads: Option<Arc<Uploads>>,
 }
 
 /// Open this request's remote cache when it has transport permission.
@@ -240,9 +337,16 @@ fn public_key(hex: &str) -> Result<[u8; 32], String> {
     Ok(key)
 }
 
+/// A session that ends releases its std sides to its upload pool; outside
+/// `hirsel serve` it also waits for the pool up to `host.remote.drain_s`.
 impl Drop for Remote {
     fn drop(&mut self) {
-        self.finish_uploads();
+        if let Some(uploads) = &self.uploads {
+            match crate::working_sets::serving() {
+                true => uploads.release(),
+                false => uploads.drain(self.policy.drain),
+            }
+        }
     }
 }
 
@@ -291,16 +395,61 @@ impl Remote {
             ));
         }
         let agent = transport.agent().expect("online transport").clone();
-        Ok(Some(Self {
-            url,
+        let slots = Arc::new(Slots {
+            limit: policy.requests,
+            busy: Mutex::new(0),
+            freed: Condvar::new(),
+        });
+        let session = |trusted, checkers, uploads| Self {
+            url: url.clone(),
             trusted,
             checkers,
-            signer,
-            agent,
+            signer: signer.clone(),
+            agent: agent.clone(),
             policy,
             used: Mutex::new(BTreeSet::new()),
-            uploads: Mutex::new(None),
-        }))
+            slots: Arc::clone(&slots),
+            writes: AtomicBool::new(true),
+            sent: Mutex::new(HashSet::new()),
+            uploads,
+        };
+        let uploads = signer.is_some().then(|| {
+            Arc::new(Uploads {
+                remote: session(Vec::new(), Vec::new(), None),
+                workers: (policy.requests / 2).max(1),
+                queue: Mutex::new(Queue::default()),
+                idle: Condvar::new(),
+            })
+        });
+        Ok(Some(session(trusted, checkers, uploads)))
+    }
+
+    /// `each` of `items`, run on up to `host.remote.requests` threads at
+    /// once, in `items`' order.
+    fn fan<T: Sync, R: Send>(&self, items: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        let threads = self.policy.requests.min(items.len());
+        if threads <= 1 {
+            return items.iter().map(each).collect();
+        }
+        let next = AtomicUsize::new(0);
+        let results: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break;
+                        };
+                        *results[index].lock().unwrap() = Some(each(item));
+                    }
+                });
+            }
+        });
+        results
+            .into_iter()
+            .map(|result| result.into_inner().unwrap().expect("every item ran"))
+            .collect()
     }
 
     fn request<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
@@ -333,53 +482,66 @@ impl Remote {
         kind: Kind,
         key: ContentHash,
     ) -> io::Result<Option<Signed>> {
-        for builder in &self.trusted {
-            if let Some(signed) = self.from(store, kind, key, builder)? {
-                return Ok(Some(signed));
+        self.first(
+            &self.trusted,
+            kind,
+            key,
+            |_| store,
+            |builder, signed| {
+                if !self.blobs(store, &signed)? {
+                    return Ok(None);
+                }
+                self.used.lock().unwrap().insert(builder.id);
+                Ok(Some(signed))
+            },
+        )
+    }
+
+    /// What `accept` makes of the first of `builders`' records of `kind`
+    /// under `key` it accepts, each in the store `at` gives for it: the kept
+    /// records in `builders`' order, then those received, every builder's
+    /// asked for at once.
+    fn first<'s, T>(
+        &self,
+        builders: &[Builder],
+        kind: Kind,
+        key: ContentHash,
+        at: impl Fn(usize) -> &'s Store + Sync,
+        mut accept: impl FnMut(&Builder, Signed) -> io::Result<Option<T>>,
+    ) -> io::Result<Option<T>> {
+        let mut asked = Vec::new();
+        for (index, builder) in builders.iter().enumerate() {
+            let listed = std::slice::from_ref(builder);
+            match at(index).signed(kind, key, listed, self.policy.record_bytes)? {
+                Some(signed) => {
+                    if let Some(accepted) = accept(builder, signed)? {
+                        return Ok(Some(accepted));
+                    }
+                }
+                None => asked.push(index),
+            }
+        }
+        let received = self.fan(&asked, |&index| {
+            let builder = &builders[index];
+            match self.get_record(&record_path(builder.id, key)) {
+                Some(bytes) => {
+                    at(index).keep_signed(&bytes, kind, key, std::slice::from_ref(builder))
+                }
+                None => Ok(None),
+            }
+        });
+        for (index, signed) in asked.into_iter().zip(received) {
+            if let Some(signed) = signed?
+                && let Some(accepted) = accept(&builders[index], signed)?
+            {
+                return Ok(Some(accepted));
             }
         }
         Ok(None)
     }
 
-    fn from(
-        &self,
-        store: &Store,
-        kind: Kind,
-        key: ContentHash,
-        builder: &Builder,
-    ) -> io::Result<Option<Signed>> {
-        let listed = std::slice::from_ref(builder);
-        let Some(signed) = self.record(store, kind, key, builder)? else {
-            return Ok(None);
-        };
-        if !self.blobs(store, &signed)? {
-            return Ok(None);
-        }
-        self.used.lock().unwrap().insert(builder.id);
-        Ok(Some(signed))
-    }
-
-    /// The record of `kind` under `key` that `builder` signed, kept in
-    /// `store` or received and kept there.
-    fn record(
-        &self,
-        store: &Store,
-        kind: Kind,
-        key: ContentHash,
-        builder: &Builder,
-    ) -> io::Result<Option<Signed>> {
-        let listed = std::slice::from_ref(builder);
-        if let Some(signed) = store.signed(kind, key, listed, self.policy.record_bytes)? {
-            return Ok(Some(signed));
-        }
-        let Some(bytes) = self.get_record(&record_path(builder.id, key)) else {
-            return Ok(None);
-        };
-        store.keep_signed(&bytes, kind, key, listed)
-    }
-
     /// Whether every blob `signed` names is in `store`'s `o/`, each received
-    /// one checked against its name.
+    /// one checked against its name; the missing ones are asked for at once.
     fn blobs(&self, store: &Store, signed: &Signed) -> io::Result<bool> {
         if !self
             .policy
@@ -387,12 +549,22 @@ impl Remote {
         {
             return Ok(false);
         }
-        for &(address, len) in &signed.blobs {
-            let path = store.blob_path(address);
-            if fs::metadata(&path).is_ok_and(|m| m.len() == len) {
-                continue;
+        let refused = AtomicBool::new(false);
+        let received = self.fan(&signed.blobs, |&(address, len)| {
+            if refused.load(Ordering::Relaxed) {
+                return Ok(false);
             }
-            if !self.get_blob(store, address, len)? {
+            if fs::metadata(store.blob_path(address)).is_ok_and(|m| m.len() == len) {
+                return Ok(true);
+            }
+            let received = self.get_blob(store, address, len);
+            if !matches!(received, Ok(true)) {
+                refused.store(true, Ordering::Relaxed);
+            }
+            received
+        });
+        for received in received {
+            if !received? {
                 return Ok(false);
             }
         }
@@ -402,6 +574,7 @@ impl Remote {
     /// A listed builder's std side under `key`, unpacked into a side of
     /// `cache` whose records carry that builder's id, when one is received.
     pub(crate) fn std_side(&self, cache: &Store, key: ContentHash) -> io::Result<Option<Store>> {
+        let mut sides = Vec::with_capacity(self.trusted.len());
         for builder in &self.trusted {
             let name =
                 ContentHash::of_parts("hirsel.remote-side.v1", [&builder.id.0[..], &key.0[..]]);
@@ -409,277 +582,52 @@ impl Remote {
             if side.get(key)?.is_some() {
                 return Ok(Some(side));
             }
-            let Some(signed) = self.from(&side, Kind::Std, key, builder)? else {
-                continue;
-            };
-            if unpack(&side, &signed)? {
-                return Ok(Some(side));
-            }
+            sides.push(side);
         }
-        Ok(None)
-    }
-
-    /// Upload the record under `key` in `store`, of `kind`, with its blobs.
-    pub(crate) fn offer(&self, kind: Kind, store: &Store, key: ContentHash) {
-        self.send(Offer::Record(kind, store.clone(), key));
-    }
-    /// Upload the std side under `key`, this host's, when the request ends:
-    /// its parts are generated as the program's link reads them.
-    pub(crate) fn offer_side(&self, side: &Store, key: ContentHash) {
-        self.send(Offer::Side(side.clone(), key));
-    }
-
-    pub fn finish_uploads(&self) {
-        if let Some((offers, worker)) = self.uploads.lock().unwrap().take() {
-            drop(offers);
-            let _ = worker.join();
-        }
-    }
-
-    fn send(&self, offer: Offer) {
-        if self.signer.is_none() {
-            return;
-        }
-        let mut uploads = self.uploads.lock().unwrap();
-        let (offers, _) = uploads.get_or_insert_with(|| {
-            let (offers, received) = channel();
-            let remote = Remote {
-                url: self.url.clone(),
-                trusted: Vec::new(),
-                checkers: Vec::new(),
-                signer: self.signer.clone(),
-                agent: self.agent.clone(),
-                policy: self.policy,
-                used: Mutex::new(BTreeSet::new()),
-                uploads: Mutex::new(None),
-            };
-            let worker = std::thread::spawn(move || {
-                let mut sides = Vec::new();
-                for offer in received {
-                    match offer {
-                        Offer::Record(kind, store, key) => remote.upload(kind, &store, key),
-                        Offer::Side(side, key) => sides.push((side, key)),
-                        Offer::Image(image, key, contributors) => {
-                            remote.upload_image(&image, key, contributors)
-                        }
-                    }
+        let index = |builder: &Builder| {
+            (self.trusted.iter())
+                .position(|listed| listed.id == builder.id)
+                .expect("a listed builder")
+        };
+        self.first(
+            &self.trusted,
+            Kind::Std,
+            key,
+            |at| &sides[at],
+            |builder, signed| {
+                let side = &sides[index(builder)];
+                if !self.blobs(side, &signed)? {
+                    return Ok(None);
                 }
-                for (side, key) in sides {
-                    remote.upload_side(&side, key);
-                }
-            });
-            (offers, worker)
-        });
-        let _ = offers.send(offer);
+                self.used.lock().unwrap().insert(builder.id);
+                Ok(unpack(side, &signed)?.then(|| side.clone()))
+            },
+        )
     }
 
-    fn upload(&self, kind: Kind, store: &Store, key: ContentHash) {
-        let Ok(Some(payload)) = store.get(key) else {
-            return;
-        };
-        let Some(bares) = native_object::blobs(&payload, kind == Kind::Instance) else {
-            return;
-        };
-        if !self.policy.allows_record(bares.len(), payload.len() as u64) {
-            return;
-        }
-        let mut blobs = Vec::with_capacity(bares.len());
-        let mut files = Vec::with_capacity(bares.len());
-        let mut remaining = self.policy.work_bytes;
-        for bare in bares {
-            let Some(file) = store
-                .layers(store.blob_path(bare.address))
-                .find_map(|(path, own)| {
-                    let mut file = File::open(path).ok()?;
-                    let len = file.metadata().ok()?.len();
-                    if len > self.policy.blob_bytes.min(remaining)
-                        || digest_copy(&mut file, &mut io::sink(), len)
-                            .ok()
-                            .flatten()?
-                            != bare.address
-                    {
-                        return None;
-                    }
-                    file.rewind().ok()?;
-                    if own && store.cas.is_some() {
-                        super::collect::touch(&file);
-                    }
-                    Some((file, len))
-                })
-            else {
-                return;
-            };
-            blobs.push((bare.address, file.1));
-            remaining -= file.1;
-            files.push(file.0);
-        }
-        for ((address, len), mut file) in blobs.iter().copied().zip(files) {
-            if !self.put_blob(address, &mut file, len) {
-                return;
-            }
-        }
-        self.put_record(kind, key, &blobs, &payload);
-    }
-
-    /// Pack the side under `key` on disk, with the per-blob transfer limit
-    /// bounding the temporary file and the HTTP body in both directions.
-    fn upload_side(&self, side: &Store, key: ContentHash) {
-        let signer = self.signer.as_ref().expect("an uploading session");
-        if self.has(&record_path(signer.builder.id, key)) {
-            return;
-        }
-        let (Ok(mut pack), mut index, mut records) = (side.temporary(), Vec::new(), Vec::new())
-        else {
-            return;
-        };
-        let mut len = 0;
-        for address in names(side.root(), super::collect::BLOBS) {
-            let Ok(mut source) = File::open(side.blob_path(address)) else {
-                return;
-            };
-            let Ok(bytes) = source.metadata().map(|m| m.len()) else {
-                return;
-            };
-            if bytes > self.policy.blob_bytes - len
-                || !matches!(digest_copy(&mut source, &mut pack.file, bytes), Ok(Some(hash)) if hash == address)
-            {
-                return;
-            }
-            index.push((address, bytes));
-            len += bytes;
-        }
-        let mut retained_bytes = 0;
-        for name in names(side.root(), super::collect::RECORDS) {
-            if let Ok(Some(payload)) = side.get(name) {
-                let bytes = payload.len() as u64;
-                if bytes > self.policy.record_bytes - retained_bytes {
-                    return;
-                }
-                retained_bytes += bytes;
-                records.push((name, payload));
-            }
-        }
-        let manifest = (STD_MANIFEST_SCHEMA, records, index);
-        let Ok(payload_bytes) = hirsel_core_ids::encoding::fixed_size(&manifest) else {
-            return;
-        };
-        if !self.policy.allows_record(1, payload_bytes) {
-            return;
-        }
-        let Ok(payload) = crate::encode(&manifest) else {
-            return;
-        };
-        if pack.file.rewind().is_err() {
-            return;
-        }
-        let Ok(Some(address)) = digest_copy(&mut pack.file, &mut io::sink(), len) else {
-            return;
-        };
-        if pack.file.rewind().is_ok() && self.put_blob(address, &mut pack.file, len) {
-            self.put_record(Kind::Std, key, &[(address, len)], &payload);
-        }
-    }
-
-    fn put_record(
-        &self,
-        kind: Kind,
-        key: ContentHash,
-        blobs: &[(ContentHash, u64)],
-        payload: &[u8],
-    ) {
-        let signer = self.signer.as_ref().expect("an uploading session");
-        if !self.policy.allows_record(blobs.len(), payload.len() as u64) {
-            return;
-        }
-        let mut bytes = signed::unsigned(kind, key, signer.builder.id, blobs, payload);
-        let Ok(signature) = hirsel_core_net::key_wrap::sign(
-            hirsel_core_net::key_wrap::SignAlg::Ed25519,
-            &signer.pkcs8,
-            &signed::message(&bytes),
-            hirsel_core_net::key_wrap::SigningRandom::Host,
-        ) else {
-            return;
-        };
-        bytes.extend(signature);
-        let name = record_path(signer.builder.id, key);
-        if let Some(dir) = portable::directory(&self.url) {
-            let _ = portable::write_file(&dir.join(name), &mut &bytes[..], bytes.len() as u64);
-        } else {
-            self.put(&name, &bytes[..], bytes.len() as u64);
-        }
-    }
-
-    fn put_blob(&self, address: ContentHash, file: &mut File, len: u64) -> bool {
-        let path = blob_path(address);
-        if let Some(dir) = portable::directory(&self.url) {
-            return portable::write_file(&dir.join(path), file, len).is_ok();
-        }
-        self.has(&path) || self.put(&path, ureq::SendBody::from_reader(&mut file.take(len)), len)
-    }
-
-    /// Whether the remote holds `path`.
-    fn has(&self, path: &str) -> bool {
-        if let Some(dir) = portable::directory(&self.url) {
-            return dir.join(path).is_file();
-        }
-        if self.down() {
-            return false;
-        }
-        match self
-            .request(self.agent.head(format!("{}/{path}", self.url)))
-            .call()
-        {
-            Ok(response) => response.status().as_u16() == 200,
-            Err(_) => {
-                self.trip();
-                false
-            }
-        }
-    }
-
-    fn put(&self, path: &str, body: impl ureq::AsSendBody, len: u64) -> bool {
-        if self.down() {
-            return false;
-        }
-        let put = self
-            .request(self.agent.put(format!("{}/{path}", self.url)))
-            .header("Content-Length", len.to_string())
-            .send(body);
-        match put {
-            Ok(response) if response.status().is_success() => {
-                self.health(|h| h.missing.remove(path));
-                true
-            }
-            Ok(response) if response.status().as_u16() == 413 => false,
-            _ => {
-                self.trip();
-                false
-            }
-        }
-    }
-
-    fn response(&self, path: &str) -> Option<ureq::http::Response<ureq::Body>> {
+    /// The remote's answer to a `GET` of `path`, with the slot its body
+    /// holds until it is read.
+    fn response(&self, path: &str) -> Option<(Slot<'_>, ureq::http::Response<ureq::Body>)> {
         let unavailable = self.health(|h| {
             h.failed_at
                 .is_some_and(|at| at.elapsed() < self.policy.down)
-                || h.missing
-                    .get(path)
-                    .is_some_and(|at| at.elapsed() < self.policy.missing)
+                || h.lacks(path, self.policy.missing)
         });
         if unavailable {
             return None;
         }
-        match self
+        let slot = self.slots.take();
+        let get = self
             .request(self.agent.get(format!("{}/{path}", self.url)))
-            .call()
-        {
-            Ok(response) if response.status().as_u16() == 200 => Some(response),
-            Ok(response) if response.status().as_u16() == 404 => {
-                self.health(|h| h.missing.insert(path.to_owned(), Instant::now()));
+            .call();
+        match Answer::of(get) {
+            (Answer::Status(200), response) => response.map(|response| (slot, response)),
+            (Answer::Status(404), _) => {
+                self.health(|h| h.miss(path, self.policy.missing));
                 None
             }
-            Ok(response) if response.status().as_u16() == 413 => None,
-            _ => {
+            (Answer::Status(_) | Answer::Denied, _) => None,
+            (Answer::Failed, _) => {
                 self.trip();
                 None
             }
@@ -690,7 +638,7 @@ impl Remote {
         if let Some(dir) = portable::directory(&self.url) {
             return portable::read_record(&dir.join(path), self.policy.record_bytes).ok();
         }
-        let mut response = self.response(path)?;
+        let (_slot, mut response) = self.response(path)?;
         match response
             .body_mut()
             .with_config()
@@ -726,7 +674,7 @@ impl Remote {
                     })? == Some(address))
             });
         }
-        let Some(mut response) = self.response(&blob_path(address)) else {
+        let Some((_slot, mut response)) = self.response(&blob_path(address)) else {
             return Ok(false);
         };
         let mut reader = response.body_mut().with_config().limit(len).reader();
@@ -881,26 +829,6 @@ fn publish_blob(
     }
     super::wrote("bare");
     Ok(true)
-}
-
-/// The names of the files under `directory` of the content store at `root`.
-fn names(root: &Path, directory: &str) -> Vec<ContentHash> {
-    let mut found = Vec::new();
-    for shard in fs::read_dir(root.join(directory))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        for file in fs::read_dir(shard.path()).into_iter().flatten().flatten() {
-            let hex = [shard.file_name(), file.file_name()]
-                .map(|n| n.to_string_lossy().into_owned())
-                .concat();
-            if let Ok(name) = public_key(&hex) {
-                found.push(ContentHash(name));
-            }
-        }
-    }
-    found
 }
 
 fn record_path(signer: ContentHash, key: ContentHash) -> String {

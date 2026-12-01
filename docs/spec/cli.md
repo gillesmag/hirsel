@@ -726,15 +726,21 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
 - A builder signs only images its own checker produced. An image checked over
   a received image names that image's builder and contributors among its own.
 - Without `signing_key` the remote is read-only. With it, the request uploads
-  what it built itself in the background (blobs first, then the record signed
-  with that key) and waits for the uploads before it exits. A received record
-  is never signed again.
+  what it built itself in the background, each record once (the blobs the
+  remote lacks first, then the record signed with that key). A request that
+  exits waits for its uploads up to [`host.remote.drain_s`](../launch-settings.md#host-remote-drain-s)
+  and drops the rest; a request `hirsel serve` answers never waits for them. A
+  401 or 403 on a write stops the request's writes and none of its reads. A
+  received record is never signed again.
 - Received records never enter `keys/`. The launcher and the runner host open no
   remote, so they reuse only mappings this host produced, and an executable
   linked over received content is stored under a link key apart from one
   linked over none.
-- A failed request pauses requests to that remote for [`host.remote.down_s`](../launch-settings.md#host-remote-down-s).
-  A missing name stays cached for [`host.remote.missing_s`](../launch-settings.md#host-remote-missing-s).
+- A transport failure or a 5xx answer pauses requests to that remote for [`host.remote.down_s`](../launch-settings.md#host-remote-down-s);
+  no other answer does. A missing name stays cached for [`host.remote.missing_s`](../launch-settings.md#host-remote-missing-s),
+  in a bounded cache that drops expired and then oldest names.
+  [`host.remote.requests`](../launch-settings.md#host-remote-requests) bounds the requests in flight to the remote:
+  a record's blobs and every listed builder's record are asked for at once.
   [`host.remote.connect_s`](../launch-settings.md#host-remote-connect-s) bounds connection setup and
   [`host.remote.read_s`](../launch-settings.md#host-remote-read-s) bounds each read. The request binds these settings
   before connecting. A scoped `--set KEY=VALUE` supplies a field omitted in the file.

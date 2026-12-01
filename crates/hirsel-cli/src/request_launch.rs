@@ -164,9 +164,9 @@ pub(super) fn conclude_with_remote(
     };
     if hirsel_core_driver::working_sets::serving() {
         // A test session retains its remote until its client finishes stepping it.
+        // A served request's uploads drain in the background when its remote drops.
         if !matches!(outcome, Outcome::Test(_)) {
             crate::resident::answer(&outcome);
-            finish_uploads();
         }
         return Ok(outcome);
     }

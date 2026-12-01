@@ -330,6 +330,22 @@ Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
 
 The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.
 
+<a id="host-remote-requests"></a>
+
+## `host.remote.requests`
+
+Accepts a `u64` in requests from 1 through 256. Defaults to 16 requests.
+
+The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together. Uploads use at most half of them, and at least one.
+
+<a id="host-remote-drain-s"></a>
+
+## `host.remote.drain_s`
+
+Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 30 seconds.
+
+The build host binds this when opening a remote cache. Bounds how long a request that exits waits for its uploads; the uploads left are dropped. `hirsel serve` answers without waiting and uploads in the background.
+
 <a id="host-dev-rescan"></a>
 
 ## `host.dev.rescan`
