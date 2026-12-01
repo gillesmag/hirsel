@@ -34,12 +34,6 @@ type JournalBuffers {
     binding: Bytes
 }
 
-fn journal_set(mut raw: Bytes, at: u64, value: u64, width: u64) {
-    for i in 0u64 .. width {
-        raw[at + i] = int.truncate(value >> (i * 8))
-    }
-}
-
 fn journal_fixed_check(schema_binding: Bytes, raw: Bytes, at: u64, length: u64) -> u64 {
     let mut state = std.check.start()
     std.check.add(mut state, schema_binding, 0, 33)
@@ -64,32 +58,31 @@ pub fn journal_buffers() -> Result[JournalBuffers, Capacity] {
 // truncate-and-write would, and only loses detection (§3.4 step 5).
 pub fn journal_write_end(id: types.StoreKey, seq: u64, end: u64, mut end_file: HostFile,
     mut raw: Bytes, mut schema_binding: Bytes) -> Result[(), types.Failure] waits {
-    journal_set(mut schema_binding, 0, id.hi, 8)
-    journal_set(mut schema_binding, 8, id.lo, 8)
-    journal_set(mut schema_binding, 16, 4, 1)
-    journal_set(mut schema_binding, 17, seq, 8)
-    journal_set(mut schema_binding, 25, 0, 8)
-    journal_set(mut raw, 0, 1, 2)
-    journal_set(mut raw, 2, 1, 2)
-    journal_set(mut raw, 4, 56, 4)
-    let magic = string.as_bytes("HIRSTORE")
-    for i in 0u64 .. 8 {
-        raw[16 + i] = magic[i]
-    }
-    journal_set(mut raw, 24, format.DISK_FORMAT, 4)
-    journal_set(mut raw, 28, 4, 1)
-    journal_set(mut raw, 32, id.hi, 8)
-    journal_set(mut raw, 40, id.lo, 8)
-    journal_set(mut raw, 56, seq, 8)
+    list.set_word_le(mut schema_binding, 0, id.hi)
+    list.set_word_le(mut schema_binding, 8, id.lo)
+    schema_binding[16] = 4u8
+    list.set_word_le(mut schema_binding, 17, seq)
+    list.set_word_le(mut schema_binding, 25, 0u64)
+    list.set_word_le(mut raw, 0, 1u16)
+    list.set_word_le(mut raw, 2, 1u16)
+    list.set_word_le(mut raw, 4, 56u32)
+    // "HIRSTORE" as one little-endian word.
+    list.set_word_le(mut raw, 16, 0x45524F5453524948u64)
+    let disk_format: u32 = int.truncate(format.DISK_FORMAT)
+    list.set_word_le(mut raw, 24, disk_format)
+    raw[28] = 4u8
+    list.set_word_le(mut raw, 32, id.hi)
+    list.set_word_le(mut raw, 40, id.lo)
+    list.set_word_le(mut raw, 56, seq)
     let header_check = journal_fixed_check(schema_binding, raw, 0, 56)
-    journal_set(mut raw, 8, header_check, 8)
-    journal_set(mut raw, 72, 0x0012, 2)
-    journal_set(mut raw, 74, 1, 2)
-    journal_set(mut raw, 76, 8, 4)
-    journal_set(mut raw, 88, end, 8)
-    journal_set(mut schema_binding, 25, 72, 8)
+    list.set_word_le(mut raw, 8, header_check)
+    list.set_word_le(mut raw, 72, 0x0012u16)
+    list.set_word_le(mut raw, 74, 1u16)
+    list.set_word_le(mut raw, 76, 8u32)
+    list.set_word_le(mut raw, 88, end)
+    list.set_word_le(mut schema_binding, 25, 72u64)
     let end_check = journal_fixed_check(schema_binding, raw, 72, 8)
-    journal_set(mut raw, 80, end_check, 8)
+    list.set_word_le(mut raw, 80, end_check)
     match host.write_at(mut end_file, 0, raw) {
         Ok(()) => {},
         Error(e) => return Error(Io(e.error))
