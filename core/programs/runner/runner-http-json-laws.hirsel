@@ -423,7 +423,8 @@ fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks
         managed: take managed, http: app_http_law_http(), err: http_law_log(), relay: RelayConfig(
         http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), server_bytes: Some(
         16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(65536u64),
-        subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(4u64))))
+        subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(4u64))),
+        members: None)
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = option.unwrap(fixture.status(served).addr)
     let mut events = key_wire_events(n, c, addr, "/keys", key_wire_token())
