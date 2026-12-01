@@ -19,6 +19,7 @@ pub(crate) struct DevChild {
     child: RunningChild,
     endpoint: Option<Conn>,
     _front: Option<UnixStream>,
+    tape: Option<PathBuf>,
 }
 
 impl DevChild {
@@ -51,7 +52,49 @@ impl Drop for DevChild {
         }
         let _ = self.child.signal(libc::SIGKILL);
         let _ = self.child.reap_leader();
+        if let Some(tape) = &self.tape {
+            eprintln!("hirsel dev: tape {}", tape.display());
+        }
     }
+}
+
+/// The tape a recorded serving start writes: `tapes/<start time>.tape` in the dev
+/// state directory. The name is the start's Unix time in fixed-width nanoseconds,
+/// so a byte-order sort of the directory is start order and the last name is the
+/// newest start.
+pub(crate) fn next_tape(tapes: &Path) -> io::Result<PathBuf> {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    Ok(tapes.join(format!("{started:020}.tape")))
+}
+
+/// The newest tape `hirsel dev --record` wrote under the dev state directory
+/// `state` (`DIR/.hirsel-dev`), or `None` when it wrote none. `hirsel debug --last`
+/// opens this tape.
+#[expect(
+    dead_code,
+    reason = "hirsel debug --last calls this; that command is not built yet"
+)]
+pub(crate) fn newest_tape(state: &Path) -> io::Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(state.join("tapes")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let name = entry?.file_name();
+        if Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext == "tape")
+            && newest.as_ref().is_none_or(|best| name > *best)
+        {
+            newest = Some(name);
+        }
+    }
+    Ok(newest.map(|name| state.join("tapes").join(name)))
 }
 
 fn spawn_child(
@@ -61,6 +104,7 @@ fn spawn_child(
     stdout: RawFd,
     store: Option<(&Path, RawFd)>,
     timing: DevTiming,
+    tape: Option<&Path>,
 ) -> io::Result<DevChild> {
     for name in [
         LAUNCH_IMAGE_ENV,
@@ -75,6 +119,9 @@ fn spawn_child(
         "LISTEN_FDNAMES",
     ] {
         command.env_remove(name);
+    }
+    if let Some(tape) = tape {
+        command.env("HIRSEL_RECORD", tape);
     }
     command.env("HIRSEL_HOST_PID", std::process::id().to_string());
     let null = File::open("/dev/null")?;
@@ -123,6 +170,7 @@ fn spawn_child(
         },
         endpoint,
         _front: front,
+        tape: tape.map(Path::to_owned),
     })
 }
 
@@ -148,15 +196,19 @@ pub(crate) fn command(
     command
 }
 
+pub(crate) fn plain(executable: &Path, arguments: &[String]) -> Command {
+    let mut command = Command::new(executable);
+    command.args(arguments);
+    command
+}
+
 pub(crate) fn start_plain(
-    executable: &Path,
-    arguments: &[String],
+    command: Command,
     workdir: &Path,
     listener: &TcpListener,
     timing: DevTiming,
+    tape: Option<&Path>,
 ) -> io::Result<DevChild> {
-    let mut command = Command::new(executable);
-    command.args(arguments);
     spawn_child(
         command,
         workdir,
@@ -164,6 +216,7 @@ pub(crate) fn start_plain(
         libc::STDERR_FILENO,
         None,
         timing,
+        tape,
     )
 }
 
@@ -175,6 +228,7 @@ pub(crate) fn open(
     store_fd: RawFd,
     validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
     timing: DevTiming,
+    tape: Option<&Path>,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Open> {
     let mut child = spawn_child(
@@ -184,6 +238,7 @@ pub(crate) fn open(
         libc::STDERR_FILENO,
         Some((scratch, store_fd)),
         timing,
+        tape,
     )?;
     let deadline = Instant::now() + timing.ready;
     while !stopped() && Instant::now() < deadline {
@@ -249,6 +304,7 @@ pub(crate) fn install(
         proof.as_raw_fd(),
         Some((scratch, store_fd)),
         timing,
+        None,
     )?;
     while !stopped() {
         if let Some(status) = child.exited()? {

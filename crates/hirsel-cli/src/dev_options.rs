@@ -16,6 +16,7 @@ pub(super) struct Options {
     pub(super) n_place: u64,
     pub(super) json: bool,
     pub(super) link: bool,
+    pub(super) record: bool,
 }
 
 impl Options {
@@ -66,6 +67,7 @@ impl Options {
             n_place: settings::PLACE_DEFAULT_BYTES,
             json: false,
             link: false,
+            record: false,
         };
         for option in invocation.options.iter().cloned() {
             let (flag, value) = match option {
@@ -84,6 +86,10 @@ impl Options {
                 }
                 Opt::Fresh => {
                     options.fresh = true;
+                    continue;
+                }
+                Opt::DevRecord => {
+                    options.record = true;
                     continue;
                 }
                 Opt::Grant(value) => {
@@ -106,6 +112,12 @@ impl Options {
         let root = settings.number(settings::BUILD_ROOT)?;
         settings.finish()?;
         options.limit = root.is_some();
+        if options.record {
+            options.build.extend([
+                "--set".into(),
+                format!("{}=true", settings::RECORDING).into(),
+            ]);
+        }
         if let Some(bytes) = place {
             options.build.extend([
                 "--set".into(),

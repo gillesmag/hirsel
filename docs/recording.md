@@ -89,7 +89,7 @@ build of the same revision (below).
 |---|---|
 | VOPR seed replay | The campaign starts a recording executable for the seed. The executable captures from the seed's entry. [Seed runner](../tools/sim-campaign) |
 | VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
-| `hirsel dev` | Dev starts a separate Place process. Its command has no tape option and its launcher removes inherited recording variables. For a local capture, use the serving-start command above. `hirsel dev --record` is specified and not built ([where a tape comes from](#where-a-tape-comes-from)); without the flag dev stays as described here. [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli/src/launcher/dev.rs) |
+| `hirsel dev` | Without `--record`, the dev launcher removes inherited recording variables and nothing is recorded. `hirsel dev --record` serves the recording build and writes one tape per serving start in `.hirsel-dev/tapes/`, printing its path when the start ends ([dev loop](spec/cli.md#dev-loop)). [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli/src/launcher/dev.rs) |
 | Serving incident | The platform passes the tape destination to the serving process at launch. See [CAC-5 (not yet built)](spec/launch.md#retained-incident-replay-not-yet-built) for a retained incident. [Launcher](../crates/hirsel-cli/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
 
 ## What a recording holds

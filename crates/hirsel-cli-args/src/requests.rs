@@ -285,6 +285,7 @@ pub enum DevOption {
     Json,
     Backend(String),
     Dir(String),
+    DevRecord,
     Fresh,
     Grant(String),
     Libraries(String),

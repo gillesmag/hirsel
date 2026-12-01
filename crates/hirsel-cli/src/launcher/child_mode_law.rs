@@ -170,3 +170,42 @@ fn dev_host_options_precede_the_store_boundary() {
         ]
     );
 }
+
+/// Recording stays explicit (tape debugger S4): a dev start without `--record` drops the
+/// recording variables it inherited, and a recorded start hands the child only its tape.
+#[test]
+fn dev_start_records_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let program = work.join("place");
+    fs::write(
+        &program,
+        "#!/bin/sh\necho \"${HIRSEL_RECORD-unset} ${HIRSEL_RECORD_ID-unset}\" > \"$PWD/env\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
+    let tape = work.join("tapes/1.tape");
+    for (recorded, expected) in [
+        (None, "unset unset".to_owned()),
+        (Some(tape.as_path()), format!("{} unset", tape.display())),
+    ] {
+        let _ = fs::remove_file(work.join("env"));
+        let mut command = super::dev::plain(&program, &[]);
+        command
+            .env("HIRSEL_RECORD", work.join("inherited.tape"))
+            .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
+        let mut child =
+            super::dev::start_plain(command, work, &listener, timing, recorded).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while child.exited().unwrap().is_none() {
+            assert!(Instant::now() < end, "dev child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fs::read_to_string(work.join("env")).unwrap().trim_end(),
+            expected
+        );
+    }
+}

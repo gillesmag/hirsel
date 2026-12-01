@@ -251,13 +251,19 @@ impl Supervisor<'_> {
         version: Option<u64>,
     ) -> Result<Open, Error> {
         let executable = self.directory.image(image.reference.number);
+        let tape = if self.options.record {
+            let tapes = crate::launcher::private_dir(self.directory.root.join("tapes"))?;
+            Some(launcher::next_tape(&tapes)?)
+        } else {
+            None
+        };
         if image.describe.is_none() {
             let mut child = launcher::start_plain(
-                &executable,
-                &self.options.arguments,
+                launcher::plain(&executable, &self.options.arguments),
                 &self.options.workdir,
                 &self.listener,
                 self.options.timing,
+                tape.as_deref(),
             )?;
             if let Some(status) = child.exited()? {
                 self.ended(status)?;
@@ -290,6 +296,7 @@ impl Supervisor<'_> {
                 )
             },
             self.options.timing,
+            tape.as_deref(),
             stopped,
         )?)
     }

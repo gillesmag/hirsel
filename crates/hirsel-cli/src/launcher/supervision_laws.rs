@@ -108,6 +108,7 @@ exec sleep 30",
             store.as_raw_fd(),
             |report| report.check_registration(Some(version), Some(id), allowance, binding),
             timing,
+            None,
             || false,
         )
         .unwrap();
