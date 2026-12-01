@@ -565,7 +565,7 @@ impl ConstCx<'_, '_> {
                     };
                     (d, case, Some(ty))
                 } else {
-                    let (d, case) = match self.p.bare_constructor(from, name) {
+                    let (d, case) = match self.p.bare_constructor(from, name, args.len()) {
                         Ok(found) => found,
                         Err(message) => {
                             self.p.refusals.push(refusal(

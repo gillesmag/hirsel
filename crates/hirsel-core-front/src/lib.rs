@@ -390,29 +390,31 @@ fn prelude_path(index: &NameIndex, name: &str) -> Option<DefPath> {
 }
 
 impl<'a> Program<'a> {
-    /// LANG-7: infer a bare constructor in the current module, then the
-    /// prelude. At either level, a record takes precedence over variants.
+    /// LANG-7: infer a bare constructor written with `arity` payloads in the
+    /// current module, then the prelude. At either level, a record takes
+    /// precedence over variants, and of several types that declare the variant
+    /// the one that alone takes `arity` payloads is meant.
     fn bare_constructor(
         &self,
         from: ModuleId,
         name: Symbol,
+        arity: usize,
     ) -> Result<(DeclId, Option<u32>), String> {
         let text = self.index.symbols.text(name);
-        let mut best = None;
-        let mut ambiguous = false;
+        let mut best: Option<(_, Vec<(DeclId, Option<u32>, bool)>)> = None;
         let mut elsewhere = None;
         for id in self.index.constructor_candidates(from, name) {
             let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
                 continue;
             };
             let decl = &self.decls[d.index()];
-            let case = match &decl.body {
-                DeclBody::Record(_) => None,
+            let (case, payloads) = match &decl.body {
+                DeclBody::Record(fields) => (None, fields.len()),
                 DeclBody::Variant(cases) => {
                     let Some(i) = cases.iter().position(|c| c.name == text) else {
                         continue;
                     };
-                    Some(i as u32)
+                    (Some(i as u32), cases[i].fields.len())
                 }
                 DeclBody::Alias(_) => continue,
             };
@@ -424,22 +426,28 @@ impl<'a> Program<'a> {
                 continue;
             }
             let rank = (outside, case.is_some());
-            match best {
-                Some((first, other, _)) if first == rank => ambiguous |= other != d,
-                Some((first, _, _)) if first < rank => {}
-                _ => {
-                    best = Some((rank, d, case));
-                    ambiguous = false;
+            let found = (d, case, payloads == arity);
+            match &mut best {
+                Some((first, same)) if *first == rank => {
+                    if same.iter().all(|other| other.0 != d) {
+                        same.push(found);
+                    }
                 }
+                Some((first, _)) if *first < rank => {}
+                _ => best = Some((rank, vec![found])),
             }
         }
-        if ambiguous {
+        if let Some((_, same)) = best {
+            if let [(d, case, _)] = same[..] {
+                return Ok((d, case));
+            }
+            let mut fitting = same.iter().filter(|found| found.2);
+            if let (Some(&(d, case, _)), None) = (fitting.next(), fitting.next()) {
+                return Ok((d, case));
+            }
             return Err(format!(
                 "two visible types declare the variant `{text}` at the same level"
             ));
-        }
-        if let Some((_, d, case)) = best {
-            return Ok((d, case));
         }
         if let Some(d) = elsewhere {
             let decl = &self.decls[d.index()];

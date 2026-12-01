@@ -606,7 +606,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 _ => {
                     let from = p.modules[self.at.module as usize].id;
-                    let (d, case) = match p.bare_constructor(from, name) {
+                    let (d, case) = match p.bare_constructor(from, name, args.len()) {
                         Ok(found) => found,
                         Err(message) => {
                             self.refuse("LANG-7", n, message);
@@ -908,7 +908,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return (self.partial(lit.unwrap_or(own), &found), None);
             }
             if !self.broken {
-                self.refuse("LANG-12", n, "a type parameter of the type is still open");
+                self.refuse_open_constructor(n, decl, &found);
             }
             return (ERROR, None);
         }

@@ -1475,7 +1475,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let chosen = self.chosen_pattern(id, subject, condition[0]);
         self.bind_pattern(id, chosen, false);
         self.end_owners(cond, None, true, condition[0]);
-        let (yt, yv) = self.result_expr(c[1], if c.len() == 2 { expect(UNIT) } else { want });
+        let (yt, yv) = self.arm_expr(n, c[1], if c.len() == 2 { expect(UNIT) } else { want });
         self.pattern_scope_end(scope, holds, cond, c[1], yt, yv);
         self.patterns.selection = selection;
         self.depth -= 1;
@@ -1485,7 +1485,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.start(no);
         }
         let (ot, ov) = if let Some(&other) = c.get(2) {
-            self.result_expr(other, self.arm_want(want, (yt != NEVER).then_some(yt)))
+            self.arm_expr(n, other, self.arm_want(want, (yt != NEVER).then_some(yt)))
         } else {
             (UNIT, None)
         };

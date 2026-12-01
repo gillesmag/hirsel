@@ -298,7 +298,7 @@ impl Cx<'_, '_, '_> {
             self.patterns.rebind = false;
             let taken = temp.is_some_and(|i| !self.temp_live(i));
             let body = *a.last().unwrap();
-            let (at, v) = self.result_expr(body, self.arm_want(want, ty));
+            let (at, v) = self.arm_expr(n, body, self.arm_want(want, self.joined(n, ty)));
             if ty.is_none() && at != NEVER {
                 ty = Some(at);
             }

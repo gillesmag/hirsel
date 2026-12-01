@@ -107,8 +107,10 @@ prelude, and nowhere else. The current module includes its private types; a sibl
 dependency and a core module other than the prelude are outside, and an opaque type supplies
 no constructor outside its module. At the first of those two levels that has a constructor of
 that name, it is the record type of that name if that level declares one, and otherwise the
-variant of the one type there that declares it. Two types at that level that declare it are
-refused here, at the constructor, even when the other level has one too. A name neither level
+variant of the one type there that declares it. Where two or more types at that level declare
+it, it is the variant of the one that alone declares it with as many payloads as the
+constructor writes, so `Ok(x)` is `Result`'s and a bare `Ok` is `Push`'s; with none or several
+such, the constructor is refused here, even when the other level has one too. A name neither level
 has is refused here, and when a visible type elsewhere declares the variant the refusal names
 that type's path and the fix, an expected type written with it, as `let j: work.Job = Done`
 or `(Done : work.Job)`. So a variant added to core or a dependency never takes over or refuses
@@ -325,6 +327,8 @@ Types are checked bidirectionally within one body: an expression is checked agai
 expected type where one exists, and its type is synthesised otherwise. These are the
 **sources of an expected type**, and nothing else is one. A sibling argument can
 constrain the parameter type through the signature of the same call, as described below.
+A sibling branch or arm can fix a type parameter of the same `if` or `match`, as
+described below.
 
 - a `let` with a written type: its initializer;
 - an ascription `(e : T)` ([LANG-5](syntax.md#lang-5-grammar)): `e`;
@@ -338,8 +342,9 @@ constrain the parameter type through the signature of the same call, as describe
   parameters the closure writes without one;
 - the expected type of a block: its last expression; of an `if` or `match`: each branch or
   arm; of a loop: each `break` value;
-- with none of those, the type of the first branch, arm or `break` value in source order
-  whose type is not `Never`: every later one, so `if c { Some(1u64) } else { None }` types;
+- with none of those, what the earlier branches, arms or `break` values whose type is not
+  `Never` have fixed, in source order: every later one, so `if c { Some(1u64) } else { None }`
+  types; the branches of one `if` and the arms of one `match` are **joined**, as stated below;
 - a binary operator's left operand: its right operand; a literal operand takes the type of
   the other operand ([LANG-21](#lang-21-operators)); the expected type of a unary `-` or
   `~`: its operand;
@@ -373,6 +378,20 @@ expression whose type, after the conversions below, is not its
 expected type is refused, at the innermost expression the expected type reached: in `if c
 { x } else { 0 }` checked against `u16` with `x: u8`, at `x`. This one rule covers every
 source above.
+
+The branches of one `if`, and the arms of one `match`, are **joined**: they are typed as the
+arguments of one call are (step 2 below), each against what the ones before it have fixed,
+and their one type is complete when the last has been typed. The value of a branch or arm
+is its expression, the last expression of its block, or the value of a branch or arm of an
+`if` or `match` in that position. Where that value is a variant or record constructor or a
+call, a type parameter that it leaves open is a hole of the join, and the value of any
+other branch or arm of the same join may fill it, an earlier one or a later one. So `if c {
+None } else { Some(1u64) }` has the type `if c { Some(1u64) } else { None }` has, in a
+`match` as in an `if`, and which arm fixes a type parameter never depends on their order. A
+hole still open when the last branch or arm has been typed is refused by
+[LANG-12](#lang-12-generics), at the first value that left it open. The join ends with its
+`if` or `match`: no hole outlives it, and no later statement, use or exit fills one.
+
 A call has exactly one argument per parameter, in order; a missing argument is refused at
 the call's closing parenthesis, and an extra one at the first extra argument. A call
 finds its type parameters and regions from its signature, expected result and arguments:
@@ -431,10 +450,15 @@ fn f() -> u64 { let x = 7; x }                            // refused: LANG-11, 7
 type Slot { len: u32 }
 fn set(mut s: Slot, n: u64) { s.len = option.unwrap(int.try_narrow(n)) }
 fn pick(c: bool) -> u64 { let o = if c { Some(1u64) } else { None }; option.unwrap(take o) }
+fn other(c: bool) -> u64 { let o = if c { None } else { Some(1u64) }; option.unwrap(take o) }
 ```
 ```hirsel
-fn pick(c: bool) -> u64 { let o = if c { None } else { Some(1u64) }; option.unwrap(take o) }
-                                                          // refused: LANG-12, at None: T is open
+fn pick(c: bool) -> u64 { let o = if c { None } else { None }; 0 }
+                                                          // refused: LANG-12, at the first None: T is open
+```
+```hirsel
+fn pick(c: bool) -> Option[u64] { let o = None; if c { o } else { Some(1u64) } }
+                                                          // refused: LANG-12, at None: no later statement fixes T
 ```
 ```hirsel
 type N = Num(i64)
@@ -489,10 +513,11 @@ later agrees with it is not a second site. A type argument written in a type, as
 here, at that argument. A record or variant constructor is typed exactly as such a
 call, its payloads the arguments: its type arguments are fixed by its expected type and its
 own payloads, and one still open when the constructor has been typed is refused here, at the
-constructor. Nothing to its right, in its statement or later, fixes it, so the checker emits
-each expression as it types it. So `let x = None`, `let y = Ok(1u64)`, `let xs =
-list.new()` and `let r = if c { None } else { Some(1u64) }` are refused without a written
-type, on the binding or as an ascription ([LANG-11](#lang-11-typing-is-local)), and
+constructor. Nothing to its right, in its statement or later, fixes it; only as the value of
+a branch or arm does it stay open, until that join ends
+([LANG-11](#lang-11-typing-is-local)). So `let x = None`, `let y = Ok(1u64)`, `let xs =
+list.new()` and `let r = if c { None } else { None }` are refused without a written
+type, on the binding or as an ascription (LANG-11), and
 `None == v` is refused where `v == None` and `(None : Option[u64]) == v` are accepted. Each use of a
 generic type writes its arguments. A numeric argument must satisfy its scalar family
 bound at the same point as any other bound. A bounded record can carry a scalar in a

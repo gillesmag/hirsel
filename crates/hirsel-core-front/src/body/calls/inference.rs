@@ -120,8 +120,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
-    // The scratch checker shares the caller's type arena so its types remain
-    // valid. Its ownership changes, diagnostics and any nested IR stay private.
     fn discover_argument_type(
         &mut self,
         g: &FnDecl,
@@ -135,6 +133,40 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.known_rooted(pt, found, roots).is_some() || self.defer_call_argument(e) {
             return Discovery::Unavailable;
         }
+        let mut trial = found.to_vec();
+        let mode = match g.params[i].mode {
+            Mode::Steps => Mode::View,
+            mode => mode,
+        };
+        let ((matched, synthesised), clean, waiting) = self.probe(|probe| {
+            let mut value = None;
+            if probe.argument_rooted(mode, pt, 0, i, e, &mut trial, &mut value, roots) {
+                (true, None)
+            } else {
+                let (ty, _) = probe.open_argument(e, g, i, want, &trial, roots);
+                let operand = probe.inference_operand_type(g, i, ty);
+                (probe.unify_rooted(pt, operand, &mut trial, roots), Some(ty))
+            }
+        });
+        let checked = matched && clean;
+        if checked {
+            found.copy_from_slice(&trial);
+        }
+        match (checked, waiting) {
+            (true, true) => Discovery::Waiting,
+            (true, false) => Discovery::Typed(synthesised),
+            _ => Discovery::Unavailable,
+        }
+    }
+
+    /// Type with `check` in a scratch checker, in discovery. It shares this
+    /// checker's type arena so its types remain valid; its ownership changes,
+    /// diagnostics and any IR stay private. Also returns whether it refused
+    /// nothing, and whether an expression kept a type open for its context.
+    pub(in crate::body) fn probe<R>(
+        &mut self,
+        check: impl FnOnce(&mut Cx<'c, 'a, '_>) -> R,
+    ) -> (R, bool, bool) {
         let mut emitter = Emitter::new();
         let mut probe = Cx::new(self.p, self.definition, &mut emitter);
         std::mem::swap(&mut self.t, &mut probe.t);
@@ -169,36 +201,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             probe.push_frame(frame.label.clone(), frame.kind, frame.hint);
             probe.frames.last_mut().unwrap().ty = frame.ty;
         }
-
-        let mut trial = found.to_vec();
-        let mode = match g.params[i].mode {
-            Mode::Steps => Mode::View,
-            mode => mode,
-        };
-        let mut value = None;
-        let (matched, synthesised) =
-            if probe.argument_rooted(mode, pt, 0, i, e, &mut trial, &mut value, roots) {
-                (true, None)
-            } else {
-                let (ty, _) = probe.open_argument(e, g, i, want, &trial, roots);
-                let operand = probe.inference_operand_type(g, i, ty);
-                (probe.unify_rooted(pt, operand, &mut trial, roots), Some(ty))
-            };
-        let checked = matched
-            && probe.out.refusals.is_empty()
+        let result = check(&mut probe);
+        let clean = probe.out.refusals.is_empty()
             && probe.out.gaps.is_empty()
             && probe.out.resource_refusal.is_none();
-        if checked {
-            found.copy_from_slice(&trial);
-        }
         probe.out.counts.bytes = 0;
         self.out.counts += probe.out.counts;
         std::mem::swap(&mut self.t, &mut probe.t);
-        match (checked, probe.argument_discovery) {
-            (true, Some(true)) => Discovery::Waiting,
-            (true, _) => Discovery::Typed(synthesised),
-            _ => Discovery::Unavailable,
-        }
+        (result, clean, probe.argument_discovery == Some(true))
     }
 
     /// Defer literal operands and aggregates made entirely of unsuffixed numbers

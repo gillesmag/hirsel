@@ -1,0 +1,105 @@
+// LANG-11 arm join: the branches of one `if` and the arms of one `match` are typed
+// together, so a type parameter one arm's value leaves open is fixed by a sibling arm,
+// whichever comes first. LANG-7: `Ok(x)` writes one payload, so it is `Result`'s `Ok`
+// and not `Push`'s.
+// expect: run later(1,4) = 0
+// expect: run later(0,4) = 4
+// expect: run earlier(1,4) = 4
+// expect: run earlier(0,4) = 0
+// expect: run same(1,4) = 1
+// expect: run same(0,4) = 1
+// expect: run opened(3) = 6
+// expect: run opened(0) = 1007
+// expect: run reversed(3) = 6
+// expect: run reversed(0) = 1007
+// expect: run nested(1,1,5) = 0
+// expect: run nested(0,1,5) = 5
+// expect: run called(1,5) = 0
+// expect: run called(0,5) = 5
+// expect: run three(0) = 0
+// expect: run three(1) = 1
+// expect: run three(2) = 1002
+type Session = Session(u64)
+
+fn open(n: u64) -> Result[u64, u64] {
+    if n == 0 { Error(7) } else { Ok(n) }
+}
+
+fn value(take o: Option[u64]) -> u64 {
+    match take o {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn settle(take r: Result[Session, u64]) -> u64 {
+    match take r {
+        Ok(Session(v)) => v,
+        Error(problem) => 1000 + problem,
+    }
+}
+
+fn none[T]() -> Option[T] { None }
+
+fn later(c: u64, x: u64) -> u64 {
+    let o = if c == 1 { None } else { Some(x) }
+    value(take o)
+}
+
+fn earlier(c: u64, x: u64) -> u64 {
+    let o = if c == 1 { Some(x) } else { None }
+    value(take o)
+}
+
+fn same(c: u64, x: u64) -> u64 {
+    let a = if c == 1 { None } else { Some(x) }
+    let b = if c == 0 { Some(x) } else { None }
+    if a == b { 1 } else { 0 }
+}
+
+fn opened(n: u64) -> u64 {
+    let found = open(n)
+    let answer = match take found {
+        Ok(session) => {
+            let doubled = session * 2
+            Ok(Session(doubled))
+        },
+        Error(problem) => Error(problem),
+    }
+    settle(take answer)
+}
+
+fn reversed(n: u64) -> u64 {
+    let found = open(n)
+    let answer = match take found {
+        Error(problem) => Error(problem),
+        Ok(session) => Ok(Session(session * 2)),
+    }
+    settle(take answer)
+}
+
+fn nested(a: u64, b: u64, x: u64) -> u64 {
+    let o = if a == 1 {
+        if b == 1 { None } else { None }
+    } else {
+        Some(x)
+    }
+    value(take o)
+}
+
+fn called(c: u64, x: u64) -> u64 {
+    let o = if c == 1 { none() } else { Some(x) }
+    value(take o)
+}
+
+fn three(n: u64) -> u64 {
+    let r = match n {
+        0 => Ok(0u64),
+        1 => Ok(n),
+        _ => Error(n),
+    }
+    match take r {
+        Ok(v) => v,
+        Error(problem) => 1000 + problem,
+    }
+}

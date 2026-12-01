@@ -194,9 +194,9 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2874,
-    "raise_revision": 12,
-    "reason": "tigerstyle-n1-noalloc-6221"
+    "lines": 2878,
+    "raise_revision": 13,
+    "reason": "LANG11-ARM-JOIN-6282: arm join state and module"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
     "lines": 2299,

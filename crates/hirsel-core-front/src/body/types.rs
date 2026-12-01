@@ -33,6 +33,26 @@ fn mentions_parameter(types: &impl TyRead, ty: TyId, index: u32) -> bool {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    /// LANG-12: the constructor `n` of `decl` leaves type parameters open.
+    pub(super) fn refuse_open_constructor(
+        &mut self,
+        n: NodeId,
+        decl: &crate::decls::TypeDecl,
+        found: &[Option<TyId>],
+    ) {
+        let open: Vec<_> = (decl.generics.iter().zip(found))
+            .filter(|(_, found)| found.is_none())
+            .map(|(g, _)| format!("`{}`", self.p.index.symbols.text(g.name)))
+            .collect();
+        let message = format!(
+            "{} of `{}` is still open: nothing here fixes it; write the type on the `let`, \
+             or ascribe the value",
+            open.join(", "),
+            decl.path.0.name
+        );
+        self.refuse("LANG-12", n, message);
+    }
+
     pub(super) fn refuse_open_type_parameters(
         &mut self,
         call: NodeId,

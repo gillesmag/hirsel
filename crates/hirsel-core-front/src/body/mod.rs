@@ -30,6 +30,7 @@ use simd::SimdCall;
 mod admission;
 use admission::held_size;
 mod anchors;
+mod arm_join;
 pub mod authority_dependencies;
 mod builtins;
 mod bytes;
@@ -1196,6 +1197,8 @@ struct Cx<'c, 'a, 'e> {
     call_scratch: Vec<calls::CallScratch>,
     diagnostic_callee: Option<calls::DiagnosticCallee>,
     argument_discovery: Option<bool>,
+    /// The `if` or `match` whose arms are being typed (LANG-11).
+    joining: Option<arm_join::Joining>,
     /// Completed array elements still owned separately during construction.
     array_parts: Vec<ValueId>,
     instance_rows: hashbrown::HashTable<BodyInstance>,
@@ -1371,6 +1374,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             call_scratch: vec![],
             diagnostic_callee: None,
             argument_discovery: None,
+            joining: None,
             array_parts: vec![],
             instance_rows: hashbrown::HashTable::new(),
             instance_args: vec![],
@@ -2731,7 +2735,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             NodeKind::Unit => (UNIT, None),
             NodeKind::Path => self.path(n, want),
             NodeKind::Block => self.block(n, want),
-            NodeKind::If => self.if_(n, want),
+            NodeKind::If => self.join(n, want),
             NodeKind::Loop => self.loop_(n, want, None),
             NodeKind::While => self.while_(n, None),
             NodeKind::Labelled => self.labelled(n, want),
@@ -2758,7 +2762,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             NodeKind::Tuple => self.tuple(n, want),
             NodeKind::Index | NodeKind::Projection => self.place_value(n, want),
             NodeKind::Try => self.try_(n, want),
-            NodeKind::Match => self.match_(n, want),
+            NodeKind::Match => self.join(n, want),
             NodeKind::For | NodeKind::ForTake => self.for_(n, None),
             NodeKind::Region => self.region_(n, want),
             NodeKind::Bound => self.bound_(n, want),

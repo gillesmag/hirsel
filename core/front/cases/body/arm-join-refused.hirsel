@@ -1,0 +1,28 @@
+// LANG-11 arm join: a hole no arm of the join fills is refused by LANG-12 at the first
+// arm value that left it open, and nothing after the join fills one: not a later
+// statement, and not a later use of the binding.
+// expect: refuse LANG-12 at 11:20
+// expect: refuse LANG-12 at 16:13
+// expect: refuse LANG-12 at 21:20
+// expect: message LANG-12 at 21:20 | write the type on the `let`
+// expect: refuse LANG-12 at 26:14
+// expect: message LANG-12 at 26:14 | write the type on the `let`
+fn every(c: bool) -> u64 {
+    let o = if c { None } else { None }
+    0
+}
+
+fn statement(c: bool) -> Option[u64] {
+    let o = None
+    if c { o } else { Some(1u64) }
+}
+
+fn used(c: bool, x: u64) -> Result[u64, bool] {
+    let r = if c { Ok(x) } else { Ok(1u64) }
+    r
+}
+
+fn payload(x: u64) -> u64 {
+    let ok = Ok(x)
+    0
+}

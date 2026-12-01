@@ -411,14 +411,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.merge_arms(mark, [yes, no], was_dead, n);
             return (UNIT, None);
         };
-        let (yt, yv) = self.true_arm(full, |cx| cx.result_expr(c[1], want));
+        let (yt, yv) = self.true_arm(full, |cx| cx.arm_expr(n, c[1], want));
         let yes = self.arm_edge(mark);
         self.goto(join, yt, yv, c[1]);
         if let Some(no) = no_block {
             self.start(no);
         }
         let other_want = self.arm_want(want, (yt != NEVER).then_some(yt));
-        let (ot, ov) = self.result_expr(other, other_want);
+        let (ot, ov) = self.arm_expr(n, other, other_want);
         let no = self.arm_edge(mark);
         let ty = if yt == NEVER { ot } else { yt };
         self.goto(join, ty, ov, other);
