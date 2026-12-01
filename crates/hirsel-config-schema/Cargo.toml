@@ -16,3 +16,4 @@ hirsel-guard = { path = "../hirsel-guard" }
 
 [build-dependencies]
 hirsel-data = { path = "../hirsel-data" }
+sha2 = "0.11"

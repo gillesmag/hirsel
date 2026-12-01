@@ -248,8 +248,9 @@ pub(super) trait Embed<'m> {
     fn root(&self) -> Limit;
     /// Place the arguments in the run's memory and return its argument words.
     fn install(&mut self, m: &mut Machine<'m, Pure<'m>>) -> Vec<u64>;
-    /// Read the run's memory after it returned, failed or stopped.
-    fn finish(&mut self, m: &Machine<'m, Pure<'m>>);
+    /// Read the run's memory after it returned, failed or stopped, with the
+    /// entry's result destination, if it has one.
+    fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>);
 }
 
 /// Each function's HCFG-VALIDATE-1 activation price, `64 + 8 × values + 16 ×
@@ -382,7 +383,7 @@ fn pure_root<'m>(
         }
     })();
     if let Some(embed) = &mut embed {
-        embed.finish(&mach);
+        embed.finish(&mach, destination);
     }
     let outcome = match run {
         Ok(()) => Outcome::Returned(std::mem::take(&mut mach.results)),

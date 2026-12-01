@@ -510,6 +510,8 @@ impl OsProcess {
 /// threads can access the environment. The launcher transfers ownership of fd 3.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_os_process_new(config: *const OsConfig) -> OpenProcess {
+    // Host reads of a hooked schema run its rules on the canonical evaluator.
+    hirsel_core_eval::validate::install();
     // SAFETY: constructor copies/pins all configuration before returning its owner.
     match unsafe {
         OsProcess::new(

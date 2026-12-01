@@ -16,6 +16,8 @@ fn main() {
     // would pass on to every tool it starts. Mark them all close-on-exec, so
     // a child tool inherits stdin, stdout and stderr only.
     hirsel_host_tools::close_inherited_descriptors();
+    // Host reads of a hooked schema run its rules on the canonical evaluator.
+    hirsel_core_eval::validate::install();
     let _generation = match std::env::current_exe()
         .map_err(|e| {
             hirsel_distribution::Failure::new(

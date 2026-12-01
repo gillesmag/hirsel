@@ -1,4 +1,5 @@
 use hirsel_data::{Body, Descriptor, Field, Fields, Scalar, Shape};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, env, fmt::Write, fs, path::PathBuf};
 
 const MODULES: &[(&str, &[&str], bool)] = &[
@@ -23,8 +24,15 @@ const MODULES: &[(&str, &[&str], bool)] = &[
     ("toolchain_v1", &["Packages"], false),
     ("workloads_v1", &["Config"], true),
 ];
+/// A hooked built-in root ships `rules/<module>.<Root>.witness`: the compiler
+/// witness of its type and its rule image, built from the joined schema
+/// source whose SHA-256 its first line records. The build runs no generator;
+/// it refuses a missing, stale or orphaned artifact.
+const ARTIFACT: &str = "hirsel.builtin.rules.v1";
+
 fn main() {
     println!("cargo:rerun-if-changed=schemas");
+    println!("cargo:rerun-if-changed=rules");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let base = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("schemas");
     let grants = fs::read_to_string(base.join("grants.hirsel")).unwrap();
@@ -37,6 +45,11 @@ fn main() {
     let mut out = String::new();
     let mut entries = String::new();
     let mut catalog = Vec::new();
+    let mut shipped: BTreeSet<String> = fs::read_dir(base.join("../rules"))
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
     for &(module, roots, with_grants) in MODULES {
         let mut source = if module == "registry" {
             registry_source.clone()
@@ -64,6 +77,10 @@ fn main() {
                 .unwrap();
             }
         }
+        let source_digest: String = Sha256::digest(source.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let mut seen = BTreeSet::new();
         for &name in roots {
             catalog.push(format!("<{module}::{name} as Config>::schema()"));
@@ -71,6 +88,34 @@ fn main() {
                 .unwrap_or_else(|e| panic!("{module}.{name}: {e}"));
             let file = format!("{module}.{name}.json");
             fs::write(dir.join(&file), schema.bytes()).unwrap();
+            let artifact = base.join(format!("../rules/{module}.{name}.witness"));
+            shipped.remove(&format!("{module}.{name}.witness"));
+            let hooked = match (schema.hooked(), fs::read(&artifact)) {
+                (None, _) => false,
+                (Some(_), Ok(bytes)) => {
+                    let (witness, image) = open_artifact(&bytes, &source_digest).unwrap_or_else(|e| {
+                        panic!("{}: {e}; rebuild it from `CheckProduct::witness_artifact` of a function returning the witness of {module}.{name}", artifact.display())
+                    });
+                    fs::write(dir.join(format!("{file}.witness")), witness).unwrap();
+                    fs::write(dir.join(format!("{file}.rules")), image).unwrap();
+                    true
+                }
+                (Some(n), Err(_)) => panic!(
+                    "{module}.{name}: {} declares a validation hook but {} is missing; build it from `CheckProduct::witness_artifact` of a function returning the witness of {module}.{name}",
+                    n.name,
+                    artifact.display()
+                ),
+            };
+            let load = if hooked {
+                format!(
+                    "Descriptor::validated(include_bytes!(concat!(env!(\"OUT_DIR\"),\"/{file}.witness\")),include_bytes!(concat!(env!(\"OUT_DIR\"),\"/{file}.rules\")).to_vec())"
+                )
+            } else {
+                format!(
+                    "Descriptor::embedded(include_bytes!(concat!(env!(\"OUT_DIR\"),\"/{file}\")),{:?})",
+                    schema.digest()
+                )
+            };
             for nominal in schema.types() {
                 if !seen.insert(nominal.name.clone()) {
                     continue;
@@ -125,13 +170,17 @@ fn main() {
                     }
                 }
             }
-            writeln!(out,"impl crate::Config for {name} {{
+            writeln!(
+                out,
+                "impl crate::Config for {name} {{
                 fn schema()->&'static Descriptor {{
                     static S:std::sync::OnceLock<Descriptor>=std::sync::OnceLock::new();
-                    S.get_or_init(||Descriptor::embedded(include_bytes!(concat!(env!(\"OUT_DIR\"),\"/{file}\")),{:?}).unwrap())
+                    S.get_or_init(||{load}.unwrap())
                 }}
                 fn from_value(v:&Value)->Option<Self>{{Self::project(v)}}
-            }}",schema.digest()).unwrap();
+            }}"
+            )
+            .unwrap();
             writeln!(
                 entries,
                 "\"{module}.{name}\"=>Some(<{module}::{name} as Config>::schema()),"
@@ -151,7 +200,44 @@ fn main() {
         catalog.join(",")
     )
     .unwrap();
+    if let Some(orphan) = shipped.first() {
+        panic!("rules/{orphan} belongs to no hooked built-in root; delete it");
+    }
     fs::write(dir.join("schemas.rs"), out).unwrap();
+}
+
+/// The witness and rule image of an artifact built from `source_digest`.
+fn open_artifact<'a>(bytes: &'a [u8], source_digest: &str) -> Result<(&'a [u8], &'a [u8]), String> {
+    let mut rest = bytes;
+    let mut line = || -> Result<&str, String> {
+        let end = rest
+            .iter()
+            .position(|&b| b == b'\n')
+            .ok_or("truncated header")?;
+        let text = std::str::from_utf8(&rest[..end]).map_err(|_| "header is not UTF-8")?;
+        rest = &rest[end + 1..];
+        Ok(text)
+    };
+    if line()? != ARTIFACT {
+        return Err(format!("not a {ARTIFACT} artifact"));
+    }
+    let digest = line()?
+        .strip_prefix("source ")
+        .ok_or("no source line")?
+        .to_owned();
+    let len: usize = line()?
+        .strip_prefix("witness ")
+        .and_then(|n| n.parse().ok())
+        .ok_or("no witness line")?;
+    if digest != source_digest {
+        return Err(format!(
+            "built from source {digest}, but the schema source is now {source_digest}"
+        ));
+    }
+    if len > rest.len() {
+        return Err("truncated witness".into());
+    }
+    Ok(rest.split_at(len))
 }
 fn field_decls(schema: &Descriptor, fields: &[Field], public: bool) -> String {
     fields

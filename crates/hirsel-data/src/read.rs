@@ -171,14 +171,16 @@ pub fn decode_with_root<'s>(
         )?;
         Ok(checked.map(|(schema, value, index)| (schema, syntax, value, index)))
     })();
-    collector
-        .finish(result)
-        .map(|(schema, syntax, value, index)| Document {
-            schema,
-            syntax,
-            value: value.projection(),
-            index,
-        })
+    let (schema, syntax, value, index) = collector.finish(result)?;
+    if let Some(report) = crate::validate::host(schema, &value, &index, limits)? {
+        return Err(report);
+    }
+    Ok(Document {
+        schema,
+        syntax,
+        value: value.projection(),
+        index,
+    })
 }
 
 fn input_limit(bytes: &[u8], limits: Limits) -> Result<(), ReadFault> {
@@ -237,12 +239,10 @@ fn semantic<'s>(
     let mut kids = root.kids();
     let head = kids.next().unwrap();
     let schema = nominal(head, roots)?;
-    if !hooks && schema.hooked().is_some() {
+    if !hooks && let Some(missing) = schema.unrunnable() {
         // HCFG-VALIDATE-1: a hooked schema is read only with its validation
-        // artifact. This reader runs no hook, so it accepts no such document.
-        return Err(head
-            .error("schema declares a validation hook this reader cannot run")
-            .into());
+        // artifact and an engine to run it.
+        return Err(head.error(missing).into());
     }
     selected(schema);
     let mut reader = Reader {

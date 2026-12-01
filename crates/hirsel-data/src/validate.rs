@@ -45,6 +45,70 @@ pub trait Rules {
     ) -> Result<Exit>;
 }
 
+/// A hooked root's compiler witness and rule image. A host reader runs them
+/// on the installed [`Engine`] exactly as a guest decode runs them.
+pub struct Validation {
+    plan: Plan,
+    rules: Vec<u8>,
+}
+
+impl std::fmt::Debug for Validation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Validation")
+    }
+}
+
+/// Builds the executor of a rule image. The canonical evaluator installs
+/// itself in each host process; `hirsel-data` sits below it.
+pub trait Engine: Sync {
+    fn rules<'a>(&'a self, image: &[u8], limits: &Limits) -> Box<dyn Rules + 'a>;
+}
+
+static ENGINE: std::sync::OnceLock<&'static dyn Engine> = std::sync::OnceLock::new();
+
+/// Install the process's validation engine. The first one stays.
+pub fn install(engine: &'static dyn Engine) {
+    let _ = ENGINE.set(engine);
+}
+
+impl Descriptor {
+    /// A root a host reader validates: the compiler witness of its type and
+    /// the rule image the compiler built with it.
+    pub fn validated(witness: &[u8], rules: Vec<u8>) -> Result<Self> {
+        let (mut schema, plan) = Plan::from_compiler(witness)?;
+        schema.validation = Some(std::sync::Arc::new(Validation { plan, rules }));
+        Ok(schema)
+    }
+
+    /// Why a host reader cannot run this root's hooks, if it cannot.
+    pub(crate) fn unrunnable(&self) -> Option<&'static str> {
+        self.hooked()?;
+        if self.validation.is_none() {
+            Some("schema declares a validation hook but carries no rule image")
+        } else if ENGINE.get().is_none() {
+            Some(
+                "schema declares a validation hook but this process installed no validation engine (hirsel_core_eval::validate::install)",
+            )
+        } else {
+            None
+        }
+    }
+}
+
+/// Run a host-read root's hooks, if it has any, on the installed engine.
+pub(crate) fn host(
+    schema: &Descriptor,
+    value: &Decoded,
+    index: &Index,
+    limits: Limits,
+) -> Result<Option<Report>> {
+    let (Some(validation), Some(engine)) = (&schema.validation, ENGINE.get()) else {
+        return Ok(None);
+    };
+    let mut rules = engine.rules(&validation.rules, &limits);
+    admit(schema, &validation.plan, value, index, limits, &mut *rules)
+}
+
 /// The validated root, or the report that rejects it.
 pub(crate) fn admit(
     schema: &Descriptor,

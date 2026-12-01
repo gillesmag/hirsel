@@ -251,6 +251,7 @@ pub(super) fn open(bytes: &[u8]) -> Result<(Descriptor, Plan)> {
         digest: r.string()?,
         module: r.string()?,
         types: Vec::read(&mut r)?,
+        validation: None,
     };
     Ok((schema, Plan::read(&mut r)?))
 }

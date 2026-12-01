@@ -105,6 +105,20 @@ impl Executor {
     }
 }
 
+/// The canonical evaluator as a host process's validation engine.
+struct Canonical;
+
+impl hirsel_data::validate::Engine for Canonical {
+    fn rules<'a>(&'a self, image: &[u8], limits: &Limits) -> Box<dyn Rules + 'a> {
+        Box::new(Executor::new(image, limits))
+    }
+}
+
+/// Make host readers run validation hooks on the canonical evaluator.
+pub fn install() {
+    hirsel_data::validate::install(&Canonical);
+}
+
 impl Rules for Executor {
     fn key(&self) -> PreparedKey {
         PreparedKey::new(&hirsel_core_layout::map_index::derive(&MAP_KEY).2)
@@ -184,6 +198,62 @@ impl Rules for Executor {
     }
 }
 
+/// The compiler witness and rule image that `entry`, a function of no
+/// arguments returning `data.Witness[T]`, builds: the two strings of its
+/// result, read before the run's storage ends. A host reader validates `T`
+/// with them (`hirsel_data::Descriptor::validated`).
+pub fn witness_artifact(module: Module, entry: FuncId) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let module = PureModule::owned(module);
+    let prices = frame_prices(&module);
+    let account = Account {
+        prices: &prices,
+        root: Limit::new(64 << 20, None, 0),
+    };
+    let mut witness = Witness {
+        root: account.root.clone(),
+        strings: None,
+    };
+    let run = run_embedded(
+        &module,
+        entry,
+        PureInput::constant(),
+        &account,
+        &mut witness,
+    );
+    match (run.outcome, witness.strings) {
+        (Outcome::Returned(_), Some(strings)) => Ok(strings),
+        (outcome, _) => Err(format!("the witness run ended with {outcome:?}")),
+    }
+}
+
+struct Witness {
+    root: Limit,
+    strings: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl<'m> Embed<'m> for Witness {
+    fn root(&self) -> Limit {
+        self.root.clone()
+    }
+
+    fn install(&mut self, _: &mut Machine<'m, Pure<'m>>) -> Vec<u64> {
+        Vec::new()
+    }
+
+    fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>) {
+        // `data.Witness[T]` is its plan string, then its rule image string.
+        let string = |at: u64| {
+            let len = m.load(at + 8, 8) as usize;
+            if len == 0 {
+                Vec::new()
+            } else {
+                m.get(m.load(at, 8), len).to_vec()
+            }
+        };
+        self.strings = destination.map(|at| (string(at), string(at + 24)));
+    }
+}
+
 /// The invocation's byte account. Frames and cleanup workspace are charged to
 /// the root limit the run's storage is admitted against.
 struct Account<'a> {
@@ -255,7 +325,7 @@ impl<'m> Embed<'m> for Invocation<'_, '_> {
             .collect()
     }
 
-    fn finish(&mut self, m: &Machine<'m, Pure<'m>>) {
+    fn finish(&mut self, m: &Machine<'m, Pure<'m>>, _: Option<u64>) {
         if let Err(fault) = (self.read)(&Sink(m), self.sink) {
             self.fault = Some(fault);
         }

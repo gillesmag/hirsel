@@ -133,6 +133,7 @@ impl Descriptor {
             module: module.into(),
             types: cx.types,
             digest: String::new(),
+            validation: None,
         };
         descriptor.digest = digest_hex(&descriptor.bytes());
         Ok((descriptor, cx.owners))
@@ -392,6 +393,7 @@ impl Descriptor {
             module,
             types,
             digest: digest.into(),
+            validation: None,
         })
     }
 }

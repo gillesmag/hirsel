@@ -82,7 +82,12 @@ artifact identity, so a comment or a moved declaration changes only the map.
 The witness of a hooked type carries a rule image: the closed core code of
 each hook its descriptor declares, in descriptor order, addressed by those
 artifact identities. Every engine runs that image on the same executor. A host
-reader refuses a descriptor that declares a hook.
+reader runs a hooked root from the same compiler witness and rule image, on the
+canonical evaluator its process installs, so its report is the guest's. A
+built-in hooked root ships that pair with the toolchain, beside the SHA-256 of
+the joined schema source it was built from; the build refuses a missing,
+stale or orphaned pair and runs no generator. A host reader refuses a hooked
+descriptor that carries no rule image, or in a process with no engine.
 
 **Admission.** Parse one document through EOF and check the whole root's
 structure. After a bad slot, continue only at a known sibling boundary.

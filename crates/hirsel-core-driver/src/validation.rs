@@ -115,6 +115,23 @@ impl CheckProduct {
         (artifacts, refusals)
     }
 
+    /// The compiler witness and rule image that `function`, a function of no
+    /// arguments returning `data.Witness[T]`, builds on `target`: what a host
+    /// reader validates `T` with (`hirsel_data::Descriptor::validated`).
+    pub fn witness_artifact(
+        &self,
+        function: &DefPath,
+        target: Target,
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let (_, mut module, entry) = self
+            .joined(function, target)
+            .map_err(|_| format!("{function} is not built"))?;
+        module
+            .bind_constants(|p| self.computed(p, target).value.ok().map(|v| v.value.clone()))
+            .map_err(|constant| format!("{function} reads {constant}, which has no value"))?;
+        hirsel_core_eval::validate::witness_artifact(module, entry)
+    }
+
     /// The code address of `hook`'s closure on `target`, once every function
     /// it reaches is admitted, with its joined module and entry.
     fn validation_code(
