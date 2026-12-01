@@ -10,7 +10,9 @@
 //! the member that brings the count to zero decides for the whole run: it
 //! wakes the run's idle waits, or, with none to wake and no unit waiting on a
 //! connection, stops the run with Deadlock. A connection wait is never called
-//! a deadlock. Any ready pushed to a quiet member makes it active again before
+//! a deadlock: with one, the run is Idle, and parks unless it replays, where
+//! only the stream could deliver an arrival (recording.md, "Replay
+//! verdicts"). Any ready pushed to a quiet member makes it active again before
 //! its scheduler wakes, so no decision is taken past an arrival.
 //!
 //! A replayed helper stream is a run of its own (units_lang::replay): each
@@ -44,6 +46,8 @@ pub enum Decision {
     Run,
     Park,
     Deadlock,
+    /// Every member is quiet and some task waits on a connection.
+    Idle,
 }
 
 impl RunView {
@@ -158,7 +162,7 @@ impl Quiet {
         } else if view.conn.load(SeqCst) == 0 {
             Decision::Deadlock
         } else {
-            Decision::Park
+            Decision::Idle
         }
     }
 }

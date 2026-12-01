@@ -203,6 +203,9 @@ impl Operations for Cell {
     fn fail(&self, group: Group, ready: Option<usize>) {
         self.with(group.generation, |live| live.schedule_fault(ready));
     }
+    fn idle(&self, group: Group) {
+        self.with(group.generation, Live::idle_fault);
+    }
     fn wake(&self, group: Group, request: *mut Request, reason: format::WakeReason) {
         self.with(group.generation, |live| {
             if live.mode == Mode::Record && live.waiting.remove(&(request as usize)).is_some() {
@@ -413,6 +416,27 @@ impl Live {
             self.fault = Some(refuse(f));
             self.abort_replay(f, 0);
         }
+    }
+
+    /// The run is quiet with only connection waits and no take due: the
+    /// next frame cannot be delivered (recording.md, "Replay verdicts").
+    pub(super) fn idle_fault(&mut self) {
+        if self.mode != Mode::Replay || self.fault.is_some() {
+            return;
+        }
+        let rep = self.replayer.as_mut().unwrap();
+        let f = match rep.peek() {
+            Ok(_) => {
+                rep.note_next(format_args!(
+                    "idle at event {}, every task waits on a connection",
+                    self.schedule.events
+                ));
+                rep.diverged_next(Mismatch::Idle)
+            }
+            Err(stop) => stop,
+        };
+        self.fault = Some(refuse(f));
+        self.abort_replay(f, 0);
     }
 
     pub(super) fn turn(&mut self) -> Turn {

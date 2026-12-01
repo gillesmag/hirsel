@@ -197,6 +197,32 @@ pub fn detach_tape(group: Group) {
 }
 
 impl Scheduler {
+    /// Seal an open tape at quiescence; a replay that diverged prints its
+    /// verdict and exits.
+    pub(super) fn seal_quiescent(&mut self) {
+        if let Some((unit, fault)) = self.tape.take().and_then(|tape| tape.seal_deadlock().err()) {
+            let mut line = crate::recording::format_verdict(fault, 0, &unit);
+            line.push('\n');
+            // SAFETY: stderr is fd 2 and `line` is valid for its length.
+            unsafe {
+                let _ = libc::write(2, line.as_ptr().cast(), line.len());
+                libc::_exit(1);
+            }
+        }
+    }
+
+    /// A replay takes every connection arrival from its stream and no take is
+    /// due (`lang_waits`), so an idle replay reaches no later frame: it ends
+    /// `Diverged(Idle)`. False when the run is not replaying.
+    pub(super) fn replay_idle(&mut self) -> bool {
+        if let Some(tape) = self.tape.filter(|group| group.replaying()) {
+            tape.idle();
+            self.stop_quiescent();
+            return true;
+        }
+        false
+    }
+
     pub(super) unsafe fn live_recorded_tasks(&self) -> Vec<(u64, *mut Task)> {
         let mut live = Vec::new();
         let mut task = self.tasks.first_task();

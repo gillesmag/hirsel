@@ -517,15 +517,7 @@ impl Scheduler {
 
     fn stop_quiescent(&mut self) {
         #[cfg(feature = "record")]
-        if let Some((unit, fault)) = self.tape.take().and_then(|tape| tape.seal_deadlock().err()) {
-            let mut line = crate::recording::format_verdict(fault, 0, &unit);
-            line.push('\n');
-            // SAFETY: stderr is fd 2 and `line` is valid for its length.
-            unsafe {
-                let _ = libc::write(2, line.as_ptr().cast(), line.len());
-                libc::_exit(1);
-            }
-        }
+        self.seal_quiescent();
         stop::record_static(b"Deadlock");
     }
 
@@ -632,6 +624,13 @@ impl Scheduler {
                 crate::readiness::quiescence::Decision::Deadlock => {
                     self.stop_quiescent();
                     return None;
+                }
+                crate::readiness::quiescence::Decision::Idle =>
+                {
+                    #[cfg(feature = "record")]
+                    if self.replay_idle() {
+                        return None;
+                    }
                 }
                 crate::readiness::quiescence::Decision::Park => {}
             }

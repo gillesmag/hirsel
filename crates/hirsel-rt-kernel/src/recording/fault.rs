@@ -15,6 +15,11 @@ pub enum Mismatch {
     /// A recorded `TAKE` cannot apply at its position (recording.md,
     /// "Replay of a run with helpers").
     Take,
+    /// No task can run and every remaining wait is on a connection, whose
+    /// arrivals a replay takes only from the stream, while the next frame
+    /// is not a take due at the scheduler: the run can reach no later
+    /// frame (recording.md, "Replay verdicts").
+    Idle,
 }
 
 /// Where a replay diverged: `at` is the 1-based position of the frame it was

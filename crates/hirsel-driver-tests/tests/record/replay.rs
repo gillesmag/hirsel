@@ -3,6 +3,7 @@ use crate::support::{native_options, source_request};
 use hirsel_core_driver::{Backend, CheckRequest, Driver, Link, Meter, ReplayPlan, package};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::PackageManifest;
+use hirsel_driver_fixtures::recording::{frame_position, unit_streams};
 use hirsel_driver_fixtures::{appending_driver, observed_tape_run, tape_run, test_cc};
 use hirsel_pkg::grant::kind as grant_kind;
 use std::path::{Path, PathBuf};
@@ -687,4 +688,106 @@ fn run_tape_replays_fifo_after_eventless_receive() {
     let replay = product.build(&entry, &options).unwrap();
     let (code, _, err) = tape_run(&replay.executable, &[], None);
     assert_eq!(code, Some(0), "FIFO replay: {err}");
+}
+
+/// The recorded run sends two items to its own connection and receives both.
+const IDLE_RECORDED: &str = r#"
+pub fn main(out: Stdout) -> Result[(), Exit] waits {
+    let (c, inbox): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(2, bytes 0))
+    result.unwrap(conn.send(c, 5))
+    result.unwrap(conn.send(c, 7))
+    let a = result.unwrap(conn.receive(inbox))
+    let b = result.unwrap(conn.receive(inbox))
+    if a * 10 + b != 57 { return Error(Exit(status: 3)) }
+    result.unwrap(stdout.write(out, "conn"))
+    Ok(())
+}
+"#;
+
+/// A candidate that goes idle before the next recorded frame ends
+/// `Diverged(Idle)` there (recording.md, "Replay verdicts"). It waits for a
+/// third item where the recording wrote to Stdout: its only wait is on a
+/// connection, which replay feeds only from the stream's takes, so no
+/// later frame is reachable. The root stream's frames other than `TURN`s,
+/// by hand: `GRANT` of Stdout (1), the two `CONN_SEND`s (2, 3), the two item
+/// `TAKE`s (4, 5), then the Stdout write's `OP` (6), the frame the idle
+/// candidate cannot reach. Two
+/// replays of the same tape give the same line. A replay that parks on the
+/// wait never ends, and the harness timeout stops it.
+#[test]
+#[ignore = "explicit native integration target"]
+fn candidate_idle_before_the_next_frame_diverges() {
+    hirsel_test_platform::openat2_required::require();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let build = |source: &str, tag: &str| {
+        let mut request = source_request(source, dir.path());
+        request.inputs.packages[1] =
+            PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{tag}: {:?}", product.diagnostics);
+        let mut options = native_options(Backend::Cranelift, dir.path());
+        options.runtime = env_record_runtime();
+        options.recording = true;
+        options.grant_mask = 1 << grant_kind("Stdout").unwrap();
+        options.cas = dir.path().join(format!("idle-store-{tag}"));
+        options.output = dir.path().join(format!("idle-{tag}"));
+        product
+            .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
+            .unwrap()
+            .executable
+    };
+    let tape = dir.path().join("idle.tape");
+    let recorded = build(IDLE_RECORDED, "recorded");
+    let (code, out, err) = tape_run(&recorded, &[], Some(&tape));
+    assert_eq!((code, out.as_str()), (Some(0), "conn"), "{err}");
+    let frames = unit_streams(&tape, "idle", &["root"]);
+    let write = frame_position(&frames[0].1, 6);
+    assert!(
+        matches!(frames[0].1[write - 1], hirsel_tape_format::Frame::Op { .. }),
+        "{:#?}",
+        frames[0].1
+    );
+    let candidate = build(
+        &IDLE_RECORDED.replace(
+            "    if a * 10",
+            "    let _ = result.unwrap(conn.receive(inbox))\n    if a * 10",
+        ),
+        "candidate",
+    );
+    // `hirsel tape replay --candidate IMAGE` runs the image this way.
+    let replay = || {
+        let output = Command::new("timeout")
+            .arg("60")
+            .arg(&candidate)
+            .args(["--hirsel-replay-recording", "diagnose"])
+            .arg(&tape)
+            .env_remove("HIRSEL_RECORD")
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (code, out, err) = replay();
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
+    let verdict = err
+        .lines()
+        .find(|line| line.starts_with("replay: Diverged("))
+        .unwrap_or_else(|| panic!("no verdict: {err}"));
+    assert!(
+        verdict.starts_with(&format!("replay: Diverged(Idle) at {write} in root ["))
+            && verdict.contains("frame OP;")
+            && verdict.contains("every task waits on a connection"),
+        "{err}"
+    );
+    assert_eq!(
+        replay(),
+        (code, out, err),
+        "the same tape gives the same verdict"
+    );
 }

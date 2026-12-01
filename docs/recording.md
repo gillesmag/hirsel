@@ -382,7 +382,8 @@ image without the recording entry is `ReleaseMismatch`. An image carries no runt
 digest: its own runtime refuses a tape format it does not read. Candidate comparison uses
 across-revision admission. Recorded-release replay requires the recorded code revision and build digest. A matching replay gives
 `Sealed`. Each diverging stream gives `Different` with the mismatch kind and first
-diverging record in that stream. The result lists affected streams in verdict order.
+diverging record in that stream. A candidate that goes idle before a frame it cannot
+deliver gives `Different` with kind `Idle` at that frame rather than waiting. The result lists affected streams in verdict order.
 `Refused` carries the admission reason. The remaining stream and file verdicts are
 defined below.
 
@@ -398,6 +399,7 @@ A replay ends with one verdict:
 | `Diverged(Outcome)` | the run's outcome differs from the recorded one |
 | `Diverged(Schedule)` | a recorded scheduler choice cannot be taken at its position |
 | `Diverged(Take)` | a well-formed arrival at a matching take point cannot be applied to the receiver |
+| `Diverged(Idle)` | no task can run, some task waits on a connection and the next frame is not a take due at the scheduler |
 | `Truncated` | the recording ends before the run does |
 | `Damaged`, `Corrupt` | a block fails its check, or a frame cannot be decoded |
 
@@ -413,7 +415,11 @@ Each stream validates its next logical frame in the following order.
    waiter state and, when both sides are observations, the callback phase. A later position waits while
    ordinary execution can reach it. A passed count, wrong FIFO head, unreachable action
    at quiescence, wrong observation phase or retirement with no creditable pool gives
-   `Diverged(Schedule)`. If the run has ended with actions or independent closes unused,
+   `Diverged(Schedule)`. A replay takes every connection arrival from its stream, so a
+   connection wait cannot reach a later position by itself: when no task can run, no wait
+   outside a connection remains, some task waits on a connection and the next frame is not
+   a `TAKE` due at the scheduler, the replay gives `Diverged(Idle)` at that frame, or the
+   stream's own stop when it has none. The check uses no wall time. If the run has ended with actions or independent closes unused,
    give `Diverged(Missing)`. An operation past the recorded end, or an independent drop
    without a match on a complete tape, gives `Diverged(Extra)`. At matching ends check
    the ending's coordinates and waiter state before comparing outcome and helper residual.

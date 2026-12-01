@@ -35,6 +35,10 @@ pub trait Operations: Any + Sync {
     /// The running task of `group` reached a slice end (MEM-30).
     fn slice(&self, group: Group);
     fn fail(&self, group: Group, ready: Option<usize>);
+    /// A replaying run went quiet with only connection waits and no take
+    /// due: it ends `Diverged(Idle)` at the next frame, or with the
+    /// stream's own stop when it has none.
+    fn idle(&self, group: Group);
     fn wake(&self, group: Group, request: *mut Request, reason: hirsel_tape_format::WakeReason);
     fn wake_local(&self, group: Group, reason: hirsel_tape_format::WakeReason);
     fn cancel(&self, group: Group, source: Option<Group>) -> bool;
@@ -167,6 +171,9 @@ impl Group {
     }
     pub fn fail(self) {
         self.owner.fail(self, None);
+    }
+    pub fn idle(self) {
+        self.owner.idle(self);
     }
     pub fn wake(self, request: *mut Request, reason: hirsel_tape_format::WakeReason) {
         self.owner.wake(self, request, reason);
