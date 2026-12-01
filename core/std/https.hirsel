@@ -106,7 +106,8 @@ pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp,
     }
     let issuer = x509_build.Issuer(key: take key, public: take public, common_name: string.from(
         common_name))
-    let der = x509_build.ca_p256(issuer, r, 1, not_before, not_after)?
+    let mut der: Bytes = list.new()
+    x509_build.ca_p256(mut der, issuer, r, 1, not_before, not_after)?
     Ok(RunCa(issuer: take issuer, der: take der, serial: 1, not_before, not_after))
 }
 
@@ -115,11 +116,9 @@ pub fn certificate(ca: RunCa) -> View[Bytes] in ca {
     list.slice(ca.der, 0, list.len(ca.der))
 }
 
-/// The CA certificate as one PEM block, for a client's tls Roots.
-pub fn roots(ca: RunCa) -> Bytes {
-    let mut out: Bytes = list.new()
+/// Appends the CA certificate as one PEM block, for a client's tls Roots.
+pub fn push_roots(mut out: Bytes, ca: RunCa) {
     result.unwrap(pem.write(mut out, Certificate, ca.der, 0xffffffffffffffffu64))
-    take out
 }
 
 /// Issues a server identity for names: a fresh P-256 key whose policy is
@@ -139,7 +138,8 @@ pub fn issue(mut ca: RunCa, r: Random, common_name: String, names: List[x509_bui
     }
     let _ = take signing
     ca.serial += 1
-    let leaf = x509_build.leaf_p256(ca.issuer, r, public, ca.serial, common_name, names,
+    let mut leaf: Bytes = list.new()
+    x509_build.leaf_p256(mut leaf, ca.issuer, r, public, ca.serial, common_name, names,
         ca.not_before, ca.not_after)?
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take leaf)

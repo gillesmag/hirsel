@@ -10,7 +10,8 @@ fn self_signed_der_matches_reference() -> bool {
     let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
     let start = option.unwrap(time.from_unix(1704067200, 0))
     let end = option.unwrap(time.from_unix(2524608000, 0))
-    let der = result.unwrap(x509_build.self_signed_p256(key, r, point, 128, "media.test", start,
+    let mut der: Bytes = list.new()
+    result.unwrap(x509_build.self_signed_p256(mut der, key, r, point, 128, "media.test", start,
         end))
     der == hex_bytes(
         b"308201193081c0a00302010202020080300a06082a8648ce3d04030230153113301106035504030c0a6d656469612e746573743020170d3234303130313030303030305a180f32303530303130313030303030305a30153113301106035504030c0a6d656469612e746573743059301306072a8648ce3d020106082a8648ce3d0301070342000460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299300a06082a8648ce3d0403020348003045022100f72fb4433f407738ac2b0f87316c79f22ee01f1fe9e3813a4622f719fac9631a022017955fdebbac90995e828b63e42b7725a406dec11f3091cff5cabdfa5f585f92")

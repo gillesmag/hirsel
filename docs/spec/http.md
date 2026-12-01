@@ -137,7 +137,7 @@ response. Each key stays in the provider, has `tls_serve` policy and has one sha
 per connection (8 bytes per identity in the supervisor's state charge). HTTPS requires
 `refuse_max = 0`. Other values give `Error(Configuration)` because the ordinary refusal task
 would send plaintext. `https.run_ca` mints a P-256 CA, `https.issue` makes a leaf with its
-own key restricted to `tls_serve`, and `https.roots` supplies PEM trust roots. Clients
+own key restricted to `tls_serve`, and `https.push_roots` supplies PEM trust roots. Clients
 verify dNSName and iPAddress SANs exclusively, including when the common name matches.
 
 One acceptor per listener stops accepting while the supervisor inbox is full. The kernel

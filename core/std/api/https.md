@@ -20,8 +20,8 @@ signs only and a self-signed CA certificate for it. `issue(mut ca, random,
 common_name, names)` issues a leaf for `names`, a list of
 `x509_build.San`: a fresh P-256 key whose policy is `tls_serve` alone, the
 leaf signed by the CA with the CA's validity and the next serial, and the DNS
-names among `names` as the identity's names. `roots(ca)` gives the CA
-certificate as one public PEM block via [pem.write](pem.md). The client passes
+names among `names` as the identity's names. `push_roots(mut out, ca)` appends
+the CA certificate as one public PEM block via [pem.write](pem.md). The client passes
 those bytes as `Roots` and pins them in its `Tls` rule. `certificate(ca)`
 gives the DER. The CA key never leaves the
 run's provider, so a run's certificates are trusted only by clients handed

@@ -12,7 +12,8 @@ fn cluster_key(random: Random) -> quic.handshake.Identity {
     let key = result.unwrap(secret.p256_key(random, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let cert = result.unwrap(std.x509_build.self_signed_p256(key, random, point, 1, "fleet", start,
+    let mut cert: Bytes = list.new()
+    result.unwrap(std.x509_build.self_signed_p256(mut cert, key, random, point, 1, "fleet", start,
         end))
     let mut chain: List[Bytes] = list.new()
     list.push(mut chain, take cert)

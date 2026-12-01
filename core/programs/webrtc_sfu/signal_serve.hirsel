@@ -127,7 +127,8 @@ pub fn unit_certificate(r: Random, clock: Clock) -> Result[(Secret, Bytes), Serv
     let Some(end) = std.time.from_unix(now + 30 * 86400, 0) else {
         return Error(Identity)
     }
-    let der = std.x509_build.self_signed_p256(key, r, point, serial(r), "hirsel-sfu", start,
+    let mut der: Bytes = list.new()
+    std.x509_build.self_signed_p256(mut der, key, r, point, serial(r), "hirsel-sfu", start,
         end) ?=> |_| Identity
     Ok((take key, take der))
 }

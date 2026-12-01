@@ -165,8 +165,9 @@ fn checked_times(serial: u64, public: Bytes, common_name: String, not_before: ti
 }
 
 // Signs body with key, checks the signature with the signer's point, and
-// returns the whole certificate.
-fn signed_der(key: Secret, r: Random, signer: Bytes, body: Bytes) -> Result[Bytes, BuildError] {
+// appends the whole certificate to out. A failure appends nothing.
+fn signed_der(mut out: Bytes, key: Secret, r: Random, signer: Bytes, body: Bytes) -> Result[(),
+    BuildError] {
     let mut raw: Bytes = list.with_capacity(64)
     match secret.sign(key, P256, r, body, mut raw) {
         Ok(_) => (),
@@ -184,20 +185,22 @@ fn signed_der(key: Secret, r: Random, signer: Bytes, body: Bytes) -> Result[Byte
     list.append(mut signed, body)
     list.append(mut signed, signature_algorithm())
     field(mut signed, 0x03, bit_string)
-    let mut cert: Bytes = list.with_capacity(4 + list.len(signed))
-    field(mut cert, 0x30, signed)
-    Ok(take cert)
+    list.reserve(mut out, 4 + list.len(signed))
+    field(mut out, 0x30, signed)
+    Ok(())
 }
 
-/// Build a self-signed P-256 X.509 certificate and return its DER bytes.
+/// Build a self-signed P-256 X.509 certificate and append its DER bytes to out.
 /// The serial must be positive. The name must be nonempty. Both times use UTC
 /// with whole seconds. The point must be the uncompressed public key for key.
-pub fn self_signed_p256(key: Secret, r: Random, public: Bytes, serial: u64, common_name: String,
-    not_before: time.Timestamp, not_after: time.Timestamp) -> Result[Bytes, BuildError] {
+/// An error leaves out unchanged.
+pub fn self_signed_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, serial: u64,
+    common_name: String, not_before: time.Timestamp, not_after: time.Timestamp) -> Result[(),
+    BuildError] {
     let (start, end) = checked_times(serial, public, common_name, not_before, not_after)?
     let owner = name(common_name)
     let body = tbs(public, serial, owner, owner, start, end, list.new())
-    signed_der(key, r, public, body)
+    signed_der(mut out, key, r, public, body)
 }
 
 /// A subject alternative name: a DNS name, or an IP address written as its
@@ -212,12 +215,12 @@ pub type Issuer {
     common_name: String
 }
 
-/// Build a self-signed P-256 CA certificate for issuer. It carries a critical
-/// basicConstraints with cA set, a critical keyUsage of keyCertSign and
-/// cRLSign, and a subjectKeyIdentifier. Arguments are checked as for
-/// self_signed_p256.
-pub fn ca_p256(issuer: Issuer, r: Random, serial: u64, not_before: time.Timestamp,
-    not_after: time.Timestamp) -> Result[Bytes, BuildError] {
+/// Build a self-signed P-256 CA certificate for issuer and append its DER to
+/// out. It carries a critical basicConstraints with cA set, a critical keyUsage
+/// of keyCertSign and cRLSign, and a subjectKeyIdentifier. Arguments are
+/// checked as for self_signed_p256. An error leaves out unchanged.
+pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64,
+    not_before: time.Timestamp, not_after: time.Timestamp) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, issuer.public, issuer.common_name, not_before,
         not_after)?
     let mut extensions: Bytes = list.with_capacity(64)
@@ -228,7 +231,7 @@ pub fn ca_p256(issuer: Issuer, r: Random, serial: u64, not_before: time.Timestam
     extension(mut extensions, b"\x55\x1d\x0e", false, ski)
     let owner = name(issuer.common_name)
     let body = tbs(issuer.public, serial, owner, owner, start, end, extensions)
-    signed_der(issuer.key, r, issuer.public, body)
+    signed_der(mut out, issuer.key, r, issuer.public, body)
 }
 
 // A DNS name of 1 to 253 bytes: dot-separated labels of 1 to 63 ASCII
@@ -296,16 +299,17 @@ fn alternative_names(names: List[San]) -> Result[Bytes, BuildError] {
 }
 
 /// Build a P-256 TLS server certificate issued by issuer, whose CA
-/// certificate ca_p256 built. public is the server key's uncompressed point.
+/// certificate ca_p256 built, and append its DER to out; an error leaves out
+/// unchanged. public is the server key's uncompressed point.
 /// names must be nonempty; each DNS name is 1 to 253 bytes of letters, digits,
 /// hyphens and dots, optionally starting with "*.". The certificate carries
 /// the names as a subjectAltName, a critical basicConstraints that is not a
 /// CA, a critical keyUsage of digitalSignature, an extKeyUsage of serverAuth,
 /// and subject and authority key identifiers. A client verifies a name only
 /// against the subjectAltName; common_name is the subject's display name.
-pub fn leaf_p256(issuer: Issuer, r: Random, public: Bytes, serial: u64, common_name: String,
-    names: List[San], not_before: time.Timestamp, not_after: time.Timestamp) -> Result[Bytes,
-    BuildError] {
+pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, serial: u64,
+    common_name: String, names: List[San], not_before: time.Timestamp,
+    not_after: time.Timestamp) -> Result[(), BuildError] {
     let (start, end) = checked_times(serial, public, common_name, not_before, not_after)?
     if list.len(names) == 0 || list.len(issuer.public) != 65 || issuer.public[0] != 4 ||
         string.byte_len(issuer.common_name) == 0 {
@@ -328,5 +332,5 @@ pub fn leaf_p256(issuer: Issuer, r: Random, public: Bytes, serial: u64, common_n
     extension(mut extensions, b"\x55\x1d\x23", false, aki)
     let body = tbs(public, serial, name(issuer.common_name), name(common_name), start, end,
         extensions)
-    signed_der(issuer.key, r, issuer.public, body)
+    signed_der(mut out, issuer.key, r, issuer.public, body)
 }

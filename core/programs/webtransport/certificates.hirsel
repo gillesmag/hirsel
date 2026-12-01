@@ -53,9 +53,10 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
     // leaf with a subjectAltName and sign it with its own key.
     let issuer = std.x509_build.Issuer(key: take key, public: clone(public),
         common_name: string.from(name))
-    let der = match std.x509_build.leaf_p256(issuer, r, public, serial, name, names, not_before,
+    let mut der: Bytes = list.new()
+    match std.x509_build.leaf_p256(mut der, issuer, r, public, serial, name, names, not_before,
         not_after) {
-        Ok(take der) => take der,
+        Ok(()) => (),
         Error(err) => return Error(Certificate(err)),
     }
     let std.x509_build.Issuer(key: take identity_key, ..) = take issuer

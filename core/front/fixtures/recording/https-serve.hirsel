@@ -48,7 +48,9 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     let not_after = option.unwrap(std.time.from_unix_ms(now + 86400000))
     let mut ca = result.unwrap(std.https.run_ca(r, "Hirsel run CA", not_before, not_after))
     let mut f = result.unwrap(host.open(d, "ca.pem", CreateNew))
-    result.unwrap(host.write(mut f, std.https.roots(ca)))
+    let mut roots: Bytes = list.new()
+    std.https.push_roots(mut roots, ca)
+    result.unwrap(host.write(mut f, roots))
     result.unwrap(host.close(take f))
     let mut identities: List[std.https.Identity] = list.new()
     list.push(mut identities, result.unwrap(std.https.issue(mut ca, r, "127.0.0.1", names(Address(

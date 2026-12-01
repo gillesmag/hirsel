@@ -11,7 +11,8 @@ fn party(seed: u64) -> Party {
     let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
-    let der = result.unwrap(std.x509_build.self_signed_p256(key, r, point, seed, "dtls.test", start,
+    let mut der: Bytes = list.new()
+    result.unwrap(std.x509_build.self_signed_p256(mut der, key, r, point, seed, "dtls.test", start,
         end))
     let mut certificate: Bytes = list.with_capacity(list.len(der))
     list.append(mut certificate, der)
