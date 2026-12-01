@@ -285,6 +285,108 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     st(store.put(mut tx, t.classes, class, row))
 }
 
+// A class row as its document line.
+fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
+    operator.ClassLine(param: string.from(param), template: clone(c.template), grants: clone(
+        c.grants), children: int.widen(c.children), memory: c.memory)
+}
+
+// What a deploy's group document does to the Hub's live classes (launch.md "The class line"):
+// each added or changed line in full, the line each change or drop replaces, and the classes
+// it drops with their registered children. An unchanged line adds nothing.
+fn class_changes(h: Host, hub: String, lines: List[operator.ClassLine]) -> Result[(launcher.Grants,
+    List[operator.ClassCount]), Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
+        hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut live: List[(String, ClassRow)] = list.new()
+    while let Some((k, c)) = st(store.next(reader, mut rows))? {
+        if k.hub != hub {
+            break
+        }
+        if is_none(c.ending) {
+            list.push(mut live, (string.from(k.param), clone(c)))
+        }
+    }
+    let mut g = launcher.no_grants()
+    let mut dropped: List[operator.ClassCount] = list.new()
+    for (param, c) in live {
+        let old = row_line(param, c)
+        if list.any(lines, fn(line: operator.ClassLine) -> bool {
+            plan_bytes(line) == plan_bytes(old)
+        }) {
+            continue
+        }
+        list.push(mut g.dropped, class_line(old))
+        if !list.any(lines, fn(line: operator.ClassLine) -> bool {
+            line.param == param
+        }) {
+            list.push(mut dropped, operator.ClassCount(param: string.from(param),
+                children: c.count))
+        }
+    }
+    for line in lines {
+        let same = list.any(live, fn(entry: (String, ClassRow)) -> bool {
+            plan_bytes(row_line(entry.0, entry.1)) == plan_bytes(line)
+        })
+        if !same {
+            list.push(mut g.added, class_line(line))
+        }
+    }
+    Ok((take g, take dropped))
+}
+
+// Holds Begin d of group `g` at a class decision when its document adds, changes or drops a
+// class line, before anything is admitted. False when every line is unchanged; true when d
+// was held or refused.
+fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operator.Registration,
+    requested: operator.Input, canonical: Bytes) -> bool waits {
+    if spec.name != g.name {
+        refuse(mut h, conn, InvalidClass, "the group document names another group")
+        return true
+    }
+    if let Some(why) = class_refusal(spec.classes) {
+        refuse(mut h, conn, InvalidClass, why)
+        return true
+    }
+    let (grants, dropped) = match class_changes(h, g.name, spec.classes) {
+        Ok(found) => found,
+        Error(_) => {
+            refuse(mut h, conn, StoreClass, "the catalog could not be read")
+            return true
+        },
+    }
+    if list.len(grants.added) == 0u64 && list.len(grants.dropped) == 0u64 {
+        return false
+    }
+    let mut facts = decision_of(requested, None, ClassStage, grants, operator.no_triggers())
+    facts.classes = take dropped
+    let proposal = RequestRow(begin: clone(canonical), group: clone(g), input: clone(requested),
+        attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
+        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
+        approved_entries: None, fates: None, shown: list.new(), gate: None)
+    let saved = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
+            fn(mut tx, env) -> Result[(), Refused] {
+            if let Some(x) = st(store.fetch(tx, env.0 .active, env.2 .group.name))? {
+                if x != env.1 {
+                    return Error(Busy(0u64))
+                }
+            }
+            st(store.put(mut tx, env.0 .requests, env.1, env.2))?
+            st(store.put(mut tx, env.0 .active, env.2 .group.name, env.1))
+        })
+    }
+    if let Error(e) = decided(mut h, take saved) {
+        refuse(mut h, conn, class_of(e), refused_text(e))
+        return true
+    }
+    let p = phase_of(h, d, proposal)
+    say(mut h, conn, state_answer(d, proposal, p), true)
+    true
+}
+
 // `places.ensure` (launch.md "`ensure`"): one catalog transaction that creates the child
 // or changes nothing. The requests are sent as any host turn's.
 pub fn place_ensure(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Result[(PlaceAnswer,

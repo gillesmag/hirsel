@@ -153,9 +153,10 @@ pub type DeployPlan: codec + send {
 // 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
 // 22 Snapshot.
 pub type Ask: codec + send =
-// Begin pins the observed group and input. Foreign and Exec lines name the requested
+// Begin pins the observed group and input and carries the group's document, whose class
+// lines the host compares with its class rows. Foreign and Exec lines name the requested
 // bindings. A nonempty display still needs a decision and byte-exact confirmation.
-BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
+BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registration, bool)
 // One nonempty chunk of an attested input's admission bytes, on the connection that owns A.
     | DataAsk(Bytes, launcher.Attempt, Bytes)
 // The attested input is complete.
@@ -347,9 +348,10 @@ pub type Class: codec + send = ProtocolClass | DeniedClass | UnknownRequestClass
     | UncompiledClass | NotInstalledClass | ExhaustedClass | RedClass | UnknownActivationClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
-// every fact after prepare.
+// every fact after prepare. A class stage holds a deploy whose group document changes, adds
+// or drops a Place class line, before anything is admitted.
 pub type DecisionStage: codec + send = AdmissionStage | PreparedStage | CreationStage
-    | RetirementStage(Disposal)
+    | RetirementStage(Disposal) | ClassStage
 
 // What a retirement does with the group's store (RUNNER-SPEC §14.5 "Removing a group", step
 // 3): keep its directory, detached from every group, or delete it.

@@ -114,7 +114,7 @@ def drill(hirsel, work, recipe, code):
         registration = work / "web.hcfg"
         group_spec(registration, "web", group_addr, store, store.parent)
         submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                        "--context", str(pin), "--create", str(registration), "--wait", "--json"], env=env)
+                        "--context", str(pin), "--spec", str(registration), "--create", "--wait", "--json"], env=env)
         start = time.monotonic()
         while not serving(host):
             assert time.monotonic() - start < 60, "the registered group never started"

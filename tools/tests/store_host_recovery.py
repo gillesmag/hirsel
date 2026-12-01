@@ -98,7 +98,7 @@ def drill(hirsel, work, recipe, code):
         registration = spec("original", old_addr, original)
         original.mkdir()
         installed = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                                    "--context", str(pin), "--create", str(registration), "--wait", "--json"], env=env)
+                                    "--context", str(pin), "--spec", str(registration), "--create", "--wait", "--json"], env=env)
         image = ready(old_addr)
         write(old_addr, image, 1)
         run("store", "backup", original, work / "held", code=75)

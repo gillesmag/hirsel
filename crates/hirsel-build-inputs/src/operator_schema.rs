@@ -165,7 +165,7 @@ impl<'a> Schema<'a> {
                         };
                         let ty = self.ty(*ty);
                         match (name, written, ty.as_str()) {
-                            ("Ask", "RegisterAsk", "Registration")
+                            ("Ask", "BeginAsk" | "RegisterAsk", "Registration")
                             | ("Ask", "DecideAsk", "Decision")
                             | ("Phase", "AwaitDecision", "Decision") => format!("Box<{ty}>"),
                             _ => ty,

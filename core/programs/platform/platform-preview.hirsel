@@ -216,6 +216,10 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         create_approved(mut h, conn, d, r, now, mut out)
         return
     }
+    if let ClassStage = decision.stage {
+        classes_approved(mut h, conn, d, r, now, mut out)
+        return
+    }
     let _ = map.remove(mut h.shown, d)
     map.insert(mut h.owners, clone(d), conn)
     let name = string.from(r.group.name)

@@ -199,7 +199,7 @@ fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) 
     let conn = r.conns
     let target = original_subject(r, d, "g")
     send(mut r, conn, BeginAsk(clone(d), take target, clone(input), list.new(), list.new(),
-        planned))
+        registration("g", "g"), planned))
     if let Some(p) = phase_on(r, conn) {
         if let Some(a) = attempt_of(p) {
             r.a = a

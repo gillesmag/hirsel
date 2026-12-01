@@ -391,11 +391,11 @@ def host_law(args, root, work, engine, name):
     spec = work / 'group.hcfg'
     def create(store=work / 'group-store', recording=None):
         group_spec(spec, 'app', address, store, launch_store, recording)
-        return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), '--create',
-                str(spec), '--code-store', str(publish_store), '--wait', '--json']
+        return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), '--spec',
+                str(spec), '--create', '--code-store', str(publish_store), '--wait', '--json']
     register = create()
     deploy = [compiler, 'deploy', '--recipe', new_recipe, '--context', str(context),
-              '--group', 'app', '--code-store', str(publish_store), '--wait', '--json']
+              '--group', 'app', '--spec', str(spec), '--code-store', str(publish_store), '--wait', '--json']
 
     def ready():
         return wait_ready(address)

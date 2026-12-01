@@ -87,7 +87,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let target = must(subject_of(b.h, "g"), "group")
     let id = request_id(77u64)
     let candidate: operator.Ask = BeginAsk(clone(id), take target, AttestedBegin(image_two()),
-        list.new(), list.new(), false)
+        list.new(), list.new(), registration("g", "g"), false)
     send(mut b, 1u64, PinnedAsk(original.hi, original.lo, operator.ask_bytes(candidate)))
     expect(errored(b, 1u64, ConflictClass) && admits(b) == 0u64,
         "a pinned write reached the replacement catalog")
@@ -105,7 +105,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
 fn original_subject(r: Rig, d: Bytes, name: String) -> operator.Precondition waits {
     if let Ok(Some(row)) = request_row(r.h, d) {
         match operator.decode_ask(row.begin) {
-            Some(BeginAsk(_, target, _, _, _, _)) => return clone(target),
+            Some(BeginAsk(_, target, _, _, _, _, _)) => return clone(target),
             Some(RegisterAsk(_, _, _, _, _, target, _)) => return clone(target),
             _ => (),
         }
@@ -503,7 +503,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     r4.conns += 1u64
     let legacy_conn = r4.conns
     send(mut r4, legacy_conn, BeginAsk(request_id(107u64), take legacy_subject, AttestedBegin(
-        image_two()), list.new(), list.new(), false))
+        image_two()), list.new(), list.new(), registration("legacy", "legacy"), false))
     expect(is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
         "BeginAsk against carried-over group was refused")
     unplug(mut r4)

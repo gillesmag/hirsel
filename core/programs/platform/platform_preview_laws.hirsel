@@ -539,6 +539,24 @@ fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
     out
 }
 
+// Sends a Begin of NEW to the registered group `spec.name`, carrying `spec`, under request
+// `d` on a new connection. Gives the connection.
+fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits {
+    r.conns += 1u64
+    let conn = r.conns
+    let target = original_subject(r, d, spec.name)
+    send(mut r, conn, BeginAsk(clone(d), take target, ungated(AttestedInput(image_two())),
+        list.new(), list.new(), take spec, false))
+    conn
+}
+
+// Group `name`, serving, with the approved `repos_class` line recorded as its class row.
+fn live_hub(mut r: Rig, name: String) waits {
+    add(mut r, name, "t")
+    let _ = must(class_approve(mut r.h, ClassId(hub: string.from(name), param: "repos"),
+        approved_line(repos_class(), name)), "class_approve")
+}
+
 // Whether `rows` is exactly the approved `repos_class` line of a Hub whose store is `store`.
 fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
     if list.len(rows) != 1u64 {
@@ -559,7 +577,8 @@ fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
 // the line, leaves no group. An approval of the shown decision registers the Hub and records
 // the line as its class row, with a secret the host draws per approval. Two classes on one
 // parameter, a class with no parameter, and a bound above u32::MAX are refused before a
-// decision.
+// decision. A later deploy carries the document: an unchanged line proceeds, and a changed
+// line holds at a class decision before anything is admitted.
 @test
 fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -629,6 +648,46 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(errored(r, too_many, InvalidClass) && is_none(must(request_row(r.h, request_id(36u64)),
         "row")) && is_none(must(group_row(r.h, "wide"), "row")),
         "L2: a class bound above u32::MAX was not refused before reservation")
+    // A redeploy whose document repeats the recorded line needs no decision for it (red when
+    // every carried line holds).
+    live_hub(mut r, "same")
+    let before_same = admits(r)
+    let same_conn = redeploy(mut r, request_id(37u64), hub_with_class("same", clone(approved)))
+    expect(is_none(error_on(r, same_conn)) && admits(r) == before_same + 1u64,
+        "L2: a redeploy with an unchanged class line did not proceed to admission")
+    // A redeploy that changes one class line holds at a class decision that shows the new line
+    // and the line it replaces, and admits nothing until approval (red when Begin's document
+    // is not compared with the class rows).
+    live_hub(mut r, "moved")
+    let recorded = class_rows(r, "moved")
+    let mut wider = repos_class()
+    wider.children = 6000u64
+    let mut widened: List[operator.ClassLine] = list.new()
+    list.push(mut widened, take wider)
+    let moved_d = request_id(38u64)
+    let held_before = admits(r)
+    let _ = redeploy(mut r, moved_d, hub_with_class("moved", take widened))
+    let Some(AwaitDecision(moved)) = status_of(mut r, moved_d) else {
+        fail("L2: a redeploy that changes a class line did not hold for a decision")
+    }
+    let wider_line =
+        "Places:repos=0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d children=6000 memory=67108864 retire=Keep grants=[Clock, Tasks]"
+    let class_stage = match moved.stage {
+        ClassStage => true,
+        _ => false,
+    }
+    expect(class_stage && list.len(moved.grants.added) == 1u64 && moved.grants.added[0u64] ==
+        wider_line && list.len(moved.grants.dropped) == 1u64 && moved.grants.dropped[0u64] ==
+        line && list.len(moved.classes) == 0u64,
+        "L2: the class decision did not show the changed line")
+    let unmoved = class_rows(r, "moved")
+    expect(admits(r) == held_before && unmoved[0u64].1 .children == 5000u32,
+        "L2: a held class change admitted or recorded before its decision")
+    let _ = decide_with(mut r, moved_d, take moved, Approve(runner.fate.none()))
+    let changed = class_rows(r, "moved")
+    expect(list.len(changed) == 1u64 && changed[0u64].1 .children == 6000u32 &&
+        changed[0u64].1 .secret == recorded[0u64].1 .secret && admits(r) == held_before + 1u64,
+        "L2: an approved class change did not record the line under its secret and admit")
     unplug(mut r)
     Ok(())
 }

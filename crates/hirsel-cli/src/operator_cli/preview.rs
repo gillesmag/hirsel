@@ -10,6 +10,7 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     let stage = match decision.stage {
         DecisionStage::Retirement(_) => "retirement",
         DecisionStage::Creation => "creation",
+        DecisionStage::Class => "class",
         DecisionStage::Admission => "admission",
         DecisionStage::Prepared => "prepared",
     };

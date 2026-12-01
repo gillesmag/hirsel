@@ -1464,7 +1464,7 @@ This section specifies how many programs from many authors are run on one machin
 ratified as Agent Platform 2027, Topics 2 and 3 (2026-11-22). The launcher is built as
 `hirsel launcher` ("The launcher" below says which of its parts), and the platform host
 and its catalog as the store package's `platform` and `platform_main` modules. `hirsel host`
-starts the pair, and `hirsel deploy --create SPEC`, `hirsel deploy` and `hirsel tape replay --state` are its
+starts the pair, and `hirsel deploy --spec SPEC --create`, `hirsel deploy` and `hirsel tape replay --state` are its
 operator clients ("The operator CLI" below). The cold-place wake contract they rely on is
 RUNNER-SPEC §14.
 
@@ -1661,7 +1661,7 @@ answered `Error(Protocol)` and closes only that exchange.
 
 | Operator → host | Payload and rule |
 |---|---|
-| 0 Begin(D, precondition, input, foreign, exec, stopAtPlan) | Bind the observed group, incarnation, predecessor, assembly, store identity and policy digest. An attested or publication input names R. Source names a manifest and gate setting. |
+| 0 Begin(D, precondition, input, foreign, exec, registration, stopAtPlan) | Bind the observed group, incarnation, predecessor, assembly, store identity and policy digest. An attested or publication input names R. Source names a manifest and gate setting. The registration is the group's document: the host compares its class lines with the recorded class rows, and a line it adds, changes or drops holds the deploy at a class decision before anything is admitted ("The class line"). |
 | 1 Data(D, A, bytes) | One nonempty chunk of the admission byte stream, only on the connection that owns D's upload under A. For a source it is the needed blobs' bytes ("Self-editing"). |
 | 2 EndInput(D, A) | Ends that stream. A publication needs neither Data nor EndInput. |
 | 3 Confirm(D, A, displayHash) | Confirms the exact display the client checked, printed and flushed: displayHash is SHA-256 over the display's UTF-8 bytes. Any other hash is `Error(Denied)`. |
@@ -1766,7 +1766,7 @@ can be run again with the same D and reads the recorded outcome. A terminal outc
 one JSON object on stdout: the request, group, incarnation, phase and, when installed, the
 activation, assembly and report.
 
-The CLI submits with `hirsel deploy [DIR [--source ROOT] | --recipe R] [--create SPEC]`. For creation the host records the observed absence and name generation before the first decision. Approval reserves the name, incarnation and tenant quota in one catalog transaction. A definitive genesis failure releases the reservation. The name retains its last generation after removal.
+The CLI submits with `hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create]`. Every deploy carries the group's document. For creation the host records the observed absence and name generation before the first decision. Approval reserves the name, incarnation and tenant quota in one catalog transaction. A definitive genesis failure releases the reservation. The name retains its last generation after removal.
 
 The operator reads `hirsel op get OP` and decides with `hirsel op decide OP [--decision FILE]`. Both require the pinned catalog identity. Each plan uses SHA-256 of the canonical value-codec encoding of `DeployPlan`, including its versioned domain, authority, original intent, subject, input and computed stage facts. A fresh attempt preserves the digest when those facts match. An approval covers only that stage. The host compares the exact Foreign/Exec display bytes again at admission and the client flushes them to stderr before Confirm. At prepare the host compares the observed entries, trigger inventory and OLD's validated migration. OLD verifies held identities and fates against its exported pending table before reserving the import.
 
@@ -2358,9 +2358,10 @@ tables so the publisher can read and settle after activation.
 drain of a live child, and the retirement of a class and of its Hub) and the program side
 of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
 narrowings, over the `places` stream), the harness provider of `hirsel dev` and
-`hirsel test`, and the platform host's `places` service for a dedicated Hub (RUNNER-SPEC
-§14.5 "The places relay"). Not built: the class line of a deploy, the `places` stream of a
-packed Hub, the seed of a class child, the Front's Place route, and `retire: Delete` in a
+`hirsel test`, the platform host's `places` service for a dedicated Hub (RUNNER-SPEC
+§14.5 "The places relay"), and the class line of a deploy without its template admission.
+Not built: the template admission and executor note of a class line, the `places` stream
+of a packed Hub, the seed of a class child, the Front's Place route, and `retire: Delete` in a
 class line.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
@@ -2800,7 +2801,7 @@ answers with no child. The host binds the groups' addresses again and probes eve
 authority boundary, as the control socket of "Authority" is. Its filesystem permission
 admits only the host's OS user. Operators and tenants reach the platform through the host,
 which decides and records each request before it asks the launcher. `hirsel host` is this
-pair: the launcher, plus the platform host it starts as its first group. `hirsel deploy --create SPEC`
+pair: the launcher, plus the platform host it starts as its first group. `hirsel deploy --spec SPEC --create`
 and `hirsel deploy` send their requests to the host.
 
 **The launcher is the parent, not an `Exec` child.** The host does not start groups

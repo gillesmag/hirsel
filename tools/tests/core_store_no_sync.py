@@ -497,7 +497,7 @@ class StoreNoSync(unittest.TestCase):
             spec = scratch / "group.hcfg"
             pin = scratch / "host.toml"
             group_spec(spec, "app", "127.0.0.1:0", scratch / "group-store", scratch)
-            command = [installed, "deploy", "--recipe", recipe, "--create", spec, "--context", pin,
+            command = [installed, "deploy", "--recipe", recipe, "--spec", spec, "--create", "--context", pin,
                        "--code-store", code, "--json", "--wait"]
             with tempfile.TemporaryFile(mode="w+") as output, subprocess.Popen(
                 [installed, "host", "--state", state, '--set', 'host.max_places=1', '--set', 'host.lifecycle=leader',

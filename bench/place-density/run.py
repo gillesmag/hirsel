@@ -239,7 +239,7 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
         spec = work / "group.hcfg"
         group_spec(spec, work.name, f"127.0.0.1:{addresses[work]}", work / "live", work)
         answer = submit_fixture([
-            compiler, "deploy", "--recipe", recipe, "--create", spec, "--context", pin,
+            compiler, "deploy", "--recipe", recipe, "--spec", spec, "--create", "--context", pin,
             "--code-store", scratch / "code", "--json", "--wait",
         ], timeout=120)["result"]
         if answer["phase"] != "installed":

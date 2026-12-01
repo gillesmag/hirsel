@@ -428,7 +428,7 @@ fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
 // admission reads them here, so it is gated exactly as the first.
 fn admission_ask(body: Bytes) -> Option[(operator.Input, bool, List[String], List[String])] {
     match operator.decode_ask(body) {
-        Some(BeginAsk(_, _, input, foreign, exec, _)) => {
+        Some(BeginAsk(_, _, input, foreign, exec, _, _)) => {
             let (requested, gate) = operator.begin_parts(input)
             Some((requested, gate, clone(foreign), clone(exec)))
         },

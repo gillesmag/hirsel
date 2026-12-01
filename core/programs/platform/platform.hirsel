@@ -1823,12 +1823,6 @@ fn prepare(mut h: Host, name: String, request: Bytes, attempt: launcher.Attempt,
     Ok(take out)
 }
 
-// The admission deadline starts at Begin and survives reattachment
-// (launch.md "The operator socket").
-fn admission_deadline(h: Host, now: Now) -> Option[u64] {
-    int.checked_add(now.wall_ms, h.policy.admission_ms)
-}
-
 fn sorted_unique(xs: List[String]) -> bool {
     let mut i = 1u64
     while i < list.len(xs) {
@@ -2058,12 +2052,11 @@ fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
     false
 }
 
-// A Begin (launch.md "The operator socket"): a known D with the same bytes attaches to its
-// request, with other bytes is a Conflict; a new D is recorded durably, then the group is
-// woken if cold and its admission opened.
+// A Begin (launch.md "The operator socket"): a known D with the same bytes attaches, other bytes
+// Conflict; a new D moving a class line holds for a decision, else is recorded and admitted.
 fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator.Precondition,
-    input: operator.BeginInput, foreign: List[String], exec: List[String], now: Now, mut out: List[
-    launcher.Request]) waits {
+    input: operator.BeginInput, foreign: List[String], exec: List[String],
+    spec: operator.Registration, now: Now, mut out: List[launcher.Request]) waits {
     if list.len(d) != 16u64 {
         refuse(mut h, conn, ProtocolClass, "a request ID is 16 bytes")
         return
@@ -2108,6 +2101,9 @@ fn begin(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, expected: operator
     }
     if active_holds(mut h, g.name, d, now) {
         refuse(mut h, conn, BusyClass, "another deploy of the group is running")
+        return
+    }
+    if class_hold(mut h, conn, d, g, spec, requested, canonical) {
         return
     }
     let Some(deadline) = admission_deadline(h, now) else {

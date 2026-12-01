@@ -29,10 +29,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         PinnedAsk(_, _, _) => refuse(mut h, conn, ProtocolClass, "nested pinned request"),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
         // race the adoption of a pending deploy nor bind a group twice.
-        BeginAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+        BeginAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        BeginAsk(d, target, input, foreign, exec, _) => begin(mut h, conn, ask, d, target, input,
-            foreign, exec, now, mut out),
+        BeginAsk(d, target, input, foreign, exec, spec, _) => begin(mut h, conn, ask, d, target,
+            input, foreign, exec, spec, now, mut out),
         DecideAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         DecideAsk(d, decision, verdict) => decide(mut h, conn, d, decision, verdict, now, mut out),

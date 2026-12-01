@@ -342,7 +342,11 @@ fn apply(
                 ));
             }
             prepared = Some(p);
-        } else if matches!(input, Input::Attested(_)) || plan.facts.stage == DecisionStage::Creation
+        } else if matches!(input, Input::Attested(_))
+            || matches!(
+                plan.facts.stage,
+                DecisionStage::Creation | DecisionStage::Class
+            )
         {
             return Err(Failure::blocked(
                 "InputRequired",

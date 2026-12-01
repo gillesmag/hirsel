@@ -18,6 +18,35 @@ fn group() -> Group {
         incarnation: 3,
     }
 }
+fn registration() -> Box<Registration> {
+    Box::new(Registration {
+        name: "g".into(),
+        tenant: "t".into(),
+        workdir: "/w".into(),
+        trusted: false,
+        listen: "127.0.0.1:9".into(),
+        store: "/store".into(),
+        memory: Some(4096),
+        args: vec!["--port".into()],
+        record: Some(Record {
+            dir: "/tapes".into(),
+            retention_s: 60,
+        }),
+        front: Some(Front {
+            names: vec!["edge.example".into()],
+            forward: Forward::Stream,
+        }),
+        packages: vec![[0xee; 32]],
+        classes: vec![ClassLine {
+            param: "r".into(),
+            template: [0xdd; 32],
+            grants: vec!["Clock".into()],
+            children: 5,
+            memory: None,
+        }],
+    })
+}
+
 fn condition() -> Precondition {
     Precondition {
         name: "g".into(),
@@ -134,9 +163,10 @@ fn operator_vectors() {
                 BeginInput::Attested(vec![0xcc; 32]),
                 vec!["f".into()],
                 vec!["e".into()],
+                registration(),
                 true,
             ),
-            "000000001000000021212121212121212121212121212121010000006703000000000000000100000002000000000000000000000000000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01000000010000006601000000010000006501",
+            "000000001000000021212121212121212121212121212121010000006703000000000000000100000002000000000000000000000000000000000000000000000020000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc01000000010000006601000000010000006501000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01000000010000007220000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b05000000000000000000000001",
         ),
         (
             Ask::Begin(
@@ -148,9 +178,10 @@ fn operator_vectors() {
                 },
                 Vec::new(),
                 Vec::new(),
+                registration(),
                 false,
             ),
-            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000020000000000000000000000000000000000000002000000010000000101000000000000000000",
+            "0000000010000000212121212121212121212121212121210100000067030000000000000001000000020000000000000000000000000000000000000002000000010000000101000000000000000001000000670100000074020000002f77000b0000003132372e302e302e313a39060000002f73746f726501000000001000000000000001000000060000002d2d706f727401000000060000002f74617065733c0000000000000001000000010000000c000000656467652e6578616d706c65010000000100000020000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01000000010000007220000000dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd0100000005000000436c6f636b05000000000000000000000000",
         ),
         (
             Ask::Data(d(), attempt(), vec![1, 2]),
@@ -188,32 +219,7 @@ fn operator_vectors() {
         (
             Ask::Register(
                 d(),
-                Box::new(Registration {
-                    name: "g".into(),
-                    tenant: "t".into(),
-                    workdir: "/w".into(),
-                    trusted: false,
-                    listen: "127.0.0.1:9".into(),
-                    store: "/store".into(),
-                    memory: Some(4096),
-                    args: vec!["--port".into()],
-                    record: Some(Record {
-                        dir: "/tapes".into(),
-                        retention_s: 60,
-                    }),
-                    front: Some(Front {
-                        names: vec!["edge.example".into()],
-                        forward: Forward::Stream,
-                    }),
-                    packages: vec![[0xee; 32]],
-                    classes: vec![ClassLine {
-                        param: "r".into(),
-                        template: [0xdd; 32],
-                        grants: vec!["Clock".into()],
-                        children: 5,
-                        memory: None,
-                    }],
-                }),
+                registration(),
                 Input::Publication(vec![1]),
                 Vec::new(),
                 Vec::new(),

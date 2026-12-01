@@ -192,7 +192,8 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         input_digest,
         subject: pre,
         inputs: Inputs {
-            create: Some(spec.into()),
+            spec: Some(spec.into()),
+            create: true,
             ..Default::default()
         },
     })?;

@@ -20,7 +20,8 @@ pub(super) struct Inputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<u64>,
     pub code: Option<PathBuf>,
-    pub create: Option<PathBuf>,
+    pub spec: Option<PathBuf>,
+    pub create: bool,
 }
 #[derive(Serialize, Deserialize)]
 pub(super) struct Receipt {

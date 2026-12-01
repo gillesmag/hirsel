@@ -57,7 +57,7 @@ fn matches_subject(h: Host, expected: operator.Precondition) -> bool waits {
 // owns the reserved, still-empty incarnation described by its original spec.
 fn subject_still_current(h: Host, row: RequestRow) -> bool waits {
     match operator.decode_ask(row.begin) {
-        Some(BeginAsk(_, expected, _, _, _, _)) => matches_subject(h, expected),
+        Some(BeginAsk(_, expected, _, _, _, _, _)) => matches_subject(h, expected),
         Some(RegisterAsk(_, spec, _, _, _, _, _)) => {
             let expected = operator.Precondition(name: string.from(spec.name),
                 generation: row.group.incarnation, predecessor: Some(0u64), assembly: list.new(),
@@ -70,7 +70,7 @@ fn subject_still_current(h: Host, row: RequestRow) -> bool waits {
 
 fn stops_at_plan(row: RequestRow) -> bool {
     match operator.decode_ask(row.begin) {
-        Some(BeginAsk(_, _, _, _, _, planned)) => planned,
+        Some(BeginAsk(_, _, _, _, _, _, planned)) => planned,
         Some(RegisterAsk(_, _, _, _, _, _, planned)) => planned,
         _ => false,
     }
@@ -81,7 +81,7 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
     let (subject, create): (operator.Precondition, Option[operator.Registration]) =
         match option.unwrap(operator.decode_ask(row.begin)) {
         RetireAsk(_, target, _) => (clone(target), None),
-        BeginAsk(_, target, _, _, _, _) => (clone(target), None),
+        BeginAsk(_, target, _, _, _, _, _) => (clone(target), None),
         RegisterAsk(_, spec, _, _, _, target, _) => (clone(target), Some(clone(spec))),
         _ => fail("invalid stored deploy intent"),
     }
@@ -199,12 +199,14 @@ fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
         c.children), memory: c.memory, retire: Keep, prefix: string.from(prefix))
 }
 
-// The approved class lines of a Hub, each with a secret drawn for it at approval.
-fn approved_classes(h: Host, spec: operator.Registration) -> List[(ClassId, ClassLine, Bytes)] {
+// The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn
+// for it at approval. A class that has a row keeps its own.
+fn approved_classes(h: Host, hub: String, prefix: String, lines: List[operator.ClassLine]) -> List[(
+    ClassId, ClassLine, Bytes)] {
     let mut out: List[(ClassId, ClassLine, Bytes)] = list.new()
-    for c in spec.classes {
-        list.push(mut out, (ClassId(hub: string.from(spec.name), param: string.from(c.param)),
-            approved_line(c, spec.store), class_secret(h)))
+    for c in lines {
+        list.push(mut out, (ClassId(hub: string.from(hub), param: string.from(c.param)),
+            approved_line(c, prefix), class_secret(h)))
     }
     out
 }
@@ -312,7 +314,7 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    let classes = approved_classes(h, spec)
+    let classes = approved_classes(h, spec.name, spec.store, spec.classes)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
@@ -375,6 +377,85 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
     list.push(mut out, bind_request(spec.name, g))
     open_input(mut h, spec.name, g, d, a, requested, false, foreign, exec, launcher.no_grants(),
         deadline, now, mut out)
+}
+
+// A class decision's approval (launch.md "The class line"): one commit records the
+// document's class lines, ends each class it drops and reopens the deploy with a fresh
+// attempt, whose admission then runs as any Begin's.
+fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: Now, mut out: List[
+    launcher.Request]) waits {
+    let Some(BeginAsk(_, _, _, _, _, spec, _)) = operator.decode_ask(proposal.begin) else {
+        refuse(mut h, conn, ProtocolClass, "expected a deploy")
+        return
+    }
+    let _ = map.remove(mut h.shown, d)
+    map.insert(mut h.owners, clone(d), conn)
+    let name = string.from(proposal.group.name)
+    let g = match group_row(h, name) {
+        Ok(Some(g)) if g.incarnation == proposal.group.incarnation => g,
+        _ => {
+            fail_request(mut h, d, UnknownGroupClass, "the group was removed")
+            return
+        },
+    }
+    let Some((input, gate, foreign, exec)) = admission_ask(proposal.begin) else {
+        fail_request(mut h, d, StoreClass, "the recorded request does not decode")
+        return
+    }
+    if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec, true) {
+        let _ = map.remove(mut h.owners, d)
+        refuse(mut h, conn, class, why)
+        return
+    }
+    let Some(deadline) = admission_deadline(h, now) else {
+        refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
+        return
+    }
+    let classes = approved_classes(h, name, g.store, spec.classes)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
+            classes), store.copy_env(name)), fn(mut tx, env) -> Result[launcher.Attempt, Refused] {
+            let Some(found) = st(store.fetch(tx, env.2 .requests, env.0))? else {
+                return Error(Missing("request"))
+            }
+            if let Some(x) = st(store.fetch(tx, env.2 .active, env.4))? {
+                if x != env.0 {
+                    return Error(Busy(0u64))
+                }
+            }
+            for (k, _) in hub_classes(tx, env.2, env.4)? {
+                if !list.any(env.3, fn(c: (ClassId, ClassLine, Bytes)) -> bool {
+                    c.0 .param == k.param
+                }) {
+                    let _ = end_classes(mut tx, env.2, env.4, Some(string.from(k.param)), Dropped)?
+                }
+            }
+            for (class, line, secret) in env.3 {
+                class_put(mut tx, env.2, class, line, secret)?
+            }
+            let mut row = found
+            let a = fresh_attempt(mut tx, env.2)?
+            row.attempt = a
+            row.deadline_ms = env.1
+            row.status = Open
+            st(store.put(mut tx, env.2 .requests, env.0, row))?
+            Ok(a)
+        })
+    }
+    let a = match decided(mut h, take made) {
+        Ok(a) => a,
+        Error(e) => {
+            fail_request(mut h, d, class_of(e), refused_text(e))
+            return
+        },
+    }
+    if let Error(e) = classes_drive(mut h, Some(string.from(name)), mut out) {
+        fail_request(mut h, d, class_of(e), refused_text(e))
+        return
+    }
+    open_input(mut h, name, g, d, a, input, gate, foreign, exec, launcher.no_grants(), deadline,
+        now, mut out)
 }
 
 // A registering group's catalog row: no assembly yet, activation 0.

@@ -17,7 +17,7 @@ use hirsel_core_ids::hex;
 use std::path::{Path, PathBuf};
 
 pub(super) struct Prepared {
-    pub registration: Option<Registration>,
+    pub registration: Registration,
     pub input: Input,
     pub upload: Option<Upload>,
     pub source: Option<Source>,
@@ -25,13 +25,15 @@ pub(super) struct Prepared {
 }
 impl Inputs {
     pub fn open(&self, state: &Path, saved_digest: Option<&str>) -> Result<Prepared, Failure> {
-        let (registration, grants) = match &self.create {
-            Some(path) => {
-                let (r, g) = config::group(path)?;
-                (Some(r), g)
-            }
-            None => (None, Vec::new()),
-        };
+        // Every deploy carries the group document; only a creation binds its grants.
+        let path = self
+            .spec
+            .as_deref()
+            .ok_or_else(|| Failure::input("spec", "name the group's document with --spec SPEC"))?;
+        let (registration, mut grants) = config::group(path)?;
+        if !self.create {
+            grants.clear();
+        }
         let (input, upload, source, mut approvals) = submission(
             self.source.clone(),
             self.recipe.as_deref().or(self.package.as_deref()),
@@ -42,7 +44,7 @@ impl Inputs {
         )
         .map_err(|e| Failure::input("input", e))?;
         if let Some(u) = &upload {
-            if registration.is_none() {
+            if !self.create {
                 approvals.foreign = hirsel_core_driver::foreign_archive::native_bindings(&u.recipe)
                     .filter_map(|g| g.values.first().cloned())
                     .collect::<std::collections::BTreeSet<_>>()
@@ -60,7 +62,8 @@ impl Inputs {
                     why.split("; pass --grant").next().unwrap_or(&why),
                 ));
             }
-            if registration.as_ref().is_some_and(|g| g.record.is_some())
+            if self.create
+                && registration.record.is_some()
                 && let Some(why) =
                     hirsel_core_driver::reachability::foreign_recording_refusal(&u.recipe)
             {
@@ -107,7 +110,8 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         },
         rollback,
         source: None,
-        create: None,
+        spec: None,
+        create: false,
         recipe: None,
         code: None,
     };
@@ -123,7 +127,8 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::RequestId(v) => request = Some(v),
             O::Recipe(v) => inputs.recipe = Some(v),
             O::CodeStore(v) => inputs.code = Some(abs(v)?),
-            O::Create(v) => inputs.create = Some(abs(v)?),
+            O::GroupSpec(v) => inputs.spec = Some(abs(v)?),
+            O::Create => inputs.create = true,
             O::SourceDir(v) => inputs.source = Some(abs(v)?),
         }
     }
@@ -236,14 +241,10 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     )?;
     let selected = name
         .as_deref()
-        .or_else(|| prepared.registration.as_ref().map(|r| r.name.as_str()));
+        .or(Some(prepared.registration.name.as_str()));
     let (name, incarnation) = super::observe::selection(&target, selected)?
         .ok_or_else(|| Failure::input("group", "select a group"))?;
-    if prepared
-        .registration
-        .as_ref()
-        .is_some_and(|r| r.name != name)
-    {
+    if prepared.registration.name != name {
         return Err(Failure::input(
             "group",
             "group contradicts the selected target",
@@ -263,7 +264,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     if incarnation.is_some_and(|id| id != subject.generation) {
         return Err(Failure::input("group", "group incarnation changed"));
     }
-    if subject.name != name || subject.predecessor.is_some() == prepared.registration.is_some() {
+    if subject.name != name || subject.predecessor.is_some() == inputs.create {
         return Err(Failure::input(
             "group",
             "target does not match the requested group or expected absence",
@@ -276,17 +277,19 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let pre = hex::encode(&subject.encode());
     let input_digest = digest(&prepared.input);
     let Approvals { foreign, exec } = prepared.approvals;
-    let ask = match prepared.registration {
-        Some(r) => Ask::Register(
+    let registration = Box::new(prepared.registration);
+    let ask = if inputs.create {
+        Ask::Register(
             d.clone(),
-            Box::new(r),
+            registration,
             prepared.input,
             foreign,
             exec,
             subject,
             plan,
-        ),
-        None => Ask::Begin(
+        )
+    } else {
+        Ask::Begin(
             d.clone(),
             subject,
             prepared
@@ -295,8 +298,9 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 .map_err(|e| Failure::input("input", e))?,
             foreign,
             exec,
+            registration,
             plan,
-        ),
+        )
     };
     loc.save(&Receipt {
         id: loc.id.clone(),

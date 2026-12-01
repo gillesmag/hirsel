@@ -104,8 +104,9 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
                 root,
                 "--context",
                 pin.to_str().unwrap(),
-                "--create",
+                "--spec",
                 spec.to_str().unwrap(),
+                "--create",
                 "--code-store",
                 source.to_str().unwrap(),
                 "--json",
@@ -231,8 +232,9 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         source,
         "--context",
         pin.to_str().unwrap(),
-        "--create",
+        "--spec",
         spec.to_str().unwrap(),
+        "--create",
         "--json",
     ]
     .map(str::to_owned);

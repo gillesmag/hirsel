@@ -337,9 +337,10 @@ authority, completion, receipt and output properties. Both work offline.
 
 ### Submitting a release
 
-`hirsel deploy [DIR [--source ROOT] | --recipe R] [--create SPEC] [--plan] [--wait[=DURATION]] [--request-id D]`
-uses the selected host context. Select a group with the context or `--group NAME`. For an attested recipe, `--code-store DIR` selects its local object store.
-`--create` reads a `host_v1.Group` document. Creation requires a decision on the proposed name, listener, store and group policy. The first release shows its grants against empty authority.
+`hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]`
+uses the selected host context. Select a group with the context, `--group NAME` or the document's name. For an attested recipe, `--code-store DIR` selects its local object store.
+`--spec` reads the group's `host_v1.Group` document. Every deploy and every `hirsel rollback` carries it, and the host compares its class lines with the classes it recorded: a line the document adds, changes or drops holds the deploy for a decision before anything is admitted, and an unchanged line needs none ([The class line](launch.md#the-class-line)).
+`--create` proposes the document's group against its observed absence. Creation requires a decision on the proposed name, listener, store and group policy. The first release shows its grants against empty authority.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 
 A group that holds `Places` grants lists one class per grant in the `places` field of its `host_v1.Group` document ([Place classes](launch.md#place-classes)). Each entry names the entry parameter it binds, the template recipe, the child's grant bindings in full, the child bound, each child's memory allowance and the removal disposition. The field is empty for a group with no `Places` parameter. An entry with no matching `Places` parameter, a `Places` parameter with no entry, and two entries for one parameter each refuse the document. A document cannot create a class child: its name, store and listener are never written by hand.
@@ -996,7 +997,7 @@ incarnation. Use the cursor to resume. A `gap` record requires a fresh snapshot.
 The controlled final `end` record carries the finite result and exit. Diagnostic
 text, guest bytes and tape frames are excluded.
 
-`hirsel rollback ACTIVATION --group NAME[@INCARNATION] [--wait] [--json]` resolves a
+`hirsel rollback ACTIVATION --group NAME[@INCARNATION] --spec SPEC [--wait] [--json]` resolves a
 retained release in this incarnation and submits it through the deploy path against
 the current predecessor and store. A retained release that cannot read what the
 current release stored is refused as any deploy is: `migration refused: ` and the
