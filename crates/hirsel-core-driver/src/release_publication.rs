@@ -44,9 +44,9 @@ mod place_image;
 mod place_members;
 #[path = "place_revisions.rs"]
 mod place_revisions;
-pub use place_image::EvaluatorPlace;
 #[cfg(unix)]
 pub use place_image::ServingInput;
+pub use place_image::{EvaluatorPlace, ServingExecutor, packed_module};
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;

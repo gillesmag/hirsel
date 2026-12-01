@@ -14,8 +14,8 @@ record, fds, _, _ = socket.recv_fds(rights, 64, 4)
 assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:] and len(fds) == 2
 size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
 order = control.recv(size, socket.MSG_WAITALL)
-assert order[:1] == b"\x01" and order[1:9] == record[18:] and len(order) == 25
-generation, _ = struct.unpack("<QQ", order[9:])
+assert order[:1] == b"\x01" and order[1:9] == record[18:] and len(order) >= 25
+generation, _ = struct.unpack("<QQ", order[9:25])
 listener = socket.socket(fileno=fds[0])
 place = socket.socket(fileno=fds[1])
 control.sendall(struct.pack("<IB", 9, 1) + order[1:9])

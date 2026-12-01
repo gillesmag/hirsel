@@ -119,7 +119,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
             image,
             false,
         );
-        stores.records().put_assembly(&record, image).unwrap();
+        stores.records().put_assembly(&record, image, None).unwrap();
         record
     };
     let live = assemble(kept.hash, b"kept image");

@@ -37,6 +37,7 @@ impl Images for Scripts {
             executable: super::ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,
+            packed: None,
             prefix: Vec::new(),
             recording: false,
         })
@@ -334,7 +335,7 @@ int main(int argc, char **argv) {
     );
     let identity = record.identity;
     assert_eq!(record.digest, digest);
-    records.put_assembly(&record, &bytes).unwrap();
+    records.put_assembly(&record, &bytes, None).unwrap();
     drop(records);
     let replacement = work.join("replacement");
     fs::write(&replacement, b"#!/bin/sh\ntouch incorrectly-executed\n").unwrap();
@@ -879,3 +880,4 @@ fn host_restart_wired() {
     assert_eq!(starts, 1, "a host that ended 74 was started again");
     assert_eq!(rig.launcher.bootstrap.as_ref().unwrap().stopped(), Some(74));
 }
+include!("pack_host_law.rs");

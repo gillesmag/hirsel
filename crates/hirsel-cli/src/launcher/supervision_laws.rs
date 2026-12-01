@@ -27,6 +27,7 @@ impl Images for TestImages {
             executable: ImageFile::Script,
             digest: [assembly[0]; 32],
             n_place: 1 << 16,
+            packed: None,
             prefix: Vec::new(),
             recording,
         })

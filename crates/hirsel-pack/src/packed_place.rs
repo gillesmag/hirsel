@@ -452,6 +452,14 @@ impl PlaceStop {
         }
     }
 
+    /// Ask the Place's Process grant to stop: its ordinary drain.
+    pub fn request_drain(&self, request: &hirsel_core_rt::entry::StopRequest) {
+        match &self.0 {
+            StopDomain::Frozen(domain) => request.request(domain.execution()),
+            StopDomain::Guest(execution) => request.request(execution),
+        }
+    }
+
     pub fn end_reason(&self) -> Option<hirsel_rt_kernel::run_stop::EndReason> {
         match &self.0 {
             StopDomain::Frozen(domain) => domain.end_reason(),

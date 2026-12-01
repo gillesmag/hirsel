@@ -26,9 +26,11 @@ pub struct ServingInstaller {
 
 impl ServingInstaller {
     /// Create a native serving pool. A guest Loader designation only receives
-    /// the ordinary loader, even when its code lives in these same bands.
+    /// the ordinary loader, even when its code lives in these same bands. A
+    /// pool is shared between owners, so its mask never admits `Exec`: a Place
+    /// that runs child processes is served in its own process.
     pub fn new(config: Config) -> Result<Self, Refusal> {
-        if config.band_bytes == 0 {
+        if config.band_bytes == 0 || config.mask.admits(hirsel_mod::Class::Exec) {
             return Err(Refusal::Unsupported);
         }
         Ok(Self {

@@ -126,6 +126,7 @@ pub(crate) fn run(
             std::process::exit(74);
         }
         launcher.supervise_ingress(program.clone(), state.clone());
+        launcher.supervise_pack_host(hirsel_host_tools::compiler_executable()?, state.clone());
         let operator = std::path::absolute(operator)?;
         let operator_name = operator
             .file_name()

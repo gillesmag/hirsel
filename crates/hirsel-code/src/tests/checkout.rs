@@ -118,6 +118,23 @@ fn resolved_entry_stays_with_its_installation_through_replacement() {
     assert_eq!((loader.installed(), loader.retired()), (0, 0));
 }
 
+/// A serving pool is shared by Places of several owners, so no pool may run
+/// child processes: a Place that takes Exec is served in its own process.
+#[test]
+fn serving_pool_refuses_a_mask_that_admits_exec() {
+    let refused = ServingInstaller::new(Config {
+        mask: Mask::of(&[
+            Class::Pure,
+            Class::Metered,
+            Class::Task,
+            Class::Provider,
+            Class::Exec,
+        ]),
+        ..config()
+    });
+    assert_eq!(refused.err(), Some(Refusal::Unsupported));
+}
+
 #[test]
 fn guest_loaders_refuse_private_runner_rows() {
     let installer = ServingInstaller::new(Config {

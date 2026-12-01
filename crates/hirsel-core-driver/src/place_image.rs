@@ -26,6 +26,80 @@ impl Publication {
         };
         verified.assemble_place_image(options, counters, retained)
     }
+
+    pub fn serves_place(&self) -> bool {
+        let main = self.recipe.serve().expect("verified main");
+        matches!(main.role, Role::Serve(wire::Serve::Place(_)))
+    }
+}
+
+/// The Place module a pack host serves the published release `root` from, or
+/// None when the release serves in a dedicated process: the selection rule
+/// says so, or the release cannot be a module (PACK-3 `Unsupported`).
+pub fn packed_module(
+    store: &CodeStore,
+    root: ContentHash,
+    limits: &crate::code_admission::AdmissionLimits,
+    options: &NativeOptions,
+) -> Result<Option<BuildProduct>, NativeStop> {
+    let verified = admit_local(store, root, limits, &NativeSemantics)?;
+    let plan = verified.launch_plan(options)?;
+    if verified.serving_executor(&plan) == ServingExecutor::Dedicated {
+        return Ok(None);
+    }
+    match verified.assemble_place_image(options, Default::default(), None) {
+        Ok(product) => Ok(Some(product)),
+        Err(NativeStop::Module(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// The selection rule over a release's launch plan. A Program, a grant only a
+/// process can hold, a Dir named through the process's surroundings, and a UDP
+/// or Unix-socket bind select a dedicated process. A Place's TCP Listen rule
+/// does not: under the launcher the Front session replaces the Runner's own
+/// listener.
+fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingExecutor {
+    use hirsel_core_ir::release_recipe::GrantKind::{
+        Compiler, Cred, Env, Exec, Foreign, Loader, Secret, Stdin,
+    };
+    use hirsel_core_net::{AddressDirection, GrantRule, UnixDirection};
+    let process_kind = [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader]
+        .into_iter()
+        .any(|kind| {
+            let kind = kind as u8;
+            plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
+        });
+    let ambient_directory = plan.directories.iter().any(|slot| {
+        slot.strip_prefix(hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX)
+            .unwrap_or(slot)
+            .starts_with('\0')
+    });
+    let binds = plan.net_rules.iter().any(|rule| match rule {
+        GrantRule::Address(rule) => rule.direction() == AddressDirection::UdpBind,
+        GrantRule::Unix(rule) => {
+            matches!(rule.direction, UnixDirection::Listen | UnixDirection::Bind)
+        }
+        GrantRule::Tls(_) | GrantRule::Resolve(_) => false,
+    });
+    if place && !process_kind && !ambient_directory && !binds {
+        ServingExecutor::Packed
+    } else {
+        ServingExecutor::Dedicated
+    }
+}
+
+#[cfg(test)]
+#[path = "place_image/executor_laws.rs"]
+mod executor_laws;
+
+/// The executor a served release runs in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServingExecutor {
+    /// Its own OS process.
+    Dedicated,
+    /// An Execution in a pack host shared with other Places.
+    Packed,
 }
 
 impl VerifiedRelease {
@@ -77,6 +151,15 @@ impl VerifiedRelease {
             .ok_or_else(|| NativeStop::Entry("Serve lacks startup parameters".into()))?;
         let (options, _) = launch_options(self.recipe(), parameters, None, options)?;
         crate::native_entry::launch_plan(&entry.definition.to_string(), parameters, &options)
+    }
+
+    /// Where the launcher serves this release (launch.md "Serving executor").
+    pub fn serving_executor(&self, plan: &hirsel_core_net::LaunchPlan) -> ServingExecutor {
+        let main = self.recipe().serve().expect("admitted Serve");
+        serving_executor(
+            matches!(main.role, Role::Serve(wire::Serve::Place(_))),
+            plan,
+        )
     }
 
     /// The launcher and public module builder accept the same verified release.

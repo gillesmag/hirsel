@@ -24,6 +24,7 @@ mod ingress;
 mod laws;
 mod lifecycle;
 pub(crate) mod objects;
+pub(crate) mod pack_host;
 mod places;
 mod ready;
 mod recovery;
@@ -102,6 +103,15 @@ pub(crate) struct Image {
     recording: bool,
     /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
     pub(crate) prefix: Vec<String>,
+    /// Set for an assembly a pack host can serve.
+    packed: Option<PackedRelease>,
+}
+
+/// Where a pack host finds a packed assembly's admitted release and Place module.
+struct PackedRelease {
+    code: PathBuf,
+    root: hirsel_core_ids::ContentHash,
+    module: PathBuf,
 }
 
 enum ImageFile {
@@ -583,6 +593,11 @@ impl<I: Images> Launcher<I> {
     pub(super) fn supervise_ingress(&mut self, program: PathBuf, cwd: PathBuf) {
         self.supervisor
             .supervise_ingress(ingress::Ingress::new(program, cwd));
+    }
+
+    /// Serve packed Places in a pack host process of the executable at `program`.
+    pub(super) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
+        self.supervisor.supervise_pack_host(program, cwd);
     }
 
     /// One wait for the host session, child lifecycle, endpoints and cold listeners.

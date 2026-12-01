@@ -912,16 +912,32 @@ fn assemble<'a>(
     } else {
         None
     };
+    // A recording serves in its own process, so only a plain Place gets a module.
+    let packed = (!recording && publication.serves_place()).then(|| publication.root());
     let product = publication
         .assemble_image(&native, Default::default(), library.as_deref())
         .map_err(|e| crate::toolchain::diagnostic(&e))?;
+    let module = packed
+        .map(|root| {
+            let mut native = native.clone();
+            native.output = staging.path().join("module");
+            hirsel_core_driver::native::recipe_build::packed_module(
+                &ad.code, root, &ad.limits, &native,
+            )
+            .map_err(|e| crate::toolchain::diagnostic(&e))
+        })
+        .transpose()?
+        .flatten()
+        .map(|product| fs::read(product.executable))
+        .transpose()?;
     let record = product.assembly.ok_or("assembly returned no record")?;
     if let Some(audit) = audit {
         audit.require_p3(record.link_closure)?;
     }
     let image = fs::read(product.executable)?;
     let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
-    ad.records.put_assembly(&record, &image)?;
+    ad.records
+        .put_assembly(&record, &image, module.as_deref())?;
     drop(lease);
     Ok((note(&record), guard))
 }

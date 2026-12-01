@@ -132,9 +132,7 @@ impl ChildSupervisor {
             }
             Err(error) => {
                 eprintln!("hirsel launcher: cannot attach a Front: {error}");
-                if let Some(running) = &process.child {
-                    let _ = running.signal(libc::SIGTERM);
-                }
+                self.signal(&wanted, libc::SIGTERM);
             }
         }
     }
@@ -182,12 +180,18 @@ impl ChildSupervisor {
         let mut notices = Vec::new();
         if ingress.turn(poll, events, &mut notices)? {
             self.fronts.accepting.clear();
-            for process in self.children.values().filter_map(|k| k.process.as_ref()) {
-                if matches!(process.front, FrontEnd::Sent)
-                    && let Some(running) = &process.child
-                {
-                    let _ = running.signal(libc::SIGTERM);
-                }
+            let held: Vec<Child> = self
+                .children
+                .iter()
+                .filter(|(_, kept)| {
+                    kept.process
+                        .as_ref()
+                        .is_some_and(|process| matches!(process.front, FrontEnd::Sent))
+                })
+                .map(|(child, _)| child.clone())
+                .collect();
+            for child in held {
+                self.signal(&child, libc::SIGTERM);
             }
             return Ok(());
         }

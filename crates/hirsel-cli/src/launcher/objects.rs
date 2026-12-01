@@ -1,6 +1,7 @@
 //! The launcher's retained objects (launch.md "Recording and replay"): each assembled image
 //! under `images/` by its SHA-256, and each assembly record under `assemblies/` by its
-//! identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its caller to
+//! identity. An assembly the launcher serves packed also has its Place module under
+//! `modules/`, by the same identity. A writer holds `LOCK`; a reader opened with `read_only` relies on its caller to
 //! exclude writers.
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
@@ -26,7 +27,7 @@ impl Records {
             .truncate(false)
             .open(root.join("LOCK"))?;
         owner.try_lock()?;
-        for name in ["images", "assemblies"] {
+        for name in ["images", "assemblies", "modules"] {
             fs::create_dir_all(root.join(name))?;
         }
         sync_dir(&root)?;
@@ -43,8 +44,18 @@ impl Records {
         })
     }
 
-    pub(crate) fn put_assembly(&self, record: &AssemblyRecord, bytes: &[u8]) -> io::Result<()> {
+    /// Write the image, then the Place module of a packed assembly, then the record:
+    /// a record that can be read has everything it names.
+    pub(crate) fn put_assembly(
+        &self,
+        record: &AssemblyRecord,
+        bytes: &[u8],
+        module: Option<&[u8]>,
+    ) -> io::Result<()> {
         write_record(&self.image_path(record.digest), bytes, 0o500, true)?;
+        if let Some(module) = module {
+            write_record(&self.module_path(record.identity), module, 0o400, true)?;
+        }
         let payload = record.encode();
         write_record(
             &self.key("assemblies", record.identity),
@@ -98,6 +109,17 @@ impl Records {
         self.key("images", digest)
     }
 
+    fn module_path(&self, assembly: ContentHash) -> PathBuf {
+        self.key("modules", assembly)
+    }
+
+    /// The Place module of an assembly served packed. An assembly without one runs in
+    /// a dedicated process.
+    pub(crate) fn module(&self, assembly: ContentHash) -> io::Result<Option<PathBuf>> {
+        let path = self.module_path(assembly);
+        Ok(path.try_exists()?.then_some(path))
+    }
+
     pub(crate) fn open_image(&self, digest: ContentHash) -> io::Result<File> {
         let mut file = File::open(self.image_path(digest))?;
         let mut hash = Sha256Writer::default();
@@ -114,7 +136,11 @@ impl Records {
         images: &BTreeSet<ContentHash>,
     ) -> io::Result<u64> {
         let mut removed = 0;
-        for (name, keep) in [("assemblies", assemblies), ("images", images)] {
+        for (name, keep) in [
+            ("assemblies", assemblies),
+            ("modules", assemblies),
+            ("images", images),
+        ] {
             let dir = self.root.join(name);
             for row in fs::read_dir(&dir)? {
                 let row = row?;

@@ -17,6 +17,7 @@ fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
         hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker),
         check_library::WORKER_ARG => Some(check_library::run_worker),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
+        crate::launcher::pack_host::WORKER => Some(crate::launcher::pack_host::run_worker),
         hirsel_compiler::PUBLICATION_WORKER => Some(|| {
             hirsel_core_driver::native::recipe_build::run_publication_worker(
                 hirsel_compiler_id::IDENTITY,

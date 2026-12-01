@@ -55,7 +55,7 @@ use std::sync::atomic::Ordering;
 
 mod budget;
 use hirsel_core_driver::working_sets as memo;
-mod wire;
+pub(crate) mod wire;
 use wire::{read_message, write_message};
 
 const PROTOCOL: u32 = 3;

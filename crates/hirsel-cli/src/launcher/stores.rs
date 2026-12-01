@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(crate) struct Stores {
     publication_grace: std::time::Duration,
     records: Arc<Records>,
+    code_root: std::path::PathBuf,
     code: CodeStore,
 }
 
@@ -26,6 +27,7 @@ impl Stores {
         Ok(Self {
             publication_grace,
             records: Arc::new(Records::open(&objects)?),
+            code_root: state.join("code"),
             code: CodeStore::new(state.join("code")),
         })
     }
@@ -56,7 +58,17 @@ impl Images for Stores {
             .records
             .open_image(record.digest)
             .map_err(|e| format!("image: {e}"))?;
+        let packed = self
+            .records
+            .module(record.identity)
+            .map_err(|e| format!("module: {e}"))?
+            .map(|module| super::PackedRelease {
+                code: self.code_root.clone(),
+                root: record.recipe,
+                module,
+            });
         Ok(Image {
+            packed,
             path: self.records.image_path(record.digest),
             services: hirsel_launch::Services {
                 resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),

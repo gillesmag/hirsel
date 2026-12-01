@@ -1,10 +1,14 @@
-use super::{ChildSupervisor, Image, Mode, Refusal};
+use super::{
+    Child, ChildNotice, ChildReport, ChildState, ChildSupervisor, Event, Image, Kept, Mode,
+    PreparedChild, Process, Refusal, Role, RunningChild, Watch, WatchTarget, front,
+};
 use crate::launcher::{
     Images,
     lifecycle::ObjectLifecycle,
     session::{HostReply, InstallKind, Launch, Phase},
 };
 use hirsel_core_ids::ContentHash;
+use std::io;
 
 pub(in crate::launcher) enum StartCheck {
     Existing(Phase, Option<HostReply>),
@@ -23,7 +27,10 @@ impl ChildSupervisor {
         if let Some(kept) = self.children.get(&child) {
             return StartCheck::Existing(kept.state.phase.clone(), kept.install_reply.clone());
         }
-        if self.pending.contains_key(&child) || self.queued_signals.contains_key(&child) {
+        if self.pending.contains_key(&child)
+            || self.queued_signals.contains_key(&child)
+            || self.pack.as_ref().is_some_and(|pack| pack.starting(&child))
+        {
             return StartCheck::Pending;
         }
         let refusal = match self.listeners.get(&launch.group) {
@@ -61,5 +68,83 @@ impl ChildSupervisor {
             Some(Err(why)) => StartCheck::Refused(Refusal::Image(why)),
             Some(Ok(image)) => StartCheck::Ready(image),
         }
+    }
+
+    /// A started child becomes a kept one. A packed child has no process of its own.
+    #[expect(clippy::too_many_arguments, reason = "child promotion state transfer")]
+    pub(super) fn promote_started(
+        &mut self,
+        child: Child,
+        running: Option<(RunningChild, Watch)>,
+        mut prepared: PreparedChild,
+        pending_signal: Option<i32>,
+        exited_now: bool,
+        exits: &mut Vec<Child>,
+        notices: &mut Vec<ChildNotice>,
+    ) -> io::Result<()> {
+        let (running, watch) = running.unzip();
+        if let (Some(sig), Some(running)) = (pending_signal, &running) {
+            let _ = running.signal(sig);
+        }
+        if let Some(conn) = &mut prepared.endpoint {
+            if let Err(error) = conn.watch() {
+                if let Some(running) = running
+                    && running.signal(libc::SIGKILL).is_ok()
+                {
+                    let _ = running.wait();
+                }
+                let _ = self.dec_active(&child);
+                return Err(error);
+            }
+            self.tokens
+                .insert(conn.watch.token(), WatchTarget::Endpoint(child.clone()));
+        }
+        let exit_immediately = exited_now || watch.as_ref().is_some_and(Watch::is_exited);
+        if let Some(watch) = &watch {
+            self.tokens
+                .insert(watch.token(), WatchTarget::ChildExit(child.clone()));
+        }
+        if matches!(child.role, Role::Serving(_))
+            && let Some(listener) = self.listeners.get_mut(&child.group)
+        {
+            listener.reported = false;
+        }
+        let process = Process {
+            watch,
+            child: running,
+            endpoint: prepared.endpoint.take(),
+            front: match prepared.front.take() {
+                Some(stream) => front::FrontEnd::Held(stream),
+                None => front::FrontEnd::Absent,
+            },
+            opened: None,
+            opening: prepared.opening.take(),
+            report: ChildReport::default(),
+            answer: prepared.answer.take(),
+            install_target: prepared.install_target.take(),
+            triggers: prepared.triggers.take(),
+        };
+        self.children.insert(
+            child.clone(),
+            Kept {
+                state: ChildState {
+                    child: child.clone(),
+                    phase: Phase::Started,
+                    selection: prepared.selection.take(),
+                    store_accepted: false,
+                    answer: None,
+                },
+                process: Some(process),
+                install_reply: None,
+            },
+        );
+        notices.push(ChildNotice::Event(Event::Launched(
+            child.clone(),
+            Phase::Started,
+        )));
+        if exit_immediately {
+            exits.push(child);
+        }
+        Ok(())
     }
 }

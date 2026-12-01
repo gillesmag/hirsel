@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 
-pub(super) fn write_message(
+pub(crate) fn write_message(
     stream: &mut UnixStream,
     bytes: &[u8],
     fds: &[RawFd],
@@ -42,7 +42,7 @@ pub(super) fn write_message(
 }
 
 /// One message, with the descriptors that came with its first bytes.
-pub(super) fn read_message(stream: &mut UnixStream) -> io::Result<(Vec<u8>, Vec<OwnedFd>)> {
+pub(crate) fn read_message(stream: &mut UnixStream) -> io::Result<(Vec<u8>, Vec<OwnedFd>)> {
     let mut length = [0u8; 4];
     let mut control = vec![0u8; unsafe { libc::CMSG_SPACE(4 * 8) } as usize];
     let mut iov = libc::iovec {

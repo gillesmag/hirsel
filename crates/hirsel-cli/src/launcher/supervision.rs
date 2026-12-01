@@ -29,6 +29,7 @@ pub(super) enum GroupAdmitState {
 }
 
 mod front;
+mod packed;
 mod start;
 pub(super) use start::StartCheck;
 
@@ -111,6 +112,7 @@ pub(super) struct ChildSupervisor {
     tokens: FxHashMap<u64, WatchTarget>,
     already_exited: Vec<Child>,
     fronts: front::Fronts,
+    pack: Option<packed::PackHost>,
 }
 
 impl ChildSupervisor {
@@ -131,6 +133,7 @@ impl ChildSupervisor {
             tokens: FxHashMap::default(),
             already_exited: Vec::new(),
             fronts: front::Fronts::default(),
+            pack: None,
         }
     }
 
@@ -311,6 +314,10 @@ impl ChildSupervisor {
         if !self.listeners.contains_key(&launch.group) {
             return self.fail_active_start(&child, Refusal::UnknownGroup, notices);
         }
+        let Some((launch, image)) = self.start_packed(poll, launch, image, pending_signal, notices)
+        else {
+            return;
+        };
         let scratch = self.scratch_of(&launch.group);
         match spawn_child(
             poll,
@@ -413,8 +420,7 @@ impl ChildSupervisor {
         let mut exits = Vec::new();
         if let Err(error) = self.promote_started(
             child.clone(),
-            running,
-            watch,
+            Some((running, watch)),
             prepared,
             pending_signal,
             false,
@@ -430,81 +436,6 @@ impl ChildSupervisor {
             return;
         }
         self.already_exited.extend(exits);
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "child promotion state transfer")]
-    fn promote_started(
-        &mut self,
-        child: Child,
-        running: RunningChild,
-        watch: Watch,
-        mut prepared: PreparedChild,
-        pending_signal: Option<i32>,
-        exited_now: bool,
-        exits: &mut Vec<Child>,
-        notices: &mut Vec<ChildNotice>,
-    ) -> io::Result<()> {
-        if let Some(sig) = pending_signal {
-            let _ = running.signal(sig);
-        }
-        if let Some(conn) = &mut prepared.endpoint {
-            if let Err(error) = conn.watch() {
-                self.tokens.remove(&watch.token());
-                drop(watch);
-                if running.signal(libc::SIGKILL).is_ok() {
-                    let _ = running.wait();
-                }
-                let _ = self.dec_active(&child);
-                return Err(error);
-            }
-            self.tokens
-                .insert(conn.watch.token(), WatchTarget::Endpoint(child.clone()));
-        }
-        let exit_immediately = exited_now || watch.is_exited();
-        self.tokens
-            .insert(watch.token(), WatchTarget::ChildExit(child.clone()));
-        if matches!(child.role, Role::Serving(_))
-            && let Some(listener) = self.listeners.get_mut(&child.group)
-        {
-            listener.reported = false;
-        }
-        let process = Process {
-            watch: Some(watch),
-            child: Some(running),
-            endpoint: prepared.endpoint.take(),
-            front: match prepared.front.take() {
-                Some(stream) => front::FrontEnd::Held(stream),
-                None => front::FrontEnd::Absent,
-            },
-            opened: None,
-            opening: prepared.opening.take(),
-            report: ChildReport::default(),
-            answer: prepared.answer.take(),
-            install_target: prepared.install_target.take(),
-            triggers: prepared.triggers.take(),
-        };
-        self.children.insert(
-            child.clone(),
-            Kept {
-                state: ChildState {
-                    child: child.clone(),
-                    phase: Phase::Started,
-                    selection: prepared.selection.take(),
-                    store_accepted: false,
-                    answer: None,
-                },
-                process: Some(process),
-                install_reply: None,
-            },
-        );
-        notices.push(ChildNotice::Event(Event::Launched(
-            child.clone(),
-            Phase::Started,
-        )));
-        if exit_immediately {
-            exits.push(child);
-        }
-        Ok(())
     }
 
     fn poll_pending_exec(
@@ -540,8 +471,7 @@ impl ChildSupervisor {
                 };
                 if let Err(error) = self.promote_started(
                     child.clone(),
-                    running,
-                    pidfd_watch,
+                    Some((running, pidfd_watch)),
                     entry.prepared,
                     entry.pending_signal,
                     exit_fired || entry.exited_early,
@@ -595,6 +525,9 @@ impl ChildSupervisor {
     }
 
     pub(super) fn signal(&mut self, child: &Child, signal: i32) {
+        if self.signal_packed(child, signal) {
+            return;
+        }
         if let Some(kept) = self.children.get(child)
             && let Some(process) = &kept.process
             && let Some(running) = &process.child
@@ -727,6 +660,7 @@ impl ChildSupervisor {
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
         self.turn_ingress(poll, events)?;
+        self.turn_pack_host(events, notices)?;
 
         for event in events {
             match self.tokens.get(&event.token()) {
@@ -817,6 +751,7 @@ impl ChildSupervisor {
         let Some(conn) = process.endpoint.as_mut() else {
             return;
         };
+        let mut refused = false;
         for reply in process.report.read(conn, &child.group.name) {
             if let HostReply::Opened(ready) = &reply {
                 kept.state.store_accepted = false;
@@ -825,9 +760,7 @@ impl ChildSupervisor {
                     Ok(accepted) => process.opened = Some((reply.clone(), accepted)),
                     Err(why) => {
                         process.report = ChildReport::ProtocolError;
-                        if let Some(running) = &mut process.child {
-                            let _ = running.signal(libc::SIGKILL);
-                        }
+                        refused = true;
                         let refused = HostReply::Refused(why.to_string());
                         notices.push(ChildNotice::Reply(child.clone(), refused));
                         break;
@@ -846,6 +779,9 @@ impl ChildSupervisor {
                 );
             }
             notices.push(ChildNotice::Reply(child.clone(), reply));
+        }
+        if refused {
+            self.signal(child, libc::SIGKILL);
         }
     }
 
