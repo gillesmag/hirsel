@@ -6,8 +6,9 @@ use hirsel_test_platform::imds::{ImdsRound, fake_imds, imds_script};
 /// the role's credentials, three malformed documents (no `SecretAccessKey`,
 /// an escaped value, `Code` `Expired`), `Room(20, 7)` for a 7-byte token
 /// with 3 bytes of room, both strings left empty, and `Net(TimedOut)` from a
-/// server that never answers under a 50 ms deadline. A `static` source is
-/// refused at its spelling.
+/// server that never answers under a 50 ms deadline. The grant holds
+/// `redact(64)`: the 40-byte key redacts to `***`, and a 65-byte key is
+/// `Invalid` at fetch. A `static` source is refused at its spelling.
 #[test]
 fn cr3_imds_exchange() {
     let source = r#"
@@ -28,11 +29,20 @@ fn malformed(c: Cred, out: Stdout) -> Result[(), Exit] waits {
 pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let mut key_id = string.with_capacity(64)
     let mut token = string.with_capacity(64)
-    let (_key, expires) = result.unwrap(cred.fetch(c, mut key_id, mut token, Never))
+    let (key, expires) = result.unwrap(cred.fetch(c, mut key_id, mut token, Never))
     if expires != 1795435200000000000u64 {
         return Error(Exit(status: 4))
     }
     say(out, "expiry\n")?
+    let mut r = result.unwrap(secret.redactor(key))
+    let mut scrubbed: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.redact(mut r, b"id=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY;\n",
+        mut scrubbed))
+    let _ = result.unwrap(secret.redact_finish(mut r, mut scrubbed))
+    if scrubbed != b"id=***;\n" {
+        return Error(Exit(status: 11))
+    }
+    say(out, "redacted\n")?
     let mut key_id_404 = string.with_capacity(64)
     let mut token_404 = string.with_capacity(64)
     match cred.fetch(c, mut key_id_404, mut token_404, Never) {
@@ -63,8 +73,14 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let mut key_id_late = string.with_capacity(64)
     let mut token_late = string.with_capacity(64)
     match cred.fetch(c, mut key_id_late, mut token_late, At(clock, host.mono_ns(clock) + 50000000u64)) {
-        Error(Net(TimedOut)) => say(out, "timeout\n"),
-        _ => Error(Exit(status: 10)),
+        Error(Net(TimedOut)) => say(out, "timeout\n")?,
+        _ => return Error(Exit(status: 10)),
+    }
+    let mut key_id_long = string.with_capacity(64)
+    let mut token_long = string.with_capacity(64)
+    match cred.fetch(c, mut key_id_long, mut token_long, Never) {
+        Error(Invalid) => say(out, "invalid\n"),
+        _ => Error(Exit(status: 12)),
     }
 }
 "#;
@@ -95,6 +111,10 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
             ),
             ImdsRound::Credentials(good),
             ImdsRound::Silent,
+            ImdsRound::Credentials(document(&format!(
+                r#""AccessKeyId":"ASIAIOSFODNN7EXAMPLE","SecretAccessKey":"{}","Token":"TOKEN07","#,
+                "k".repeat(65)
+            ))),
         ],
         42,
     );
@@ -115,7 +135,8 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     let mut options = native_options(Backend::Cranelift, dir.path());
     options.grant_mask = (1 << grant_kind("Stdout").unwrap()) | (1 << grant_kind("Clock").unwrap());
     options.cred_grants = vec![
-        hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac").unwrap(),
+        hirsel_core_net::CredGrant::new("c", &format!("imds:127.0.0.1:{port}"), "mac redact(64)")
+            .unwrap(),
     ];
     let build = product.build(&entry, &options).unwrap();
     let settings = dir.path().join("network.hcfg");
@@ -155,7 +176,7 @@ pub fn main(c: Cred, clock: Clock, out: Stdout) -> Result[(), Exit] waits {
     server.join().unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "expiry\n404\nmalformed\nmalformed\nmalformed\nroom[|]\ntimeout\n"
+        "expiry\nredacted\n404\nmalformed\nmalformed\nmalformed\nroom[|]\ntimeout\ninvalid\n"
     );
     assert_eq!(
         hirsel_core_net::CredGrant::parse("Cred:aws=static mac"),

@@ -86,8 +86,10 @@ const NET: u8 = 2;
 const TOKEN: u8 = 3;
 const STATUS: u8 = 4;
 const MALFORMED: u8 = 5;
+/// A key longer than its grant's `redact(<max>)` class (TLS-5, redaction).
+const INVALID: u8 = 6;
 /// The designation's admission was refused; the source raises it (MEM-21).
-const REFUSED: u8 = 6;
+const REFUSED: u8 = 7;
 /// NetError tags carried in `written` under NET.
 const NET_REFUSED: u64 = 2;
 const NET_UNREACHABLE: u64 = 3;
@@ -111,6 +113,8 @@ pub(crate) struct CredRequest {
     binding: hirsel_core_net::resolver::Binding,
     pub(crate) broker: crate::host::resolver::Resolver,
     imds_ttl_s: u32,
+    /// The grant's `redact(<max>)` class, which a fetched key must fit.
+    class: Option<u64>,
     /// The spare capacities of `key_id` and `token` at issue, for the tape.
     pub(crate) spares: [u64; 2],
     job: Option<Job>,
@@ -168,6 +172,12 @@ fn net(tag: u64) -> Outcome {
     failure(NET, 0, 0, tag)
 }
 
+/// A key over its grant's class, refused before designation; it zeroes as it drops.
+fn over_class(fetched: &Fetched, class: Option<u64>) -> bool {
+    let len = fetched.secret.as_ref().map_or(0, |key| key.len() as u64);
+    class.is_some_and(|max| len > max)
+}
+
 fn done(outcome: Outcome) -> Step {
     Step {
         outcome,
@@ -203,6 +213,7 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         if let Some(answer) = answer {
             cred.job.take();
             return done(match answer {
+                Ok(fetched) if over_class(&fetched, cred.class) => failure(INVALID, 0, 0, 0),
                 Ok(fetched) => {
                     cred.fetched = Some(fetched);
                     Outcome::default()
@@ -928,6 +939,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             }),
             broker: Default::default(),
             imds_ttl_s: grant.map_or(0, |g| g.imds_ttl_s),
+            class: grant.and_then(|g| g.policy.redact()),
             spares: [spare(key_id) as u64, spare(token) as u64],
             job: None,
             fetched: None,

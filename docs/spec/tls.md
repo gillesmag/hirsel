@@ -358,9 +358,8 @@ the same algorithm: `narrow` keeps `redact(<max>)` when the new policy names the
 class and drops it otherwise, and `unwrap`'s `uses` may hold `redact(<max>)` only when the
 bound policy holds exactly it. A bare `redact` is `Invalid`. Every way a secret gets the
 use checks the class where the length is known: `seal` and a `Secret` grant against the
-bytes, `stdin.read_secret` against the terminal line limit and `derive_base64` against the
-parent's class, each below. A fetched key's length is not known when its grant is read, so
-a `Cred` policy that holds `redact` is refused (TLS-7).
+bytes, `stdin.read_secret` against the terminal line limit, `derive_base64` against the
+parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
 
 **Ingestion.** A secret's bytes enter the run in one of three ways:
 
@@ -1086,7 +1085,7 @@ transcript it permits offline password guesses. The [credential recording rules]
 ### TLS-7: Credential grants
 
 ```hirsel core
-pub type CredError = Room(key_id: u64, token: u64) | Net(NetError) | Token(IoError) | Status(u16) | Malformed
+pub type CredError = Room(key_id: u64, token: u64) | Net(NetError) | Token(IoError) | Status(u16) | Malformed | Invalid
 pub fn fetch(c: Cred, mut key_id: String, mut token: String, until: Until) -> Result[(Secret, u64), CredError] waits
 ```
 
@@ -1108,8 +1107,8 @@ hirsel run app --grant 'Cred:aws=sts:arn:aws:iam::123456789012:role/app file:/va
 `Cred:<parameter>` names the `main` parameter. The text after `=` is the source, then the
 policy of every secret key fetched from it, in TLS-5's command-line spelling. The policy is
 the longest space-separated suffix that parses as one, as for a `Secret` grant. A policy
-that holds `redact` is refused as a malformed grant: a fetched key's length is not known
-when the grant is read. The sources are:
+may hold `redact(<max>)`: each fetch checks its key against the class (`Invalid`, below),
+and every redactor charge comes from the class. The sources are:
 
 - `imds` uses IMDSv2 at the IMDS address and port. `imds:<ipv4>:<port>` selects
   the address explicitly.
@@ -1182,6 +1181,9 @@ epoch. Given a `Clock` named `clock`, the caller compares the expiry with
 - `Malformed`: a reply or web identity token exceeds its size limit, a required
   member or element is missing, a value has an escape, the expiry is malformed,
   or the IMDS `Code` differs from `Success`.
+- `Invalid`: the grant's policy holds `redact(<max>)` and the secret key is longer than
+  `<max>` bytes, as an over-class `seal` is. The key is zeroed, never designated, and
+  the call writes neither string.
 
 The provider only reads regular files for `file:` and `roots:`. A named pipe gives
 `Token(Other(EINVAL))` or `Net(Tls(Roots))` respectively. File refusals include no file

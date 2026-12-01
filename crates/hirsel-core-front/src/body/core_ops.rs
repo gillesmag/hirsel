@@ -2319,11 +2319,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(join);
     }
 
-    /// `cred.fetch` (TLS-7). The outcome's error is 0 for the pair (`value` the
-    /// Secret's designation, `written` the expiry), else the `CredError` case
-    /// plus one: `Room(value, written)`, `Net` and `Token` with the inner tag in
-    /// `written` and its code in `code`, `Status(value)` and `Malformed`. Error 6
-    /// is the designation's refused admission, which raises (MEM-21).
+    /// `cred.fetch` (TLS-7). The error is 0 for the pair (`value` the Secret's designation,
+    /// `written` the expiry), else the `CredError` case plus one: `Room(value, written)`,
+    /// `Net` and `Token` with the inner tag in `written` and code in `code`, `Status(value)`,
+    /// `Malformed` and `Invalid`. Error 7 is the refused designation, which raises (MEM-21).
     fn runtime_cred_fetch(
         &mut self,
         f: usize,
@@ -2338,8 +2337,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let args: Vec<_> = operands.into_iter().map(Arg::Value).collect();
         let [value, error, code, written] =
             self.runtime_outputs::<4>(RtOp::Host(HostOp::CredFetch), &args, n)?;
-        let malformed = self.konst(byte, 5, n)?;
-        let decided = self.test(CompareOp::Le, error, malformed, n);
+        let invalid = self.konst(byte, 6, n)?;
+        let decided = self.test(CompareOp::Le, error, invalid, n);
         self.raise_unless(decided, value, written, n);
         let ok = self.runtime_compare(byte, error, 0, n)?;
         self.runtime_result(
@@ -2376,7 +2375,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let u = Ty::Scalar(Scalar::U64);
         let byte = Ty::Scalar(Scalar::U8);
         let join = self.new_block(&[]);
-        for case in 0..4 {
+        for case in 0..5 {
             let Some(on) = self.runtime_compare(byte, error, u64::from(case + 1), n) else {
                 return;
             };
@@ -2410,6 +2409,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         }
                     }
                 }
+                4 => {}
                 _ => {
                     let status = self.value(Ty::Scalar(Scalar::U16));
                     self.inst(
@@ -2436,7 +2436,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(
             Inst::SetCase {
                 address: to,
-                case: 4,
+                case: 5,
             },
             n,
         );
