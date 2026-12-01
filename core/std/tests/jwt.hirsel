@@ -81,11 +81,21 @@ const SET_PRIVATE_RSA: String =
 const SET_SYMMETRIC: String =
     "{\"keys\":[{\"kty\":\"oct\",\"alg\":\"A128KW\",\"k\":\"GawgguFyGrWKav7AX4VKUg\"},{\"kty\":\"oct\",\"k\":\"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow\",\"kid\":\"HMAC key used in JWS spec Appendix A.1 example\"}]}"
 
-fn hs_key() -> jwt.Key {
+fn hs_key() -> jwt.HmacKey {
     jwt.hmac_key(seal(b64(A1_K), "mac"))
 }
 
-fn a2_key() -> jwt.Key {
+fn one_hmac(take k: jwt.HmacKey) -> jwt.HmacKeys {
+    let mut keys: List[jwt.HmacKey] = list.new()
+    list.push(mut keys, take k)
+    jwt.hmac_keys(take keys)
+}
+
+fn hs_keys() -> jwt.HmacKeys {
+    one_hmac(hs_key())
+}
+
+fn a2_key() -> jwt.PublicKey {
     result.unwrap(jwt.rsa_key(b64(A2_N), b64("AQAB")))
 }
 
@@ -163,7 +173,7 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
     let verifier = jwt.hmac_key(seal(b64(key), "verify"))
     let policy = jwt.Rules(allow: jwt.allow(alg), now_secs: 1000, leeway_secs: 0, iss: None,
         aud: None, require_exp: true)
-    let Ok(value) = jwt.verify_jwt(expected, policy, verifier) else {
+    let Ok(value) = jwt.verify_jwt_hmac(expected, policy, one_hmac(take verifier)) else {
         return false
     }
     if value.header.alg != alg || value.claims.exp != Some(2000u64) {
@@ -178,8 +188,8 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
     if kept != "kept" {
         return false
     }
-    let Error(BadKey) = jwt.verify_jws(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(short_key),
-        "verify"))) else {
+    let Error(BadKey) = jwt.verify_jws_hmac(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(
+        short_key), "verify"))) else {
         return false
     }
     let mut jwk = string.from("{\"kty\":\"oct\",\"alg\":\"")
@@ -187,10 +197,10 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
     string.push(mut jwk, "\",\"k\":\"")
     string.push(mut jwk, key)
     string.push(mut jwk, "\"}")
-    let Ok(from_jwk) = jwt.jwk(jwk) else {
+    let Ok(from_jwk) = jwt.jwk_hmac(jwk) else {
         return false
     }
-    let Ok(_) = jwt.verify_jws(expected, jwt.allow(alg), from_jwk) else {
+    let Ok(_) = jwt.verify_jws_hmac(expected, jwt.allow(alg), from_jwk) else {
         return false
     }
     true
@@ -199,14 +209,14 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
 // expect: run jwt_law() = 0
 fn jwt_law() -> u64 {
     // 1. RFC 7515 A.1 verifies as a JWS and as a JWT one second before exp.
-    let Ok(jws) = jwt.verify_jws(A1, jwt.allow(Hs256), hs_key()) else {
+    let Ok(jws) = jwt.verify_jws_hmac(A1, jwt.allow(Hs256), hs_key()) else {
         return 1
     }
     if jws.payload != b64(A1_PAYLOAD) || jws.header.typ != Some(string.from("JWT")) {
         return 1
     }
-    let Ok(token) = jwt.verify_jwt(A1, rules(A1_EXP - 1, 0, Some(string.from("joe")), None),
-        hs_key()) else {
+    let Ok(token) = jwt.verify_jwt_hmac(A1, rules(A1_EXP - 1, 0, Some(string.from("joe")), None),
+        hs_keys()) else {
         return 2
     }
     if token.claims.exp != Some(A1_EXP) || token.claims.iss != Some(string.from("joe")) {
@@ -226,7 +236,7 @@ fn jwt_law() -> u64 {
         return 3
     }
     // 4. RFC 7515 A.2 (RS256) verifies, and PKCS#1 v1.5 signing reproduces it.
-    let Ok(_) = jwt.verify_jws(A2, jwt.allow(Rs256), a2_key()) else {
+    let Ok(_) = jwt.verify_jws_public(A2, jwt.allow(Rs256), a2_key()) else {
         return 4
     }
     let rs = jwt.signer(Rs256, provide.random(0), seal(unhex(A2_PKCS8), "sign(rs256)"))
@@ -240,18 +250,18 @@ fn jwt_law() -> u64 {
     // 6. RFC 7515 A.3 (ES256, P1363 r || s) verifies; one flipped bit does not.
     let es_key = result.unwrap(jwt.p256_key(b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"), b64(
         "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0")))
-    let Ok(_) = jwt.verify_jws(A3, jwt.allow(Es256), es_key) else {
+    let Ok(_) = jwt.verify_jws_public(A3, jwt.allow(Es256), es_key) else {
         return 6
     }
     let mut a3_bad = string.from(string.slice(A3, 0, string.byte_len(A3) - 2))
     string.push(mut a3_bad, "2Q")
-    match jws_error(jwt.verify_jws(a3_bad, jwt.allow(Es256), es_key)) {
+    match jws_error(jwt.verify_jws_public(a3_bad, jwt.allow(Es256), es_key)) {
         Some(BadSignature) => {},
         _ => return 6,
     }
     // 7. RFC 8037 A.4/A.5: the A.2 JWK verifies; signing with A.1's d reproduces it.
-    let ed_key = result.unwrap(jwt.jwk(ED_JWK))
-    let Ok(ed) = jwt.verify_jws(ED, jwt.allow(EdDsa), ed_key) else {
+    let ed_key = result.unwrap(jwt.jwk_public(ED_JWK))
+    let Ok(ed) = jwt.verify_jws_public(ED, jwt.allow(EdDsa), ed_key) else {
         return 7
     }
     if ed.payload != string.as_bytes("Example of Ed25519 signing") {
@@ -266,45 +276,55 @@ fn jwt_law() -> u64 {
     if ed_token != ED {
         return 8
     }
-    match jwt.jwk(ED_PRIVATE_JWK) {
+    match jwt.jwk_public(ED_PRIVATE_JWK) {
         Error(PrivateKey) => {},
         _ => return 8,
     }
-    // 9. RFC 7517 A.1: the "use":"enc" EC key is left out, the RS256 key is
-    // found by its kid. A.2's private RSA key is refused. A.3: the A128KW key
-    // is left out and the HMAC key verifies RFC 7515 A.1 with no kid.
-    let Ok(public) = jwt.jwks(SET_PUBLIC) else {
+    // 9. RFC 7517 A.1: the "use":"enc" EC key (kid "1") is left out, so a token
+    // naming kid "1" finds no key, and kid "2011-04-29" selects the RSA key, which
+    // an EdDSA header cannot use. A.2's private RSA key is refused. A.3: the A128KW
+    // key is left out and the HMAC key verifies RFC 7515 A.1 with no kid.
+    let Ok(public) = jwt.jwks_public(SET_PUBLIC) else {
         return 9
     }
-    if jwt.len(public) != 1 {
+    if jwt.public_len(public) != 1 {
         return 9
     }
-    let Ok(_) = jwt.find(public, Some(string.from("2011-04-29"))) else {
+    let mut ed_rules = rules(0, 0, None, None)
+    ed_rules.allow = jwt.allow(EdDsa)
+    let mut enc_kid = string.new()
+    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(jwt.signer(EdDsa, provide.random(0), seal(unhex(
+        ED_PKCS8), "sign(ed25519)")), "1"), mut enc_kid, "{}") else {
         return 9
     }
-    match jwt.find(public, Some(string.from("1"))) {
-        Error(NoKey) => {},
+    match jwt_error(jwt.verify_jwt_public(enc_kid, ed_rules, public)) {
+        Some(NoKey) => {},
         _ => return 9,
     }
-    match jwt.jwks(SET_PRIVATE_RSA) {
+    let mut rsa_kid = string.new()
+    let Ok(_) = jwt.sign_jwt(jwt.signer_with_kid(jwt.signer(EdDsa, provide.random(0), seal(unhex(
+        ED_PKCS8), "sign(ed25519)")), "2011-04-29"), mut rsa_kid, "{}") else {
+        return 9
+    }
+    match jwt_error(jwt.verify_jwt_public(rsa_kid, ed_rules, public)) {
+        Some(WrongKey) => {},
+        _ => return 9,
+    }
+    match jwt.jwks_public(SET_PRIVATE_RSA) {
         Error(PrivateKey) => {},
         _ => return 10,
     }
-    let Ok(symmetric) = jwt.jwks(SET_SYMMETRIC) else {
+    let Ok(symmetric) = jwt.jwks_hmac(SET_SYMMETRIC) else {
         return 11
     }
-    let Ok(_) = jwt.verify_jws_in(A1, jwt.allow(Hs256), symmetric) else {
+    let Ok(_) = jwt.verify_jwt_hmac(A1, rules(A1_EXP - 1, 0, None, None), symmetric) else {
         return 11
     }
     // 12. Two keys with one kid, or no kid and two keys: never a guess.
     let twins =
         "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
-    let pair = result.unwrap(jwt.jwks(twins))
-    match jwt.find(pair, Some(string.from("a"))) {
-        Error(AmbiguousKey) => {},
-        _ => return 12,
-    }
-    match jws_error(jwt.verify_jws_in(ED, jwt.allow(EdDsa), pair)) {
+    let pair = result.unwrap(jwt.jwks_public(twins))
+    match jwt_error(jwt.verify_jwt_public(ED, ed_rules, pair)) {
         Some(AmbiguousKey) => {},
         _ => return 12,
     }
@@ -321,7 +341,8 @@ fn jwt_law() -> u64 {
     list.push(mut others, rs_alg)
     list.push(mut others, ed_alg)
     list.push(mut others, es_alg)
-    match jws_error(jwt.verify_jws(none, jwt.Allow(first: Hs256, rest: take others), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(none, jwt.Allow(first: Hs256, rest: take others),
+        hs_key())) {
         Some(UnsupportedAlg) => {},
         _ => return 13,
     }
@@ -332,16 +353,16 @@ fn jwt_law() -> u64 {
     let hs_alg: jwt.Alg = Hs256
     let mut hs_too: List[jwt.Alg] = list.new()
     list.push(mut hs_too, hs_alg)
-    match jws_error(jwt.verify_jws(confused, jwt.Allow(first: Rs256, rest: take hs_too),
+    match jws_error(jwt.verify_jws_public(confused, jwt.Allow(first: Rs256, rest: take hs_too),
         a2_key())) {
         Some(WrongKey) => {},
         _ => return 14,
     }
     // 15. exp with leeway 60: valid at exp + 59, expired at exp + 60.
-    let Ok(_) = jwt.verify_jwt(A1, rules(A1_EXP + 59, 60, None, None), hs_key()) else {
+    let Ok(_) = jwt.verify_jwt_hmac(A1, rules(A1_EXP + 59, 60, None, None), hs_keys()) else {
         return 15
     }
-    match jwt_error(jwt.verify_jwt(A1, rules(A1_EXP + 60, 60, None, None), hs_key())) {
+    match jwt_error(jwt.verify_jwt_hmac(A1, rules(A1_EXP + 60, 60, None, None), hs_keys())) {
         Some(Expired) => {},
         _ => return 15,
     }
@@ -349,23 +370,23 @@ fn jwt_law() -> u64 {
     // a present aud with no audience required is refused (RFC 7519 4.1.3).
     let k = b64(A1_K)
     let aud = forged("{\"alg\":\"HS256\"}", "{\"aud\":[\"a\",\"b\"],\"exp\":1300819380}", k)
-    let Ok(_) = jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("b"))),
-        hs_key()) else {
+    let Ok(_) = jwt.verify_jwt_hmac(aud, rules(A1_EXP - 1, 0, None, Some(string.from("b"))),
+        hs_keys()) else {
         return 16
     }
-    match jwt_error(jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))),
-        hs_key())) {
+    match jwt_error(jwt.verify_jwt_hmac(aud, rules(A1_EXP - 1, 0, None, Some(string.from("c"))),
+        hs_keys())) {
         Some(Mismatch(Aud)) => {},
         _ => return 16,
     }
-    match jwt_error(jwt.verify_jwt(aud, rules(A1_EXP - 1, 0, None, None), hs_key())) {
+    match jwt_error(jwt.verify_jwt_hmac(aud, rules(A1_EXP - 1, 0, None, None), hs_keys())) {
         Some(Mismatch(Aud)) => {},
         _ => return 16,
     }
     // 17. A correctly signed token with a crit header this module does not
     // understand (RFC 7515 4.1.11).
     let crit = forged("{\"alg\":\"HS256\",\"crit\":[\"exp\"],\"exp\":1}", "{}", k)
-    match jws_error(jwt.verify_jws(crit, jwt.allow(Hs256), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(crit, jwt.allow(Hs256), hs_key())) {
         Some(UnsupportedCrit) => {},
         _ => return 17,
     }
@@ -373,23 +394,23 @@ fn jwt_law() -> u64 {
     // segment, a duplicate header name, a non-object header.
     let mut padded = string.from(string.slice(A1, 0, string.byte_len(A1) - 1))
     string.push(mut padded, "l")
-    match jws_error(jwt.verify_jws(padded, jwt.allow(Hs256), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(padded, jwt.allow(Hs256), hs_key())) {
         Some(Malformed(Encoding)) => {},
         _ => return 18,
     }
     let mut four = string.from(A1)
     string.push(mut four, ".")
-    match jws_error(jwt.verify_jws(four, jwt.allow(Hs256), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(four, jwt.allow(Hs256), hs_key())) {
         Some(Malformed(Segments)) => {},
         _ => return 18,
     }
     let dup = forged("{\"alg\":\"HS256\",\"alg\":\"HS256\"}", "{}", k)
-    match jws_error(jwt.verify_jws(dup, jwt.allow(Hs256), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(dup, jwt.allow(Hs256), hs_key())) {
         Some(Malformed(Duplicate)) => {},
         _ => return 18,
     }
     let array = forged("[\"HS256\"]", "{}", k)
-    match jws_error(jwt.verify_jws(array, jwt.allow(Hs256), hs_key())) {
+    match jws_error(jwt.verify_jws_hmac(array, jwt.allow(Hs256), hs_key())) {
         Some(Malformed(NotObject)) => {},
         _ => return 18,
     }
@@ -412,7 +433,7 @@ fn small_order_key(x: Bytes) -> bool {
     let mut text = string.from("{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"")
     base64.encode_url(mut text, x, false)
     string.push(mut text, "\"}")
-    match jwt.jwk(text) {
+    match jwt.jwk_public(text) {
         Error(BadKey) => true,
         _ => false,
     }
@@ -448,7 +469,7 @@ fn jwt_audience_presence_law() -> u64 {
     let Ok(_) = jwt.sign_jwt(hs, mut token, "{\"aud\":[],\"exp\":1300819380}") else {
         return 1
     }
-    match jwt_error(jwt.verify_jwt(token, rules(A1_EXP - 1, 0, None, None), hs_key())) {
+    match jwt_error(jwt.verify_jwt_hmac(token, rules(A1_EXP - 1, 0, None, None), hs_keys())) {
         Some(Mismatch(Aud)) => 0,
         _ => 2,
     }
@@ -466,9 +487,16 @@ fn jwt_rsa_modulus_law() -> u64 {
 
 // expect: run jwt_private_jwk_law() = 0
 fn jwt_private_jwk_law() -> u64 {
-    match jwt.jwks("{\"keys\":[{\"kty\":\"RSA\",\"use\":\"enc\",\"d\":\"AQ\"}]}") {
+    // Either reader refuses the set: jwks_hmac must not skip a leaked private key as
+    // merely not "oct".
+    let leaked = "{\"keys\":[{\"kty\":\"RSA\",\"use\":\"enc\",\"d\":\"AQ\"}]}"
+    match jwt.jwks_public(leaked) {
+        Error(PrivateKey) => {},
+        _ => return 1,
+    }
+    match jwt.jwks_hmac(leaked) {
         Error(PrivateKey) => 0,
-        _ => 1,
+        _ => 2,
     }
 }
 
@@ -484,7 +512,7 @@ fn rsa_jwk(e: String) -> String {
 // expect: run jwt_rsa_exponent_law() = 0
 fn jwt_rsa_exponent_law() -> u64 {
     for e in["AQ", "BA"] {
-        match jwt.jwk(rsa_jwk(e)) {
+        match jwt.jwk_public(rsa_jwk(e)) {
             Error(BadKey) => {},
             _ => return 1,
         }
@@ -623,12 +651,13 @@ fn jwt_jwk_key_ops_law() -> u64 {
     for fields in["{\"key_ops\":[\"verify\",\"verify\"],",
         "{\"use\":\"sig\",\"key_ops\":[\"verify\",\"decrypt\"],",
         "{\"use\":\"enc\",\"key_ops\":[\"verify\"],"] {
-        match jwt.jwk(jwk_with_metadata(fields)) {
+        match jwt.jwk_public(jwk_with_metadata(fields)) {
             Error(BadKey) => {},
             _ => return 1,
         }
     }
-    let Ok(_) = jwt.jwk(jwk_with_metadata("{\"use\":\"sig\",\"key_ops\":[\"verify\"],")) else {
+    let Ok(_) = jwt.jwk_public(jwk_with_metadata(
+        "{\"use\":\"sig\",\"key_ops\":[\"verify\"],")) else {
         return 2
     }
     0
@@ -667,14 +696,14 @@ fn jwt_json_depth_law() -> u64 {
     let Ok(_) = jwt.sign_jws(hs, mut token, nested_header(127), b"") else {
         return 1
     }
-    let Ok(_) = jwt.jwks(nested_set(125)) else {
+    let Ok(_) = jwt.jwks_public(nested_set(125)) else {
         return 2
     }
     match jwt.sign_jws(hs, mut token, nested_header(128), b"") {
         Error(Malformed(Json)) => {},
         _ => return 3,
     }
-    match jwt.jwks(nested_set(126)) {
+    match jwt.jwks_public(nested_set(126)) {
         Error(Malformed(Json)) => 0,
         _ => 4,
     }
@@ -719,8 +748,10 @@ fn jwt_b64_header_law() -> u64 {
 
 // expect: run jwt_set_allowlist_law() = 0
 fn jwt_set_allowlist_law() -> u64 {
-    let empty = result.unwrap(jwt.jwks("{\"keys\":[]}"))
-    match jws_error(jwt.verify_jws_in(A1, jwt.allow(Rs256), empty)) {
+    let empty = result.unwrap(jwt.jwks_hmac("{\"keys\":[]}"))
+    let mut r = rules(A1_EXP - 1, 0, None, None)
+    r.allow = jwt.allow(Rs256)
+    match jwt_error(jwt.verify_jwt_hmac(A1, r, empty)) {
         Some(UnsupportedAlg) => 0,
         _ => 1,
     }
@@ -735,7 +766,7 @@ fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
     }
     let accept = jwt.allow(alg)
     let key = jwt.hmac_key(seal(clone(list.slice(raw, 0, minimum)), "verify"))
-    let Ok(_) = jwt.verify_jws(token, accept, key) else {
+    let Ok(_) = jwt.verify_jws_hmac(token, accept, key) else {
         return 2
     }
     for n in[0u64, minimum - 1] {
@@ -747,7 +778,7 @@ fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
             _ => return 3,
         }
         let short_key = jwt.hmac_key(seal(clone(list.slice(raw, 0, n)), "verify"))
-        match jws_error(jwt.verify_jws(token, accept, short_key)) {
+        match jws_error(jwt.verify_jws_hmac(token, accept, short_key)) {
             Some(BadKey) => {},
             _ => return 4,
         }
@@ -842,8 +873,8 @@ fn reviewed_jwt_case(take raw: Bytes) -> (u8, String) {
     let Ok(token) = string.from_utf8(take raw) else {
         return (8u8, string.new())
     }
-    let jws = jwt.verify_jws(token, jwt.allow(Hs256), hs_key())
-    let checked = jwt.verify_jwt(token, rules(REVIEWED_JWT_NOW, 0, None, None), hs_key())
+    let jws = jwt.verify_jws_hmac(token, jwt.allow(Hs256), hs_key())
+    let checked = jwt.verify_jwt_hmac(token, rules(REVIEWED_JWT_NOW, 0, None, None), hs_keys())
     match (take jws, take checked) {
         (Error(a), Error(b)) => if reviewed_jwt_class(a) == reviewed_jwt_class(b) {
             (reviewed_jwt_class(a), string.new())

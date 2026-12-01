@@ -632,7 +632,7 @@ const place = await openPlace('/hirsel', {
 await place.whenReady();
 ```
 
-The Place configures `auth.scoped_credential` with its verification key, the
+The Place configures `auth.scoped_credential` with its public verification key, the
 signer's algorithm and the exact issuer, audience and action for this endpoint.
 Its `bind_app` uses the returned `Session` to choose the Caller and forwards the
 Session's expiry to the Runner. The token's end bounds only when the token is accepted at Hello.

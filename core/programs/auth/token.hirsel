@@ -59,9 +59,9 @@ pub fn scoped_expiry(access: Scoped) -> u64 {
     access.expires_at_ms
 }
 
-pub fn verify_scoped(token: String, key: std.jwt.Key, alg: std.jwt.Alg, scope: Scope,
+pub fn verify_scoped(token: String, key: std.jwt.PublicKey, alg: std.jwt.Alg, scope: Scope,
     now_ms: u64) -> Result[Scoped, Error] {
-    let verified = std.jwt.verify_jws(token, std.jwt.allow(alg), key) ?=> |_| Rejected
+    let verified = std.jwt.verify_jws_public(token, std.jwt.allow(alg), key) ?=> |_| Rejected
     if verified.header.typ != Some("hirsel-scope-v1") || !scope_valid(scope) {
         return Error(Rejected)
     }
@@ -78,7 +78,7 @@ pub fn verify_scoped(token: String, key: std.jwt.Key, alg: std.jwt.Alg, scope: S
 }
 
 pub opaque type ScopedVerifier: send {
-    key: std.jwt.Key,
+    key: std.jwt.PublicKey,
     alg: std.jwt.Alg,
     scope: Scope
 }
@@ -93,7 +93,7 @@ pub type ScopedCredential: send {
 /// The app passes the current wall time in milliseconds and receives either
 /// the verified Session or `Rejected` (J5, WebSocket Close 1008). The token's end bounds
 /// only admission; the returned Session keeps its own expiry for the bound wire.
-pub fn scoped_credential(take key: std.jwt.Key, alg: std.jwt.Alg, take scope: Scope) ->
+pub fn scoped_credential(take key: std.jwt.PublicKey, alg: std.jwt.Alg, take scope: Scope) ->
     ScopedCredential {
     ScopedCredential(verifier: ScopedVerifier(key: take key, alg: alg, scope: take scope),
         bind: code.describe(scoped_session))

@@ -64,30 +64,31 @@ type Family: key = Mac | RsaKey | EcKey | OkpKey
 
 type PublicMaterial: shareable + send = EdPoint(Bytes) | EcPoint(Bytes) | RsaPublic(Bytes, Bytes)
 
-type Material: send = MacKey(Secret) | Asymmetric(PublicMaterial)
-
-type PublicKey: shareable + send {
+/// A public verification key (Ed25519, P-256 or RSA): its material, whose
+/// family fixes which algorithms can use it, an optional pinned algorithm and an
+/// optional key id. Verifying with it needs no authority.
+pub opaque type PublicKey: shareable + send {
     material: PublicMaterial,
     alg: Option[Alg],
     kid: Option[String]
 }
 
-/// A verification key: its material, the family that fixes which algorithms
-/// can use it, an optional pinned algorithm and an optional key id.
-pub opaque type Key: send {
-    material: Material,
+/// A JWK Set's public signature keys, in document order.
+pub opaque type PublicKeys: shareable + send {
+    keys: List[PublicKey]
+}
+
+/// An HMAC verification key: a Secret with the `mac` or `verify` use, an
+/// optional pinned algorithm and an optional key id.
+pub opaque type HmacKey: send {
+    key: Secret,
     alg: Option[Alg],
     kid: Option[String]
 }
 
-/// A JWK Set's signature keys, in document order.
-pub opaque type KeySet: send {
-    keys: List[Key]
-}
-
-/// A JWK Set's public signature keys, in document order.
-pub opaque type PublicKeys: shareable + send {
-    keys: List[PublicKey]
+/// HMAC verification keys, in order.
+pub opaque type HmacKeys: send {
+    keys: List[HmacKey]
 }
 
 /// A signing key: the algorithm its Secret signs with, and an optional kid.
@@ -182,8 +183,8 @@ fn allowed(accept: Allow, a: Alg) -> bool {
 }
 
 /// An HMAC key. Its Secret needs the `mac` or `verify` use.
-pub fn hmac_key(take key: Secret) -> Key {
-    Key(material: MacKey(take key), alg: None, kid: None)
+pub fn hmac_key(take key: Secret) -> HmacKey {
+    HmacKey(key: take key, alg: None, kid: None)
 }
 
 fn ed_y_is(point: Bytes, y: Bytes) -> bool {
@@ -209,8 +210,8 @@ fn invalid_ed_y(x: Bytes) -> bool {
 }
 
 /// An Ed25519 public key: 32 bytes (RFC 8032 section 5.1.5), excluding small-order points.
-pub fn ed25519_key(take x: Bytes) -> Result[Key, Error] {
-    Ok(Key(material: Asymmetric(ed25519_material(take x)?), alg: None, kid: None))
+pub fn ed25519_key(take x: Bytes) -> Result[PublicKey, Error] {
+    Ok(PublicKey(material: ed25519_material(take x)?, alg: None, kid: None))
 }
 
 fn ed25519_material(take x: Bytes) -> Result[PublicMaterial, Error] {
@@ -221,8 +222,8 @@ fn ed25519_material(take x: Bytes) -> Result[PublicMaterial, Error] {
 }
 
 /// A P-256 public key from its 32-byte affine coordinates.
-pub fn p256_key(x: Bytes, y: Bytes) -> Result[Key, Error] {
-    Ok(Key(material: Asymmetric(p256_material(x, y)?), alg: None, kid: None))
+pub fn p256_key(x: Bytes, y: Bytes) -> Result[PublicKey, Error] {
+    Ok(PublicKey(material: p256_material(x, y)?, alg: None, kid: None))
 }
 
 fn p256_material(x: Bytes, y: Bytes) -> Result[PublicMaterial, Error] {
@@ -238,8 +239,8 @@ fn p256_material(x: Bytes, y: Bytes) -> Result[PublicMaterial, Error] {
 
 /// An RSA public key: minimal unsigned big-endian modulus of 2048 to 8192
 /// bits and exponent of at most 4 bytes (RFC 7518 sections 3.3 and 6.3.1).
-pub fn rsa_key(take n: Bytes, take e: Bytes) -> Result[Key, Error] {
-    Ok(Key(material: Asymmetric(rsa_material(take n, take e)?), alg: None, kid: None))
+pub fn rsa_key(take n: Bytes, take e: Bytes) -> Result[PublicKey, Error] {
+    Ok(PublicKey(material: rsa_material(take n, take e)?, alg: None, kid: None))
 }
 
 fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] {
@@ -255,19 +256,11 @@ fn rsa_material(take n: Bytes, take e: Bytes) -> Result[PublicMaterial, Error] {
     Ok(RsaPublic(take n, take e))
 }
 
-/// The same key with kid set.
-pub fn with_kid(take k: Key, take kid: String) -> Key {
+/// The same HMAC key with kid set, for selection from HmacKeys.
+pub fn with_kid(take k: HmacKey, take kid: String) -> HmacKey {
     let mut out = take k
     out.kid = Some(take kid)
     out
-}
-
-/// The key's kid, if any.
-pub fn key_id(k: Key) -> Option[View[String]] in k {
-    match view k.kid {
-        Some(s) => Some(s),
-        None => None,
-    }
 }
 
 /// A signer for alg. The Secret holds an HMAC key with the `mac` use for
@@ -435,20 +428,14 @@ fn verify_public_signature(m: PublicMaterial, pin: Option[Alg], token: String, p
     })
 }
 
-fn verify_with(token: String, take parts: Compact, k: Key) -> Result[Jws, Error] {
+fn verify_hmac_signature(k: HmacKey, token: String, parts: Compact) -> Result[bool, Error] {
     let alg = parts.header.alg
-    let good = match view k.material {
-        MacKey(s) => {
-            let Some((mac, _)) = jws_mac(alg) else {
-                return Error(WrongKey)
-            }
-            admit_key(alg, Mac, k.alg)?
-            let input = list.slice(string.as_bytes(token), 0, parts.signed)
-            secret.jws_hmac_verify(s, mac, input, parts.signature) ?=> jws_mac_error
-        },
-        Asymmetric(m) => verify_public_signature(m, k.alg, token, parts)?,
+    let Some((mac, _)) = jws_mac(alg) else {
+        return Error(WrongKey)
     }
-    checked_jws(take parts, good)
+    admit_key(alg, Mac, k.alg)?
+    let input = list.slice(string.as_bytes(token), 0, parts.signed)
+    Ok(secret.jws_hmac_verify(k.key, mac, input, parts.signature) ?=> jws_mac_error)
 }
 
 fn checked_jws(take parts: Compact, good: bool) -> Result[Jws, Error] {
@@ -459,31 +446,26 @@ fn checked_jws(take parts: Compact, good: bool) -> Result[Jws, Error] {
     Ok(Jws(header: take header, payload: take payload))
 }
 
-/// Verifies a compact JWS with one key. The header's alg must be in allow and
-/// in the key's family (and equal its pinned alg). Alloc: the decoded parts.
-pub fn verify_jws(token: String, accept: Allow, k: Key) -> Result[Jws, Error] {
+/// Verifies a compact JWS with one public key. The header's alg must be in allow
+/// and in the key's family (and equal its pinned alg). Reaches no Secret.
+/// Alloc: the decoded parts.
+pub fn verify_jws_public(token: String, accept: Allow, k: PublicKey) -> Result[Jws, Error] {
     let parts = allowed_compact(token, accept)?
-    verify_with(token, take parts, k)
+    let good = verify_public_signature(k.material, k.alg, token, parts)?
+    checked_jws(take parts, good)
 }
 
-/// Verifies a compact JWS with the one key of set that its header's kid picks
-/// (find's rule).
-pub fn verify_jws_in(token: String, accept: Allow, keys: KeySet) -> Result[Jws, Error] {
+/// Verifies a compact JWS with one HMAC key, as verify_jws_public but through the
+/// Secret's `jws_hmac_verify`. Alloc: the decoded parts.
+pub fn verify_jws_hmac(token: String, accept: Allow, k: HmacKey) -> Result[Jws, Error] {
     let parts = allowed_compact(token, accept)?
-    let k = find(keys, parts.header.kid)?
-    verify_with(token, take parts, k)
+    let good = verify_hmac_signature(k, token, parts)?
+    checked_jws(take parts, good)
 }
 
-/// The one key whose kid equals kid. A missing kid picks the only key of a
-/// one-key set. No match is NoKey; two matches, or no kid with more than one
-/// key, is AmbiguousKey. Keys are never tried in turn.
-pub fn find(keys: KeySet, kid: Option[String]) -> Result[View[Key], Error] in keys {
-    let i = find_index(keys.keys, kid, fn(k: Key, want: String) -> bool {
-        is(k.kid, want)
-    })?
-    Ok(view keys.keys[i])
-}
-
+// The one key whose kid equals kid. A missing kid picks the only key of a
+// one-key set. No match is NoKey; two matches, or no kid with more than one
+// key, is AmbiguousKey. Keys are never tried in turn.
 fn find_index[T](keys: List[T], kid: Option[String], matches: scoped fn(T, String) -> bool) ->
     Result[u64, Error] {
     let n = list.len(keys)
@@ -653,19 +635,23 @@ fn finish_jwt(take jws: Jws, r: Rules) -> Result[Jwt, Error] {
     Ok(Jwt(header: take header, claims: take claims))
 }
 
-/// Verifies a JWT with one key: the signature as verify_jws, then the claims
-/// against r. Claims are read only after the signature verifies.
-pub fn verify_jwt(token: String, r: Rules, k: Key) -> Result[Jwt, Error] {
-    finish_jwt(verify_jws(token, r.allow, k)?, r)
+/// Verifies a JWT with the HMAC key that the header's kid selects (the same rule
+/// as verify_jwt_public), then its claims against r. Claims are read only after
+/// the signature verifies.
+pub fn verify_jwt_hmac(token: String, r: Rules, keys: HmacKeys) -> Result[Jwt, Error] {
+    let parts = allowed_compact(token, r.allow)?
+    let i = find_index(keys.keys, parts.header.kid, fn(k: HmacKey, want: String) -> bool {
+        is(k.kid, want)
+    })?
+    let good = verify_hmac_signature(view keys.keys[i], token, parts)?
+    finish_jwt(checked_jws(take parts, good)?, r)
 }
 
-/// verify_jwt with the key of set that the header's kid picks.
-pub fn verify_jwt_in(token: String, r: Rules, keys: KeySet) -> Result[Jwt, Error] {
-    finish_jwt(verify_jws_in(token, r.allow, keys)?, r)
-}
-
-/// Verifies a JWT with the public key selected by find's kid rule.
-/// Claims are read only after the signature verifies.
+/// Verifies a JWT with the public key that the header's kid selects: a token kid
+/// picks the one key with that kid, and a token without kid picks the only key of
+/// a one-key set. No match is NoKey; two matches, or no kid with more than one
+/// key, is AmbiguousKey. Keys are never tried in turn. Claims are read only after
+/// the signature verifies. Reaches no Secret.
 pub fn verify_jwt_public(token: String, r: Rules, keys: PublicKeys) -> Result[Jwt, Error] {
     let parts = allowed_compact(token, r.allow)?
     let i = find_index(keys.keys, parts.header.kid, fn(k: PublicKey, want: String) -> bool {
@@ -938,16 +924,21 @@ fn jwk_public_key(take j: JwkSeen, pin: Option[Alg]) -> Result[Option[PublicKey]
     Ok(Some(PublicKey(material: take material, alg: pin, kid: take kid)))
 }
 
-fn jwk_key(take j: JwkSeen) -> Result[Option[Key], Error] {
+fn jwk_public_usable(take j: JwkSeen) -> Result[Option[PublicKey], Error] {
+    let Some(pin) = jwk_policy(j, true)? else {
+        return Ok(None)
+    }
+    jwk_public_key(take j, pin)
+}
+
+// Admission (duplicates, private members, key_ops) applies to every member;
+// a usable non-"oct" key is then left out.
+fn jwk_hmac_key(take j: JwkSeen) -> Result[Option[HmacKey], Error] {
     let Some(pin) = jwk_policy(j, false)? else {
         return Ok(None)
     }
     if !is(j.kty, "oct") {
-        let Some(take k) = jwk_public_key(take j, pin)? else {
-            return Ok(None)
-        }
-        let PublicKey(material: material, alg: alg, kid: kid) = take k
-        return Ok(Some(Key(material: Asymmetric(take material), alg: alg, kid: take kid)))
+        return Ok(None)
     }
     let JwkSeen(kty: _, crv: _, alg: _, usage: _, ops: _, kid: kid, x: _, y: _, n: _, e: _, k: k,
         private: _, dup: _, names: _) = take j
@@ -963,24 +954,35 @@ fn jwk_key(take j: JwkSeen) -> Result[Option[Key], Error] {
         return Error(BadKey)
     }
     match secret.seal(take raw, "verify") {
-        Ok(take sealed) => Ok(Some(Key(material: MacKey(take sealed), alg: pin, kid: take kid))),
+        Ok(take sealed) => Ok(Some(HmacKey(key: take sealed, alg: pin, kid: take kid))),
         Error(_) => Error(BadKey),
     }
 }
 
-/// Parses one public JWK (RSA, EC P-256, OKP Ed25519) or HMAC JWK ("oct",
-/// whose k is sealed as a Secret with the `verify` use). A key for another
-/// use or algorithm is UnsupportedKey; private members are PrivateKey.
-pub fn jwk(text: String) -> Result[Key, Error] {
+fn read_jwk[T](text: String, decode: scoped fn(take JwkSeen) -> Result[Option[T], Error]) -> Result[
+    T, Error] {
     if string.byte_len(text) > MAX_JWKS {
         return Error(Malformed(Size))
     }
     let seen = decode_object(text, read_jwk_seen)?
-    let usable = jwk_key(take seen)?
+    let usable = decode(take seen)?
     match take usable {
         Some(take k) => Ok(take k),
         None => Error(UnsupportedKey),
     }
+}
+
+/// Parses one public JWK (RSA, EC P-256, OKP Ed25519). An "oct" key, or a key
+/// for another use or algorithm, is UnsupportedKey; private members are PrivateKey.
+pub fn jwk_public(text: String) -> Result[PublicKey, Error] {
+    read_jwk(text, jwk_public_usable)
+}
+
+/// Parses one HMAC JWK ("oct"), whose k is sealed as a Secret with the `verify`
+/// use. Any other key type, use or algorithm is UnsupportedKey; private members
+/// are PrivateKey.
+pub fn jwk_hmac(text: String) -> Result[HmacKey, Error] {
+    read_jwk(text, jwk_hmac_key)
 }
 
 type SetSeen {
@@ -1031,32 +1033,23 @@ fn read_jwks[T](text: String, decode: scoped fn(take JwkSeen) -> Result[Option[T
     Ok(take keys)
 }
 
-/// Parses a JWK Set. Keys this module cannot use for JWS verification are
-/// left out (RFC 7517 section 5); any malformed or private key fails the set.
-pub fn jwks(text: String) -> Result[KeySet, Error] {
-    Ok(KeySet(keys: read_jwks(text, jwk_key)?))
-}
-
-/// Parses a public JWK Set. Any "oct" key fails the document, even if its
-/// metadata would otherwise exclude it from verification.
+/// Parses a public JWK Set. Keys this module cannot use for JWS verification are
+/// left out (RFC 7517 section 5); any malformed or private key fails the set, and
+/// so does any "oct" key, even if its metadata would otherwise exclude it.
 pub fn jwks_public(text: String) -> Result[PublicKeys, Error] {
-    let keys = read_jwks(text, fn(take j: JwkSeen) -> Result[Option[PublicKey], Error] {
-        let Some(pin) = jwk_policy(j, true)? else {
-            return Ok(None)
-        }
-        jwk_public_key(take j, pin)
-    })?
-    Ok(PublicKeys(keys: take keys))
+    Ok(PublicKeys(keys: read_jwks(text, jwk_public_usable)?))
 }
 
-/// A set of keys the caller built, such as sealed HMAC keys, in order for find.
-pub fn key_set(take keys: List[Key]) -> KeySet {
-    KeySet(keys: take keys)
+/// Parses an HMAC JWK Set: its usable "oct" keys, each sealed as jwk_hmac seals
+/// one. Other keys are left out; any malformed or private key fails the set.
+pub fn jwks_hmac(text: String) -> Result[HmacKeys, Error] {
+    Ok(HmacKeys(keys: read_jwks(text, jwk_hmac_key)?))
 }
 
-/// The number of usable keys in the set.
-pub fn len(keys: KeySet) -> u64 {
-    list.len(keys.keys)
+/// HMAC keys the caller built, such as several with_kid(hmac_key(s), kid), in
+/// the order verify_jwt_hmac selects among them.
+pub fn hmac_keys(take keys: List[HmacKey]) -> HmacKeys {
+    HmacKeys(keys: take keys)
 }
 
 /// The number of usable public keys in the set.

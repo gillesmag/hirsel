@@ -154,34 +154,48 @@ fn restored_cookie(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), stor
     store.close(take restored)
 }
 
+// The public half of passkey-law's ED_PRIVATE (RFC 8032 section 5.1.5 of seed 00..1f).
+const SCOPED_PUBLIC: String = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+
+// RFC 8037 A.1's private key: a second signer whose tokens SCOPED_PUBLIC refuses.
+const OTHER_PRIVATE: String =
+    "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+
+fn scoped_signer(r: Random, pkcs8: String) -> std.jwt.Signer {
+    std.jwt.signer(EdDsa, r, result.unwrap(secret.seal(unhex(pkcs8), "sign(ed25519)")))
+}
+
+fn scoped_public() -> std.jwt.PublicKey {
+    result.unwrap(std.jwt.ed25519_key(unhex(SCOPED_PUBLIC)))
+}
+
 @test
 fn scoped_token_limits(r: Random) -> Result[(), ()] {
-    let key = b"0123456789abcdef0123456789abcdef"
-    let signing = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(key), "mac")))
-    let checking = std.jwt.hmac_key(result.unwrap(secret.seal(clone(key), "verify")))
+    let signing = scoped_signer(r, ED_PRIVATE)
+    let checking = scoped_public()
     let principal = auth.Session(origin: store.StoreId(hi: 11, lo: 22), id: "session",
         subject: b"actor", expires_at_ms: 999999, renewed_at_ms: 0)
     let scope = auth.Scope(issuer: "issuer", audience: "recipient", action: "read")
-    if let Ok(_) = auth.mint_scoped(signing, Hs256, scope, principal, 1000, 300001) {
+    if let Ok(_) = auth.mint_scoped(signing, EdDsa, scope, principal, 1000, 300001) {
         fail("mint exceeded 300 seconds")
     }
-    let token = result.unwrap(auth.mint_scoped(signing, Hs256, scope, principal, 1000, 300000))
-    let active = result.unwrap(auth.verify_scoped(token, checking, Hs256, scope, 300999))
+    let token = result.unwrap(auth.mint_scoped(signing, EdDsa, scope, principal, 1000, 300000))
+    let active = result.unwrap(auth.verify_scoped(token, checking, EdDsa, scope, 300999))
     if auth.scoped_subject(active) != b"actor" || auth.scoped_expiry(active) != 301000 {
         fail("scoped identity")
     }
-    if let Ok(_) = auth.verify_scoped(token, checking, Hs256, scope, 301000) {
+    if let Ok(_) = auth.verify_scoped(token, checking, EdDsa, scope, 301000) {
         fail("expiry inclusive")
     }
     let wrong = auth.Scope(issuer: "issuer", audience: "elsewhere", action: "read")
-    if let Ok(_) = auth.verify_scoped(token, checking, Hs256, wrong, 1000) {
+    if let Ok(_) = auth.verify_scoped(token, checking, EdDsa, wrong, 1000) {
         fail("wrong audience")
     }
     Ok(())
 }
 
 type ScopedBindSeed: send {
-    key: Secret,
+    key: Bytes,
     clock: Clock
 }
 
@@ -196,8 +210,8 @@ fn read_scope() -> auth.Scope {
 
 fn scoped_bind_mint(seed: ScopedBindSeed, _tables: (), _request: ()) -> Result[ScopedBindGrant,
     Capacity] {
-    let key = std.jwt.hmac_key(secret.share(seed.key))
-    Ok(ScopedBindGrant(token: auth.scoped_credential(take key, Hs256, read_scope()),
+    let key = result.unwrap(std.jwt.ed25519_key(clone(seed.key)))
+    Ok(ScopedBindGrant(token: auth.scoped_credential(take key, EdDsa, read_scope()),
         clock: seed.clock))
 }
 
@@ -229,20 +243,18 @@ fn scoped_bind_schema(mut _d: store.Declare) -> Result[(), store.Error] {
 fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
     let (time, take h) = provide.clock(0u64, 2000u64)
     let mut hand = take h
-    let raw = b"0123456789abcdef0123456789abcdef"
-    let signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(raw), "mac")))
-    let other_signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(
-        b"fedcba9876543210fedcba9876543210", "mac")))
-    let seed = ScopedBindSeed(key: result.unwrap(secret.seal(clone(raw), "verify")), clock: time)
+    let signer = scoped_signer(r, ED_PRIVATE)
+    let other_signer = scoped_signer(r, OTHER_PRIVATE)
+    let seed = ScopedBindSeed(key: unhex(SCOPED_PUBLIC), clock: time)
     let principal = auth.Session(origin: store.StoreId(hi: 11u64, lo: 22u64), id: "session",
         subject: b"actor", expires_at_ms: 9000u64, renewed_at_ms: 0u64)
     let scope = read_scope()
     let wrong_scope = auth.Scope(issuer: "source", audience: "target", action: "write")
-    let valid = result.unwrap(auth.mint_scoped(signer, Hs256, scope, principal, 1000u64, 2000u64))
-    let expired = result.unwrap(auth.mint_scoped(signer, Hs256, scope, principal, 1000u64, 1000u64))
-    let wrong_action = result.unwrap(auth.mint_scoped(signer, Hs256, wrong_scope, principal,
+    let valid = result.unwrap(auth.mint_scoped(signer, EdDsa, scope, principal, 1000u64, 2000u64))
+    let expired = result.unwrap(auth.mint_scoped(signer, EdDsa, scope, principal, 1000u64, 1000u64))
+    let wrong_action = result.unwrap(auth.mint_scoped(signer, EdDsa, wrong_scope, principal,
         1000u64, 2000u64))
-    let wrong_key = result.unwrap(auth.mint_scoped(other_signer, Hs256, scope, principal, 1000u64,
+    let wrong_key = result.unwrap(auth.mint_scoped(other_signer, EdDsa, scope, principal, 1000u64,
         2000u64))
     let grant = result.unwrap(scoped_bind_mint(seed, (), ()))
     let session = result.unwrap((code.callable(grant.token.bind))(grant.token.verifier,

@@ -44,13 +44,12 @@ fn scoped_invalidation(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Er
         fail("source session")
     }
     let notice = auth.Invalidation(origin: store.identity(source), id: clone(result_row.value.id))
-    let key = b"0123456789abcdef0123456789abcdef"
-    let signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(key), "mac")))
-    let verifier = std.jwt.hmac_key(result.unwrap(secret.seal(clone(key), "verify")))
+    let signer = scoped_signer(r, ED_PRIVATE)
+    let verifier = scoped_public()
     let scope = auth.Scope(issuer: "source", audience: "target", action: "read")
-    let token = result.unwrap(auth.mint_scoped(signer, Hs256, scope, result_row.value, host.wall_ms(
+    let token = result.unwrap(auth.mint_scoped(signer, EdDsa, scope, result_row.value, host.wall_ms(
         c), 30000))
-    let scoped_access = result.unwrap(auth.verify_scoped(token, verifier, Hs256, scope,
+    let scoped_access = result.unwrap(auth.verify_scoped(token, verifier, EdDsa, scope,
         host.wall_ms(c)))
     let mut target = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
         store.default_settings())))

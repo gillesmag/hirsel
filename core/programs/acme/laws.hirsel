@@ -219,13 +219,13 @@ fn open_jws(mut c: Ca, req: acme.Request) -> Result[Signed, acme.Response] {
     string.push(mut token, load)
     string.push(mut token, ".")
     string.push(mut token, sig)
-    let key = result.unwrap(std.jwt.jwk(KEY_JWK))
-    if let Error(_) = std.jwt.verify_jws(token, std.jwt.allow(Es256), key) {
+    let key = result.unwrap(std.jwt.jwk_public(KEY_JWK))
+    if let Error(_) = std.jwt.verify_jws_public(token, std.jwt.allow(Es256), key) {
         return Error(violate(mut c, "the signature does not verify under the account key"))
     }
     if let Some(sent) = view header.jwk {
-        let offered = result.unwrap(std.jwt.jwk(sent))
-        if let Error(_) = std.jwt.verify_jws(token, std.jwt.allow(Es256), offered) {
+        let offered = result.unwrap(std.jwt.jwk_public(sent))
+        if let Error(_) = std.jwt.verify_jws_public(token, std.jwt.allow(Es256), offered) {
             return Error(violate(mut c, "the jwk header is not the signing key"))
         }
     }

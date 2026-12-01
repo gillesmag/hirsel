@@ -745,6 +745,43 @@ fn package_l41_ceilings_share_one_image() {
     PackageLaw::pass(check("wide"));
 }
 
+/// L41 over std.jwt's key families. Bug (lane 6313): verify_jws took one key
+/// enum whose HMAC arm called secret.jws_hmac_verify, so a package that only
+/// checks Ed25519 tokens statically reached Secret and its row had to grant it.
+/// Oracle: verify_jws_public's body has no Secret operation, and the HMAC
+/// verifier's does, so only the second row is refused, naming Secret.
+#[test]
+fn package_l41_public_jws_verify_reaches_no_secret() {
+    let law = PackageLaw::new();
+    law.write(
+        "j/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"verify\"])\n",
+    );
+    let check = |call: &str, key: &str, alg: &str| {
+        law.library(
+            "j/verify",
+            "fixture.test/verify",
+            "1.0.0",
+            &format!(
+                "pub fn check(token: String, k: std.jwt.{key}) -> bool {{\n    match std.jwt.{call}(token, std.jwt.allow({alg}), k) {{\n        Ok(_) => true,\n        Error(_) => false,\n    }}\n}}\n"
+            ),
+            "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],",
+        );
+        law.app("j/app", "dependencies: [(\"verify\", Path(package: \"fixture.test/verify\", major: 1, path: \"../verify\", authority: []))],");
+        law.run(&["check", "j/app"])
+    };
+    PackageLaw::pass(check("verify_jws_public", "PublicKey", "EdDsa"));
+    let (status, _, stderr) = check("verify_jws_hmac", "HmacKey", "Hs256");
+    assert_eq!(status, Some(2), "{stderr}");
+    for want in [
+        "fixture.test/verify@1 reaches Secret",
+        "std@1/jwt/verify_jws_hmac",
+        "SecretJwsHmacVerify",
+    ] {
+        assert!(stderr.contains(want), "missing {want} in {stderr}");
+    }
+}
+
 /// LANG-7 across the files of one module and across a dependency's modules.
 /// Bugs (Fleet 8035 item 5, 8042 items 6 and 8, 8043 item 4): a duplicate in
 /// another file, a test source included, read as a collision with nothing; a

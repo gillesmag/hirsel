@@ -1650,7 +1650,7 @@ An Issuer specifies its expected issuer and audience strings, issuer byte, allow
 - `good_until_mono_ns`, from which the set is stale: the fetch's success reading plus `stale_ms`, a saturating sum;
 - `confirmed_until_mono_ns`, until which the set is known current: the fetch's success reading plus `every_ms + every_ms/10 + fetch_ms`, a saturating sum.
 
-Both are u64 max for a static set. `keys: None` means no set has been verified yet. The bind compares both itself, so the staleness bound holds even if the refresher is starved or has ended. `std.jwt` provides `PublicKeys: shareable + send`, built by `jwks_public(text)` from a JWK Set. It holds RSA, EC P-256 and Ed25519 public keys only; an `oct` member fails the document. `verify_jwt_public(token, r, keys)` behaves as `verify_jwt_in` does and uses `find`'s kid rule.
+Both are u64 max for a static set. `keys: None` means no set has been verified yet. The bind compares both itself, so the staleness bound holds even if the refresher is starved or has ended. `std.jwt` provides `PublicKeys: shareable + send`, built by `jwks_public(text)` from a JWK Set. It holds RSA, EC P-256 and Ed25519 public keys only; an `oct` member fails the document. `verify_jwt_public(token, r, keys)` and `verify_jwt_hmac(token, r, keys)` select one key by `kid` and apply the same claim checks.
 
 **Static source.** The document is parsed once by `verifier` and published once.
 
@@ -1670,7 +1670,7 @@ Both are u64 max for a static set. `keys: None` means no set has been verified y
 2. Strip an `Authorization` scheme. If the credential starts with `Bearer` followed by one space, with the scheme ASCII case-insensitive (RFC 6750 §2.1), drop that prefix. The SDK sends the bare compact token in Hello and `Bearer <token>` over HTTP, so one token gives one Caller on both transports (L29). If the rest is longer than `max_token` or is not ASCII, answer `Rejected`.
 3. Verify using the readings from step 1:
    - `now_secs = wall_ms / 1000` (floor), from the step 1 reading.
-   - Call `std.jwt.verify_jwt_public(token, Rules { allow, now_secs, leeway_secs: leeway_s, iss: Some(iss), aud: Some(aud), require_exp: true }, keys)`. For a `Mac` issuer, call `std.jwt.verify_jwt_in` with the same `Rules` over `std.jwt.key_set` of `with_kid(hmac_key(secret.share(k.key)), k.kid)` for each `k` in `g.mac`.
+   - Call `std.jwt.verify_jwt_public(token, Rules { allow, now_secs, leeway_secs: leeway_s, iss: Some(iss), aud: Some(aud), require_exp: true }, keys)`. For a `Mac` issuer, call `std.jwt.verify_jwt_hmac` with the same `Rules` over `std.jwt.hmac_keys` of `with_kid(hmac_key(secret.share(k.key)), k.kid)` for each `k` in `g.mac`.
    - The signature is checked first, with the header's `alg` in `allow` and in the key's family, and `crit` refused. The claims are read only after the signature verifies (`std.jwt`).
    - An unknown `kid` (`NoKey`) is `Rejected` while `mono_ns < s.confirmed_until_mono_ns`, otherwise `Unavailable`. `AmbiguousKey` is always `Rejected`.
    - When `issuer.typ` is `Some(t)`, the header's `typ` must equal `t`, ASCII case-insensitive, with `application/` prefixed to a value that has no `/` (RFC 7515 §4.1.9); otherwise `Rejected`.

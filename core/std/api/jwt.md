@@ -13,20 +13,24 @@ core `ed25519`, `p256` and `rsa` verifiers.
 ```
 pub type Alg: key = Hs256 | EdDsa | Es256 | Rs256 | Hs384 | Hs512
 pub type Allow: shareable + send { first: Alg, rest: List[Alg] }
+pub opaque type PublicKey: shareable + send
 pub opaque type PublicKeys: shareable + send
+pub opaque type HmacKey: send
+pub opaque type HmacKeys: send
 pub type Error = Malformed(Fault) | UnsupportedAlg | UnsupportedCrit | WrongKey
     | BadSignature | Expired | NotYetValid | Mismatch(Claim) | NoKey | AmbiguousKey
     | BadKey | UnsupportedKey | PrivateKey | Denied | Sign(KeyError)
-pub fn verify_jws(token: String, accept: Allow, k: Key) -> Result[Jws, Error]
-pub fn verify_jwt(token: String, r: Rules, k: Key) -> Result[Jwt, Error]
-pub fn verify_jws_in / verify_jwt_in(..., keys: KeySet)
+pub fn verify_jws_public(token: String, accept: Allow, k: PublicKey) -> Result[Jws, Error]
 pub fn verify_jwt_public(token: String, r: Rules, keys: PublicKeys) -> Result[Jwt, Error]
+pub fn verify_jws_hmac(token: String, accept: Allow, k: HmacKey) -> Result[Jws, Error]
+pub fn verify_jwt_hmac(token: String, r: Rules, keys: HmacKeys) -> Result[Jwt, Error]
 pub fn sign_jws(s: Signer, mut out: String, header: String, payload: Bytes) -> Result[(), Error]
 pub fn sign_jwt(s: Signer, mut out: String, claims: String) -> Result[(), Error]
-pub fn jwk(text: String) -> Result[Key, Error]
-pub fn jwks(text: String) -> Result[KeySet, Error]
-pub fn key_set(take keys: List[Key]) -> KeySet
+pub fn jwk_public(text: String) -> Result[PublicKey, Error]
 pub fn jwks_public(text: String) -> Result[PublicKeys, Error]
+pub fn jwk_hmac(text: String) -> Result[HmacKey, Error]
+pub fn jwks_hmac(text: String) -> Result[HmacKeys, Error]
+pub fn hmac_keys(take keys: List[HmacKey]) -> HmacKeys
 pub fn public_len(keys: PublicKeys) -> u64
 ```
 
@@ -51,11 +55,13 @@ Each invariant is a property of the types, not a caller's discipline.
    least one `Alg` by construction. `Alg` has no `none` variant, so a header naming `none`
    (or any other name) gives `UnsupportedAlg` before a key is touched. An algorithm missing
    from the allowlist gives `UnsupportedAlg` too.
-2. **Keys carry their family.** A `Key` is opaque and built only by `hmac_key`,
-   `ed25519_key`, `p256_key`, `rsa_key`, `jwk` or `jwks`. Each records its family (MAC, RSA,
-   EC or OKP) and, from a JWK `alg`, an optional pinned algorithm. A header whose algorithm
-   is of another family, or differs from the pin, gives `WrongKey`. An RSA public key can
-   therefore never be used as an HMAC key, the RFC 8725 §2.1 confusion.
+2. **Keys carry their family.** A `PublicKey` is opaque and built only by `ed25519_key`,
+   `p256_key`, `rsa_key`, `jwk_public` or `jwks_public`; an `HmacKey` only by `hmac_key`,
+   `jwk_hmac` or `jwks_hmac`. The public and HMAC verifiers take only their own key type,
+   so an RSA public key can never be used as an HMAC key, the RFC 8725 §2.1 confusion.
+   Each key also records its family (RSA, EC or OKP) and, from a JWK `alg`, an optional
+   pinned algorithm. A header whose algorithm is of another family, or differs from the
+   pin, gives `WrongKey`.
 3. **Constant-time MAC.** The runtime checks HMAC tags against `Secret` keys.
    It requires the key minimum in the table for both signing and verification.
    An undersized key gives `BadKey`. Signing requires the `mac` use. A JWK `oct`
@@ -71,7 +77,7 @@ Each invariant is a property of the types, not a caller's discipline.
      says a recipient that does not identify itself with a value in `aud` must reject it.
    Leeway is added to the trusted clock with saturation, so no claim value can overflow it.
    NumericDate values must be non-negative integers; fractions and negatives are `Malformed(Json)`.
-5. **One key per `kid`.** `find`, `verify_*_in` and `verify_jwt_public` select exactly one key. Two keys with
+5. **One key per `kid`.** `verify_jwt_public` and `verify_jwt_hmac` select exactly one key. Two keys with
    the token's `kid` give `AmbiguousKey`; no match gives `NoKey`. A token without `kid`
    selects the set's only key, and is `AmbiguousKey` when the set holds more than one.
    An empty set gives `NoKey`.
@@ -89,20 +95,23 @@ header has been fully admitted, and claims are read only after the signature ver
 
 ## Keys
 
-- `jwk` reads one key; `jwks` reads `{"keys": [...]}`. A JWK whose `use` is not
-  `sig`, whose `key_ops` lacks `verify`, or whose `kty`, `crv` or `alg` this module does
-  not use is skipped by `jwks` (RFC 7517 §5) and is `UnsupportedKey` from `jwk`.
-  Duplicate `key_ops` entries or operations inconsistent with `use` give `BadKey`.
-- `key_set` makes a `KeySet` of keys the caller built, in order, such as several
-  `with_kid(hmac_key(s), kid)` keys. It checks nothing itself: `find` refuses a repeated
-  or missing `kid` when a token selects among them (invariant 5).
-- `jwks_public` applies the same parsing rules and retains RSA, EC P-256 and
-  Ed25519 verification keys. An `oct` member gives `UnsupportedKey` for the
-  whole set, even when its algorithm or use would otherwise exclude it.
-  `public_len` counts usable keys, including zero for an empty or fully skipped set.
-- `verify_jwt_public` applies the same allowlist, key family, signature and
-  claim checks as `verify_jwt_in`. The returned `Jwt` includes the protected
-  header's `typ` for callers that apply their own token-type policy.
+- `jwk_public` and `jwk_hmac` read one key; `jwks_public` and `jwks_hmac` read
+  `{"keys": [...]}`. A JWK whose `use` is not `sig`, whose `key_ops` lacks `verify`, or
+  whose `kty`, `crv` or `alg` this module does not use is skipped by a set reader
+  (RFC 7517 §5) and is `UnsupportedKey` from a single-key reader. Duplicate `key_ops`
+  entries or operations inconsistent with `use` give `BadKey`.
+- `jwk_public` and `jwks_public` retain RSA, EC P-256 and Ed25519 verification keys. An
+  `oct` key is `UnsupportedKey`, and an `oct` member gives `UnsupportedKey` for the whole
+  set, even when its algorithm or use would otherwise exclude it. `public_len` counts
+  usable keys, including zero for an empty or fully skipped set.
+- `jwk_hmac` reads one `oct` key and `jwks_hmac` retains a set's `oct` keys, skipping the
+  public ones; each is sealed with the `verify` use only.
+- `hmac_keys` makes `HmacKeys` of keys the caller built, in order, such as several
+  `with_kid(hmac_key(s), kid)` keys. It checks nothing itself: `verify_jwt_hmac` refuses a
+  repeated or missing `kid` when a token selects among them (invariant 5).
+- `verify_jwt_public` and `verify_jwt_hmac` apply the same allowlist, key family,
+  signature and claim checks. The returned `Jwt` includes the protected header's `typ`
+  for callers that apply their own token-type policy.
 - A JWK with private members (`d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`) is `PrivateKey`, and
   a set holding one is refused as a whole: a published key set that leaks a private key is
   a configuration error, not a key to skip.
@@ -123,8 +132,10 @@ the signing input is the appended header and payload segments, never what `out` 
 before. An error leaves `out` at its entry length. `alg_name(alg)` returns the
 algorithm's static spelling and allocates nothing.
 
-- **Authority.** Verification needs none. Signing and HMAC verification use the secret's
-  policy ([secrets](../../../docs/spec/tls.md#tls-5-secrets)).
+- **Authority.** `verify_jws_public`, `verify_jwt_public` and the public key readers
+  reach no `Secret`, so a package that only checks public-key tokens needs no grant.
+  `hmac_key`, `jwk_hmac`, `jwks_hmac`, the HMAC verifiers and signing reach `Secret` and
+  use the secret's policy ([secrets](../../../docs/spec/tls.md#tls-5-secrets)).
 - **Charging.** Work is linear in the token or set size; both are bounded above.
 - **Replay.** Parsing and public-key verification are pure. The `Secret` operations are
   provider operations and record their tag, verdict or signature, never the key.

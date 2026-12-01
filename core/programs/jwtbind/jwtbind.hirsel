@@ -480,12 +480,12 @@ fn typ_matches(want: Option[String], got: Option[String]) -> bool {
 }
 
 // A Mac issuer's keys as a std.jwt set, each picked by its kid.
-fn mac_set(keys: List[MacKey]) -> std.jwt.KeySet {
-    let mut out: List[std.jwt.Key] = list.with_capacity(list.len(keys))
+fn mac_set(keys: List[MacKey]) -> std.jwt.HmacKeys {
+    let mut out: List[std.jwt.HmacKey] = list.with_capacity(list.len(keys))
     for k in keys {
         list.push(mut out, std.jwt.with_kid(std.jwt.hmac_key(secret.share(k.key)), clone(k.kid)))
     }
-    std.jwt.key_set(take out)
+    std.jwt.hmac_keys(take out)
 }
 
 // §15.3. The first refusal is the answer; only a missing or stale set and a kid miss on an
@@ -523,7 +523,7 @@ pub fn bind(g: Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.Bi
         s.issuer.aud)), require_exp: true)
     let verified = match view s.keys {
         Some(keys) => std.jwt.verify_jwt_public(token, rules, keys),
-        None => std.jwt.verify_jwt_in(token, rules, mac_set(g.mac)),
+        None => std.jwt.verify_jwt_hmac(token, rules, mac_set(g.mac)),
     }
     let jwt = match take verified {
         Ok(take j) => take j,

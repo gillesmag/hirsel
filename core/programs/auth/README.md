@@ -47,7 +47,7 @@ type ReadGrant: send {
     clock: Clock
 }
 
-fn read_grant(take key: std.jwt.Key, clock: Clock) -> ReadGrant {
+fn read_grant(take key: std.jwt.PublicKey, clock: Clock) -> ReadGrant {
     let scope = auth.Scope(issuer: "accounts", audience: "library", action: "read")
     ReadGrant(token: auth.scoped_credential(take key, EdDsa, take scope), clock: clock)
 }
