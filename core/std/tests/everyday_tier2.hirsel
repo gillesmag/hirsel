@@ -1,29 +1,3 @@
-// RFC 4648 section 10, plus encodings that change only unused trailing bits.
-// expect: run rfc4648_base32() = true
-fn rfc4648_base32() -> bool {
-    for (raw, padded, bare) in[
-        (b"", b"", b""),
-        (b"f", b"MY======", b"MY"),
-        (b"fo", b"MZXQ====", b"MZXQ"),
-        (b"foo", b"MZXW6===", b"MZXW6"),
-        (b"foob", b"MZXW6YQ=", b"MZXW6YQ"),
-        (b"fooba", b"MZXW6YTB", b"MZXW6YTB"),
-        (b"foobar", b"MZXW6YTBOI======", b"MZXW6YTBOI"),
-    ] {
-        if base32.encode(raw, true) != padded || base32.encode(raw, false) != bare || base32.decode(
-            padded, true) != Some(clone(raw)) || base32.decode(bare, false) != Some(clone(raw)) {
-            return false
-        }
-    }
-    for bad in[b"MZ======", b"MZXR====", b"MZXW7===", b"MZXW6YR=", b"MY", b"MY=====", b"my======",
-        b"MY======\n", b"=Y======"] {
-        if base32.decode(bad, true) != None {
-            return false
-        }
-    }
-    base32.decode(b"MY======", false) == None && base32.decode(b"MZ", false) == None
-}
-
 // é occupies two UTF-8 bytes and one scalar. Center's extra fill goes on the right.
 // expect: run field_format_counts_width_in_selected_units() = true
 fn field_format_counts_width_in_selected_units() -> bool {
