@@ -70,13 +70,37 @@ fn window_settings(input: Bytes, now_ns: u64) -> Result[operator.BoundPlace, ope
     operator.read(input, recovery_settings_limits(), "wire.hcfg", "wire", declared, now_ns)
 }
 
+// The one setting a range refusal names; None for any other outcome or for several settings.
+fn sole_range(take ranges: List[operator.OutOfRange]) -> Option[operator.OutOfRange] {
+    let mut owned = take ranges
+    if list.len(owned) != 1u64 {
+        return None
+    }
+    list.pop(mut owned)
+}
+
+fn window_range(input: Bytes, now_ns: u64) -> Option[operator.OutOfRange] {
+    match window_settings(input, now_ns) {
+        Error(Range(ranges, ..)) => sole_range(take ranges),
+        _ => None,
+    }
+}
+
 @test
 fn call_window_call_range() -> Result[(), String] {
     let input =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0))))))"
-    match window_settings(input, 0u64) {
-        Error(Range(key, value: 0u64, min: 1u64, ..)) if key == "place.call_window.calls" => Ok(()),
-        _ => Error("a window without any call credit must refuse"),
+    match window_range(input, 0u64) {
+        Some(operator.OutOfRange(source: HostTemplate, key, value: 0u64, min: 1u64, ..)) if key ==
+            "place.call_window.calls" => (),
+        _ => return Error("a window without any call credit must refuse"),
+    }
+    // An omitted count binds the default, unlike the explicit zero above.
+    let omitted =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(item_bytes: Some(40))))))"
+    match window_settings(omitted, 0u64) {
+        Ok(settings) if operator.call_window(settings).calls == 4096u64 => Ok(()),
+        _ => Error("an omitted call count must bind the default window"),
     }
 }
 
@@ -84,8 +108,8 @@ fn call_window_call_range() -> Result[(), String] {
 fn call_window_codec_range() -> Result[(), String] {
     let input =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(4294967296))))))"
-    match window_settings(input, 0u64) {
-        Error(Range(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
+    match window_range(input, 0u64) {
+        Some(operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
         _ => Error("a share count wider than the hirsel.8 field must refuse"),
     }
@@ -95,9 +119,9 @@ fn call_window_codec_range() -> Result[(), String] {
 fn call_window_byte_floor() -> Result[(), String] {
     let input =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(1), item_bytes: Some(31))))))"
-    match window_settings(input, 0u64) {
-        Error(Range(key, value: 31u64, min: 32u64, ..)) if key == "place.call_window.item_bytes" =>
-            Ok(()),
+    match window_range(input, 0u64) {
+        Some(operator.OutOfRange(key, value: 31u64, min: 32u64, ..)) if key ==
+            "place.call_window.item_bytes" => Ok(()),
         _ => Error("a window smaller than a minimum Call frame must refuse"),
     }
 }
@@ -106,9 +130,9 @@ fn call_window_byte_floor() -> Result[(), String] {
 fn call_window_byte_ceiling() -> Result[(), String] {
     let input =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(item_bytes: Some(1844674407370956))))))"
-    match window_settings(input, 0u64) {
-        Error(Range(key, value: 1844674407370956u64, max: 1844674407370955u64, ..)) if key ==
-            "place.call_window.item_bytes" => Ok(()),
+    match window_range(input, 0u64) {
+        Some(operator.OutOfRange(key, value: 1844674407370956u64, max: 1844674407370955u64,
+            ..)) if key == "place.call_window.item_bytes" => Ok(()),
         _ => Error("the sum of all peer demands must fit the ledger's byte counter"),
     }
 }
@@ -117,8 +141,8 @@ fn call_window_byte_ceiling() -> Result[(), String] {
 fn call_window_reclaim_zero() -> Result[(), String] {
     let zero =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(reclaim_delay_ms: Some(0))))))"
-    match window_settings(zero, 0u64) {
-        Error(Range(key, value: 0u64, min: 1u64, ..)) if key ==
+    match window_range(zero, 0u64) {
+        Some(operator.OutOfRange(key, value: 0u64, min: 1u64, ..)) if key ==
             "place.call_window.reclaim_delay_ms" => Ok(()),
         _ => Error("zero reclaim delay must refuse"),
     }
@@ -128,8 +152,9 @@ fn call_window_reclaim_zero() -> Result[(), String] {
 fn call_window_reclaim_conversion() -> Result[(), String] {
     let overflow =
         b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(reclaim_delay_ms: Some(18446744073710))))))"
-    match window_settings(overflow, 0u64) {
-        Error(Range(key, value: 18446744073710u64, ..)) if key ==
+    // The clock is near its end: the delay must refuse on its range, before any deadline sum.
+    match window_range(overflow, 18446744073708051615u64) {
+        Some(operator.OutOfRange(key, value: 18446744073710u64, ..)) if key ==
             "place.call_window.reclaim_delay_ms" => Ok(()),
         _ => Error("an overflowing milliseconds-to-nanoseconds conversion must refuse"),
     }
@@ -143,6 +168,66 @@ fn call_window_reclaim_deadline() -> Result[(), String] {
         Error(Deadline(key, period_ns: 2000000u64, ..)) if key ==
             "place.call_window.reclaim_delay_ms" => Ok(()),
         _ => Error("the reclaim deadline must fit the activation clock"),
+    }
+}
+
+// Bug: a first-error check that returns on the call count and never reports the
+// byte share or the delay, or names the template where the instance chose the value.
+// Oracle: the declared ranges, in setting order, each with its selecting assignment.
+@test
+fn call_window_names_every_invalid_sibling() -> Result[(), String] {
+    let input =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0), reclaim_delay_ms: Some(0))))), places: Some([(\"wire\", Place(call_window: Some(CallWindow(item_bytes: Some(31)))))]))"
+    let mut ranges = match window_settings(input, 0u64) {
+        Error(Range(ranges, ..)) => ranges,
+        _ => return Error("an invalid window must refuse with its ranges"),
+    }
+    if list.len(ranges) != 3u64 {
+        return Error("the refusal must name all three invalid window settings")
+    }
+    match list.pop(mut ranges) {
+        Some(operator.OutOfRange(source: HostTemplate, key, value: 0u64, ..)) if key ==
+            "place.call_window.reclaim_delay_ms" => (),
+        _ => return Error("the reclaim delay must come last, from the host template"),
+    }
+    match list.pop(mut ranges) {
+        Some(operator.OutOfRange(source: PlaceInstance, key, value: 31u64, min: 32u64,
+            ..)) if key == "place.call_window.item_bytes" => (),
+        _ => return Error("the byte share must come second, from the Place instance"),
+    }
+    match list.pop(mut ranges) {
+        Some(operator.OutOfRange(source: HostTemplate, key, value: 0u64, min: 1u64, ..)) if key ==
+            "place.call_window.calls" => Ok(()),
+        _ => Error("the call count must come first, from the host template"),
+    }
+}
+
+// Bug: checking the document's template or another Place's values instead of the
+// active Place's effective ones (SET-3), so an overridden template value or a bad
+// value in a declared inactive Place refuses activation.
+@test
+fn call_window_checks_only_the_active_effective_values() -> Result[(), String] {
+    let mut declared: List[String] = list.new()
+    list.push(mut declared, string.from("wire"))
+    list.push(mut declared, string.from("spare"))
+    let overridden =
+        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(calls: Some(0))))), places: Some([(\"wire\", Place(call_window: Some(CallWindow(calls: Some(8)))))]))"
+    match operator.read(overridden, recovery_settings_limits(), "wire.hcfg", "wire", clone(
+        declared), 0u64) {
+        Ok(settings) if operator.call_window(settings).calls == 8u64 => (),
+        _ => return Error("the active instance's count must override the invalid template"),
+    }
+    let inactive =
+        b"operator.Settings(places: Some([(\"spare\", Place(call_window: Some(CallWindow(calls: Some(0), item_bytes: Some(31)))))]))"
+    match operator.read(inactive, recovery_settings_limits(), "wire.hcfg", "wire", clone(declared),
+        0u64) {
+        Ok(settings) if operator.call_window(settings).calls == 4096u64 => (),
+        _ => return Error("a declared inactive Place's window must not refuse the active Place"),
+    }
+    match operator.read(inactive, recovery_settings_limits(), "wire.hcfg", "spare", declared,
+        0u64) {
+        Error(Range(place, ranges, ..)) if place == "spare" && list.len(ranges) == 2u64 => Ok(()),
+        _ => Error("activating that Place must refuse both of its window settings"),
     }
 }
 

@@ -61,11 +61,22 @@ pub type WindowOrigin: shareable + cross + send {
     item_bytes: Source,
 }
 
+// One effective setting outside its declared range, with the assignment that chose it.
+pub type OutOfRange: shareable + cross + send {
+    source: Source,
+    key: String,
+    value: u64,
+    min: u64,
+    max: u64,
+}
+
+// `Range` names every out-of-range setting a binding step checks together, in
+// setting order, so one refusal reports all invalid siblings.
 pub type Refusal = Data(document: String, place: String, detail: std.data.Report) | UnknownPlace(
-    document: String, place: String) | Range(document: String, place: String, source: Source,
-    key: String, value: u64, min: u64, max: u64) | Deadline(document: String, place: String,
-    source: Source, key: String, period_ns: u64, now_ns: u64) | DuplicateJob(document: String,
-    place: String, source: Source, key: String, job: UpkeepJob)
+    document: String, place: String) | Range(document: String, place: String, ranges: List[
+    OutOfRange]) | Deadline(document: String, place: String, source: Source, key: String,
+    period_ns: u64, now_ns: u64) | DuplicateJob(document: String, place: String, source: Source,
+    key: String, job: UpkeepJob)
 
 pub opaque type BoundPlace: shareable + send {
     template_funds: runner.HttpAllowances,
@@ -270,9 +281,25 @@ fn selected[T: plain](instance: Option[T], template: Option[T], default_value: T
     (default_value, Default)
 }
 
+fn one_range(source: Source, key: String, value: u64, min: u64, max: u64) -> List[OutOfRange] {
+    let mut ranges: List[OutOfRange] = list.new()
+    list.push(mut ranges, OutOfRange(source: source, key: clone(key), value: value, min: min,
+        max: max))
+    take ranges
+}
+
 fn range(setting: Setting, value: u64, source: Source, document: String, place: String) -> Refusal {
-    Range(document: clone(document), place: clone(place), source: source, key: clone(setting.key),
-        value: value, min: setting.min, max: setting.max)
+    Range(document: clone(document), place: clone(place), ranges: one_range(source, setting.key,
+        value, setting.min, setting.max))
+}
+
+// `value` when it lies outside `setting`'s declared range.
+fn outside(setting: Setting, value: u64, source: Source) -> Option[OutOfRange] {
+    if value < setting.min || value > setting.max {
+        return Some(OutOfRange(source: source, key: clone(setting.key), value: value,
+            min: setting.min, max: setting.max))
+    }
+    None
 }
 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
@@ -314,16 +341,18 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         period_spec.default_value)
     let (count, count_source) = selected(instance_keyed.recover_max, template_keyed.recover_max,
         int.narrow(count_spec.default_value))
-    let Some(period_ns) = int.checked_mul(period, NS_PER_MS) else {
-        return Error(range(period_spec, period, period_source, document, place))
-    }
-    if period < period_spec.min {
-        return Error(range(period_spec, period, period_source, document, place))
+    let mut ranges: List[OutOfRange] = list.new()
+    if let Some(out) = outside(period_spec, period, period_source) {
+        list.push(mut ranges, take out)
     }
     let widened_count: u64 = int.widen(count)
-    if widened_count < count_spec.min {
-        return Error(range(count_spec, widened_count, count_source, document, place))
+    if let Some(out) = outside(count_spec, widened_count, count_source) {
+        list.push(mut ranges, take out)
     }
+    if list.len(ranges) > 0u64 {
+        return Error(Range(document: clone(document), place: clone(place), ranges: take ranges))
+    }
+    let period_ns = period * NS_PER_MS
     let Some(first_tick) = int.checked_add(now_ns, period_ns) else {
         return Error(Deadline(document: clone(document), place: clone(place), source: period_source,
             key: clone(period_spec.key), period_ns: period_ns, now_ns: now_ns))
@@ -368,11 +397,11 @@ fn resolve_room(instance: (Option[u64], Option[u64]), template: (Option[u64], Op
     }
     let policy = runner.room_policy(runner.RoomRelaySettings(room_msg_blocks: blocks,
         room_ring_bytes: ring)) ?=> |take key| if key == "place.room_ring_bytes" {
-        Range(document: clone(document), place: clone(place), source: ring_source, key: take key,
-            value: option.unwrap(ring), min: runner.ROOM_RING_MIN, max: runner.ROOM_RING_MAX)
+        Range(document: clone(document), place: clone(place), ranges: one_range(ring_source, key,
+            option.unwrap(ring), runner.ROOM_RING_MIN, runner.ROOM_RING_MAX))
     } else {
-        Range(document: clone(document), place: clone(place), source: block_source, key: take key,
-            value: option.unwrap(blocks), min: 1u64, max: runner.room_block_ceiling())
+        Range(document: clone(document), place: clone(place), ranges: one_range(block_source, key,
+            option.unwrap(blocks), 1u64, runner.room_block_ceiling()))
     }
     Ok(Some((policy, source, string.from(named))))
 }
@@ -454,15 +483,20 @@ fn resolve_window(instance: Option[CallWindow], template: Option[CallWindow], do
         byte_spec.default_value)
     let (delay, delay_source) = selected(own.reclaim_delay_ms, inherited.reclaim_delay_ms,
         delay_spec.default_value)
-    if calls < call_spec.min || calls > call_spec.max {
-        return Error(range(call_spec, calls, calls_source, document, place))
+    let mut ranges: List[OutOfRange] = list.new()
+    if let Some(out) = outside(call_spec, calls, calls_source) {
+        list.push(mut ranges, take out)
     }
-    if byte_count < byte_spec.min || byte_count > byte_spec.max {
-        return Error(range(byte_spec, byte_count, bytes_source, document, place))
+    if let Some(out) = outside(byte_spec, byte_count, bytes_source) {
+        list.push(mut ranges, take out)
     }
-    if delay < delay_spec.min || delay > delay_spec.max {
-        return Error(range(delay_spec, delay, delay_source, document, place))
+    if let Some(out) = outside(delay_spec, delay, delay_source) {
+        list.push(mut ranges, take out)
     }
+    if list.len(ranges) > 0u64 {
+        return Error(Range(document: clone(document), place: clone(place), ranges: take ranges))
+    }
+    // The delay passed its range, so its conversion to nanoseconds fits.
     let reclaim_ns = delay * NS_PER_MS
     let Some(_) = int.checked_add(now_ns, reclaim_ns) else {
         return Error(Deadline(document: clone(document), place: clone(place), source: delay_source,

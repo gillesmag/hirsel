@@ -552,23 +552,37 @@ fn keyed_recovery_refuses_invalid_settings() -> Result[(), ()] {
     }
     let zero_count =
         b"operator.Settings(places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(0)))))]))"
-    match operator.read(zero_count, limits, document, place, declared_places, 0u64) {
-        Error(Range(document: file, place: target, source: PlaceInstance, key, value: 0, min: 1,
-            max: 255)) if file == document && target == place && key == "place.keyed.recover_max" =>
-            (),
+    let refused = match operator.read(zero_count, limits, document, place, declared_places, 0u64) {
+        Error(Range(document: file, place: target, ranges)) if file == document && target ==
+            place => sole_range(take ranges),
+        _ => None,
+    }
+    match refused {
+        Some(operator.OutOfRange(source: PlaceInstance, key, value: 0, min: 1, max: 255)) if key ==
+            "place.keyed.recover_max" => (),
         _ => fail("an explicit zero refusal count did not name its Place assignment"),
     }
     let zero_ms =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(0))))))"
-    match operator.read(zero_ms, limits, document, place, declared_places, 0u64) {
-        Error(Range(source: HostTemplate, key, value: 0, min: 1, ..)) if key ==
+    let zero_interval = match operator.read(zero_ms, limits, document, place, declared_places,
+        0u64) {
+        Error(Range(ranges, ..)) => sole_range(take ranges),
+        _ => None,
+    }
+    match zero_interval {
+        Some(operator.OutOfRange(source: HostTemplate, key, value: 0, min: 1, ..)) if key ==
             "place.keyed.recover_ms" => (),
         _ => fail("a zero interval did not name its host template assignment"),
     }
     let overflow =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(18446744073710))))))"
-    match operator.read(overflow, limits, document, place, declared_places, 0u64) {
-        Error(Range(key, value: 18446744073710, max: 18446744073709, ..)) if key ==
+    let overflowing = match operator.read(overflow, limits, document, place, declared_places,
+        0u64) {
+        Error(Range(ranges, ..)) => sole_range(take ranges),
+        _ => None,
+    }
+    match overflowing {
+        Some(operator.OutOfRange(key, value: 18446744073710, max: 18446744073709, ..)) if key ==
             "place.keyed.recover_ms" => (),
         _ => fail("the settings resolver accepted a nanosecond conversion that overflows"),
     }

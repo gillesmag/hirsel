@@ -207,10 +207,14 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     }
     let disabled =
         b"operator.Settings(place_template: Some(Place(http: Some(Http(relay_principal_max: Some(0))))))"
-    match operator.read(disabled, recovery_settings_limits(), "serving.hcfg", "checkout", names,
-        0u64) {
-        Error(Range(source: HostTemplate, key: setting, value: 0u64, min: 1u64, ..)) if setting ==
-            "place.http.relay_principal_max" => (),
+    let refused = match operator.read(disabled, recovery_settings_limits(), "serving.hcfg",
+        "checkout", names, 0u64) {
+        Error(Range(ranges, ..)) => sole_range(take ranges),
+        _ => None,
+    }
+    match refused {
+        Some(operator.OutOfRange(source: HostTemplate, key: setting, value: 0u64, min: 1u64,
+            ..)) if setting == "place.http.relay_principal_max" => (),
         _ => fail("the Place admitted a zero relay Caller quota"),
     }
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
