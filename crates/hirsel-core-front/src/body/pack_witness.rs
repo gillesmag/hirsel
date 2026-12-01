@@ -414,6 +414,39 @@ impl Cx<'_, '_, '_> {
         Some(out)
     }
 
+    /// `ExportAbi[F]`: the PACK-14 digest of `F` as four little-endian words,
+    /// then F's closed spelling as a static `String`, so a guest mismatch can
+    /// report the signature the host pinned.
+    fn export_abi_value(
+        &mut self,
+        hash: &ContentHash,
+        spelling: &str,
+        ty: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        if !self.live() {
+            return None;
+        }
+        let string = self.p.core_decl("String")?;
+        let string_ty = self.t.mk(TyKind::Adt(string, vec![]));
+        let text = self.static_string(spelling.as_bytes(), string_ty, true, n);
+        self.temp(string_ty, text);
+        let id = self.runtime_type(ty, n)?;
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        let u64t = Ty::Scalar(Scalar::U64);
+        for (k, word) in hash.0.chunks_exact(8).enumerate() {
+            let value = self.konst(u64t, u64::from_le_bytes(word.try_into().unwrap()), n)?;
+            let offset = self.konst(u64t, 8 * k as u64, n)?;
+            self.runtime_store(to, &[Step::Field(0), Step::Byte(offset)], u64t, value, n);
+        }
+        let field = self.runtime_field(to, &[Step::Field(1)], string_ty, n)?;
+        let string_id = self.runtime_type(string_ty, n)?;
+        self.copy_to(field, text?, string_id, n);
+        let value = self.pointer(to, n);
+        self.temp(ty, Some(value));
+        Some(value)
+    }
+
     pub(super) fn pack_named_call(
         &mut self,
         f: usize,
@@ -429,16 +462,13 @@ impl Cx<'_, '_, '_> {
         let g = &self.p.fns[f];
         if g.path.is_core("compiler.export_abi") {
             self.builtin_use(f, n);
-            let Some(hash) = self.e.pack_export_hash(self.p, &mut self.t, tys[0]) else {
+            let hash = self.e.pack_export_hash(self.p, &mut self.t, tys[0]);
+            let spelling = closed_type_text(&self.p.decls, &self.t, tys[0]);
+            let (Some(hash), Some(spelling)) = (hash, spelling) else {
                 self.refuse("PACK-14", n, "export_abi requires a closed callable type");
                 return Some((ERROR, None));
             };
-            let value = self.live().then(|| {
-                let data = self.e.static_bytes(&hash.0);
-                let result = self.value(Ty::Ptr);
-                self.inst(Inst::ReadStatic { result, data }, n);
-                result
-            });
+            let value = self.export_abi_value(&hash, &spelling, result, n);
             return Some((result, value));
         }
         if !(g.path.0.modules == ["code"] && g.path.package_is("core", "1")) {

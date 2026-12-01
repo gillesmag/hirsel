@@ -32,6 +32,8 @@ pub struct PackExportDecl {
     pub entry_identity: ContentHash,
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
+    /// The closed spelling of a callable export's type.
+    pub spelling: Option<String>,
     pub waits: bool,
     pub module: Arc<hirsel_core_ir::Module>,
     pub(crate) activation: Option<hirsel_core_front::PackActivation>,
@@ -216,6 +218,7 @@ fn bind(
                     entry_identity: meta.entry_identity,
                     descriptor_symbol: meta.descriptor_symbol,
                     signature: meta.signature,
+                    spelling: meta.spelling,
                     waits: meta.waits,
                     module: Arc::new(em.module),
                     activation,

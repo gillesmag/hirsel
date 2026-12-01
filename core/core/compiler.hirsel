@@ -564,16 +564,44 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
 // ceiling for a single element, so every loop cycle holds a charge.
 fn work_steps(code: u64, units: u64)
 
-/// The verified archive from hirsel prepare-closure and the caller's substitution site.
-pub type ModuleClosure {
-    archive: Bytes,
+/// A verified closure held for guest requests. It belongs to the Compiler
+/// designation that made it, so guest operations take no separate grant.
+pub opaque resource type Closure {
+    compiler: Compiler,
+    archive: Bytes
+}
+
+/// Hold `held`, a declared guest archive or a verified archive file, for guest
+/// requests. A full resource table is `Limit(Memory)`.
+pub fn closure(c: Compiler, held: Bytes) -> Result[Closure, CompileError] waits {
+    let configured = limits(c) ?=> |s| Refused(Unavailable(take s))
+    if list.len(held) > configured.raw_bytes {
+        return Error(Refused(Limit(Input)))
+    }
+    match Closure(compiler: c, archive: clone(held)) {
+        Ok(take made) => Ok(take made),
+        Error(_) => Error(Refused(Limit(Memory))),
+    }
+}
+
+/// One Hirsel source member of the closure's head package, by relative path.
+pub type Source {
     path: String,
+    text: String
+}
+
+/// The guest's sources, the module that declares the export, the export's name
+/// there, and the ceiling on the summed source bytes.
+pub type Guest {
+    sources: List[Source],
+    module: String,
     export: String,
     source_limit: u64
 }
 
 pub opaque type ExportAbi[F] {
-    signature: Inline[u8, 32]
+    signature: Inline[u8, 32],
+    spelling: String
 }
 
 /// The PACK-14 witness for a closed function type, including its reachable layouts.
@@ -587,14 +615,53 @@ pub type ExportRef[F] {
     entry: Inline[u8, 32]
 }
 
-pub type Diagnostic {
+/// One-based lines; columns count Unicode scalars from one. The span covers
+/// `line:column` up to and excluding `end_line:end_column`.
+pub type Span {
     file: String,
     line: u64,
     column: u64,
-    message: String
+    end_line: u64,
+    end_column: u64
 }
 
-pub type CompileError = Diagnostics(List[Diagnostic]) | Refused(Refusal)
+pub type Related {
+    at: Span,
+    role: String
+}
+
+pub type Edit {
+    at: Span,
+    text: String
+}
+
+pub type Applicability = Safe | Maybe | Placeholder
+
+pub type Fix {
+    applicability: Applicability,
+    edits: List[Edit]
+}
+
+/// The checker's diagnostic. `declared` and `required` hold the two types or
+/// signatures of a mismatch.
+pub type Diagnostic {
+    rule: String,
+    at: Span,
+    message: String,
+    declared: Option[String],
+    required: Option[String],
+    related: List[Related],
+    fixes: List[Fix]
+}
+
+/// Rows in checker order; `dropped` counts the rows past the designation's
+/// `diagnostics_bytes`.
+pub type Report {
+    rows: List[Diagnostic],
+    dropped: u64
+}
+
+pub type CompileError = Diagnostics(Report) | Refused(Refusal)
 
 fn compile(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
 
@@ -624,49 +691,132 @@ fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] {
     digest
 }
 
-pub fn compile_module[F](c: Compiler, closure: ModuleClosure, abi: ExportAbi[F], source: String) ->
-    Result[ExportRef[F], CompileError] waits {
-    let configured = limits(c) ?=> |s| Refused(Unavailable(take s))
-    let cap = configured.raw_bytes
-    let size = string.byte_len(source)
-    if size > closure.source_limit || size > cap || list.len(closure.archive) > cap ||
-        string.byte_len(closure.path) > cap || string.byte_len(closure.export) > cap {
-        return Error(Refused(Limit(Input)))
+fn word(b: Bytes, mut at: u64) -> u64 {
+    let n: u64 = list.word_le(b, at)
+    at = at + 8
+    n
+}
+
+fn read_span(b: Bytes, mut at: u64) -> Span {
+    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at),
+        end_line: word(b, mut at), end_column: word(b, mut at))
+}
+
+fn read_fix(b: Bytes, mut at: u64) -> Fix {
+    let applicability: Applicability = match byte(b, mut at) {
+        0u8 => Safe,
+        1u8 => Maybe,
+        _ => Placeholder,
     }
-    let total = 56 + size + string.byte_len(closure.path) + string.byte_len(closure.export) +
-        list.len(closure.archive)
-    if total > cap {
-        return Error(Refused(Limit(Input)))
+    let n = count(b, mut at)
+    let mut edits: List[Edit] = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        work_steps(0, 1)
+        list.push(mut edits, Edit(at: read_span(b, mut at), text: read_text(b, mut at)))
+    }
+    Fix(applicability: take applicability, edits: take edits)
+}
+
+fn read_report(b: Bytes) -> Report {
+    let mut at: u64 = 0
+    let dropped = word(b, mut at)
+    let n = count(b, mut at)
+    let mut rows: List[Diagnostic] = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        work_steps(0, 1)
+        let rule = read_text(b, mut at)
+        let site = read_span(b, mut at)
+        let message = read_text(b, mut at)
+        let declared = optional_text(b, mut at)
+        let required = optional_text(b, mut at)
+        let nr = count(b, mut at)
+        let mut related: List[Related] = list.with_capacity(nr)
+        for _ in 0u64 .. nr {
+            work_steps(0, 1)
+            list.push(mut related, Related(at: read_span(b, mut at), role: read_text(b, mut at)))
+        }
+        let nf = count(b, mut at)
+        let mut fixes: List[Fix] = list.with_capacity(nf)
+        for _ in 0u64 .. nf {
+            work_steps(0, 1)
+            list.push(mut fixes, read_fix(b, mut at))
+        }
+        list.push(mut rows, Diagnostic(rule: take rule, at: take site, message: take message,
+            declared: take declared, required: take required, related: take related,
+            fixes: take fixes))
+    }
+    Report(rows: take rows, dropped: dropped)
+}
+
+/// Frame a guest request: the pinned signature and its spelling, the module and
+/// export, the sources, then the held archive.
+fn guest_request[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[Bytes, Refusal] waits {
+    let configured = limits(k.compiler) ?=> |s| Unavailable(take s)
+    let cap = configured.raw_bytes
+    let mut size: u64 = 0
+    for s in guest.sources {
+        work_steps(0, 1)
+        let n = string.byte_len(s.text)
+        if n > guest.source_limit - size {
+            return Error(Limit(Input))
+        }
+        size = size + n
+    }
+    // Each text carries an eight-byte length; the source count is one word.
+    if cap < 32 || list.len(k.archive) > cap - 32 {
+        return Error(Limit(Input))
+    }
+    let mut total: u64 = 32 + list.len(k.archive)
+    for n in[string.byte_len(abi.spelling), string.byte_len(guest.module), string.byte_len(
+        guest.export), 0u64] {
+        work_steps(0, 1)
+        if n + 8 > cap - total {
+            return Error(Limit(Input))
+        }
+        total = total + n + 8
+    }
+    for s in guest.sources {
+        work_steps(0, 1)
+        for n in[string.byte_len(s.path), string.byte_len(s.text)] {
+            work_steps(0, 1)
+            if n + 8 > cap - total {
+                return Error(Limit(Input))
+            }
+            total = total + n + 8
+        }
     }
     let mut input: Bytes = list.with_capacity(total)
     for i in 0u64 .. 32 {
         work_steps(0, 1)
         list.push(mut input, abi.signature[i])
     }
-    put_text(mut input, closure.path)
-    put_text(mut input, closure.export)
-    put_text(mut input, source)
-    list.append(mut input, closure.archive)
+    put_text(mut input, abi.spelling)
+    put_text(mut input, guest.module)
+    put_text(mut input, guest.export)
+    list.put_word_le(mut input, list.len(guest.sources))
+    for s in guest.sources {
+        work_steps(0, 1)
+        put_text(mut input, s.path)
+        put_text(mut input, s.text)
+    }
+    list.append(mut input, k.archive)
+    Ok(take input)
+}
+
+/// Compile the guest's export to native code the designation stores, for
+/// admit_module and code.load.
+pub fn compile_module[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[ExportRef[F],
+    CompileError] waits {
+    let input = guest_request(k, guest, abi) ?=> |r| Refused(take r)
     let mut reply: Bytes = list.new()
-    let tag = compile(c, input, mut reply)
+    let tag = compile(k.compiler, input, mut reply)
     let mut at: u64 = 0
     if tag == 0 {
         return Ok(ExportRef(key: read_digest(reply, mut at), digest: read_digest(reply, mut at),
             entry: read_digest(reply, mut at)))
     }
     if tag == 11 {
-        let n = count(reply, mut at)
-        let mut rows: List[Diagnostic] = list.with_capacity(n)
-        for _ in 0u64 .. n {
-            work_steps(0, 1)
-            let file = read_text(reply, mut at)
-            let line: u64 = list.word_le(reply, at)
-            let column: u64 = list.word_le(reply, at + 8)
-            at = at + 16
-            list.push(mut rows, Diagnostic(file: take file, line: line, column: column,
-                message: read_text(reply, mut at)))
-        }
-        return Error(Diagnostics(take rows))
+        return Error(Diagnostics(read_report(reply)))
     }
     Error(Refused(refusal(tag, take reply)))
 }

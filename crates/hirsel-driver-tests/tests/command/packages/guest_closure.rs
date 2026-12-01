@@ -76,12 +76,10 @@ fn graph(law: &PackageLaw) {
 
 fn check_guest(name: &str, bytes: &[u8], source: &str, assertion: &str, test_body: &mut String) {
     let site = format!("{name}.hirsel");
-    let export = format!("fixture.test/{name}@1/{name}/tick");
     writeln!(
         test_body,
         r#"
-    match compiler.compile_module(c, compiler.ModuleClosure(archive: {}, path: {site:?},
-        export: {export:?}, source_limit: 8192), abi, {source:?}) {{
+    match guest_compile(c, {}, {site:?}, {name:?}, {source:?}) {{
         {assertion},
         Error(Refused(Unavailable(reason))) => fail(take reason),
         Error(Refused(Internal(reason))) => fail(take reason),
@@ -213,7 +211,20 @@ fn verified_archive_is_the_guest_compiler_closure() {
     fs::remove_dir_all(law.path("fixtures")).unwrap();
     fs::remove_dir_all(law.path("work")).unwrap();
 
-    let mut guest = String::from("pub fn main(c: Compiler) -> Result[(), Exit] waits {\n");
+    let mut guest = String::from(
+        r#"fn guest_compile(c: Compiler, take archive: Bytes, take path: String, take module: String,
+    take text: String) -> Result[compiler.ExportRef[fn() -> u64], compiler.CompileError] waits {
+    let k = compiler.closure(c, archive)?
+    let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()
+    let mut sources: List[compiler.Source] = list.new()
+    list.push(mut sources, compiler.Source(path: take path, text: take text))
+    compiler.compile_module(k, compiler.Guest(sources: take sources, module: take module,
+        export: "tick", source_limit: 8192), abi)
+}
+
+pub fn main(c: Compiler) -> Result[(), Exit] waits {
+"#,
+    );
     guest.push_str("    let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()\n");
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let module_target = HOST_TARGET.admits(OutputKind::Module);
@@ -267,7 +278,7 @@ fn verified_archive_is_the_guest_compiler_closure() {
                 if compiled.entry[i] != expected[i] {{ fail("archive export identity") }}
             }}
         }},
-        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message))"#,
+        Error(Diagnostics(report)) => fail(clone(report.rows[0u64].message))"#,
             ),
             Err(expected) => format!(
                 "Error(Refused(Unsupported(reason))) => {{\n\
@@ -337,8 +348,11 @@ fn verified_archive_is_the_guest_compiler_closure() {
             &archive,
             "not a source program",
             &format!(
-                r#"Error(Diagnostics(ds)) => {{
-                if ds[0u64].message != {reason:?} {{ fail(clone(ds[0u64].message)) }}
+                r#"Error(Diagnostics(report)) => {{
+                if report.rows[0u64].message != {reason:?} {{ fail(clone(report.rows[0u64].message)) }}
+                if report.rows[0u64].rule != "PACK-3" || report.rows[0u64].at.line != 0 {{
+                    fail("archive refusal row")
+                }}
             }}"#
             ),
             &mut guest,
@@ -367,11 +381,17 @@ fn verified_archive_is_the_guest_compiler_closure() {
         fs::read(law.path("chain.hpkg")).unwrap()
     );
     let source = "x".repeat(6500);
+    // The request frame (compiler.hirsel `guest_request`): the 32-byte signature,
+    // then the spelling, module and export, a source count, and one source's path
+    // and text, each text after an eight-byte length. The archive gets the rest.
     let limit = 8192
-        - 56
-        - "diamond.hirsel".len()
-        - "fixture.test/diamond@1/diamond/tick".len()
-        - source.len();
+        - 32
+        - (8 + "fn()->u64".len())
+        - (8 + "diamond".len())
+        - (8 + "tick".len())
+        - 8
+        - (8 + "diamond.hirsel".len())
+        - (8 + source.len());
     let leaf_index = diamond
         .entries
         .keys()
@@ -383,16 +403,17 @@ fn verified_archive_is_the_guest_compiler_closure() {
         &fs::read(law.path("diamond.closure")).unwrap(),
         &source,
         &format!(
-            "Error(Diagnostics(ds)) => {{ if ds[0u64].message != {reason:?} {{ fail(clone(ds[0u64].message)) }} }}"
+            "Error(Diagnostics(report)) => {{ if report.rows[0u64].message != {reason:?} || report.rows[0u64].rule != \"PACK-3\" {{ fail(clone(report.rows[0u64].message)) }} }}"
         ),
         &mut guest,
     );
     guest.push_str(r#"
     let mut oversized: Bytes = list.with_capacity(8192)
     list.fill(mut oversized, 8192, 0u8)
-    let Error(Refused(Limit(Input))) = compiler.compile_module(c, compiler.ModuleClosure(
-        archive: take oversized, path: "diamond.hirsel", export: "fixture.test/diamond@1/diamond/tick",
-        source_limit: 4096), abi, "") else {
+    // The archive fits raw_bytes alone; the framed request around it does not.
+    let Ok(k) = compiler.closure(c, take oversized) else { fail("raw_bytes archive refused") }
+    let Error(Refused(Limit(Input))) = compiler.compile_module(k, compiler.Guest(sources: list.new(),
+        module: "diamond", export: "tick", source_limit: 4096), abi) else {
         fail("oversized archive reached compilation")
     }
     Ok(())

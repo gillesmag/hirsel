@@ -47,8 +47,8 @@ fn ms(ns: u64) -> String {
     format!("{:.3} ms", ns as f64 / 1e6)
 }
 
-/// Check the guest as package `p`, run `tick` once, and return its row and signature.
-fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, ContentHash) {
+/// Check the guest as package `p`, run `tick` once, and return its row and pinned type.
+fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, (ContentHash, String)) {
     let mut request = CheckRequest::libraries(&root.join("core"), &dir.join("store")).unwrap();
     let file = dir.join("p.hirsel");
     std::fs::write(&file, GUEST).unwrap();
@@ -83,7 +83,8 @@ fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, ContentHash) {
         product.diagnostics,
         product.incomplete
     );
-    let signature = product.pack_exports[&selection].signature;
+    let export = &product.pack_exports[&selection];
+    let (signature, spelling) = (export.signature, export.spelling.clone().unwrap());
     let identity = hirsel_core_ir::Identity::plain(path);
     let units = product.units([identity.clone()], 1 << 20).unwrap();
     let modules = units.modules().unwrap();
@@ -115,7 +116,7 @@ fn evaluate(root: &Path, dir: &Path) -> (serde_json::Value, ContentHash) {
         "instructions": run.instructions,
         "stages": stages(&meter),
     });
-    (row, signature)
+    (row, (signature, spelling))
 }
 
 fn text(out: &mut Vec<u8>, s: &str) {
@@ -154,7 +155,12 @@ fn archive(hirsel: &Path, dir: &Path) -> Vec<u8> {
     std::fs::read(dir.join("bot.hpkg")).unwrap()
 }
 
-fn compile(hirsel: &Path, dir: &Path, signature: ContentHash, calls: usize) -> serde_json::Value {
+fn compile(
+    hirsel: &Path,
+    dir: &Path,
+    (signature, spelling): (ContentHash, String),
+    calls: usize,
+) -> serde_json::Value {
     let archive = archive(hirsel, dir);
     let settings = hirsel_compiler::GrantSettings::read(None, &[], 2 << 30).unwrap();
     let designation = hirsel_compiler::grant::Designation::new(
@@ -175,8 +181,11 @@ fn compile(hirsel: &Path, dir: &Path, signature: ContentHash, calls: usize) -> s
     let mut rows = vec![];
     for call in 0..calls {
         let mut input = signature.0.to_vec();
+        text(&mut input, &spelling);
+        text(&mut input, "bot");
+        text(&mut input, "tick");
+        input.extend_from_slice(&1u64.to_le_bytes());
         text(&mut input, "bot.hirsel");
-        text(&mut input, "foo.bar/bot@1/bot/tick");
         text(
             &mut input,
             &GUEST.replace("e.salt\n", &format!("e.salt ^ {call}\n")),
@@ -261,7 +270,7 @@ fn main() {
             dir.path().join("worker-metrics.json"),
         )
     };
-    let (evaluated, signature) = evaluate(&root, dir.path());
+    let (evaluated, pin) = evaluate(&root, dir.path());
     eprintln!(
         "evaluate: {} steps, {} IR, prepare {}, run {}",
         evaluated["steps"],
@@ -269,7 +278,7 @@ fn main() {
         ms(evaluated["stages"]["evaluate/prepare"].as_u64().unwrap()),
         ms(evaluated["stages"]["evaluate/run"].as_u64().unwrap()),
     );
-    let compiled = compile(&hirsel, dir.path(), signature, calls);
+    let compiled = compile(&hirsel, dir.path(), pin, calls);
     if let Some(out) = std::env::var_os("COMPILE_MODULE") {
         let rows = serde_json::json!({ "evaluate": evaluated, "compile": compiled });
         std::fs::write(out, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();

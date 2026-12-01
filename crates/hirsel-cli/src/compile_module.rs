@@ -6,13 +6,14 @@
 //! `module/encode` and `module/reply`. With [`METRICS`] set it writes them
 //! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
-use hirsel_compiler::grant::module::{Diagnostic, METRICS, Submission};
+use hirsel_compiler::grant::module::{Diagnostic, Fix, METRICS, Span, Submission};
 use hirsel_core_driver::{
-    Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter, NativeOptions,
-    NativeStop,
+    Applicability, Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter,
+    NativeOptions, NativeStop, SourceSite,
 };
 use hirsel_core_ids::DefPath;
-use hirsel_pkg::package_content::{Library, PACKAGE_LIMIT, PackageArchive};
+use hirsel_core_syntax::Span as SourceSpan;
+use hirsel_pkg::package_content::{Library, PACKAGE_LIMIT, PackageArchive, Source};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -29,47 +30,146 @@ impl From<io::Error> for Failure {
     }
 }
 
-fn issue(path: &str, message: impl Into<String>) -> Failure {
+/// A refusal of the request itself: `rule` at the start of submitted `path`, or
+/// with no position when `path` is empty.
+fn issue(rule: &str, path: &str, message: impl Into<String>) -> Failure {
+    let n = u64::from(!path.is_empty());
     Failure::Diagnostics(vec![Diagnostic {
-        file: path.into(),
-        line: 1,
-        column: 1,
+        rule: rule.into(),
+        at: Span {
+            file: path.into(),
+            line: n,
+            column: n,
+            end_line: n,
+            end_column: n,
+        },
         message: message.into(),
+        ..Diagnostic::default()
     }])
 }
 
+fn positions(product: &CheckProduct, file: &str, at: SourceSpan, start: [usize; 2]) -> Span {
+    let [line, column, end_line, end_column] = product
+        .span_positions(file, at)
+        .unwrap_or([start[0], start[1], start[0], start[1]])
+        .map(|n| n as u64);
+    Span {
+        file: file.into(),
+        line,
+        column,
+        end_line,
+        end_column,
+    }
+}
+
+/// A site in a request file spans its positions; any other site keeps its
+/// start, or no position without source.
+fn span(product: &CheckProduct, site: &SourceSite) -> Span {
+    let start = [site.line.unwrap_or(0), site.column.unwrap_or(0)];
+    positions(product, &site.module, site.span, start)
+}
+
 fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
-    let messages = product
-        .diagnostics
-        .iter()
-        .map(|d| (&d.primary, format!("{} {}", d.rule, d.message)))
-        .chain(
-            product
-                .resources
-                .iter()
-                .map(|r| (&r.primary, r.message.clone())),
-        )
-        .chain(
-            product
-                .incomplete
-                .iter()
-                .map(|r| (&r.primary, r.message.clone())),
-        );
+    let related = |causal: &[hirsel_core_driver::DiagnosticCause]| {
+        causal
+            .iter()
+            .map(|c| (span(product, &c.site), c.role.label().to_owned()))
+            .collect()
+    };
     let mut rows = Vec::new();
-    for (primary, message) in messages {
-        let site = product.source_site(primary)?;
+    for d in product.machine_diagnostics()? {
         rows.push(Diagnostic {
-            file: site.module,
-            line: site.line.unwrap_or(1) as u64,
-            column: site.column.unwrap_or(1) as u64,
-            message,
+            rule: d.rule.into(),
+            at: span(product, &d.primary),
+            message: d.message.into(),
+            declared: d.declared.map(Into::into),
+            required: d.required.map(Into::into),
+            related: related(&d.causal),
+            fixes: d
+                .fixes
+                .iter()
+                .map(|f| Fix {
+                    applicability: match f.applicability {
+                        Applicability::Safe => 0,
+                        Applicability::Maybe => 1,
+                        Applicability::Placeholder => 2,
+                    },
+                    edits: f
+                        .edits
+                        .iter()
+                        .map(|e| {
+                            (
+                                positions(product, &e.module, e.span, [0, 0]),
+                                e.text.clone(),
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
+    // Resource refusals and unbuilt constructs are PROG-6 rows.
+    for r in product.machine_resources()? {
+        rows.push(Diagnostic {
+            rule: "PROG-6".into(),
+            at: span(product, &r.primary),
+            message: r.message.into(),
+            ..Diagnostic::default()
+        });
+    }
+    for g in product.machine_incomplete()? {
+        rows.push(Diagnostic {
+            rule: "PROG-6".into(),
+            at: span(product, &g.primary),
+            message: g.message.into(),
+            related: related(&g.causal),
+            ..Diagnostic::default()
         });
     }
     Ok(Failure::Diagnostics(rows))
 }
 
+/// Puts each submitted source in the head package: an existing Hirsel member is
+/// replaced and a new `.hirsel` path adds the module its path names.
+fn substitute(
+    head: &mut hirsel_pkg::package_content::Content,
+    s: &Submission<'_>,
+) -> Result<(), Failure> {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(path, text) in &s.sources {
+        if !seen.insert(path) {
+            return Err(issue(
+                "PACK-3",
+                path,
+                format!("source {path} is submitted twice"),
+            ));
+        }
+        let bytes = Bytes::copy_from_slice(text.as_bytes());
+        if let Some(slot) = head.files.get_mut(path) {
+            if head.foreign.contains_key(&slot.module) {
+                return Err(issue(
+                    "PACK-3",
+                    path,
+                    format!("{path} is not a Hirsel source member"),
+                ));
+            }
+            slot.bytes = bytes;
+            continue;
+        }
+        hirsel_pkg::package_dir::path_rule(path, ".hirsel")
+            .map_err(|rule| issue("PACK-3", path, format!("bad source path {path}: {rule}")))?;
+        let module = path
+            .strip_suffix(".hirsel")
+            .unwrap()
+            .split('/')
+            .map(Into::into)
+            .collect();
+        head.files.insert(path.into(), Source { module, bytes });
+    }
+    Ok(())
+}
+
 fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
-    let invalid = |message: String| issue(s.path, message);
     let (
         PackageArchive {
             head: template,
@@ -77,28 +177,30 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
         },
         _,
     ) = PackageArchive::read_bounded(s.archive, false, archive_limit, PACKAGE_LIMIT)
-        .map_err(invalid)?;
+        .map_err(|message| issue("PACK-3", "", message))?;
     let mut head = entries.remove(&template).unwrap().content;
-    let slot = head
-        .files
-        .get_mut(s.path)
-        .ok_or_else(|| issue(s.path, "submission path missing from pinned template"))?;
-    if head.foreign.contains_key(&slot.module) {
-        return Err(issue(s.path, "submission requires a Hirsel source member"));
-    }
-    slot.bytes = Bytes::copy_from_slice(s.source.as_bytes());
-    let path = DefPath::from_full(s.export)
+    substitute(&mut head, &s)?;
+    let package = head.id.compiler_id();
+    let full = format!(
+        "{}@{}/{}/{}",
+        package.name, package.version, s.module, s.export
+    );
+    let path = DefPath::from_full(&full)
         .filter(|path| path.0.package == head.id.compiler_id())
         .ok_or_else(|| {
             issue(
-                s.path,
+                "PACK-3",
+                s.sources.first().map_or("", |s| s.0),
                 format!(
-                    "export {} must name a definition in the pinned package",
-                    s.export
+                    "{}.{} does not name a definition of the head package",
+                    s.module, s.export
                 ),
             )
         })?;
-    let (root, encoded) = head.inventory().and_then(|i| i.encode()).map_err(invalid)?;
+    let (root, encoded) = head
+        .inventory()
+        .and_then(|i| i.encode())
+        .map_err(|message| issue("PACK-3", "", message))?;
     entries.insert(
         root,
         Library {
@@ -144,22 +246,31 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
     if !declared.is_some_and(|(_, d)| d.visibility.is_public())
         || !decl.is_some_and(|d| d.is_callable() && d.signature == s.signature)
     {
-        let mut d = Diagnostic {
-            file: s.path.into(),
-            line: 1,
-            column: 1,
-            message: format!(
-                "export {} must be a public callable with the pinned signature",
-                s.export
-            ),
+        let at = match declared {
+            Some((_, declaration)) => span(&product, &product.source_site(&declaration.site)?),
+            None => {
+                let file = s.sources.first().map_or("", |s| s.0);
+                let n = u64::from(!file.is_empty());
+                Span {
+                    file: file.into(),
+                    line: n,
+                    column: n,
+                    end_line: n,
+                    end_column: n,
+                }
+            }
         };
-        if let Some((_, declaration)) = declared {
-            let site = product.source_site(&declaration.site)?;
-            d.file = site.module;
-            d.line = site.line.unwrap_or(1) as u64;
-            d.column = site.column.unwrap_or(1) as u64;
-        }
-        return Err(Failure::Diagnostics(vec![d]));
+        return Err(Failure::Diagnostics(vec![Diagnostic {
+            rule: "PACK-14".into(),
+            at,
+            message: format!(
+                "export {}.{} must be a public callable with the pinned signature",
+                s.module, s.export
+            ),
+            declared: decl.and_then(|d| d.spelling.clone()),
+            required: Some(s.spelling.into()),
+            ..Diagnostic::default()
+        }]));
     }
     meter.finish("module/check");
     let mut options = NativeOptions::development(
@@ -211,11 +322,14 @@ pub(super) fn run_worker() -> i32 {
     }
     match ended {
         Ok(()) => 0,
-        Err(Failure::Diagnostics(rows)) => match Diagnostic::encode(&rows, diagnostic_limit) {
-            Ok(bytes) if io::stdout().lock().write_all(&bytes).is_ok() => 1,
-            Ok(_) => 3,
-            Err(_) => 5,
-        },
+        Err(Failure::Diagnostics(rows)) => {
+            let bytes = Diagnostic::encode(&rows, diagnostic_limit);
+            if io::stdout().lock().write_all(&bytes).is_ok() {
+                1
+            } else {
+                3
+            }
+        }
         Err(Failure::Unsupported(message)) => {
             // Status 2 makes stderr the typed refusal reason.
             eprint!("{message}");

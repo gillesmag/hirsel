@@ -229,6 +229,18 @@ impl CheckProduct {
             own.is_some(),
         ))
     }
+    /// The one-based line and scalar column of a span's start and of its end in
+    /// the request file named `file`, as `hirsel check` names it.
+    pub fn span_positions(&self, file: &str, span: Span) -> Option<[usize; 4]> {
+        let f = self
+            .files
+            .iter()
+            .find(|f| f.name.as_deref() == Some(file))?;
+        let text = self.source_bytes(f);
+        let (line, column) = line_column(text, span.start as usize);
+        let (end_line, end_column) = line_column(text, span.end as usize);
+        Some([line, column, end_line, end_column])
+    }
     fn source_bytes<'a>(&'a self, file: &'a FileProduct) -> &'a [u8] {
         self.unparsed_sources
             .iter()

@@ -1,5 +1,5 @@
 //! The source module service and its designation-local PACK-1 admissions.
-use super::{Designation, Input, Reply, refusal};
+use super::{Designation, Input, refusal};
 use crate::{Limit, Refusal, worker};
 use hirsel_core_ids::ContentHash;
 use std::fs::File;
@@ -14,9 +14,12 @@ pub const METRICS: &str = "HIRSEL_MODULE_METRICS";
 
 pub struct Submission<'a> {
     pub signature: ContentHash,
-    pub path: &'a str,
+    /// The closed spelling of the pinned signature, reported on a mismatch.
+    pub spelling: &'a str,
+    pub module: &'a str,
     pub export: &'a str,
-    pub source: &'a str,
+    /// Each source member by relative path, in the guest's order.
+    pub sources: Vec<(&'a str, &'a str)>,
     pub archive: &'a [u8],
 }
 
@@ -24,40 +27,124 @@ impl<'a> Submission<'a> {
     pub fn decode(bytes: &'a [u8]) -> Option<Self> {
         let (signature, rest) = bytes.split_first_chunk::<32>()?;
         let mut input = Input(rest);
-        let path = input.text()?;
+        let spelling = input.text()?;
+        let module = input.text()?;
         let export = input.text()?;
-        let source = input.text()?;
+        let n = input.count()?;
+        // Each source carries two eight-byte lengths.
+        let mut sources = Vec::with_capacity(n.min(input.0.len() / 16));
+        for _ in 0..n {
+            sources.push((input.text()?, input.text()?));
+        }
         Some(Self {
             signature: ContentHash(*signature),
-            path,
+            spelling,
+            module,
             export,
-            source,
+            sources,
             archive: input.0,
         })
     }
 }
 
-pub struct Diagnostic {
+/// One-based lines; columns count Unicode scalars from one. The span ends
+/// before `end_line:end_column`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
     pub file: String,
     pub line: u64,
     pub column: u64,
+    pub end_line: u64,
+    pub end_column: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    /// 0 safe, 1 maybe, 2 placeholder.
+    pub applicability: u8,
+    pub edits: Vec<(Span, String)>,
+}
+
+/// The checker's diagnostic as `compiler.Diagnostic` carries it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub rule: String,
+    pub at: Span,
     pub message: String,
+    pub declared: Option<String>,
+    pub required: Option<String>,
+    pub related: Vec<(Span, String)>,
+    pub fixes: Vec<Fix>,
+}
+
+fn put_text(out: &mut Vec<u8>, s: &str) {
+    // Texts past u32 are cut to their first u32::MAX bytes on a scalar boundary.
+    let mut n = s.len().min(u32::MAX as usize);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    out.extend_from_slice(&(n as u32).to_le_bytes());
+    out.extend_from_slice(&s.as_bytes()[..n]);
+}
+
+fn put_span(out: &mut Vec<u8>, span: &Span) {
+    put_text(out, &span.file);
+    for n in [span.line, span.column, span.end_line, span.end_column] {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+}
+
+fn put_optional(out: &mut Vec<u8>, s: Option<&str>) {
+    out.push(u8::from(s.is_some()));
+    if let Some(s) = s {
+        put_text(out, s);
+    }
 }
 
 impl Diagnostic {
-    pub fn encode(rows: &[Self], limit: usize) -> Result<Vec<u8>, Refusal> {
-        let mut reply = Reply {
-            bytes: Vec::new(),
-            limit,
-        };
-        reply.count(rows.len())?;
-        for row in rows {
-            reply.text(&row.file)?;
-            reply.write(&row.line.to_le_bytes())?;
-            reply.write(&row.column.to_le_bytes())?;
-            reply.text(&row.message)?;
+    fn encode_row(&self, out: &mut Vec<u8>) {
+        put_text(out, &self.rule);
+        put_span(out, &self.at);
+        put_text(out, &self.message);
+        put_optional(out, self.declared.as_deref());
+        put_optional(out, self.required.as_deref());
+        out.extend_from_slice(&(self.related.len() as u32).to_le_bytes());
+        for (at, role) in &self.related {
+            put_span(out, at);
+            put_text(out, role);
         }
-        Ok(reply.bytes)
+        out.extend_from_slice(&(self.fixes.len() as u32).to_le_bytes());
+        for fix in &self.fixes {
+            out.push(fix.applicability);
+            out.extend_from_slice(&(fix.edits.len() as u32).to_le_bytes());
+            for (at, text) in &fix.edits {
+                put_span(out, at);
+                put_text(out, text);
+            }
+        }
+    }
+
+    /// A report: the dropped count, then the longest prefix of rows, in checker
+    /// order, whose encoding fits `limit` with the twelve-byte header. A report
+    /// of rejections keeps at least its count.
+    pub fn encode(rows: &[Self], limit: usize) -> Vec<u8> {
+        let mut body = Vec::new();
+        let mut kept = 0usize;
+        let mut row = Vec::new();
+        for d in rows {
+            row.clear();
+            d.encode_row(&mut row);
+            if 12 + body.len() + row.len() > limit || kept == u32::MAX as usize {
+                break;
+            }
+            body.extend_from_slice(&row);
+            kept += 1;
+        }
+        let mut reply = Vec::with_capacity(12 + body.len());
+        reply.extend_from_slice(&((rows.len() - kept) as u64).to_le_bytes());
+        reply.extend_from_slice(&(kept as u32).to_le_bytes());
+        reply.extend_from_slice(&body);
+        reply
     }
 }
 
@@ -112,7 +199,6 @@ impl Designation {
         match result.status.code() {
             Some(0) => {}
             Some(1) => return Ok((11, result.bytes)),
-            Some(5) => return Err(Refusal::Limit(Limit::Output)),
             Some(2) => {
                 return Err(Refusal::Unsupported(
                     String::from_utf8_lossy(&result.diagnostics).into_owned(),

@@ -268,6 +268,9 @@ fn guest_compiles_against_the_pinned_export() {
             "--source-core",
             "--backend",
             "cranelift",
+            // compile_guest.hirsel's report-cap law reads this cap.
+            "--set",
+            "host.registry.check.diagnostics_bytes=1000",
             "--runtime",
         ])
         .arg(input("HIRSEL_CORE_RT_ARCHIVE"))

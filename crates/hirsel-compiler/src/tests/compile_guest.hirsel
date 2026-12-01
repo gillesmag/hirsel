@@ -1,22 +1,35 @@
-fn template() -> compiler.ModuleClosure {
-    compiler.ModuleClosure(
-        archive: b"ARCHIVE_BYTES", path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
-        source_limit: 128)
+fn one_source(take path: String, take text: String) -> List[compiler.Source] {
+    let mut sources: List[compiler.Source] = list.new()
+    list.push(mut sources, compiler.Source(path: take path, text: take text))
+    sources
+}
+
+fn guest(take text: String) -> compiler.Guest {
+    compiler.Guest(sources: one_source("bot.hirsel", take text), module: "bot",
+        export: "tick", source_limit: 1024)
+}
+
+fn at(s: compiler.Span, file: String, line: u64, column: u64, end_line: u64, end_column: u64) ->
+    bool {
+    s.file == file && s.line == line && s.column == column && s.end_line == end_line &&
+        s.end_column == end_column
 }
 
 pub fn main(c: Compiler) -> Result[(), Exit] waits {
     let abi: compiler.ExportAbi[fn() -> u64] = compiler.export_abi()
-    let plan = template()
-    let good = "pub fn tick() -> u64 { 7 }"
-    let first: compiler.ExportRef[fn() -> u64] = match compiler.compile_module(c, plan, abi, good) {
+    let Ok(k) = compiler.closure(c, b"ARCHIVE_BYTES") else {
+        fail("closure refused")
+    }
+    let good = guest("pub fn tick() -> u64 { 7 }")
+    let first: compiler.ExportRef[fn() -> u64] = match compiler.compile_module(k, good, abi) {
         Ok(value) => take value,
         Error(Refused(Unavailable(reason))) => fail(take reason),
         Error(Refused(Unsupported(reason))) => fail(take reason),
         Error(Refused(Internal(reason))) => fail(take reason),
-        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message)),
+        Error(Diagnostics(report)) => fail(clone(report.rows[0u64].message)),
         Error(_) => fail("good submission refused")
     }
-    let Ok(second) = compiler.compile_module(c, plan, abi, good) else {
+    let Ok(second) = compiler.compile_module(k, good, abi) else {
         fail("repeat refused")
     }
     // PACK-2 identity of the monomorphic definition with no dictionaries.
@@ -28,39 +41,84 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
             fail("export reference identity")
         }
     }
-    let bad = "pub fn tick() -> u64 {\n    true\n}"
-    let Error(Diagnostics(ds)) = compiler.compile_module(c, plan, abi, bad) else {
+    // A new path adds the module its path names.
+    let added = compiler.Guest(sources: one_source("more.hirsel", "pub fn tick() -> u64 { 9 }"),
+        module: "more", export: "tick", source_limit: 1024)
+    let Ok(_) = compiler.compile_module(k, added, abi) else {
+        fail("new source member refused")
+    }
+    let mut doubled = one_source("bot.hirsel", "pub fn tick() -> u64 { 7 }")
+    list.push(mut doubled, compiler.Source(path: "bot.hirsel", text: "pub fn tick() -> u64 { 8 }"))
+    let twice = compiler.Guest(sources: take doubled, module: "bot", export: "tick",
+        source_limit: 1024)
+    let Error(Diagnostics(repeated)) = compiler.compile_module(k, twice, abi) else {
+        fail("repeated source path accepted")
+    }
+    if list.len(repeated.rows) != 1 || repeated.rows[0u64].rule != "PACK-3" ||
+        repeated.rows[0u64].at.file != "bot.hirsel" {
+        fail("repeated source path diagnostic")
+    }
+    // LANG-11 at the expression of the wrong type: `true` is columns 5..9 of line 2.
+    let bad = guest("pub fn tick() -> u64 {\n    true\n}")
+    let Error(Diagnostics(report)) = compiler.compile_module(k, bad, abi) else {
         fail("type error accepted or unlocated")
     }
-    if list.len(ds) != 1 || ds[0u64].file != "bot.hirsel" || ds[0u64].line != 2 ||
-        ds[0u64].column != 5 || string.byte_len(ds[0u64].message) == 0 {
-        fail("type diagnostic site or message")
+    let d = report.rows[0u64]
+    if list.len(report.rows) != 1 || report.dropped != 0 || d.rule != "LANG-11" ||
+        !at(d.at, "bot.hirsel", 2, 5, 2, 9) || d.declared != Some("bool") || d.required !=
+        Some("u64") || string.byte_len(d.message) == 0 {
+        fail("type diagnostic rule, span or compared types")
     }
-    let Error(Diagnostics(again)) = compiler.compile_module(c, plan, abi, bad) else {
+    let Error(Diagnostics(again)) = compiler.compile_module(k, bad, abi) else {
         fail("type error changed on repeat")
     }
-    if list.len(again) != 1 || ds[0u64].file != again[0u64].file || ds[0u64].line !=
-        again[0u64].line || ds[0u64].column != again[0u64].column || ds[0u64].message !=
-        again[0u64].message {
+    if list.len(again.rows) != 1 || d.message != again.rows[0u64].message ||
+        !at(again.rows[0u64].at, "bot.hirsel", 2, 5, 2, 9) {
         fail("diagnostic changed on repeat")
     }
-    let Error(Diagnostics(missing)) = compiler.compile_module(c, plan, abi,
-        "pub fn other() -> u64 { 7 }") else {
+    // PACK-14: an absent export sits at the start of the first source; a wrong one
+    // carries both closed signatures (identity.rs spelling: no space around `->`).
+    let Error(Diagnostics(missing)) = compiler.compile_module(k, guest(
+        "pub fn other() -> u64 { 7 }"), abi) else {
         fail("missing tick accepted")
     }
-    let Error(Diagnostics(wrong)) = compiler.compile_module(c, plan, abi,
-        "pub fn tick() -> bool { true }") else {
+    let Error(Diagnostics(wrong)) = compiler.compile_module(k, guest(
+        "pub fn tick() -> bool { true }"), abi) else {
         fail("wrong tick signature accepted")
     }
-    let why = "export foo.bar/bot@1/bot/tick must be a public callable with the pinned signature"
-    if missing[0u64].file != "bot.hirsel" || missing[0u64].line != 1 || missing[0u64].column != 1 ||
-        missing[0u64].message != why || wrong[0u64].file != "bot.hirsel" || wrong[0u64].line != 1 ||
-        wrong[0u64].message != why {
-        fail("closure refusal lost its export or site")
+    let m = missing.rows[0u64]
+    let w = wrong.rows[0u64]
+    if m.rule != "PACK-14" || !at(m.at, "bot.hirsel", 1, 1, 1, 1) || m.declared != None ||
+        m.required != Some("fn()->u64") || w.rule != "PACK-14" || w.at.file != "bot.hirsel" ||
+        w.at.line != 1 || w.declared != Some("fn()->bool") || w.required != Some("fn()->u64") {
+        fail("export mismatch lost its site or signatures")
     }
-    let mut small = template()
-    small.source_limit = string.byte_len(good) - 1
-    let Error(Refused(Limit(Input))) = compiler.compile_module(c, small, abi, good) else {
+    // Ten LANG-11 rows, one per line 2..11, each `true` at columns 18..22, under the
+    // 1000-byte report cap the harness sets: a row is at least 114 bytes, so a
+    // nonempty prefix fits and the rest is counted.
+    let mut many = string.from(
+        "pub fn tick() -> u64 { a0() + a1() + a2() + a3() + a4() + a5() + a6() + a7() + a8() + a9() }")
+    for i in 0u64 .. 10 {
+        string.push(mut many, "\nfn a")
+        string.push_u64(mut many, i)
+        string.push(mut many, "() -> u64 { true }")
+    }
+    let Error(Diagnostics(capped)) = compiler.compile_module(k, guest(take many), abi) else {
+        fail("ten type errors accepted")
+    }
+    let kept = list.len(capped.rows)
+    if kept == 0 || capped.dropped == 0 || kept + capped.dropped != 10 {
+        fail("report cap kept no prefix or lost the dropped count")
+    }
+    for i in 0u64 .. kept {
+        if capped.rows[i].rule != "LANG-11" || !at(capped.rows[i].at, "bot.hirsel", i + 2, 18, i + 2,
+            22) {
+            fail("capped report is not the leading rows")
+        }
+    }
+    let mut small = guest("pub fn tick() -> u64 { 7 }")
+    small.source_limit = 25
+    let Error(Refused(Limit(Input))) = compiler.compile_module(k, small, abi) else {
         fail("source over caller cap")
     }
     Ok(())

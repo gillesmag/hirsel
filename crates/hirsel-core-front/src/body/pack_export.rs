@@ -15,6 +15,8 @@ pub struct PackExportMeta {
     pub entry_identity: ContentHash,
     pub descriptor_symbol: Option<String>,
     pub signature: ContentHash,
+    /// The closed spelling of a callable export's type, compared with a guest's pin.
+    pub spelling: Option<String>,
     pub waits: bool,
 }
 
@@ -173,6 +175,7 @@ impl Emitter {
             return None;
         }
         let (adapter_sig, signature, waits) = self.pack_export_signature(p, &mut t, ty)?;
+        let spelling = crate::identity::closed_type_text(&p.decls, &t, ty);
         let (raw, _) = self.instance(p, &mut t, item, args).ok()?;
         let entry_identity = self.module.code_identity(raw);
         let key = &self.module.instances[self.module.functions[raw.index()].instance.index()];
@@ -199,6 +202,7 @@ impl Emitter {
             entry_identity,
             descriptor_symbol,
             signature,
+            spelling,
             waits,
         })
     }

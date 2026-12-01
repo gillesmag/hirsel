@@ -1,16 +1,22 @@
-fn compile_edit(c: Compiler, source: String) -> Result[compiler.ExportRef[fn(u64) -> u64],
-    compiler.CompileError] waits {
-    let template = compiler.ModuleClosure(
-        archive: b"ARCHIVE_BYTES", path: "bot.hirsel", export: "foo.bar/bot@1/bot/tick",
-        source_limit: 128)
-    let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
-    compiler.compile_module(c, template, abi, source)
+fn one_source(take path: String, take text: String) -> List[compiler.Source] {
+    let mut sources: List[compiler.Source] = list.new()
+    list.push(mut sources, compiler.Source(path: take path, text: take text))
+    sources
 }
 
-fn build(c: Compiler, source: String) -> compiler.ExportRef[fn(u64) -> u64] waits {
-    match compile_edit(c, source) {
+fn compile_edit(c: Compiler, take source: String) -> Result[compiler.ExportRef[fn(u64) -> u64],
+    compiler.CompileError] waits {
+    let k = compiler.closure(c, b"ARCHIVE_BYTES")?
+    let guest = compiler.Guest(sources: one_source("bot.hirsel", take source),
+        module: "bot", export: "tick", source_limit: 128)
+    let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
+    compiler.compile_module(k, guest, abi)
+}
+
+fn build(c: Compiler, take source: String) -> compiler.ExportRef[fn(u64) -> u64] waits {
+    match compile_edit(c, take source) {
         Ok(value) => take value,
-        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message)),
+        Error(Diagnostics(report)) => fail(clone(report.rows[0u64].message)),
         Error(Refused(Unavailable(reason))) => fail(take reason),
         Error(Refused(Unsupported(reason))) => fail(take reason),
         Error(Refused(Internal(reason))) => fail(take reason),
@@ -29,10 +35,10 @@ fn compiled_edit(c: Compiler, pool: Loader, scouts: Loader, bots_again: Loader) 
     if result.unwrap(code.activate(mut slot, 0, first)) != 1 {
         fail("initial compiled generation")
     }
-    let Error(Diagnostics(ds)) = compile_edit(c, "pub fn tick(m: u64) -> u64 { true }") else {
+    let Error(Diagnostics(report)) = compile_edit(c, "pub fn tick(m: u64) -> u64 { true }") else {
         fail("type error accepted")
     }
-    if list.len(ds) == 0 || ds[0u64].file != "bot.hirsel" || result.unwrap(code.dispatch(slot,
+    if list.len(report.rows) == 0 || report.rows[0u64].at.file != "bot.hirsel" || result.unwrap(code.dispatch(slot,
         30u64)) != 42 {
         fail("compile error lost the live generation")
     }

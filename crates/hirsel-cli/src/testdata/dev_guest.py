@@ -59,13 +59,19 @@ rewrite(root / "hostplace/main.hirsel", [
 ], '''
 fn compile_guest(take input: (Compiler, Loader, Dir)) -> () waits {
     let (c, pool, web) = input
-    let plan = compiler.ModuleClosure(archive: template.archive(), path: "entry.hirsel",
-        export: "fixture.test/guest@1/entry/tick", source_limit: 256)
-    let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
-    let reference = match compiler.compile_module(c, plan, abi,
-        "pub fn tick(x: u64) -> u64 { x + rules.entry.value() }") {
+    let k = match compiler.closure(c, template.archive()) {
         Ok(value) => take value,
-        Error(Diagnostics(ds)) => fail(clone(ds[0u64].message)),
+        Error(_) => fail("guest closure refused")
+    }
+    let mut sources: List[compiler.Source] = list.new()
+    list.push(mut sources, compiler.Source(path: "entry.hirsel", text:
+        "pub fn tick(x: u64) -> u64 { x + rules.entry.value() }"))
+    let guest = compiler.Guest(sources: take sources, module: "entry", export: "tick",
+        source_limit: 256)
+    let abi: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
+    let reference = match compiler.compile_module(k, guest, abi) {
+        Ok(value) => take value,
+        Error(Diagnostics(report)) => fail(clone(report.rows[0u64].message)),
         Error(Refused(Unavailable(reason))) => fail(take reason),
         Error(Refused(Internal(reason))) => fail(take reason),
         Error(_) => fail("guest compilation refused")

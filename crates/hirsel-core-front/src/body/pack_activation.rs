@@ -175,6 +175,7 @@ impl Emitter {
                     .descriptor_symbol(callable, &symbols[callable.index()]),
             ),
             signature,
+            spelling: None,
             waits: false,
         };
         Some((meta, PackActivation { activator, output }))

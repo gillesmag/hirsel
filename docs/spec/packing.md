@@ -295,8 +295,8 @@ The grant's `compiler.limits(c)` gives the process and byte limits. Its `raw_byt
 bounds each framed request, the archive included, and the worker bounds the
 expanded archive by the same allowance. An oversized request returns
 `Refused(Limit(Input))`. A missing, corrupt, extra or oversized expanded member
-returns `Diagnostics` with one row whose `rule` names the archive refusal and
-whose `at.file` is the member path, with every position zero.
+returns `Diagnostics` with one row whose `rule` is `PACK-3` and whose message
+names the archive refusal, with every position zero.
 
 The held closure contains the checked form of each package in the archive. A
 request therefore checks only the head package with the guest's sources. The held
@@ -321,14 +321,16 @@ its effects (`waits`, `noalloc`). The worker requires the export to be public an
 to have exactly that signature. A type that both sides name comes from one package
 that the host program depends on and the closure pins, so nominal identity
 ([PROG-9](programs.md#prog-9-code-descriptors)) decides whether the two signatures
-are equal. A mismatch is a diagnostic at the export's declaration, or at the
+are equal. A mismatch is a `PACK-14` diagnostic at the export's declaration, or at the
 beginning of the first submitted source when the declaration is absent, with
 `required` holding the pinned signature and `declared` the export's when it exists.
 
 **Diagnostics.** A checker rejection returns `Diagnostics(report)`. Each row is
 the checker's diagnostic: its rule ID ([diagnostics](diagnostics.md)), primary
 span, message, the related sites with their roles, and the fixes with their
-applicability and edits. `declared` and `required` hold the two types or
+applicability and edits. A resource refusal or an unbuilt construct is a `PROG-6`
+row, and a refused source path or a repeated one is a `PACK-3` row at that path.
+`declared` and `required` hold the two types or
 signatures of a mismatch and are `None` otherwise. Lines are one-based and columns
 count Unicode scalars from one. A span covers `line:column` up to and excluding
 `end_line:end_column`. `file` is the submitted path for a submitted source and the

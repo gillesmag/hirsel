@@ -221,7 +221,7 @@ pub fn module_path(module: &str) -> Option<Vec<String>> {
         .then(|| names.into_iter().map(str::to_owned).collect())
 }
 
-pub(crate) fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
+pub fn path_rule(path: &str, suffix: &str) -> Result<(), String> {
     if path.len() > 1024 {
         return Err("path over 1024 bytes".into());
     }
