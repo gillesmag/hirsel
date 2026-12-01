@@ -29,7 +29,7 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let admitted = b"\x03pay\x02\x05alice\x03two"
     {
         let trees = pages.holder_heads(reopened.holders)[0u64].roots.keyed
-        let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 21 + 2) * 32768
+        let reserve: u64 = 526 + 590 + 10079 + 4 * (6 * 21 + 2) * 32768
         if list.len(trees) != 7 || reopened.call_streams.keyed_credit.resident != reserve {
             fail("checkpoint lost a keyed root or reserve")
         }
@@ -109,7 +109,7 @@ fn claim_terminal_after_over_limit_open(d: Dir, c: Clock, r: Random, tasks: Task
     close(take db)?
     options.create = false
     options.resident_limit = 1048576
-    let reserve: u64 = 526 + 590 + 10071 + 4 * (6 * 15 + 2) * 32768
+    let reserve: u64 = 526 + 590 + 10079 + 4 * (6 * 15 + 2) * 32768
     match open_funded(tasks, dir, c, r, options) {
         Error(Full(Resident(room))) if room.requested == recovered.logical + reserve &&
             room.available == options.resident_limit => (),
@@ -127,7 +127,7 @@ fn claim_terminal_after_over_limit_open(d: Dir, c: Clock, r: Random, tasks: Task
     let cut = checkpoint(mut high)?
     durable(mut high, cut)?
     let after = accounts(high)
-    if !after.exact || after.logical != recovered.logical + 8514 {
+    if !after.exact || after.logical != recovered.logical + 8522 {
         let mut message = string.from("AP15 exact before/after ")
         string.push_u64(mut message, recovered.logical)
         string.push(mut message, "/")
