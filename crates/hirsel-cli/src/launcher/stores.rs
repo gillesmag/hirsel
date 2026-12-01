@@ -74,6 +74,7 @@ impl Stores {
             },
             executable: ImageFile::Verified(verified),
             digest: record.digest.0,
+            assembly: record.identity.0,
             n_place: recipe.launch.n_place,
             recording: record.recording,
             prefix: hirsel_core_driver::exec_launch::arguments(&recipe).collect(),

@@ -2821,6 +2821,12 @@ and released their Store and router. Ingress keeps the group's listener across a
 or replacement. A forced end supplies no clean report. Other Places in the pool retain
 their routes, Store handles and executions. A pool process
 loss ends each of its live children without a clean report.
+A replacement stages in its head's execution only when its launch plan names the
+grants that execution was opened with, because the grant table is fixed when an
+execution opens. The pool refuses any other replacement at Stage, and the launcher
+replaces that Place cold: it stops the head and, after the head's end, starts the new
+release under the same child. A candidate the head refuses is given up at once, which
+releases its lease.
 
 **Move envelope.** For install mode (tag 0), the fields are the generation, install
 kind and `move_envelope`. For serving mode (tag 1), the fields are the generation and

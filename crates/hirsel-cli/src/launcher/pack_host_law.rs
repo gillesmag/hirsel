@@ -1,9 +1,13 @@
 /// A stand-in pack host (launch.md "Serving executor"). It answers its first Start with
 /// Started under the child the launcher named, sends the Place's open report on the
 /// lifecycle stream that came with the order, reports a clean end when ordered to stop,
-/// and exits without answering a second Start. Between the two it takes one Stage order,
-/// which it reports staged, and one Publish order, which it refuses; it saves what the
-/// lifecycle stream carried after it staged and fails if anything came at another time.
+/// and exits without answering a last Start. It takes one Stage order, which it reports
+/// staged; it saves what the lifecycle stream carried after it staged, answers there as
+/// a head that refuses the candidate, and requires the abandon order next. It refuses the
+/// Publish order that follows. It refuses a second Stage for naming other grants, requires
+/// the head's stop, ends it, and requires the start of the staged release (assembly 2)
+/// under the same child, which it serves until ordered to stop. It fails if the lifecycle
+/// stream carried anything at another time.
 const PACK_HOST: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 orders = socket.socket(fileno=3)
@@ -37,23 +41,38 @@ head = life.recv(4, socket.MSG_WAITALL)
 frame = head + life.recv(struct.unpack("<I", head)[0], socket.MSG_WAITALL)
 open("relayed.part", "wb").write(frame)
 os.rename("relayed.part", "relayed")
+life.sendall(open("refusal", "rb").read())
+tag, body, _ = order()
+assert tag == 6 and body[4:] == child
 tag, body, _ = order()
 assert tag == 5 and body[4:] == child
 why = b"no replacement is staged"
-tell(struct.pack("<I", 6) + child + struct.pack("<I", len(why)) + why)
+tell(struct.pack("<I", 6) + child + struct.pack("<II", 1, len(why)) + why)
+tag, body, _ = order()
+assert tag == 4 and body[4:4 + len(child)] == child and quiet()
+tell(struct.pack("<I", 6) + child + struct.pack("<I", 0))
+tag, body, _ = order()
+assert tag == 2 and body[4:] == child and quiet()
+tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
+tag, body, fds = order()
+assert tag == 1 and len(fds) == 2 and child[:-12] in body
+assert struct.pack("<I", 32) + bytes([2] * 32) in body
+tell(struct.pack("<I", 1) + child)
+life = socket.socket(fileno=fds[0])
+life.sendall(open("opened", "rb").read())
 tag, body, _ = order()
 assert tag == 2 and body[4:] == child and quiet()
 tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 order()
 "#;
 
-/// Images whose assembly 0 has a Place module.
+/// Images whose assemblies 0 and 2 have a Place module.
 struct Modules(Scripts);
 
 impl Images for Modules {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let mut image = self.0.resolve(assembly)?;
-        if assembly[0] == 0 {
+        if assembly[0] % 2 == 0 {
             image.packed = Some(super::PackedRelease {
                 code: PathBuf::new(),
                 root: hirsel_core_ids::ContentHash(assembly),
@@ -81,12 +100,19 @@ impl Images for Modules {
 /// assembly without a module still runs as a process. A child the pack host never
 /// answered for is refused when that host is lost. The Place's head is told of a
 /// replacement only once the pack host has staged it, is not told of a publication the
-/// pack host refused, and a replacement without a Place module is refused unordered.
+/// pack host refused, and a replacement without a Place module is refused unordered. A
+/// candidate the head refuses is abandoned before the next order. A replacement the pack
+/// host refuses for naming other grants is replaced cold: the head is stopped and ends,
+/// and the new release starts packed under the same child.
 #[test]
 fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
-    let scripts = ["touch ran-0\nexec sleep 30", "touch ran-1\nexec sleep 30"];
+    let scripts = [
+        "touch ran-0\nexec sleep 30",
+        "touch ran-1\nexec sleep 30",
+        "touch ran-2\nexec sleep 30",
+    ];
     let launcher =
         Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &scripts)))).unwrap();
     let mut rig = Rig { dir, launcher };
@@ -103,6 +129,13 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     };
     write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), opened).unwrap();
+    let mut refusal = Vec::new();
+    write_frame(
+        &mut refusal,
+        &HostReply::InstallRefused(InstallRefusal::Place),
+    )
+    .unwrap();
+    fs::write(work.join("refusal"), refusal).unwrap();
     let packed = serving(3);
     fs::write(work.join("child"), packed.encode()).unwrap();
     let host = work.join("pack-host");
@@ -125,7 +158,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
         digest: vec![image; 32],
         target: "t".into(),
         store: (0, 0),
-        activation: 1,
+        activation: 0,
         predecessor: Vec::new(),
         max_pause_ms: 0,
     };
@@ -148,6 +181,11 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     let mut relayed = Vec::new();
     write_frame(&mut relayed, &stage(0)).unwrap();
     assert_eq!(fs::read(work.join("relayed")).unwrap(), relayed);
+    rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Placed(c, HostReply::InstallRefused(_)) if c == &packed))
+    });
     rig.ask(Request::Command(packed.clone(), HostCommand::Published));
     assert_eq!(
         refused(rig.until(refusal)).as_deref(),
@@ -158,6 +196,27 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     assert_eq!(
         refused(events).as_deref(),
         Some("the staged release serves in a dedicated process")
+    );
+    let reopened = |events: &[Event]| {
+        let end = events
+            .iter()
+            .position(|e| ended(std::slice::from_ref(e), &packed));
+        end.is_some_and(|end| {
+            events[end..]
+                .iter()
+                .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &packed))
+        })
+    };
+    let mut events = rig.ask(Request::Command(packed.clone(), stage(2)));
+    let seen = events.clone();
+    events.extend(rig.until(|more| reopened(&[seen.as_slice(), more].concat())));
+    assert_eq!(
+        refused(events).as_deref(),
+        Some("the replacement names other grants than its head; the Place is replaced cold")
+    );
+    assert!(
+        !work.join("ran-2").exists(),
+        "the cold replacement ran as a process"
     );
     rig.ask(Request::Stop(packed.clone()));
     let events = rig.until(|e| ended(e, &packed));

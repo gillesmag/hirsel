@@ -5,7 +5,10 @@
 //! served without a clean report. A replacement is registered and published by
 //! the pack host; the launcher relays the host session's Stage and Published
 //! commands to the Place's head only after the pack host has taken each step.
-use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, WORKER};
+//! A candidate the head refuses is abandoned at once. A replacement whose grants
+//! differ from its head's is replaced cold: the head is stopped, and the new
+//! release starts under the child's identity once the head has ended.
+use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged, WORKER};
 use super::super::store_open::ServingOpen;
 use super::super::{above_launch_slots, wait_pid};
 use super::{
@@ -37,9 +40,22 @@ pub(in crate::launcher) struct PackHost {
     /// Starts the pack host has not answered.
     starting: FxHashMap<Child, PreparedChild>,
     serving: FxHashSet<Child>,
+    /// The launch of each child the pack host starts or serves.
+    launches: FxHashMap<Child, Launch>,
     /// Stage and Published commands whose step the pack host has not answered,
     /// in the order it was asked.
-    relays: VecDeque<(Child, HostCommand)>,
+    relays: VecDeque<Relay>,
+    /// Children whose head was told of a staged candidate and has not answered.
+    answering: FxHashSet<Child>,
+    /// Heads stopped for a cold replacement, with the launch that replaces each.
+    cold: FxHashMap<Child, Launch>,
+}
+
+struct Relay {
+    child: Child,
+    command: HostCommand,
+    /// For a Stage, the launch that replaces the Place cold.
+    cold: Option<Launch>,
 }
 
 impl PackHost {
@@ -50,7 +66,10 @@ impl PackHost {
             running: None,
             starting: FxHashMap::default(),
             serving: FxHashSet::default(),
+            launches: FxHashMap::default(),
             relays: VecDeque::new(),
+            answering: FxHashSet::default(),
+            cold: FxHashMap::default(),
         }
     }
 
@@ -60,6 +79,21 @@ impl PackHost {
 
     fn holds(&self, child: &Child) -> bool {
         self.starting.contains_key(child) || self.serving.contains(child)
+    }
+
+    /// The relay the pack host answered for `child`: the oldest one asked.
+    fn answered(&mut self, child: &Child) -> Option<Relay> {
+        let at = self.relays.iter().position(|relay| &relay.child == child)?;
+        self.relays.remove(at)
+    }
+
+    /// Send an order that carries no rights to a running pack host. A failed
+    /// write marks the host lost for the launcher's next turn.
+    fn tell(&mut self, order: &Order) {
+        if let Some(running) = &mut self.running {
+            let sent = write_message(&mut running.orders.stream, &order.encode(), &[]);
+            running.orders.closed |= sent.is_err();
+        }
     }
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
@@ -152,6 +186,7 @@ impl PackHost {
             places,
         };
         let child = launch.child();
+        let kept = launch.clone();
         let order = Order::Start(Box::new(Start {
             launch,
             code: packed.code.clone(),
@@ -162,6 +197,7 @@ impl PackHost {
             scratch,
         }));
         self.order(poll, &order, &rights)?;
+        self.launches.insert(child.clone(), kept);
         self.starting.insert(child, prepared);
         Ok(())
     }
@@ -230,10 +266,7 @@ impl ChildSupervisor {
         } else {
             Order::Stop(child.clone())
         };
-        if let Some(running) = &mut pack.running {
-            let sent = write_message(&mut running.orders.stream, &order.encode(), &[]);
-            running.orders.closed |= sent.is_err();
-        }
+        pack.tell(&order);
         true
     }
 
@@ -254,30 +287,51 @@ impl ChildSupervisor {
         command: &HostCommand,
         image: Option<&Image>,
     ) -> Result<(), String> {
-        let order = match image {
+        let pack = self.pack.as_mut().expect("a packed child has a pack host");
+        let (order, cold) = match image {
             Some(image) => {
                 let packed = image
                     .packed
                     .as_ref()
                     .ok_or("the staged release serves in a dedicated process")?;
-                Order::Stage(Box::new(Stage {
+                let order = Order::Stage(Box::new(Stage {
                     child: child.clone(),
                     code: packed.code.clone(),
                     root: packed.root,
                     module: packed.module.clone(),
                     n_place: image.n_place,
-                }))
+                }));
+                (
+                    order,
+                    pack.launches
+                        .get(child)
+                        .map(|head| cold_launch(head, command, image)),
+                )
             }
-            None => Order::Publish(child.clone()),
+            None => (Order::Publish(child.clone()), None),
         };
-        let pack = self.pack.as_mut().expect("a packed child has a pack host");
         let running = pack.running.as_mut().ok_or("the pack host was lost")?;
         if let Err(error) = write_message(&mut running.orders.stream, &order.encode(), &[]) {
             running.orders.closed = true;
             return Err(format!("the pack host was lost: {error}"));
         }
-        pack.relays.push_back((child.clone(), command.clone()));
+        pack.relays.push_back(Relay {
+            child: child.clone(),
+            command: command.clone(),
+            cold,
+        });
         Ok(())
+    }
+
+    /// The Place's head answered a staged candidate with `accepted`. A refused
+    /// candidate is given up now rather than at the next Stage.
+    pub(super) fn answer_packed(&mut self, child: &Child, accepted: bool) {
+        let Some(pack) = self.pack.as_mut() else {
+            return;
+        };
+        if pack.answering.remove(child) && !accepted {
+            pack.tell(&Order::Abandon(child.clone()));
+        }
     }
 
     /// One launcher turn of the pack host: its answers to start orders, the
@@ -323,31 +377,51 @@ impl ChildSupervisor {
                     }
                 }
                 Notice::Refused(child, why) => {
+                    pack.launches.remove(&child);
                     if pack.starting.remove(&child).is_some() {
                         self.fail_active_start(&child, Refusal::Spawn(why), notices);
                     }
                 }
                 Notice::Ended(child, status) => {
-                    pack.relays.retain(|(asked, _)| asked != &child);
+                    pack.relays.retain(|relay| relay.child != child);
+                    pack.answering.remove(&child);
+                    pack.launches.remove(&child);
+                    let cold = pack.cold.remove(&child);
                     if pack.serving.remove(&child) {
                         self.ended(&child, status, notices)?;
+                        notices.extend(cold.map(ChildNotice::Restart));
                     }
                 }
                 Notice::Staged(child) | Notice::Published(child) => {
-                    let asked = pack.relays.iter().position(|(asked, _)| asked == &child);
-                    let Some((_, command)) = asked.and_then(|at| pack.relays.remove(at)) else {
+                    let Some(relay) = pack.answered(&child) else {
                         continue;
                     };
-                    if !self.send_command(&child, &command) {
+                    let staging = matches!(relay.command, HostCommand::Stage { .. });
+                    if staging {
+                        pack.answering.insert(child.clone());
+                    }
+                    if !self.send_command(&child, &relay.command) {
+                        self.answer_packed(&child, false);
                         let gone = HostReply::Refused("the child has no live endpoint".into());
                         notices.push(ChildNotice::Reply(child, gone));
                     }
                 }
                 Notice::Unstaged(child, why) => {
-                    let asked = pack.relays.iter().position(|(asked, _)| asked == &child);
-                    if asked.and_then(|at| pack.relays.remove(at)).is_some() {
-                        notices.push(ChildNotice::Reply(child, HostReply::Refused(why)));
-                    }
+                    let Some(relay) = pack.answered(&child) else {
+                        continue;
+                    };
+                    let why = match (why, relay.cold) {
+                        (Unstaged::Grants, Some(launch)) => {
+                            pack.cold.insert(child.clone(), launch);
+                            pack.tell(&Order::Stop(child.clone()));
+                            "the replacement names other grants than its head; the Place is replaced cold".into()
+                        }
+                        (Unstaged::Grants, None) => {
+                            "the replacement names other grants than its head".into()
+                        }
+                        (Unstaged::Failed(why), _) => why,
+                    };
+                    notices.push(ChildNotice::Reply(child, HostReply::Refused(why)));
                 }
             }
         }
@@ -356,6 +430,9 @@ impl ChildSupervisor {
             let starting: Vec<_> = pack.starting.drain().map(|(child, _)| child).collect();
             let serving: Vec<_> = pack.serving.drain().collect();
             pack.relays.clear();
+            pack.answering.clear();
+            pack.launches.clear();
+            pack.cold.clear();
             for child in starting {
                 let why = Refusal::Spawn("the pack host was lost".into());
                 self.fail_active_start(&child, why, notices);
@@ -366,4 +443,18 @@ impl ChildSupervisor {
         }
         Ok(())
     }
+}
+
+/// The launch that replaces the Place `head` launched cold with the release of
+/// `image`, which the host session's Stage `command` named: the same child,
+/// Store and serving record, under the Stage's activation.
+fn cold_launch(head: &Launch, command: &HostCommand, image: &Image) -> Launch {
+    let mut launch = head.clone();
+    launch.assembly = image.assembly.to_vec();
+    if let (Mode::Serving(_, serve), HostCommand::Stage { activation, .. }) =
+        (&mut launch.mode, command)
+    {
+        serve.activation = *activation;
+    }
+    launch
 }

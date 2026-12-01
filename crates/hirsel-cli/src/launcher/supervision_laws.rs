@@ -26,6 +26,7 @@ impl Images for TestImages {
             services: Default::default(),
             executable: ImageFile::Script,
             digest: [assembly[0]; 32],
+            assembly,
             n_place: 1 << 16,
             packed: None,
             prefix: Vec::new(),

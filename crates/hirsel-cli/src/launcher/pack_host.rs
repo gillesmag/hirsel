@@ -6,6 +6,9 @@
 //! factory with grants opened from that recipe's launch plan. A replacement is
 //! staged on the Execution of the Place it replaces and published in its slot;
 //! the launcher relays each step to the Place's head once the host has taken it.
+//! A candidate the head refuses is abandoned on the launcher's order. A
+//! replacement whose launch plan names other grants than its head's Execution
+//! was opened with is refused at Stage; the launcher replaces that Place cold.
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::{read_message, write_message};
 use hirsel_core_driver::code_admission::{
@@ -72,6 +75,19 @@ pub(super) enum Order {
     Stage(Box<Stage>),
     /// Make the staged replacement the Place's checkout and Runner dispatch.
     Publish(Child),
+    /// Give up the candidate the Place's head refused: release its lease and
+    /// finish its table now.
+    Abandon(Child),
+}
+
+/// Why a Stage or Publish order was not carried out. The Place serves on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unstaged {
+    /// The replacement's launch plan names other grants than the plan the
+    /// head's Execution was opened with. The grant table is fixed when an
+    /// Execution opens, so the Place can only be replaced cold.
+    Grants,
+    Failed(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -82,8 +98,8 @@ pub(super) enum Notice {
     Ended(Child, Status),
     Staged(Child),
     Published(Child),
-    /// A Stage or Publish order the host did not carry out. The Place serves on.
-    Unstaged(Child, String),
+    /// A Stage or Publish order the host did not carry out.
+    Unstaged(Child, Unstaged),
 }
 
 fn path(r: &mut Reader<'_>) -> io::Result<PathBuf> {
@@ -133,6 +149,10 @@ impl Wire for Order {
                 w.u32(5);
                 child.put(w);
             }
+            Self::Abandon(child) => {
+                w.u32(6);
+                child.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -156,6 +176,7 @@ impl Wire for Order {
                 n_place: r.u64()?,
             })),
             5 => Self::Publish(Child::get(r)?),
+            6 => Self::Abandon(Child::get(r)?),
             _ => return Err(malformed("pack host order")),
         })
     }
@@ -194,7 +215,13 @@ impl Wire for Notice {
             Self::Unstaged(child, why) => {
                 w.u32(6);
                 child.put(w);
-                w.bytes(why.as_bytes());
+                match why {
+                    Unstaged::Grants => w.u32(0),
+                    Unstaged::Failed(why) => {
+                        w.u32(1);
+                        w.bytes(why.as_bytes());
+                    }
+                }
             }
         }
     }
@@ -213,7 +240,15 @@ impl Wire for Notice {
             }
             4 => Self::Staged(Child::get(r)?),
             5 => Self::Published(Child::get(r)?),
-            6 => Self::Unstaged(Child::get(r)?, r.string()?),
+            6 => {
+                let child = Child::get(r)?;
+                let why = match r.u32()? {
+                    0 => Unstaged::Grants,
+                    1 => Unstaged::Failed(r.string()?),
+                    _ => return Err(malformed("pack host unstaged reason")),
+                };
+                Self::Unstaged(child, why)
+            }
             _ => return Err(malformed("pack host notice")),
         })
     }
@@ -269,6 +304,8 @@ struct Held {
     published: Vec<PackedPlace>,
     /// The checkout a replacement must succeed.
     head: HeadCheckout,
+    /// The plan the Execution's grants were opened from.
+    plan: LaunchPlan,
     images: Vec<PackedImage>,
     slot: PackedSlot,
 }
@@ -364,7 +401,9 @@ impl Host<'_> {
             .insert(child.clone(), Phase::Starting(None));
         let (board, ended) = (self.board.clone(), child.clone());
         // SAFETY: the grants come from the plan of the release this image was
-        // assembled from, and nothing else enters its Execution.
+        // assembled from. Apart from its stop handle, only this thread enters
+        // its Execution besides the Place's own Units: to stage, publish or
+        // abandon a replacement, between two order reads.
         let served = unsafe {
             place.serve(
                 runtime,
@@ -404,6 +443,7 @@ impl Host<'_> {
                     staged: None,
                     published: Vec::new(),
                     head,
+                    plan,
                     images: vec![image],
                     slot,
                 };
@@ -413,22 +453,35 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn stage(&mut self, runtime: &mut ContainedWorker, stage: &Stage) -> Result<(), Error> {
+    fn stage(&mut self, runtime: &mut ContainedWorker, stage: &Stage) -> Result<(), Unstaged> {
+        let failed = |error: Error| Unstaged::Failed(error.to_string());
         if !self.places.contains_key(&stage.child) {
-            return Err("the pack host does not serve this Place".into());
+            return Err(failed("the pack host does not serve this Place".into()));
         }
-        let (plan, _recipe, image) = self.admit(&stage.code, stage.root, &stage.module)?;
+        let (plan, _recipe, image) = self
+            .admit(&stage.code, stage.root, &stage.module)
+            .map_err(failed)?;
         let held = self.places.get_mut(&stage.child).expect("checked above");
+        if !same_grants(&held.plan, &plan) {
+            return Err(Unstaged::Grants);
+        }
+        Self::abandon(runtime, held).map_err(failed)?;
+        let staged = held
+            .slot
+            .stage_replacement(runtime, &held.head, &image, plan.root_limit, stage.n_place)
+            .map_err(|error| failed(format!("stage: {error:?}").into()))?;
+        held.staged = Some((staged, image));
+        Ok(())
+    }
+
+    /// Release the lease of the candidate still staged for `held`, if any, and
+    /// finish its table.
+    fn abandon(runtime: &mut ContainedWorker, held: &mut Held) -> Result<(), Error> {
         if let Some((candidate, _image)) = held.staged.take() {
             candidate
                 .abandon(runtime)
                 .map_err(|error| format!("abandon: {error:?}"))?;
         }
-        let staged = held
-            .slot
-            .stage_replacement(runtime, &held.head, &image, plan.root_limit, stage.n_place)
-            .map_err(|error| format!("stage: {error:?}"))?;
-        held.staged = Some((staged, image));
         Ok(())
     }
 
@@ -493,20 +546,61 @@ impl Host<'_> {
                 Order::Stage(stage) => {
                     let notice = match self.stage(runtime, &stage) {
                         Ok(()) => Notice::Staged(stage.child),
-                        Err(error) => Notice::Unstaged(stage.child, error.to_string()),
+                        Err(why) => Notice::Unstaged(stage.child, why),
                     };
                     self.board.lock().unwrap().tell(notice);
                 }
                 Order::Publish(child) => {
                     let notice = match self.publish(runtime, &child) {
                         Ok(()) => Notice::Published(child),
-                        Err(error) => Notice::Unstaged(child, error.to_string()),
+                        Err(error) => Notice::Unstaged(child, Unstaged::Failed(error.to_string())),
                     };
                     self.board.lock().unwrap().tell(notice);
+                }
+                Order::Abandon(child) => {
+                    // A Place that has ended dropped its candidate with it.
+                    if let Some(held) = self.places.get_mut(&child)
+                        && let Err(error) = Self::abandon(runtime, held)
+                    {
+                        let why = Unstaged::Failed(error.to_string());
+                        self.board
+                            .lock()
+                            .unwrap()
+                            .tell(Notice::Unstaged(child, why));
+                    }
                 }
             }
         }
     }
+}
+
+/// Whether two launch plans give an Execution the same grant table. The root
+/// limit, Place allowance and target are not grants: a replacement registers
+/// under its own.
+fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
+    let LaunchPlan {
+        parameters,
+        directories,
+        grant_mask,
+        net_rules,
+        unix_roots,
+        env_patterns,
+        secret_grants,
+        cred_grants,
+        loader_pools,
+        root_limit: _,
+        place_allowance: _,
+        target: _,
+    } = head;
+    *parameters == next.parameters
+        && *directories == next.directories
+        && *grant_mask == next.grant_mask
+        && *net_rules == next.net_rules
+        && *unix_roots == next.unix_roots
+        && *env_patterns == next.env_patterns
+        && *secret_grants == next.secret_grants
+        && *cred_grants == next.cred_grants
+        && *loader_pools == next.loader_pools
 }
 
 /// The pack host's process: one pool, and the launcher's orders until its

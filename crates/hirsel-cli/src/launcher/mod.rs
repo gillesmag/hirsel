@@ -100,6 +100,8 @@ pub(crate) struct Image {
     executable: ImageFile,
     services: hirsel_launch::Services,
     pub(crate) digest: [u8; 32],
+    /// The assembly this image was resolved from.
+    pub(crate) assembly: [u8; 32],
     pub(crate) n_place: u64,
     recording: bool,
     /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
@@ -392,6 +394,10 @@ impl<I: Images> Launcher<I> {
                     }
                 }
                 ChildNotice::Exited(child) => self.session.extend(self.cutovers.exited(&child)),
+                ChildNotice::Restart(launch) => {
+                    self.supervisor.acknowledge(&launch.child());
+                    self.start(launch);
+                }
             }
         }
     }

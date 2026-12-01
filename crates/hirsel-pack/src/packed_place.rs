@@ -624,7 +624,13 @@ impl PackedPlace {
     /// `grants` must have been opened from the launch plan of the release this
     /// image was installed from. This root and its Units must have exclusive
     /// access to the checkout's Execution from admission through retirement,
-    /// except for its stop handle.
+    /// except for its stop handle and for a replacement's registration.
+    /// [`PackedSlot::stage_replacement`], [`StagedPlace::publish`] and
+    /// [`StagedPlace::abandon`] enter the same Execution from the thread that
+    /// orders them, which is not one of its Units. That thread holds the
+    /// Execution only for the call, and a replacement's launch plan must name
+    /// the grants this one was opened with, because the grant table is fixed
+    /// when the Execution opens.
     pub unsafe fn serve(
         mut self,
         runtime: &mut ContainedWorker,

@@ -40,6 +40,9 @@ pub(super) enum ChildNotice {
     Reply(Child, HostReply),
     ClaimReleased(Child),
     Exited(Child),
+    /// Start this launch in place of its child, which has ended and been
+    /// reported: a cold replacement.
+    Restart(Launch),
 }
 
 enum WatchTarget {
@@ -762,7 +765,13 @@ impl ChildSupervisor {
             return;
         };
         let mut refused = false;
+        let mut staged = None;
         for reply in process.report.read(conn, &child.group.name) {
+            match reply {
+                HostReply::Installed(..) => staged = Some(true),
+                HostReply::InstallRefused(_) => staged = Some(false),
+                _ => {}
+            }
             if let HostReply::Opened(ready) = &reply {
                 kept.state.store_accepted = false;
                 process.opened = None;
@@ -789,6 +798,9 @@ impl ChildSupervisor {
                 );
             }
             notices.push(ChildNotice::Reply(child.clone(), reply));
+        }
+        if let Some(accepted) = staged {
+            self.answer_packed(child, accepted);
         }
         if refused {
             self.signal(child, libc::SIGKILL);
