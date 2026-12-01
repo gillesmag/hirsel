@@ -5,7 +5,10 @@ use std::{
     io,
     os::{
         fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
-        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
     },
     path::{Component, Path},
 };
@@ -125,6 +128,97 @@ impl Directory {
             }
         }
     }
+}
+
+/// Walk `(st_dev, st_ino)` parent chain from an opened directory fd to filesystem root.
+/// Uses only `fstat` and `openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC)` so
+/// symlinks, bind mounts, and relative hops resolve strictly through kernel descriptors.
+pub(crate) fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
+    let mut chain = Vec::new();
+    let first = fstat_dev_ino(dir_fd)?;
+    chain.push(first);
+    let mut current_fd = dir_fd;
+    let mut owned: Option<OwnedFd> = None;
+    let dotdot = c"..";
+    for _ in 0..4096 {
+        // SAFETY: `current_fd` is an open directory fd and `dotdot` is NUL-terminated.
+        let parent = unsafe {
+            libc::openat(
+                current_fd,
+                dotdot.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if parent < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `openat` returned a fresh descriptor.
+        let parent_fd = unsafe { OwnedFd::from_raw_fd(parent) };
+        let id = fstat_dev_ino(parent_fd.as_raw_fd())?;
+        if Some(&id) == chain.last() {
+            break;
+        }
+        chain.push(id);
+        current_fd = parent_fd.as_raw_fd();
+        owned = Some(parent_fd);
+    }
+    drop(owned);
+    Ok(chain)
+}
+
+fn fstat_dev_ino(fd: i32) -> io::Result<(u64, u64)> {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: `fd` is an open descriptor and `st` is writable.
+    if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fstat` succeeded and initialized `st`.
+    let st = unsafe { st.assume_init() };
+    Ok((st.st_dev as u64, st.st_ino as u64))
+}
+
+/// The identities of a Secret's source file and of every directory above it,
+/// or `None` when the file cannot be resolved (its binding then refuses it).
+/// A Dir grant whose root is in this chain exposes the Secret's bytes (TLS-5).
+pub(crate) fn secret_source_chain(path: &Path) -> Option<Vec<(u64, u64)>> {
+    let file = real_path(path)?;
+    let parent = open(file.parent()?).ok()?;
+    let source = std::fs::metadata(&file).ok()?;
+    let mut chain = vec![(source.dev(), source.ino())];
+    chain.extend(ancestor_identities(parent.as_raw_fd()).ok()?);
+    Some(chain)
+}
+
+/// The path of the file `path` names, with every symlink resolved.
+#[cfg(not(target_vendor = "apple"))]
+fn real_path(path: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// The path of the file `path` names, with every symlink resolved. Darwin's
+/// `realpath` is off the import allowlist; `F_GETPATH` names the opened file.
+#[cfg(target_vendor = "apple")]
+fn real_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `file` is open and `buffer` holds PATH_MAX bytes, as F_GETPATH requires.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    buffer.truncate(buffer.iter().position(|&b| b == 0)?);
+    Some(std::ffi::OsString::from_vec(buffer).into())
+}
+
+/// The first Secret in `sources` whose source file is the directory `dir` or
+/// lies below it, by its position.
+pub(crate) fn exposed_secret(dir: RawFd, sources: &[Vec<(u64, u64)>]) -> io::Result<Option<usize>> {
+    let id = fstat_dev_ino(dir)?;
+    Ok(sources.iter().position(|chain| chain.contains(&id)))
 }
 
 impl super::OsProvider {

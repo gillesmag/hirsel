@@ -65,6 +65,9 @@ pub(crate) enum StartupError {
     UnixProbe(io::Error),
     EnvPatterns,
     EnvSecretOverlap(String),
+    /// A Dir grant, by its designation, whose root is a Secret's source file
+    /// or one of its ancestors, and that source file (TLS-5).
+    DirSecretOverlap(String, String),
     UnsupportedHostOpenat2(io::Error),
     Exec(String),
     /// A process argument that is not UTF-8, by its index in the process
@@ -249,9 +252,11 @@ impl StartupError {
             | Self::UnixProbe(error) => error.kind(),
             Self::Exec(_) | Self::Xdg(_) | Self::Malformed(..) => io::ErrorKind::Other,
             Self::NonUtf8Arg(_) => io::ErrorKind::InvalidData,
-            Self::Missing(_) | Self::NetRules | Self::EnvPatterns | Self::EnvSecretOverlap(_) => {
-                io::ErrorKind::PermissionDenied
-            }
+            Self::Missing(_)
+            | Self::NetRules
+            | Self::EnvPatterns
+            | Self::EnvSecretOverlap(_)
+            | Self::DirSecretOverlap(..) => io::ErrorKind::PermissionDenied,
         }
     }
 
@@ -264,9 +269,11 @@ impl StartupError {
             Self::Exec(reason) | Self::Xdg(reason) => io::Error::other(reason),
             Self::Malformed(_, detail) => io::Error::other(detail),
             Self::NonUtf8Arg(_) => io::Error::from_raw_os_error(libc::EILSEQ),
-            Self::Missing(_) | Self::NetRules | Self::EnvPatterns | Self::EnvSecretOverlap(_) => {
-                io::Error::from_raw_os_error(libc::EACCES)
-            }
+            Self::Missing(_)
+            | Self::NetRules
+            | Self::EnvPatterns
+            | Self::EnvSecretOverlap(_)
+            | Self::DirSecretOverlap(..) => io::Error::from_raw_os_error(libc::EACCES),
         }
     }
 }
@@ -289,6 +296,11 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
         StartupError::EnvSecretOverlap(name) => {
             line.extend_from_slice(
                 format!("Env grant covers Secret source variable {name:?}\n").as_bytes(),
+            );
+        }
+        StartupError::DirSecretOverlap(dir, source) => {
+            line.extend_from_slice(
+                format!("Dir grant {dir:?} exposes Secret source file {source:?}\n").as_bytes(),
             );
         }
         StartupError::Missing(missing) => {
@@ -440,6 +452,33 @@ pub(crate) unsafe fn open_slots(
     let isolated_handle = isolated
         .map(|path| os.grant(path).map_err(|error| directory_error(path, error)))
         .transpose()?;
+    let secret_sources = (0..input.secret_grants_len)
+        .filter_map(|i| {
+            // SAFETY: the launcher pins every Secret grant record through startup.
+            let source = std::str::from_utf8(unsafe { bytes((*input.secret_grants.add(i))[1]) });
+            match hirsel_core_net::SecretSource::parse(source.ok()?)? {
+                hirsel_core_net::SecretSource::File(path)
+                | hirsel_core_net::SecretSource::Dotenv { path, .. } => {
+                    directory_grant::secret_source_chain(Path::new(path)).map(|chain| (path, chain))
+                }
+                hirsel_core_net::SecretSource::Env(_) => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let (secret_paths, secret_sources): (Vec<_>, Vec<_>) = secret_sources.into_iter().unzip();
+    // A Dir root that is a Secret's source file or above it would hand the
+    // program the Secret's bytes.
+    let exposes = |fd: &OwnedFd, path: &Path| {
+        use std::os::fd::AsRawFd;
+        match directory_grant::exposed_secret(fd.as_raw_fd(), &secret_sources) {
+            Ok(None) => Ok(()),
+            Ok(Some(secret)) => Err(StartupError::DirSecretOverlap(
+                path.display().to_string(),
+                secret_paths[secret].to_owned(),
+            )),
+            Err(error) => Err(directory_error(path, error)),
+        }
+    };
     let mut pending = Vec::new();
     for index in 0..input.directories_len {
         let slot = if index == 0 && inherited {
@@ -456,23 +495,28 @@ pub(crate) unsafe fn open_slots(
             handle | rights
         } else if slot == INHERITED_SLOT.as_bytes() {
             let fd = FIRST_INHERITED_FD + index as i32;
-            take_inherited(fd)
-                .and_then(|dir| os.adopt(dir))
-                .map_err(|error| directory_error(Path::new(&format!("/dev/fd/{fd}")), error))?
+            let path = PathBuf::from(format!("/dev/fd/{fd}"));
+            let dir = take_inherited(fd).map_err(|error| directory_error(&path, error))?;
+            exposes(&dir, &path)?;
+            os.adopt(dir)
+                .map_err(|error| directory_error(&path, error))?
                 | rights
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
             let fd = directory_grant::open_in(workdir, path)
                 .map_err(|error| read_only_error(path, error))?;
+            exposes(&fd, path)?;
             os.adopt(fd).map_err(|error| directory_error(path, error))? | rights
         } else {
             let path = resolve_directory(slot)?;
             match Directory::prepare_in(workdir, &path)
                 .map_err(|error| directory_error(&path, error))?
             {
-                Directory::Open(fd) => os
-                    .adopt(fd)
-                    .map_err(|error| directory_error(&path, error))?,
+                Directory::Open(fd) => {
+                    exposes(&fd, &path)?;
+                    os.adopt(fd)
+                        .map_err(|error| directory_error(&path, error))?
+                }
                 Directory::Missing { parent, names } => {
                     let handle = os
                         .adopt(parent)

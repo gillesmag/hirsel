@@ -7,7 +7,7 @@ use crate::entry::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
     STDIN, STDOUT, TASKS, TELEMETRY,
 };
-use crate::os::directory_grant::{self, Directory};
+use crate::os::directory_grant::{self, Directory, ancestor_identities};
 use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
 use hirsel_core_layout::{Os, Target};
 use hirsel_core_net::{GrantRule, exec};
@@ -15,7 +15,7 @@ use hirsel_rt_kernel::entry::Requirement;
 use std::{
     collections::BTreeMap,
     io,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
 };
 
@@ -289,6 +289,19 @@ pub(crate) fn resolve_embedded_grants(
     let store_ancestors =
         ancestor_identities(store_fd.as_raw_fd()).map_err(|e| unavailable(store_path, e))?;
     let store_id = store_ancestors[0];
+    let secret_sources = ordered_secrets
+        .iter()
+        .filter_map(|secret| directory_grant::secret_source_chain(&secret.path))
+        .collect::<Vec<_>>();
+    let exposes = |spec: &str, fd: &OwnedFd, path: &Path| match directory_grant::exposed_secret(
+        fd.as_raw_fd(),
+        &secret_sources,
+    ) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(format!("DirSecretOverlap({spec})")),
+        Err(e) => Err(unavailable(path, e)),
+    };
+    exposes(&store_path.display().to_string(), &store_fd, store_path)?;
 
     // Check the pinned directories before any missing grant is created.
     let mut pending = Vec::with_capacity(dir_specs.len());
@@ -308,6 +321,9 @@ pub(crate) fn resolve_embedded_grants(
             ancestor_identities(parent.as_raw_fd()).map_err(|e| unavailable(&path, e))?;
         if ancestors.contains(&store_id) || (exists && store_ancestors.contains(&ancestors[0])) {
             return Err(format!("StoreOverlapsDir({spec})"));
+        }
+        if let Directory::Open(fd) = &directory {
+            exposes(spec, fd, &path)?;
         }
         pending.push((spec, read_only, path, directory));
     }
@@ -438,53 +454,6 @@ fn resolve_dir_spec(spec: &str, read_only: bool, bases: &DirBases) -> Result<Pat
         return Err(format!("DirSource({spec})"));
     }
     Ok(path.to_owned())
-}
-
-/// Walk `(st_dev, st_ino)` parent chain from an opened directory fd to filesystem root.
-/// Uses only `fstat` and `openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC)` so
-/// symlinks, bind mounts, and relative hops resolve strictly through kernel descriptors.
-fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
-    let mut chain = Vec::new();
-    let first = fstat_dev_ino(dir_fd)?;
-    chain.push(first);
-    let mut current_fd = dir_fd;
-    let mut owned: Option<OwnedFd> = None;
-    let dotdot = c"..";
-    for _ in 0..4096 {
-        // SAFETY: `current_fd` is an open directory fd and `dotdot` is NUL-terminated.
-        let parent = unsafe {
-            libc::openat(
-                current_fd,
-                dotdot.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-            )
-        };
-        if parent < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `openat` returned a fresh descriptor.
-        let parent_fd = unsafe { OwnedFd::from_raw_fd(parent) };
-        let id = fstat_dev_ino(parent_fd.as_raw_fd())?;
-        if Some(&id) == chain.last() {
-            break;
-        }
-        chain.push(id);
-        current_fd = parent_fd.as_raw_fd();
-        owned = Some(parent_fd);
-    }
-    drop(owned);
-    Ok(chain)
-}
-
-fn fstat_dev_ino(fd: i32) -> io::Result<(u64, u64)> {
-    let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
-    // SAFETY: `fd` is an open descriptor and `st` is writable.
-    if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `fstat` succeeded and initialized `st`.
-    let st = unsafe { st.assume_init() };
-    Ok((st.st_dev as u64, st.st_ino as u64))
 }
 
 fn errno_of(err: &io::Error) -> i32 {
