@@ -133,7 +133,7 @@ fn room_owner_join(mut owner: RoomOwner, sub: u32, generation: u64, take req: Ro
         publish_epoch: 0u32)
     let member = room_member(sub, take caller, grant, room_slot, bounds)
     let seat = box.new(RoomSeat(key: take key, member: take member, wait_order: 0u64,
-        roster_slot: None, full_sent: false))
+        roster_slot: None, full_sent: false, roster_hint: 0u64))
     let pen = RoomPen(sub, instance: generation, membership: None, codec: take codec, bounds,
         carrier: Some(take carrier), state: take state, state_pending: false, state_present: false,
         state_admission: 0u64, state_epoch: 0u32, lost: 0u32, dirty: false, leaving: false,

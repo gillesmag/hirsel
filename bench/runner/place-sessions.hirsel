@@ -38,10 +38,10 @@ fn sessions_settings(c: Clock, random: Random, tasks: Tasks, net: Net, ships: u6
     config.n_relay = 16777216u64
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(sessions_entries), n_place: 1048576u64,
-        on_migrate: None, schema: code.describe(sessions_schema), session: config,
-        max_sessions: 2u64 * ships + 2u64, proxies: list.new(), publisher_bytes: Some(4194304u64),
-        listen: Tcp(std.net.localhost(0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None)
+        schema: code.describe(sessions_schema), session: config, max_sessions: 2u64 * ships + 2u64,
+        proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
+        0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
+        wire: None, grants: None, triggers: None, idle: None, http: None)
 }
 
 fn sessions_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr, ship: u64) ->
@@ -49,7 +49,7 @@ fn sessions_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr
     let keys = result.unwrap(fixture.entry_keys(code.describe(sessions_entries)))
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
     let mut arg: Bytes = list.with_capacity(4u64)
-    std.codec.put_u32(int.narrow(ship), mut arg)
+    std.codec.put_u32(mut arg, int.narrow(ship))
     room_client.Dial(tasks, budget: client.worker_cost(SocketWorkers), net, address, clock: c,
         random, keys, credential: Anonymous, socket: clone(session.socket), entry: 0u32,
         arg: take arg, within_ms: 5000u64, idle_ms: 30000u64)

@@ -290,10 +290,12 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
     }
     // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
     // (7*100 + 200)/8 = 112. The TypeScript client's law holds the same numbers.
-    let unmeasured = wire_client.RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64, samples: 0u64)
-    let smoothed = wire_client.observe_round_trip(wire_client.observe_round_trip(unmeasured, 100u64), 200u64)
-    if smoothed.srtt_us != 112u64 || smoothed.rttvar_us != 62u64 || smoothed.min_us != 100u64 || smoothed.samples !=
-        2u64 {
+    let unmeasured = wire_client.RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64,
+        samples: 0u64)
+    let smoothed = wire_client.observe_round_trip(wire_client.observe_round_trip(unmeasured,
+        100u64), 200u64)
+    if smoothed.srtt_us != 112u64 || smoothed.rttvar_us != 62u64 || smoothed.min_us != 100u64 ||
+        smoothed.samples != 2u64 {
         return Error(13u64)
     }
     // Loopback has no delay to speak of, and the probe leaves 100 ms between samples: an
@@ -781,7 +783,10 @@ fn visits_law_run(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver
 // A state set in one of eight two-peer rooms is the relay's work for that room alone. A
 // round visits the desk its event names and, when the event changes a seat, the desks of
 // that room's other members: here one. So T rounds visit at most 2T desks, whatever the
-// number of rooms; a relay that flushes every desk each round visits 16T.
+// number of rooms; a relay that flushes every desk each round visits 16T. Each round
+// finds the roster of its event's seat and each visit the roster of the desk's one seat,
+// by one key each: at most T + visits keys. A search from the first roster compares
+// eight to reach the last room.
 @test
 fn room_round_visits_one_room() -> Result[(), u64] {
     let pairs = 8u64
@@ -810,14 +815,19 @@ fn room_round_visits_one_room() -> Result[(), u64] {
     room_owner_set(mut members[0u64], 0u32, Some(b"first")) ?=> |_| 1u64
     let _ = visits_law_run(mut relay, rounds, inbox, mut members)
     let before = relay.visits
-    room_owner_set(mut members[6u64], 0u32, Some(b"fourth room")) ?=> |_| 2u64
+    let keys = relay.compared
+    room_owner_set(mut members[14u64], 0u32, Some(b"last room")) ?=> |_| 2u64
     let (turns, fills) = visits_law_run(mut relay, rounds, inbox, mut members)
     // The room's two members are told the state, and no one else is told anything.
     if fills != 2u64 {
         return Error(3u64)
     }
-    if relay.visits - before > 2u64 * turns {
+    let visits = relay.visits - before
+    if visits > 2u64 * turns {
         return Error(4u64)
+    }
+    if relay.compared - keys > turns + visits {
+        return Error(5u64)
     }
     Ok(())
 }
