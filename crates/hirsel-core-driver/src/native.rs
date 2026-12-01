@@ -39,7 +39,7 @@ use cleanup::result_cleanup;
 pub(crate) mod glue;
 mod table;
 pub(crate) use link::command;
-pub(crate) use link::direct_link;
+pub(crate) use link::{direct_link, direct_link_collecting};
 pub use object_product::ObjectProduct;
 use table::Table;
 mod options;
@@ -1441,22 +1441,14 @@ fn link_objects(
                 let _phase = crate::meter::trace::span("full link");
                 let bundle = members.bundle()?.path()?;
                 inputs.insert(1, bundle.clone());
-                direct_link(
+                crate::resident_link::full(
                     recipe,
                     &inputs,
-                    Some(&bundle),
+                    &bundle,
                     &output,
-                    options.optimize,
-                    options.debug_lines,
-                    emit_relocations,
-                )?;
-                incremental
-                    .map(|(frame, objects)| {
-                        let image = Arc::new(std::fs::read(&output)?);
-                        crate::resident_link::remember(frame, &objects, &image)?;
-                        Ok::<_, NativeStop>(image)
-                    })
-                    .transpose()
+                    (options.optimize, options.debug_lines, emit_relocations),
+                    incremental,
+                )
             };
             // ld64 keeps no relocations to probe the live sites with.
             if elf && options.optimize && !runtime_sources.items.is_empty() {

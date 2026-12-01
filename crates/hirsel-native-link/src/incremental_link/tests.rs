@@ -1,4 +1,4 @@
-use super::{Incremental, Slot};
+use super::{Collection, Incremental, Slot};
 use hirsel_core_ids::ContentHash;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,7 +114,9 @@ fn a_patched_link_is_the_lld_link_of_the_edited_objects() {
                     !patches,
                     "{name}: an edit the patch places fell back to lld"
                 );
-                linker.remember(frame, &objects, &Arc::new(want)).unwrap();
+                linker
+                    .remember(frame, &objects, &Arc::new(want), Collection::default())
+                    .unwrap();
             }
         }
     };
@@ -166,7 +168,9 @@ fn an_edited_static_patches_beside_another_members_static_of_its_index() {
         let want = Arc::new(lld(dir, &[&start, &left, right]));
         let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
-            linker.remember(frame, &objects, &want).unwrap();
+            linker
+                .remember(frame, &objects, &want, Collection::default())
+                .unwrap();
         }
         (patched, want)
     };
@@ -206,7 +210,9 @@ fn a_function_body_edit_patches_the_weak_definition_lld_kept() {
                 );
                 patched += 1;
             }
-            None => linker.remember(frame, &objects, &want).unwrap(),
+            None => linker
+                .remember(frame, &objects, &want, Collection::default())
+                .unwrap(),
         }
     }
     assert_eq!(patched, 2, "a function-body edit fell back to lld");
@@ -276,7 +282,124 @@ fn an_edited_weak_copy_lld_did_not_keep_falls_back() {
                 patched.is_none(),
                 "{name}: patched a weak copy lld did not keep"
             );
-            linker.remember(frame, &objects, &want).unwrap();
+            linker
+                .remember(frame, &objects, &want, Collection::default())
+                .unwrap();
         }
     }
+}
+
+/// lld's link of the objects as a development link makes it: collecting
+/// unreferenced sections, keeping `root`, and reporting what it removed.
+fn collecting_lld(dir: &Path, objects: &[&[u8]], root: &str) -> (Vec<u8>, Collection) {
+    let paths: Vec<_> = objects
+        .iter()
+        .enumerate()
+        .map(|(n, bytes)| {
+            let path = dir.join(format!("in{n}.o"));
+            std::fs::write(&path, bytes).unwrap();
+            path
+        })
+        .collect();
+    let image = dir.join("image");
+    let output = Command::new(bin().join("ld.lld"))
+        .args(["-pie", "--no-dynamic-linker", "-e", "start"])
+        .args(["--gc-sections", "--print-gc-sections", "-u", root, "-o"])
+        .arg(&image)
+        .args(&paths)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let slot = |file: &[u8]| {
+        paths
+            .iter()
+            .position(|path| path.as_os_str().as_encoded_bytes() == file)
+    };
+    let roots = ["start", root].map(|name| name.as_bytes().to_vec());
+    (
+        std::fs::read(image).unwrap(),
+        Collection::of(&output.stdout, &slot, roots),
+    )
+}
+
+/// A unit with one function the entry calls, one nothing refers to, which
+/// names a static by a local symbol that carries the unit's key (as the
+/// compiler names one), and one that only the hidden global `root` names.
+/// The three functions' sections share one name, as the compiler's do.
+fn collected_unit(unused: u8, key: char, root: &str) -> String {
+    format!(
+        r#"
+.section .text.subsection,"ax",@progbits,unique,1
+.globl value
+value:
+    movl $1, %eax
+    ret
+.section .text.subsection,"ax",@progbits,unique,2
+unused:
+    movl ${unused}, %eax
+    leaq hirsel.core.static.{key}(%rip), %rcx
+    ret
+.section .rodata.subsection,"a",@progbits
+hirsel.core.static.{key}:
+    .byte {unused}
+.section .text.subsection,"ax",@progbits,unique,3
+.globl {root}
+.hidden {root}
+{root}:
+    ret
+"#
+    )
+}
+
+/// Bug law: a development link collects unreferenced sections, and an edit
+/// to a function lld removed (its bytes, and the keyed local name of the
+/// static it reads) patches: the image is lld's collecting link of the
+/// edited objects, which holds nothing of that function. Red where the
+/// patch looks for the removed section in the image and falls back to lld
+/// on every edit of a unit that has one (09e1f2c9). A rename that moves a
+/// section out of or into what lld keeps is linked by lld: here the link
+/// keeps `rooted_a` by name (`--undefined`), so renaming its definition away
+/// removes the section and renaming it back restores it.
+#[test]
+fn an_edit_in_a_section_lld_collected_patches() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let frame = ContentHash::of_bytes(b"frame");
+    let main = assemble(
+        dir,
+        "main",
+        ".text\n.globl start\nstart:\n    call value\n    ret\n",
+    );
+    let mut linker = Incremental::default();
+    let mut step = |name: &str, unit_source: String, patches: bool| {
+        let unit = assemble(dir, name, &unit_source);
+        let member: Arc<[u8]> = unit.as_slice().into();
+        let objects = [
+            Slot::Bytes(&main),
+            Slot::Keyed((ContentHash::of_bytes(&unit), 0), &member),
+        ];
+        let (want, collection) = collecting_lld(dir, &[&main, &unit], "rooted_a");
+        match linker.patch(frame, &objects, &|_| Some(())).unwrap() {
+            Some(image) => {
+                assert!(patches, "{name}: patched an edit lld must link");
+                assert!(*image == want, "{name}: the patched image is not lld's");
+            }
+            None => {
+                assert!(
+                    !patches,
+                    "{name}: an edit the patch places fell back to lld"
+                );
+                linker
+                    .remember(frame, &objects, &Arc::new(want), collection)
+                    .unwrap();
+            }
+        }
+    };
+    step("cold", collected_unit(1, 'a', "rooted_a"), false);
+    step("removed", collected_unit(2, 'b', "rooted_a"), true);
+    // lld removes the rooted function's section once nothing keeps its name.
+    step("unrooted", collected_unit(2, 'b', "rooted_b"), false);
+    step("removed-again", collected_unit(3, 'c', "rooted_b"), true);
+    // And keeps it again under the name the link roots.
+    step("rooted", collected_unit(3, 'c', "rooted_a"), false);
 }

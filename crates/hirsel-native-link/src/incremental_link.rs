@@ -7,8 +7,25 @@
 //! lld's for the new objects byte for byte: the layout, the symbol values
 //! and every relocation's result are unchanged, and the bytes lld copies from
 //! a section outside its relocations' fields are the section's own. Any other
-//! edit, a link outside a resident compiler, and a release link (which
-//! collects sections) are linked by lld.
+//! edit, a link outside a resident compiler, and a release link (which folds
+//! identical code) are linked by lld.
+//!
+//! A development ELF link collects unreferenced sections (`--gc-sections`),
+//! and lld reports each one it removes; a full link's report is remembered
+//! with it ([`Collection`]). The report names a section by its file and
+//! name, and a compiler names every function's section alike, so among the
+//! sections of one name the removed ones are those none of whose symbols
+//! the image holds, when they are as many as the report counts. An edit
+//! inside a removed section changes nothing lld wrote, so the patch passes
+//! over it. What lld removes is a
+//! function of the relocations, section headers and symbols, which a patched
+//! edit keeps, and of the names it resolves and roots by. A local symbol's
+//! name is neither, so a local renamed in a removed section is passed over
+//! too. A renamed non-local symbol is linked by lld when its section was
+//! removed, when either name is one the link keeps by (the entry,
+//! `--undefined`, `__start_`/`__stop_`), or when another slot defines the
+//! new name: any of these could make a removed section live or a live one
+//! removed.
 //!
 //! The patch handles x86-64 ELF images and arm64 Mach-O images. A Mach-O
 //! image also carries two digests of itself, its `LC_UUID` and its ad-hoc
@@ -46,6 +63,67 @@ pub enum Slot<'a> {
     Keyed((ContentHash, u64), &'a Arc<[u8]>),
 }
 
+/// What a full link collected (`--gc-sections`) and keeps by name. The
+/// default is a link that collected nothing and names no root.
+#[derive(Default)]
+pub struct Collection {
+    /// By slot, then by section name: how many of the slot's sections of
+    /// that name lld removed. lld names a removed section by its file and
+    /// its name, not by its index.
+    removed: FxHashMap<usize, FxHashMap<Vec<u8>, usize>>,
+    /// The names the link keeps, defines or resolves by, whatever the
+    /// objects say (`link_closure::kept_names`).
+    roots: FxHashSet<Vec<u8>>,
+}
+
+impl Collection {
+    /// From ld.lld's `--print-gc-sections` report, one line for each input
+    /// section it removed: `removing unused section <file>:(<section>)`.
+    /// `slot` is the slot lld reads from the file it names so, `None` for an
+    /// input outside the slots.
+    pub fn of(
+        report: &[u8],
+        slot: &dyn Fn(&[u8]) -> Option<usize>,
+        roots: impl IntoIterator<Item = Vec<u8>>,
+    ) -> Self {
+        let mut removed: FxHashMap<usize, FxHashMap<Vec<u8>, usize>> = FxHashMap::default();
+        for line in report.split(|&b| b == b'\n') {
+            let Some(section) = line
+                .strip_prefix(b"removing unused section ")
+                .and_then(|rest| rest.strip_suffix(b")"))
+            else {
+                continue;
+            };
+            let Some(at) = section.windows(2).rposition(|w| w == b":(") else {
+                continue;
+            };
+            if let Some(slot) = slot(&section[..at]) {
+                *removed
+                    .entry(slot)
+                    .or_default()
+                    .entry(section[at + 2..].to_vec())
+                    .or_default() += 1;
+            }
+        }
+        Self {
+            removed,
+            roots: roots.into_iter().collect(),
+        }
+    }
+    /// Whether the link keeps or resolves by `name` whatever refers to it:
+    /// a root, or a section's `__start_`/`__stop_` bound.
+    fn rooted(&self, name: &[u8]) -> bool {
+        self.roots.contains(name) || name.starts_with(b"__start_") || name.starts_with(b"__stop_")
+    }
+    fn bytes(&self) -> u128 {
+        let names = self.removed.values().flat_map(|names| names.keys());
+        names
+            .chain(&self.roots)
+            .map(|name| name.len() as u128)
+            .sum()
+    }
+}
+
 struct Remembered {
     key: Option<(ContentHash, u64)>,
     bytes: Arc<[u8]>,
@@ -58,6 +136,7 @@ struct Previous {
     /// Publication may still hold the previous bytes when a new edit arrives.
     image: Arc<Vec<u8>>,
     format: Format,
+    collection: Collection,
     /// Every slot's global definitions, made when a patch first asks which
     /// copy of a weak name the linker kept; `None` inside when a slot's
     /// symbols cannot be read.
@@ -149,6 +228,15 @@ impl Previous {
         };
         !defined.contains(name)
     }
+    /// Whether a slot defines the global `name`, in a section the image
+    /// holds or in one lld removed; true when a slot's symbols cannot be
+    /// read.
+    fn defines(&self, name: &[u8]) -> bool {
+        self.definitions
+            .get_or_init(|| Definitions::of(&self.objects))
+            .as_ref()
+            .is_none_or(|definitions| definitions.0.contains_key(name))
+    }
 }
 
 /// The names that a slot defines weak and an input outside the slots also
@@ -184,6 +272,7 @@ impl Incremental {
     pub fn retained_bytes(&self) -> u128 {
         self.0.as_ref().map_or(0, |previous| {
             previous.image.capacity() as u128
+                + previous.collection.bytes()
                 + previous
                     .objects
                     .iter()
@@ -224,7 +313,13 @@ impl Incremental {
                 Format::Elf(symbols) => {
                     let symbols =
                         symbols.get_or_init(|| Symbols::of(&previous.image).unwrap_or_default());
-                    edit(&previous.image, symbols, old, new, &kept)
+                    let link = Link {
+                        kept: &kept,
+                        removed: previous.collection.removed.get(n),
+                        rooted: &|name| previous.collection.rooted(name),
+                        defined: &|name| previous.defines(name),
+                    };
+                    edit(&previous.image, symbols, old, new, &link)
                 }
                 Format::MachO(resident) => resident.edit(&previous.image, old, new, &kept),
             };
@@ -281,12 +376,14 @@ impl Incremental {
         Ok(Some(Arc::clone(&previous.image)))
     }
 
-    /// Remember the executable lld made of `objects` under `frame`.
+    /// Remember the executable lld made of `objects` under `frame`, and
+    /// what that link collected.
     pub fn remember(
         &mut self,
         frame: ContentHash,
         objects: &[Slot<'_>],
         image: &Arc<Vec<u8>>,
+        collection: Collection,
     ) -> io::Result<()> {
         self.0 = None;
         let format = if macho::Resident::is_macho(image) {
@@ -327,6 +424,7 @@ impl Incremental {
             objects,
             image: Arc::clone(image),
             format,
+            collection,
             definitions: OnceCell::new(),
             outside: OnceCell::new(),
         });
@@ -382,9 +480,14 @@ struct Section {
     entsize: u64,
 }
 impl Section {
-    /// Every field but where the section's bytes lie in its file.
+    /// Every field but where the section's bytes and its name lie in its
+    /// file.
     fn layout(&self) -> Section {
-        Section { offset: 0, ..*self }
+        Section {
+            name: 0,
+            offset: 0,
+            ..*self
+        }
     }
 }
 
@@ -540,23 +643,37 @@ fn window(kind: u32) -> Option<(i64, i64)> {
     })
 }
 
+/// What the remembered link says of an edited slot.
+struct Link<'a> {
+    /// Whether lld kept this slot's definition of a weak name.
+    kept: &'a dyn Fn(&[u8]) -> bool,
+    /// How many of the slot's sections of each name lld removed; `None`
+    /// when it removed none.
+    removed: Option<&'a FxHashMap<Vec<u8>, usize>>,
+    /// Whether the link keeps or resolves by a name ([`Collection::rooted`]).
+    rooted: &'a dyn Fn(&[u8]) -> bool,
+    /// Whether a slot defines a global name ([`Previous::defines`]).
+    defined: &'a dyn Fn(&[u8]) -> bool,
+}
+
 /// The edits that turn the image linked with `old` into the one lld links
 /// with `new` in its place, if `new` differs from `old` only as this module
 /// patches.
-/// `kept` says whether lld kept this slot's definition of a weak name.
 fn edit(
     image: &[u8],
     symbols: &Symbols,
     old: &[u8],
     new: &[u8],
-    kept: &dyn Fn(&[u8]) -> bool,
+    link: &Link<'_>,
 ) -> Option<Vec<Edit>> {
     let image = Elf::parse(image)?;
     let (o, n) = (Elf::parse(old)?, Elf::parse(new)?);
+    // A section's name places it in the image and names it in lld's report;
+    // where an object's string table holds the name does neither.
     if o.sections.len() != n.sections.len()
         || o.sections()
             .zip(n.sections())
-            .any(|(a, b)| a.layout() != b.layout())
+            .any(|(a, b)| a.layout() != b.layout() || o.name(&a) != n.name(&b))
     {
         return None;
     }
@@ -565,6 +682,45 @@ fn edit(
     if old_symbols.len() != new_symbols.len() {
         return None;
     }
+    // Whether the image holds a symbol named as one of the old object's
+    // section `index`; `None` for a section that has no named symbol.
+    let absent = std::cell::OnceCell::new();
+    let absent = |index: usize| -> Option<bool> {
+        let absent = absent.get_or_init(|| {
+            let mut absent = vec![None; o.sections.len()];
+            for symbol in &old_symbols {
+                let name = o.string(&old_strings, symbol.name).unwrap_or_default();
+                let at = absent.get_mut(symbol.shndx as usize);
+                if let Some(at) = at.filter(|_| symbol.shndx != 0 && !name.is_empty()) {
+                    *at = Some(*at != Some(false) && !symbols.by_name.contains_key(name));
+                }
+            }
+            absent
+        });
+        *absent.get(index)?
+    };
+    // Whether lld removed the old object's section `index`. Its report
+    // counts the removed sections of a name, and a compiler names every
+    // function's section alike, so the image tells them apart: lld writes
+    // the symbols of a section it keeps and none of one it removes. `None`
+    // when the sections of that name without a symbol in the image are not
+    // as many as the report counts.
+    let removed = |index: usize| -> Option<bool> {
+        let name = o.name(o.sections.get(index)?);
+        let Some(&count) = link.removed.and_then(|removed| removed.get(name)) else {
+            return Some(false);
+        };
+        let mut same = (0..o.sections.len()).filter(|&n| o.name(&o.sections[n]) == name);
+        if same.clone().count() == count {
+            return Some(true);
+        }
+        if symbols.symbols.is_empty() {
+            return None;
+        }
+        same.try_fold(0, |n, s| Some(n + usize::from(absent(s)?)))
+            .filter(|&n| n == count)
+            .and_then(|_| absent(index))
+    };
     let symtab_strings = o
         .sections()
         .position(|s| s.kind == SHT_SYMTAB)
@@ -573,9 +729,17 @@ fn edit(
     // Where each input section lies in the image, found once.
     let mut placed: rustc_hash::FxHashMap<usize, Option<usize>> = Default::default();
     let mut place = |index: usize| -> Option<usize> {
-        *placed
-            .entry(index)
-            .or_insert_with(|| locate(&image, symbols, &o, &old_symbols, &old_strings, index, kept))
+        *placed.entry(index).or_insert_with(|| {
+            locate(
+                &image,
+                symbols,
+                &o,
+                &old_symbols,
+                &old_strings,
+                index,
+                link.kept,
+            )
+        })
     };
     for (a, b) in old_symbols.iter().zip(&new_symbols) {
         let (an, bn) = (
@@ -596,8 +760,25 @@ fn edit(
             || a.shndx >= 0xff00
             || !matches!(bind, STB_LOCAL | STB_GLOBAL)
             || (bind == STB_GLOBAL && a.other & 3 == STV_DEFAULT)
-            || symbols.by_name.contains_key(bn)
         {
+            return None;
+        }
+        let local = bind == STB_LOCAL;
+        if removed(a.shndx as usize)? {
+            // lld wrote none of a removed section's symbols. A local name
+            // resolves nothing, so the section stays removed; a global one
+            // may be what another object names.
+            if !local {
+                return None;
+            }
+            continue;
+        }
+        // A global name the link keeps by, or that a removed section of
+        // another slot defines, changes what lld resolves and removes.
+        if !local && ((link.rooted)(an) || (link.rooted)(bn) || (link.defined)(bn)) {
+            return None;
+        }
+        if symbols.by_name.contains_key(bn) {
             return None;
         }
         let at = place(a.shndx as usize)?;
@@ -626,6 +807,10 @@ fn edit(
     for (index, (section, other)) in o.sections().zip(n.sections()).enumerate() {
         let (a, b) = (o.data(&section)?, n.data(&other)?);
         if a == b || index == symtab_strings || section.kind == SHT_SYMTAB {
+            continue;
+        }
+        // lld wrote none of a removed section's bytes.
+        if removed(index)? {
             continue;
         }
         let name = o.name(&section);

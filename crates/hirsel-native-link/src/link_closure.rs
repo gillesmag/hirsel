@@ -156,6 +156,73 @@ fn joined_only(name: &str) -> bool {
     matches!(name, "O" | "build-id")
 }
 
+/// An option argument's name, how it uses its operand, and an operand joined
+/// to it; `None` for an option the tables do not know. A one-letter option
+/// with its operand joined (`-lc`, `-zrelro`, `-melf_x86_64`) is named by
+/// its letter.
+fn option(arg: &str) -> Option<(&str, Kind, Option<&str>)> {
+    let body = arg.strip_prefix('-')?;
+    let body = body.strip_prefix('-').unwrap_or(body);
+    let (name, joined) = match body.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (body, None),
+    };
+    if let Some((_, kind)) = OPTIONS.iter().find(|(n, _)| *n == name) {
+        return Some((name, *kind, joined));
+    }
+    let mut chars = body.chars();
+    let first = chars.next()?;
+    let (_, kind) = SHORT.iter().find(|(c, _)| *c == first)?;
+    if !arg.starts_with("--") && body.len() > 1 {
+        Some((&body[..1], *kind, Some(chars.as_str())))
+    } else if body.len() == 1 {
+        Some((name, *kind, joined))
+    } else {
+        None
+    }
+}
+
+/// The symbol names a recipe's arguments make ld.lld keep, define or resolve
+/// by, whatever the objects say: the entry (`_start` unless named), the
+/// `_init` and `_fini` it looks for, and the operands of `--undefined`,
+/// `--export-dynamic-symbol`, `--wrap` and `--defsym`. A section one of them
+/// defines is live without a reference (`--gc-sections`). `None` for an
+/// argument the tables do not know, and for one that leaves symbols of the
+/// sections the link keeps out of the image.
+pub fn kept_names(args: &[String], marker: &str) -> Option<Vec<Vec<u8>>> {
+    let mut names: Vec<Vec<u8>> = vec![b"_init".to_vec(), b"_fini".to_vec()];
+    let mut entry = "_start";
+    let mut args = args.iter().map(String::as_str).filter(|arg| *arg != marker);
+    while let Some(arg) = args.next() {
+        if !arg.starts_with('-') || arg == "-" {
+            continue;
+        }
+        let (name, kind, joined) = option(arg)?;
+        if let "discard-all" | "discard-locals" | "strip-all" | "s" | "x" | "X" = name {
+            return None;
+        }
+        let operand = match (kind, joined) {
+            (Kind::Flag, _) => continue,
+            (_, Some(value)) => value,
+            (_, None) if joined_only(name) => continue,
+            (_, None) => args.next()?,
+        };
+        match name {
+            "e" | "entry" => entry = operand,
+            "u" | "undefined" | "export-dynamic-symbol" => names.push(operand.into()),
+            "wrap" => names.extend([
+                operand.into(),
+                format!("__wrap_{operand}").into_bytes(),
+                format!("__real_{operand}").into_bytes(),
+            ]),
+            "defsym" => names.extend(operand.split('=').map(Into::into)),
+            _ => {}
+        }
+    }
+    names.push(entry.into());
+    Some(names)
+}
+
 /// The files a recipe's link reads and the paths its searches found absent,
 /// each sorted.
 #[derive(Debug, PartialEq, Eq)]
@@ -180,32 +247,15 @@ pub fn closure(args: &[String], marker: &str, require_libraries: bool) -> io::Re
         if arg.starts_with('@') {
             return Err(refuse(format!("response file {arg}")));
         }
-        let Some(body) = arg.strip_prefix('-') else {
+        if !arg.starts_with('-') {
             words.push((Kind::Input, arg));
             continue;
-        };
+        }
         if arg == "-" {
             return Err(refuse("standard input".into()));
         }
-        let body = body.strip_prefix('-').unwrap_or(body);
-        let (name, joined) = match body.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (body, None),
-        };
-        let (kind, joined) = match OPTIONS.iter().find(|(n, _)| *n == name) {
-            Some((_, kind)) => (*kind, joined),
-            None => {
-                let mut chars = body.chars();
-                let first = chars.next().unwrap_or('-');
-                match SHORT.iter().find(|(c, _)| *c == first) {
-                    // `-lc`, `-zrelro`, `-melf_x86_64`: the rest is the operand.
-                    Some((_, kind)) if !arg.starts_with("--") && body.len() > 1 => {
-                        (*kind, Some(chars.as_str()))
-                    }
-                    Some((_, kind)) if body.len() == 1 => (*kind, joined),
-                    _ => return Err(refuse(format!("unknown link option {arg}"))),
-                }
-            }
+        let Some((name, kind, joined)) = option(arg) else {
+            return Err(refuse(format!("unknown link option {arg}")));
         };
         let operand = match (kind, joined) {
             (Kind::Flag, Some(_)) if !joined_only(name) => {

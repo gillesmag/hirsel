@@ -2,6 +2,8 @@
 use super::{BuildProduct, NativeOptions, NativeStop, key};
 use crate::native_debug::detached::NativeImage;
 use hirsel_core_ids::ContentHash;
+use hirsel_native_link::incremental_link::Collection;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -129,6 +131,9 @@ pub(super) fn build_key(
     )
 }
 
+/// The symbol every ELF link keeps: the offline code revision.
+const KEPT_REVISION: &str = "hirsel_code_revision";
+
 pub(crate) fn direct_link(
     recipe: &crate::tool_inputs::LinkRecipe,
     inputs: &[PathBuf],
@@ -138,6 +143,61 @@ pub(crate) fn direct_link(
     debug_lines: bool,
     emit_relocations: bool,
 ) -> Result<(), NativeStop> {
+    let options = (optimize, debug_lines, emit_relocations);
+    link_editor(recipe, inputs, whole, output, options, false).map(drop)
+}
+
+/// [`direct_link`] for a resident compiler, which patches later edits into
+/// the executable: also what the link collected, by the slots of
+/// `resident_link::slots` (the entry object is the first input and the
+/// bundle `whole`). `None` when a recipe argument is not one the link
+/// closure knows, so the names the link keeps are not known either.
+pub(crate) fn direct_link_collecting(
+    recipe: &crate::tool_inputs::LinkRecipe,
+    inputs: &[PathBuf],
+    whole: &Path,
+    output: &Path,
+    options: (bool, bool, bool),
+) -> Result<Option<Collection>, NativeStop> {
+    let report = link_editor(recipe, inputs, Some(whole), output, options, true)?;
+    match hirsel_core_layout::Target::from_triple(&recipe.target).map(|t| t.object_format()) {
+        Some(hirsel_core_layout::ObjectFormat::Elf) => {}
+        // A development Mach-O link strips nothing.
+        Some(hirsel_core_layout::ObjectFormat::MachO) => return Ok(Some(Collection::default())),
+        None => return Ok(None),
+    }
+    let Some(mut roots) = hirsel_native_link::link_closure::kept_names(
+        &recipe.args,
+        crate::tool_inputs::INPUT_MARKER,
+    ) else {
+        return Ok(None);
+    };
+    roots.push(KEPT_REVISION.into());
+    // lld names an object as the command line does, and a bundle member as
+    // `<bundle>(<member>)`; a member's name is its index (`link_input`).
+    let entry = std::path::absolute(&inputs[0])?;
+    let (entry, bundle) = (entry.as_os_str().as_bytes(), whole.as_os_str().as_bytes());
+    let slot = |file: &[u8]| {
+        if file == entry {
+            return Some(0);
+        }
+        let member = file.strip_prefix(bundle)?.strip_prefix(b"(")?;
+        let member = std::str::from_utf8(member.strip_suffix(b")")?).ok()?;
+        Some(member.parse::<usize>().ok()? + 1)
+    };
+    Ok(Some(Collection::of(&report, &slot, roots)))
+}
+
+/// Run the link editor; its standard output, where ld.lld reports each
+/// section it removes when `report_collected`.
+fn link_editor(
+    recipe: &crate::tool_inputs::LinkRecipe,
+    inputs: &[PathBuf],
+    whole: Option<&Path>,
+    output: &Path,
+    (optimize, debug_lines, emit_relocations): (bool, bool, bool),
+    report_collected: bool,
+) -> Result<Vec<u8>, NativeStop> {
     // The editor runs under an empty environment, in an empty directory of
     // its own: a script's relative name finds nothing there
     // (crate::link_closure). It writes a fixed relative name there, since
@@ -153,11 +213,16 @@ pub(crate) fn direct_link(
     match format {
         hirsel_core_layout::ObjectFormat::Elf => {}
         hirsel_core_layout::ObjectFormat::MachO => {
-            return macho_link(process, directory, recipe, inputs, whole, output, optimize);
+            macho_link(process, directory, recipe, inputs, whole, output, optimize)?;
+            return Ok(Vec::new());
         }
     }
     // Both profiles discard unreferenced runtime sections and keep the offline revision.
-    process.args(["--gc-sections", "--undefined=hirsel_code_revision"]);
+    process.arg("--gc-sections");
+    process.arg(format!("--undefined={KEPT_REVISION}"));
+    if report_collected {
+        process.arg("--print-gc-sections");
+    }
     if optimize {
         process.args(["--icf=safe", "-z", "keep-text-section-prefix"]);
     }
@@ -204,9 +269,9 @@ pub(crate) fn direct_link(
         process.arg("-O0");
     }
     process.arg("-o").arg("program");
-    command(&mut process)?;
+    let report = command(&mut process)?;
     std::fs::rename(directory.path().join("program"), output)?;
-    Ok(())
+    Ok(report)
 }
 
 /// The Mach-O link: ld64 takes the objects through a file

@@ -1,7 +1,7 @@
 //! The arm64 Mach-O resident link against lld's own link of the same
 //! objects. On macOS each patched image is also checked with `codesign -v`
 //! and run.
-use hirsel_native_link::incremental_link::{Incremental, Slot};
+use hirsel_native_link::incremental_link::{Collection, Incremental, Slot};
 
 use hirsel_core_ids::ContentHash;
 use std::path::{Path, PathBuf};
@@ -190,7 +190,9 @@ fn a_patched_macho_link_is_the_lld_link_of_the_edited_objects() {
                     "{name}: an edit the patch places fell back to lld"
                 );
                 let image = Arc::new(want);
-                linker.remember(frame, &objects, &image).unwrap();
+                linker
+                    .remember(frame, &objects, &image, Collection::default())
+                    .unwrap();
                 image
             }
         };
@@ -260,7 +262,12 @@ fn an_edited_weak_copy_is_not_patched_over_the_copy_lld_kept() {
         let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
             linker
-                .remember(frame, &objects, &Arc::new(want.clone()))
+                .remember(
+                    frame,
+                    &objects,
+                    &Arc::new(want.clone()),
+                    Collection::default(),
+                )
                 .unwrap();
         }
         (patched, want)
@@ -328,7 +335,9 @@ fn an_edited_weak_copy_under_a_strong_definition_falls_back() {
                 patched.is_none(),
                 "{name}: patched a weak copy lld did not keep"
             );
-            linker.remember(frame, &objects, &want).unwrap();
+            linker
+                .remember(frame, &objects, &want, Collection::default())
+                .unwrap();
             runs(dir, &format!("{name}-{n}"), &want, 1);
         }
     }
@@ -376,7 +385,9 @@ fn an_edited_static_patches_a_macho_image() {
         let want = Arc::new(lld(dir, &[&start, &left, right]));
         let patched = linker.patch(frame, &objects, &|_| Some(())).unwrap();
         if patched.is_none() {
-            linker.remember(frame, &objects, &want).unwrap();
+            linker
+                .remember(frame, &objects, &want, Collection::default())
+                .unwrap();
         }
         (patched, want)
     };
@@ -435,7 +446,9 @@ fn a_function_body_edit_patches_a_macho_image() {
                 image
             }
             None => {
-                linker.remember(frame, &objects, &want).unwrap();
+                linker
+                    .remember(frame, &objects, &want, Collection::default())
+                    .unwrap();
                 want
             }
         };
