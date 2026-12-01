@@ -30,7 +30,44 @@ pub fn run_network_into(
     .0
 }
 
+/// A live `Hello`'s record (TLS-9): what `server_name` and `alpn_offers`
+/// borrow.
+#[derive(Clone, Default)]
+pub(super) struct HelloRecord {
+    pub(super) name: Vec<u8>,
+    pub(super) offers: Vec<Vec<u8>>,
+}
+
+/// A served `Hello`'s staged bytes, answered `Count(n)`: the name, as
+/// `tls.hello` hands it out, then the offers in wire form. `None` breaks the
+/// port's rules.
+pub(super) fn served_hello(staged: &[u8], n: u64) -> Option<HelloRecord> {
+    let (name, offers) = staged.split_at_checked(usize::try_from(n).ok()?)?;
+    let offers = hirsel_core_net::tls::alpn_offers(offers)?;
+    hirsel_core_net::tls::hello_name(name).then(|| HelloRecord {
+        name: name.to_vec(),
+        offers: offers.into_iter().map(<[u8]>::to_vec).collect(),
+    })
+}
+
 impl Machine<'_> {
+    /// A fixed `List[Bytes]` carrier viewing each of `items`.
+    pub(super) fn host_list_view(&mut self, items: &[Vec<u8>]) -> u64 {
+        let elements = self.block(24 * items.len() as u64, None, 0, None);
+        for (i, item) in items.iter().enumerate() {
+            let element = self.host_view(item);
+            let at = elements + 24 * i as u64;
+            self.store(at, 8, self.load(element, 8));
+            self.store(at + 8, 8, item.len() as u64);
+        }
+        self.mem[split(elements).0].fixed = true;
+        let carrier = self.block(24, None, 0, None);
+        self.store(carrier, 8, elements);
+        self.store(carrier + 8, 8, items.len() as u64);
+        self.mem[split(carrier).0].fixed = true;
+        carrier
+    }
+
     /// A Net operation on a served Net or its socket: its words and data
     /// fields (native `Port::net_words`, `field_bytes`).
     pub(super) fn net_call(
@@ -314,7 +351,7 @@ impl Machine<'_> {
             return Ok(vec![0, 1, 0, 0]);
         };
         let mut w = [0; 9];
-        w[..3].copy_from_slice(&[NET_HELLO, id, 253]);
+        w[..3].copy_from_slice(&[NET_HELLO, id, hirsel_core_net::tls::HELLO_ROOM]);
         let row = match self.check_cancel(t).and_then(|()| {
             let deadline = self.until(a, 1);
             self.port_call_with(t, c, w, vec![], None, true, &mut None, deadline)
@@ -325,7 +362,7 @@ impl Machine<'_> {
                 return Err(stop);
             }
         };
-        let name = self.host.world.hello_names.remove(&t.k);
+        let hello = self.host.world.hello_names.remove(&t.k);
         if row[1] != 0 {
             self.socket_drop(key);
             return Ok(row);
@@ -333,7 +370,7 @@ impl Machine<'_> {
         self.host
             .world
             .tls_hellos
-            .insert(key, name.unwrap_or_default());
+            .insert(key, hello.unwrap_or_default());
         Ok(vec![key, 0, 0, 0])
     }
 

@@ -32,7 +32,9 @@ Failure after a partial commit spends the write half. Later sends on it give
 To serve TLS on a socket from `host.accept`, call `tls.hello(s, until)`. It reads
 the ClientHello and returns a `Hello`; `tls.server_name(h)` is the client's SNI,
 lowercased without a trailing dot, or empty when the client sent none or sent an
-IP literal. Then call `tls.accept(h, chain, key, alpn, until)` with the chain as
+IP literal. `tls.alpn_offers(h)` is the client's ALPN offers as bytes, in its
+order, empty when it sent none; reading them changes nothing about the
+handshake. Then call `tls.accept(h, chain, key, alpn, until)` with the chain as
 DER certificates, leaf first, and a `Secret` granted `tls_serve`. It returns the
 halves and the zero-based index into your `alpn` list that the server's
 preference chose, if any. Dropping the `Hello` declines the connection with the

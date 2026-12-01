@@ -172,6 +172,8 @@ pub enum HostOp {
     TlsAccept = hirsel_core_ids::host_op::TLS_ACCEPT as isize,
     /// TLS-9: a `Hello`'s server name, a view of its record.
     TlsServerName = 176,
+    /// TLS-9: a `Hello`'s ALPN offers, a view of its record.
+    TlsAlpnOffers = 259,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -297,6 +299,7 @@ impl HostOp {
         HostOp::TlsHello,
         HostOp::TlsAccept,
         HostOp::TlsServerName,
+        HostOp::TlsAlpnOffers,
         HostOp::SendSecret,
         HostOp::SecretSeal,
         HostOp::SecretNarrow,
@@ -565,7 +568,9 @@ impl HostOp {
                 vec![V(u64_), V(p), V(u64_), V(p), V(u8_), V(u64_), V(u64_)],
                 outcome,
             ),
-            HostOp::TlsServerName => (vec![V(u64_)], vec![p, u8_, Ty::Scalar(Scalar::U32), u64_]),
+            HostOp::TlsServerName | HostOp::TlsAlpnOffers => {
+                (vec![V(u64_)], vec![p, u8_, Ty::Scalar(Scalar::U32), u64_])
+            }
             HostOp::ScramSha256 => (
                 vec![
                     V(u64_),
@@ -849,6 +854,11 @@ impl HostOp {
         )
     }
 
+    /// Reads a `Hello`'s record and returns a view into it (TLS-9).
+    pub const fn reads_hello(self) -> bool {
+        matches!(self, Self::TlsServerName | Self::TlsAlpnOffers)
+    }
+
     pub const fn is_secret_key(self) -> bool {
         matches!(
             self,
@@ -953,6 +963,7 @@ impl HostOp {
                     | HostOp::EnvName
                     | HostOp::EnvNarrow
                     | HostOp::TlsServerName
+                    | HostOp::TlsAlpnOffers
                     | HostOp::ProvideClock
                     | HostOp::ProvideRandom
                     | HostOp::ProvideRandomTape

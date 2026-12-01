@@ -1691,11 +1691,8 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         unsafe {
             let b = &mut (*c.request).buffer;
             if (p.vocab, c.words[0]) == (Vocab::Net, NET_HELLO) {
-                // The name goes to the Hello's record, never the buffer.
                 let hello = &*(*c.request).path.cast::<crate::tls_server::HelloRequest>();
-                let out = &mut *hello.name_out;
-                ptr::copy_nonoverlapping(c.staged.as_ptr(), out.data, c.staged.len());
-                out.len = c.staged.len();
+                hello.deliver(&c.staged, outcome.value as usize);
             } else if (p.vocab, c.words[0]) == (Vocab::Net, NET_RESOLVE) {
                 // Records become the caller's Ip elements; `answer` checked them.
                 let addresses = hirsel_core_net::ip_records(&c.staged).expect("checked records");

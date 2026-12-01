@@ -330,16 +330,20 @@ pub(super) unsafe fn replay_out(
         }
     } else if op == TLS_HELLO {
         if ok {
-            let name =
+            let (name, offers) =
                 hirsel_tape_format::tls_hello_payload(&out.payload).map_err(|_| Fault::Corrupt)?;
-            // SAFETY: TLS_HELLO pins its 253-byte name buffer through delivery.
+            // SAFETY: TLS_HELLO pins its 253-byte name buffer and its state
+            // through delivery.
             unsafe {
-                let buffer = &mut *(*r.path.cast::<crate::tls_server::HelloRequest>()).name_out;
+                let hello = &*r.path.cast::<crate::tls_server::HelloRequest>();
+                let buffer = &mut *hello.name_out;
                 if name.len() > buffer.capacity {
                     return Err(Fault::Corrupt);
                 }
                 ptr::copy_nonoverlapping(name.as_ptr(), buffer.data, name.len());
                 buffer.len = name.len();
+                let state = &mut *hello.state.cast::<crate::tls_server::HelloState>();
+                state.offers = offers.to_vec();
             }
         }
     } else if op == TLS_ACCEPT {

@@ -103,10 +103,15 @@ pub(super) fn answer(
             out.value = w[0];
         }
         R_COUNT if p.vocab == Vocab::Net && op == NET_HELLO => {
-            // The staged server name, as `tls.hello` would hand it out.
-            if !hirsel_core_net::tls::hello_name(&call.staged) || w[0] != call.staged.len() as u64 {
+            // The staged server name, as `tls.hello` would hand it out, then
+            // the ALPN offers in wire form. The count is the name's length.
+            let (name, offers) = call.staged.split_at_checked(usize::try_from(w[0]).ok()?)?;
+            if !hirsel_core_net::tls::hello_name(name)
+                || hirsel_core_net::tls::alpn_offers(offers).is_none()
+            {
                 return None;
             }
+            out.value = w[0];
         }
         R_COUNT => {
             // A read's count is the bytes it staged; a listing's, its entries.

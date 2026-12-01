@@ -189,10 +189,14 @@ pub(super) unsafe fn record_out(
             out.payload.extend_from_slice(binding);
         }
     } else if ok && r.operation == TLS_HELLO {
-        // SAFETY: the hello pins its name buffer through delivery.
+        // SAFETY: the hello pins its name buffer and state through delivery.
         unsafe {
             let hello = &*r.path.cast::<crate::tls_server::HelloRequest>();
-            out.payload = buffer_bytes(&*hello.name_out).to_vec();
+            let name = buffer_bytes(&*hello.name_out);
+            out.payload.push(name.len() as u8);
+            out.payload.extend_from_slice(name);
+            let state = &*hello.state.cast::<crate::tls_server::HelloState>();
+            out.payload.extend_from_slice(&state.offers);
         }
     } else if ok && r.operation == TLS_ACCEPT {
         // SAFETY: the handshake pins its protocol slot through delivery.

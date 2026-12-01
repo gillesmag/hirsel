@@ -10,5 +10,7 @@ pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 
 pub fn server_name(h: Hello) -> View[String] in h
 
+pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
+
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) ->
     Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits

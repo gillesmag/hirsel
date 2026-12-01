@@ -9,7 +9,8 @@
 //   client  <port> <name>: tls.connect with ca.pem as roots, prints the peer digest
 //   control as sni, and holds beta.p8 read through the Dir (TL20)
 //   join    answers a PostgreSQL SSLRequest with S, joins, then as sni (TL23)
-// The run prints the listening port, then one line per step, then waits
+// The run prints the listening port, then one line per step (a Hello's offers
+// before its name), then waits
 // for one byte on stdin before it releases anything (TL7, TL20).
 fn failure(e: NetError) -> String {
     let mut s = string.new()
@@ -256,6 +257,15 @@ pub fn main(n: Net, d: Dir, i: Stdin, out: Stdout, argv: Args, alpha: Secret, be
             return Ok(())
         },
     }
+    // The ALPN offers in the client's order, each in base64.
+    let mut offered = string.new()
+    for offer in tls.alpn_offers(h) {
+        if string.byte_len(offered) > 0 {
+            string.push_char(mut offered, ',')
+        }
+        string.push_base64(mut offered, offer)
+    }
+    say(out, "offers ", offered)
     let name = string.from(tls.server_name(h))
     say(out, "name ", name)
     if mode == "sni" || mode == "join" || mode == "control" {

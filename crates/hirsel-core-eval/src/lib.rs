@@ -241,11 +241,12 @@ struct World {
     /// Each TLS write half: its verified name (none on a server half, TLS-9),
     /// whether a secret send split it, and its channel binding.
     tls_writes: BTreeMap<u64, (Option<Name>, bool, hirsel_core_net::scram::Binding)>,
-    /// Each live `Hello`'s normalised server name, by its socket's key.
-    tls_hellos: BTreeMap<u64, Vec<u8>>,
-    /// A served `Hello` call's staged name, by its caller task, from the
-    /// commit until the caller reads it.
-    hello_names: BTreeMap<usize, Vec<u8>>,
+    /// Each live `Hello`'s normalised server name and ALPN offers, by its
+    /// socket's key.
+    tls_hellos: BTreeMap<u64, net::HelloRecord>,
+    /// A served `Hello` call's staged name and offers, by its caller task,
+    /// from the commit until the caller reads them.
+    hello_names: BTreeMap<usize, net::HelloRecord>,
     next_scram: u64,
     scrams: BTreeMap<u64, ([u8; 32], Limit)>,
     redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
@@ -2403,9 +2404,7 @@ impl Machine<'_> {
                 let fits = if op == 5 {
                     w[0] <= call.words[2] + call.words[3]
                 } else if op == NET_HELLO {
-                    // The staged name, as `tls.hello` hands it out.
-                    hirsel_core_net::tls::hello_name(&call.staged)
-                        && w[0] == call.staged.len() as u64
+                    net::served_hello(&call.staged, w[0]).is_some()
                 } else if op == 1 {
                     // Well-formed, distinct address records (NOTES 34).
                     hirsel_core_net::ip_records(&call.staged)
@@ -2592,9 +2591,9 @@ impl Machine<'_> {
         let (calls, ..) = self.host.world.cells[c].port();
         let call = &calls[&id];
         if (vocab, op) == (Vocab::Net, NET_HELLO) && answer[1] == 0 {
-            // The name goes to the Hello, never a carrier.
-            let (caller, name) = (call.caller, call.staged.clone());
-            self.host.world.hello_names.insert(caller, name);
+            // The name and the offers go to the Hello, never a carrier.
+            let hello = net::served_hello(&call.staged, answer[0]).expect("checked hello");
+            self.host.world.hello_names.insert(call.caller, hello);
         }
         let (calls, ..) = self.host.world.cells[c].port();
         let call = &calls[&id];

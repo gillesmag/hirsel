@@ -41,7 +41,10 @@ impl Function<'_, '_, '_> {
         params.push(U);
         operands.push(site);
         let mut results = vec![U, K, Ty::Scalar(Scalar::U32), U, K];
-        if matches!(op, HostOp::EnvGet | HostOp::EnvName | HostOp::TlsServerName) {
+        if matches!(
+            op,
+            HostOp::EnvGet | HostOp::EnvName | HostOp::TlsServerName | HostOp::TlsAlpnOffers
+        ) {
             results[0] = P;
         }
         if op.address_outcome() {

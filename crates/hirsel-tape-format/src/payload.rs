@@ -52,14 +52,25 @@ pub fn tls_connect_payload(bytes: &[u8]) -> Result<(&[u8], &[u8; 32], &[u8]), Co
     Ok((alpn, peer, binding))
 }
 
-/// A successful TLS_HELLO carries the normalised server name (TLS-9): 0 to
-/// 253 bytes of `a`-`z`, `0`-`9`, `-`, `_` and `.`, empty for no name.
-pub fn tls_hello_payload(bytes: &[u8]) -> Result<&[u8], Corrupt> {
+/// A successful TLS_HELLO carries the normalised server name (TLS-9), its
+/// one-byte length first: 0 to 253 bytes of `a`-`z`, `0`-`9`, `-`, `_` and
+/// `.`, empty for no name. The ALPN offers follow in wire form, each a
+/// one-byte length and that many bytes, nonempty; none without the extension.
+pub fn tls_hello_payload(bytes: &[u8]) -> Result<(&[u8], &[u8]), Corrupt> {
     let valid = |&b: &u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.');
-    if bytes.len() > 253 || !bytes.iter().all(valid) {
+    let (&len, rest) = bytes.split_first().ok_or(Corrupt)?;
+    let (name, offers) = rest.split_at_checked(usize::from(len)).ok_or(Corrupt)?;
+    if name.len() > 253 || !name.iter().all(valid) || offers.len() > usize::from(u16::MAX) {
         return Err(Corrupt);
     }
-    Ok(bytes)
+    let mut wire = offers;
+    while let Some((&len, rest)) = wire.split_first() {
+        wire = rest
+            .get(usize::from(len)..)
+            .filter(|_| len > 0)
+            .ok_or(Corrupt)?;
+    }
+    Ok((name, offers))
 }
 
 /// A successful TLS_ACCEPT carries one byte: 0 for no protocol, or the

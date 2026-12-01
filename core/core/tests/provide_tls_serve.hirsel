@@ -78,13 +78,13 @@ fn script_accept(mut s: Served[NetOp], id: u64) -> bool waits {
     }
 }
 
-// Hello on socket id with 253 bytes of room: stage `name` and count it.
+// Hello on socket id with room for a name and the offers: stage `name` and count it.
 fn script_hello(mut s: Served[NetOp], id: u64, name: Bytes) -> bool waits {
     match provide.next(mut s) {
         Some(take call) => {
             let mut c = take call
             let op = match provide.net_op(c) {
-                Hello(socket, room) => socket == id && room == 253,
+                Hello(socket, room) => socket == id && room == 65788,
                 _ => false
             }
             let took = provide.fill(mut s, mut c, name)

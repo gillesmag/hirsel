@@ -885,10 +885,17 @@ mod tls_serve_laws {
         });
         let output = client(
             server.port,
-            &["-servername", "beta.test"],
+            &["-servername", "beta.test", "-alpn", "h2,http/1.1"],
             Some("tls-echo-24"),
         );
         verified(&output);
+        // The offers are the client's -alpn list; replay must print them again.
+        let offers = format!(
+            "offers {},{}",
+            BASE64.encode("h2"),
+            BASE64.encode("http/1.1")
+        );
+        assert_eq!(server.until("offers "), offers);
         assert_eq!(server.until("name "), "name beta.test");
         assert_eq!(server.line(), "accept none");
         assert_eq!(server.line(), "echo tls-echo-24");
@@ -932,8 +939,8 @@ mod tls_serve_laws {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        // Replay checks every write, the name, ALPN index and echo among
-        // them, against the recorded one, and emits nothing.
+        // Replay checks every write, the offers, name, ALPN index and echo
+        // among them, against the recorded one, and emits nothing.
         assert!(
             output.status.success(),
             "{} {}",

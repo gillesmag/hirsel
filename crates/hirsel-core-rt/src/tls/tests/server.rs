@@ -3,7 +3,8 @@
 //! kinds, and TL21. The openssl-client laws are in tools/tests/tls_serve.py.
 use super::*;
 use crate::tls_server::{
-    hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_server_name,
+    hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_alpn_offers,
+    hirsel_core_tls_server_name,
 };
 use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
@@ -134,6 +135,14 @@ impl Run {
         unsafe { crate::tls::bytes(&*(outcome.value as *const crate::tls::Buffer)) }.to_vec()
     }
 
+    fn alpn_offers(&mut self, hello: u64) -> Vec<Vec<u8>> {
+        let outcome = unsafe { hirsel_core_tls_alpn_offers(&raw mut *self.context, hello, 0) };
+        let list = unsafe { &*(outcome.value as *const crate::tls::Buffer) };
+        (0..list.len)
+            .map(|i| unsafe { crate::tls::bytes(&*list.data.cast::<Buffer>().add(i)) }.to_vec())
+            .collect()
+    }
+
     fn serve(&mut self, hello: u64, chain: &[&[u8]], secret: u64, alpn: &[&[u8]]) -> Outcome {
         let chain: Vec<_> = chain.iter().map(|der| input(der)).collect();
         let alpn: Vec<_> = alpn.iter().map(|p| input(p)).collect();
@@ -165,6 +174,8 @@ fn served(run: &mut Run, server: &Server, name: &str, offered: &[&[u8]], alpn: &
     let hello = run.hello(key);
     assert_eq!(hello.error, IoError::OK);
     assert_eq!(run.server_name(hello.value), b"alpha.test");
+    // The offers are the client's, byte for byte and in its order.
+    assert_eq!(run.alpn_offers(hello.value), offered);
     let leaf = fixture(&format!("{name}.der"));
     let secret = run.serving_key(name, b"tls_serve");
     let accepted = run.serve(hello.value, &[&leaf], secret, alpn);
@@ -212,6 +223,12 @@ fn refused(run: &mut Run, server: &Server, chain: &[&[u8]], secret: u64, expecte
 fn handshakes(run: &mut Run, server: &Server) {
     let (h2, http) = (b"h2".as_slice(), b"http/1.1".as_slice());
     assert_eq!(served(run, server, "alpha", &[h2, http], &[http, h2]), 1);
+    // RFC 8701: a GREASE name, not UTF-8, reads back unchanged.
+    let grease = [0xfa, 0xfa].as_slice();
+    assert_eq!(
+        served(run, server, "alpha", &[h2, http, grease], &[http, h2]),
+        1
+    );
     assert_eq!(served(run, server, "alpha", &[h2], &[http, h2]), 2);
     assert_eq!(served(run, server, "alpha", &[], &[http, h2]), 0);
     assert_eq!(served(run, server, "alpha", &[h2], &[]), 0);

@@ -1486,7 +1486,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let args: Vec<_> = if op == HostOp::TlsServerName {
+        let args: Vec<_> = if op.reads_hello() {
             vec![Arg::Value(self.runtime_key(vals[0]?, n))]
         } else {
             vals.iter()
@@ -1498,7 +1498,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         match op {
             HostOp::EnvLen => Some(value),
             // The view borrows the Hello's record (TLS-9).
-            HostOp::TlsServerName => self.runtime_carrier_view(value, result, n),
+            _ if op.reads_hello() => self.runtime_carrier_view(value, result, n),
             HostOp::EnvName => self.runtime_optional_view(value, result, n),
             HostOp::EnvGet => {
                 let tag = Ty::Scalar(Scalar::U8);

@@ -458,6 +458,9 @@ HirselCoreHostOutcome hirsel_core_host_tls_accept(HirselCoreContext *, uint64_t,
 HirselCoreHostOutcome hirsel_core_tls_accept(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
 /* server_name: value points to a buffer viewing the Hello's name. */
 HirselCoreHostOutcome hirsel_core_tls_server_name(HirselCoreContext *, uint64_t, uint64_t);
+/* alpn_offers: value points to a List[Bytes] carrier viewing the Hello's
+   ALPN offers, in the client's order. */
+HirselCoreHostOutcome hirsel_core_tls_alpn_offers(HirselCoreContext *, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_seal(HirselCoreContext *, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_narrow(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t);
 #define HIRSEL_CORE_SCRAM 68

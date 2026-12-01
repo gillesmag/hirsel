@@ -76,8 +76,22 @@ impl Machine<'_> {
             HostOp::TlsHello => return self.tls_hello(t, a),
             HostOp::TlsAccept => return self.tls_accept(t, a),
             HostOp::TlsServerName => {
-                let name = self.host.world.tls_hellos.get(&a[0]).cloned();
-                return Ok(vec![self.host_view(&name.unwrap_or_default()), 0, 0, 0]);
+                let hello = self.host.world.tls_hellos.get(&a[0]).cloned();
+                return Ok(vec![
+                    self.host_view(&hello.unwrap_or_default().name),
+                    0,
+                    0,
+                    0,
+                ]);
+            }
+            HostOp::TlsAlpnOffers => {
+                let hello = self.host.world.tls_hellos.get(&a[0]).cloned();
+                return Ok(vec![
+                    self.host_list_view(&hello.unwrap_or_default().offers),
+                    0,
+                    0,
+                    0,
+                ]);
             }
             HostOp::SendSecret => return self.send_secret(t, a),
             HostOp::ScramSha256 => return self.scram_send(t, a),
@@ -159,6 +173,7 @@ impl Machine<'_> {
             | HostOp::TlsHello
             | HostOp::TlsAccept
             | HostOp::TlsServerName
+            | HostOp::TlsAlpnOffers
             | HostOp::SendSecret
             | HostOp::ScramSha256
             | HostOp::ScramFinalLen

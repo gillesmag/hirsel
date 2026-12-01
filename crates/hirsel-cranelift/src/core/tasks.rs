@@ -242,6 +242,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::TlsHello
                     | HostOp::TlsAccept
                     | HostOp::TlsServerName
+                    | HostOp::TlsAlpnOffers
                     | HostOp::SendSecret
                     | HostOp::ScramSha256
                     | HostOp::ScramFinalLen

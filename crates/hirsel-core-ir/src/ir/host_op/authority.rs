@@ -93,6 +93,7 @@ impl HostOp {
             | Self::NetNarrowEnd
             | Self::TlsHello
             | Self::TlsServerName
+            | Self::TlsAlpnOffers
             | Self::ScramFinalLen => &[GrantKind::Net],
             Self::AdmitModule => &[GrantKind::Compiler, GrantKind::Loader],
             Self::CompileModule | Self::CheckLibrary | Self::CompilerReadSource => {

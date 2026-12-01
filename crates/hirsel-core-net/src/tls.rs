@@ -30,6 +30,26 @@ pub fn hello_name(bytes: &[u8]) -> bool {
             && rustls::pki_types::DnsName::try_from(name).is_ok())
 }
 
+/// The ALPN offers of a ClientHello in wire form (RFC 7301 §3.1's
+/// `ProtocolNameList` body, TLS-9): each name its one-byte length and that
+/// many bytes, in the client's order. `None` unless the bytes tile exactly
+/// into nonempty names.
+pub fn alpn_offers(mut wire: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut names = Vec::new();
+    while let Some((&len, rest)) = wire.split_first() {
+        let (name, rest) = rest
+            .split_at_checked(usize::from(len))
+            .filter(|_| len > 0)?;
+        names.push(name);
+        wire = rest;
+    }
+    Some(names)
+}
+
+/// A served `Hello`'s room: the 253-byte name, then offers bounded by the
+/// ALPN extension's two-byte length.
+pub const HELLO_ROOM: u64 = 253 + u16::MAX as u64;
+
 /// The one-byte length of an RFC 7301 ProtocolName.
 pub const ALPN_NAME_MAX: usize = 255;
 pub const RECORD: usize = 16 * 1024;

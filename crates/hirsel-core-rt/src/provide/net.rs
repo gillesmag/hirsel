@@ -165,9 +165,10 @@ impl Port {
                 ]);
             }
             TLS_HELLO => {
-                // The ClientHello's server name is staged, at most 253 bytes.
+                // The ClientHello's server name is staged, at most 253
+                // bytes, then its ALPN offers.
                 let id = self.socket(request.handle, Kind::Socket)?;
-                w[..3].copy_from_slice(&[NET_HELLO, id, 253]);
+                w[..3].copy_from_slice(&[NET_HELLO, id, hirsel_core_net::tls::HELLO_ROOM]);
             }
             TLS_ACCEPT => {
                 // SAFETY: TLS_ACCEPT pins its TlsAcceptRequest in `path`.

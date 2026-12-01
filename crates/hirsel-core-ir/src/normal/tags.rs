@@ -693,6 +693,7 @@ tags!(HostOp {
     207 => PlacesCall,
     208 => PlacesNarrow,
     209 => SeedRead,
+    210 => TlsAlpnOffers,
 });
 
 tags!(RaiseCause {

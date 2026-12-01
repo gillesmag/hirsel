@@ -72,6 +72,7 @@ unsafe fn hello_step(request: *mut Request, token: u64, first: bool) -> Step {
                 };
                 ptr::copy_nonoverlapping(name.as_ptr(), out.data, len.min(out.capacity));
                 out.len = len.min(out.capacity);
+                server::alpn_offers(&accepted, &mut state.offers);
                 state.accepted = Some(Box::new(accepted));
                 // The Hello keeps the socket's key; no host value is recorded.
                 done(Outcome::default())

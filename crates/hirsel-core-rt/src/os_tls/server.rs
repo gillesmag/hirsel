@@ -40,6 +40,16 @@ pub(crate) fn server_name(accepted: &Accepted, out: &mut [u8; 253]) -> Option<us
     Some(name.len())
 }
 
+/// The ClientHello's ALPN offers in wire form (RFC 7301 §3.1), in the
+/// client's order; empty without the extension. rustls has already refused
+/// an extension that does not tile into nonempty names.
+pub(crate) fn alpn_offers(accepted: &Accepted, out: &mut Vec<u8>) {
+    for name in accepted.client_hello().alpn().into_iter().flatten() {
+        out.push(name.len() as u8);
+        out.extend_from_slice(name);
+    }
+}
+
 /// Read until the ClientHello is complete: `Ok(None)` waits for more bytes.
 pub(crate) fn read_hello(
     acceptor: &mut rustls::server::Acceptor,

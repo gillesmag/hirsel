@@ -1954,17 +1954,13 @@ pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 pub fn server_name(h: Hello) -> View[String] in h
+pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 ```
 
 `hello` pauses after the ClientHello so the program can use its SNI to select
 or mint a certificate, or decline the connection. `accept` resumes with the
 chosen chain and key.
-
-```hirsel unbuilt
-// Declared by core. Module `tls`.
-pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
-```
 
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
@@ -2132,7 +2128,7 @@ serving key on replay has no bytes, like any granted secret.
 
 `TLS_HELLO`'s `Request.handle` is the socket key. On success, `Outcome.value` is the
 `Hello` key, and the runtime's `Hello` record holds the provider's `Accepted` state with a
-`name_out` buffer of capacity 253 and its length. `TLS_ACCEPT`'s `Request.handle` is the
+`name_out` buffer of capacity 253 and its length, and the ALPN offers in wire form. `TLS_ACCEPT`'s `Request.handle` is the
 `Hello` key. `Request.path` points to a `TlsAcceptRequest` extension holding the
 `NetworkRequest` fields, followed by these:
 
@@ -2151,15 +2147,16 @@ encodes `Chain` as 7, `Key` as 8 and `Settings` as 9 in the low byte.
 accepted, the server handshake is two served calls, and the server script plays the
 client:
 
-- `tls.hello` issues `Hello(socket, room)` with `room` 253. The server stages the
-  ClientHello's server name with `provide.fill` and answers `Count(n)`, or `Failed(e)`.
+- `tls.hello` issues `Hello(socket, room)` with `room` 65,788: 253 bytes for the name and
+  65,535 for the offers. The server stages the ClientHello's server name with
+  `provide.fill` and answers `Count(n)`, where `n` is the name's length, or `Failed(e)`.
   A served `Hello` has no ALPN offers unless the script stages them: a second
   `provide.fill` stages the offers in wire form (RFC 7301 §3.1's `ProtocolNameList`
   body), and bytes that do not tile into nonempty names fail the server.
-  The staged bytes must be empty (no name) or a name `tls.server_name` could return under
-  the OS provider: lower-case, no trailing dot, not an IP address, at most 253 bytes, a
-  DNS name by rustls's rule. Any other bytes, or `n` other than their length, fail the
-  server.
+  The first `n` staged bytes must be empty (no name) or a name `tls.server_name` could
+  return under the OS provider: lower-case, no trailing dot, not an IP address, at most
+  253 bytes, a DNS name by rustls's rule. Any other name, or `n` past the staged bytes,
+  fails the server.
 - `tls.accept` runs the checks before issue first, as the OS provider does: the key's
   `tls_serve` grant (`Denied`), the chain (`Tls(Chain)`) and the ALPN list. Only then does
   it issue `Serve(socket, chain, alpn)`, whose field 1 is the chain's run of entries as in

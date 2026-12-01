@@ -426,6 +426,7 @@ operations! {
     ("tls", "connect", Lane::Runtime(Kernel::Net(HostOp::TlsConnect)), "B", "tls-t1-1442", false),
     ("tls", "hello", Lane::Runtime(Kernel::Net(HostOp::TlsHello)), "B", "tls-accept-build-2679", false),
     ("tls", "server_name", Lane::Runtime(Kernel::Env(HostOp::TlsServerName)), "B", "tls-accept-build-2679", false),
+    ("tls", "alpn_offers", Lane::Runtime(Kernel::Env(HostOp::TlsAlpnOffers)), "B", "edge-a1-alpn-9029", false),
     ("tls", "accept", Lane::Runtime(Kernel::Net(HostOp::TlsAccept)), "B", "tls-accept-build-2679", false),
     ("tls", "send_secret", Lane::Runtime(Kernel::Net(HostOp::SendSecret)), "B", "tls-t4-1447", false),
     ("secret", "seal", Lane::Runtime(Kernel::SecretSeal), "A", "tls-t4-1447", false),

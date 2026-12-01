@@ -13,20 +13,28 @@ use rustls::pki_types::CertificateDer;
 use std::ptr;
 
 /// The runtime's record of a live `Hello`, keyed by its socket's key: the
-/// normalised name and the provider's paused handshake (none on replay).
-/// Boxed, so `server_name`'s view stays put while other records come and go.
+/// normalised name, the ALPN offers and the provider's paused handshake
+/// (none on replay). Boxed, so the views stay put while other records come
+/// and go.
 pub(crate) struct Hello {
     name: [u8; 253],
     /// A capacity-0 carrier viewing `name`, which `server_name` hands out.
     view: Buffer,
+    /// The offers in wire form, held for `names`, which view its names in
+    /// the client's order; `offers`, which `alpn_offers` hands out, views
+    /// `names`.
+    _wire: Vec<u8>,
+    names: Vec<Buffer>,
+    offers: Buffer,
     accepted: Option<Box<rustls::server::Accepted>>,
 }
 
-/// The view of a missing record: a `server_name` result is never null.
-struct EmptyName(Buffer);
+/// The view of a missing record: a `server_name` or `alpn_offers` result is
+/// never null.
+struct Empty(Buffer);
 // SAFETY: the buffer is empty and never written through.
-unsafe impl Sync for EmptyName {}
-static EMPTY_NAME: EmptyName = EmptyName(Buffer {
+unsafe impl Sync for Empty {}
+static EMPTY: Empty = Empty(Buffer {
     data: ptr::NonNull::dangling().as_ptr(),
     len: 0,
     capacity: 0,
@@ -40,10 +48,30 @@ pub struct HelloRequest {
     pub(crate) state: *mut std::ffi::c_void,
 }
 
+impl HelloRequest {
+    /// A served reply's staged bytes go to the Hello's record, never the
+    /// buffer: the name, `name_len` bytes, then the offers in wire form.
+    ///
+    /// # Safety
+    /// The request is pinned and unsettled; `answer` checked `staged`.
+    pub(crate) unsafe fn deliver(&self, staged: &[u8], name_len: usize) {
+        let (name, offers) = staged.split_at(name_len);
+        // SAFETY: the caller pins the request, so its outputs live.
+        unsafe {
+            let out = &mut *self.name_out;
+            ptr::copy_nonoverlapping(name.as_ptr(), out.data, name.len());
+            out.len = name.len();
+            (*self.state.cast::<HelloState>()).offers = offers.to_vec();
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct HelloState {
     pub acceptor: Option<rustls::server::Acceptor>,
     pub accepted: Option<Box<rustls::server::Accepted>>,
+    /// The ALPN offers in wire form, which the provider or the tape writes.
+    pub offers: Vec<u8>,
     pub consumed: bool,
 }
 
@@ -203,9 +231,26 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
         let mut outcome = hirsel_core_host(context, &provider, &mut request);
         if outcome.status == 0 && outcome.error == IoError::OK {
             let len = name_out.len.min(name.len());
+            let wire = std::mem::take(&mut state.offers);
+            let names = hirsel_core_net::tls::alpn_offers(&wire)
+                .expect("a provider hands out tiled offers")
+                .into_iter()
+                .map(|name| Buffer {
+                    data: name.as_ptr().cast_mut(),
+                    len: name.len(),
+                    capacity: 0,
+                })
+                .collect::<Vec<_>>();
             let mut record = Box::new(Hello {
                 name,
                 view: net::empty_buffer(),
+                _wire: wire,
+                offers: Buffer {
+                    data: names.as_ptr().cast_mut().cast(),
+                    len: names.len(),
+                    capacity: 0,
+                },
+                names,
                 accepted: state.accepted.take(),
             });
             record.view = Buffer {
@@ -266,7 +311,30 @@ pub unsafe extern "C" fn hirsel_core_tls_server_name(
         return unsafe { crate::provide::withdrawn(context, site) };
     }
     let view = unsafe { (*host_file::files(context)).tls_hellos.get(&hello) }
-        .map_or(&EMPTY_NAME.0, |record| &record.view);
+        .map_or(&EMPTY.0, |record| &record.view);
+    Outcome {
+        value: ptr::from_ref(view) as u64,
+        ..Outcome::default()
+    }
+}
+
+/// `alpn_offers(h)`: `value` points to a `List[Bytes]` carrier viewing the
+/// offers in the `Hello`'s record, each name a capacity-0 view of its bytes.
+/// # Safety
+/// `hello` is a live `Hello`; the view borrows it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_alpn_offers(
+    context: *mut Context,
+    hello: u64,
+    site: u64,
+) -> Outcome {
+    if unsafe { net::served_socket(context, hello) }
+        .is_some_and(|p| !crate::provide::socket_live(&p, hello))
+    {
+        return unsafe { crate::provide::withdrawn(context, site) };
+    }
+    let view = unsafe { (*host_file::files(context)).tls_hellos.get(&hello) }
+        .map_or(&EMPTY.0, |record| &record.offers);
     Outcome {
         value: ptr::from_ref(view) as u64,
         ..Outcome::default()

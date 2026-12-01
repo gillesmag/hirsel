@@ -49,6 +49,7 @@ impl HostOp {
             Self::TlsHello => native_import::hirsel_core_host_tls_hello,
             Self::TlsAccept => native_import::hirsel_core_tls_accept,
             Self::TlsServerName => native_import::hirsel_core_tls_server_name,
+            Self::TlsAlpnOffers => native_import::hirsel_core_tls_alpn_offers,
             Self::SendSecret => native_import::hirsel_core_host_send_secret,
             Self::SecretSeal => native_import::hirsel_core_secret_seal,
             Self::SecretNarrow => native_import::hirsel_core_secret_narrow,

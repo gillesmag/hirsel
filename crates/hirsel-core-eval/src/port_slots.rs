@@ -172,6 +172,7 @@ impl World {
             | HostOp::TlsHello
             | HostOp::TlsAccept
             | HostOp::TlsServerName
+            | HostOp::TlsAlpnOffers
             | HostOp::SendSecret
             | HostOp::UnixAccept
             | HostOp::DatagramConnect
