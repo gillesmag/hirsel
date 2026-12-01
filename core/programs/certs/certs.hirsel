@@ -3,6 +3,8 @@
 // owns every row, every decision to send and every time. Renewal is a triggered, granted
 // entry over the step library: each CA request commits `Started` with its attempt number
 // before it is sent (CERT-2), and a doubtful request is resolved by `acme.doubt`'s lookup.
+// Every key is at rest only as a `wrap` blob under one generation of the edge KEK
+// (CERT-6), and a rewrap moves the blobs to a new generation one row at a time (FLT-9).
 /// The trailing-window counts of CERT-3.
 pub type Budget: codec + key + send = Orders | Domain | NameSet | Failures
 
@@ -210,6 +212,78 @@ pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Resu
     drive(p, Inspect, name, value, until)
 }
 
+/// A budget as its setting gives it: `count` events in a trailing window of `window_s`
+/// seconds.
+pub type LimitSetting {
+    count: u64,
+    window_s: u64
+}
+
+/// `place.certs.budget.*`.
+pub type BudgetSettings {
+    /// Defaults to 150 in 10,800 s: new orders per directory.
+    orders: Option[LimitSetting],
+    /// Defaults to 25 in 604,800 s: new orders per registered domain.
+    domain: Option[LimitSetting],
+    /// Defaults to 2 in 604,800 s: new orders per name.
+    name_set: Option[LimitSetting],
+    /// Defaults to 3 in 3,600 s: failed validations per name.
+    failures: Option[LimitSetting],
+}
+
+/// `place.certs.*` as the operator writes it.
+pub type Settings {
+    /// Defaults to Let's Encrypt's production directory.
+    directory: Option[String],
+    /// No default. Without it no account is created and no order starts.
+    contact: Option[String],
+    /// No default. Without `true` no account is created and no order starts.
+    terms_agreed: Option[bool],
+    /// Defaults to 60 seconds.
+    retry_initial_s: Option[u64],
+    /// Defaults to 21,600 seconds.
+    retry_max_s: Option[u64],
+    budget: Option[BudgetSettings],
+}
+
+fn limit_of(setting: Option[LimitSetting], otherwise: Limit) -> Limit {
+    match setting {
+        Some(given) => Limit(count: given.count, window_ms: int.saturating_mul(given.window_s,
+            1000u64)),
+        None => otherwise,
+    }
+}
+
+fn resolve(settings: Settings) -> Config {
+    let mut config = defaults()
+    if let Some(directory) = view settings.directory {
+        config.directory = clone(directory)
+    }
+    config.contact = clone(settings.contact)
+    if let Some(agreed) = settings.terms_agreed {
+        config.terms_agreed = agreed
+    }
+    if let Some(seconds) = settings.retry_initial_s {
+        config.retry_initial_ms = int.saturating_mul(seconds, 1000u64)
+    }
+    if let Some(seconds) = settings.retry_max_s {
+        config.retry_max_ms = int.saturating_mul(seconds, 1000u64)
+    }
+    if let Some(budget) = view settings.budget {
+        config.orders = limit_of(budget.orders, config.orders)
+        config.domain = limit_of(budget.domain, config.domain)
+        config.name_set = limit_of(budget.name_set, config.name_set)
+        config.failures = limit_of(budget.failures, config.failures)
+    }
+    config
+}
+
+/// Reads the `place.certs` settings into the Place's `Config`.
+pub fn read_config(input: Bytes, limits: std.data.Limits) -> Result[Config, std.data.Report] {
+    let witness: std.data.Witness[Settings] = std.data.witness("certs")
+    Ok(resolve(std.data.decode(witness, input, limits)?))
+}
+
 pub type Fault: codec + send = Store | Trigger | Kek | Key | Csr
 
 type AccountRow: codec + send {
@@ -243,7 +317,19 @@ type Live: codec + send {
     key_wrap: Bytes,
     kek_gen: u32,
     account_wrap: Bytes,
-    account_public: Bytes
+    account_public: Bytes,
+    account_gen: u32
+}
+
+/// The edge KEK as the Store records it (CERT-6). `gen` is the generation that wraps
+/// every new key; it is None until the first key is wrapped. `asked` is a rewrap that has
+/// not finished. `refused` is the last generation asked for that this holder could not
+/// take up, or could not finish because it lacks a generation a row names: `KekMissing`.
+pub type Rotation: codec + send {
+    gen: Option[u32],
+    asked: Option[u32],
+    refused: Option[u32],
+    seq: u64
 }
 
 type OrderRow: codec + send {
@@ -266,6 +352,7 @@ pub opaque type Tables: shareable + send {
     budget: store.Table[String, List[u64]],
     armed: store.Table[String, u64],
     dns: store.Table[String, String],
+    kek: store.Table[String, Rotation],
     triggers: runner.triggers.Tables,
     steps: runner.steps.Tables
 }
@@ -282,6 +369,9 @@ const STEP_CAP: u64 = 96u64
 const WRAP_BYTES: u64 = 512u64
 
 const FOREVER_MS: u64 = 0xffffffffffffu64
+
+// The one row of `certs.kek`.
+const EDGE: String = "edge"
 
 fn table[V: codec](mut d: store.Declare, name: String) -> Result[store.Table[String, V],
     store.Error] {
@@ -302,9 +392,10 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let budget: store.Table[String, List[u64]] = table(mut d, "certs.budget")?
     let armed: store.Table[String, u64] = table(mut d, "certs.armed")?
     let dns: store.Table[String, String] = table(mut d, "certs.dns")?
+    let kek: store.Table[String, Rotation] = table(mut d, "certs.kek")?
     Ok(Tables(account: take account, names: take names, groups: take groups, certs: take certs,
         orders: take orders, challenges: take challenges, budget: take budget, armed: take armed,
-        dns: take dns, triggers: take waiting, steps: take step_handles))
+        dns: take dns, kek: take kek, triggers: take waiting, steps: take step_handles))
 }
 
 fn trigger_tables(h: Tables) -> runner.triggers.Tables {
@@ -371,6 +462,80 @@ pub fn pending(tx: store.Tx, h: Tables, name: String) -> Result[Option[Pending],
             row.held), cause: clone(row.cause)))),
         None => Ok(None),
     }
+}
+
+/// What a name's certificate is doing (CERT-7). Renewing carries the failed attempts and
+/// when the next one is due.
+pub type State: codec + send = Absent | Valid | Renewing(u32, u64) | Held(Deferred) | Expired
+
+/// One name's status: its state, the served certificate's `not_after` and `renew_at`, and
+/// the pending order with its last cause. It holds no key and no wrapped key.
+pub type Status: codec + send {
+    name: String,
+    state: State,
+    not_after: Option[u64],
+    renew_at: Option[u64],
+    pending: Option[Pending]
+}
+
+/// The status of `name` at `now_ms`, or None when the catalog does not name it. A held
+/// order reports `Held`, any other pending order `Renewing`; with neither, the served
+/// certificate decides.
+pub fn status_of(tx: store.Tx, h: Tables, name: String, now_ms: u64) -> Result[Option[Status],
+    store.Error] {
+    let Some(_) = store.fetch(tx, h.names, name)? else {
+        return Ok(None)
+    }
+    let served = certificate(tx, h, name)?
+    let waiting = pending(tx, h, name)?
+    let mut current = false
+    let mut state: State = match view served {
+        Some(cert) => if now_ms >= cert.not_after {
+            Expired
+        } else {
+            current = true
+            Valid
+        },
+        None => Absent,
+    }
+    if let Some(order) = view waiting {
+        match view order.held {
+            Some(held) => {
+                state = Held(Deferred(by: held.by, until_ms: held.until_ms))
+            },
+            None => {
+                if order.attempt > 0u32 || current {
+                    state = Renewing(order.attempt, order.retry_at)
+                }
+            },
+        }
+    }
+    let (not_after, renew_at): (Option[u64], Option[u64]) = match view served {
+        Some(cert) => (Some(cert.not_after), Some(cert.renew_at)),
+        None => (None, None),
+    }
+    Ok(Some(Status(name: clone(name), state: take state, not_after: not_after, renew_at: renew_at,
+        pending: take waiting)))
+}
+
+/// The status of every name the catalog holds, in name order.
+pub fn statuses(tx: store.Tx, h: Tables, now_ms: u64) -> Result[List[Status], store.Error] {
+    let mut out: List[Status] = list.new()
+    let mut rows = store.range(tx, h.names, Unbounded, Unbounded)?
+    loop {
+        let Some((take name, _)) = store.next_in(tx, mut rows)? else {
+            break
+        }
+        if let Some(take one) = status_of(tx, h, name, now_ms)? {
+            list.push(mut out, take one)
+        }
+    }
+    Ok(take out)
+}
+
+/// The edge KEK's recorded state, or None before any key is wrapped or rewrap asked.
+pub fn rotation(tx: store.Tx, h: Tables) -> Result[Option[Rotation], store.Error] {
+    store.fetch(tx, h.kek, EDGE)
 }
 
 // ---- the renewal trigger ----
@@ -567,25 +732,57 @@ pub type Exchange: send {
     reply: Sender[Option[Reply]]
 }
 
-/// What a renewal run is granted: the carrier, the DNS provider entries, the edge KEK
-/// (`host.edge.kek`) with its generation, and the settings.
+/// One generation of the edge KEK: a `Secret` with use `wrap`, from one source of
+/// `host.edge.kek`.
+pub type Kek: send {
+    gen: u32,
+    key: Secret
+}
+
+/// What a run is granted: the carrier, the DNS provider entries, every generation of the
+/// edge KEK this host holds, and the settings.
 pub type Seed: send {
     carrier: Sender[Exchange],
     dns: List[DnsGrant],
-    kek: Secret,
-    kek_gen: u32,
+    keks: List[Kek],
     random: Random,
     clock: Clock,
     config: Config
 }
 
 fn seed_copy(s: Seed) -> Seed {
+    let mut keks: List[Kek] = list.new()
+    for held in s.keks {
+        list.push(mut keks, Kek(gen: held.gen, key: secret.share(held.key)))
+    }
     let mut dns: List[DnsGrant] = list.new()
     for g in s.dns {
         list.push(mut dns, DnsGrant(entry: clone(g.entry), provider: share_provider(g.provider)))
     }
-    Seed(carrier: channel.sender(s.carrier), dns: take dns, kek: secret.share(s.kek),
-        kek_gen: s.kek_gen, random: s.random, clock: s.clock, config: clone(s.config))
+    Seed(carrier: channel.sender(s.carrier), dns: take dns, keks: take keks, random: s.random,
+        clock: s.clock, config: clone(s.config))
+}
+
+// Where the seed holds generation `gen`.
+fn kek_at(p: Seed, gen: u32) -> Option[u64] {
+    for i in 0u64 .. list.len(p.keks) {
+        if p.keks[i].gen == gen {
+            return Some(i)
+        }
+    }
+    None
+}
+
+// The newest generation the seed holds.
+fn newest(p: Seed) -> Option[u32] {
+    let mut found: Option[u32] = None
+    for held in p.keks {
+        found = match found {
+            Some(gen) if gen >= held.gen => Some(gen),
+            _ => Some(held.gen),
+        }
+    }
+    found
 }
 
 pub opaque type Grants: send {
@@ -632,10 +829,20 @@ type Minted: codec + send {
     jitter: u64
 }
 
+type MintAsk: codec + send {
+    name: String,
+    gen: u32
+}
+
 // Draws the issuance key, signs the certificate request with it and wraps it under the
-// edge KEK. It also draws an account key, which only the first order of a directory
-// keeps, and the jitter of CERT-3. Nothing here reaches the CA.
-fn mint(p: Seed, take name: String) -> Result[Minted, Fault] {
+// edge KEK of the generation the Store names. It also draws an account key, which only
+// the first order of a directory keeps, and the jitter of CERT-3. Nothing here reaches
+// the CA.
+fn mint(p: Seed, take ask: MintAsk) -> Result[Minted, Fault] {
+    let MintAsk(name: take name, gen: gen) = take ask
+    let Some(at) = kek_at(p, gen) else {
+        return Error(Kek)
+    }
     let mut public: Bytes = list.with_capacity(65u64)
     let key = secret.p256_key(p.random, "tls_serve sign(p256)", mut public) ?=> |_| Key
     let mut names: List[std.x509_build.San] = list.new()
@@ -643,15 +850,15 @@ fn mint(p: Seed, take name: String) -> Result[Minted, Fault] {
     let mut csr: Bytes = list.new()
     std.x509_build.csr_p256(mut csr, key, p.random, public, names) ?=> |_| Csr
     let mut key_wrap: Bytes = list.with_capacity(WRAP_BYTES)
-    let _ = secret.wrap(p.kek, key, mut key_wrap) ?=> |_| Kek
+    let _ = secret.wrap(p.keks[at].key, key, mut key_wrap) ?=> |_| Kek
     let mut account_public: Bytes = list.with_capacity(65u64)
     let account = secret.p256_key(p.random, "sign(p256)", mut account_public) ?=> |_| Key
     let mut account_wrap: Bytes = list.with_capacity(WRAP_BYTES)
-    let _ = secret.wrap(p.kek, account, mut account_wrap) ?=> |_| Kek
+    let _ = secret.wrap(p.keks[at].key, account, mut account_wrap) ?=> |_| Kek
     let mut raw: Bytes = list.with_capacity(8u64)
     host.random(p.random, mut raw)
     Ok(Minted(key_wrap: take key_wrap, csr: take csr, account_wrap: take account_wrap,
-        account_public: take account_public, kek_gen: p.kek_gen, jitter: list.word_le(raw, 0u64)))
+        account_public: take account_public, kek_gen: gen, jitter: list.word_le(raw, 0u64)))
 }
 
 // ---- one CA request: an outside step ----
@@ -659,6 +866,7 @@ type Outbound: codec + send {
     order: acme.Order,
     account_wrap: Bytes,
     account_public: Bytes,
+    account_gen: u32,
     wait_ms: u64
 }
 
@@ -677,7 +885,10 @@ fn exchange(p: Seed, id: Bytes, take o: acme.Order, a: Outbound, looking: bool) 
         host.sleep_until(p.clock, int.saturating_add(host.mono_ns(p.clock), int.saturating_mul(
             a.wait_ms, 1000000u64)))
     }
-    let signer = secret.unwrap(p.kek, a.account_wrap, "sign(p256)") ?=> |_| Kek
+    let Some(at) = kek_at(p, a.account_gen) else {
+        return Error(Kek)
+    }
+    let signer = secret.unwrap(p.keks[at].key, a.account_wrap, "sign(p256)") ?=> |_| Kek
     let k = acme.Key(secret: take signer, public: clone(a.account_public))
     let request = match acme.request(o, k, p.random) {
         Ok(take made) => take made,
@@ -1098,7 +1309,13 @@ type Begin: codec + send {
     minted: Minted
 }
 
-type Plan: codec + send = Go(acme.Order, Bytes, Bytes) | Stop(Outcome)
+type Signer: codec + send {
+    wrap: Bytes,
+    public: Bytes,
+    gen: u32
+}
+
+type Plan: codec + send = Go(acme.Order, Signer) | Stop(Outcome)
 
 fn hold(mut tx: store.Tx, h: Tables, name: String, take row: OrderRow, take held: Deferred) ->
     Result[Outcome, Fault] {
@@ -1182,12 +1399,12 @@ fn begin(mut tx: store.Tx, h: Tables, a: Begin) -> Result[Plan, Fault] {
             return Ok(Stop(Waiting(held.until_ms)))
         }
     }
-    let resumable: Option[(acme.Order, Bytes, Bytes)] = match view row.live {
-        Some(live) => Some((clone(live.order), clone(live.account_wrap), clone(
-            live.account_public))),
+    let resumable: Option[(acme.Order, Signer)] = match view row.live {
+        Some(live) => Some((clone(live.order), Signer(wrap: clone(live.account_wrap), public: clone(
+            live.account_public), gen: live.account_gen))),
         None => None,
     }
-    if let Some((take order, take account_wrap, take account_public)) = take resumable {
+    if let Some((take order, take signer)) = take resumable {
         if let Some(take held) = gate(mut tx, h, a.name, order, a.config, now)? {
             return Ok(Stop(hold(mut tx, h, a.name, take row, take held)?))
         }
@@ -1195,7 +1412,7 @@ fn begin(mut tx: store.Tx, h: Tables, a: Begin) -> Result[Plan, Fault] {
         resumed.held = None
         resumed.retry_at = 0u64
         stored(store.put(mut tx, h.orders, a.name, resumed))?
-        return Ok(Go(take order, take account_wrap, take account_public))
+        return Ok(Go(take order, take signer))
     }
     let served = stored(store.fetch(tx, h.certs, a.name))?
     if let Some(cert) = view served {
@@ -1234,10 +1451,11 @@ fn begin(mut tx: store.Tx, h: Tables, a: Begin) -> Result[Plan, Fault] {
     }
     stored(store.put(mut tx, h.orders, a.name, OrderRow(live: Some(Live(order: clone(order),
         key_wrap: clone(a.minted.key_wrap), kek_gen: a.minted.kek_gen, account_wrap: clone(
-        account.key_wrap), account_public: clone(account.public))), attempt: row.attempt,
-        retry_at: 0u64, no_replaces: row.no_replaces, held: None, cause: clone(row.cause),
-        routes: list.new())))?
-    Ok(Go(take order, clone(account.key_wrap), clone(account.public)))
+        account.key_wrap), account_public: clone(account.public), account_gen: account.kek_gen)),
+        attempt: row.attempt, retry_at: 0u64, no_replaces: row.no_replaces, held: None,
+        cause: clone(row.cause), routes: list.new())))?
+    Ok(Go(take order, Signer(wrap: clone(account.key_wrap), public: clone(account.public),
+        gen: account.kek_gen)))
 }
 
 type Advance: codec + send {
@@ -1334,9 +1552,9 @@ fn advance(mut tx: store.Tx, h: Tables, a: Advance) -> Result[Verdict, Fault] {
             }
             let saved = OrderRow(live: Some(Live(order: clone(order), key_wrap: clone(
                 live.key_wrap), kek_gen: live.kek_gen, account_wrap: clone(live.account_wrap),
-                account_public: clone(live.account_public))), attempt: row.attempt, retry_at: 0u64,
-                no_replaces: row.no_replaces, held: None, cause: clone(row.cause),
-                routes: take routes)
+                account_public: clone(live.account_public), account_gen: live.account_gen)),
+                attempt: row.attempt, retry_at: 0u64, no_replaces: row.no_replaces, held: None,
+                cause: clone(row.cause), routes: take routes)
             if let Some(take held) = gate(mut tx, h, a.name, order, a.config, now)? {
                 return Ok(Done(hold(mut tx, h, a.name, take saved, take held)?))
             }
@@ -1366,14 +1584,14 @@ fn advance(mut tx: store.Tx, h: Tables, a: Advance) -> Result[Verdict, Fault] {
         Lost => {
             let keep = Live(order: clone(order), key_wrap: clone(live.key_wrap),
                 kek_gen: live.kek_gen, account_wrap: clone(live.account_wrap),
-                account_public: clone(live.account_public))
+                account_public: clone(live.account_public), account_gen: live.account_gen)
             Ok(Done(failed(mut tx, h, a.name, a.config, row, Some(take keep), "lost", None,
                 false)?))
         },
         Unreadable => {
             let keep = Live(order: clone(order), key_wrap: clone(live.key_wrap),
                 kek_gen: live.kek_gen, account_wrap: clone(live.account_wrap),
-                account_public: clone(live.account_public))
+                account_public: clone(live.account_public), account_gen: live.account_gen)
             Ok(Done(failed(mut tx, h, a.name, a.config, row, Some(take keep), "unreadable", None,
                 false)?))
         },
@@ -1449,17 +1667,45 @@ fn fault_name(fault: Fault) -> String {
 type Run: codec + send {
     name: String,
     seq: u64,
-    config: Config
+    config: Config,
+    held: Option[u32]
+}
+
+// The generation that wraps this run's keys: the one the Store names, or, before any key
+// is wrapped, the newest the holder has, which this records.
+fn wrapping(mut tx: store.Tx, h: Tables, held: Option[u32]) -> Result[u32, Fault] {
+    let row: Rotation = match stored(store.fetch(tx, h.kek, EDGE))? {
+        Some(take saved) => take saved,
+        None => Rotation(gen: None, asked: None, refused: None, seq: 0u64),
+    }
+    if let Some(gen) = row.gen {
+        return Ok(gen)
+    }
+    let Some(gen) = held else {
+        return Error(Kek)
+    }
+    stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: Some(gen), asked: row.asked,
+        refused: row.refused, seq: row.seq)))?
+    Ok(gen)
 }
 
 fn process(mut ctx: runner.steps.Ctx[Seed], take run: Run) -> Result[Outcome,
     runner.steps.StepError[Fault]] waits {
-    let drawn = runner.steps.step(mut ctx, (clone(run.name) : String), code.describe(mint))
+    let gen: u32 = match runner.steps.transaction(mut ctx, (run.held : Option[u32]), code.describe(
+        wrapping)) {
+        Ok(named) => named,
+        Error(Callback(fault)) => return runner.steps.transaction(mut ctx, GiveUp(name: clone(
+            run.name), config: clone(run.config), cause: fault_name(fault)), code.describe(
+            give_up)),
+        Error(take other) => return Error(take other),
+    }
+    let minting = MintAsk(name: clone(run.name), gen: gen)
+    let drawn = runner.steps.step(mut ctx, (clone(minting) : MintAsk), code.describe(mint))
     let minted: Minted = match take drawn {
         Ok(take made) => take made,
         // Minting reaches nothing outside this host: a doubtful draw is drawn again.
-        Error(InDoubt(doubt)) => runner.steps.resend(mut ctx, doubt, FOREVER_MS, (clone(
-            run.name) : String), code.describe(mint))?,
+        Error(InDoubt(doubt)) => runner.steps.resend(mut ctx, doubt, FOREVER_MS, take minting,
+            code.describe(mint))?,
         Error(Callback(fault)) => return runner.steps.transaction(mut ctx, GiveUp(name: clone(
             run.name), config: clone(run.config), cause: fault_name(fault)), code.describe(
             give_up)),
@@ -1467,13 +1713,13 @@ fn process(mut ctx: runner.steps.Ctx[Seed], take run: Run) -> Result[Outcome,
     }
     let plan: Plan = runner.steps.transaction(mut ctx, Begin(name: clone(run.name), seq: run.seq,
         config: clone(run.config), minted: clone(minted)), code.describe(begin))?
-    let (take first, take account_wrap, take account_public) = match take plan {
-        Go(take o, take wrap, take public) => (take o, take wrap, take public),
+    let (take first, take signer) = match take plan {
+        Go(take o, take key) => (take o, take key),
         Stop(take outcome) => return Ok(take outcome),
     }
     let mut order: acme.Order = take first
     let mut wait_ms = 0u64
-    let mut used = 2u64
+    let mut used = 3u64
     let mut presented: Option[String] = None
     loop {
         if used + 16u64 > STEP_CAP {
@@ -1492,8 +1738,8 @@ fn process(mut ctx: runner.steps.Ctx[Seed], take run: Run) -> Result[Outcome,
             }
             presented = Some(take value)
         }
-        let out = Outbound(order: clone(order), account_wrap: clone(account_wrap),
-            account_public: clone(account_public), wait_ms: wait_ms)
+        let out = Outbound(order: clone(order), account_wrap: clone(signer.wrap),
+            account_public: clone(signer.public), account_gen: signer.gen, wait_ms: wait_ms)
         let attempted = runner.steps.keyed(mut ctx, (clone(out) : Outbound), code.describe(send))
         let stepped: Stepped = match take attempted {
             Ok(take answered) => take answered,
@@ -1552,12 +1798,322 @@ fn renew(g: Grants, caller: runner.Caller, take arg: Renew) -> Result[Outcome, C
         map.insert(mut allowed, index, seed_copy(g.seed))
     }
     let Renew(name: take name, seq: seq) = take arg
-    let run = Run(name: take name, seq: seq, config: clone(g.seed.config))
+    let run = Run(name: take name, seq: seq, config: clone(g.seed.config), held: newest(g.seed))
     match runner.steps.run(g.context, take allowed, take run, process) {
         Ok(take outcome) => Ok(take outcome),
         Error(StaleAttempt) => Ok(Stale),
         Error(InDoubt(_)) => Ok(Doubtful),
         Error(_) => Ok(Stopped),
+    }
+}
+
+// ---- rewrap: every blob moved to one generation (FLT-9) ----
+pub type Rewrap: codec + send {
+    gen: u32,
+    seq: u64
+}
+
+/// How one rewrap run ended. Finished: no row names another generation. Missing: this
+/// holder lacks the generation asked for, or one a row names (`KekMissing`). Continued:
+/// the run's steps were spent and another run is armed. Replaced: a later request
+/// superseded this one.
+pub type Rewrapped: codec + send = Finished | Missing | Continued | Replaced | Unsettled | Outdated
+    | Ended
+
+/// Asks for every key to be wrapped under generation `gen`, in the caller's transaction.
+/// The holder takes the generation up only if it holds it: from then on new keys wrap
+/// under it, and each older blob is rewritten in a transaction of its own. A holder
+/// without it changes nothing and records the refusal in `rotation`.
+pub fn write_rewrap(mut tx: store.Tx, h: Tables, gen: u32) -> Result[(), Fault] {
+    let row: Rotation = match stored(store.fetch(tx, h.kek, EDGE))? {
+        Some(take saved) => take saved,
+        None => Rotation(gen: None, asked: None, refused: None, seq: 0u64),
+    }
+    let seq = row.seq + 1u64
+    stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: row.gen, asked: Some(gen), refused: None,
+        seq: seq)))?
+    turn_again(mut tx, h, Rewrap(gen: gen, seq: seq))
+}
+
+fn turn_again(mut tx: store.Tx, h: Tables, a: Rewrap) -> Result[(), Fault] {
+    let made: Result[runner.triggers.Entry[Rewrap], std.codec.EncodeError] =
+        runner.triggers.granted(code.describe(rewrap))
+    let target = (take made) ?=> |_| Trigger
+    let mut entries = runner.triggers.empty_entries()
+    runner.triggers.allow(mut entries, target) ?=> |_| Trigger
+    let _ = runner.steps.schedule(mut tx, h.steps, entries, target, Rewrap(gen: a.gen, seq: a.seq),
+        STEP_CAP, AfterCommit) ?=> |_| Trigger
+    Ok(())
+}
+
+fn ask_rewrap(mut tx: store.Tx, h: Tables, caller: store.Caller, take gen: u32) -> Result[(),
+    Fault] {
+    write_rewrap(mut tx, h, gen)
+}
+
+fn holds(p: Seed, take gen: u32) -> Result[bool, Fault] {
+    Ok(kek_at(p, gen) != None)
+}
+
+// The request this run serves, if it is still the one the Store holds.
+fn request_of(tx: store.Tx, h: Tables, a: Rewrap) -> Result[Option[Rotation], Fault] {
+    let Some(take row) = stored(store.fetch(tx, h.kek, EDGE))? else {
+        return Ok(None)
+    }
+    if row.seq != a.seq || row.asked != Some(a.gen) {
+        return Ok(None)
+    }
+    Ok(Some(take row))
+}
+
+type TakeUp: codec + send {
+    run: Rewrap,
+    held: bool
+}
+
+// Makes the generation the one that wraps new keys, if the holder has it.
+fn take_up(mut tx: store.Tx, h: Tables, a: TakeUp) -> Result[Option[Rewrapped], Fault] {
+    let Some(row) = request_of(tx, h, a.run)? else {
+        return Ok(Some(Replaced))
+    }
+    if !a.held {
+        stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: row.gen, asked: None, refused: Some(
+            a.run.gen), seq: row.seq)))?
+        return Ok(Some(Missing))
+    }
+    stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: Some(a.run.gen), asked: row.asked,
+        refused: None, seq: row.seq)))?
+    Ok(None)
+}
+
+type Spot: codec + key + send = AccountKey | ServedKey | OrderKey | OrderSigner
+
+// One blob that another generation wraps: where it is, and what it was when read.
+type Sealed: codec + send {
+    spot: Spot,
+    key: String,
+    blob: Bytes,
+    from: u32
+}
+
+type Found: codec + send = Next(Sealed) | Clean | Halted
+
+fn stale_blob(tx: store.Tx, h: Tables, gen: u32) -> Result[Option[Sealed], Fault] {
+    let mut accounts = store.range(tx, h.account, Unbounded, Unbounded) ?=> |_| Store
+    loop {
+        let Some((take key, take row)) = stored(store.next_in(tx, mut accounts))? else {
+            break
+        }
+        if row.kek_gen != gen {
+            return Ok(Some(Sealed(spot: AccountKey, key: take key, blob: clone(row.key_wrap),
+                from: row.kek_gen)))
+        }
+    }
+    let mut served = store.range(tx, h.certs, Unbounded, Unbounded) ?=> |_| Store
+    loop {
+        let Some((take key, take row)) = stored(store.next_in(tx, mut served))? else {
+            break
+        }
+        if row.kek_gen != gen {
+            return Ok(Some(Sealed(spot: ServedKey, key: take key, blob: clone(row.key_wrap),
+                from: row.kek_gen)))
+        }
+    }
+    let mut ordered = store.range(tx, h.orders, Unbounded, Unbounded) ?=> |_| Store
+    loop {
+        let Some((take key, take row)) = stored(store.next_in(tx, mut ordered))? else {
+            break
+        }
+        let Some(live) = view row.live else {
+            continue
+        }
+        if live.kek_gen != gen {
+            return Ok(Some(Sealed(spot: OrderKey, key: take key, blob: clone(live.key_wrap),
+                from: live.kek_gen)))
+        }
+        if live.account_gen != gen {
+            return Ok(Some(Sealed(spot: OrderSigner, key: take key, blob: clone(live.account_wrap),
+                from: live.account_gen)))
+        }
+    }
+    Ok(None)
+}
+
+// The next blob to rewrite. With none left the request is finished.
+fn next_blob(mut tx: store.Tx, h: Tables, a: Rewrap) -> Result[Found, Fault] {
+    let Some(row) = request_of(tx, h, a)? else {
+        return Ok(Halted)
+    }
+    if let Some(take found) = stale_blob(tx, h, a.gen)? {
+        return Ok(Next(take found))
+    }
+    stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: row.gen, asked: None, refused: None,
+        seq: row.seq)))?
+    Ok(Clean)
+}
+
+type Reseal: codec + send {
+    sealed: Sealed,
+    gen: u32
+}
+
+// Unwraps one blob under the generation its row names and wraps the key under the new
+// one. The key is a `Secret` throughout: its bytes never reach this program.
+fn reseal(p: Seed, take a: Reseal) -> Result[Bytes, Fault] {
+    let Some(old) = kek_at(p, a.sealed.from) else {
+        return Error(Kek)
+    }
+    let Some(fresh) = kek_at(p, a.gen) else {
+        return Error(Kek)
+    }
+    let uses: String = match a.sealed.spot {
+        ServedKey => "tls_serve sign(p256)",
+        OrderKey => "tls_serve sign(p256)",
+        AccountKey => "sign(p256)",
+        OrderSigner => "sign(p256)",
+    }
+    let key = secret.unwrap(p.keks[old].key, a.sealed.blob, uses) ?=> |_| Kek
+    let mut out: Bytes = list.with_capacity(WRAP_BYTES)
+    let _ = secret.wrap(p.keks[fresh].key, key, mut out) ?=> |_| Kek
+    Ok(take out)
+}
+
+type Swap: codec + send {
+    sealed: Sealed,
+    blob: Bytes,
+    gen: u32
+}
+
+// Rewrites one blob, in one transaction, if its row still holds what was read. A row
+// that changed meanwhile is found again by the next scan.
+fn swap(mut tx: store.Tx, h: Tables, a: Swap) -> Result[(), Fault] {
+    let was = view a.sealed
+    match was.spot {
+        AccountKey => {
+            if let Some(take saved) = stored(store.fetch(tx, h.account, was.key))? {
+                if saved.key_wrap == was.blob && saved.kek_gen == was.from {
+                    let mut row = take saved
+                    row.key_wrap = clone(a.blob)
+                    row.kek_gen = a.gen
+                    stored(store.put(mut tx, h.account, was.key, row))?
+                }
+            }
+        },
+        ServedKey => {
+            if let Some(take saved) = stored(store.fetch(tx, h.certs, was.key))? {
+                if saved.key_wrap == was.blob && saved.kek_gen == was.from {
+                    let mut row = take saved
+                    row.key_wrap = clone(a.blob)
+                    row.kek_gen = a.gen
+                    stored(store.put(mut tx, h.certs, was.key, row))?
+                }
+            }
+        },
+        _ => {
+            if let Some(take saved) = stored(store.fetch(tx, h.orders, was.key))? {
+                let mut row = take saved
+                let held: Option[Live] = clone(row.live)
+                if let Some(take read) = take held {
+                    let mut live = take read
+                    let mut changed = false
+                    if was.spot == OrderKey && live.key_wrap == was.blob && live.kek_gen ==
+                        was.from {
+                        live.key_wrap = clone(a.blob)
+                        live.kek_gen = a.gen
+                        changed = true
+                    }
+                    if was.spot == OrderSigner && live.account_wrap == was.blob &&
+                        live.account_gen == was.from {
+                        live.account_wrap = clone(a.blob)
+                        live.account_gen = a.gen
+                        changed = true
+                    }
+                    if changed {
+                        row.live = Some(take live)
+                        stored(store.put(mut tx, h.orders, was.key, row))?
+                    }
+                }
+            }
+        },
+    }
+    Ok(())
+}
+
+// The run's steps are spent: another run carries on.
+fn again(mut tx: store.Tx, h: Tables, a: Rewrap) -> Result[Rewrapped, Fault] {
+    let Some(_) = request_of(tx, h, a)? else {
+        return Ok(Replaced)
+    }
+    turn_again(mut tx, h, a)?
+    Ok(Continued)
+}
+
+// A row names a generation this holder lacks: the request ends `KekMissing`, with the
+// rows already rewritten left as they are.
+fn refuse(mut tx: store.Tx, h: Tables, a: Rewrap) -> Result[Rewrapped, Fault] {
+    let Some(row) = request_of(tx, h, a)? else {
+        return Ok(Replaced)
+    }
+    stored(store.put(mut tx, h.kek, EDGE, Rotation(gen: row.gen, asked: None, refused: Some(a.gen),
+        seq: row.seq)))?
+    Ok(Missing)
+}
+
+fn turn(mut ctx: runner.steps.Ctx[Seed], take run: Rewrap) -> Result[Rewrapped,
+    runner.steps.StepError[Fault]] waits {
+    let checked = runner.steps.step(mut ctx, (run.gen : u32), code.describe(holds))
+    let held: bool = match take checked {
+        Ok(found) => found,
+        // The check reaches nothing outside this host.
+        Error(InDoubt(doubt)) => runner.steps.resend(mut ctx, doubt, FOREVER_MS, run.gen,
+            code.describe(holds))?,
+        Error(take other) => return Error(take other),
+    }
+    let ended: Option[Rewrapped] = runner.steps.transaction(mut ctx, TakeUp(run: Rewrap(
+        gen: run.gen, seq: run.seq), held: held), code.describe(take_up))?
+    if let Some(take outcome) = take ended {
+        return Ok(take outcome)
+    }
+    let mut used = 2u64
+    loop {
+        if used + 4u64 > STEP_CAP {
+            return runner.steps.transaction(mut ctx, Rewrap(gen: run.gen, seq: run.seq),
+                code.describe(again))
+        }
+        used += 3u64
+        let found: Found = runner.steps.transaction(mut ctx, Rewrap(gen: run.gen, seq: run.seq),
+            code.describe(next_blob))?
+        let sealed: Sealed = match take found {
+            Next(take one) => take one,
+            Clean => return Ok(Finished),
+            Halted => return Ok(Replaced),
+        }
+        let ask = Reseal(sealed: clone(sealed), gen: run.gen)
+        let made = runner.steps.step(mut ctx, (clone(ask) : Reseal), code.describe(reseal))
+        let blob: Bytes = match take made {
+            Ok(take wrapped) => take wrapped,
+            // Resealing reaches nothing outside this host: a doubtful one is done again.
+            Error(InDoubt(doubt)) => runner.steps.resend(mut ctx, doubt, FOREVER_MS, take ask,
+                code.describe(reseal))?,
+            Error(Callback(_)) => return runner.steps.transaction(mut ctx, Rewrap(gen: run.gen,
+                seq: run.seq), code.describe(refuse)),
+            Error(take other) => return Error(take other),
+        }
+        let _: () = runner.steps.transaction(mut ctx, Swap(sealed: take sealed, blob: take blob,
+            gen: run.gen), code.describe(swap))?
+    }
+}
+
+fn rewrap(g: Grants, caller: runner.Caller, take arg: Rewrap) -> Result[Rewrapped, Capacity] waits {
+    let mut allowed: Map[u64, Seed] = map.new()
+    for index in 0u64 .. STEP_CAP {
+        map.insert(mut allowed, index, seed_copy(g.seed))
+    }
+    match runner.steps.run(g.context, take allowed, take arg, turn) {
+        Ok(take ended) => Ok(take ended),
+        Error(StaleAttempt) => Ok(Outdated),
+        Error(InDoubt(_)) => Ok(Unsettled),
+        Error(_) => Ok(Ended),
     }
 }
 
@@ -1568,7 +2124,21 @@ pub fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner
         runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut registry, code.describe(set_dns), ENTRY_BYTES,
         runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(ask_rewrap), ENTRY_BYTES,
+        runner.DEFAULT_STEPS)?
     runner.steps.register(mut registry, step_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(wrapping), step_tables,
+        same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(take_up), step_tables,
+        same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(next_blob), step_tables,
+        same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(swap), step_tables, same_tables,
+        ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(again), step_tables, same_tables,
+        ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(refuse), step_tables, same_tables,
+        ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.steps.register_transaction(mut registry, code.describe(begin), step_tables, same_tables,
         ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.steps.register_transaction(mut registry, code.describe(advance), step_tables,
@@ -1579,18 +2149,31 @@ pub fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner
         same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.steps.register_transaction(mut registry, code.describe(entry_for), step_tables,
         same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
-    runner.granted(mut registry, code.describe(renew), ENTRY_BYTES, runner.DEFAULT_STEPS)
+    runner.granted(mut registry, code.describe(renew), ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.granted(mut registry, code.describe(rewrap), ENTRY_BYTES, runner.DEFAULT_STEPS)
 }
 
-/// The Place's configuration over `backing`: the host's own Store on one host. `seed` is
-/// what every renewal run is granted.
+/// Why this host cannot run the Place.
+pub type Unfit: codec + send = KekMissing()
+
+/// The Place's configuration over `backing`: the host's own Store on one host
+/// (`runner.disk_backing`), and in a Fleet its bucket on `objects@1`
+/// (`runner.bucket_backing`), where every commit is a conditional head write under the
+/// opening's claim. `seed` is what every run is granted. A seed with no generation of the
+/// edge KEK is refused `KekMissing` here, so before the Store is opened or claimed.
 pub fn place_config(take backing: runner.Backing, sizes: store.Settings, take seed: Seed, c: Clock,
-    r: Random, tasks: Tasks, n: Net) -> runner.PlaceConfig[Grants, Tables, Seed] {
+    r: Random, tasks: Tasks, n: Net) -> Result[runner.PlaceConfig[Grants, Tables, Seed], Unfit] {
+    if list.len(seed.keks) == 0u64 {
+        return Error(KekMissing())
+    }
     let made: Result[runner.triggers.Entry[Renew], std.codec.EncodeError] = runner.triggers.granted(
         code.describe(renew))
     let target = result.unwrap(take made)
     let mut entries = runner.triggers.empty_entries()
     result.unwrap(runner.triggers.allow(mut entries, target))
+    let turned: Result[runner.triggers.Entry[Rewrap], std.codec.EncodeError] =
+        runner.triggers.granted(code.describe(rewrap))
+    result.unwrap(runner.triggers.allow(mut entries, result.unwrap(take turned)))
     let triggered = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
         subject: list.new()))
     let granted: runner.Grants[Grants, Tables, Seed] = runner.Grants(attempt: Some(runner.Mint(
@@ -1598,10 +2181,11 @@ pub fn place_config(take backing: runner.Backing, sizes: store.Settings, take se
         mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = PLACE_BYTES
-    runner.PlaceConfig(startup: None, backing: take backing, sizes: clone(sizes), selection: Reopen,
-        place: code.describe(place), n_place: PLACE_BYTES, schema: code.describe(schema),
-        session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(PLACE_BYTES),
-        listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(take granted),
-        triggers: Some(take triggered), idle: None, http: None)
+    let config = runner.PlaceConfig(startup: None, backing: take backing, sizes: clone(sizes),
+        selection: Reopen, place: code.describe(place), n_place: PLACE_BYTES, schema: code.describe(
+        schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
+        PLACE_BYTES), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(
+        take granted), triggers: Some(take triggered), idle: None, http: None)
+    Ok(take config)
 }

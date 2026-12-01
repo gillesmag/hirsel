@@ -683,9 +683,11 @@ it. As an entry grant it is opaque, which wrapping an opaque serving key require
   ([TLS-10](tls.md#tls-10-rotation), the one exception): each host's ingress restarts
   once, one host at a time, and that restart closes the host's Place streams as any
   ingress restart does. Until the operator asks `certs@1` to rewrap, every row stays
-  under the old generation and every ingress, restarted or not, installs it. The rewrap
-  request names the new generation and is refused `KekMissing` unless the holder has it.
-  It rewrites each blob under the new generation in one transaction per row. An ingress
+  under the old generation, new keys wrap under it too, and every ingress, restarted or
+  not, installs it. The rewrap request names the new generation. The holder's run
+  answers it in `certs@1`'s status: `KekMissing` unless the holder has the generation
+  ([CERT-6](certs.md#cert-6-keys-at-rest-and-the-edge-kek)). It rewrites each blob under
+  the new generation in one transaction per row. An ingress
   that still lacks the generation keeps the set it has installed and reports the rows it
   cannot prove. A generation is removed from `host.edge.kek` only when no row names it.
 

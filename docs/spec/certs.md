@@ -48,6 +48,7 @@ pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Resu
 | `challenges` | `Http01(token)` → key authorisation, or `TlsAlpn01(name)` → the 32-byte digest | present only while an authorisation is pending |
 | `budget` | per `Budget` key, the commit times of the counted events inside its window | read before an order starts (CERT-3) |
 | `dns` | zone → the granted provider entry that answers DNS-01 for it | written by the operator |
+| `kek` | `{ gen, asked, refused, seq }` | one row: the generation new keys wrap under, the generation a rewrap was last asked for, and the one last refused (CERT-6) |
 
 - **One certificate per name.** Each `FrontName` has its own certificate, key and order.
   A wildcard is one name. A failure, a limit or a renewal of one name touches no other.
@@ -252,6 +253,21 @@ issuance beside the key of another.
   ingress. It is an entry grant on each host
   ([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)), which makes it
   opaque, as wrapping an opaque key requires. Every blob's row carries `kek_gen`.
+- **The wrapping generation is a row.** `kek.gen` names the generation that wraps every
+  new key. The first issuance writes the holder's newest generation there. After that
+  only a rewrap changes it, so a holder that has taken a newer generation at its start
+  keeps wrapping under the one the Store names, which every ingress already holds. A
+  holder that lacks the named generation mints nothing and the order fails `Kek`.
+- **Rewrap.** The operator's request names a generation and commits `kek.asked` with
+  the trigger that carries it out. The run reads the holder's generations. Without the
+  asked one it writes `kek.refused` and changes nothing else, and status shows
+  `KekMissing` for that generation. With it, the run sets `kek.gen` and then moves one
+  blob per transaction: it unwraps under the row's `kek_gen`, wraps under the new
+  generation outside the Store, and swaps the row only if it still holds the blob it
+  read. A newer request replaces a running one. A row whose old generation the holder
+  lacks stays as it is and the run ends `Unsettled`.
+- **No KEK, no claim.** `certs@1`'s configuration is refused `KekMissing` when the
+  holder has no generation, before any Store is opened or claimed.
 - **The canary.** For each KEK generation `certs@1` keeps one blob that wraps a
   known sealed value. A holder of a generation proves it by unwrapping that blob
   ([TLS-10](tls.md#tls-10-rotation)).
@@ -280,7 +296,10 @@ no holder. A host can therefore restart its ingress and rebuild its certificate 
 
 **Status.** For each name: its `State`, `not_after`, `renew_at`, and for a live order
 its step, `attempt`, `retry_at` and last cause. For each host: the certificate set's
-installed rows, each failed proof, and the KEK generations it holds.
+installed rows, each failed proof, and the KEK generations it holds. `certs.status_of`
+and `certs.statuses` read the per-name part from `certs`, `orders` and `names` in one
+snapshot, and `certs.rotation` reads the `kek` row. They return no blob. A `Deferred`
+order is `Held` with its `until`.
 
 ## Settings
 
@@ -297,6 +316,9 @@ installed rows, each failed proof, and the KEK generations it holds.
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
 | `place.certs.dns_wait_s` | Place | 600 |
 | `host.edge.kek` | Host | none; one source per generation |
+
+`certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
+field takes the default above, and a budget is `{ count, window_s }`.
 
 ## Build slices
 
@@ -322,8 +344,9 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   is sent twice or by two hosts, the CA receives finalise for an order at most once, and
   a host that has lost the claim sends nothing. *Bug:* two hosts renew one name; a crash
   loop orders again. *Oracle:* the request log of a model CA. *Harness:*
-  `core/programs/runner/runner_trigger_laws.hirsel` for the step and its doubt, and
-  `core/programs/platform/platform_fleet_laws.hirsel` for the claim moving between hosts.
+  `core/programs/certs/laws.hirsel`: `certs_one_sender` restarts one host on a disk
+  Store, and `certs_one_sender_two_hosts` runs two hosts on one loopback bucket, the
+  second taking the claim with the first's request unsent and with it delivered.
 - **`edge_handshake_never_gaps`** (class-wide over certificate events: issued, renewed,
   renewal failed, no holder, and an install at each wait point of a handshake). Every
   handshake for a configured name completes with a chain that verifies for that name and
@@ -346,9 +369,10 @@ Each law names the bug it catches, its oracle and the harness its cases join.
 - **`rotate_prove_then_install`** is [TLS-10](tls.md#laws)'s, and the served certificate
   is one of its materials.
 - **`key_never_clear_at_rest`.** No object in the bucket contains the bytes of a serving
-  key or of the account key. *Bug:* a key written unwrapped. *Oracle:* a key sealed from
-  known bytes, searched for in every object. *Harness:*
-  `core/programs/platform/local-bucket-laws.hirsel`, which runs over a loopback bucket.
+  key or of the account key. *Bug:* a key written unwrapped. *Oracle:* the two scalars
+  read from the virtual stream the Place draws its keys from, each proved against its
+  public point by signing, searched for in every object; the public points must be
+  found. *Harness:* `core/programs/certs/laws.hirsel`, on its loopback bucket.
 - **Route events.** The Front's class-wide route law gains *challenge registered* and
   *challenge cleared*, with its permitted outcomes unchanged
   (`core/programs/platform/platform_front_laws.hirsel`).

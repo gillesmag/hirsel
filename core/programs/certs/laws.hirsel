@@ -1,10 +1,11 @@
-// The laws of certs@1 on one host's own Store. The harness runs the real Place through
-// runner.operate and is its carrier: every request the Place sends arrives here, and a
-// model CA written from RFC 8555's message flow answers it. The model keeps what a CA
-// keeps (accounts, orders, authorisations) and refuses what the RFC does not allow at that
-// point, so its own counts are the oracle. The JWS itself is the acme library's law.
-// Over DNS-01 the harness also carries the Place's DNS provider, a model of Cloudflare's
-// DNS records API that refuses what CERT-2 does not allow.
+// The laws of certs@1 on one host's own Store, and on one bucket that two hosts open in
+// turn. The harness runs the real Place through runner.operate and is its carrier: every
+// request the Place sends arrives here, and a model CA written from RFC 8555's message
+// flow answers it. The model keeps what a CA keeps (accounts, orders, authorisations) and
+// refuses what the RFC does not allow at that point, so its own counts are the oracle.
+// The JWS itself is the acme library's law. Over DNS-01 the harness also carries the
+// Place's DNS provider, a model of Cloudflare's DNS records API that refuses what CERT-2
+// does not allow.
 const NAME: String = "www.example.org"
 
 const BASE: String = "https://ca.test"
@@ -545,13 +546,17 @@ type Running {
     stop: Sender[()]
 }
 
-fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
-    certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config) -> runner.PlaceConfig[
-    certs.Grants, certs.Tables, certs.Seed] {
+// The Place over `backing`, drawing its keys from the virtual stream `stream`.
+fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, r: Random,
+    tasks: Tasks, n: Net, carrier: Sender[certs.Exchange], dns: Sender[certs.DnsExchange],
+    config: certs.Config, stream: u64) -> runner.PlaceConfig[certs.Grants, certs.Tables,
+    certs.Seed] {
     let kek = match secret.seal(string.into_bytes("0123456789abcdef0123456789abcdef"), "wrap") {
         Ok(take sealed) => take sealed,
         Error(_) => fail("certs law: no KEK"),
     }
+    let mut keks: List[certs.Kek] = list.new()
+    list.push(mut keks, certs.Kek(gen: 1u32, key: take kek))
     // A program-sealed KEK is not opaque, so it wraps only keys that are not opaque either
     // (TLS-5): the Place draws its keys from a virtual stream here. The host's edge KEK is
     // an entry grant and wraps keys drawn from the host.
@@ -560,13 +565,22 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Se
     list.push(mut grants, certs.DnsGrant(entry: "cf", provider: certs.DnsProvider(api: Cloudflare(
         dns_cloudflare.Provider(zone_id: ZONE_ID, token: take token, ttl: 60u32)),
         carrier: channel.sender(dns), clock: c)))
-    let seed = certs.Seed(carrier: channel.sender(carrier), dns: take grants, kek: take kek,
-        kek_gen: 1u32, random: provide.random(7u64), clock: c, config: clone(config))
-    let options = runner.triggers.law_options()
-    let mut settings = certs.place_config(runner.disk_backing(dir), options.settings, take seed, c,
-        r, tasks, n)
+    let seed = certs.Seed(carrier: channel.sender(carrier), dns: take grants, keks: take keks,
+        random: provide.random(stream), clock: c, config: clone(config))
+    let mut settings = match certs.place_config(take backing, sizes, take seed, c, r, tasks, n) {
+        Ok(take made) => take made,
+        Error(KekMissing()) => fail("certs law: the Place refused its KEK"),
+    }
     settings.stop = runner.Stop(lag_ms: 0u64, grace_ms: 100u64)
     settings
+}
+
+fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
+    certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config) -> runner.PlaceConfig[
+    certs.Grants, certs.Tables, certs.Seed] {
+    let options = runner.triggers.law_options()
+    settings_over(runner.disk_backing(dir), options.settings, c, r, tasks, n, carrier, dns, config,
+        7u64)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables,
@@ -586,14 +600,7 @@ fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, cer
             Ok(Starting(_)) => (),
             _ => {
                 match task.join(take running) {
-                    Ok(Error(Open(_))) => fail("certs law: place open failed"),
-                    Ok(Error(Listen(_))) => fail("certs law: place listen failed"),
-                    Ok(Error(Missing(_))) => fail("certs law: place config missing"),
-                    Ok(Error(DuplicateSetting(take name))) => fail(take name),
-                    Ok(Error(InapplicableSetting(take name))) => fail(take name),
-                    Ok(Error(Exceeds(_))) => fail("certs law: place exceeds bound"),
-                    Ok(Error(Full(_))) => fail("certs law: place capacity"),
-                    Ok(Error(Route(_))) => fail("certs law: place route refused"),
+                    Ok(Error(take problem)) => fail(runner.start_text(take problem)),
                     Ok(Ok(_)) => fail("certs law: place ended before ready"),
                     Error(_) => fail("certs law: place task failed"),
                 }
@@ -638,10 +645,20 @@ fn commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], st
     }
 }
 
+// The Place creates its own Store: the Runner refuses one that a plain open created.
+fn found(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed]) ->
+    () waits {
+    stop_place(start_place(tasks, take settings))
+}
+
 // The catalog's write of the front group's names: NAME, answered over HTTP-01, or over
 // DNS-01 with example.org's zone row naming the granted entry "cf".
 fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks, challenge: acme.Challenge) -> () waits {
-    let mut db = result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options()))
+    name_in(result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options())), challenge)
+}
+
+fn name_in(take opened: store.Db, challenge: acme.Challenge) -> () waits {
+    let mut db = take opened
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, certs.schema))
     let mut names: List[certs.Named] = list.new()
     list.push(mut names, certs.Named(name: string.from(NAME), challenge: Some(challenge)))
@@ -662,7 +679,11 @@ fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks, challenge: acme.Challeng
 fn served(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> Option[Bytes] waits {
     let mut options = runner.triggers.law_options()
     options.settings.create = Some(false)
-    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    served_in(result.unwrap(store.open(tasks, dir, c, r, options)))
+}
+
+fn served_in(take opened: store.Db) -> Option[Bytes] waits {
+    let mut db = take opened
     let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
     let read = store.run(mut db, None, store.copy_env(h), fn(mut tx, call_env) -> Result[Option[
         certs.CertRow], store.Error] {
@@ -680,7 +701,11 @@ fn served(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> Option[Bytes] waits {
 fn why(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> String waits {
     let mut options = runner.triggers.law_options()
     options.settings.create = Some(false)
-    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    why_in(result.unwrap(store.open(tasks, dir, c, r, options)))
+}
+
+fn why_in(take opened: store.Db) -> String waits {
+    let mut db = take opened
     let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
     let read = store.run(mut db, None, store.copy_env(h), fn(mut tx, call_env) -> Result[Option[
         certs.Pending], store.Error] {
@@ -867,6 +892,393 @@ fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result
             let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Request)))
             let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Reply)))
         }
+    }
+    Ok(())
+}
+
+// ---- A-L1 on objects@1: the claim moves between two live hosts ----
+type S3: send {
+    listener: Listener,
+    service: std.sim.s3.Loopback,
+    clock: Clock
+}
+
+fn serve_s3(take job: S3) -> () waits {
+    let S3(listener: take listener, service: take service, clock: clock) = take job
+    let mut serving = take listener
+    let _ = std.sim.s3.serve_loopback(mut serving, take service, clock)
+}
+
+fn lanes() -> std.object.LaneConfig {
+    std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+}
+
+// The head is read only at an open and written at every commit: a deposed host learns
+// of it from its own next commit, never from a poll.
+fn bucket_sizes() -> store.Settings {
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576u64)
+    sizes.checkpoint_bytes = Some(65536u64)
+    sizes.pack_bytes = Some(65536u64)
+    sizes.group_bytes = Some(65536u64)
+    sizes.group_commits = Some(1u32)
+    sizes.head_poll_ms = Some(600000u64)
+    sizes
+}
+
+fn spot(endpoint: String) -> std.object.Bucket {
+    std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1", bucket: "certs-law",
+        prefix: "", style: Path)
+}
+
+// An opening that takes the Place's claim from whoever holds it.
+fn takeover(r: Random) -> store.ClaimAuth {
+    let mut attempt: Bytes = list.with_capacity(16u64)
+    host.random(r, mut attempt)
+    store.ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
+}
+
+fn bucket(n: Net, r: Random, endpoint: String, key: Secret) -> runner.Backing {
+    runner.bucket_backing(runner.BucketBacking(net: n, place: spot(endpoint),
+        credentials: std.cred.from_secret("AKIACERTSLAW", secret.share(key), ""), lanes: lanes(),
+        level: "bucket", op_ms: 15000u64, cache: None, claim_auth: Some(takeover(r))))
+}
+
+fn open_bucket(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) ->
+    store.Db waits {
+    let due = std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)
+    let client = result.unwrap(std.object.start(n, tasks, spot(endpoint), std.cred.from_secret(
+        "AKIACERTSLAW", secret.share(key), ""), None, System, c, r, lanes(), due))
+    let authority = store.object_authority(take client, "bucket", 15000u64)
+    let mut opening = store.writer_opening(Bucket(lanes()), 134217728u64, bucket_sizes())
+    opening.settings.create = Some(false)
+    opening.claim_auth = Some(takeover(r))
+    match store.open_authority(tasks, take authority, c, r, opening) {
+        Ok(take db) => take db,
+        Error(_) => fail("certs law: the bucket Store did not open"),
+    }
+}
+
+// The next request from either host: true marks the first host's.
+fn next_of(first: Receiver[certs.Exchange], second: Receiver[certs.Exchange], c: Clock,
+    within_ms: u64) -> Option[(bool, certs.Exchange)] waits {
+    let deadline = int.saturating_add(host.mono_ns(c), within_ms * 1000000u64)
+    loop {
+        if let Ok(take x) = channel.try_receive(first) {
+            return Some((true, take x))
+        }
+        if let Ok(take x) = channel.try_receive(second) {
+            return Some((false, take x))
+        }
+        if host.mono_ns(c) >= deadline {
+            return None
+        }
+        host.sleep_until(c, int.saturating_add(host.mono_ns(c), 5000000u64))
+    }
+}
+
+// Where the claim moves, with the first host's request numbered `at` outside it and its
+// `Started` durable. Unsent: the second host opens, and the CA never receives the
+// request. Delivered: the second host opens, then the CA handles the request and its
+// reply reaches the first host, whose commit of it must fail.
+type Move: key = Unsent | Delivered
+
+// One issuance of NAME on one bucket by two hosts. Every request either host hands its
+// carrier reaches the model CA, except the one `Unsent` drops.
+fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "certs-law-bucket-secret-key-00000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3 = task.spawn(tasks, bytes 16777216u64, S3(listener: take listener, service: take service,
+        clock: c), serve_s3)
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(addr.port))
+    let (unused, closed): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(1u64)
+    // The names here are answered over HTTP-01: the DNS provider hears nothing.
+    let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        1u64)
+    found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused, dns,
+        law_config(), 7u64))
+    let _ = take closed
+    name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
+    let (to_first, from_first): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
+        4u64)
+    let (to_second, from_second): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
+        4u64)
+    let config = law_config()
+    let mut model = ca(r, true, None)
+    let first = start_place(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r,
+        tasks, n, to_first, dns, config, 7u64))
+    let mut seen = 0u64
+    let mut outside: Option[certs.Exchange] = None
+    loop {
+        let Some(take x) = receive_within(from_first, c, 5000u64) else {
+            // The issuance has fewer than `at` + 1 requests: it ended on one host.
+            stop_place(take first)
+            let _ = task.cancel_join(take s3)
+            let orders = list.len(model.orders)
+            if orders == 0u64 || model.orders[orders - 1u64] != Valid {
+                fail("certs law: the first host stopped before the request the claim moves at")
+            }
+            return false
+        }
+        if seen == at {
+            outside = Some(take x)
+            break
+        }
+        seen += 1u64
+        let replied = serve(mut model, x, r, host.mono_ns(c))
+        let _ = channel.send(x.reply, Some(take replied))
+    }
+    let x = option.unwrap(take outside)
+    let second = match how {
+        Unsent => {
+            let opened = start_place(tasks, settings_over(bucket(n, r, endpoint, key),
+                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64))
+            let _ = take x
+            take opened
+        },
+        Delivered => {
+            let opened = start_place(tasks, settings_over(bucket(n, r, endpoint, key),
+                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64))
+            let replied = serve(mut model, x, r, host.mono_ns(c))
+            let _ = channel.send(x.reply, Some(take replied))
+            take opened
+        },
+    }
+    let mut within = 20000u64
+    loop {
+        let Some((deposed, take y)) = next_of(from_first, from_second, c, within) else {
+            break
+        }
+        if deposed {
+            fail("certs law: a host that lost the claim sent a request")
+        } else {
+            within = 500u64
+        }
+        let replied = serve(mut model, y, r, host.mono_ns(c))
+        let _ = channel.send(y.reply, Some(take replied))
+    }
+    stop_place(take second)
+    let Running(handle: take handle, stop: take stop) = take first
+    let _ = channel.send(stop, ())
+    match task.join(take handle) {
+        Ok(Ok(_)) => (),
+        // The commit that learns of the new claim ends the Place.
+        Ok(Error(Open(Store(Fenced(_))))) => (),
+        Ok(Error(take problem)) => fail(runner.start_text(take problem)),
+        Error(_) => fail("certs law: the deposed host's task failed"),
+    }
+    if let Some(what) = view model.violation {
+        fail(clone(what))
+    }
+    let orders = list.len(model.orders)
+    if orders == 0u64 || model.orders[orders - 1u64] != Valid {
+        let mut out = why_in(open_bucket(n, tasks, c, r, endpoint, key))
+        string.push(mut out, "; moved at ")
+        string.push_u64(mut out, at)
+        string.push(mut out, ", orders ")
+        string.push_u64(mut out, orders)
+        string.push(mut out, ", received")
+        string.push(mut out, model.last)
+        fail(take out)
+    }
+    if model.accounts != 1u64 {
+        fail("certs law: the CA does not hold exactly one account")
+    }
+    match served_in(open_bucket(n, tasks, c, r, endpoint, key)) {
+        Some(take chain) => {
+            if chain != model.chains[orders - 1u64] {
+                fail("certs law: the served chain is not the one the CA issued")
+            }
+        },
+        None => fail("certs law: no certificate is served"),
+    }
+    let _ = task.cancel_join(take s3)
+    true
+}
+
+// CERT-2 on objects@1: two hosts open one loopback bucket in turn, and every commit is a
+// conditional head write under the opening's claim. Over the claim moving at every
+// request of an issuance, with that request unsent and with it delivered, the CA receives
+// each step at most once, no lookup changes the CA, the host that lost the claim hands
+// its carrier nothing more, and the order issues exactly the chain that is served.
+@test
+fn certs_one_sender_two_hosts(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    ()] waits {
+    let _ = d
+    for at in 0u64 .. 64u64 {
+        if !moved(c, r, tasks, n, at, Unsent) {
+            if at == 0u64 {
+                fail("certs law: the issuance sent no request")
+            }
+            return Ok(())
+        }
+        let _ = moved(c, r, tasks, n, at, Delivered)
+    }
+    fail("certs law: the issuance did not end")
+}
+
+// ---- A-L6 (CERT-6): no key in the clear in the bucket ----
+// The stream certs@1 draws its keys from in `key_never_clear_at_rest`.
+const KEY_STREAM: u64 = 9038u64
+
+// A P-256 key as the PKCS#8 version 1 document (RFC 5958, RFC 5915) that a key is before
+// it is wrapped: the scalar, then the uncompressed public point.
+fn p256_document(scalar: Bytes, public: Bytes) -> Bytes {
+    let mut doc: Bytes = list.new()
+    let _ = std.hex.decode(mut doc,
+        b"308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420")
+    list.append(mut doc, scalar)
+    let _ = std.hex.decode(mut doc, b"a144034200")
+    list.append(mut doc, public)
+    doc
+}
+
+fn holds_bytes(body: Bytes, wanted: Bytes) -> bool {
+    let n = list.len(body)
+    let m = list.len(wanted)
+    if m == 0u64 || n < m {
+        return false
+    }
+    for from in 0u64 .. n - m + 1u64 {
+        let mut same = true
+        for i in 0u64 .. m {
+            if body[from + i] != wanted[i] {
+                same = false
+                break
+            }
+        }
+        if same {
+            return true
+        }
+    }
+    false
+}
+
+// True when `scalar` is the private scalar of the key whose public point is `public`:
+// the document built from the two signs only if they are one key's.
+fn one_key(scalar: Bytes, public: Bytes) -> bool {
+    let Ok(take sealed) = secret.seal(p256_document(scalar, public), "sign(p256)") else {
+        return false
+    }
+    let mut signature: Bytes = list.with_capacity(64u64)
+    match secret.sign(sealed, P256, provide.random(1u64), b"key_never_clear_at_rest",
+        mut signature) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+fn bucket_objects(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) -> List[
+    Bytes] waits {
+    let mut client = result.unwrap(std.object.start(n, tasks, spot(endpoint), std.cred.from_secret(
+        "AKIACERTSLAW", secret.share(key), ""), None, System, c, r, lanes(),
+        std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
+    let mut names: List[String] = list.new()
+    let mut after = string.new()
+    loop {
+        let mut entries: List[std.object.Entry] = list.with_capacity(64u64)
+        let page = result.unwrap(std.object.list(mut client, mut entries, "", after,
+            std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
+        for e in entries {
+            let mut name = string.new()
+            std.object.push_key(mut name, e.key)
+            list.push(mut names, take name)
+        }
+        if !page.truncated {
+            break
+        }
+        string.clear(mut after)
+        std.object.push_key(mut after, page.after)
+    }
+    let mut out: List[Bytes] = list.new()
+    for name in names {
+        let (got, take body) = std.object.fetch(mut client, name, list.with_capacity(1048576u64),
+            std.clock.deadline_after_ms(host.mono_ns(c), 15000u64))
+        if let Error(_) = got {
+            fail("certs law: an object could not be read")
+        }
+        list.push(mut out, take body)
+    }
+    let _ = take client
+    out
+}
+
+// CERT-6: certs@1 runs on a loopback bucket until its first CA request has committed
+// `Started`, so the minted serving key, the account key and the order are durable. The
+// two keys are known bytes: the Place draws them from a virtual stream this law reads
+// too, and each scalar is checked against its public point by signing with it. No object
+// in the bucket holds either scalar. Both public points must be found among the objects:
+// that shows the search reads what the Place wrote for these very keys. Catches a key
+// written unwrapped.
+@test
+fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    ()] waits {
+    let _ = d
+    let mut drawn: Bytes = list.with_capacity(64u64)
+    host.random(provide.random(KEY_STREAM), mut drawn)
+    let mut serving: Bytes = list.new()
+    let mut account: Bytes = list.new()
+    for i in 0u64 .. 32u64 {
+        list.push(mut serving, drawn[i])
+        list.push(mut account, drawn[32u64 + i])
+    }
+    let twin = provide.random(KEY_STREAM)
+    let mut serving_public: Bytes = list.with_capacity(65u64)
+    let mut account_public: Bytes = list.with_capacity(65u64)
+    if let Error(_) = secret.p256_key(twin, "sign(p256)", mut serving_public) {
+        fail("certs law: no serving key")
+    }
+    if let Error(_) = secret.p256_key(twin, "sign(p256)", mut account_public) {
+        fail("certs law: no account key")
+    }
+    if !one_key(serving, serving_public) || !one_key(account, account_public) {
+        fail("certs law: the known bytes are not the scalars of the keys the stream draws")
+    }
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "certs-law-bucket-secret-key-00000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3 = task.spawn(tasks, bytes 16777216u64, S3(listener: take listener, service: take service,
+        clock: c), serve_s3)
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(addr.port))
+    let (unused, closed): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(1u64)
+    // The names here are answered over HTTP-01: the DNS provider hears nothing.
+    let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        1u64)
+    found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused, dns,
+        law_config(), KEY_STREAM))
+    let _ = take closed
+    name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
+    let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+    let running = start_place(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c,
+        r, tasks, n, carrier, dns, law_config(), KEY_STREAM))
+    // The first request is handed over only after its `Started` is durable (CERT-2).
+    let asked = receive_within(inbox, c, 20000u64)
+    stop_place(take running)
+    if let None = asked {
+        fail("certs law: the Place handed its carrier no request")
+    }
+    let objects = bucket_objects(n, tasks, c, r, endpoint, key)
+    let _ = task.cancel_join(take s3)
+    let mut serving_seen = false
+    let mut account_seen = false
+    for body in objects {
+        if holds_bytes(body, serving) || holds_bytes(body, account) {
+            fail("certs law: an object holds a key's bytes in the clear")
+        }
+        serving_seen = serving_seen || holds_bytes(body, serving_public)
+        account_seen = account_seen || holds_bytes(body, account_public)
+    }
+    if !serving_seen || !account_seen {
+        fail("certs law: the bucket does not hold the public points of the known keys")
     }
     Ok(())
 }
