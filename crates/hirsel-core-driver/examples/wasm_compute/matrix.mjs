@@ -45,7 +45,8 @@ async function matrix() {
         },
     };
     const baseline = await runFixtures(source => load(source, {crypto: provider}), binary, cases, digest, false);
-    if (docGolden) assert.equal(keys.size, cases.length, 'fresh Map key for each invocation');
+    const keyed = cases.filter(test => !test.machine || test.role === 'open').length;
+    if (docGolden) assert.equal(keys.size, keyed, 'fresh Map key for each call entry and open');
     console.log(JSON.stringify({engine: 'Node', version: process.version, fixtureCount: cases.length, invocations: baseline.length}));
     for (const [engine, command, flags] of [
         ['Deno', deno, ['run', '--allow-read', '--allow-write']],

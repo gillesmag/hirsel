@@ -69,7 +69,7 @@ pub(super) fn section(
     let entries: Vec<_> = admission.exports.iter().zip(pairs).enumerate().map(|(id,(export, pair))| {
         let revision = revisions[&Identity::plain(export.definition.clone())];
         json!({"id":id, "definition":export.definition.to_string(), "path":export.stub_path,
-            "revision":revision.to_string(), "parameters":export.parameters,
+            "revision":revision.to_string(), "role":export.role, "parameters":export.parameters,
             "parameterNames":export.parameter_names, "result":export.result,
             "argumentsFingerprint":identity(&pair[..40]), "resultFingerprint":identity(&pair[40..])})
     }).collect();
@@ -87,7 +87,8 @@ pub(super) fn section(
         })
         .collect();
     let mut descriptor = json!({"abi":admission.abi, "target":admission.target, "layout":admission.layout,
-        "features":admission.features, "entries":entries, "definitions":definitions, "sites":sites,
+        "features":admission.features, "state":admission.state.as_ref().map(ToString::to_string),
+        "entries":entries, "definitions":definitions, "sites":sites,
         "memoryPages":profile.memory_pages, "stackBytes":profile.stack_bytes,
         "cleanupBytes":profile.cleanup_bytes, "wireBytes":wire_bytes,
         "maxNodes":wire_bytes.max(1), "maxDepth":hirsel_core_front::TYPE_DEPTH,
@@ -97,7 +98,7 @@ pub(super) fn section(
     }
     let hash = hirsel_core_ids::hex::encode(&Sha256::digest(serde_json::to_vec(&descriptor)?));
     let data = serde_json::to_vec(&json!({"descriptor":descriptor,"sha256":hash}))?;
-    const NAME: &[u8] = b"hirsel.compute.v1";
+    const NAME: &[u8] = b"hirsel.compute.v2";
     let size = u32::try_from(data.len() + 1 + NAME.len()).map_err(io::Error::other)?;
     let mut section = vec![0];
     // A Wasm section length is an unsigned LEB128.

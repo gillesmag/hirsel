@@ -13,5 +13,7 @@ export type Unreturned = {tag:'Failed'; causes:Cause[]} | {tag:'Refused'; error:
 export type Outcome<T> = {tag:'Returned'; value:T} | Unreturned;
 /** The result length written into the destination, or why nothing was written. */
 export type IntoOutcome = number | Unreturned | {tag:'Refused'; error:{kind:'Destination'; required:number}};
+/** A step or view whose byte budget is below the bytes its machine holds. Nothing ran. */
+export type HeldRefusal = {tag:'Refused'; error:{kind:'Held'; required:bigint}};
 export interface LoadOptions {crypto?:Pick<Crypto,'subtle'|'getRandomValues'>}
 export function load(source:Uint8Array|ArrayBuffer|Response, options?:LoadOptions):Promise<Binding>;

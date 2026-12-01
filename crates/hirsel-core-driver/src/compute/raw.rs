@@ -209,25 +209,25 @@ pub struct ComputeProfile {
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
-pub(super) enum Boundary {
+pub(super) enum Boundary<'a> {
     Words,
-    Frame { input_bytes: u32 },
+    /// The framed ABI: the wire cap, and each entry's role in entry order.
+    Frame {
+        input_bytes: u32,
+        roles: &'a [u8],
+    },
 }
 
 impl ComputeProfile {
     /// Refuse declared extents that cannot fit the declared memory. Each message
     /// starts with the package manifest field to change.
-    pub(super) fn admit(self, boundary: Boundary) -> io::Result<()> {
+    pub(super) fn admit(self, wire: u32) -> io::Result<()> {
         let pages = self.memory_pages;
         if !(1..=65536).contains(&pages) {
             return Err(io::Error::other(format!(
                 "compute.memory_pages: {pages} is outside 1 through 65536"
             )));
         }
-        let wire = match boundary {
-            Boundary::Words => 0,
-            Boundary::Frame { input_bytes } => input_bytes,
-        };
         let (stack, cleanup) = (self.stack_bytes, self.cleanup_bytes);
         let needed = u64::from(stack) + u64::from(cleanup) + u64::from(wire);
         let bytes = u64::from(pages) * 65536;
@@ -268,7 +268,7 @@ pub fn link_module(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> io::Result<Vec<u8>> {
-    profile.admit(Boundary::Words)?;
+    profile.admit(0)?;
     let mut revisions = Revisions::new();
     for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
         for inst in &body.insts {
@@ -289,7 +289,7 @@ pub(super) fn link(
     exports: &[Identity],
     kit: &ComputeKit,
     profile: ComputeProfile,
-    boundary: Boundary,
+    boundary: Boundary<'_>,
     revisions: &Revisions,
 ) -> io::Result<Vec<u8>> {
     let bytes = u64::from(profile.memory_pages) * 65536;

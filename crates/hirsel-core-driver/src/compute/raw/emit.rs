@@ -333,7 +333,7 @@ pub(super) fn program(
     module: &Module,
     exports: &[Identity],
     profile: ComputeProfile,
-    boundary: Boundary,
+    boundary: Boundary<'_>,
     revisions: &Revisions,
 ) -> Result<String> {
     let recipes = PHYSICAL
@@ -487,8 +487,8 @@ pub(super) fn program(
             Ok((i, &module.signatures[func.signature.index()]))
         })
         .collect::<Result<Vec<_>>>()?;
-    if let Boundary::Frame { input_bytes } = boundary {
-        boundary::emit(&mut out, &roots, input_bytes)?;
+    if let Boundary::Frame { input_bytes, roles } = boundary {
+        boundary::emit(&mut out, &roots, roles, input_bytes)?;
         return Ok(out);
     }
     writeln!(out,"unsigned raw_call(unsigned id, word bytes, word steps, word key_lo, word key_hi) {{

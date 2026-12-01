@@ -238,7 +238,7 @@ fn sdk_open_place_exposes_every_bound_namespace() {
     blob(&mut room.result, &0u32.to_le_bytes());
     blob(&mut room.result, &scalar(3));
     blob(&mut room.result, &scalar(13));
-    for limit in [2u32, 8192, 32768] {
+    for limit in [2u32, 0, 8192, 32768] {
         room.result.extend_from_slice(&limit.to_le_bytes());
     }
 
@@ -590,9 +590,22 @@ fn sdk_event_entry_contract() {
     let word = json!({"root": [6], "definitions": [], "key": false});
     let compute = json!({
         "sha256": "fixture",
-        "descriptor": {"entries": [{
-            "id": 0, "path": ["main", "echo"], "parameters": [&word],
+        "descriptor": {"state": "local/app@1/main/Doc", "entries": [{
+            "id": 0, "path": ["main", "echo"], "role": "call", "parameters": [&word],
             "parameterNames": ["value"], "result": &word
+        }, {
+            "id": 1, "path": ["main", "restore"], "role": "open", "parameters": [&word],
+            "parameterNames": ["image"],
+            "result": {"root": [17, [0], [6]], "definitions": [], "key": false}
+        }, {
+            "id": 2, "path": ["main", "fresh"], "role": "open", "parameters": [],
+            "parameterNames": [], "result": {"root": [0], "definitions": [], "key": false}
+        }, {
+            "id": 3, "path": ["main", "apply"], "role": "step", "parameters": [&word],
+            "parameterNames": ["edit"], "result": &word
+        }, {
+            "id": 4, "path": ["main", "window"], "role": "view", "parameters": [],
+            "parameterNames": [], "result": &word
         }]}
     });
     let compute = crate::compute::files(&serde_json::to_vec(&compute).unwrap(), "fixture")
@@ -658,8 +671,8 @@ fn sdk_compute_loader_fits_release_ceiling() {
     let digest = "0".repeat(64);
     let section = json!({
         "sha256": &digest,
-        "descriptor": {"entries": [{
-            "id": 0, "path": ["scalar", "identity"], "parameters": [&word],
+        "descriptor": {"state": null, "entries": [{
+            "id": 0, "path": ["scalar", "identity"], "role": "call", "parameters": [&word],
             "parameterNames": ["value"], "result": &word
         }]}
     });

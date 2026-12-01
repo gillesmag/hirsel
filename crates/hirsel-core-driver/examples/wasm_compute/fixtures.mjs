@@ -52,7 +52,23 @@ function docCases([base, replace, lateTest, patched]) {
     };
     const doc = (input, expected) => ({entry: 'docs.apply_patch', input, expected});
     const success = doc(base + replace, returned('00000000' + patched));
+    // M5. `twin` restores the snapshot `original` gave, and both then take the same steps.
+    const machine = (name, role, entry, input, expected) =>
+        ({entry: 'docs.' + entry, machine: name, role, input, expected});
+    const late = '01000000000000000100000000000000060000002f7469746c65';
+    const steps = name => [
+        machine(name, 'step', 'apply', replace, returned('00000000')),
+        machine(name, 'step', 'apply', lateTest, returned(late)),
+    ];
     return [
+        machine('refused', 'open', 'restore', corrupt(base, 3), refused('Value', 0)),
+        machine('original', 'open', 'restore', base, returned('')),
+        machine('original', 'view', 'snapshot', '', returned(base)),
+        machine('twin', 'open', 'restore', base, returned('')),
+        ...steps('original'),
+        ...steps('twin'),
+        machine('original', 'view', 'snapshot', '', returned(patched)),
+        {...machine('twin', 'view', 'snapshot', '', returned(patched)), same: 'original'},
         success,
         doc(corrupt(base, 3) + replace, refused('Value', 0)),
         success,
@@ -107,7 +123,7 @@ function equal(actual, expected, label) {
 
 export async function runFixtures(load, binary, cases, nativeDigest, independent) {
     const module = await WebAssembly.compile(binary);
-    const [section] = WebAssembly.Module.customSections(module, 'hirsel.compute.v1');
+    const [section] = WebAssembly.Module.customSections(module, 'hirsel.compute.v2');
     const {descriptor} = JSON.parse(new TextDecoder().decode(section));
     const selected = [...new Set(cases.map(test => test.entry))].sort();
     equal(descriptor.entries.map(entry => entry.path.join('.')).sort(), selected, 'qualified exports');
@@ -118,12 +134,28 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
     // The largest fixture result is the 64 KiB byte echo.
     const dest = new Uint8Array(65540);
     const results = [];
+    // A machine outlives the binding call that opened it; the last result of each is kept for `same`.
+    const machines = new Map(), last = new Map();
     for (const test of cases) {
         const binding = reused ?? await load(binary);
         const [namespace, name] = test.entry.split('.');
         const input = fromHex(test.input);
-        const n = binding.rawInto[namespace][name](dest, input, limits(test.limits));
+        let n;
+        if (test.role === 'open') {
+            // An open has no encoded form. A Doc argument is the payload of its frame.
+            n = binding.open[namespace][name](input.subarray(4), limits(test.limits));
+            if (n.tag === 'Returned') {
+                machines.set(test.machine, n.value);
+                n = 0;
+            }
+        } else if (test.machine) {
+            n = machines.get(test.machine).rawInto[test.role][namespace][name](dest, input, limits(test.limits));
+        } else {
+            n = binding.rawInto[namespace][name](dest, input, limits(test.limits));
+        }
         const outcome = normalize(typeof n === 'number' ? returned(dest.subarray(0, n)) : n);
+        if (test.same) equal(outcome, last.get(test.same), test.entry + ' on the twin');
+        if (test.machine) last.set(test.machine, outcome);
         if (namespace === 'docs') equal(toHex(input), test.input, 'Doc argument bytes after ' + outcome.tag);
         if (outcome.tag === 'Failed') {
             const semantic = outcome.causes.map(({site, ...cause}) => {

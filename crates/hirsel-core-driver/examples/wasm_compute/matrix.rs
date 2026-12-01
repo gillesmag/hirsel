@@ -21,6 +21,8 @@ struct Fixtures {
 #[derive(Deserialize)]
 struct Fixture {
     entry: String,
+    /// The machine this open, step or view runs on.
+    machine: Option<String>,
     input: String,
     limits: Option<Limits>,
 }
@@ -86,6 +88,7 @@ pub(super) fn check(checkout: &Path, artifact: &Path, fixtures: &Path) -> Result
         &[[0, 0]]
     };
     for &key in keys {
+        let mut machines = std::collections::BTreeMap::new();
         for (case, expected) in cases.iter().zip(&expected) {
             let name = &case.entry;
             let (namespace, function) = name.split_once('.').ok_or("invalid fixture entry")?;
@@ -104,10 +107,19 @@ pub(super) fn check(checkout: &Path, artifact: &Path, fixtures: &Path) -> Result
                 .unwrap_or("20000000")
                 .parse()?;
             let input = hex::decode(&case.input).ok_or("invalid fixture bytes")?;
+            let guest = match &case.machine {
+                Some(machine) => {
+                    if !machines.contains_key(machine) {
+                        machines.insert(machine, Guest::new(&module)?);
+                    }
+                    machines.get_mut(machine).unwrap()
+                }
+                None => &mut instance,
+            };
             let (actual, retired) =
-                outcome_json(instance.invoke(id.try_into()?, &input, bytes, steps, key)?)?;
+                outcome_json(guest.invoke(id.try_into()?, &input, bytes, steps, key)?)?;
             assert_eq!(&actual, expected, "{name}");
-            if retired {
+            if retired && case.machine.is_none() {
                 instance = Guest::new(&module)?;
             }
         }

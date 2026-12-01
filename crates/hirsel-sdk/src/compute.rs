@@ -12,6 +12,7 @@ struct Section {
 
 #[derive(Deserialize)]
 struct Descriptor {
+    state: Option<String>,
     entries: Vec<Entry>,
 }
 
@@ -19,6 +20,7 @@ struct Descriptor {
 struct Entry {
     id: usize,
     path: Vec<String>,
+    role: String,
     parameters: Vec<Schema>,
     #[serde(rename = "parameterNames")]
     parameter_names: Vec<String>,
@@ -113,8 +115,10 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
         serde_json::to_string(&sha256)?
     )?;
     let mut ts = include_str!("sdk_compute.d.ts").to_owned();
-    let mut calls = StubTypes::default();
-    let mut raw_into = StubTypes::default();
+    // Typed and encoded members by role: call, step, view.
+    let mut typed = [(); 3].map(|()| StubTypes::default());
+    let mut raw = [(); 3].map(|()| StubTypes::default());
+    let mut opens = StubTypes::default();
     for e in descriptor.entries {
         let mut params = Vec::new();
         let mut used = BTreeSet::new();
@@ -128,21 +132,46 @@ pub fn files(section: &[u8], artifact_hash: &str) -> Result<BTreeMap<&'static st
         let name = format!("Value{}", e.id);
         ts.push_str(&e.result.type_declarations(&name));
         params.push("limits: Limits".into());
-        calls.insert(
+        let params = params.join(", ");
+        let (at, held) = match e.role.as_str() {
+            "call" => (0, ""),
+            "step" => (1, " | HeldRefusal"),
+            "view" => (2, " | HeldRefusal"),
+            "open" => {
+                opens.insert(&e.path, format!("({params}) => Outcome<Opened<{name}>>"));
+                continue;
+            }
+            other => return Err(format!("unknown compute role {other}").into()),
+        };
+        typed[at].insert(&e.path, format!("({params}) => Outcome<{name}>{held}"));
+        raw[at].insert(
             &e.path,
-            format!("({}) => Outcome<{name}>", params.join(", ")),
-        );
-        raw_into.insert(
-            &e.path,
-            "(dest: Uint8Array, encodedTuple: Uint8Array, limits: Limits) => IntoOutcome".into(),
+            format!(
+                "(dest: Uint8Array, encodedTuple: Uint8Array, limits: Limits) => IntoOutcome{held}"
+            ),
         );
     }
-    writeln!(
-        ts,
-        "export interface Binding {{ readonly call: {}; readonly rawInto: {} }}",
-        calls.render(),
-        raw_into.render()
-    )?;
+    let [calls, steps, views] = typed.map(|members| members.render());
+    let [raw_calls, raw_steps, raw_views] = raw.map(|members| members.render());
+    if descriptor.state.is_some() {
+        // An open's frame holds `()` where its signature has the state type.
+        writeln!(
+            ts,
+            "export interface Machine {{ readonly step: {steps}; readonly view: {views}; \
+             readonly rawInto: {{ readonly step: {raw_steps}; readonly view: {raw_views} }}; \
+             readonly held: bigint; readonly retired: boolean; close(): void }}\n\
+             export type Opened<R> = R extends undefined ? Machine : \
+             R extends {{tag:'Ok'}} ? {{tag:'Ok'; value:Machine}} : R;\n\
+             export interface Binding {{ readonly call: {calls}; readonly rawInto: {raw_calls}; \
+             readonly open: {} }}",
+            opens.render()
+        )?;
+    } else {
+        writeln!(
+            ts,
+            "export interface Binding {{ readonly call: {calls}; readonly rawInto: {raw_calls} }}"
+        )?;
+    }
     let mut files = BTreeMap::from([
         ("package.json", "{\"type\":\"module\",\"exports\":{\"types\":\"./index.d.ts\",\"default\":\"./index.js\"}}\n".into()),
         ("index.js", js), ("codec.js", RUNTIME.to_owned()), ("codec.d.ts", DECLARATIONS.to_owned()), ("index.d.ts", ts),

@@ -811,6 +811,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
                         with_policy.clone(),
                         &package("app"),
                         std::slice::from_ref(&root),
+                        None,
                         &[],
                         None,
                         &mut meter,

@@ -41,7 +41,7 @@ fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
                 return Err("compute module imports a host item".into());
             }
             Payload::StartSection { .. } => return Err("compute module has a start section".into()),
-            Payload::CustomSection(section) if !framed || section.name() != "hirsel.compute.v1" => {
+            Payload::CustomSection(section) if !framed || section.name() != "hirsel.compute.v2" => {
                 return Err(format!(
                     "unexpected compute custom section {}",
                     section.name()
@@ -91,6 +91,7 @@ fn check(bytes: &[u8], pages: u32, framed: bool) -> Result<(), String> {
     let signatures: &[(&str, ExternalKind, &[ValType])] = if framed {
         &[
             ("hc_begin", Func, &[I32, I32, I64, I64, I64, I64]),
+            ("hc_close", Func, &[]),
             ("hc_control", Func, &[]),
             ("hc_detail", Func, &[I32]),
             ("hc_release", Func, &[]),
@@ -129,7 +130,7 @@ pub fn compute_descriptor(wasm: &[u8]) -> Result<&[u8], String> {
     let mut data = None;
     for item in Parser::new(0).parse_all(wasm) {
         if let Payload::CustomSection(section) = item.map_err(|e| e.to_string())?
-            && section.name() == "hirsel.compute.v1"
+            && section.name() == "hirsel.compute.v2"
             && data.replace(section.data()).is_some()
         {
             return Err("duplicate compute descriptor".into());

@@ -17,6 +17,7 @@ pub type Package: codec {
     dependencies: Map[String, Dependency],
     program: Option[Program],
     compute_exports: Option[List[String]],
+    compute_state: Option[String],
     compute: Option[Compute],
     guest_archives: Option[Map[String, String]],
     build: Option[Build],

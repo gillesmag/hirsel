@@ -19,13 +19,26 @@ mod schema;
 mod signature;
 mod walk;
 
+/// What an export does with the artifact's state, read from its signature.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Call,
+    Open,
+    Step,
+    View,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ComputeExport {
     pub definition: DefPath,
     pub stub_path: Vec<String>,
+    pub role: Role,
+    /// The parameters that cross the boundary: a step or view omits its state.
     pub parameters: Vec<Schema>,
     pub parameter_names: Vec<String>,
     pub modes: Vec<hirsel_core_front::Mode>,
+    /// What crosses back. An open returns `()` or `Result[(), E]`.
     pub result: Schema,
     pub codecs: BTreeSet<Identity>,
 }
@@ -44,6 +57,8 @@ pub struct ComputeDescriptor {
     pub layout: String,
     pub features: Vec<String>,
     pub compiler: ContentHash,
+    /// The type whose value stays in the instance between calls.
+    pub state: Option<DefPath>,
     /// An entry ID is its index in this canonical identity order.
     pub exports: Vec<ComputeExport>,
     pub indirect: Vec<ComputeIndirect>,
@@ -53,7 +68,7 @@ pub struct ComputeDescriptor {
 
 impl ComputeDescriptor {
     pub fn hash(&self) -> io::Result<ContentHash> {
-        crate::native::key("hirsel.compute.admission.v1", self)
+        crate::native::key("hirsel.compute.admission.v2", self)
     }
 }
 
@@ -64,6 +79,7 @@ pub(super) struct Selection<'a> {
     target: BuildTarget,
     units: Option<&'a mut raw::Units>,
     adapters: Option<&'a BTreeMap<DefPath, Identity>>,
+    state: Option<&'a DefPath>,
 }
 
 impl Driver {
@@ -73,15 +89,17 @@ impl Driver {
         mut request: CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
+        state: Option<&DefPath>,
         grants: &[GrantBinding],
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
     ) -> io::Result<ComputeDescriptor> {
-        let adapters = self.compute_frames(&mut request, package, roots, grants, meter)?;
+        let adapters = self.compute_frames(&mut request, package, roots, state, grants, meter)?;
         self.compute_selection(
             request,
             package,
             roots,
+            state,
             grants,
             cached,
             meter,
@@ -96,6 +114,7 @@ impl Driver {
         request: &mut CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
+        state: Option<&DefPath>,
         grants: &[GrantBinding],
         meter: &mut Meter,
     ) -> io::Result<BTreeMap<DefPath, Identity>> {
@@ -104,6 +123,7 @@ impl Driver {
             request.clone(),
             package,
             roots,
+            state,
             grants,
             None,
             meter,
@@ -111,7 +131,13 @@ impl Driver {
             None,
             None,
         )?;
-        Ok(frame::install(request, package, &source.exports, false))
+        Ok(frame::install(
+            request,
+            package,
+            &source.exports,
+            state,
+            false,
+        ))
     }
 
     /// Internal raw-word entry for in-process qualification of a freestanding product.
@@ -125,24 +151,18 @@ impl Driver {
         profile: ComputeProfile,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
-        self.compile_compute_boundary(
-            request,
-            package,
-            roots,
-            kit,
-            profile,
-            raw::Boundary::Words,
-            meter,
-        )
+        self.compile_compute_boundary(request, package, roots, None, kit, profile, None, meter)
     }
 
-    /// Link the checked entry set behind the compute ABI v1 call boundary.
+    /// Link the checked entry set behind the compute ABI v2 call boundary.
+    /// `state` names the type an open leaves in the instance.
     #[allow(clippy::too_many_arguments)]
     pub fn compile_compute_abi(
         &mut self,
         request: CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
+        state: Option<&DefPath>,
         kit: &ComputeKit,
         profile: ComputeProfile,
         input_bytes: u32,
@@ -152,9 +172,10 @@ impl Driver {
             request,
             package,
             roots,
+            state,
             kit,
             profile,
-            raw::Boundary::Frame { input_bytes },
+            Some(input_bytes),
             meter,
         )
     }
@@ -165,16 +186,17 @@ impl Driver {
         request: CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
+        state: Option<&DefPath>,
         kit: &ComputeKit,
         profile: ComputeProfile,
-        boundary: raw::Boundary,
+        input_bytes: Option<u32>,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
-        profile.admit(boundary)?;
+        profile.admit(input_bytes.unwrap_or(0))?;
         let mut request = request;
         let store = request.store.clone();
-        let adapters = if matches!(boundary, raw::Boundary::Frame { .. }) {
-            self.compute_frames(&mut request, package, roots, &[], meter)?
+        let adapters = if input_bytes.is_some() {
+            self.compute_frames(&mut request, package, roots, state, &[], meter)?
         } else {
             BTreeMap::new()
         };
@@ -183,6 +205,7 @@ impl Driver {
             request,
             package,
             roots,
+            state,
             &[],
             None,
             meter,
@@ -207,7 +230,12 @@ impl Driver {
             .collect();
         let revisions = units.revisions(&public)?;
         let module = units.join(&exports)?;
-        if let raw::Boundary::Frame { input_bytes } = boundary {
+        let roles: Vec<u8> = descriptor.exports.iter().map(|e| e.role as u8).collect();
+        if let Some(input_bytes) = input_bytes {
+            let boundary = raw::Boundary::Frame {
+                input_bytes,
+                roles: &roles,
+            };
             let identities: Vec<_> = exports.iter().map(frame::metadata).collect();
             let fingerprints = descriptor::fingerprints(&units, &identities, &revisions)?;
             let section = descriptor::section(
@@ -219,7 +247,7 @@ impl Driver {
                 fingerprints,
             )?;
             let key = crate::native::key(
-                "hirsel.compute.product.v1",
+                "hirsel.compute.product.v2",
                 &(
                     &descriptor,
                     profile,
@@ -249,7 +277,14 @@ impl Driver {
         }
         Ok((
             descriptor,
-            raw::link(&module, &exports, kit, profile, boundary, &revisions)?,
+            raw::link(
+                &module,
+                &exports,
+                kit,
+                profile,
+                raw::Boundary::Words,
+                &revisions,
+            )?,
         ))
     }
 
@@ -259,10 +294,11 @@ impl Driver {
         mut request: CheckRequest,
         package: &PackageId,
         exports: &[ComputeExport],
+        state: Option<&DefPath>,
         options: &crate::NativeOptions,
         meter: &mut Meter,
     ) -> Result<crate::BuildProduct, crate::NativeStop> {
-        let adapters = frame::install(&mut request, package, exports, true);
+        let adapters = frame::install(&mut request, package, exports, state, true);
         let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
         let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
             crate::NativeStop::Entry(format!(
@@ -274,6 +310,7 @@ impl Driver {
             request.clone(),
             package,
             &roots,
+            state,
             &[],
             None,
             meter,
@@ -294,6 +331,7 @@ impl Driver {
         request: CheckRequest,
         package: &PackageId,
         roots: &[DefPath],
+        state: Option<&DefPath>,
         grants: &[GrantBinding],
         cached: Option<&ComputeDescriptor>,
         meter: &mut Meter,
@@ -316,6 +354,7 @@ impl Driver {
             target,
             units,
             adapters,
+            state,
         };
         let product = hirsel_core_ids::published::catch_io(|| {
             self.check_inner::<false>(
@@ -410,6 +449,10 @@ impl Selection<'_> {
         }
         let mut exports = BTreeMap::new();
         let mut proof = walk::Proof::new(program, product, self.target, self.units.as_deref_mut());
+        let mut state = self
+            .state
+            .map(|path| signature::State::new(program, self.package, path))
+            .transpose()?;
         for path in self.roots {
             if &path.0.package != self.package {
                 return Err(io::Error::other(format!(
@@ -431,11 +474,16 @@ impl Selection<'_> {
                     "{path}: duplicate compute export"
                 )));
             }
-            let export = signature::export(program, path, &mut proof.resolver)?;
-            if let Some(adapters) = self.adapters {
-                proof.export(&export, adapters.get(path))?;
-            }
+            let export = signature::export(program, path, state.as_mut(), &mut proof.resolver)?;
             exports.insert(path.clone(), export);
+        }
+        if let Some(state) = &state {
+            state.finish(program)?;
+        }
+        if let Some(adapters) = self.adapters {
+            for (path, export) in &exports {
+                proof.export(export, adapters.get(path))?;
+            }
         }
         let mut exports: Vec<_> = exports.into_values().collect();
         exports.sort_by_cached_key(|export| export.definition.definition_identity());
@@ -459,7 +507,7 @@ impl Selection<'_> {
             }
         }
         self.descriptor = Some(ComputeDescriptor {
-            abi: 1,
+            abi: 2,
             target: self.target.triple().into(),
             layout: self.target.layout_id().into(),
             features: if self.target == BuildTarget::Wasm32 {
@@ -471,6 +519,7 @@ impl Selection<'_> {
                 Vec::new()
             },
             compiler: product.compiler.0,
+            state: state.map(|state| state.path().clone()),
             exports,
             indirect,
             bodies,

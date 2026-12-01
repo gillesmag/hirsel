@@ -337,6 +337,7 @@ pub enum ComputeParityOption {
     ComputeExport(String),
     ComputeInput(String),
     ComputeInputs(String),
+    ComputeState(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,6 +345,7 @@ pub enum SdkOption {
     Setting(String),
     Backend(String),
     Cc(String),
+    ComputeState(String),
     CoreProduct(String),
     DebugLines(String),
     Emit(String),
@@ -413,6 +415,7 @@ pub enum CompilerOption {
     ExecHelper(String),
     Emit(String),
     Entry(String),
+    ComputeState(String),
     ExpectVerdict(String),
     Filter(String),
     FixMaybe,

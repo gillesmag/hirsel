@@ -24,6 +24,31 @@ pub(super) fn checked(
     Ok(Schema::value(root, builder.definitions))
 }
 
+/// The frame an open returns: nothing, or `Result[(), E]` for an open that
+/// returns `Result[S, E]`. The state itself never crosses the boundary.
+pub(super) fn opened(
+    program: &Program<'_>,
+    error: Option<(DeclId, TyId)>,
+    codecs: &mut BTreeSet<Identity>,
+    resolver: &mut Resolver,
+) -> Result<Schema, &'static str> {
+    let mut builder = Builder {
+        program,
+        codecs,
+        types: Local::new(&program.types),
+        resolver,
+        depth: 0,
+        indexes: BTreeMap::new(),
+        definitions: Vec::new(),
+    };
+    let mut ty = builder.types.mk(TyKind::Unit);
+    if let Some((result, error)) = error {
+        ty = builder.types.mk(TyKind::Adt(result, vec![ty, error]));
+    }
+    let root = builder.ty(ty)?;
+    Ok(Schema::value(root, builder.definitions))
+}
+
 struct Builder<'a, 'p> {
     program: &'a Program<'p>,
     codecs: &'a mut BTreeSet<Identity>,

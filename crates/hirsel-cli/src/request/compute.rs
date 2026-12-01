@@ -24,6 +24,7 @@ pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Er
         options.push(match opt {
             S::Output(v) => Opt::Output(v),
             S::Entry(v) => Opt::Entry(v),
+            S::ComputeState(v) => Opt::ComputeState(v),
             S::Target(v) => Opt::Target(v),
             S::Backend(v) => Opt::Backend(v),
             S::Libraries(v) => Opt::Libraries(v),
@@ -42,7 +43,7 @@ pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Er
 
 pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> Result<(), Error> {
     let diagnostic_paths = DiagnosticPaths::from_env(false)?;
-    let mut roots = Vec::new();
+    let (mut roots, mut state) = (Vec::new(), None);
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
     let mut mode = Mode::Update;
     let mut source = false;
@@ -61,6 +62,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             Opt::Locked => {}
             Opt::Frozen => mode = Mode::Frozen,
             Opt::Entry(value) => roots.push(value),
+            Opt::ComputeState(value) => state = Some(value),
             other => return Err(format!("unsupported compute build option {other:?}").into()),
         }
     }
@@ -88,6 +90,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             "compute requires at least one --entry or manifest compute_exports entry".into(),
         );
     }
+    let state = declared_state(state, workspace.as_ref())?;
     let (mut request, package, profile, pending_lock) =
         prepare(dir, workspace, libraries, store, packages, mode, source)?;
     request.capture_sources()?;
@@ -95,6 +98,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         .iter()
         .map(|written| definition_path::resolve(written, &request))
         .collect::<std::io::Result<Vec<_>>>()?;
+    let state = resolve_state(state, &request)?;
     if let Some((lock, workspace)) = pending_lock {
         lock.commit(&workspace)?;
     }
@@ -103,6 +107,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         request,
         &package,
         &resolved,
+        state.as_ref(),
         &kit,
         profile,
         &mut Meter::new(false),
@@ -112,6 +117,36 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     } else {
         Ok(hirsel_pkg::fs::atomic_write(&output, &wasm)?)
     }
+}
+
+/// The state type a request names: `--state`, else the selected member's
+/// manifest `compute_state`.
+fn declared_state(
+    written: Option<String>,
+    workspace: Option<&Workspace>,
+) -> Result<Option<String>, Error> {
+    if written.is_some() {
+        return Ok(written);
+    }
+    let Some(workspace) = workspace else {
+        return Ok(None);
+    };
+    let package = &workspace.members[workspace.selected()?].package;
+    Ok(package.compute_state.as_ref().map(ToString::to_string))
+}
+
+/// A state that names no definition is refused as the admission refuses a
+/// definition that is no type, under the manifest field's name.
+fn resolve_state(
+    written: Option<String>,
+    request: &CheckRequest,
+) -> Result<Option<DefPath>, Error> {
+    written
+        .map(|written| {
+            definition_path::resolve(&written, request)
+                .map_err(|_| "compute_state: expected a closed owned type".into())
+        })
+        .transpose()
 }
 
 type Installation = hirsel_core_driver::installation::Installed;
@@ -216,11 +251,14 @@ fn build_wasm(
     request: CheckRequest,
     package: &hirsel_core_ids::PackageId,
     roots: &[DefPath],
+    state: Option<&DefPath>,
     kit: &ComputeKit,
     profile: ComputeProfile,
     meter: &mut Meter,
 ) -> Result<(hirsel_core_driver::compute::ComputeDescriptor, Vec<u8>), Error> {
-    Ok(driver.compile_compute_abi(request, package, roots, kit, profile, WIRE_BYTES, meter)?)
+    Ok(driver.compile_compute_abi(
+        request, package, roots, state, kit, profile, WIRE_BYTES, meter,
+    )?)
 }
 
 /// The compute ABI's limit on one encoded input.

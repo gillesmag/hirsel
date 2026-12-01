@@ -195,7 +195,8 @@ flags! {
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
     ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";
-    ComputeInputs ["--inputs"] "FILE" => "Read a JSON array of export and hex input pairs.";
+    ComputeInputs ["--inputs"] "FILE" => "Read a JSON array of export and hex input pairs and traces.";
+    ComputeState ["--state"] "DEFINITION" => "Name the compute state type as <package>@<major>/<module>/<type>.";
     Metrics ["--metrics"] "FILE" => "Write exclusive stage instruction measurements.";
     ProfileFront ["--profile-front"] => "Include nested published-image work in --metrics (adds profiling overhead).";
     Image ["--image"] "DIRECTORY" => "Load a published library image.";

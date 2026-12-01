@@ -319,6 +319,65 @@ pub fn native_fingerprint(out: Stdout) -> Result[(), Exit] waits {
     Ok(())
 }
 
+// The machine of the ABI law. Its one block is the cell storage, so held bytes
+// are eight times the list's capacity.
+pub type Tally {
+    cells: List[u64]
+}
+
+pub type TallyIssue: codec = Empty | Drained
+
+pub fn m0_open(capacity: u64) -> Tally {
+    Tally(cells: list.with_capacity(capacity))
+}
+
+pub fn m1_restore(take cells: List[u64]) -> Result[Tally, TallyIssue] {
+    if list.len(cells) == 0 {
+        return Error(Empty)
+    }
+    Ok(Tally(cells: take cells))
+}
+
+pub fn m2_push(mut tally: Tally, x: u64) -> u64 {
+    list.push(mut tally.cells, x)
+    list.len(tally.cells)
+}
+
+// Pops before it divides, so a zero divisor fails after the state was written.
+pub fn m3_take(mut tally: Tally, divisor: u64) -> Result[u64, TallyIssue] {
+    match list.pop(mut tally.cells) {
+        Some(x) => Ok(x / divisor),
+        None => Error(Drained),
+    }
+}
+
+pub fn m4_snapshot(tally: Tally) -> List[u64] {
+    clone(tally.cells)
+}
+
+pub fn m5_sum(tally: Tally, take extra: List[u64]) -> u64 {
+    list.sum(tally.cells) + list.sum(extra)
+}
+
+// Each failure crosses a live copy of the cells and a decoded argument. A
+// `how` above two is the length of the result before those two lengths.
+pub fn m6_fail(tally: Tally, how: u64, take extra: List[u64]) -> Bytes {
+    let scratch: List[u64] = clone(tally.cells)
+    if how == 0 {
+        let _ = cleanup_failure(2, 0)
+    }
+    if how == 1 {
+        let big: List[u64] = list.with_capacity(1000)
+        let _ = list.capacity(big)
+    }
+    if how == 2 {
+        let _ = spin(true)
+    }
+    let mut out: Bytes = list.new()
+    list.fill(mut out, how + list.len(scratch) + list.len(extra), 37)
+    take out
+}
+
 // Keep the message and states in static or inline storage so the byte bound
 // covers the operation itself. A portable kernel has no guest allocations.
 fn digest_budget(op: u64, cap: u64) -> bool {

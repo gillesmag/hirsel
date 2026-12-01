@@ -9,6 +9,8 @@ const digest = async (crypto, bytes) => hex(await crypto.subtle.digest('SHA-256'
 const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
 const typed = Object.getPrototypeOf(Uint8Array.prototype);
 const typedBuffer = Object.getOwnPropertyDescriptor(typed, 'buffer').get;
+const none = () => Object.create(null);
+const names = ['hc_control','hc_begin','hc_run','hc_detail','hc_release','hc_close'];
 const typedLength = Object.getOwnPropertyDescriptor(typed, 'byteLength').get;
 
 function snapshot(source) {
@@ -26,7 +28,7 @@ class EngineFault extends Error {
   }
 }
 function fault(message, cause) { return new EngineFault(message,cause); }
-function requireAbi(condition, message) {
+function abi(condition, message) {
   if (!condition) throw fault(message);
 }
 function counter(n) {
@@ -48,8 +50,8 @@ function ownedLength(bytes, message) {
 function instance(module, descriptor) {
   const guest = new WebAssembly.Instance(module, {}).exports;
   const buffer = guest.memory.buffer;
-  const e = Object.create(null);
-  for (const name of ['hc_control','hc_begin','hc_run','hc_detail','hc_release']) {
+  const e = none();
+  for (const name of names) {
     const f = guest[name];
     // Fixed arity: a rest array would allocate on every call. Wasm ignores extra arguments.
     e[name] = (a, b, c, d, x, y) => {
@@ -60,31 +62,39 @@ function instance(module, descriptor) {
   const dv = new DataView(buffer);
   const memory = new Uint8Array(buffer);
   const base = e.hc_control() >>> 0;
-  requireAbi(base > 0 && base + 32 <= buffer.byteLength, 'invalid control address');
-  const words = new Uint32Array(8);
+  abi(base > 0 && base + 40 <= buffer.byteLength, 'invalid control address');
+  const words = new Uint32Array(10);
+  function read() {
+    for (let i = 0; i < 10; i++) words[i] = dv.getUint32(base + 4*i, true);
+    abi(words[0] === 2, 'invalid compute ABI version');
+    return words[1];
+  }
   function control(phase) {
-    for (let i = 0; i < 8; i++) words[i] = dv.getUint32(base + 4*i, true);
-    requireAbi(words[0] === 1 && words[1] === phase, 'invalid compute phase');
+    abi(read() === phase, 'invalid compute phase');
     return words;
   }
+  function rest() {
+    const phase = read();
+    abi(zero(words, 2, 8) && (phase === 5 || (phase === 0 || phase === 4) && !words[8] && !words[9]),
+      'invalid control at rest');
+    return phase;
+  }
+  const held = () => (read(), BigInt(words[9]) << 32n | BigInt(words[8]));
   function checkSpan(at, n) {
-    requireAbi((n === 0 || at > 0) && at <= buffer.byteLength && n <= buffer.byteLength - at,
+    abi((n === 0 || at > 0) && at <= buffer.byteLength && n <= buffer.byteLength - at,
       'invalid compute span');
   }
   function span(at, n) {
     checkSpan(at, n);
     return new Uint8Array(buffer, at, n);
   }
-  function clear() {
-    requireAbi(zero(control(0), 2, 8), 'invalid idle control');
-  }
-  clear();
+  abi(rest() === 0, 'invalid idle control');
   function details(status) {
     const first = control(3);
-    requireAbi(zero(first, 2, 6), 'partial result on failure');
+    abi(zero(first, 2, 6), 'partial result on failure');
     const firstKind = first[6], firstSite = first[7];
     if (status === 5) {
-      requireAbi(firstKind === 0, 'invalid wire refusal');
+      abi(firstKind === 0, 'invalid wire refusal');
       return {tag:'Refused', error:{kind:'WireLimit'}};
     }
     const causes = [];
@@ -92,22 +102,22 @@ function instance(module, descriptor) {
     for (let i = 0; i <= buffer.byteLength / 32; i++) {
       const code = e.hc_detail(i);
       if (code === 6) {
-        requireAbi(causes.length > 0 && zero(control(3), 4, 8), 'invalid end of details');
+        abi(causes.length > 0 && zero(control(3), 4, 8), 'invalid end of details');
         return status === 1 ? {tag:'Refused',error:causes[0]} : {tag:'Failed',causes};
       }
-      requireAbi(code === 0, 'invalid detail status');
+      abi(code === 0, 'invalid detail status');
       const row3 = control(3);
       const at = row3[4], n = row3[5], kind = row3[6], site = row3[7];
-      requireAbi(n === 32 && (!i ? kind === firstKind && site === firstSite : true), 'invalid detail header');
+      abi(n === 32 && (!i ? kind === firstKind && site === firstSite : true), 'invalid detail header');
       const record = span(at,n);
       const row = new DataView(buffer,record.byteOffset,32);
-      requireAbi(row.getUint32(0,true) === kind && row.getUint32(4,true) === site, 'invalid detail record');
+      abi(row.getUint32(0,true) === kind && row.getUint32(4,true) === site, 'invalid detail record');
       const a = row.getBigUint64(8,true), b = row.getBigUint64(16,true);
       if (status === 1) {
-        requireAbi(i === 0 && frameKinds[kind-16] !== undefined, 'invalid codec refusal');
+        abi(i === 0 && frameKinds[kind-16] !== undefined, 'invalid codec refusal');
         causes.push({kind:frameKinds[kind-16], offset:a});
       } else {
-        requireAbi(kind > 0 && kind < kindNames.length && site <= descriptor.sites.length, 'invalid failure kind or site');
+        abi(kind > 0 && kind < kindNames.length && site <= descriptor.sites.length, 'invalid failure kind or site');
         const cause = {kind:kindNames[kind], site};
         if (kind === 7) Object.assign(cause, {requested:a, available:b});
         if (kind === 8) cause.steps = a;
@@ -117,7 +127,7 @@ function instance(module, descriptor) {
     }
     throw fault('unterminated detail sequence');
   }
-  return {e, memory, control, checkSpan, span, clear, details};
+  return {e, memory, control, checkSpan, span, rest, held, details};
 }
 
 export async function load(source, {crypto = globalThis.crypto} = {}) {
@@ -128,29 +138,37 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   const binary = snapshot(source);
   if (await digest(crypto, binary) !== artifactHash) throw new Error('compute artifact digest mismatch');
   const module = await WebAssembly.compile(binary);
-  const sections = WebAssembly.Module.customSections(module,'hirsel.compute.v1');
+  const sections = WebAssembly.Module.customSections(module,'hirsel.compute.v2');
   if (sections.length !== 1) throw new Error('missing or repeated compute descriptor');
   const {descriptor, sha256} = JSON.parse(utf8.decode(sections[0]));
   if (sha256 !== descriptorHash || await digest(crypto, new TextEncoder().encode(JSON.stringify(descriptor))) !== sha256)
     throw new Error('compute descriptor digest mismatch');
   // The digest binds the signatures verified by the compiler's final Wasm validator.
   const exports = WebAssembly.Module.exports(module).map(e => e.name+'/'+e.kind).sort();
-  if (exports.join() !== 'hc_begin/function,hc_control/function,hc_detail/function,hc_release/function,hc_run/function,memory/memory'
+  if (exports.join() !== [...names.map(n => n+'/function'),'memory/memory'].sort().join()
       || WebAssembly.Module.imports(module).length) throw new Error('invalid compute ABI exports');
-  let live = instance(module, descriptor), busy = false;
+  // One instance per seat.
+  const calls = {live:instance(module, descriptor)};
+  // An idle instance for the next open.
+  let spare;
   const wire = {maxBytes:descriptor.wireBytes, maxNodes:descriptor.maxNodes, maxDepth:descriptor.maxDepth};
   const key = new Uint8Array(16), keyWords = new DataView(key.buffer);
-  function stop() {
-    const row = live.control(4);
-    requireAbi(zero(row, 2, 6) && row[6] === 32 && row[7] === 0, 'invalid terminal stop');
-    live = undefined;
+  function retire(seat) {
+    seat.live = undefined;
+    seat.retired = seat.machine;
+  }
+  function stop(seat) {
+    const row = seat.live.control(4);
+    abi(zero(row, 2, 6) && row[6] === 32 && row[7] === 0, 'invalid terminal stop');
+    retire(seat);
     return {tag:'Stopped',reason:'HostMemory'};
   }
   // `args` is null for an encoded call, which writes into `dest` and returns the length.
-  function execute(entry, limits, frame, args, dest, result) {
-    if (busy) throw new Error('reentrant compute call');
-    busy = true;
-    let staged = false;
+  function execute(seat, entry, limits, frame, args, dest, result) {
+    if (seat.busy) throw new Error('reentrant compute call');
+    if (seat.machine && !seat.live) throw new Error('compute machine is not held');
+    seat.busy = true;
+    let staged = false, returned = false;
     try {
       const bytes = counter(limits?.bytes), steps = counter(limits?.steps);
       let plan, size;
@@ -162,31 +180,38 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         plan = planArguments(entry.parameters, args, wire);
         size = plan.size;
       }
-      live ??= instance(module, descriptor);
-      const {e, memory, control, checkSpan, span, details} = live;
+      seat.live ??= instance(module, descriptor);
+      const {e, memory, control, checkSpan, span, details} = seat.live;
       let keyLo = 0n, keyHi = 0n;
-      if (descriptor.mapKey) {
+      // A machine keeps the key it opened with.
+      if (descriptor.mapKey && !seat.machine) {
         crypto.getRandomValues(key);
         keyLo = keyWords.getBigUint64(0,true);
         keyHi = keyWords.getBigUint64(8,true);
       }
       let status = e.hc_begin(entry.id,size,bytes,steps,keyLo,keyHi);
-      if (status === 3) return stop();
-      requireAbi(status === 0, 'invalid begin status');
+      if (status === 3) return stop(seat);
+      if (status === 4 && seat.machine) {
+        const required = seat.live.held();
+        abi(required > bytes, 'invalid begin status');
+        return {tag:'Refused',error:{kind:'Held',required}};
+      }
+      abi(status === 0, 'invalid begin status');
       staged = true;
       const input = control(1);
       const inputAt = input[2];
-      requireAbi(input[3] === size && zero(input, 4, 8), 'invalid staged size');
+      abi(input[3] === size && zero(input, 4, 8), 'invalid staged size');
       checkSpan(inputAt, size);
       if (plan) plan.writeInto(span(inputAt, size));
       else memory.set(frame, inputAt);
       status = e.hc_run();
-      if (status === 3) { staged = false; return stop(); }
+      if (status === 3) { staged = false; return stop(seat); }
       if (status === 1 || status === 2 || status === 5) return details(status);
-      requireAbi(status === 0, 'invalid run status');
+      abi(status === 0, 'invalid run status');
+      returned = true;
       const row = control(2);
       const at = row[4], n = row[5];
-      requireAbi(row[2] === 0 && row[3] === 0 && n <= descriptor.wireBytes && row[6] === 0 && row[7] === 0, 'invalid result header');
+      abi(row[2] === 0 && row[3] === 0 && n <= descriptor.wireBytes && row[6] === 0 && row[7] === 0, 'invalid result header');
       checkSpan(at, n);
       if (plan) return {tag:'Returned',value:result(span(at, n))};
       if (n > typedLength.call(dest)) return {tag:'Refused',error:{kind:'Destination',required:n}};
@@ -195,32 +220,78 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
     } catch (error) {
       if (error instanceof EngineFault) {
         staged = false;
-        live = undefined;
+        retire(seat);
         throw fault('compute instance retired',error);
       }
       throw error;
     } finally {
       try {
-        if (staged && live) {
-          requireAbi(live.e.hc_release() === 0, 'invalid release status');
-          live.clear();
+        if (staged && seat.live) {
+          abi(seat.live.e.hc_release() === 0, 'invalid release status');
+          const phase = seat.live.rest(), role = entry.role;
+          abi(seat.machine ? phase === (role === 'step' && !returned ? 4 : 5)
+            : !phase || phase === 5 && role === 'open' && returned, 'invalid rest');
+          if (phase === 4) retire(seat);
         }
       } catch (error) {
-        live = undefined;
+        retire(seat);
         throw fault('compute release failed',error);
-      } finally { busy = false; }
+      } finally { seat.busy = false; }
     }
   }
-  const call = Object.create(null), rawInto = Object.create(null);
-  for (const entry of descriptor.entries) {
-    const result = boundedDecoder(entry.result,descriptor);
-    const bind = (tree, f) => {
-      let ns = tree;
-      for (const part of entry.path.slice(0,-1)) ns = ns[part] ??= Object.create(null);
-      ns[entry.path.at(-1)] = f;
-    };
-    bind(call, (...args) => execute(entry, args.pop(), null, args, null, result));
-    bind(rawInto, (dest, frame, limits) => execute(entry, limits, frame, null, dest, null));
+  const bind = (tree, path, f) => {
+    let ns = tree;
+    for (const part of path.slice(0,-1)) ns = ns[part] ??= none();
+    ns[path.at(-1)] = f;
+  };
+  const decoders = descriptor.entries.map(entry => boundedDecoder(entry.result,descriptor));
+  function members(seat, role, typed, raw) {
+    for (const entry of descriptor.entries) {
+      if (entry.role !== role) continue;
+      const result = decoders[entry.id];
+      bind(typed, entry.path, (...args) => execute(seat, entry, args.pop(), null, args, null, result));
+      bind(raw, entry.path, (dest, frame, limits) => execute(seat, entry, limits, frame, null, dest, null));
+    }
   }
-  return {call,rawInto};
+  const call = none(), rawInto = none();
+  members(calls, 'call', call, rawInto);
+  if (descriptor.state === null) return {call,rawInto};
+  const open = none();
+  for (const entry of descriptor.entries) {
+    if (entry.role !== 'open') continue;
+    const result = decoders[entry.id];
+    bind(open, entry.path, (...args) => {
+      const seat = {live:spare};
+      spare = undefined;
+      const outcome = execute(seat, entry, args.pop(), null, args, null, result);
+      // `Result[S, E]` crossed as `Result[(), E]`, and `S` as the empty frame.
+      const whole = entry.result.root[0] === 0, made = seat.live?.rest() === 5;
+      abi(made === (outcome.tag === 'Returned' && (whole || outcome.value.tag === 'Ok')), 'invalid open result');
+      if (!made) {
+        spare = seat.live;
+        return outcome;
+      }
+      seat.machine = true;
+      const rawInto = {}, value = {
+        rawInto,
+        get held() { return seat.live?.held() ?? 0n; },
+        get retired() { return !!seat.retired; },
+        close() {
+          if (seat.busy) throw new Error('reentrant compute call');
+          const live = seat.live;
+          if (!live) return;
+          seat.live = undefined;
+          // Retired unless the close succeeds.
+          seat.retired = true;
+          abi(live.e.hc_close() === 0 && live.rest() === 0, 'invalid close');
+          seat.retired = false;
+          spare = live;
+        },
+      };
+      for (const role of ['step','view']) members(seat, role, value[role] = none(), rawInto[role] = none());
+      outcome.value = whole ? value : {tag:'Ok',value};
+      return outcome;
+    });
+  }
+  return {call,rawInto,open};
 }

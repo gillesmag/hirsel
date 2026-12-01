@@ -1,0 +1,49 @@
+
+pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
+    let mut input: Bytes = list.new()
+    result.unwrap(std.io.read_all(source, mut input))
+    let mut at = 0u64
+    let max = result.unwrap(std.codec.take_u64(input, mut at))
+    let byte_limit = result.unwrap(std.codec.take_u64(input, mut at))
+    let step_limit = result.unwrap(std.codec.take_u64(input, mut at))
+    // Reserved outside every limit, so a record charges no frame.
+    let mut header: Bytes = list.with_capacity(4096)
+    while at < list.len(input) {
+        let id = result.unwrap(std.codec.take_u32(input, mut at))
+        let length = result.unwrap(std.codec.take_u64(input, mut at))
+        let frame = list.slice(input, at, at + length)
+        at = at + length
+        list.clear(mut header)
+        let ran = bound bytes byte_limit {
+            isolate(scoped fn() -> Result[(u32, u64, Bytes), OutOfTime] {
+                bound steps step_limit {
+                    let mut output: Bytes = list.new()
+                    let mut detail = 0u64
+                    let kind = rest(id, frame, max, mut output, mut detail)
+                    (kind, detail, take output)
+                }
+            })
+        }
+        match take ran {
+            Ok(Ok(Ok(Ok((kind, detail, take output))))) => {
+                returned(kind, detail, output, mut header)
+                if kind == 0 {
+                    result.unwrap(stdout.write_bytes(sink, header))
+                    list.clear(mut header)
+                    result.unwrap(stdout.write_bytes(sink, output))
+                }
+            },
+            Ok(Ok(Ok(Error(_)))) => stopped(8, mut header),
+            Ok(Ok(Error(causes))) => {
+                std.codec.put_u32(2, mut header)
+                for cause in causes {
+                    std.codec.put_u32(cause_kind(cause), mut header)
+                }
+                std.codec.put_u32(0, mut header)
+            },
+            _ => stopped(7, mut header),
+        }
+        result.unwrap(stdout.write_bytes(sink, header))
+    }
+    Ok(())
+}

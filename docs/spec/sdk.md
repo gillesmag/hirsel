@@ -1111,7 +1111,7 @@ calls. An instance that holds a state is a **machine**.
 | `hc_run` | `() -> i32` | Uses the staged frame under the root budgets and publishes the result span on success. |
 | `hc_detail` | `(i32) -> i32` | Projects a retained diagnostic by zero-based index. The primary cause comes first. |
 | `hc_release` | `() -> i32` | Ends the staged, returned or ordinarily failed invocation. It frees the input span, the result span and the diagnostics, and keeps the state. This operation allocates nothing and uses no guest steps. |
-| `hc_close` <!-- doc-ref: planned --> | `() -> i32` | Discards the state of a held instance and returns the instance to idle. It runs no guest code, so no finalizer of a value in the state runs. It allocates nothing and uses no guest steps. |
+| `hc_close` | `() -> i32` | Discards the state of a held instance and returns the instance to idle. It runs no guest code, so no finalizer of a value in the state runs. It allocates nothing and uses no guest steps. |
 
 The control record holds ten u32 words in order. They are version (2), phase,
 input offset and length, result offset and length, detail kind and site, and the
@@ -1282,7 +1282,7 @@ prefix. Unnamed arguments use `$arg` followed by their zero-based position.
 `load(source)` accepts a byte array, array buffer or successful Response and
 returns a promise for one binding. It verifies the complete module's SHA-256
 digest and the canonical JSON descriptor digest before instantiation. The
-`hirsel.compute.v2` <!-- doc-ref: planned --> custom section maps each dense entry ID to its path, code
+`hirsel.compute.v2` custom section maps each dense entry ID to its path, code
 revision, role, parameter and result schemas, SEM-10 storage and schema fingerprints.
 It records the physical profile and wire and traversal limits. The
 `definitions` array stores qualified definition paths. A nonzero diagnostic
@@ -1343,7 +1343,7 @@ has one: a call entry creates no machine, and its instance is never held.
 
 ### Machines
 
-`binding.open` <!-- doc-ref: planned --> holds the open entries of an artifact with a state type.
+`binding.open` holds the open entries of an artifact with a state type.
 `binding.open.<module>.<name>(...arguments, {bytes, steps})` instantiates the
 compiled module, runs the open on that instance and returns an outcome. An
 open that returns `S` gives `Outcome<Machine>`, and one that returns

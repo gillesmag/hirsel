@@ -208,14 +208,14 @@ commands! {
         PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, MaxBytes as Once, ClosureMaxPackages as Once;
     "compute", "compute <parity>", "Check freestanding compute exports.";
         Simple(NoOption), Namespace: HELP;
-    "compute parity", "compute parity [package-dir] [--export DEFINITION]... (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";
-        ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once;
+    "compute parity", "compute parity [package-dir] [--export DEFINITION]... [--state DEFINITION] (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";
+        ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once, ComputeState as Once;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         [Build] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
-            Store, Inputs, Metrics, ProfileFront, Image, Emit;
+            Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState;
     "manifest", "manifest <show>", "Read a release manifest.";
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";
@@ -425,7 +425,7 @@ commands! {
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
-            Inputs, Emit;
+            Inputs, Emit, ComputeState;
     "sdk ts-protocol", "sdk ts-protocol -o DIR", "Generate the shared TypeScript protocol codecs.";
         Sdk(SdkOption), None: HELP, Output;
     "sdk json", "sdk json <program> [options]", "Write the SDK schema manifest to stdout.";

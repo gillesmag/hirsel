@@ -9,6 +9,7 @@ pub(super) fn install(
     request: &mut CheckRequest,
     subject: &PackageId,
     exports: &[ComputeExport],
+    state: Option<&DefPath>,
     native: bool,
 ) -> BTreeMap<DefPath, Identity> {
     let mut package = crate::package("hirsel.compute/frames");
@@ -17,9 +18,10 @@ pub(super) fn install(
     }
     let mut source = include_str!("frame.hirsel").to_owned();
     let mut entries = BTreeMap::new();
+    let state = state.map(spelled);
     for (i, export) in exports.iter().enumerate() {
         let entry = format!("entry_{i}");
-        adapter(&mut source, i, &entry, export);
+        adapter(&mut source, i, &entry, export, state.as_deref());
         let mut path = export.definition.clone();
         path.0.package = package.clone();
         path.0.modules = vec!["frame".into()];
@@ -27,16 +29,7 @@ pub(super) fn install(
         entries.insert(export.definition.clone(), Identity::plain(path));
     }
     if native {
-        source.push_str(include_str!("native_frame.hirsel"));
-        source.push_str("\nfn dispatch(id: u32, input: Bytes, max: u64, mut output: Bytes, mut detail: u64) -> u32 {\n    match id {\n");
-        for i in 0..exports.len() {
-            writeln!(
-                source,
-                "        {i} => entry_{i}(input, max, mut output, mut detail),"
-            )
-            .unwrap();
-        }
-        source.push_str("        _ => fail(\"invalid native compute export ID\"),\n    }\n}\n");
+        runner(&mut source, exports, state.as_deref());
     }
     let std = crate::package("std");
     request.inputs.packages.push(PackageManifest {
@@ -99,12 +92,59 @@ fn fixed_scalar(schema: &Schema) -> Option<(&'static str, u8)> {
     })
 }
 
-fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
+/// How the frame package spells a definition of the subject package.
+fn spelled(path: &DefPath) -> String {
+    let path = &path.0;
+    let short = hirsel_core_resolve::short_name(&path.package.name);
+    // A dependency alias already names the module with the package's short
+    // name. The CLI definition and JavaScript path still include that module.
+    let skip = usize::from(path.modules.first().is_some_and(|module| module == short));
+    path.modules[skip..]
+        .iter()
+        .chain([&path.name])
+        .fold("subject".to_owned(), |name, part| name + "." + part)
+}
+
+/// The adapter of one export. `invoke` decodes, calls and encodes. A step
+/// lends it the state and a view shows it: the raw entry takes them from the
+/// instance's state slot, a list of at most one state, and the native runner
+/// from its own owner. An open's raw entry fills the slot.
+fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, state: Option<&str>) {
     let mut generics = Vec::new();
     let mut parameters = Vec::new();
     let mut arguments = Vec::new();
     let mut reads = String::new();
     let mut types = Vec::new();
+    let state = state.unwrap_or_default();
+    let transport = "input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
+    // What `invoke` takes after the transport, what the raw entry takes, and
+    // what the raw entry passes on.
+    let (held, slot, lend) = match export.role {
+        Role::Call => (String::new(), String::new(), ""),
+        Role::Open => (
+            format!(", mut state: List[{state}]"),
+            format!(", mut state: List[{state}]"),
+            ", mut state",
+        ),
+        Role::Step => {
+            parameters.push(format!("mut {state}"));
+            arguments.push("mut state".to_owned());
+            (
+                format!(", mut state: {state}"),
+                format!(", mut state: List[{state}]"),
+                ", mut state[0]",
+            )
+        }
+        Role::View => {
+            parameters.push(state.to_owned());
+            arguments.push("state".to_owned());
+            (
+                format!(", state: {state}"),
+                format!(", state: List[{state}]"),
+                ", state[0]",
+            )
+        }
+    };
     for (i, (mode, schema)) in export.modes.iter().zip(&export.parameters).enumerate() {
         let prefix = match mode {
             Mode::View => "",
@@ -136,11 +176,50 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
         )
         .unwrap();
     }
-    let (result, write) = if let Some((scalar, width)) = fixed_scalar(&export.result) {
+    let fallible = export.role == Role::Open && export.result.root().get(0) != Some(&0.into());
+    // The type `f` returns, the type whose bytes cross back, and the encoding.
+    let (result, crossing, write) = if export.role == Role::Open {
+        let keep = "state = list.with_capacity(1)
+            list.push(mut state, take made)";
+        if fallible {
+            generics.push("E: codec".into());
+            (
+                format!("Result[{state}, E]"),
+                "Result[(), E]".to_owned(),
+                format!(
+                    "match take value {{
+        Ok(take made) => {{
+            let reply: Result[(), E] = Ok(())
+            let code = write_result(reply, max, mut output, mut detail)
+            if code == 0 {{
+            {keep}
+            }}
+            code
+        }},
+        Error(take e) => {{
+            let reply: Result[(), E] = Error(take e)
+            write_result(reply, max, mut output, mut detail)
+        }},
+    }}"
+                ),
+            )
+        } else {
+            (
+                state.to_owned(),
+                "()".to_owned(),
+                format!(
+                    "let made = take value
+            {keep}
+    0"
+                ),
+            )
+        }
+    } else if let Some((scalar, width)) = fixed_scalar(&export.result) {
         // SEM-10 fixes this primitive's width. Its checked leaf writer is
         // sufficient once the exact amount of output has been admitted.
         (
-            scalar,
+            scalar.to_owned(),
+            scalar.to_owned(),
             format!(
                 "if {width}u64 > max {{ return 5 }}
     output = list.with_capacity({width})
@@ -151,7 +230,8 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
     } else {
         generics.push("R: codec".into());
         (
-            "R",
+            "R".to_owned(),
+            "R".to_owned(),
             "write_result(value, max, mut output, mut detail)".into(),
         )
     };
@@ -166,17 +246,11 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport) {
         [one] => one.clone(),
         many => format!("({})", many.join(", ")),
     };
-    let path = &export.definition.0;
-    let short = hirsel_core_resolve::short_name(&path.package.name);
-    // A dependency alias already names the module with the package's short
-    // name. The CLI definition and JavaScript path still include that module.
-    let skip = usize::from(path.modules.first().is_some_and(|module| module == short));
-    let subject = export.stub_path[skip..].join(".");
-    let transport = "input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
+    let subject = spelled(&export.definition);
     writeln!(
         out,
         "
-fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}) -> u32 {{
+fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}{held}) -> u32 {{
     let mut at = 0u64
     {reads}
     if at != list.len(input) {{
@@ -186,20 +260,93 @@ fn invoke_{id}{generics}(f: fn({parameters}) -> {result}, {transport}) -> u32 {{
     let value = f({arguments})
     {write}
 }}
-pub fn {entry}({transport}) -> u32 {{
-    invoke_{id}(subject.{subject}, input, max, mut output, mut detail)
+pub fn {entry}({transport}{slot}) -> u32 {{
+    invoke_{id}({subject}, input, max, mut output, mut detail{lend})
 }}
 fn identify_{id}{generics}(f: fn({parameters}) -> {result}) -> Inline[u8, 80] {{
     let args: std.codec.Codec[{tuple}] = std.codec.of()
-    let result_codec: std.codec.Codec[{result}] = std.codec.of()
+    let result_codec: std.codec.Codec[{crossing}] = std.codec.of()
     let mut pair: Inline[u8, 80] =[0; 80]
     codec_identity(args, mut pair, 0)
     codec_identity(result_codec, mut pair, 40)
     pair
 }}
 pub fn {entry}_identity() -> Inline[u8, 80] {{
-    identify_{id}(subject.{subject})
+    identify_{id}({subject})
 }}"
     )
     .unwrap();
+}
+
+/// The native twin of the instance: `main` runs one trace of frames against
+/// one state, which it owns for the whole trace.
+fn runner(out: &mut String, exports: &[ComputeExport], state: Option<&str>) {
+    let transport = "id: u32, input: Bytes, max: u64, mut output: Bytes, mut detail: u64";
+    let stop = "        _ => fail(\"invalid native compute export ID\"),\n    }\n}\n";
+    let pass = "input, max, mut output, mut detail";
+    out.push_str("\nfn role(id: u32) -> u32 {\n    match id {\n");
+    for (i, export) in exports.iter().enumerate() {
+        writeln!(out, "        {i} => {},", export.role as u8).unwrap();
+    }
+    out.push_str(stop);
+    let Some(state) = state else {
+        writeln!(out, "fn rest({transport}) -> u32 {{\n    match id {{").unwrap();
+        for i in 0..exports.len() {
+            writeln!(out, "        {i} => entry_{i}({pass}),").unwrap();
+        }
+        out.push_str(stop);
+        out.push_str(include_str!("native_frame.hirsel"));
+        out.push_str(include_str!("native_calls.hirsel"));
+        return;
+    };
+    writeln!(
+        out,
+        "fn rest({transport}, state: Option[{state}]) -> u32 {{\n    match id {{"
+    )
+    .unwrap();
+    for (i, export) in exports.iter().enumerate() {
+        match export.role {
+            Role::Call => writeln!(out, "        {i} => entry_{i}({pass}),"),
+            Role::View => writeln!(
+                out,
+                "        {i} => match state {{
+            Some(held) => invoke_{i}({}, {pass}, held),
+            None => fail(\"view of no state\"),
+        }},",
+                spelled(&export.definition)
+            ),
+            Role::Open | Role::Step => Ok(()),
+        }
+        .unwrap();
+    }
+    out.push_str(stop);
+    writeln!(
+        out,
+        "fn open({transport}, mut state: List[{state}]) -> u32 {{\n    match id {{"
+    )
+    .unwrap();
+    for (i, export) in exports.iter().enumerate() {
+        if export.role == Role::Open {
+            writeln!(out, "        {i} => entry_{i}({pass}, mut state),").unwrap();
+        }
+    }
+    out.push_str(stop);
+    writeln!(
+        out,
+        "fn step({transport}, mut state: {state}) -> u32 {{\n    match id {{"
+    )
+    .unwrap();
+    for (i, export) in exports.iter().enumerate() {
+        if export.role == Role::Step {
+            writeln!(
+                out,
+                "        {i} => invoke_{i}({}, {pass}, mut state),",
+                spelled(&export.definition)
+            )
+            .unwrap();
+        }
+    }
+    out.push_str(stop);
+    out.push_str(include_str!("native_frame.hirsel"));
+    out.push_str(&include_str!("native_machine.hirsel").replace("STATE", state));
 }

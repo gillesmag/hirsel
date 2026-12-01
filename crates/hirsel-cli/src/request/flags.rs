@@ -246,6 +246,9 @@ impl CompilerFlags {
                 // Routed before the request runs (`resident::submit`).
                 Opt::Resident => {}
                 Opt::Image(value) => flags.image_path = Some(PathBuf::from(value)),
+                Opt::ComputeState(_) => {
+                    return Err("--state requires --target wasm32-unknown-unknown".into());
+                }
                 Opt::DebugOut(_)
                 | Opt::Dependents(_)
                 | Opt::FixMaybe

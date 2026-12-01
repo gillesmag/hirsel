@@ -1532,7 +1532,7 @@ The [slot activation law](../../crates/hirsel-code/src/tests.rs) checks
 | G12 | a million load and unload rounds return resident memory to within 2% |
 
 The freestanding compute product binds its SEM-10 value schemas, storage
-fingerprints, code revisions, state type and entry roles in the `hirsel.compute.v2` <!-- doc-ref: planned --> custom section.
+fingerprints, code revisions, state type and entry roles in the `hirsel.compute.v2` custom section.
 The artifact digest and the descriptor digest bind the generated SDK to its
 module ([compute bindings](sdk.md#freestanding-compute-bindings)).
 The installed compiler compiles the reached bodies and runtime bitcode with

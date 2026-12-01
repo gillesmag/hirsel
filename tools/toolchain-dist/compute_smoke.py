@@ -68,7 +68,7 @@ const bytes = await readFile(new URL('./sdk/compute.wasm', import.meta.url));
 const changed = await readFile(new URL('./renamed/compute.wasm', import.meta.url));
 const binding = await load(bytes, {crypto: webcrypto}), other = await renamed(changed, {crypto: webcrypto});
 const descriptor = bytes => JSON.parse(new TextDecoder().decode(
-    WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v1')[0])).descriptor;
+    WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'hirsel.compute.v2')[0])).descriptor;
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
 // Copy an encoded call's result out of a reused destination for comparison.
 const dest = new Uint8Array(4096);
@@ -230,7 +230,7 @@ const terms = {
 };
 const expected = oracle.call.client.expected(limits);
 assert.equal(expected.tag, 'Returned');
-const {descriptor} = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(module, 'hirsel.compute.v1')[0]));
+const {descriptor} = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(module, 'hirsel.compute.v2')[0]));
 const [entry] = descriptor.entries;
 assert.deepEqual(entry.path, ['client', 'amount']);
 const {root, definitions} = entry.parameters[0];
@@ -324,18 +324,69 @@ def parity_agrees(compiler, package, scratch, env, calls, *selection):
     print(agreement.stdout, end='', flush=True)
 
 
+MACHINE = """
+pub type Counter { seen: Map[u64, u64] }
+pub fn open(first: u64) -> Counter {
+    let mut seen: Map[u64, u64] = map.new()
+    map.insert(mut seen, first, 1)
+    Counter(seen: take seen)
+}
+pub fn restore(take seed: List[(u64, u64)]) -> Result[Counter, ()] {
+    if list.len(seed) == 0 {
+        return Error(())
+    }
+    let mut seen: Map[u64, u64] = map.new()
+    let mut i = 0u64
+    while i < list.len(seed) {
+        let (key, n) = seed[i]
+        map.insert(mut seen, key, n)
+        i += 1
+    }
+    Ok(Counter(seen: take seen))
+}
+pub fn bump(mut counter: Counter, key: u64) -> u64 {
+    let n = match map.remove(mut counter.seen, key) {
+        Some(n) => n + 1,
+        None => 1,
+    }
+    map.insert(mut counter.seen, key, n)
+    n
+}
+pub fn spend(mut counter: Counter, key: u64) -> u64 {
+    match map.remove(mut counter.seen, key) {
+        Some(n) => 42 / (n - 1),
+        None => 0,
+    }
+}
+pub fn rows(counter: Counter) -> List[(u64, u64)] {
+    let mut out: List[(u64, u64)] = list.new()
+    for (key, n) in counter.seen {
+        list.push(mut out, (key, n))
+    }
+    take out
+}
+pub fn skewed(mut counter: Counter, key: u64) -> u64 {
+    bump(mut counter, different(key))
+}
+"""
+
+
 def parity(compiler, scratch, env):
     package = scratch / 'parity'
     package.mkdir()
-    (package / 'hirsel.hcfg').write_text(
-        'pkg_v1.Package(name: "app.example/parity", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, '
-        'sources: [("parity.hirsel", "parity")], dependencies: [])\n')
+
+    def manifest(state=''):
+        (package / 'hirsel.hcfg').write_text(
+            'pkg_v1.Package(name: "app.example/parity", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, '
+            f'sources: [("parity.hirsel", "parity")], dependencies: []{state})\n')
+
+    manifest()
     (package / 'parity.hirsel').write_text(
         'pub fn identity(x: u64) -> u64 { x }\n'
         'pub fn division(x: u64) -> u64 { 42 / x }\n'
         'pub fn different(x: u64) -> u64 {\n'
         '    if target.arch == (Wasm32 : target.Arch) { x + 1 } else { x }\n'
-        '}\n')
+        '}\n' + MACHINE)
     root = 'app.example/parity@1/parity/'
     zero = '0000000000000000'
     command = [compiler, 'compute', 'parity', package]
@@ -356,8 +407,62 @@ def parity(compiler, scratch, env):
     if mismatch.returncode != 1 or mismatch.stderr.splitlines() != expected:
         raise ValueError(f'compute parity expected two byte divergences, got '
                          f'{mismatch.returncode}\n{mismatch.stdout}{mismatch.stderr}')
-    print('dist: compute parity agrees on values, codec refusals and division traps and reports both seeded divergences',
-          flush=True)
+
+    # M1. The state holds a Map, so its probing depends on the key each target opens with.
+    def word(n):
+        return n.to_bytes(8, 'little').hex()
+
+    def frame(name, *words):
+        return {'export': root + name, 'input': ''.join(words)}
+
+    state = ['--state', root + 'Counter']
+    pairs = '02000000' + word(7) + word(2) + word(5) + word(1)
+    inputs.write_text(json.dumps([
+        # The second spend removes the 5 and then divides by zero: Retired from there on.
+        {'open': frame('open', word(7)),
+         'frames': [frame('bump', word(7)), frame('bump', word(5)), frame('rows'), frame('identity', word(42)),
+                    frame('spend', word(7)), frame('rows'), frame('spend', word(5)), frame('rows'),
+                    frame('identity', word(42))]},
+        # The open returns Error, so both frames are NoMachine.
+        {'open': frame('restore', '00000000'), 'frames': [frame('rows'), frame('bump', word(7))]},
+        {'open': frame('restore', pairs), 'frames': [frame('rows'), frame('bump', word(5)), frame('rows')]},
+        {'frames': [frame('identity', word(1)), frame('division', zero), frame('identity', word(2))]},
+        frame('identity', word(3)),
+    ]))
+    parity_agrees(compiler, package, scratch, env, 21, *state, '--inputs', inputs)
+    manifest(', compute_state: Some("parity.Counter")')
+    parity_agrees(compiler, package, scratch, env, 21, '--inputs', inputs)
+    # A step that differs by target is reported at its frame, and so is the view of what it wrote.
+    inputs.write_text(json.dumps([
+        frame('identity', word(3)),
+        {'open': frame('open', word(1)), 'frames': [frame('skewed', word(1)), frame('rows')]},
+    ]))
+    mismatch = subprocess.run([*command, '--inputs', inputs], cwd=scratch, env=env,
+                              text=True, capture_output=True)
+    expected = [
+        f'{root}skewed input 2 frame 1: result byte 0 differs (native 02, Wasm32 01)',
+        f'{root}rows input 2 frame 2: result byte 0 differs (native 01, Wasm32 02)',
+    ]
+    if mismatch.returncode != 1 or mismatch.stderr.splitlines() != expected:
+        raise ValueError(f'compute parity expected two frame divergences, got '
+                         f'{mismatch.returncode}\n{mismatch.stdout}{mismatch.stderr}')
+    # Each follows a valid trace, so the artifact has an open export.
+    for trace, refusal in (
+        ({'frames': [frame('rows')]}, 'rows input 2 frame 1: a step or view needs a trace with an `open`'),
+        ({'open': frame('open', word(1)), 'frames': [frame('restore', pairs)]},
+         'restore input 2 frame 1: an open belongs in the trace\'s `open`'),
+        ({'open': frame('rows'), 'frames': []}, 'rows input 2 frame 0: expected an open export'),
+        (frame('bump', word(1)), 'bump input 2: a step or view needs a trace with an `open`'),
+    ):
+        inputs.write_text(json.dumps([{'open': frame('open', word(1)), 'frames': []}, trace]))
+        refused = subprocess.run([*command, '--inputs', inputs], cwd=scratch, env=env,
+                                 text=True, capture_output=True)
+        if refused.returncode != 2 or refusal not in refused.stderr:
+            raise ValueError(f'compute parity expected {refusal!r}, got '
+                             f'{refused.returncode}\n{refused.stdout}{refused.stderr}')
+    manifest()
+    print('dist: compute parity agrees on values, codec refusals, division traps and machine traces, '
+          'and reports the seeded pair and frame divergences', flush=True)
 
 
 def check(compiler, work):

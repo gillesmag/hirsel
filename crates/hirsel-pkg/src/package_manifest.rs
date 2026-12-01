@@ -151,6 +151,8 @@ pub struct Package {
     pub dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
     pub compute_exports: Vec<DefPath>,
+    /// The type whose value a compute artifact keeps between calls.
+    pub compute_state: Option<DefPath>,
     pub guest_archives: BTreeMap<String, String>,
     pub exports: BTreeMap<String, hirsel_core_resolve::ProgramExport>,
     pub tests: Option<cfg::Tests>,
@@ -411,6 +413,19 @@ impl Manifest {
                 Ok(DefPath::from_full(&format!("{id}/{}", parts.join("/"))).unwrap())
             })
             .collect::<Result<_, String>>()?;
+        let compute_state = package
+            .compute_state
+            .map(|state| {
+                let parts = module_path(&state)
+                    .filter(|parts| parts.len() >= 2)
+                    .ok_or_else(|| {
+                        format!(
+                            "compute_state: {state:?} must name a package-local module and type"
+                        )
+                    })?;
+                Ok::<_, String>(DefPath::from_full(&format!("{id}/{}", parts.join("/"))).unwrap())
+            })
+            .transpose()?;
         let exports = program
             .iter()
             .flat_map(|program| program.exports.iter().flatten())
@@ -599,6 +614,7 @@ impl Manifest {
             dependencies,
             entry,
             compute_exports,
+            compute_state,
             guest_archives,
             tests,
             program: program.filter(|p| p.grants.is_some()),

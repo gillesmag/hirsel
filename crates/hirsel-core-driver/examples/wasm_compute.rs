@@ -137,11 +137,25 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
     .map(|(id, name)| {
         DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/abi{id}_{name}")).unwrap()
     })
+    .chain(
+        [
+            "m0_open",
+            "m1_restore",
+            "m2_push",
+            "m3_take",
+            "m4_snapshot",
+            "m5_sum",
+            "m6_fail",
+        ]
+        .map(|name| DefPath::from_full(&format!("hirsel.ai/wasm_laws@1/compute/{name}")).unwrap()),
+    )
     .collect::<Vec<_>>();
+    let state = DefPath::from_full("hirsel.ai/wasm_laws@1/compute/Tally").unwrap();
     let (_, bytes) = Driver::new(hirsel_compiler_id::IDENTITY).compile_compute_abi(
         request,
         &roots[0].0.package,
         &roots,
+        Some(&state),
         kit,
         ComputeProfile {
             memory_pages: 32,
@@ -151,7 +165,7 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
         &mut Meter::new(false),
     )?;
     let artifact = temp.path().join("compute.wasm");
-    println!("linked compute ABI v1 artifact ({} bytes)", bytes.len());
+    println!("linked compute ABI v2 artifact ({} bytes)", bytes.len());
     std::fs::write(&artifact, bytes)?;
     let script = checkout.join("crates/hirsel-core-driver/examples/wasm_compute/abi.mjs");
     if !std::process::Command::new("node")
@@ -161,7 +175,7 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
         .status()?
         .success()
     {
-        return Err("compute ABI v1 Node law failed".into());
+        return Err("compute ABI v2 Node law failed".into());
     }
     Ok(())
 }

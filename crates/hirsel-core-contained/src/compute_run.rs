@@ -1,4 +1,4 @@
-//! Runner for the freestanding framed compute ABI.
+//! Runner for the freestanding framed compute ABI v2.
 use crate::wasmtime::{Instance, Memory, Module, Store, Trap, TypedFunc};
 use std::error::Error;
 
@@ -10,6 +10,8 @@ pub enum Outcome {
     Refused(Cause),
     Failed(Vec<Cause>),
     WireLimit,
+    /// The byte budget is below the bytes the machine holds; nothing ran.
+    Held(u64),
     HostMemory,
     EngineTrap(Trap),
 }
@@ -30,7 +32,13 @@ pub struct Guest {
     run: TypedFunc<(), u32>,
     detail: TypedFunc<u32, u32>,
     release: TypedFunc<(), u32>,
+    close: TypedFunc<(), u32>,
 }
+
+/// Phase codes of the control record.
+pub const IDLE: u32 = 0;
+pub const RETIRED: u32 = 4;
+pub const HELD: u32 = 5;
 
 impl Guest {
     pub fn new(module: &Module) -> Result<Self> {
@@ -49,6 +57,7 @@ impl Guest {
             run: instance.get_typed_func(&mut store, "hc_run")?,
             detail: instance.get_typed_func(&mut store, "hc_detail")?,
             release: instance.get_typed_func(&mut store, "hc_release")?,
+            close: instance.get_typed_func(&mut store, "hc_close")?,
             store,
         })
     }
@@ -62,11 +71,32 @@ impl Guest {
             .ok_or_else(|| "invalid Wasm span".into())
     }
 
-    fn control(&self) -> Result<[u32; 8]> {
-        let words = self.span(self.base.try_into()?, 32)?;
+    fn control(&self) -> Result<[u32; 10]> {
+        let words = self.span(self.base.try_into()?, 40)?;
         Ok(std::array::from_fn(|i| {
             u32::from_le_bytes(words[4 * i..4 * i + 4].try_into().unwrap())
         }))
+    }
+
+    /// The phase the instance rests in and the bytes its state holds.
+    pub fn rest(&self) -> Result<(u32, u64)> {
+        let [2, phase, 0, 0, 0, 0, kind, 0, low, high] = self.control()? else {
+            return Err("invalid control record at rest".into());
+        };
+        let held = u64::from(high) << 32 | u64::from(low);
+        match (phase, kind) {
+            (IDLE, 0) | (RETIRED, 0 | 32) if held == 0 => Ok((phase, 0)),
+            (HELD, 0) => Ok((phase, held)),
+            _ => Err("invalid control record at rest".into()),
+        }
+    }
+
+    /// Discard the state of a held machine.
+    pub fn close(&mut self) -> Result<()> {
+        if self.close.call(&mut self.store, ())? != 0 || self.rest()? != (IDLE, 0) {
+            return Err("compute machine did not close".into());
+        }
+        Ok(())
     }
 
     fn causes(&mut self, refused: bool) -> Result<Vec<Cause>> {
@@ -80,7 +110,7 @@ impl Guest {
                 0 => (),
                 other => return Err(format!("unexpected detail status {other}").into()),
             }
-            let [_, _, _, _, offset, 32, kind, site] = self.control()? else {
+            let [_, _, _, _, offset, 32, kind, site, _, _] = self.control()? else {
                 return Err("invalid diagnostic record size".into());
             };
             let record = self.span(offset, 32)?;
@@ -93,35 +123,46 @@ impl Guest {
         }
     }
 
+    /// Run one entry from rest and release it. An open reads `key`; a begin on
+    /// a held machine sends zero, because the state keeps the key it opened with.
     pub fn invoke(
         &mut self,
         id: u32,
         data: &[u8],
         bytes: u64,
         steps: u64,
-        [key_lo, key_hi]: [u64; 2],
+        key: [u64; 2],
     ) -> Result<Outcome> {
+        let (phase, held) = self.rest()?;
+        let [key_lo, key_hi] = if phase == HELD { [0; 2] } else { key };
+        let rest = [held as u32, (held >> 32) as u32];
         match self.begin.call(
             &mut self.store,
             (id, data.len().try_into()?, bytes, steps, key_lo, key_hi),
         )? {
             0 => (),
             3 => return self.host_memory(),
+            4 if phase == HELD && held > bytes && self.rest()? == (phase, held) => {
+                return Ok(Outcome::Held(held));
+            }
             5 => return Ok(Outcome::WireLimit),
             other => return Err(format!("unexpected begin status {other}").into()),
         }
-        let [1, 1, offset, size, 0, 0, 0, 0] = self.control()? else {
+        let [2, 1, offset, size, 0, 0, 0, 0, low, high] = self.control()? else {
             return Err("invalid staged control record".into());
         };
-        if size as usize != data.len() {
+        if size as usize != data.len() || [low, high] != rest {
             return Err("staged size differs from input".into());
         }
         self.memory.write(&mut self.store, offset as usize, data)?;
         let outcome = match self.run.call(&mut self.store, ()) {
             Ok(0) => {
-                let [1, 2, 0, 0, at, n, 0, 0] = self.control()? else {
+                let [2, 2, 0, 0, at, n, 0, 0, low, high] = self.control()? else {
                     return Err("invalid returned control record".into());
                 };
+                if [low, high] != rest {
+                    return Err("held bytes changed before release".into());
+                }
                 Outcome::Returned(self.span(at, n)?.to_vec())
             }
             Ok(1) => {
@@ -140,16 +181,15 @@ impl Guest {
                 Err(error) => return Err(error.into()),
             },
         };
-        if self.release.call(&mut self.store, ())? != 0
-            || self.control()? != [1, 0, 0, 0, 0, 0, 0, 0]
-        {
+        if self.release.call(&mut self.store, ())? != 0 {
             return Err("compute invocation did not release".into());
         }
+        self.rest()?;
         Ok(outcome)
     }
 
     fn host_memory(&self) -> Result<Outcome> {
-        if self.control()? != [1, 4, 0, 0, 0, 0, 32, 0] {
+        if self.control()? != [2, 4, 0, 0, 0, 0, 32, 0, 0, 0] {
             return Err("invalid retired control record".into());
         }
         Ok(Outcome::HostMemory)

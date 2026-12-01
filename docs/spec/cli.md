@@ -395,7 +395,7 @@ public definition with the package manifest field `compute_exports`, for
 example `compute_exports: Some(["ledger.read", "ledger.write"])`. Each name is
 the dotted module and function path within the package. Repeated `--entry`
 options with full definition paths select a different set for that invocation.
-`--state DEFINITION` <!-- doc-ref: planned --> names the artifact's
+`--state DEFINITION` names the artifact's
 [state type](#compute-export-roles) for that invocation.
 Repeated definitions and colliding JavaScript paths fail validation. Native
 output kinds, Cranelift, native runtime and linker overrides, recording and
@@ -415,8 +415,8 @@ resolves outside the kit.
 A Wasm32 compute artifact may name one **state type** `S`: a value of `S`
 stays in the instance between calls
 ([compute call ABI v2](sdk.md#compute-call-abi-v2)). The package manifest
-field `compute_state` <!-- doc-ref: planned --> names it, for example `compute_state: Some("doc.Doc")`,
-as the dotted module and type path within the package. `--state DEFINITION` <!-- doc-ref: planned -->
+field `compute_state` names it, for example `compute_state: Some("doc.Doc")`,
+as the dotted module and type path within the package. `--state DEFINITION`
 with a full definition path names a different type for that invocation of
 `build`, `sdk ts` or `compute parity`, beside `--entry`. With neither, the
 artifact has no state type and every export is a call. Such an artifact, and
@@ -447,6 +447,7 @@ manifest field or the export's definition path, then the reason.
 | Refused | Reason text |
 | --- | --- |
 | `compute_state` or `--state` names no type of the selected package, or a generic, resource, scoped or region type | `compute_state: expected a closed owned type` |
+| The type is not `pub`, so the generated boundary cannot name it | `compute_state: expected a public type` |
 | `S` holds a capability | `compute_state: state carries a capability in NAME` |
 | `S` holds a callable | `compute_state: state carries a callable in NAME` |
 | `S` holds a task, channel, socket, file, secret, code or other runtime handle, or a shared task-owned value | `compute_state: state carries` followed by the handle check's own text |
@@ -475,7 +476,7 @@ and a hex-encoded input for that export. If `--export` is also present, each
 selected export must have at least one input and every row must name a
 selected export. The current directory is the default for `DIR`.
 
-An object of the `--inputs` array may be a **trace** <!-- doc-ref: planned --> in place of a single
+An object of the `--inputs` array may be a **trace** in place of a single
 pair. A trace has a `frames` array and, for a machine, an `open` object. `open` and each
 element of `frames` hold the same `export` and `input` string fields as a
 pair. `open` names an open export. Each frame names a step, a view or a call,

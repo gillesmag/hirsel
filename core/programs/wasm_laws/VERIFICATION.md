@@ -125,27 +125,57 @@ one-under step budgets at zero byte credit on Wasmtime and Eval. The
 ## Compute call ABI
 
 The `abi` selector of the `wasm_compute` example freshly links the compute law
-package and calls its six exports from Node. The law checks idle, staged,
-returned, failed and retired transitions. Changing the projected input length
-leaves the guest's internal extent intact. An empty tuple returns an empty
-frame, and one extra byte gives Trailing at zero. The same instance handles
-root OutOfTime, Capacity with requested 32 and available 31, and a Bounds
-failure followed by Division during cleanup. The caller can release with no
-guest steps remaining. A guest allocation that exceeds physical memory
-publishes HostMemory through the fixed control record. The retired instance
-refuses begin and a fresh instance succeeds.
+package with the state type `compute/Tally` and calls its seven exports from
+Node. On an idle instance the law checks the idle, staged, returned, failed
+and retired transitions. Changing the projected input length leaves the
+guest's internal extent intact. An empty tuple returns an empty frame, and
+one extra byte gives Trailing at zero. The same instance handles root
+OutOfTime, Capacity with requested 32 and available 31, and a Bounds failure
+followed by Division during cleanup. The caller can release with no guest
+steps remaining. A guest allocation that exceeds physical memory publishes
+HostMemory through the fixed control record. The retired instance refuses
+begin and a fresh instance succeeds.
+
+The machine laws run on `Tally`, whose only block is its cell list, so held
+bytes are eight times the list's capacity.
+
+- **Transitions.** A step or view on an idle instance, an open, a nonzero map
+  key or a budget under the held bytes on a held one, and `hc_close` outside
+  held each answer 4. An open that returns `Error` and an open with a bad
+  frame leave the instance idle. A step that returns `Error` keeps the state.
+  `hc_close` returns a held instance to idle with zero held bytes, and the
+  instance opens again. A run stop on a held machine retires it.
+- **M2.** Held bytes stay 32 across four pushes into four slots, a snapshot, a
+  sum with a decoded argument and two call entries. The capacity points are
+  four cells in four slots and eight in eight, where a twin restored from the
+  snapshot holds the same 32 and 64 bytes. Between them the fifth push takes
+  held bytes from 32 to 64 and a take leaves 64. A sum of no cells fits a
+  40-byte budget and ends in Capacity with requested 8 and available 7 at 39.
+- **M3.** `m6_fail` holds a copy of the cells and a decoded list across a
+  Bounds failure with a Division cleanup cause, Capacity with requested 8000
+  and available 4016, OutOfTime, a trailing byte at 28 and a result six
+  bytes over the wire limit. After each, held bytes are 32 and the
+  snapshot equals the twin's.
+- **M4.** A take that pops and then divides by zero ends failed with Division
+  readable until the release. The phase is then retired, and `hc_begin`,
+  `hc_run`, `hc_detail`, `hc_release` and `hc_close` each answer 4.
 
 Pass the native executable for `compute/native_fingerprint` after `abi`.
 Build that entry from the same package with the native backend and the Stdout
 grant. Node compares its 32 output bytes with the nested codec's two storage
 fingerprints in the custom section and with the fingerprint returned by Wasm.
 
-For the SDK law, select all ten `compute/abi*` definitions with both
+For the SDK law, select the ten `compute/abi*` and seven `compute/m*`
+definitions and `--state hirsel.ai/wasm_laws@1/compute/Tally` with both
 `hirsel build` and `hirsel sdk ts` for `wasm32-unknown-unknown`. Compare
 the built module byte for byte with the SDK's `compute.wasm`. Run
 `node crates/hirsel-core-driver/examples/wasm_compute/abi.mjs MODULE NATIVE SDK`
 with a TypeScript compiler on PATH or in `TSC`. This also compiles the strict
-consumer and counts bulk copies of a 64 KiB subarray across the guest boundary.
+consumer and the typed machine driver `machine.mts`, and counts bulk copies of a 64 KiB subarray across the guest boundary.
+Its machine cases check that each machine owns an instance, that a budget
+under the held bytes is the `Held` refusal, that a failed step retires its
+machine and no other, and that the instance of a closed machine or of an
+open that made none serves the next open with none of the old state.
 
 The Map case selects `compute/keyed_map` as a public Wasm entry. Pass its
 `compute.wasm` and the example's `map-expected.json` to the `matrix` selector.
@@ -153,8 +183,13 @@ It calls the framed ABI twice with distinct keys. The result checks insertion
 order after replacement and lookup by byte and composite keys after deletion.
 
 For Doc qualification, `stage-doc-matrix.py` stages the law package with its
-installed `doc@1` binding and `docs.apply_patch` source. Include this root
-with the other matrix roots when generating the SDK. Pass the native golden
+installed `doc@1` binding and the `docs` source. Include `docs.apply_patch`
+and the document machine's `docs.restore`, `docs.apply` and `docs.snapshot`
+with the other matrix roots, and `--state hirsel.ai/wasm_laws@1/docs/Document`,
+when generating the SDK. Pass the native golden
 file after the tool paths to `matrix.mjs`. The file contains four SEM-10
 framed documents in order, namely the base, replacement, later failing test
-and patched result.
+and patched result. The same frames drive M5: a twin restored from
+the original machine's snapshot takes the replacement and the failing test
+as the original does, and its snapshot equals the original's and the
+patched golden.

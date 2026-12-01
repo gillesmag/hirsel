@@ -1,7 +1,9 @@
 hirsel_guard::install!();
 
 use hirsel_core_driver::{
-    CheckRequest, Driver, LibraryInput, Meter, compute::ComputeDescriptor, package,
+    CheckRequest, Driver, LibraryInput, Meter,
+    compute::{ComputeDescriptor, Role},
+    package,
 };
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::{
@@ -88,7 +90,42 @@ pub fn net_loopback() -> bool {
         _ => false,
     }
 }
+pub type Machine { cells: List[u64] }
+pub fn m_open() -> Machine { Machine(cells: list.new()) }
+pub fn m_try(n: u64) -> Result[Machine, u64] {
+    if n == 0 { Error(n) } else { Ok(m_open()) }
+}
+pub fn m_step(mut m: Machine, x: u64) -> u64 {
+    list.push(mut m.cells, x)
+    list.len(m.cells)
+}
+pub fn m_view(m: Machine, x: u64) -> u64 { list.len(m.cells) + x }
+pub fn m_take(take m: Machine) -> u64 { list.len(m.cells) }
+pub fn m_second(x: u64, m: Machine) -> u64 { x }
+pub fn m_nested() -> Option[Machine] { None }
+pub fn m_failed(n: u64) -> Result[u64, Machine] { Ok(n) }
+pub fn m_mut(m: Machine, mut xs: List[u64]) -> u64 { list.len(xs) }
+type Hidden { n: u64 }
+pub fn hidden_open() -> Hidden { Hidden(n: 0) }
+pub type Generic[T] { x: T }
+pub type Holder { clock: Clock }
+pub fn holder_open() -> Holder { fail("none") }
+pub type Caller { f: fn() -> u64 }
+pub fn caller_open() -> Caller { Caller(f: one) }
 "#;
+
+fn check_stateless(
+    driver: &mut Driver,
+    request: &CheckRequest,
+    package: &hirsel_core_ids::PackageId,
+    root: DefPath,
+    meter: &mut Meter,
+) -> String {
+    driver
+        .check_compute(request.clone(), package, &[root], None, &[], None, meter)
+        .unwrap_err()
+        .to_string()
+}
 
 #[test]
 fn only_selected_closed_compute_roots_are_admitted() {
@@ -133,6 +170,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
             request.clone(),
             &package("local/app"),
             &roots,
+            None,
             &[],
             cached,
             &mut meter,
@@ -277,6 +315,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             foreign,
             &package("local/app"),
             &[root],
+            None,
             &[],
             None,
             &mut meter,
@@ -306,6 +345,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
                 request.clone(),
                 &root_package,
                 roots,
+                None,
                 grants,
                 None,
                 &mut meter,
@@ -313,6 +353,106 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             .unwrap_err();
         assert!(err.to_string().contains(reason), "{err}");
     }
+    // The role comes from the signature, and the refusals are those of the state table.
+    let mut machine = |state: &str, names: &[&str]| {
+        let roots = names.iter().map(|name| path(*name)).collect::<Vec<_>>();
+        driver.check_compute(
+            request.clone(),
+            &root_package,
+            &roots,
+            Some(&path(state)),
+            &[],
+            None,
+            &mut meter,
+        )
+    };
+    let roles = machine(
+        "Machine",
+        &["identity", "m_open", "m_step", "m_try", "m_view"],
+    )
+    .unwrap()
+    .exports
+    .iter()
+    .map(|export| export.role)
+    .collect::<Vec<_>>();
+    assert_eq!(
+        roles,
+        [Role::Call, Role::Open, Role::Step, Role::Open, Role::View]
+    );
+    for (state, names, reason) in [
+        (
+            "Machine",
+            &["m_step", "m_view"][..],
+            "compute_state: no open export",
+        ),
+        (
+            "Machine",
+            &["identity"][..],
+            "compute_state: no open export",
+        ),
+        (
+            "Machine",
+            &["m_open", "m_take"][..],
+            "m_take: take state parameter",
+        ),
+        (
+            "Machine",
+            &["m_open", "m_second"][..],
+            "m_second: state type outside the state position",
+        ),
+        (
+            "Machine",
+            &["m_open", "m_nested"][..],
+            "m_nested: state type outside the state position",
+        ),
+        (
+            "Machine",
+            &["m_open", "m_failed"][..],
+            "m_failed: state type outside the state position",
+        ),
+        (
+            "Machine",
+            &["m_open", "m_mut"][..],
+            "m_mut: mutable export parameter",
+        ),
+        (
+            "Hidden",
+            &["hidden_open"][..],
+            "compute_state: expected a public type",
+        ),
+        (
+            "Generic",
+            &["identity"][..],
+            "compute_state: expected a closed owned type",
+        ),
+        (
+            "identity",
+            &["identity"][..],
+            "compute_state: expected a closed owned type",
+        ),
+        (
+            "Holder",
+            &["holder_open"][..],
+            "compute_state: state carries a capability in",
+        ),
+        (
+            "Caller",
+            &["caller_open"][..],
+            "compute_state: state carries a callable in",
+        ),
+    ] {
+        let err = machine(state, names).unwrap_err().to_string();
+        assert!(err.contains(reason), "{state} {names:?}: {err}");
+    }
+    // With no state type a `mut` first parameter is no step.
+    let err = check_stateless(
+        &mut driver,
+        &request,
+        &root_package,
+        path("m_step"),
+        &mut meter,
+    );
+    assert!(err.contains("m_step: mutable export parameter"), "{err}");
     std::fs::write(
         app.join("main.hirsel"),
         SOURCE.replace("int.zero_byte_marks(x)", "int.zero_byte_marks(x + 1)"),
@@ -324,6 +464,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             request.clone(),
             &package("local/app"),
             &roots,
+            None,
             &[],
             Some(&good),
             &mut meter,
