@@ -48,6 +48,9 @@ fn route_law_place(n: Net, c: Clock, tasks: Tasks, directory: FrontDirectory, or
     let mut table: List[(String, String)] = list.new()
     list.push(mut table, ("GET", "/hirsel"))
     list.push(mut table, ("GET", "/hirsel/status"))
+    // App routes: an SSE stream and a keyed operation.
+    list.push(mut table, ("GET", "/events"))
+    list.push(mut table, ("POST", "/ops/{key}"))
     swap_law_send(mut output, Routes(take table))
     let probe = swap_law_request(n, address, b"/hirsel/status")
     let Open(id, _, _, _, Some(1u64), _) = swap_law_receive(mut input) else {
@@ -172,8 +175,52 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     if !route_law_got(mut from, b"\x81\x02hi") {
         return Error(8u64)
     }
-    // A key nobody registered, and a reserved path that names no Place's Wire.
-    for missing in[b"/place/nobody/hirsel", b"/place/left/other", b"/place"] {
+    // An app SSE route below the key reaches the Place's app routes without the prefix,
+    // and each event the Place writes reaches the client.
+    let events = result.unwrap(host.connect(n, lobby.address, Never))
+    let (take events_source, take events_sink) = net.split(take events)
+    let mut stream_from = take events_source
+    let mut stream_to = take events_sink
+    route_law_send(mut stream_to,
+        b"GET /place/left/events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n")
+    let Open(sse, _, _, sse_target, Some(2u64), _) = swap_law_receive(mut left.input) else {
+        return Error(12u64)
+    }
+    let sse_head =
+        b"GET /events?topic=a HTTP/1.1\r\nHost: test\r\nAccept: text/event-stream\r\n\r\n"
+    if sse_target != b"/events?topic=a" || route_law_read(mut left, sse, list.len(sse_head)) !=
+        sse_head {
+        return Error(13u64)
+    }
+    let sse_open =
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for part in[sse_open, b"d\r\ndata: first\n\n\r\n", b"e\r\ndata: second\n\n\r\n"] {
+        route_law_write(mut left, sse, part)
+        if !route_law_got(mut stream_from, part) {
+            return Error(14u64)
+        }
+    }
+    // A keyed operation below the key reaches the Place with its key segment and body.
+    let keyed = result.unwrap(host.connect(n, lobby.address, Never))
+    let (take keyed_source, take keyed_sink) = net.split(take keyed)
+    let mut op_from = take keyed_source
+    let mut op_to = take keyed_sink
+    route_law_send(mut op_to,
+        b"POST /place/left/ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}")
+    let Open(op, _, op_method, op_target, Some(3u64), _) = swap_law_receive(mut left.input) else {
+        return Error(15u64)
+    }
+    let op_request = b"POST /ops/k1 HTTP/1.1\r\nHost: test\r\nContent-Length: 2\r\n\r\n{}"
+    if op_method != b"POST" || op_target != b"/ops/k1" || route_law_read(mut left, op, list.len(
+        op_request)) != op_request {
+        return Error(16u64)
+    }
+    route_law_write(mut left, op, route_law_ok())
+    if !route_law_got(mut op_from, route_law_ok()) {
+        return Error(17u64)
+    }
+    // A key nobody registered, a key with nothing below it, and the bare reserved path.
+    for missing in[b"/place/nobody/hirsel", b"/place/nobody/events", b"/place/left", b"/place"] {
         let mut reply = swap_law_request(n, lobby.address, missing)
         if !route_law_got(mut reply, route_law_unknown()) || !route_law_ended(mut reply) {
             return Error(9u64)

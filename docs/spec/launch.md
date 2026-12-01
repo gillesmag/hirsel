@@ -3052,8 +3052,9 @@ only host-side end of that Place stream. A serving child whose attachment is ref
 or whose group ends while it still accepts, receives SIGTERM.
 
 **Place routes.** Every listener the ingress holds serves one more route beside its
-own Place's routes: `/place/<key>/hirsel` and every path below it reach the Place
-registered under `<key>`, for a WebSocket upgrade and for plain HTTP alike. A browser
+own Place's routes: every path below `/place/<key>/` reaches the Place registered under
+`<key>`, its Wire under `/hirsel` and its app HTTP routes alike: a WebSocket upgrade,
+plain HTTP, an SSE stream and a keyed operation. A browser
 on one origin reaches every Place of the host this way and needs no other port. The
 Front has no direct-port route to a Place.
 
@@ -3111,7 +3112,7 @@ A client receives exactly one of these for each exchange:
 | Condition | Answer |
 |-----------|--------|
 | The key has a live registration | The registrant serves the exchange |
-| The host has no Place registered under the key (never registered, or removed), the key is malformed, or the path below the key is not `/hirsel` or under it | `404` with the body `{"refused":"place_unknown"}` and `Connection: close`. A removed Place never answers `503`, which would invite a retry |
+| The host has no Place registered under the key (never registered, or removed), the key is malformed, or nothing follows the key (`/place/<key>` with no `/`) | `404` with the body `{"refused":"place_unknown"}` and `Connection: close`. A removed Place never answers `503`, which would invite a retry |
 | The Place is registered, has no live registration, and the host does not wake it | `503` with `Retry-After: 1`, the body `{"refused":"place_stopped"}` and `Connection: close` |
 | The registrant ends, or refuses the exchange for its connection limit, before any response byte | The same `503` |
 | The registrant ends during an upgraded session | A WebSocket Close frame with code 1012 and the reason `place_stopped`, between two of the registrant's frames, then the connection closes |

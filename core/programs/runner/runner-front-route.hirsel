@@ -1,5 +1,5 @@
-// Module runner (Front place routes): `/place/<key>/hirsel` and everything below it goes
-// to the Place registered under `<key>` (docs/spec/launch.md "Place routes"), and
+// Module runner (Front place routes): `/place/<key>/` and everything below it goes to the
+// Place registered under `<key>` (docs/spec/launch.md "Place routes"), and
 // `/.well-known/acme-challenge/<token>` is answered from the challenge registered under
 // `<token>` (docs/spec/certs.md CERT-4). Each Place
 // has its own Front loop. The loop that accepted a client keeps the connection, and the
@@ -54,8 +54,8 @@ pub opaque type FrontDirectory: send {
 }
 
 /// One group's place in a directory: `origin` is unique among the directory's groups for
-/// its whole life, and a `key` makes the group's Place reachable at `/place/<key>/hirsel`
-/// in its `role`.
+/// its whole life, and a `key` makes the group's Place reachable below `/place/<key>/` in
+/// its `role`.
 pub opaque type FrontRouting: send {
     orders: Sender[DirectoryOrder],
     origin: u64,
@@ -313,10 +313,12 @@ fn stop_front_place(routing: Option[FrontRouting]) waits {
 
 type FrontTarget = OwnTarget | NoPlaceTarget | PlaceTarget(Bytes, u64) | ChallengeTarget(Bytes)
 
-// `/place` and everything below it is reserved for these routes. The second value of a
-// PlaceTarget is the length of `/place/<key>`, which the registered Place never sees.
-// `/.well-known/acme-challenge/<token>` is a challenge route; a token with a byte outside
-// the base64url alphabet resolves to nothing and gets 404.
+// `/place` and everything below it is reserved for these routes: `/place/<key>/` and every
+// path below it go to the Place registered under `<key>`, its Wire under `/hirsel` and its
+// app routes alike. The second value of a PlaceTarget is the length of `/place/<key>`,
+// which the registered Place never sees. `/.well-known/acme-challenge/<token>` is a
+// challenge route; a token with a byte outside the base64url alphabet resolves to nothing
+// and gets 404.
 fn place_target(uri: Bytes) -> FrontTarget {
     let n = list.len(uri)
     let well_known = b"/.well-known/acme-challenge/"
@@ -346,10 +348,7 @@ fn place_target(uri: Bytes) -> FrontTarget {
         return NoPlaceTarget
     }
     let key: Bytes = clone(list.slice(uri, 7u64, end))
-    if !place_key(key) || n - end < 7u64 || list.slice(uri, end, end + 7u64) != b"/hirsel" {
-        return NoPlaceTarget
-    }
-    if n > end + 7u64 && uri[end + 7u64] != b'/' && uri[end + 7u64] != b'?' {
+    if !place_key(key) {
         return NoPlaceTarget
     }
     PlaceTarget(take key, end)

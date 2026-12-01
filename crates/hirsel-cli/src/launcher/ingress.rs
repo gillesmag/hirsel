@@ -150,7 +150,7 @@ impl Ingress {
     /// Send the group's listener and the Front end of one serving child's stream, then
     /// order the attachment. The caller closes its copy of `front` after a success, so
     /// the Place sees the stream end when this ingress does. A `key` makes the group's
-    /// Place reachable from every attached listener at `/place/<key>/hirsel`.
+    /// Place reachable from every attached listener below `/place/<key>/`.
     pub(super) fn attach(
         &mut self,
         listener: &TcpListener,

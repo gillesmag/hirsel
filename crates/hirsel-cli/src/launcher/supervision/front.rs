@@ -11,7 +11,7 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// The key under which a group's Place is reachable at `/place/<key>/hirsel`: its name,
+/// The key under which a group's Place is reachable below `/place/<key>/`: its name,
 /// when the name is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. A group
 /// with any other name serves only its own listener.
 fn place_key(name: &str) -> Option<&str> {
