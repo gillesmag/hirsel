@@ -30,8 +30,8 @@ pub fn add_restored_group(mut h: Host, spec: NewGroup, restored: store.Restored,
     let child = restored.child
     let intent = restored_launch(spec.assembly, spec.activation, selected.activation,
         selected.binding, description)?
-    let added = add_group_turn(mut h, spec, Some((child, take intent)), (), fn(mut tx: store.Tx,
-        unused: ()) -> Result[(), store.Error] {
+    let added = add_group_turn(mut h, spec, Some((child, take intent)), None, (), fn(
+        mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
         Ok(())
     })
     turned_result(mut h, take added)
@@ -40,28 +40,37 @@ pub fn add_restored_group(mut h: Host, spec: NewGroup, restored: store.Restored,
 // Adds a group: `Clean(None)` at gen 0 under a new incarnation (§14.1 "A new group"),
 // then the launcher binds its listener.
 pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], Refused] waits {
-    add_group_with(mut h, spec, (), fn(mut tx: store.Tx, unused: ()) -> Result[(), store.Error] {
+    add_group_with(mut h, spec, None, (), fn(mut tx: store.Tx, unused: ()) -> Result[(),
+        store.Error] {
         Ok(())
     })
 }
 
 // Adds a group and commits `also`'s writes in the same transaction, so a catalog the
-// caller keeps in the host's store names exactly the groups the host has.
-pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, env: E, also: fn(mut store.Tx, E) ->
-    Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
-    let r = add_group_turn(mut h, spec, None, env, also)
+// caller keeps in the host's store names exactly the groups the host has. `opened` is the
+// pair of a Store the caller itself made for the group before adding it: the row records
+// it with a fresh attempt, so the group's first start presents the group's claim over it
+// (RUNNER-SPEC §14.6 "The group's claim") like every later one.
+pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, opened: Option[store.Claim], env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request],
+    Refused] waits {
+    let r = add_group_turn(mut h, spec, None, opened, env, also)
     turned_result(mut h, take r)
 }
 
 fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.StoreId,
-    RestoredLaunch)], env: E, also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[
-    launcher.Request], Refused] waits {
+    RestoredLaunch)], opened: Option[store.Claim], env: E, also: fn(mut store.Tx, E) -> Result[(),
+    store.Error]) -> Result[List[launcher.Request], Refused] waits {
+    let claim: Option[((u64, Bytes), Bytes)] = match opened {
+        Some(pair) => Some(((pair.epoch, clone(pair.holder)), fresh_claim_attempt(h))),
+        None => None,
+    }
     let made = {
         let t = view h.t
         store.run(mut h.db, None, ((also, store.copy_env(env)), store.copy_env(spec),
-            store.copy_env(t), store.copy_env(restore)), fn(mut tx, call_env) -> Result[GroupRow,
-            Refused] {
-            let g = add_group_rows(mut tx, call_env.2, call_env.1, call_env.3, None)?
+            store.copy_env(t), store.copy_env(restore), store.copy_env(claim)), fn(mut tx,
+            call_env) -> Result[GroupRow, Refused] {
+            let g = add_group_rows(mut tx, call_env.2, call_env.1, call_env.3, None, call_env.4)?
             st((call_env.0 .0)(mut tx, call_env.0 .1))?
             Ok(g)
         })
@@ -165,9 +174,12 @@ fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[
 }
 
 // The rows of a new group, in the caller's transaction: its name's generation, its row, its
-// wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group").
+// wake row `Clean(None)` at gen 0 and its tenant's charge (§14.1 "A new group"). `claim` is
+// the pair of a Store made for the group before it was added and the attempt drawn for it,
+// recorded at gen 0.
 fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(store.StoreId,
-    RestoredLaunch)], class: Option[ClassId]) -> Result[GroupRow, Refused] {
+    RestoredLaunch)], class: Option[ClassId], claim: Option[((u64, Bytes), Bytes)]) -> Result[
+    GroupRow, Refused] {
     if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
         return Error(Exists)
     }
@@ -190,11 +202,15 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
     } else {
         None
     }
+    let (store_claim, claim_attempt): (Option[(u64, (u64, Bytes))], Bytes) = match claim {
+        Some((pair, attempt)) => (Some((0u64, clone(pair))), clone(attempt)),
+        None => (None, list.new()),
+    }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
         author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: spec.activation, retained: list.new(), recovery: None, store_id: expected_id,
-        store_claim: None, claim_attempt: list.new(), moved: list.new(),
+        store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
         incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args), record: clone(
         spec.record), packages: list.new(), source: None, class: clone(class))
     meta.next_incarnation += 1u64
@@ -222,20 +238,24 @@ fn encoded_len[T](c: std.codec.Codec[T], x: T) -> Option[u64] {
 }
 
 // The most a group added from `spec` can hold in the host's resident account at once, for
-// a group that never deploys and whose starts record no store claim (an in-process host's,
-// §14.9): its group row at its largest (a store id, the largest activation, incarnation
-// and generation, retiring), its wake row, its dirty mark, its due entry and its
-// retirement. Store prices each row (STORE-SPEC §1.11).
+// a group that never deploys or moves (an in-process host's, §14.9): its group row at its
+// largest (a store id, a recorded claim pair with its attempt, the largest activation,
+// incarnation and generation, retiring), its wake row, its dirty mark, its due entry and
+// its retirement. Store prices each row (STORE-SPEC §1.11).
 pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     let max = 18446744073709551615u64
     let name_key = encoded_key_len(std.codec.key_string(), spec.name)
+    let mut widest: Bytes = list.with_capacity(16u64)
+    for _ in 0u64 .. 16u64 {
+        list.push(mut widest, 255u8)
+    }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
         author: spec.author, listen: string.from(spec.listen), front: clone(spec.front),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
-        store_claim: None, claim_attempt: list.new(), moved: list.new(), incarnation: max,
-        retiring: Some(Delete), args: clone(spec.args), record: clone(spec.record),
-        packages: list.new(), source: None, class: None)
+        store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
+        moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
+        record: clone(spec.record), packages: list.new(), source: None, class: None)
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let stores: std.codec.Codec[String] = std.codec.of()

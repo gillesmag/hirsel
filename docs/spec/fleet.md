@@ -222,6 +222,10 @@ group's claim like a start:
   host drops the ask and the janitor opens nothing. The group's next start settles the row
   first, by the rule below.
 
+The host that owns a stream service drives this: the in-process host drains the service's
+asks at its idle poll and carries out those of its own groups that have no child
+(RUNNER-SPEC §14.9 "The stream janitor"). A fleet host's launcher owns no stream service.
+
 The janitor records nothing on the row. When it wins `(e + 1, h_j)`, the head's `ORIGIN`
 names class `Continue` and `a`, so the group's next start, refused over `(e, h)`, adopts
 `(e + 1, h_j)` by the rule below and the start after it serves. Until then the row still

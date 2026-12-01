@@ -525,7 +525,8 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
                 workdir: string.from(dir), author: hub.author, listen: string.new(), front: None,
                 store: take dir, memory: c.memory, assembly: clone(built.assembly),
                 activation: 0u64, args: list.new(), record: None)
-            let _ = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0))))?
+            let _ = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
+                None))?
             c.count += 1u32
             place_store(store.put(mut tx, env.3 .classes, env.0, c))?
             place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),

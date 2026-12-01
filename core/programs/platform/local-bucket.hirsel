@@ -112,16 +112,22 @@ fn erase_session_objects(tasks: Tasks, net: Net, clock: Clock, random: Random, b
     }
 }
 
-// platform.local is a local operator on a namespace no Fleet manages, so each
-// launch adopts the head it finds (STORE-SPEC §12.3 "ClaimAuth"): class Adopt,
-// no expected pair, and a fresh attempt per launch.
-fn local_adopt_auth(random: Random) -> store.ClaimAuth {
-    let mut attempt: Bytes = list.with_capacity(16)
-    host.random(random, mut attempt)
-    store.ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
+// The claim a start presents (fleet.md FLT-2 "The group's claim"): the host's move
+// envelope, which is the claim on the group's row. An empty envelope is a group with no
+// recorded pair, whose start presents none.
+fn launch_claim(envelope: Bytes) -> Result[Option[store.ClaimAuth], Refused] {
+    if list.len(envelope) == 0u64 {
+        return Ok(None)
+    }
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    match std.codec.decode(codec, envelope) {
+        Ok(take auth) => Ok(Some(take auth)),
+        Error(_) => Error(Failed("claim_auth")),
+    }
 }
 
-fn runner_bucket(take b: LocalBucket, net: Net, random: Random) -> runner.BucketBacking {
+fn runner_bucket(take b: LocalBucket, net: Net, take claim: Option[store.ClaimAuth]) ->
+    runner.BucketBacking {
     let LocalBucket(endpoint: take endpoint, aws_region: take aws_region, bucket: take bucket,
         prefix: take prefix, path_style: path_style, access_key_id: take access_key_id,
         secret: take secret, session_token: take session_token, lanes: lanes,
@@ -131,7 +137,7 @@ fn runner_bucket(take b: LocalBucket, net: Net, random: Random) -> runner.Bucket
     let credentials = std.cred.from_secret(take access_key_id, take secret, take session_token)
     runner.BucketBacking(net: net, place: take place, credentials: take credentials,
         lanes: std.object.LaneConfig(requested_lanes: lanes, lane_bytes: lane_bytes),
-        level: take level, op_ms: op_ms, cache: None, claim_auth: Some(local_adopt_auth(random)))
+        level: take level, op_ms: op_ms, cache: None, claim_auth: take claim)
 }
 
 fn journal_bytes(plan: store.StreamPlan, op_ms: u64) -> Result[u64, Refused] {

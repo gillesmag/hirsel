@@ -53,11 +53,105 @@ fn group_spec(name: String) -> platform.NewGroup {
         assembly: list.new(), activation: 0u64, args: list.new(), record: None)
 }
 
-// Seeds a session's store: Ok(true) when seeded. On Bucket a prefix keeps what an earlier
-// seed of the same id committed before a failure or crash left it unlisted, so a store past
-// genesis (version 0, STORE-SPEC §12.3) is never seeded again: Ok(false), and the create
-// moves to the next id.
-fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] waits {
+// What a seeding open found. `Seeded` carries the pair the seed's open claimed the store
+// under, which the session's group records as its claim; a Disk store has none.
+type Seeding = Seeded(Option[store.Claim]) | PastGenesis
+
+// The object authority of one session's Place: a client of its own at the session's prefix.
+fn session_authority(a: Actor, b: LocalBucket) -> Result[store.Authority, Refused] waits {
+    let place = std.object.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(
+        b.aws_region), bucket: string.from(b.bucket), prefix: string.from(b.prefix),
+        style: bucket_style(b.path_style))
+    let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
+        string.from(b.session_token))
+    let lanes = bucket_lane_config(b)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(a.clock), b.op_ms)
+    let client = match std.object.start(a.net, a.tasks, take place, take credentials, None, System,
+        a.clock, a.random, lanes, deadline) {
+        Ok(take c) => take c,
+        Error(_) => return Error(Failed("session bucket client")),
+    }
+    Ok(store.object_authority(take client, string.from(b.level), b.op_ms))
+}
+
+// The host's stream janitor (STORE-SPEC §12.11.6 A4, fleet.md FLT-2 "The janitor's claim"),
+// run every `idle_poll_ms` of a Streamed host. Each ask the service raised names a Place by
+// its prefix under this host's root, so by its group. The host carries out an ask only for a
+// group with no child, and only when the group's row holds a `Continue` claim over the ask's
+// pair: the janitor then opens and closes the Place under that claim's attempt, and the
+// group's next start adopts the janitor's pair by the own-claim rule. Every other ask is
+// dropped; the service raises it again while its cause lasts.
+fn run_janitor(mut a: Actor) waits {
+    let asks = match a.journal {
+        Some(mut svc) => match store.journal_janitor_asks(mut svc) {
+            Ok(take raised) => take raised,
+            Error(_) => return,
+        },
+        None => return,
+    }
+    for asked in asks {
+        let Some(name) = janitor_group(a, asked) else {
+            continue
+        }
+        if group_has_kid(a, name) {
+            continue
+        }
+        let Ok(pair) = store.janitor_ask_claim(asked) else {
+            continue
+        }
+        let Ok(Some(take attempt)) = platform.janitor_attempt(a.h, name, pair) else {
+            continue
+        }
+        janitor_close(mut a, name, take attempt, asked)
+    }
+}
+
+// The listed session an ask's prefix names, if it is one of this host's.
+fn janitor_group(a: Actor, asked: store.JanitorAsk) -> Option[String] {
+    let root = match a.backing {
+        BucketBacking(b) => bucket_root_prefix(b.prefix),
+        DiskBacking => return None,
+    }
+    let prefix = store.janitor_ask_prefix(asked)
+    let Some(under) = string.strip_prefix(prefix, root) else {
+        return None
+    }
+    let dir = string.from(under)
+    let Some(bare) = string.strip_suffix(dir, "/") else {
+        return None
+    }
+    let name = string.from(bare)
+    let id = id_of(name)?
+    if map.contains(a.s.by_id, id) {
+        Some(take name)
+    } else {
+        None
+    }
+}
+
+// One ask carried out. A refusal leaves the Place as it was: `Superseded` says another
+// holder owns it now, and anything else is asked again at a later tick.
+fn janitor_close(mut a: Actor, name: String, take attempt: Bytes, asked: store.JanitorAsk) waits {
+    let session = match a.backing {
+        BucketBacking(b) => share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name)),
+        DiskBacking => return,
+    }
+    let Ok(take authority) = session_authority(a, session) else {
+        return
+    }
+    let mut opening: store.Opening = clone(a.options)
+    opening.settings.limits = a.sizing.sizes.limits
+    if let Some(mut svc) = a.journal {
+        let _ = store.janitor_close(a.tasks, mut svc, take authority, a.clock, a.random, opening,
+            take attempt, asked)
+    }
+}
+
+// Seeds a session's store. On Bucket a prefix keeps what an earlier seed of the same id
+// committed before a failure or crash left it unlisted, so a store past genesis
+// (version 0, STORE-SPEC §12.3) is never seeded again: `PastGenesis`, and the create moves
+// to the next id.
+fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused] waits {
     // A Place's store records the limits its runner opens it with (STORE-SPEC
     // §11.1 AP4a), so the seeding open makes it with the Place's limits.
     let mut opening: store.Opening = clone(a.options)
@@ -83,19 +177,7 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
             }
         },
         Some(take b) => {
-            let place = std.object.Bucket(endpoint: string.from(b.endpoint),
-                aws_region: string.from(b.aws_region), bucket: string.from(b.bucket),
-                prefix: string.from(b.prefix), style: bucket_style(b.path_style))
-            let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(
-                b.secret), string.from(b.session_token))
-            let lanes = bucket_lane_config(b)
-            let deadline = std.clock.deadline_after_ms(host.mono_ns(a.clock), b.op_ms)
-            let client = match std.object.start(a.net, a.tasks, take place, take credentials, None,
-                System, a.clock, a.random, lanes, deadline) {
-                Ok(take c) => take c,
-                Error(_) => return Error(Failed("session bucket client")),
-            }
-            let base = store.object_authority(take client, string.from(b.level), b.op_ms)
+            let base = session_authority(a, b)?
             let authority = match a.journal {
                 Some(mut svc) => {
                     let slot = match store.journal_slot(mut svc) {
@@ -124,20 +206,28 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[bool, Refused] w
     if let BucketBacking(_) = a.backing {
         if store.version(store.snapshot(db)) != 0u64 {
             let _ = store.close(take db)
-            return Ok(false)
+            return Ok(PastGenesis)
         }
     }
     let seeded = seed(mut db)
+    let claimed: Result[Option[store.Claim], store.Error] = match store.claim_of(db) {
+        Ok(take pair) => Ok(Some(take pair)),
+        Error(Missing(_)) => Ok(None),
+        Error(take e) => Error(take e),
+    }
     let _ = store.close(take db)
-    match take seeded {
-        Ok(()) => Ok(true),
-        Error(take why) => Error(Failed(take why))
+    if let Error(take why) = take seeded {
+        return Error(Failed(take why))
+    }
+    match take claimed {
+        Ok(take pair) => Ok(Seeded(take pair)),
+        Error(take e) => Error(Failed(store_text("session store: ", take e))),
     }
 }
 
-fn add_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Result[List[
-    launcher.Request], platform.Refused] waits {
-    platform.add_group_with(mut h, group_spec(name_of(id)), (store.copy_env(cat), id,
+fn add_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes, claim: Option[
+    store.Claim]) -> Result[List[launcher.Request], platform.Refused] waits {
+    platform.add_group_with(mut h, group_spec(name_of(id)), claim, (store.copy_env(cat), id,
         store.copy_env(key)), fn(mut tx, env) -> Result[(), store.Error] {
         store.put(mut tx, env.0 .sessions, env.1, clone(env.2))?
         store.put(mut tx, env.0 .keys, clone(env.2), env.1)?
@@ -164,10 +254,19 @@ fn on_create(mut a: Actor, take key: Bytes, take seed: Seed) -> Result[u64, Refu
         return Error(Full)
     }
     let mut id = a.s.next_id
-    while !seed_store(mut a, name_of(id), seed)? {
-        id += 1u64
+    let mut claim: Option[store.Claim] = None
+    loop {
+        match seed_store(mut a, name_of(id), seed)? {
+            Seeded(take pair) => {
+                claim = take pair
+                break
+            },
+            PastGenesis => {
+                id += 1u64
+            },
+        }
     }
-    let reqs = match add_listed(mut a.h, a.s.catalog, id, key) {
+    let reqs = match add_listed(mut a.h, a.s.catalog, id, key, claim) {
         Ok(take r) => take r,
         Error(r) => return Error(refused_of(r))
     }

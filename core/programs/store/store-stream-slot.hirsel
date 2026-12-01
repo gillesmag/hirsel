@@ -170,7 +170,7 @@ fn journal_janitor_still(mut s: JournalService, ask: host_stream.JanitorAsk) -> 
 
 // Drains pending janitor asks from the service (orphan Held rows at `hold_ms`
 // and straggler pins at `pin_ttl_s` or `max_pins`, §12.11.6 A4 & §12.11.8 M9).
-fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.JanitorAsk],
+pub fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.JanitorAsk],
     Error] waits {
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }

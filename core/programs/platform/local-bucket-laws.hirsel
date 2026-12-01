@@ -248,6 +248,115 @@ fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: 
     run_local_bucket_law(parent, clock, random, tasks, net, true, trace_sink)
 }
 
+// A keeping place whose stop grace is too short for an open connection to drain, so an
+// unload with a client connected ends it `Forced`: its store is dropped, never closed.
+fn cut_place(take supplied: local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()], Capacity] {
+    let mut config = keeping_place(take supplied)?
+    config.stop = runner.Stop(lag_ms: 0u64, grace_ms: 50u64)
+    Ok(take config)
+}
+
+fn run_janitor_law(door: local.Door, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), String] waits {
+    let unseeded: local.Seed = fn(mut _db: store.Db) -> Result[(), String] {
+        Ok(())
+    }
+    let Ok(id) = local.create(door, string.into_bytes(string.from("janitor-a")),
+        take unseeded) else {
+        return Error("J1: create on the streamed host failed")
+    }
+    let wanted = kept_keys()
+    let Ok(take first) = local.route(door, id) else {
+        return Error("J1: the first route was refused")
+    }
+    let client = connect_lease(first, tasks, net, clock, random, wanted)
+    let _ = ping_call(client, wanted, wanted[0u64], 0u64, 42u64)
+    let cut = match local.unload(door, id) {
+        Ok(done) => match done.ended {
+            Ok(Forced(_)) => true,
+            _ => false,
+        },
+        Error(_) => false,
+    }
+    let _ = runner.wire_client.close(take client)
+    let _ = take first
+    if !cut {
+        return Error("J1: the place with an open connection was not force-ended")
+    }
+    // The dead place's pin is the host's only ordinary one, so every start is refused
+    // until the host's janitor has closed the place's streams.
+    let mut again: Option[local.Lease] = None
+    for _ in 0u64 .. 300u64 {
+        if let Ok(take lease) = local.route(door, id) {
+            again = Some(take lease)
+            break
+        }
+        host.sleep_until(clock, host.mono_ns(clock) + 100000000u64)
+    }
+    let Some(take second) = take again else {
+        return Error("J1: the host never freed the force-ended place's stream pin")
+    }
+    let reader = connect_lease(second, tasks, net, clock, random, wanted)
+    let kept_write = ping_call(reader, wanted, wanted[1u64], 0u64, 42u64) == 42u64
+    let _ = runner.wire_client.close(take reader)
+    let _ = take second
+    if !kept_write {
+        return Error("J1: the place restarted after the janitor lost its committed write")
+    }
+    Ok(())
+}
+
+// J1 (STORE-SPEC §12.11.6 A4, fleet.md FLT-2 "The janitor's claim", RUNNER-SPEC §14.9): a
+// streamed `platform.local` host whose only ordinary pin is held by a force-ended place
+// frees it by its own janitor, under the group's claim, and the group then starts again on
+// its committed state. Catches a host that never drains the service's janitor asks, never
+// records the pair its place opened, or starts a place under a claim that is not its row's:
+// each leaves the place refused `Full` for good.
+@test
+fn test_local_bucket_janitor_frees_cut_place(parent: Dir, clock: Clock, random: Random,
+    tasks: Tasks, net: Net) -> Result[(), String] waits {
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "local-s1-bucket-secret-key-000000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
+        service: take service, clock: clock), serve_local_s3)
+    let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let spot = std.object.Bucket(endpoint: loopback_endpoint(at.port), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "", style: Path)
+    let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
+    let limits = store.StreamSettings(max_slots: Some(8u32), max_pins: Some(2u32), hold_ms: Some(
+        60000u64), idle_poll_ms: Some(100u64), index_every: Some(512u64), pin_ttl_s: Some(86400u64),
+        slot_bytes: Some(65536u64))
+    let plan = store.StreamPlan(sid: store.HostStreamId(hi: 7u64, lo: 13u64), prefix: string.from(
+        "streams"), batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(
+        16781392u64)), stream: take limits)
+    let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
+        Streamed(take plan)), host: platform.settings(Some(2u64), Some(60000u64)))
+    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
+        cut_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+    let outcome = match local.local(local.doorway(), take settings, take cfg) {
+        Ok(take made) => {
+            let ran = run_janitor_law(local.door(made), clock, random, tasks, net)
+            let _ = local.stop(take made)
+            take ran
+        },
+        Error(Full) => Error("J1: the streamed host was refused Full"),
+        Error(Configuration) => Error("J1: the streamed host was refused Configuration"),
+        Error(Failed(take why)) => Error(take why),
+        Error(_) => Error("J1: the streamed host did not start"),
+    }
+    let _ = task.cancel_join(take s3_task)
+    let _ = std.dir.remove_all(parent, dir_name)
+    take outcome
+}
+
 // A `platform.local` host over the catalog in `dir` whose sessions live in the loopback
 // bucket, signing with `key`.
 fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random, tasks: Tasks,

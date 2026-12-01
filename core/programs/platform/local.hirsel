@@ -180,7 +180,7 @@ type In: send = Host(platform.Input) | Shard(runner.PlaceEvent) | Create(Bytes, 
     u64, AccessReply) | Access(u64, ColdCheck, bool, AccessReply) | Peek(u64, Sender[Result[Lease,
     Refused]]) | Unload(u64, Sender[Result[Unloaded, Refused]]) | Nudge(u64) | Marked(u64, Sender[
     Marks]) | WatchMarks(u64, Sender[()], Sender[u64]) | UnwatchMarks(u64, u64) | AwaitDown(u64,
-    u64, Downs) | Read(u64, ColdRead, ReadReply) | Halt(Sender[List[Unloaded]])
+    u64, Downs) | Read(u64, ColdRead, ReadReply) | Halt(Sender[List[Unloaded]]) | Janitor
 
 // The actor owns a child's stop client, mirror, and reservation.
 type Kid {
@@ -277,6 +277,10 @@ fn id_of(name: String) -> Option[u64] {
         Ok(n) => Some(n),
         Error(_) => None
     }
+}
+
+fn janitor_alarm(tasks: Tasks, clock: Clock, ms: u64, me: Sender[In]) -> Task[()] {
+    std.clock.alarm(tasks, clock, std.clock.deadline_after_ms(host.mono_ns(clock), ms), me, Janitor)
 }
 
 type Forward: send {
@@ -415,8 +419,8 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
         store_accepted: false, selected: launcher.Selection(activation: serve.activation,
         assembly: take assembly), dialer: None))
     list.push(mut a.pending, Launch(job: job, name: string.from(group.name),
-        backing: take launch_backing, sizing: a.sizing, version: serve.activation, idle: serve.idle,
-        sessions: a.sessions, available: 0u64))
+        backing: take launch_backing, claim: clone(serve.move_envelope), sizing: a.sizing,
+        version: serve.activation, idle: serve.idle, sessions: a.sessions, available: 0u64))
 }
 
 // The session's workdir root/<name>, narrowed only the first time it is used. Its entry
@@ -720,9 +724,9 @@ fn routed(a: Actor, name: String) -> bool {
     false
 }
 
-// A child reached Ready: the launcher reports the store it opened, as a hosted place does
-// on its private endpoint. A store other than the one the host recorded for the group is
-// reported as a mismatch and the child is stopped.
+// A child reached Ready: the launcher reports the store it opened and the claim pair it
+// opened it under, as a hosted place does on its private endpoint. A store other than the
+// one the host recorded for the group is reported as a mismatch and the child is stopped.
 fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
     if a.kids[i].ready {
         return
@@ -745,7 +749,7 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
         a.kids[i].dialer = Some(take dialing)
         let ready = runner.PlaceReady(version: s.activation, store_hi: s.store_id.0,
             store_lo: s.store_id.1, release: clone(s.release), ready_ns: host.mono_ns(a.clock),
-            read: list.new())
+            read: clone(s.read))
         list.push(mut events, Placed(take child, PlaceOpened(take ready)))
         if let Some(id) = id_of(name) {
             count_up(mut a, id)
@@ -978,6 +982,10 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             return
         },
     }
+    let janitor_ms: Option[u64] = match journal_plan {
+        Some(plan) => plan.stream.idle_poll_ms,
+        None => None,
+    }
     let journal_service: Option[store.JournalService] = match (view backing, take journal_plan) {
         (BucketBacking(b), Some(plan)) => match open_journal_service(tasks, net, clock, random, b,
             plan) {
@@ -1028,6 +1036,11 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     dispatch_start(mut a)
     let _ = channel.send(ready, Ok(()))
     let mut halted: Option[Sender[List[Unloaded]]] = None
+    // A Streamed host runs its janitor every `idle_poll_ms`; dropping the alarm cancels it.
+    let mut janitor: Option[Task[()]] = match janitor_ms {
+        Some(ms) => Some(janitor_alarm(tasks, clock, ms, me)),
+        None => None,
+    }
     while let Ok(take m) = channel.receive(inbox) {
         match take m {
             Host(take i) => {
@@ -1100,12 +1113,22 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                     let _ = channel.try_send(r, Error(Stopping))
                 }
             },
+            Janitor => {
+                janitor = None
+                if !a.halting {
+                    run_janitor(mut a)
+                    if let Some(ms) = janitor_ms {
+                        janitor = Some(janitor_alarm(tasks, clock, ms, me))
+                    }
+                }
+            },
         }
         dispatch_start(mut a)
         if a.halting && list.len(a.kids) == 0u64 {
             break
         }
     }
+    let _ = take janitor
     while let Some((_, take r)) = list.pop(mut a.unloads) {
         let _ = channel.try_send(r, Error(Stopping))
     }

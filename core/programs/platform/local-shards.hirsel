@@ -39,6 +39,8 @@ type Launch: cross {
     job: u64,
     name: String,
     backing: LaunchBacking,
+    // The host's move envelope for this start: the claim on the group's row.
+    claim: Bytes,
     sizing: PlaceSizing,
     version: u64,
     idle: u64,
@@ -227,7 +229,7 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
                         let notice = PlaceNotice(events: conn.client(events), finished: conn.client(
                             to), admitted: take start_from, job: job)
                         match start_made(take launch, take settings, take notice, tasks, net,
-                            random, shard) {
+                            shard) {
                             Ok((take stop_to, charge, take place)) => {
                                 list.push(mut running, (job, take place))
                                 StartDecided(job, Some((take stop_to, charge)))
@@ -266,15 +268,16 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
 // start's charge counts them and the place task's grant does not.
 fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch,
     take made: runner.PlaceConfig[G, H, S], take notice: PlaceNotice, tasks: Tasks, net: Net,
-    random: Random, shard: ShardPolicy) -> Result[(Client[()], u64, Task[()]), Refused] {
-    let Launch(backing: take launch_backing, sizing: sizing, version: version, idle: idle,
-        sessions: sessions, available: available, ..) = take launch
+    shard: ShardPolicy) -> Result[(Client[()], u64, Task[()]), Refused] {
+    let Launch(backing: take launch_backing, claim: take envelope, sizing: sizing, version: version,
+        idle: idle, sessions: sessions, available: available, ..) = take launch
+    let claim = launch_claim(envelope)?
     let mut config = take made
     config.backing = match take launch_backing {
         LaunchDisk(dir) => runner.disk_backing(dir),
-        LaunchBucket(take b) => runner.bucket_backing(runner_bucket(take b, net, random)),
+        LaunchBucket(take b) => runner.bucket_backing(runner_bucket(take b, net, take claim)),
         LaunchStreamedBucket(take b, take slot) => runner.streamed_bucket_backing(runner_bucket(
-            take b, net, random), take slot),
+            take b, net, take claim), take slot),
     }
     config.sizes = sizing.sizes
     config.selection = Current(version)

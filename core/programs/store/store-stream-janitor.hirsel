@@ -13,26 +13,77 @@
 // A same-pair ask whose cause is gone (the Held row or the pin was removed)
 // is `JanitorCleaned` with zero writes: a changed owner and a completed
 // cleanup are distinct outcomes.
-type JanitorClose = JanitorClosed | JanitorCleaned
+pub type JanitorClose = JanitorClosed | JanitorCleaned
+
+// One ask of the service's janitor, as `journal_janitor_asks` drains it.
+pub type JanitorAsk = host_stream.JanitorAsk
+
+// The key prefix of the Place an ask names, as its client was opened with.
+pub fn janitor_ask_prefix(ask: JanitorAsk) -> String {
+    match ask {
+        JanitorOrphanHold(_, prefix, _) => string.from(prefix),
+        JanitorStragglerPin(_, prefix, _) => string.from(prefix),
+    }
+}
+
+// The head pair the service observed when it raised the ask: the pair the host looks its
+// group's claim up under (fleet.md FLT-2 "The janitor's claim").
+pub fn janitor_ask_claim(ask: JanitorAsk) -> Result[Claim, Error] {
+    match ask {
+        JanitorOrphanHold(_, _, pair) => claim_from_pair(pair),
+        JanitorStragglerPin(_, _, pair) => claim_from_pair(pair),
+    }
+}
+
+// The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
+// slot; `None` when the ask's cause is already gone.
+fn janitor_claim(mut service: JournalService, take authority: Authority, take attempt: Bytes,
+    ask: host_stream.JanitorAsk) -> Result[Option[(Authority, StoreId, ClaimAuth)], Error] waits {
+    let store = match ask {
+        JanitorOrphanHold(store, _, _) => store,
+        JanitorStragglerPin(store, _, _) => store,
+    }
+    let expected = janitor_ask_claim(ask)?
+    let auth = ClaimAuth(expect: Some(take expected), attempt: take attempt, class: Continue)
+    if !journal_janitor_still(mut service, ask)? {
+        return Ok(None)
+    }
+    let slot = journal_reserved_slot(mut service)?
+    let attached = streamed(take authority, take slot)?
+    Ok(Some((take attached, store_key_from_rep(store), take auth)))
+}
 
 fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take authority: Authority,
     c: Clock, r: Random, options: OpenPlan, take attempt: Bytes, ask: host_stream.JanitorAsk) ->
     Result[JanitorClose, Error] waits {
-    let (store, expect_pair) = match ask {
-        JanitorOrphanHold(store, _, pair) => (store, pair),
-        JanitorStragglerPin(store, _, pair) => (store, pair),
-    }
-    let expected = claim_from_pair(expect_pair)?
-    let mut opts: OpenPlan = clone(options)
-    opts.expect = Some(store_key_from_rep(store))
-    opts.claim_auth = Some(ClaimAuth(expect: Some(take expected), attempt: take attempt,
-        class: Continue))
-    if !journal_janitor_still(mut service, ask)? {
+    let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
+        take attempt, ask)? else {
         return Ok(JanitorCleaned)
     }
-    let slot = journal_reserved_slot(mut service)?
-    let attached = streamed(take authority, take slot)?
+    let mut opts: OpenPlan = clone(options)
+    opts.expect = Some(expect)
+    opts.claim_auth = Some(take auth)
     let mut db = open_authority_funded(tasks, take attached, c, r, opts) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    close(take db)?
+    Ok(JanitorClosed)
+}
+
+// A host carries out one ask (§12.11.6 A4): `authority` is the Place's own, at the ask's
+// prefix; `input` is the opening the host starts that Place with; `attempt` is the attempt
+// of the claim on the host's row for the Place's group over the ask's pair. The open is an
+// ordinary Place open on the reserved slot, charged to the caller (§12.11.8).
+pub fn janitor_close(tasks: Tasks, mut service: JournalService, take authority: Authority, c: Clock,
+    r: Random, input: Opening, take attempt: Bytes, ask: JanitorAsk) -> Result[JanitorClose,
+    Error] waits {
+    let Some((take attached, expect, take auth)) = janitor_claim(mut service, take authority,
+        take attempt, ask)? else {
+        return Ok(JanitorCleaned)
+    }
+    let mut opening: Opening = clone(input)
+    opening.expect = Some(expect)
+    opening.claim_auth = Some(take auth)
+    let mut db = open_authority(tasks, take attached, c, r, opening) ?=> |Refusal(
         error: take problem, ..)| take problem
     close(take db)?
     Ok(JanitorClosed)

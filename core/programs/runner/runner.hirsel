@@ -100,8 +100,8 @@ pub type Listen: send = Tcp(Addr) | InProcess(Inbox[std.wsock.Dial])
 
 pub type Phase: send = Starting(Step) | Ready | Draining | Paused
 
-// A hosted Place reports the Store's identity in `PlaceReady`. An in-process
-// launcher reads it here.
+// A hosted Place reports the Store's identity and its `PlaceRead` image in `PlaceReady`.
+// An in-process launcher reads both here; `read` is empty until the Store is activated.
 pub type Status: shareable + send {
     phase: Phase,
     digest: Bytes,
@@ -110,6 +110,7 @@ pub type Status: shareable + send {
     release: Bytes,
     activation: u64,
     store_id: (u64, u64),
+    read: Bytes,
     addr: Option[Addr],
     store: store.Attention,
     upkeep: UpkeepCounts
@@ -312,7 +313,6 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         fields.target)), settings)?
     let watch = status_watch(take watching)?
     let mut current = copy_status(latest.read(status))
-    let mut opening_read: Bytes = list.new()
     current.digest = clone(fields.digest)
     current.target = string.from(fields.target)
     current.n_place = n_place
@@ -541,7 +541,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                     if let Error(_) = channel.send(control.answer, PlaceOpened(PlaceReady(
                         version: current.activation, store_hi: current.store_id.0,
                         store_lo: current.store_id.1, release: take release, ready_ns: ready_ns,
-                        read: clone(opening_read)))) {
+                        read: clone(current.read)))) {
                         return Error(Missing("host control"))
                     }
                     continue
@@ -600,7 +600,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                 let _ = channel.try_send(head_to, HeadContinue)
             },
             Activated(take release, version, identity, take read) => {
-                opening_read = take read
+                current.read = take read
                 current.release = take release
                 current.activation = version
                 current.store_id = identity
