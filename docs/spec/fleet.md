@@ -1,7 +1,7 @@
 # Fleet
 
 The [move protocol](#flt-2-move-protocol-claimauth-origin-superseded-settlement-deposed)
-defines `ClaimAuth`, `ORIGIN` and `Deposed`. See [directory Places](#flt-5-dedicated-directoryk-places-archetype-b)
+defines `ClaimAuth`, `ORIGIN`, `Deposed` and own-claim recovery. See [directory Places](#flt-5-dedicated-directoryk-places-archetype-b)
 and [membership and peer links](#membership-and-peer-links) for the built library and cluster mechanisms.
 
 Hirsel Fleet runs multi-machine workloads with the existing `hirsel` launcher and `platform`
@@ -40,11 +40,14 @@ pub type ClaimAuth: codec + key + shareable + cross { expect: Option[Claim], att
 
 - **Checked before any write.** The store checks `expect` against the head's `(epoch, holder)`
   on every iteration of the open, before any write, including before any attached-stream
-  `Held` row (§12.11). On mismatch it returns `Superseded(actual)` and writes nothing. A missing
-  or malformed auth is `Missing("claim_auth")`; there is no default.
-- **`Superseded` names the successor.** Whenever an open finds the head claimed away from its
-  pair, including on the attached path where it would otherwise return `Attached`, the answer
-  is `Superseded(actual)` for a validated successor (the same Store at this namespace).
+  `Held` row (§12.11). On mismatch it returns `Superseded(actual, origin)` and writes nothing.
+  A missing or malformed auth is `Missing("claim_auth")`; there is no default.
+- **`Superseded` names the successor and how it claimed.** Whenever an open finds the head
+  claimed away from its pair, including on the attached path where it would otherwise return
+  `Attached`, the answer is `Superseded(actual, origin)` for a validated successor (the same
+  Store at this namespace): the head's pair and the `ORIGIN` decoded from the same head bytes
+  (`None` only at a genesis head). The refusal makes no second read, so the two always
+  describe one head.
 - **Genesis and Adopt.** Genesis takes only `expect: None`. `expect: None` is otherwise
   permitted only with `class = Adopt` from an explicit local operator action on a namespace no
   Fleet manages, never from a restart, wake, retry, janitor or remote message. A Runner move
@@ -138,7 +141,8 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   (RUNNER-SPEC §14.12.2). Once a start has recorded the Store's pair past the permit's
   expected one, the permit is consumed and is never presented again: every later start of
   the group on that host (process restart, install candidate, recovery) carries
-  `Continue(expect = the recorded pair)`, and the Store copies the permit pair into the
+  `Continue(expect = the recorded pair)` under the attempt the host drew when it recorded
+  that pair ("Own-claim recovery" below), and the Store copies the permit pair into the
   new head's `ORIGIN`. `live.worker_launch` is the same rule for a `live.Worker`: it
   opens a Place under the `Permit` or `Continue` in a launch's envelope and opens nothing
   for an empty one. Law `fleet_move_deposes_previous_holder` moves a deployed Place to a
@@ -173,23 +177,134 @@ pub fn place_head(mut client: std.object.Client, expect: Option[store.StoreId], 
 - A Runner-served Place moves this way while its previous holder still serves: the previous
   holder's next commit is not acknowledged, and its restart under its own pair ends `Deposed`.
 
-### Deposed end cause and the three stale-open races
+### Deposed end cause
 
-Runner adds one end cause, `Deposed(store.Claim)`, answered to the host as
-`PlaceDeposed(epoch, holder)`. Only an open refused `Superseded(actual)` ends `Deposed(actual)`,
-because only it names the successor. A running writer's `Fenced(e)` names no holder and stays an
-ordinary error; the host's next launch with the same auth is refused `Superseded(actual)` before
-any write and ends `Deposed`. The platform parks the assignment on `PlaceDeposed` and starts no
-restart. Even if the end report is lost, a retry still names the old `expect` and is refused
-again.
+Runner adds one end cause, `Deposed(store.Claim, Option[store.Origin])`, answered to the host
+as `PlaceDeposed(epoch, holder, origin)`. Only an open refused `Superseded(actual, origin)` ends
+`Deposed(actual, origin)`, because only it names the successor. A running writer's `Fenced(e)`
+names no holder and stays an ordinary error; the host's next launch with the same auth is
+refused `Superseded` before any write and ends `Deposed`. On `PlaceDeposed` the platform
+applies the own-claim rule below: it either records the head's pair as the group's own, or
+parks the assignment and starts no restart. Even if the end report is lost, a retry still
+names the old `expect`, is refused again with the same pair and `ORIGIN`, and reaches the same
+decision.
+
+### Own-claim recovery (the claim window)
+
+Specified, not built. A start claims the head before the host records its `PlaceOpened`. If
+the child, the host or the machine is lost in between, the head is at `(e + 1, h')` while the
+host's row still names `(e, h)`. The next start is refused `Superseded`. The pair alone cannot
+tell the host's own lost claim from a successor's on another host, so the host decides from
+the attempt in `ORIGIN`.
+
+**The group's claim.** A group's row holds exactly one claim, and every serving start of the
+group presents it and nothing else:
+
+- the move's `Permit`, as Fleet issued it, until the host records a pair past the permit's
+  expected one (`GroupRow.moved`);
+- otherwise `Continue(expect = the recorded pair, attempt = a)`, where `a` is 16 bytes the
+  host draws from `Random` in the transaction that records the pair (`GroupRow.store_claim`,
+  `GroupRow.claim_attempt`). Every start over that pair carries the same `a`, as every start
+  under one permit carries the permit's attempt. Holders stay fresh per physical open, so two
+  starts with one attempt never write equal head bytes.
+
+The attempt is not derived from the group's incarnation and generation, or from any other
+counter. Two hosts that each run group `a` at incarnation 1 count the same generations, so
+derived attempts would be equal on both.
+
+**The rule.** When a start that presented claim `c` reports
+`PlaceDeposed(epoch, holder, Some(origin))`, the host adopts the pair only when both hold:
+
+- `origin.class == c.class`;
+- `origin.attempt == c.attempt`.
+
+The Store ID was already checked by the open (`o.expect`, RUNNER-SPEC §14.5), and a head of
+another Store is `Foreign`, never `Superseded`. To adopt, one host transaction rechecks the
+group's incarnation and that the row's claim is still `c`, records `(epoch, holder)` as the
+group's pair for that start's generation, draws a fresh attempt for it, and clears a `Permit`
+the pair is past. The start's end then launches the next generation at once under
+`Continue(expect = (epoch, holder))`. The refused start is not counted unsuccessful
+(RUNNER-SPEC §14.5): it reported what the lost `PlaceOpened` would have. Anything else parks
+`Deposed`, including `origin = None`, and only a fresh `Permit` from the controller or an
+operator action moves the group again.
+
+Adopting writes nothing to the bucket and grants nothing. It changes only the pair the host's
+next `Continue` expects, and the head CAS still decides that claim.
+
+**Why it is safe.** Assume attempts are unique: Fleet draws one per permit and hands a permit
+to one node; a host draws one per recorded pair and keeps it in its catalog. Hosts present
+only the claim on their row.
+
+- **I1.** A head whose `ORIGIN` names attempt `x` was installed at `ORIGIN.epoch` by a claim
+  that carried `x`, and no claim has applied since. A claim writes `ORIGIN` with its own
+  attempt and the new epoch, same-epoch writes copy it byte for byte, and
+  `ORIGIN.epoch == HEAD.epoch` (O3).
+- **I2.** Every pair on a host's row was installed by a claim of that host's own start of
+  that group. A pair enters the row from a start's `PlaceOpened`, which reports the claim
+  that start made, or by the rule. By I1 and uniqueness the rule admits only a head that a
+  start of this group on this host installed with `c`, and that no one has claimed since.
+- **I3.** So a `Continue` from a host replaces only a pair that host's own start installed.
+  A pair installed on another host is replaced only under a `Permit`, which Fleet alone
+  issues under Rule F1.
+
+An adoption therefore reaches the state the host would hold had the lost `PlaceOpened` been
+recorded just before the child ended. Every later step is one that the execution without the
+crash also allows. By I1 the adopted epoch is `c.expect.epoch + 1`: a refused start writes
+nothing, so the head moves at most one of the host's own claims past the recorded pair.
+
+- **Race 2 (a moved Place).** After `B` won `(e + 1, h_B)` under permit `X`, the head's
+  `ORIGIN` names `X.attempt` with class `Permit`, and after `B`'s restarts it names an attempt
+  `B` drew. `A`'s row holds a `Continue` with an attempt `A` drew, or a permit that is not
+  `X`. Neither matches, at any later epoch, so `A` parks.
+- **Race 1.** `B`'s delayed permit `X` meets `C`'s head, whose `ORIGIN` names `C`'s permit.
+  `B` parks. If `B`'s own earlier start under `X` installed the head and nothing has claimed
+  since, the rule adopts it; that is the case `settle_permit` answers `HeadWon(e + 1)`.
+- **Race 3.** A janitor draws its own attempt and has no row. It adopts nothing: refused
+  `Superseded`, it writes nothing, as before.
+- **Race 4 and settlement.** The rule reads the head and changes no head bytes.
+  `settle_permit` reads `permit_epoch` and `permit_attempt`, which a `Continue` copies.
+- **A permit issued in the window.** Fleet may authorize `X'` over `(e + 1, h')` while the
+  host has not yet adopted it. `X'` and the host's `Continue` then share one `expect` and the
+  head CAS admits one: the loser is `HeadDead`, or `Superseded` by a `Permit` that is not its
+  own, which parks.
+- **Host restart and reboot.** The claim is a catalog row, so it survives a host restart, a
+  launcher loss and a reboot, and the next host incarnation applies the same rule. The node
+  incarnation is not part of the attempt, so its reuse cannot matter.
+- **A lost catalog** has no row and no attempt. The host adopts nothing and opens the Store
+  only under a new `Permit` or an operator's `Adopt`.
+- **A catalog restored from an older copy** holds an older pair and its attempt. The rule
+  matches only while the head is still at the epoch that attempt installed, where adopting
+  is correct. Past it, the head names a later attempt the copy does not hold, and the group
+  parks.
+
+**Laws the implementation adds**, as cases in `core/programs/fleet/move_laws.hirsel` beside
+`fleet_moved_place_restarts_under_continue`, with the Store half in L101
+(`bucket_claim_auth_laws.hirsel`):
+
+- *Window recovered.* A moved Place's restart claims epoch 3 and its `PlaceOpened` never
+  reaches the host. The next start is refused and reports the head's `ORIGIN`; the host
+  adopts `(3, h')`; the start after it claims epoch 4 with class `Continue` and permit pair
+  `(2, the move's attempt)`, and every key acknowledged before the crash reads back there.
+  The same holds when the lost report is the move's first start under its `Permit`
+  (adopted at epoch 2, served at epoch 3).
+- *Moved Place never reclaimed.* Node 1 and node 2 both run group `a` at incarnation 1 with
+  equal generation counters. After the move to node 2 and one restart there (head at epoch 3,
+  class `Continue`), node 1's start is refused, parks `Deposed`, issues no PUT, and the head
+  is byte-identical afterwards.
+- *L101.* The `ORIGIN` in cases (a), (b) and (e)'s `Superseded` equals the `ORIGIN` of the
+  head the refusal read.
+
+### The three stale-open races
 
 Together, `ClaimAuth`, `ORIGIN` and `Deposed` close all three stale-open races and the lost-`H`
 window:
 
 1. **Delayed `A -> B` move after `C` wins.** `B`'s delayed command names `expect = (e, h_A)`
-   while the head is `(e + 1, h_C)`; Store returns `Superseded((e + 1, h_C))` before any write.
+   while the head is `(e + 1, h_C)`; Store returns `Superseded((e + 1, h_C), origin)` before
+   any write, and `origin` names `C`'s claim, so `B` parks.
 2. **Deposed local retry duel.** `A`'s local supervisor retries with `expect = (e, h_A)` after
-   `B` won `(e + 1, h_B)`; Store refuses `Superseded` and `Deposed` parks `A`'s assignment.
+   `B` won `(e + 1, h_B)`; Store refuses `Superseded`, the head's `ORIGIN` names no claim of
+   `A`'s, and `Deposed` parks `A`'s assignment.
 3. **Attached-stream janitor claiming back a moved Place.** `A`'s janitor ask carries the
    StoreId and the pair `(e, h_A)` its service observed, and opens with
    `Continue(expect = (e, h_A))`; if `H` already installed `(e + 1, h_B)`, the janitor fails
