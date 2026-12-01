@@ -1041,7 +1041,10 @@ the stream matches a needle. Its steps and its bytes do not.
   charge, 25 bytes for each byte of the class's needle bound (a matcher node and its
   linking slot), and for `redactor` 1024 bytes of the matcher's root and the 24576 bytes
   of the hold-back as well. The steps, the charge and `c` come from the class alone, so
-  two secrets of one class cost the same whatever their lengths. A class too large for
+  two secrets of one class cost the same whatever their lengths. Below 4090 the charge is
+  therefore 625 bytes per class byte: `redactor` on `redact(2048)` is charged 1,305,600 bytes,
+  and every secret a redactor holds pays its own class, so a `derive_base64` child added
+  beside its parent costs its own, larger class again. A class too large for
   the host to reserve its matcher stops the run with `HostMemory`.
 - `Invalid` as a delivery, with the charge refunded: the secret has no line of 6 bytes.
   This tells the holder that much about the secret; a redactor that took such a secret
