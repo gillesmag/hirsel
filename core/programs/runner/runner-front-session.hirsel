@@ -2,18 +2,26 @@
 // Bytes in a batch belong to consecutive (session, length) rows.
 const FRONT_CONTROL_HANDLE: u64 = 18446744073709551615u64
 
-// In-process owners exchange the same length-prefixed frames on a one-item
-// channel per direction. Creating this pair needs no network grant.
-type FrontLink: send = Connected(Socket) | LocalLink(Receiver[Bytes], Sender[Bytes])
+// A Front in another Unit of this process exchanges the same length-prefixed frames
+// on one connection per direction (CONC-17). Each end holds the inbox it made.
+type FrontLink: send = Connected(Socket) | LocalLink(Inbox[Bytes], core.Client[Bytes])
 
-type FrontInput: send = Stream(ReadHalf) | Mail(Receiver[Bytes])
+type FrontInput: send = Stream(ReadHalf) | Mail(Inbox[Bytes])
 
-type FrontOutput: send = Stream(WriteHalf) | Mail(Sender[Bytes])
+type FrontOutput: send = Stream(WriteHalf) | Mail(core.Client[Bytes])
 
-fn local_front_link() -> (FrontLink, FrontLink) {
-    let (out_a, in_b): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
-    let (out_b, in_a): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
-    (LocalLink(take in_a, take out_a), LocalLink(take in_b, take out_b))
+// One frame with its length prefix, at the 8-byte granule a crossing list is charged at.
+fn front_link_room(frame: u64) -> u64 {
+    int.saturating_add(frame, 16u64)
+}
+
+// What one end admits for the connection it receives on.
+fn front_link_bytes(frame: u64) -> u64 {
+    int.saturating_add(64u64 + bytes[Bytes], front_link_room(frame))
+}
+
+fn front_link_inbox(frame: u64) -> Result[(core.Client[Bytes], Inbox[Bytes]), Capacity] {
+    conn.new(1u64, bytes front_link_room(frame))
 }
 
 fn split_front_link(take link: FrontLink) -> (FrontInput, FrontOutput) {
@@ -30,7 +38,7 @@ fn next_front_frame(mut input: FrontInput, maximum: u64) -> Option[Bytes] waits 
     match input {
         Stream(mut reader) => read_frame(mut reader, maximum, Never),
         Mail(from) => {
-            let Ok(take item) = channel.receive(from) else {
+            let Ok(take item) = conn.receive(from) else {
                 return None
             }
             let mut frame = take item
@@ -59,7 +67,7 @@ fn write_front_frame(mut output: FrontOutput, body: Bytes, maximum: u64) -> bool
             let mut frame: Bytes = list.with_capacity(4u64 + n)
             std.codec.put_u32(mut frame, int.narrow(n))
             list.append(mut frame, body)
-            match channel.send(to, take frame) {
+            match conn.send(to, take frame) {
                 Ok(()) => true,
                 Error(_) => false
             }

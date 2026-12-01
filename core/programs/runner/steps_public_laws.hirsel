@@ -182,7 +182,7 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
         clone(options.settings)
     }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, schema: code.describe(
         law_schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+        1048576u64), listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
         wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
         idle: None, http: None, members: None)

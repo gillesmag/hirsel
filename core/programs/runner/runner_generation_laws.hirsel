@@ -581,7 +581,7 @@ fn regen_law_mint(c: Clock, _h: (), _call: ()) -> Result[Clock, Capacity] {
 }
 
 type RegenLawServe: send {
-    intake: FrontIntake,
+    intake: FrontSource,
     tasks: Tasks,
     clock: Clock,
     head: Sender[HeadInput],
@@ -648,7 +648,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         port: 0u16), 2u16))
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[Clock]]], Receiver[SessionPool[
         WireSession[Clock]]]) = channel.new(1u64)
-    let serving = task.spawn(tasks, bytes 12582912u64, RegenLawServe(intake: ProvidedListener(
+    let serving = task.spawn(tasks, bytes 12582912u64, RegenLawServe(intake: ProvidedBound(
         take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
         config), calls: grant_calls_of(grants), pool: take pool_to), regen_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))

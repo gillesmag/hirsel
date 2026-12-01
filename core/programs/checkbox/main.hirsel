@@ -192,7 +192,7 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: session,
         max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), publisher_bytes: Some(
-        67108864u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+        67108864u64), listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
         grace_ms: STOP_GRACE_MS), triggers: None, idle: None, http: None, members: None)
 }
@@ -201,7 +201,7 @@ fn serving(take setup: runner.PlaceSetup[(), Handles], a: Args) -> Result[runner
     Handles, ()], Exit] {
     let mut p = take setup
     let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a)?
-    p.listen = Tcp(listen)
+    p.listen = Network(listen)
     p.proxies = take proxies
     p.session.socket = std.wsock.defaults(take origin)
     let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,

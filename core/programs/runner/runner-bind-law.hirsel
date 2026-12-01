@@ -137,7 +137,7 @@ fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
         probe_place), n_place: N_PLACE, schema: code.describe(ping_schema), session: session,
-        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
+        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
         std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock, random: random,
         telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
         take binding), grants: Some(take grants), triggers: Some(runner.TriggerConfig(
@@ -536,7 +536,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
         1u64)
     let serving_disk = task.spawn(tasks, bytes 67108864u64, AdmissionDisk(port: take port,
         gates: take arms, clock: time), admission_disk)
-    let (dialer, dials) = result.unwrap(std.wsock.dials(2u64))
+    let (local, dialing) = result.unwrap(runner.local_listen())
     let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
     let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop,
@@ -545,8 +545,8 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
         backing: runner.disk_backing(dir), sizes: clone(base.sizes), selection: Current(0u64),
         place: code.describe(denying_place), n_place: N_PLACE, schema: code.describe(schema),
         session: clone(base.session), max_sessions: 3u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: InProcess(take dials), net, tasks, clock: time,
-        random, telemetry: trace_sink, stop, wire: Some(runner.wire(code.describe(latched_binding),
+        publisher_bytes: Some(1048576u64), listen: take local, net, tasks, clock: time, random,
+        telemetry: trace_sink, stop, wire: Some(runner.wire(code.describe(latched_binding),
         65536u64, runner.DEFAULT_STEPS)), grants: Some(runner.Grants(attempt: None, call: None,
         claim: None, bind: Some(runner.Mint(seed: take latch, mint: latch_grant,
         mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))), triggers: None, idle: None,
@@ -559,6 +559,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
             _ => return Error("Place failed to open"),
         }
     }
+    let dialer = result.unwrap(conn.receive(dialing))
     let connected = result.unwrap(std.wsock.local_client(dialer, base.session.socket, time, random))
     let std.wsock.Connected(reader: take read, writer: take w, outgoing: take out, ..) =
         take connected
@@ -945,9 +946,9 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_si
         1u64)
     let disk = task.spawn(t, bytes 67108864u64, AdmissionDisk(port: take port, gates: take arms,
         clock: c), admission_disk)
-    let (dialer, intake) = result.unwrap(std.wsock.dials(1u64))
+    let (local, dialing) = result.unwrap(runner.local_listen())
     let mut cfg = forced_config(dir, c, r, t, n, trace_sink)
-    cfg.listen = InProcess(take intake)
+    cfg.listen = take local
     cfg.stop.lag_ms = 0u64
     cfg.stop.grace_ms = 3000u64
     if mark == 9u8 {
@@ -962,6 +963,7 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_si
             _ => return Error("pending-open fixture failed to open"),
         }
     }
+    let dialer = result.unwrap(conn.receive(dialing))
     let (arm, held): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
     result.unwrap(channel.send(gates, take arm))
     let peer = result.unwrap(std.wsock.local_client(dialer, socket, c, r))
@@ -1130,11 +1132,11 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
         startup: None, backing: runner.disk_backing(dir), sizes: take sizes, selection: Current(
         0u64), place: code.describe(watch_close_place), n_place: N_PLACE, schema: code.describe(
         schema), session: session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: t, clock: c, random: r,
-        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), wire: Some(
-        runner.watched_wire(code.describe(watch_close_identity), code.describe(watch_close_live),
-        65536u64, runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None,
-        http: None, members: None)
+        1048576u64), listen: Network(std.net.localhost(0u16)), net: n, tasks: t, clock: c,
+        random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64),
+        wire: Some(runner.watched_wire(code.describe(watch_close_identity), code.describe(
+        watch_close_live), 65536u64, runner.DEFAULT_STEPS)), grants: Some(take grants),
+        triggers: None, idle: None, http: None, members: None)
     let socket: std.wsock.Config = clone(cfg.session.socket)
     let (running, halt, phases, status) = start_managed(t, take cfg, false)
     loop {

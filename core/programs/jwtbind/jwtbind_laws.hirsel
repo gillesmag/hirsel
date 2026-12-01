@@ -581,7 +581,7 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Resu
         startup: None, backing: runner.memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(mac_place), n_place: 1048576u64,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
         grace_ms: 1000u64), wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES,
         BIND_STEPS)), grants: Some(take given), triggers: None, idle: None, http: None,
@@ -840,7 +840,7 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: 
         startup: None, backing: runner.memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(default_place), n_place: 1048576u64,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: clock, random: r, telemetry: trace_sink, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(default_bound),
         BIND_BYTES, BIND_STEPS)), grants: Some(take given), triggers: None, idle: None, http: None,

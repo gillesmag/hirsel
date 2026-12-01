@@ -93,11 +93,6 @@ pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(s
 
 pub type Step: send = Recovering | Activating | Publishing | Listening(Addr)
 
-// Where a place takes its sessions (RUNNER-SPEC §14.11). `Tcp` binds a listener and
-// reports `Listening`; `InProcess` binds nothing and takes dials from the inbox, whose
-// client the in-process host hands out through its lease. Both reach the same owner.
-pub type Listen: send = Tcp(Addr) | InProcess(Inbox[std.wsock.Dial])
-
 pub type Phase: send = Starting(Step) | Ready | Draining | Paused
 
 // A hosted Place reports the Store's identity and its `PlaceRead` image in `PlaceReady`.
@@ -634,22 +629,17 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                     },
                 }
             } else {
-                let source: FrontIntake = match replace(mut listening, None) {
-                    Some(Tcp(at)) => match host.listen(net, at, 128u16) {
-                        Ok((take listener, address)) => {
-                            current.addr = Some(address)
-                            publish_phase(status, watch, observer, mut current, Starting(Listening(
-                                address)))?
-                            NetworkListener(take listener)
-                        },
-                        Error(problem) => {
-                            start_failure = Some(Listen(problem))
-                            let _ = channel.try_send(head_to, HeadClose)
-                            continue
-                        },
-                    },
-                    Some(InProcess(take dials)) => LocalDials(take dials, clone(
-                        wire_config.socket)),
+                let made: Result[(core.Client[Result[Addr, NetError]], Inbox[Result[Addr,
+                    NetError]]), Capacity] = conn.new(1u64, bytes 0u64)
+                let Ok((take address_to, take addressed)) = take made else {
+                    start_failure = Some(Missing("Front start answer"))
+                    let _ = channel.try_send(head_to, HeadClose)
+                    continue
+                }
+                let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
+                    Some(Network(at)) => (BindAddress(net, at, take address_to), true),
+                    Some(Local(take dialing)) => (LocalOpens(limit + 1u64 + app_sockets,
+                        local_socket(wire_config.socket), take dialing), false),
                     None => {
                         let _ = channel.try_send(head_to, HeadClose)
                         continue
@@ -658,6 +648,23 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                 match start_shared_front(take source, limit, wire_config, tasks, clock,
                     shared_routes) {
                     Ok((take intake, take owner, take app_front)) => {
+                        if binds {
+                            match conn.receive(addressed) {
+                                Ok(Ok(address)) => {
+                                    current.addr = Some(address)
+                                    publish_phase(status, watch, observer, mut current, Starting(
+                                        Listening(address)))?
+                                },
+                                take refused => {
+                                    start_failure = Some(match take refused {
+                                        Ok(Error(problem)) => Listen(problem),
+                                        _ => Missing("Front Unit"),
+                                    })
+                                    let _ = channel.try_send(head_to, HeadClose)
+                                    continue
+                                },
+                            }
+                        }
                         _front_owner = Some(take owner)
                         if let Some(mut pending) = serve_http {
                             pending.front = take app_front
@@ -1948,13 +1955,6 @@ fn copy_bytes(b: Bytes) -> Result[Bytes, store.Error] {
     let mut out: Bytes = list.new()
     list.append(mut out, b)
     Ok(take out)
-}
-
-fn be_word(mut raw: Bytes, value: u64, width: u64) -> Result[(), Capacity] {
-    for i in 0u64 .. width {
-        list.push(mut raw, int.truncate(value >> int.truncate(8 * (width - 1 - i))))
-    }
-    Ok(())
 }
 
 type Effect = OrdinaryDecision(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)

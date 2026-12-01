@@ -13,7 +13,7 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
     PlaceConfig(startup: None, backing: take disk, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(empty_place), n_place: 262144u64,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
         http: None, members: None)

@@ -24,7 +24,7 @@ fn app_http_law_mint(_seed: (), _h: SseLawTables, _request: ()) -> Result[(), Ca
 }
 
 fn http_law_front(take listener: Listener, tasks: Tasks, clock: Clock, cfg: std.http.Config) -> (
-    std.http_front.Front, LocalHttpFront) {
+    std.http_front.Front, LocalHttpFront) waits {
     result.unwrap(local_http_front(take listener, tasks, clock, cfg, FrontFunding(
         frame_limit: 16384u64, row_bytes: 16356u64, group_bytes: 4194304u64,
         reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))
@@ -50,7 +50,7 @@ fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: Plac
         selection: Current(0u64), place: code.describe(app_http_law_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(sse_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
-        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(std.net.localhost(
         0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
         grace_ms: 2000u64), wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)),
         grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
@@ -457,26 +457,29 @@ fn run_sharded_law(take job: ShardedLawRun) -> Result[Ended, StartError] waits {
 @test
 fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
-    let (dialer, dials) = result.unwrap(std.wsock.dials(16u64))
+    let (take listen, take dialing) = result.unwrap(local_listen())
     let mut config = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()),
         trace_sink)
-    config.listen = InProcess(take dials)
+    config.listen = take listen
     let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config)
     let made = activate(config)
     let (events, inbox): (core.Client[PlaceEvent], Inbox[PlaceEvent]) = result.unwrap(conn.new(8u64,
         bytes 65536u64))
     let (stopping, halt): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
     let job = ShardedLawRun(made: take made, config: take config, stop: take halt,
-        observer: StatusObserver(job: 1u64, to: take events, dialer: take dialer))
+        observer: StatusObserver(job: 1u64, to: take events, dialing: take dialing))
     let running = task.spawn(tasks, bytes need, take job, run_sharded_law)
     let mut ready = false
+    // The Front ends when its last dialer goes, so the law holds the one Ready hands it.
+    let mut _dialer: Option[std.wsock.Dialer] = None
     while !ready {
         let Ok(take seen) = conn.receive(inbox) else {
             break
         }
-        if let StatusChanged(_, image, _) = seen {
+        if let StatusChanged(_, image, take dial) = take seen {
             if let Ready = status_of_image(image).phase {
                 ready = true
+                _dialer = take dial
             }
         }
     }

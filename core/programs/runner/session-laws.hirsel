@@ -582,7 +582,7 @@ type ReclaimLawPeer {
 }
 
 type ReclaimLawServe: send {
-    intake: FrontIntake,
+    intake: FrontSource,
     tasks: Tasks,
     clock: Clock,
     head: Sender[HeadInput],
@@ -751,7 +751,7 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let network = task.spawn(tasks, bytes 1048576u64, (take port, time), reclaim_law_net)
     let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
         port: 0u16), 2u16))
-    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(intake: ProvidedListener(
+    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(intake: ProvidedBound(
         take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
         config)), reclaim_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))

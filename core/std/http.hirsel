@@ -249,7 +249,7 @@ pub fn valid_authority(b: Bytes) -> bool {
     http_connection_fields.valid_authority(b)
 }
 
-pub type Config: shareable + send {
+pub type Config: cross + shareable + send {
     ingress: List[net.Prefix],
     sockets_max: u64,
     http_max: u64,

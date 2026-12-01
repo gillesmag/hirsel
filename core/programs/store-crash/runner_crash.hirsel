@@ -133,10 +133,10 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: N_PLACE, schema: declared, session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
-            0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None,
-            http: None, members: None)
+            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
+            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            triggers: None, idle: None, http: None, members: None)
         Ok(take config)
     }
     let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
@@ -163,10 +163,10 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: n_place, schema: code.describe(schema), session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
-            0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None,
-            http: None, members: None)
+            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
+            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            triggers: None, idle: None, http: None, members: None)
         Ok(take config)
     }
     let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
@@ -787,7 +787,7 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(d), sizes: clone(existing.settings), selection: take chosen,
         place: placing, n_place: N_PLACE, schema: code.describe(schema), session: wire,
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
+        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
         std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
         runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
@@ -912,7 +912,7 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         take supplied_store
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(
         lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()),
         grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,

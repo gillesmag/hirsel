@@ -48,7 +48,7 @@ fn sfu_place(c: Clock, random: Random, tasks: Tasks, net: Net, take seats: Sende
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(sfu_room),
         n_place: 1048576u64, schema: code.describe(sfu_schema), session: config, max_sessions: 8u64,
-        proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Network(std.net.localhost(
         0u16)), net, tasks, clock: c, random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 1u64,
         grace_ms: 1000u64), wire: Some(runner.wire(code.describe(sfu_bound), 4096u64, 65536u64)),
         grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(runner.Mint(

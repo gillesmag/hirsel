@@ -50,7 +50,7 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Install(runner.fate.none()), place: place_fn,
         n_place: N_PLACE, schema: schema_fn, session: local_wire(), max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
         0u16)), net: supplied.net, tasks: supplied.tasks, clock: supplied.clock,
         random: supplied.random, telemetry: supplied.telemetry, stop: stop, wire: Some(
         local_test_wire()), grants: Some(local_test_bind_grants()), triggers: None, idle: None,
@@ -803,7 +803,7 @@ fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks:
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(budget_place), n_place: 262144u64,
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
         http: None, members: None)
@@ -1127,13 +1127,11 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
         Error(Failed(field)) if field == "host.units" => (),
         _ => return Error("local: zero units must name host.units"),
     }
-    for (dials, extra, field) in[(0u64, 1u64, "host.shards.dials"), (18446744073709551615u64, 1u64,
-        "host.shards.dials"), (1u64, 0u64, "host.shards.place_task_bytes"), (1u64, SHARD_SHARE +
-        1u64, "host.shards.place_task_bytes")] {
-        let invalid = local.Settings(shards: Some(local.ShardSettings(dials: Some(dials),
-            place_task_bytes: Some(extra))), backing: Some(DiskBacking), place_bytes: Some(
-            SHARD_SHARE), units: Some(1), sessions: Some(1), journal: Some(Standalone),
-            host: platform.settings(Some(1), None))
+    for (extra, field) in[(0u64, "host.shards.place_task_bytes"), (SHARD_SHARE + 1u64,
+        "host.shards.place_task_bytes")] {
+        let invalid = local.Settings(shards: Some(local.ShardSettings(place_task_bytes: Some(
+            extra))), backing: Some(DiskBacking), place_bytes: Some(SHARD_SHARE), units: Some(1),
+            sessions: Some(1), journal: Some(Standalone), host: platform.settings(Some(1), None))
         let Error(Failed(named)) = local.host_bytes(disk_options(), take invalid) else {
             return Error(string.from(field))
         }

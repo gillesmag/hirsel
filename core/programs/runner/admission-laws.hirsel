@@ -1122,7 +1122,7 @@ type StormFront: send {
     random: Random
 }
 
-fn storm_wire(take job: (StormFront, FrontIntake, Sender[ServeInput], Receiver[ServeInput])) waits {
+fn storm_wire(take job: (StormFront, FrontSource, Sender[ServeInput], Receiver[ServeInput])) waits {
     let (take front, take intake, take to, take inbox) = take job
     let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
     let binds = ingress_fixture.bind_task(front.tasks)
@@ -1195,14 +1195,17 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     let address = std.net.localhost(0u16)
     let (take ws, ws_addr) = result.unwrap(host.listen(net, address, 8u16))
     let (take http, http_addr) = result.unwrap(host.listen(net, address, 8u16))
-    let (dialer, dials) = result.unwrap(std.wsock.dials(3u64))
+    let (dialing, dialed): (core.Client[std.wsock.Dialer], Inbox[std.wsock.Dialer]) = result.unwrap(
+        conn.new(1u64, bytes 0u64))
     let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
     let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), NetworkListener(take ws),
+    let ws_task = task.spawn(tasks, bytes 67108864u64, (front(), BoundListener(take ws),
         channel.sender(ws_to), take ws_in), storm_wire)
-    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), LocalDials(take dials, clone(
-        storm_wire_config().socket)), channel.sender(dial_to), take dial_in), storm_wire)
+    let dial_task = task.spawn(tasks, bytes 67108864u64, (front(), LocalOpens(3u64, local_socket(
+        storm_wire_config().socket), take dialing), channel.sender(dial_to), take dial_in),
+        storm_wire)
+    let dialer = result.unwrap(conn.receive(dialed))
     let http_task = task.spawn(tasks, bytes 33554432u64, (front(), take http, take stop),
         storm_http)
     let config = storm_wire_config()

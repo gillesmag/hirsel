@@ -1,0 +1,272 @@
+// Module runner (Front start): where a place's Front takes its clients, what funds it, and
+// how a generation starts it as its own Unit or, for a provided Net, beside the Place.
+// Where a place's Front takes its clients (RUNNER-SPEC §14.11). `Network` has the Front
+// bind the address, and the place reports `Listening` with the bound one. `Local` binds
+// nothing: the Front makes the dial connection and answers its dialer on the client.
+// A place has no listener: both reach it over the Front's one multiplexed connection.
+pub type Listen: send = Network(Addr) | Local(core.Client[std.wsock.Dialer])
+
+/// A `Local` listen and the inbox its Front answers the dialer on once the place starts.
+pub fn local_listen() -> Result[(Listen, Inbox[std.wsock.Dialer]), Capacity] {
+    let made: Result[(core.Client[std.wsock.Dialer], Inbox[std.wsock.Dialer]), Capacity] = conn.new(
+        1u64, bytes 0u64)
+    let (take to, take dialing) = made?
+    Ok((Local(take to), take dialing))
+}
+
+/// Independent reservations for the Front and its connection to this Place.
+/// frame_limit bounds one message of the link; row_bytes bounds what one exchange
+/// or raw upgrade may have in flight.
+pub type FrontFunding: shareable + send {
+    frame_limit: u64,
+    row_bytes: u64,
+    group_bytes: u64,
+    reader_bytes: u64,
+    writer_bytes: u64,
+    service_bytes: u64,
+}
+
+/// The local host keeps these tasks for the group's lifetime. Closing the owner
+/// cancels and joins them, including readers and writers for accepted clients.
+pub opaque type LocalHttpFront {
+    group: Task[Result[(), NetError]],
+    sessions: FrontTasks,
+}
+
+// What the Front's Unit opens for clients: it binds the address and answers the bound
+// one, takes a listener its host bound, or makes the local dial connection and hands
+// the dialer out. An inbox stays in the Unit that made it (CONC-17).
+type FrontSource: cross = BindAddress(Net, Addr, core.Client[Result[Addr, NetError]])
+    | BoundListener(Listener) | ProvidedBound(Listener) | LocalOpens(u64, LocalSocket, core.Client[
+    std.wsock.Dialer])
+
+// A local open comes from this process, so its socket limits cross as numbers and the
+// Front applies the native origin policy (an `OriginPolicy` holds an `Arc`).
+type LocalSocket: cross {
+    max_frame: u64,
+    upgrade_ms: u64,
+    hello_ms: u64,
+    pending_max: u64,
+    close_ms: u64,
+    idle_ms: u64,
+}
+
+fn local_socket(c: std.wsock.Config) -> LocalSocket {
+    LocalSocket(max_frame: c.max_frame, upgrade_ms: c.upgrade_ms, hello_ms: c.hello_ms,
+        pending_max: c.pending_max, close_ms: c.close_ms, idle_ms: c.idle_ms)
+}
+
+type LocalFrontStart: cross {
+    source: FrontSource,
+    place: core.Client[Bytes],
+    ready: core.Client[core.Client[Bytes]],
+    tasks: Tasks,
+    clock: Clock,
+    config: std.http.Config,
+    limits: GroupLimits,
+}
+
+// The root of the Front's Unit. It makes its end of the link first, so the Place
+// learns of a Unit that could not start by the closed `ready` connection.
+fn run_local_http_front(take seed: LocalFrontStart) -> Result[(), NetError] waits {
+    let LocalFrontStart(source: take source, place: take place, ready: take ready, tasks, clock,
+        config: take cfg, limits) = take seed
+    let (take to_front, take from_place) = match front_link_inbox(limits.frame) {
+        Ok(take pair) => take pair,
+        Error(_) => return Error(Exhausted),
+    }
+    // A local Front answers its dialer before its link, so a place that has its Front has
+    // a dialer to publish.
+    let intake: FrontIntake = match take source {
+        BindAddress(network, at, take reply) => match host.listen(network, at, 128u16) {
+            Ok((take listener, address)) => {
+                let _ = conn.send(reply, Ok(address))
+                NetworkListener(take listener)
+            },
+            Error(problem) => {
+                let _ = conn.send(reply, Error(problem))
+                return Error(problem)
+            },
+        },
+        BoundListener(take listener) => NetworkListener(take listener),
+        ProvidedBound(_) => return Error(Reset),
+        LocalOpens(opens, socket, take reply) => {
+            let (take dialer, take dials) = match std.wsock.dials(opens) {
+                Ok(take pair) => take pair,
+                Error(_) => return Error(Exhausted),
+            }
+            let _ = conn.send(reply, take dialer)
+            let mut local = std.wsock.defaults(std.http_origin.native_origin())
+            local.max_frame = socket.max_frame
+            local.upgrade_ms = socket.upgrade_ms
+            local.hello_ms = socket.hello_ms
+            local.pending_max = socket.pending_max
+            local.close_ms = socket.close_ms
+            local.idle_ms = socket.idle_ms
+            LocalDials(take dials, take local)
+        },
+    }
+    if let Error(_) = conn.send(ready, take to_front) {
+        return Error(Reset)
+    }
+    run_front_group(take intake, LocalLink(take from_place, take place), tasks, clock, take cfg,
+        limits, None, None)
+}
+
+/// Start the local host's ingress on its bound listener. Only the exchange
+/// receiver and the route publication sender enter the HTTP Place.
+pub fn local_http_front(take listener: Listener, tasks: Tasks, clock: Clock,
+    config: std.http.Config, funding: FrontFunding) -> Result[(std.http_front.Front,
+    LocalHttpFront), StartError] waits {
+    let (take place_link, take group) = local_front_group(BoundListener(take listener), tasks,
+        clock, config, funding)?
+    let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
+        channel.new(config.sockets_max)
+    let (take routes, _, take sessions) = start_front_transport(take place_link, tasks, 1u64,
+        config.sockets_max, funding, Router(take to))?
+    let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
+    Ok((take http, LocalHttpFront(group: take group, sessions: take sessions)))
+}
+
+type ProvidedFrontStart: send {
+    listener: Listener,
+    link: FrontLink,
+    tasks: Tasks,
+    clock: Clock,
+    config: std.http.Config,
+    limits: GroupLimits,
+}
+
+fn run_provided_front(take seed: ProvidedFrontStart) -> Result[(), NetError] waits {
+    let ProvidedFrontStart(listener: take listener, link: take link, tasks, clock, config: take cfg,
+        limits) = take seed
+    run_front_group(ProvidedListener(take listener), take link, tasks, clock, take cfg, limits,
+        None, None)
+}
+
+// The Front is a helper Unit of the task that starts it (CONC-15). The Place's end of
+// the link is the inbox made here and the client the Unit answers with.
+fn local_front_group(take source: FrontSource, tasks: Tasks, clock: Clock, config: std.http.Config,
+    funding: FrontFunding) -> Result[(FrontLink, Task[Result[(), NetError]]), StartError] waits {
+    let (take to_place, take from_front) = front_link_inbox(
+        funding.frame_limit) ?=> hosting_shortage
+    let limits = GroupLimits(generation: 1u64, frame: funding.frame_limit,
+        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 4u64 *
+        funding.frame_limit)
+    // A listener of a virtual `Net` cannot leave its unit (CONC-15), so its Front group
+    // runs as a task beside the Place, over the same link.
+    let outside = match take source {
+        ProvidedBound(take listener) => {
+            let (take to_front, take from_place) = front_link_inbox(
+                funding.frame_limit) ?=> hosting_shortage
+            let job = ProvidedFrontStart(listener: take listener, link: LocalLink(take from_place,
+                take to_place), tasks, clock, config: clone(config), limits)
+            let group = task.try_spawn(tasks, bytes funding.group_bytes, take job,
+                run_provided_front) ?=> |(cap, _)| hosting_shortage(cap)
+            return Ok((LocalLink(take from_front, take to_front), take group))
+        },
+        take other => take other,
+    }
+    let made: Result[(core.Client[core.Client[Bytes]], Inbox[core.Client[Bytes]]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let (take ready, take started) = made ?=> hosting_shortage
+    let seed = LocalFrontStart(source: take outside, place: take to_place, ready: take ready, tasks,
+        clock, config: clone(config), limits)
+    let group = task.spawn_unit(tasks, bytes funding.group_bytes, take seed,
+        run_local_http_front) ?=> |(cap, _)| hosting_shortage(cap)
+    let Ok(take to_front) = conn.receive(started) else {
+        return Error(Missing("Front Unit"))
+    }
+    Ok((LocalLink(take from_front, take to_front), take group))
+}
+
+/// Enter the ingress Unit with the listener and connected Place stream supplied by its host.
+pub fn serve_front_group(take listener: Option[Listener], take place: Socket, tasks: Tasks,
+    clock: Clock, take config: std.http.Config, generation: u64, funding: FrontFunding,
+    take commands: FrontMailbox, take routing: Option[FrontRouting]) -> Result[(), NetError] waits {
+    let intake = match take listener {
+        Some(take held) => NetworkListener(take held),
+        None => RoutedOnly,
+    }
+    run_front_group(take intake, Connected(take place), tasks, clock, take config, GroupLimits(
+        generation, frame: funding.frame_limit, reader_bytes: funding.reader_bytes,
+        writer_bytes: funding.writer_bytes, scratch: 4u64 * funding.frame_limit), Some(
+        take commands), take routing)
+}
+
+// One extra open can receive a refusal while the Wire owners occupy every slot.
+// Each reader or writer receives a bounded frame, independent of the WebSocket message size.
+// A framed session's whole message crosses the link in one frame, so the link frame
+// has room for the largest message and its batch header.
+fn wire_front_funding(owners: u64, max_frame: u64) -> Result[FrontFunding, Capacity] {
+    place_front_funding(owners, 0u64, max_frame)
+}
+
+// A Place with app routes also carries its app router's sockets on the one stream.
+fn place_front_funding(owners: u64, app_sockets: u64, max_frame: u64) -> Result[FrontFunding,
+    Capacity] {
+    if owners > WIRE_OWNER_LIMIT {
+        return Error(Capacity(requested: owners, available: WIRE_OWNER_LIMIT))
+    }
+    if app_sockets > WIRE_OWNER_LIMIT {
+        return Error(Capacity(requested: app_sockets, available: WIRE_OWNER_LIMIT))
+    }
+    let connections = owners + 1u64 + app_sockets
+    let row = std.wsock.RECEIVE_LOAN_BYTES
+    let frame = order.max(row + 28u64, int.saturating_add(max_frame, 128u64))
+    let reader = 131072u64
+    let writer = 65536u64
+    let service = 131072u64 + frame + connections * (row + 1052u64)
+    // The link's reader and writer each hold a frame in hand and one in transit.
+    // The Unit also holds its link inbox and, for local opens, the dial connection.
+    let group = 262144u64 + 6u64 * frame + charged_task(reader + 2u64 * frame) + charged_task(
+        reader) + charged_task(writer + 2u64 * frame) + connections * (charged_task(reader) +
+        charged_task(writer) + row + 2076u64) + front_link_bytes(frame) + 64u64 + connections *
+        bytes[std.wsock.Dial]
+    Ok(FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
+        writer_bytes: writer, service_bytes: service))
+}
+
+// The Place starts the Front as its helper Unit, so the Unit's grant is admitted against
+// the Place task's limit beside the Place's own end of the link: its link inbox, the two
+// start answers, and the transport's reader, writer and service.
+fn wire_front_bytes(owners: u64, max_frame: u64) -> Result[u64, Capacity] {
+    place_front_bytes(owners, 0u64, max_frame)
+}
+
+fn place_front_bytes(owners: u64, app_sockets: u64, max_frame: u64) -> Result[u64, Capacity] {
+    let f = place_front_funding(owners, app_sockets, max_frame)?
+    // The served Net and its Unit have independent grants.
+    Ok(charged_task(f.group_bytes) + charged_task(f.reader_bytes + 2u64 * f.frame_limit) +
+        charged_task(f.writer_bytes + 2u64 * f.frame_limit) + charged_task(f.service_bytes) +
+        f.service_bytes + 65536u64 + (owners + 1u64 + app_sockets) * (bytes[FrontAdmission] +
+        bytes[Bytes] + bytes[std.http_front.Exchange]) + front_link_bytes(f.frame_limit) + 256u64)
+}
+
+fn start_wire_front(take source: FrontSource, owners: u64, settings: WireConfig, tasks: Tasks,
+    clock: Clock) -> Result[(PlaceFront, LocalHttpFront), StartError] waits {
+    let (take place, take owner, _) = start_shared_front(take source, owners, settings, tasks,
+        clock, None)?
+    Ok((take place, take owner))
+}
+
+// `app` is the count of Wire routes and the app router's socket limit. The one listener
+// then serves both tables, and the returned Front is the app router's intake.
+fn start_shared_front(take source: FrontSource, owners: u64, settings: WireConfig, tasks: Tasks,
+    clock: Clock, app: Option[(u64, u64)]) -> Result[(PlaceFront, LocalHttpFront, Option[
+    std.http_front.Front]), StartError] waits {
+    let app_sockets = match app {
+        Some((_, sockets)) => sockets,
+        None => 0u64,
+    }
+    let funding = place_front_funding(owners, app_sockets,
+        settings.socket.max_frame) ?=> hosting_shortage
+    let mut config = std.http.defaults()
+    config.sockets_max = owners + 1u64 + app_sockets
+    config.first_head_ms = settings.socket.upgrade_ms
+    let (take place_link, take group) = local_front_group(take source, tasks, clock, config,
+        funding)?
+    let (take place, take sessions, take app_front) = start_place_front(take place_link, tasks,
+        1u64, config.sockets_max, funding, app)?
+    Ok((take place, LocalHttpFront(group: take group, sessions: take sessions), take app_front))
+}

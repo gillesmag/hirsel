@@ -196,7 +196,7 @@ fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbin
         selection: Reopen, place: code.describe(receiver_register), n_place: 4194304,
         schema: code.describe(receiver_schema), session: runner.wire_defaults(262144u64,
         std.http_origin.native_origin()), max_sessions: 2u64, proxies: list.new(),
-        publisher_bytes: Some(8388608), listen: Tcp(std.net.localhost(0u16)), net: n, tasks,
+        publisher_bytes: Some(8388608), listen: Network(std.net.localhost(0u16)), net: n, tasks,
         clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 1u64,
         grace_ms: 2000u64), wire: Some(runner.wire(code.describe(jwtbind.bind_public), 524288,
         runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None, http: Some(

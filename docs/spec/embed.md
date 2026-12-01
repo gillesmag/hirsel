@@ -343,7 +343,7 @@ recoverable fault can end the generation without abandoning a lock.
 
 **What runs.** The embedded program is a runner program: it declares
 `runner = { major = 1 }`. It is launched as one place with
-`PlaceConfig.listen = InProcess(dials)` (RUNNER-SPEC §14.11), so it binds no socket. The
+`PlaceConfig.listen = Local(dialing)` (RUNNER-SPEC §14.11), so it binds no socket. The
 runtime keeps the Place's `Dialer` and dials one connection per EMB-4 session. The place's
 reservation counts each session's dial room, as `local`'s does (§14.11 "Transport").
 

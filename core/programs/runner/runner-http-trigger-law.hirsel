@@ -107,8 +107,8 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, n: Net, take ack: S
         selection: Current(0), place: code.describe(webhook_trigger_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(trigger_law_schema),
         session: wire_defaults(262144, std.http_origin.native_origin()), max_sessions: 4,
-        proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(std.net.localhost(0u16)),
-        net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1,
+        proxies: list.new(), publisher_bytes: Some(8388608), listen: Network(std.net.localhost(
+        0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1,
         grace_ms: 2000), wire: Some(wire(code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS)),
         grants: Some(Grants(attempt: Some(take trigger_mint), call: None, claim: Some(
         take claim_mint), bind: Some(take bind_mint))), triggers: Some(trigger_law_config(

@@ -35,7 +35,7 @@ fn managed_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
         take supplied_store
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
+        publisher_bytes: Some(1048576u64), listen: Network(listen), net: net, tasks: tasks,
         clock: clock, random: random, telemetry: trace_sink, stop: stop, triggers: None, idle: None,
         http: None, members: None)
 }

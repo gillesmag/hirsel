@@ -68,7 +68,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
         take supplied_store
     }, selection: selection, place: code.describe(bucket_place), n_place: 524288u64,
         schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
-        publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        publisher_bytes: Some(3145728u64), listen: Network(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
         grace_ms: 1000u64), triggers: None, idle: None, http: None, members: None))
 }
@@ -351,7 +351,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 take supplied_store
             }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
                 schema: code.describe(schema), session: wire, max_sessions: 1u64,
-                proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
+                proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
                 std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
                 telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
                 triggers: None, idle: None, http: None, members: None)

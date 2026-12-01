@@ -784,12 +784,6 @@ Runner binds this `u64` at relay creation. Defaults to four message blocks per o
 
 Runner binds this `u64` at relay creation. Defaults to 65536 bytes, the size of each session's receive ring shared by all its rooms. A value from 65536 to 1048576 bytes is allowed; the owner reserves the whole ring inside the session ceiling, so a larger ring is a per-session cost the operator chooses.
 
-<a id="host-shards-dials"></a>
-
-## `host.shards.dials`
-
-Platform binds this `u64` at in-process host startup. Defaults to 16 dial slots per child. At least one slot is required. Every shard funds each child's complete dial connection before startup.
-
 <a id="host-shards-place-task-bytes"></a>
 
 ## `host.shards.place_task_bytes`

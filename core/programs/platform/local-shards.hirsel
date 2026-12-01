@@ -1,35 +1,25 @@
 pub type ShardSettings {
-    /// Defaults to 16 dial slots per child. At least one slot is required. Every shard funds each child's complete dial connection before startup.
-    dials: Option[u64],
     /// Defaults to 65536 bytes per child supervisor. A positive allowance must fit one shard share. Child admission also charges the operated Place.
     place_task_bytes: Option[u64],
 }
 
 type ShardPolicy: cross {
-    dials: u64,
     place_task_bytes: u64,
 }
 
 fn shard_policy(input: Option[ShardSettings], share: u64) -> Result[ShardPolicy, Refused] {
     let settings = match input {
         Some(s) => s,
-        None => ShardSettings(dials: None, place_task_bytes: None),
-    }
-    let dials = match settings.dials {
-        Some(n) => n,
-        None => 16u64
+        None => ShardSettings(place_task_bytes: None),
     }
     let place_task_bytes = match settings.place_task_bytes {
         Some(n) => n,
         None => 65536u64
     }
-    if dials == 0 {
-        return Error(Failed("host.shards.dials"))
-    }
     if place_task_bytes == 0 || place_task_bytes > share {
         return Error(Failed("host.shards.place_task_bytes"))
     }
-    Ok(ShardPolicy(dials, place_task_bytes))
+    Ok(ShardPolicy(place_task_bytes))
 }
 
 type LaunchBacking: cross = LaunchDisk(Dir) | LaunchBucket(LocalBucket) | LaunchStreamedBucket(
@@ -88,7 +78,7 @@ type PlaceNotice: send {
 type PlaceTask[G: send, H: shareable + inert + send, S: send]: send {
     made: runner.Activation[G, H],
     config: runner.PlaceConfig[G, H, S],
-    dialer: std.wsock.Dialer,
+    dialing: Inbox[std.wsock.Dialer],
     stop: Inbox[()],
     notice: PlaceNotice,
     need: u64,
@@ -135,13 +125,8 @@ fn shard_factory[T: cross, G: send, H: shareable + inert + send, S: send](make: 
 // registrations, plus room for the task headers and handles of its live places.
 fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
     let header = option.unwrap(charge.task(bytes[()], 0u64))
-    let Some(dial_bytes) = int.checked_mul(shard.dials, bytes[std.wsock.Dial]) else {
-        return Error(Failed("host.shards.dials"))
-    }
-    let Some(per_child) = int.checked_add(header + 192u64 + bytes[(u64, Task[()])] +
-        bytes[ShardCommand], dial_bytes) else {
-        return Error(Failed("host.shards.dials"))
-    }
+    let per_child = header + 192u64 + bytes[(u64, Task[()])] + bytes[ShardCommand] + 64u64 +
+        bytes[std.wsock.Dialer]
     let Some(children) = int.checked_mul(max_places, per_child) else {
         return Error(Full)
     }
@@ -283,8 +268,8 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
     config.selection = Current(version)
     config.idle = Some(idle)
     config.max_sessions = sessions
-    let (dialing, dials) = std.wsock.dials(shard.dials) ?=> |_| Full
-    config.listen = InProcess(take dials)
+    let (take listen, take dialing) = runner.local_listen() ?=> |_| Full
+    config.listen = take listen
     let activation = runner.activate(config)
     let overhead = match runner.activation_bytes(activation, config) {
         Ok(n) => n,
@@ -308,7 +293,7 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
             return Error(Full)
         },
     }
-    let job = PlaceTask(made: take activation, config: take config, dialer: take dialing,
+    let job = PlaceTask(made: take activation, config: take config, dialing: take dialing,
         stop: take halt, notice: take notice, need: need)
     match task.try_spawn(tasks, bytes task_bytes, take job, run_place) {
         Ok(take running) => Ok((take stopping, charge, take running)),
@@ -322,7 +307,7 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
 
 fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[G, H, S]) ->
     () waits {
-    let PlaceTask(made: take made, config: take config, dialer: take dialing, stop: take halt,
+    let PlaceTask(made: take made, config: take config, dialing: take dialing, stop: take halt,
         notice: take notice, need: need) = take job
     let PlaceNotice(events: take events, finished: take finished, admitted: take admitted,
         job: id) = take notice
@@ -330,7 +315,7 @@ fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[
         runner.release_activation(take made)
         return
     }
-    let observe = runner.StatusObserver(job: id, to: conn.client(events), dialer: take dialing)
+    let observe = runner.StatusObserver(job: id, to: conn.client(events), dialing: take dialing)
     let req = Operated(made: take made, config: take config, stop: take halt,
         observer: take observe)
     let running = task.spawn(req.config.tasks, bytes need, take req, run_operate)

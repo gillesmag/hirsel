@@ -83,13 +83,13 @@ fn accept_session(take x: WireAccept) -> () waits {
 }
 
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
-// from its deadline heap.
+// from its deadline heap. WallDue is its wall alarm reaching a binding's expiry.
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | Seated(u64, Box[
-    SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | RowEnded(u64, u64) | CreditsBack(
-    List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated | RowRenewed(
-    u64) | ServeRetire | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[
-    SessionOpening]) | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(u64,
-    CloseCause) | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
+    SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | WallDue(u64) | RowEnded(u64, u64)
+    | CreditsBack(List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated
+    | RowRenewed(u64) | ServeRetire | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(
+    Box[SessionOpening]) | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(
+    u64, CloseCause) | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
 
 type OwnerControl: send {
     id: u64,
@@ -207,6 +207,14 @@ fn due_push(mut heap: List[(u64, u64)], at: u64, id: u64) {
         }
         list.swap(mut heap, parent, i)
         i = parent
+    }
+}
+
+// Whether a wall heap entry is its row's current expiry.
+fn wall_held(walled: Map[u64, u64], id: u64, end: u64) -> bool {
+    match map.get(walled, id) {
+        Some(held) => held == end,
+        None => false,
     }
 }
 
@@ -534,6 +542,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let mut effects: Deque[ServeInput] = deque.new()
     // Rows with an event or a due deadline, in the order they got it.
     let mut ready: Deque[u64] = deque.new()
+    // Each waiting row's binding expiry in wall milliseconds, and one wall alarm at the
+    // earliest: a wall clock that moves alone completes no monotonic deadline (B-9).
+    let mut wall_due: List[(u64, u64)] = list.new()
+    let mut walled: Map[u64, u64] = map.new()
+    let mut wall_alarm: Option[(u64, Task[()])] = None
     let mut refusing: Map[u64, Task[()]] = map.new()
     let mut serial = 0u64
     let mut abandoned = 0u64
@@ -579,14 +592,50 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                             let _ = map.remove(mut armed, id)
                         },
                     }
+                    match row.st.auth_end {
+                        Some(end) => if !wall_held(walled, id, end) {
+                            map.insert(mut walled, id, end)
+                            due_push(mut wall_due, end, id)
+                        },
+                        None => {
+                            let _ = map.remove(mut walled, id)
+                        },
+                    }
                     row_put(mut rows, handle, take row)
                 },
                 _ => {
                     let _ = map.remove(mut armed, id)
+                    let _ = map.remove(mut walled, id)
                     let _ = std.pool.remove(mut rows, handle)
                     let count = wire_row_end(box.unbox(take row))
                     deque.push_back(mut effects, RowEnded(id, count))
                 },
+            }
+        }
+        // The wall alarm stands at the earliest live expiry. A stale top entry goes.
+        while list.len(wall_due) != 0u64 {
+            let (end, id) = wall_due[0u64]
+            if wall_held(walled, id, end) {
+                break
+            }
+            let _ = due_pop(mut wall_due)
+        }
+        let next_wall: Option[u64] = if list.len(wall_due) == 0u64 {
+            None
+        } else {
+            let (end, _) = wall_due[0u64]
+            Some(end)
+        }
+        let standing: Option[u64] = match wall_alarm {
+            Some(entry) => Some(entry.0),
+            None => None,
+        }
+        if standing != next_wall {
+            if let Some((_, take old)) = replace(mut wall_alarm, None) {
+                let _ = task.cancel_join(take old)
+            }
+            if let Some(at) = next_wall {
+                wall_alarm = Some((at, std.clock.wall_alarm(tasks, time, at, to, WallDue(at))))
             }
         }
         if retiring || serve_closing(lifecycle, time) {
@@ -772,6 +821,27 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 deque.push_back(mut ready, id)
             },
             RowDue(id, _) => deque.push_back(mut ready, id),
+            WallDue(at) => {
+                if let Some((armed_at, take alarm)) = replace(mut wall_alarm, None) {
+                    if armed_at == at {
+                        let _ = task.join(take alarm)
+                    } else {
+                        wall_alarm = Some((armed_at, take alarm))
+                    }
+                }
+                let now = host.wall_ms(time)
+                while list.len(wall_due) != 0u64 {
+                    let (end, id) = wall_due[0u64]
+                    if end > now {
+                        break
+                    }
+                    let _ = due_pop(mut wall_due)
+                    if wall_held(walled, id, end) {
+                        let _ = map.remove(mut walled, id)
+                        deque.push_back(mut ready, id)
+                    }
+                }
+            },
             CreditsBack(take batch) => {
                 // A grant the ledger raises reaches its row as a CreditWake in the inbox.
                 shared_released(mut shared, take batch)
@@ -1096,9 +1166,9 @@ fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, task
         Ok(total) => total,
         Error(cap) => return Error(Allocation(cap))
     }
-    let source: FrontIntake = match sockets {
-        HostSockets => NetworkListener(take listener),
-        ProvidedSockets => ProvidedListener(take listener),
+    let source: FrontSource = match sockets {
+        HostSockets => BoundListener(take listener),
+        ProvidedSockets => ProvidedBound(take listener),
     }
     let (take intake, take _ingress) = start_wire_front(take source, max_sessions, c, tasks,
         clock) ?=> |problem| match problem {

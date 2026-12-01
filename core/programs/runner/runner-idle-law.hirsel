@@ -131,7 +131,7 @@ fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, ne
         take supplied_store
     }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
         schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network, tasks: tasks,
+        publisher_bytes: Some(1048576u64), listen: Network(listen), net: network, tasks: tasks,
         clock: virtual_time, random: random, telemetry: trace_sink, stop: stop, wire: None,
         grants: Some(take config_grants), triggers: Some(take config), idle: Some(IDLE_MS),
         http: None, members: None)

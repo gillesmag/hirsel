@@ -73,7 +73,7 @@ fn directory_open(take backing: runner.Backing, clock: Clock, random: Random, ta
         sizes: take sizes, selection: Reopen, place: code.describe(
         directory.register_u64_directory_place), n_place: 1048576, schema: code.describe(
         directory.directory_u64_schema), session: wire, max_sessions: 4, proxies: list.new(),
-        publisher_bytes: Some(1048576), listen: Tcp(std.net.localhost(0u16)), net: net,
+        publisher_bytes: Some(1048576), listen: Network(std.net.localhost(0u16)), net: net,
         tasks: tasks, clock: clock, random: random, telemetry: trace_sink, stop: runner.Stop(
         lag_ms: 0, grace_ms: 1000), wire: Some(runner.wire(code.describe(directory_test_caller),
         4096u64, 65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None,

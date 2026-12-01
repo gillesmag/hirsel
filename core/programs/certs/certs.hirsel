@@ -1617,7 +1617,7 @@ pub fn place_config(take backing: runner.Backing, sizes: store.Settings, take se
     let config = runner.PlaceConfig(startup: None, backing: take backing, sizes: clone(sizes),
         selection: Reopen, place: code.describe(place), n_place: PLACE_BYTES, schema: code.describe(
         schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        PLACE_BYTES), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+        PLACE_BYTES), listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         wire: None, grants: Some(take granted), triggers: Some(take triggered), idle: None,
         http: None, members: None)

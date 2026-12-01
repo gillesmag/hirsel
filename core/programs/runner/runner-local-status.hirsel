@@ -92,12 +92,16 @@ pub type PlaceEvent: cross = StartDecided(u64, Option[(core.Client[()], u64)]) |
 pub type StatusObserver: send {
     job: u64,
     to: core.Client[PlaceEvent],
-    dialer: std.wsock.Dialer,
+    dialing: Inbox[std.wsock.Dialer],
 }
 
 fn send_status(observer: StatusObserver, s: Status) -> Result[(), StartError] waits {
-    let dial = if let Ready = s.phase {
-        Some(std.wsock.copy_dialer(observer.dialer))
+    // The Front answers its dialer once, before the place first reports Ready.
+    let dial: Option[std.wsock.Dialer] = if let Ready = s.phase {
+        match conn.try_receive(observer.dialing) {
+            Ok(take made) => Some(take made),
+            Error(_) => None,
+        }
     } else {
         None
     }

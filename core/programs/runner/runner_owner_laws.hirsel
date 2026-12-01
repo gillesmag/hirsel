@@ -224,7 +224,7 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: entries, n_place: 1048576u64, schema: code.describe(
         empty_schema), session: config, max_sessions: 4u64, proxies: list.new(),
-        publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
+        publisher_bytes: Some(4194304u64), listen: Network(std.net.localhost(0u16)), net, tasks,
         clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
         wire: None, grants: None, triggers: None, idle: None, http: None, members: None)
 }
@@ -1280,6 +1280,13 @@ fn front_group_routes_pipelined_http_and_upgrade(n: Net, c: Clock, tasks: Tasks)
     let _ = take output
     let _ = result.unwrap(task.join(take service))
     Ok(())
+}
+
+// A law drives a Front group as a task of its own unit, over the link a Front Unit uses.
+fn local_front_link() -> (FrontLink, FrontLink) {
+    let (to_a, take in_a) = result.unwrap(front_link_inbox(1048576u64))
+    let (to_b, take in_b) = result.unwrap(front_link_inbox(1048576u64))
+    (LocalLink(take in_a, take to_b), LocalLink(take in_b, take to_a))
 }
 
 @test

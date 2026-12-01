@@ -446,8 +446,8 @@ fn emit_embed_start_error(problem: StartError) {
 
 fn embed_dials() -> Result[Listen, StartError] {
     emit_embed_tag(1u8)
-    match std.wsock.dials(16u64) {
-        Ok((_, take dials)) => Ok(InProcess(take dials)),
+    match local_listen() {
+        Ok((take listen, _)) => Ok(take listen),
         Error(cap) => {
             emit_embed_capacity(cap)
             Error(hosting_shortage(cap))

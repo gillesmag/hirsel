@@ -311,7 +311,7 @@ pub fn parse_addr(text: String) -> Result[Addr, ParseIpError] {
 }
 
 /// An IPv4 or IPv6 network, with host bits cleared and a family-valid length.
-pub opaque type Prefix: key {
+pub opaque type Prefix: cross + key {
     address: Ip,
     bits: u8
 }

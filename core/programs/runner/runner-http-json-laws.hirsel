@@ -415,7 +415,7 @@ fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks
         backing: memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
         place: code.describe(key_wire_place), n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(
         key_wire_schema), session: wire_defaults(262144u64, std.http_origin.native_origin()),
-        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
+        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(
         std.net.localhost(0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink,
         stop: Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(wire(code.describe(
         http_op_bind_original), 8192u64, DEFAULT_STEPS)), grants: Some(Grants(attempt: None,

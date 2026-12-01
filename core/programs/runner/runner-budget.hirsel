@@ -104,8 +104,8 @@ pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
 
 fn listen_sockets(l: Listen) -> bool {
     match l {
-        Tcp(_) => true,
-        InProcess(_) => false,
+        Network(_) => true,
+        Local(_) => false,
     }
 }
 

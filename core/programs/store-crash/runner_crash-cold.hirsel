@@ -78,11 +78,11 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(cold_place),
             n_place: N_PLACE, schema: code.describe(cold_schema), session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
-            0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: Some(runner.TriggerConfig(
-            entries: cold_entries(), author: store.Caller(issuer: 0u8, subject: list.new()))),
-            idle: None, http: None, members: None)
+            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
+            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+            triggers: Some(runner.TriggerConfig(entries: cold_entries(), author: store.Caller(
+            issuer: 0u8, subject: list.new()))), idle: None, http: None, members: None)
         Ok(take config)
     }
     let serve = scoped fn(take setup: runner.PlaceSetup[(), ColdHandles], take stopping: Receiver[
