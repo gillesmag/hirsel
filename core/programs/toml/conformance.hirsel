@@ -111,6 +111,75 @@ fn matches(doc: toml.Document, at: u64, expected: std.json.Json) -> bool {
     }
 }
 
+
+fn clock_at(parts: IndexedSpan[std.json.Json], at: u64) -> toml.Time {
+    toml.Time(hour: int.narrow(component(parts, at)), minute: int.narrow(component(parts, at + 1)),
+        second: int.narrow(component(parts, at + 2)), nanos: int.narrow(component(parts, at + 3)))
+}
+
+fn calendar(parts: IndexedSpan[std.json.Json]) -> std.time.Date {
+    option.unwrap(std.time.date(int.narrow(component(parts, 0)), int.narrow(component(parts, 1)),
+        int.narrow(component(parts, 2))))
+}
+
+/// The node a tagged-JSON value becomes: its scalar, or an empty table or array.
+fn shell(node: std.json.Json) -> toml.Value {
+    match view node {
+        Arr(_) => Array(list.new()),
+        Obj(fields) => {
+            let Some(Str(kind_text)) = std.json.find(fields, "type") else {
+                return Table(list.new())
+            }
+            let kind = text.as_string(kind_text)
+            let Some(payload) = std.json.find(fields, "value") else {
+                fail("TOML oracle: tagged value without payload")
+            }
+            match view payload {
+                Str(t) => Text(string.from(text.as_string(t))),
+                True => Boolean(true),
+                False => Boolean(false),
+                Num(spelling) => if kind == "integer" {
+                    Integer(result.unwrap(int.parse(text.as_string(spelling))))
+                } else {
+                    Float(number(payload))
+                },
+                Arr(parts) => if kind == "date-local" {
+                    Date(calendar(parts))
+                } else if kind == "time-local" {
+                    LocalTime(clock_at(parts, 0))
+                } else if kind == "datetime-local" {
+                    LocalDateTime(calendar(parts), clock_at(parts, 3))
+                } else {
+                    OffsetDateTime(calendar(parts), clock_at(parts, 3), toml.Offset(negative:
+                        component(parts, 7) == 1, minutes: int.narrow(component(parts, 8))))
+                },
+                _ => fail("TOML oracle: unexpected tagged payload"),
+            }
+        },
+        _ => fail("TOML oracle: unexpected JSON value"),
+    }
+}
+
+fn fill(mut doc: toml.Document, index: u64, node: std.json.Json) {
+    match view node {
+        Arr(items) => for item in items {
+            let child = option.unwrap(toml.append(mut doc, index, shell(item)))
+            fill(mut doc, child, item)
+        },
+        Obj(fields) => {
+            if let Some(Str(_)) = std.json.find(fields, "type") {
+                return
+            }
+            for member in fields {
+                let child = option.unwrap(toml.insert(mut doc, index, string.from(text.as_string(
+                    member.key)), shell(member.value)))
+                fill(mut doc, child, member.value)
+            }
+        },
+        _ => {},
+    }
+}
+
 fn check_case(mut cases: Cases, name: String, input: Bytes, expected: String) {
     let budget = toml.limits()
     let answer = toml.parse(input, budget)
@@ -139,17 +208,20 @@ fn check_case(mut cases: Cases, name: String, input: Bytes, expected: String) {
         if !matches(doc, 0, want) {
             issue(mut cases, name, "tree disagrees with JSON expectation")
         }
-    }
-    let Ok(serialized) = toml.serialize(doc, budget) else {
-        issue(mut cases, name, "serialization failed")
-        return
-    }
-    let Ok(decoded) = toml.parse(string.as_bytes(serialized), budget) else {
-        issue(mut cases, name, "serialized text was refused")
-        return
-    }
-    if !result.unwrap(toml.equal(doc, decoded, budget.steps)) {
-        issue(mut cases, name, "serialization changed the tree")
+        let mut built = toml.new()
+        fill(mut built, 0, want)
+        let mut encoded: Bytes = list.new()
+        if let Error(_) = toml.serialize(mut encoded, built, budget) {
+            issue(mut cases, name, "encoder refused the expectation")
+            return
+        }
+        let Ok(decoded) = toml.parse(encoded, budget) else {
+            issue(mut cases, name, "encoder output was refused")
+            return
+        }
+        if !matches(decoded, 0, want) {
+            issue(mut cases, name, "encoder output disagrees with JSON expectation")
+        }
     }
 }
 
@@ -167,14 +239,19 @@ fn check_limits() {
         fail("TOML parse step limit")
     }
     let doc = result.unwrap(toml.parse(b"a=[1]", toml.limits()))
-    let Error(ByteLimit) = toml.serialize(doc, short_bytes) else {
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"kept")
+    let Error(ByteLimit) = toml.serialize(mut out, doc, short_bytes) else {
         fail("TOML output byte limit")
     }
-    let Error(Depth(_)) = toml.serialize(doc, shallow) else {
+    let Error(Depth(_)) = toml.serialize(mut out, doc, shallow) else {
         fail("TOML output depth limit")
     }
-    let Error(StepLimit) = toml.serialize(doc, no_steps) else {
+    let Error(StepLimit) = toml.serialize(mut out, doc, no_steps) else {
         fail("TOML output step limit")
+    }
+    if out != b"kept" {
+        fail("TOML refused output changed the buffer")
     }
     let Error(Redefined(4)) = toml.parse(b"a=1\na=2", toml.limits()) else {
         fail("TOML duplicate key position")
@@ -184,8 +261,10 @@ fn check_limits() {
     }
 }
 
-/// bug: Incorrect TOML grammar, declaration state, scalar values or round-trip encoding.
-/// oracle: The TOML 1.0.0 upstream vectors and their tagged JSON expectations. See VECTORS.md.
+/// bug: Incorrect TOML grammar, declaration state, scalar values or encoder output.
+/// oracle: The TOML 1.0.0 upstream vectors and their tagged JSON expectations, run in both
+/// toml-test directions: the decoder against the JSON, and the encoder by building each
+/// expectation, writing it and decoding it back to the JSON. See VECTORS.md.
 @test
 fn toml_1_0_conformance() -> Result[(), ()] {
     check_limits()
@@ -199,4 +278,238 @@ fn toml_1_0_conformance() -> Result[(), ()] {
         fail(take messages)
     }
     Ok(())
+}
+
+fn styled(mut notes: String, input: Bytes, expected: Bytes) {
+    let doc = result.unwrap(toml.parse(input, toml.limits()))
+    let mut out: Bytes = list.new()
+    result.unwrap(toml.serialize(mut out, doc, toml.limits()))
+    if out != expected {
+        string.push(mut notes, "for input:\n")
+        string.push(mut notes, result.unwrap(string.from_utf8(clone(input))))
+        string.push(mut notes, "\nwrote:\n")
+        string.push(mut notes, result.unwrap(string.from_utf8(take out)))
+        string.push(mut notes, "\n")
+    }
+}
+
+/// bug: The emitter writes a legal but non-idiomatic or wrong form: a quoted bare key or a
+/// bare key that needs quotes, a missing or superfluous header, `[[` lost, the wrong string
+/// kind, a non-canonical number or date, or the wrong array layout.
+/// oracle: Rows derived by hand from TOML 1.0.0 and the style rules in README.md "Output".
+@test
+fn toml_output_style() -> Result[(), ()] {
+    let mut notes = string.new()
+    styled(mut notes, b"a-b_C9 = 1\n\"a.b\" = 2\n\"\" = 3\n\"x y\" = 4\n",
+        b"a-b_C9 = 1\n\"a.b\" = 2\n\"\" = 3\n\"x y\" = 4\n")
+    styled(mut notes, b"t = { x = 1 }\ny = \"z\"\n", b"y = \"z\"\n\n[t]\nx = 1\n")
+    styled(mut notes, b"a = { b = { c = 1 } }\n", b"[a.b]\nc = 1\n")
+    styled(mut notes, b"a = { x = 1, b = { c = 2 } }\n", b"[a]\nx = 1\n\n[a.b]\nc = 2\n")
+    styled(mut notes, b"e = {}\nf = []\n", b"f = []\n\n[e]\n")
+    styled(mut notes, b"p = [{ n = 1 }, { n = 2, q = { r = 3 } }]\n",
+        b"[[p]]\nn = 1\n\n[[p]]\nn = 2\n\n[p.q]\nr = 3\n")
+    styled(mut notes, b"[[x.\"y z\"]]\n[x.\"y z\".w.v]\nk = true\n",
+        b"[[x.\"y z\"]]\n\n[x.\"y z\".w.v]\nk = true\n")
+    styled(mut notes, b"m = [1, { a = \"b\", c = [] }, []]\n",
+        b"m = [1, { a = \"b\", c = [] }, []]\n")
+    styled(mut notes,
+        b"s = \"a\\nb\"\nw = 'C:\\Users\\x'\nq = 'say \"hi\"'\nb = \"it's \\\\ \\\"x\\\"\"\nl = \"a\\\\b\\nc\"\n",
+        b"s = \"\"\"\na\nb\"\"\"\nw = 'C:\\Users\\x'\nq = 'say \"hi\"'\nb = \"it's \\\\ \\\"x\\\"\"\nl = '''\na\\b\nc'''\n")
+    styled(mut notes, b"c = \"a\\u0001\\nb\\r\\n\\\"\\\"\\\"\\tz\"\n",
+        b"c = \"\"\"\na\\u0001\nb\\r\n\"\"\\\"\tz\"\"\"\n")
+    styled(mut notes, b"f = [inf, -inf, nan, 1.0, -0.0, 1e300, 0.1]\n",
+        b"f = [inf, -inf, nan, 1.0, -0.0, 1e+300, 0.1]\n")
+    styled(mut notes, b"i = -9223372036854775808\nj = 0x1F\nk = +1_000\n",
+        b"i = -9223372036854775808\nj = 31\nk = 1000\n")
+    styled(mut notes,
+        b"o = 1979-05-27 07:32:00Z\nn = 1979-05-27T07:32:00-00:00\np = 1979-05-27T00:32:00.999999+07:30\nl = 1979-05-27t07:32:00.50\nd = 1979-05-27\nt = 00:32:00.123456789\n",
+        b"o = 1979-05-27T07:32:00Z\nn = 1979-05-27T07:32:00-00:00\np = 1979-05-27T00:32:00.999999+07:30\nl = 1979-05-27T07:32:00.5\nd = 1979-05-27\nt = 00:32:00.123456789\n")
+    styled(mut notes,
+        b"a = [1000000000, 1000000000, 1000000000, 1000000000, 1000000000, 1000000000, 1000000000]\nb = [1000000000, 1000000000, 1000000000, 1000000000, 1000000000, 1000000000]\n",
+        b"a = [\n    1000000000,\n    1000000000,\n    1000000000,\n    1000000000,\n    1000000000,\n    1000000000,\n    1000000000,\n]\nb = [1000000000, 1000000000, 1000000000, 1000000000, 1000000000, 1000000000]\n")
+    styled(mut notes, b"n = [[1, 2], [\"a\\nb\"]]\n",
+        b"n = [\n    [1, 2],\n    [\n        \"\"\"\na\nb\"\"\",\n    ],\n]\n")
+    if notes != "" {
+        fail(take notes)
+    }
+    Ok(())
+}
+
+type Rng {
+    state: u64
+}
+
+fn next(mut rng: Rng) -> u64 {
+    rng.state ^= rng.state << 13
+    rng.state ^= rng.state >> 7
+    rng.state ^= rng.state << 17
+    rng.state
+}
+
+fn pick(mut rng: Rng, n: u64) -> u64 {
+    next(mut rng) % n
+}
+
+fn key_piece(at: u64) -> String {
+    match at {
+        0 => "a",
+        1 => "Z",
+        2 => "9",
+        3 => "_",
+        4 => "-",
+        5 => ".",
+        6 => " ",
+        7 => "\"",
+        8 => "'",
+        9 => "\\",
+        10 => "#",
+        11 => "=",
+        12 => "[",
+        13 => "]",
+        14 => "\n",
+        15 => "\t",
+        16 => "\u{1}",
+        17 => "é",
+        18 => "\u{7f}",
+        _ => "\u{2028}",
+    }
+}
+
+fn text_piece(at: u64) -> String {
+    match at {
+        0 => "a",
+        1 => "\"",
+        2 => "\"\"\"",
+        3 => "\"\"",
+        4 => "'",
+        5 => "'''",
+        6 => "''",
+        7 => "\\",
+        8 => "\n",
+        9 => "\r",
+        10 => "\r\n",
+        11 => "\t",
+        12 => "\u{0}",
+        13 => "\u{7f}",
+        14 => " ",
+        15 => "é",
+        16 => "\u{2028}",
+        17 => "\u{feff}",
+        18 => "C:\\x",
+        _ => "\\d+",
+    }
+}
+
+fn pieces(mut rng: Rng, keys: bool, most: u64) -> String {
+    let mut out = string.new()
+    let count = pick(mut rng, most + 1)
+    for _ in 0u64 .. count {
+        let at = pick(mut rng, 20)
+        string.push(mut out, if keys {
+            key_piece(at)
+        } else {
+            text_piece(at)
+        })
+    }
+    out
+}
+
+fn random_scalar(mut rng: Rng) -> toml.Value {
+    let day = option.unwrap(std.time.date(int.narrow(1 + pick(mut rng, 9999)), int.narrow(1 + pick(
+        mut rng, 12)), int.narrow(1 + pick(mut rng, 28))))
+    let at = toml.Time(hour: int.narrow(pick(mut rng, 24)), minute: int.narrow(pick(mut rng, 60)),
+        second: int.narrow(pick(mut rng, 61)), nanos: int.narrow(pick(mut rng, 2) * pick(mut rng,
+        1000000000)))
+    match pick(mut rng, 9) {
+        0 => Boolean(pick(mut rng, 2) == 0),
+        1 => Integer(int.truncate(next(mut rng) >> pick(mut rng, 64))),
+        2 => Float(next(mut rng) >> pick(mut rng, 3)),
+        3 => Float(match pick(mut rng, 4) {
+            0 => 0x7ff0000000000000,
+            1 => 0xfff0000000000000,
+            2 => 0x8000000000000000,
+            _ => 0x7ff8000000000001,
+        }),
+        4 => Date(day),
+        5 => LocalTime(at),
+        6 => LocalDateTime(day, at),
+        7 => OffsetDateTime(day, at, toml.Offset(negative: pick(mut rng, 2) == 0, minutes: int.narrow(
+            pick(mut rng, 24 * 60)))),
+        _ => Text(pieces(mut rng, false, 6)),
+    }
+}
+
+/// Node shapes: scalar, table, array of scalars, array of tables, nested array, mixed array.
+fn random_value(mut rng: Rng, level: u64) -> (toml.Value, u64) {
+    let shape: u64 = if level >= 4 {
+        0
+    } else {
+        pick(mut rng, 6)
+    }
+    match shape {
+        0 => (random_scalar(mut rng), 0),
+        1 => (Table(list.new()), 1),
+        _ => (Array(list.new()), shape),
+    }
+}
+
+fn grow(mut doc: toml.Document, mut rng: Rng, index: u64, shape: u64, level: u64) {
+    let count = match shape {
+        1 => pick(mut rng, 5),
+        3 => 1 + pick(mut rng, 3),
+        _ => pick(mut rng, 4),
+    }
+    for _ in 0u64 .. count {
+        if shape == 1 {
+            let (item, child_shape) = random_value(mut rng, level + 1)
+            let name = pieces(mut rng, true, 3)
+            if let Some(added) = toml.insert(mut doc, index, take name, take item) {
+                grow(mut doc, mut rng, added, child_shape, level + 1)
+            }
+        } else if shape == 2 {
+            let item = random_scalar(mut rng)
+            let _ = toml.append(mut doc, index, take item)
+        } else if shape == 3 {
+            let added = option.unwrap(toml.append(mut doc, index, Table(list.new())))
+            grow(mut doc, mut rng, added, 1, level + 1)
+        } else if shape == 4 {
+            let added = option.unwrap(toml.append(mut doc, index, Array(list.new())))
+            let inner = 2 + pick(mut rng, 2)
+            grow(mut doc, mut rng, added, inner, level + 1)
+        } else if shape == 5 {
+            let (item, child_shape) = random_value(mut rng, level + 1)
+            let added = option.unwrap(toml.append(mut doc, index, take item))
+            grow(mut doc, mut rng, added, child_shape, level + 1)
+        }
+    }
+}
+
+/// bug: Some document the emitter writes does not decode to the same tree: a key byte left
+/// bare or unescaped, a `"""` or `'''` run closing a string early, a header that lands in
+/// the wrong table, or an array of tables split or merged.
+/// oracle: The parser, which the toml-test decoder vectors check independently.
+@test
+fn toml_random_documents_round_trip() -> Result[(), ()] {
+    let mut rng = Rng(state: 0x9e3779b97f4a7c15)
+    for _ in 0u64 .. 400 {
+        let mut doc = toml.new()
+        grow(mut doc, mut rng, 0, 1, 0)
+        let mut out: Bytes = list.new()
+        result.unwrap(toml.serialize(mut out, doc, toml.limits()))
+        let Ok(back) = toml.parse(out, toml.limits()) else {
+            refuse_round("output refused", take out)
+        }
+        if !result.unwrap(toml.equal(doc, back, 32000000)) {
+            refuse_round("tree changed", take out)
+        }
+    }
+    Ok(())
+}
+
+fn refuse_round(problem: String, take out: Bytes) -> Never {
+    let mut message = string.from("TOML random document: ")
+    string.push(mut message, problem)
+    string.push(mut message, "\n")
+    string.push(mut message, result.unwrap(string.from_utf8(take out)))
+    fail(take message)
 }

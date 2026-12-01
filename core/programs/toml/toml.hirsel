@@ -17,7 +17,8 @@ const MAX_DEPTH: u64 = 64
 pub type Error = Syntax(u64) | InvalidEscape(u64) | InvalidUtf8(u64) | Redefined(u64) | NumberRange(
     u64) | Depth(u64) | ByteLimit | StepLimit | Memory(Capacity)
 
-/// A parsed document. Node indices belong to their document. The root is index zero.
+/// A TOML document, from parse or built with new, insert and append. Node indices belong
+/// to their document. The root is index zero.
 pub opaque type Document {
     nodes: List[Node]
 }
@@ -75,6 +76,84 @@ pub fn child(doc: Document, table: u64, name: String) -> Option[u64] {
         return None
     }
     lookup(entries, name)
+}
+
+/// A document holding only an empty root table, to fill with insert and append.
+pub fn new() -> Document {
+    let mut doc = Document(nodes: list.new())
+    let _ = add_node(mut doc, Declared, 0, Table(list.new()))
+    doc
+}
+
+/// Adds name to the table at index table, holding item, and returns the new node's index.
+/// A Table or Array item starts empty and is filled through that index. None when table is
+/// not a table, name is already present, item is a Table or Array with children, or the
+/// node would be deeper than 64. A NaN item becomes the canonical quiet NaN, as in parse.
+pub fn insert(mut doc: Document, table: u64, take name: String, take item: Value) -> Option[
+    u64] {
+    if !free_key(doc, table, name) {
+        return None
+    }
+    let index = add_built(mut doc, table, take item)?
+    put_entry(mut doc, table, take name, index)
+    Some(index)
+}
+
+/// Appends item to the array at index array and returns the new node's index, under
+/// insert's rules. None when array is not an array.
+pub fn append(mut doc: Document, array: u64, take item: Value) -> Option[u64] {
+    if !is_array(doc, array) {
+        return None
+    }
+    let index = add_built(mut doc, array, take item)?
+    append_child(mut doc, array, index)
+    Some(index)
+}
+
+fn is_array(doc: Document, index: u64) -> bool {
+    match value(doc, index) {
+        Some(Array(_)) => true,
+        _ => false,
+    }
+}
+
+fn free_key(doc: Document, table: u64, name: String) -> bool {
+    let Some(Table(entries)) = value(doc, table) else {
+        return false
+    }
+    match lookup(entries, name) {
+        Some(_) => false,
+        None => true,
+    }
+}
+
+fn add_built(mut doc: Document, parent: u64, take item: Value) -> Option[u64] {
+    let level = doc.nodes[parent].depth + 1
+    if level > MAX_DEPTH {
+        return None
+    }
+    let origin = match view item {
+        Table(entries) => if list.len(entries) == 0 {
+            InlineTable
+        } else {
+            return None
+        },
+        Array(items) => if list.len(items) == 0 {
+            Atom
+        } else {
+            return None
+        },
+        _ => Atom,
+    }
+    let node_value = match take item {
+        Float(bits) => if bits & (SIGN_BIT - 1) > INFINITY_BITS {
+            Float(NAN_BITS)
+        } else {
+            Float(bits)
+        },
+        take other => take other,
+    }
+    Some(add_node(mut doc, origin, level, take node_value))
 }
 
 fn lookup(entries: List[Entry], name: String) -> Option[u64] {
@@ -740,170 +819,529 @@ fn time_value(input: Bytes, mut c: Cursor) -> Result[Time, Error] {
     Ok(Time(hour, minute, second, nanos))
 }
 
-type Output {
-    text: String,
+/// Output line width. An array whose one-line form would end past this column breaks
+/// one item per line.
+const WIDTH: u64 = 80
+
+type Sink {
+    buf: Bytes,
     max_bytes: u64,
     max_depth: u64
 }
 
-/// Serializes a document as TOML 1.0.0. The representation uses quoted keys,
-/// inline tables and escaped strings, preserving the typed values.
-pub fn serialize(doc: Document, budget: Limits) -> Result[String, Error] {
-    bounded(budget.steps, scoped fn() -> Result[String, Error] {
-        let mut out = Output(text: string.new(), max_bytes: budget.byte_limit, max_depth: order.min(
-            budget.depth, MAX_DEPTH))
-        let Table(entries) = doc.nodes[0].data else {
-            fail("TOML: expected root table")
-        }
-        for entry in entries {
-            write_text(mut out, entry.key)?
-            write(mut out, " = ")?
-            write_node(mut out, doc, entry.child)?
-            write(mut out, "\n")?
-        }
-        let Output(text: take encoded, max_bytes: _, max_depth: _) = take out
-        Ok(take encoded)
-    })
+/// One header path segment: entry `at` of the table node `table`.
+type Step {
+    table: u64,
+    at: u64
 }
 
-fn write(mut out: Output, fragment: String) -> Result[(), Error] {
-    if string.byte_len(fragment) > out.max_bytes - string.byte_len(out.text) {
-        return Error(ByteLimit)
-    }
-    string.push(mut out.text, fragment)
+/// How a table entry is written. Inline values are `key = value` lines; Section is a
+/// `[header]` table and Sections an array of tables written as `[[header]]` blocks.
+type Kind: key = Inline | Section | Sections
+
+/// Appends doc to out as TOML 1.0.0 in the one idiomatic form README.md "Output" fixes:
+/// key/value lines before headers, `[a.b]` sub-tables and `[[a]]` arrays of tables in
+/// document order, bare keys where TOML allows them, the string kind needing the fewest
+/// escapes, and arrays on one line up to column 80.
+/// Fails: ByteLimit when the output exceeds budget.byte_limit; Depth(at) when a node is
+/// deeper than budget.depth, at its output offset; StepLimit; Memory. A failure leaves out
+/// at its entry length. Alloc: a working buffer of the output's length, then growth of out.
+pub fn serialize(mut out: Bytes, doc: Document, budget: Limits) -> Result[(), Error] {
+    let encoded = bounded(budget.steps, scoped fn() -> Result[Bytes, Error] {
+        let mut w = Sink(buf: list.new(), max_bytes: budget.byte_limit, max_depth: order.min(
+            budget.depth, MAX_DEPTH))
+        let mut path: List[Step] = list.new()
+        write_body(mut w, doc, 0, mut path)?
+        let Sink(buf: take written, max_bytes: _, max_depth: _) = take w
+        Ok(take written)
+    })?
+    list.append(mut out, encoded)
     Ok(())
 }
 
-fn write_text(mut out: Output, text: String) -> Result[(), Error] {
-    write(mut out, "\"")?
-    let mut i: u64 = 0
-    let mut from: u64 = 0
-    let raw = string.as_bytes(text)
-    while i < list.len(raw) {
-        let head = raw[i]
-        if head < 32 || head == 127 || head == 34 || head == 92 {
-            write(mut out, string.slice(text, from, i))?
-            match head {
-                8 => write(mut out, "\\b")?,
-                9 => write(mut out, "\\t")?,
-                10 => write(mut out, "\\n")?,
-                12 => write(mut out, "\\f")?,
-                13 => write(mut out, "\\r")?,
-                34 => write(mut out, "\\\"")?,
-                92 => write(mut out, "\\\\")?,
-                _ => {
-                    let mut escaped = string.from("\\u")
-                    string.push_uint(mut escaped, int.widen(head), 16, 4, '0')
-                    write(mut out, escaped)?
-                },
-            }
-            from = i + 1
-        }
-        i += 1
-    }
-    write(mut out, string.slice(text, from, i))?
-    write(mut out, "\"")
+fn put(mut w: Sink, fragment: String) {
+    list.append(mut w.buf, string.as_bytes(fragment))
 }
 
-fn write_node(mut out: Output, doc: Document, index: u64) -> Result[(), Error] {
-    let node = doc.nodes[index]
-    if node.depth > out.max_depth {
-        return Error(Depth(string.byte_len(out.text)))
+fn put_byte(mut w: Sink, head: u8) {
+    list.push(mut w.buf, head)
+}
+
+fn limit(w: Sink) -> Result[(), Error] {
+    if list.len(w.buf) > w.max_bytes {
+        return Error(ByteLimit)
     }
-    match node.data {
-        Table(entries) => {
-            write(mut out, "{")?
-            let mut first = true
-            for entry in entries {
-                if !first {
-                    write(mut out, ", ")?
-                }
-                first = false
-                write_text(mut out, entry.key)?
-                write(mut out, " = ")?
-                write_node(mut out, doc, entry.child)?
-            }
-            write(mut out, "}")
-        },
+    Ok(())
+}
+
+fn depth(w: Sink, doc: Document, index: u64) -> Result[(), Error] {
+    if doc.nodes[index].depth > w.max_depth {
+        return Error(Depth(list.len(w.buf)))
+    }
+    Ok(())
+}
+
+fn kind(doc: Document, index: u64) -> Kind {
+    match view doc.nodes[index].data {
+        Table(_) => Section,
         Array(items) => {
-            write(mut out, "[")?
-            let mut first = true
+            if list.len(items) == 0 {
+                return Inline
+            }
             for item in items {
-                if !first {
-                    write(mut out, ", ")?
+                match view doc.nodes[item].data {
+                    Table(_) => {},
+                    _ => return Inline,
                 }
-                first = false
-                write_node(mut out, doc, item)?
             }
-            write(mut out, "]")
+            Sections
         },
-        Text(text) => write_text(mut out, text),
-        _ => {
-            let mut token = string.new()
-            write_scalar(mut token, node.data)
-            write(mut out, token)
-        },
+        _ => Inline,
     }
 }
 
-fn write_scalar(mut token: String, atom: Value) {
-    match atom {
-        Boolean(x) => string.push(mut token, if x {
-            "true"
+/// A table that holds sub-tables and arrays of tables only is implied by their headers.
+fn implied(doc: Document, table: u64) -> bool {
+    let Table(entries) = view doc.nodes[table].data else {
+        fail("TOML: expected table")
+    }
+    if list.len(entries) == 0 {
+        return false
+    }
+    for entry in entries {
+        if kind(doc, entry.child) == Inline {
+            return false
+        }
+    }
+    true
+}
+
+fn write_body(mut w: Sink, doc: Document, table: u64, mut path: List[Step]) -> Result[(),
+    Error] {
+    depth(w, doc, table)?
+    let Table(entries) = view doc.nodes[table].data else {
+        fail("TOML: expected table")
+    }
+    for entry in entries {
+        if kind(doc, entry.child) == Inline {
+            write_key(mut w, entry.key)
+            put(mut w, " = ")
+            write_value(mut w, doc, entry.child, 0, false)?
+            put_byte(mut w, 10)
+            limit(w)?
+        }
+    }
+    for at in 0u64 .. list.len(entries) {
+        let entry_child = entries[at].child
+        let child_kind = kind(doc, entry_child)
+        if child_kind == Inline {
+            continue
+        }
+        list.push(mut path, Step(table, at))
+        if child_kind == Section {
+            if !implied(doc, entry_child) {
+                write_header(mut w, doc, path, false)?
+            }
+            write_body(mut w, doc, entry_child, mut path)?
         } else {
-            "false"
-        }),
-        Integer(x) => string.push_i64(mut token, x),
-        Float(bits) => {
-            if bits == NAN_BITS {
-                string.push(mut token, "nan")
-            } else if bits == INFINITY_BITS {
-                string.push(mut token, "inf")
-            } else if bits == (SIGN_BIT | INFINITY_BITS) {
-                string.push(mut token, "-inf")
-            } else {
-                float.push_json_f64(mut token, float.from_bits64(bits))
+            depth(w, doc, entry_child)?
+            let Array(items) = view doc.nodes[entry_child].data else {
+                fail("TOML: expected array of tables")
             }
-        },
-        Date(day) => std.time.push_date(mut token, day),
-        LocalTime(clock) => write_time(mut token, clock),
-        LocalDateTime(day, clock) => write_datetime(mut token, day, clock),
-        OffsetDateTime(day, clock, offset) => {
-            write_datetime(mut token, day, clock)
-            if offset.minutes == 0 && !offset.negative {
-                string.push_char(mut token, 'Z')
-            } else {
-                string.push_char(mut token, if offset.negative {
-                    '-'
-                } else {
-                    '+'
-                })
-                string.push(mut token, "\(offset.minutes / 60:02d):\(offset.minutes % 60:02d)")
+            for item in items {
+                write_header(mut w, doc, path, true)?
+                write_body(mut w, doc, item, mut path)?
             }
-        },
-        _ => fail("TOML: expected scalar"),
+        }
+        list.truncate(mut path, list.len(path) - 1)
+    }
+    Ok(())
+}
+
+fn write_header(mut w: Sink, doc: Document, path: List[Step], array: bool) -> Result[(),
+    Error] {
+    if list.len(w.buf) > 0 {
+        put_byte(mut w, 10)
+    }
+    put(mut w, if array {
+        "[["
+    } else {
+        "["
+    })
+    for i in 0u64 .. list.len(path) {
+        if i > 0 {
+            put_byte(mut w, b'.')
+        }
+        let Table(entries) = view doc.nodes[path[i].table].data else {
+            fail("TOML: expected table")
+        }
+        write_key(mut w, entries[path[i].at].key)
+    }
+    put(mut w, if array {
+        "]]\n"
+    } else {
+        "]\n"
+    })
+    limit(w)
+}
+
+fn write_key(mut w: Sink, name: String) {
+    let raw = string.as_bytes(name)
+    let mut plain = list.len(raw) > 0
+    for head in raw {
+        if !bare(head) {
+            plain = false
+            break
+        }
+    }
+    if plain {
+        list.append(mut w.buf, raw)
+    } else {
+        write_escaped(mut w, raw, false)
     }
 }
 
-fn write_datetime(mut token: String, day: std.time.Date, clock: Time) {
-    std.time.push_date(mut token, day)
-    string.push_char(mut token, 'T')
-    write_time(mut token, clock)
+/// `flat` holds every nested array on one line, as inside an inline table or a one-line
+/// array. `indent` is the column of the line holding the value.
+fn write_value(mut w: Sink, doc: Document, index: u64, indent: u64, flat: bool) -> Result[(),
+    Error] {
+    depth(w, doc, index)?
+    match view doc.nodes[index].data {
+        Table(entries) => {
+            if list.len(entries) == 0 {
+                put(mut w, "{}")
+                return Ok(())
+            }
+            put(mut w, "{ ")
+            for i in 0u64 .. list.len(entries) {
+                if i > 0 {
+                    put(mut w, ", ")
+                }
+                write_key(mut w, entries[i].key)
+                put(mut w, " = ")
+                write_value(mut w, doc, entries[i].child, indent, true)?
+            }
+            put(mut w, " }")
+            Ok(())
+        },
+        Array(items) => write_array(mut w, doc, items, indent, flat),
+        Text(text) => {
+            write_string(mut w, string.as_bytes(text))
+            Ok(())
+        },
+        Boolean(x) => {
+            put(mut w, if x {
+                "true"
+            } else {
+                "false"
+            })
+            Ok(())
+        },
+        Integer(x) => {
+            let bits: u64 = int.truncate(x)
+            if x < 0 {
+                put_byte(mut w, b'-')
+                put_digits(mut w, int.wrapping_neg(bits))
+            } else {
+                put_digits(mut w, bits)
+            }
+            Ok(())
+        },
+        Float(bits) => {
+            write_float(mut w, bits)
+            Ok(())
+        },
+        Date(day) => {
+            write_date(mut w, day)
+            Ok(())
+        },
+        LocalTime(clock) => {
+            write_time(mut w, clock)
+            Ok(())
+        },
+        LocalDateTime(day, clock) => {
+            write_date(mut w, day)
+            put_byte(mut w, b'T')
+            write_time(mut w, clock)
+            Ok(())
+        },
+        OffsetDateTime(day, clock, offset) => {
+            write_date(mut w, day)
+            put_byte(mut w, b'T')
+            write_time(mut w, clock)
+            if offset.minutes == 0 && !offset.negative {
+                put_byte(mut w, b'Z')
+            } else {
+                put_byte(mut w, if offset.negative {
+                    b'-'
+                } else {
+                    b'+'
+                })
+                put_padded(mut w, int.widen(offset.minutes / 60), 2)
+                put_byte(mut w, b':')
+                put_padded(mut w, int.widen(offset.minutes % 60), 2)
+            }
+            Ok(())
+        },
+    }
 }
 
-fn write_time(mut token: String, clock: Time) {
-    string.push(mut token, "\(clock.hour:02d):\(clock.minute:02d):\(clock.second:02d)")
+/// Writes `[a, b]` when that line ends by column WIDTH and holds no line break, else one
+/// item per line, indented four more spaces, each followed by a comma.
+fn write_array(mut w: Sink, doc: Document, items: List[u64], indent: u64, flat: bool) ->
+    Result[(), Error] {
+    if list.len(items) == 0 {
+        put(mut w, "[]")
+        return Ok(())
+    }
+    let mark = list.len(w.buf)
+    let mut start = mark
+    while start > 0 && w.buf[start - 1] != 10 {
+        start -= 1
+    }
+    put_byte(mut w, b'[')
+    for i in 0u64 .. list.len(items) {
+        if i > 0 {
+            put(mut w, ", ")
+        }
+        let from = list.len(w.buf)
+        write_value(mut w, doc, items[i], indent, true)?
+        if !flat && !fits(w.buf, start, from) {
+            return write_broken(mut w, doc, items, indent, mark)
+        }
+    }
+    put_byte(mut w, b']')
+    if !flat && list.len(w.buf) - start > WIDTH {
+        return write_broken(mut w, doc, items, indent, mark)
+    }
+    Ok(())
+}
+
+fn fits(buf: Bytes, start: u64, from: u64) -> bool {
+    if list.len(buf) - start > WIDTH {
+        return false
+    }
+    for i in from .. list.len(buf) {
+        if buf[i] == 10 {
+            return false
+        }
+    }
+    true
+}
+
+fn write_broken(mut w: Sink, doc: Document, items: List[u64], indent: u64, mark: u64) ->
+    Result[(), Error] {
+    list.truncate(mut w.buf, mark)
+    put(mut w, "[\n")
+    for item in items {
+        put_spaces(mut w, indent + 4)
+        write_value(mut w, doc, item, indent + 4, false)?
+        put(mut w, ",\n")
+        limit(w)?
+    }
+    put_spaces(mut w, indent)
+    put_byte(mut w, b']')
+    Ok(())
+}
+
+fn put_spaces(mut w: Sink, count: u64) {
+    for _ in 0u64 .. count {
+        put_byte(mut w, b' ')
+    }
+}
+
+/// String form, first that applies. Without a line feed: a basic string when nothing needs
+/// escaping, else a literal string when it holds no ' or control, else an escaped basic
+/// string. With a line feed: a multiline basic string when it holds no backslash, control
+/// or run of three ", else a multiline literal string when it holds no control or run of
+/// three ', else an escaped multiline basic string. Tab is never a control here.
+fn write_string(mut w: Sink, raw: Bytes) {
+    let mut line_feed = false
+    let mut has_control = false
+    let mut backslash = false
+    let mut double = false
+    let mut single = false
+    let mut double_run: u64 = 0
+    let mut single_run: u64 = 0
+    let mut longest_double: u64 = 0
+    let mut longest_single: u64 = 0
+    for head in raw {
+        double_run = if head == 34 {
+            double_run + 1
+        } else {
+            0
+        }
+        single_run = if head == 39 {
+            single_run + 1
+        } else {
+            0
+        }
+        longest_double = order.max(longest_double, double_run)
+        longest_single = order.max(longest_single, single_run)
+        if head == 10 {
+            line_feed = true
+        } else if head == 92 {
+            backslash = true
+        } else if control_byte(head) {
+            has_control = true
+        } else if head == 34 {
+            double = true
+        } else if head == 39 {
+            single = true
+        }
+    }
+    if !line_feed {
+        if !has_control && !backslash && !double {
+            enclose(mut w, raw, "\"")
+        } else if !has_control && !single {
+            enclose(mut w, raw, "'")
+        } else {
+            write_escaped(mut w, raw, false)
+        }
+    } else if !has_control && !backslash && longest_double < 3 {
+        enclose(mut w, raw, "\"\"\"")
+    } else if !has_control && longest_single < 3 {
+        enclose(mut w, raw, "'''")
+    } else {
+        write_escaped(mut w, raw, true)
+    }
+}
+
+/// Multiline delimiters are followed by a line feed, which the parser trims, so content
+/// that starts with a line feed keeps it.
+fn enclose(mut w: Sink, raw: Bytes, delimiter: String) {
+    put(mut w, delimiter)
+    if string.byte_len(delimiter) == 3 {
+        put_byte(mut w, 10)
+    }
+    list.append(mut w.buf, raw)
+    put(mut w, delimiter)
+}
+
+fn control_byte(head: u8) -> bool {
+    (head < 32 && head != 9 && head != 10) || head == 127
+}
+
+/// Escapes backslash and every control except tab (and line feed when multiline) with
+/// the short escapes or \u00XX. A double quote is escaped in a single-line string, and in a
+/// multiline one only where it would be the third of a run.
+fn write_escaped(mut w: Sink, raw: Bytes, multi: bool) {
+    put(mut w, if multi {
+        "\"\"\"\n"
+    } else {
+        "\""
+    })
+    let mut run: u64 = 0
+    for head in raw {
+        if head == 34 {
+            run += 1
+            if !multi || run == 3 {
+                put(mut w, "\\\"")
+                run = 0
+            } else {
+                put_byte(mut w, 34)
+            }
+            continue
+        }
+        run = 0
+        match head {
+            92 => put(mut w, "\\\\"),
+            8 => put(mut w, "\\b"),
+            12 => put(mut w, "\\f"),
+            13 => put(mut w, "\\r"),
+            10 => if multi {
+                put_byte(mut w, 10)
+            } else {
+                put(mut w, "\\n")
+            },
+            _ => if control_byte(head) {
+                put(mut w, "\\u00")
+                put_byte(mut w, hex_digit(head / 16))
+                put_byte(mut w, hex_digit(head % 16))
+            } else {
+                put_byte(mut w, head)
+            },
+        }
+    }
+    put(mut w, if multi {
+        "\"\"\""
+    } else {
+        "\""
+    })
+}
+
+fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 {
+        b'0' + nibble
+    } else {
+        b'A' + nibble - 10
+    }
+}
+
+fn put_digits(mut w: Sink, n: u64) {
+    let mut scale: u64 = 1
+    while n / scale >= 10 {
+        scale *= 10
+    }
+    while scale > 0 {
+        put_byte(mut w, b'0' + int.narrow(n / scale % 10))
+        scale /= 10
+    }
+}
+
+fn put_padded(mut w: Sink, n: u64, width: u64) {
+    let mut digits: u64 = 1
+    let mut rest = n / 10
+    while rest > 0 {
+        digits += 1
+        rest /= 10
+    }
+    for _ in digits .. width {
+        put_byte(mut w, b'0')
+    }
+    put_digits(mut w, n)
+}
+
+/// Shortest round-trip digits; integral values keep `.0`, and magnitudes below 1e-5 or
+/// from 1e16 use an exponent. Every NaN is written `nan`.
+fn write_float(mut w: Sink, bits: u64) {
+    if bits & (SIGN_BIT - 1) > INFINITY_BITS {
+        put(mut w, "nan")
+    } else if bits == INFINITY_BITS {
+        put(mut w, "inf")
+    } else if bits == (SIGN_BIT | INFINITY_BITS) {
+        put(mut w, "-inf")
+    } else {
+        float.write_json_f64(mut w, float.from_bits64(bits), put, put_digits)
+    }
+}
+
+fn write_date(mut w: Sink, day: std.time.Date) {
+    put_padded(mut w, int.widen(std.time.year(day)), 4)
+    put_byte(mut w, b'-')
+    put_padded(mut w, int.widen(std.time.month(day)), 2)
+    put_byte(mut w, b'-')
+    put_padded(mut w, int.widen(std.time.day(day)), 2)
+}
+
+fn write_time(mut w: Sink, clock: Time) {
+    put_padded(mut w, int.widen(clock.hour), 2)
+    put_byte(mut w, b':')
+    put_padded(mut w, int.widen(clock.minute), 2)
+    put_byte(mut w, b':')
+    put_padded(mut w, int.widen(clock.second), 2)
     if clock.nanos != 0 {
-        string.push_char(mut token, '.')
+        put_byte(mut w, b'.')
         let mut frac = clock.nanos
         let mut width: u64 = 9
         while frac % 10 == 0 {
             frac /= 10
             width -= 1
         }
-        string.push_uint(mut token, int.widen(frac), 10, width, '0')
+        put_padded(mut w, int.widen(frac), width)
     }
 }
+
 
 /// Compares two documents by value. Table order and spelling have no effect.
 pub fn equal(a: Document, b: Document, steps: u64) -> Result[bool, Error] {
