@@ -1,3 +1,4 @@
 #!/bin/sh
 python3 -B tools/check_file_lengths.py || exit $?
+python3 -B tools/check_workflows.py --staged || exit $?
 exec python3 -B tools/check_boundaries.py --staged

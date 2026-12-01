@@ -4,7 +4,7 @@
 `--check` checks changed Rust files against the merge-base with origin/main.
 `--check --full-tree` starts from every target root and follows its modules.
 Changed new-language sources are checked, never rewritten. Documentation references
-and the std operation index must match the code. Changed source files must fit
+and the std operation index must match the code. Workflows must pass the pinned actionlint. Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
 production sources must keep test code out, and platform decisions
 must be exhaustive on the target with host `cfg`s only in host seams. A Rust change
@@ -34,6 +34,7 @@ from check_boundaries import check as check_boundaries
 from check_file_lengths import check_changed as check_file_lengths
 from check_spec_narration import check as check_spec_narration
 from check_target import check as check_target
+from check_workflows import check as check_workflows
 from check_test_runners import check as check_runners
 import apple_check
 import hcfg
@@ -247,7 +248,7 @@ def run(argv):
     if argv == ['--darwin-import-law']:
         return check_darwin_import_law()
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
-            or not check_boundaries(ROOT) or not check_target(ROOT)):
+            or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)):
         return 1
     flags = [arg for arg in argv if arg != '--full-tree']
     changed_only = '--check' in flags and '--full-tree' not in argv

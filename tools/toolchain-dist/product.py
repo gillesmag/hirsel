@@ -28,6 +28,17 @@ LINUX_IMAGES = {
 }
 
 
+def compiler_bolted(target):
+    """Whether the release compiler for Linux host `target` is BOLTed.
+
+    rustc's aarch64-unknown-linux-gnu target links every executable with
+    --fix-cortex-a53-843419, which patches erratum-prone ADRP sequences at their
+    linked addresses. BOLT moves that code and cannot keep the workaround, and
+    Cortex-A53 hosts (Raspberry Pi 3 and many boards) are supported, so the ARM64
+    compiler ships profile-guided but not BOLTed."""
+    return target != 'aarch64-unknown-linux-gnu'
+
+
 def load():
     return hcfg.product(PRODUCT)
 

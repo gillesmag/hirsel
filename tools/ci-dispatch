@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""The only sanctioned route to `gh workflow run` and to pushing a release tag.
+
+    tools/ci-dispatch WORKFLOW REF [-f KEY=VALUE ...] [--no-sentinel REASON] [--dry-run]
+    tools/ci-dispatch release.yml vX.Y.Z --push-tag [--no-sentinel REASON] [--dry-run]
+
+Run it from a checkout whose HEAD is the commit the run will build (REF's commit
+on origin, or for --push-tag the commit the new tag names) with no tracked
+changes. It refuses unless, in this order:
+
+1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
+2. the main sentinel (~/.local/share/hirsel-main-sentinel/state.json) says the
+   commit, or its base on origin/main, is green. A missing, unknown or red state
+   refuses; `--no-sentinel REASON` overrides that and appends the reason to
+   ~/.local/share/hirsel-ci-dispatch/overrides.jsonl;
+3. no run of WORKFLOW for REF is queued or in progress;
+4. for release.yml and nightly.yml, the ARM64 link probe passes at that commit
+   (tools/toolchain-dist/link-probe/check), so a link, glibc or BOLT failure
+   shows here in about a minute instead of on a runner after 50.
+
+Then it runs `gh workflow run WORKFLOW --ref REF`, or tags HEAD and pushes the
+tag. `--dry-run` runs every gate and stops before dispatching.
+"""
+import argparse
+from datetime import datetime, timezone
+import getpass
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from check_workflows import check as check_workflows  # noqa: E402
+
+SENTINEL = Path.home() / '.local/share/hirsel-main-sentinel/state.json'
+OVERRIDES = Path.home() / '.local/share/hirsel-ci-dispatch/overrides.jsonl'
+PROBED = {'release.yml', 'nightly.yml'}
+IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
+RELEASE_TAG = re.compile(r'^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$')
+
+
+def git(*args, check=True):
+    return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=check).stdout.strip()
+
+
+def refuse(message):
+    print(f'ci-dispatch: refused: {message}', file=sys.stderr, flush=True)
+    return 1
+
+
+def remote_commit(ref):
+    """The commit origin's branch or tag REF names (a tag peeled), or None."""
+    lines = git('ls-remote', 'origin', f'refs/heads/{ref}', f'refs/tags/{ref}', f'refs/tags/{ref}^{{}}').splitlines()
+    refs = dict(reversed(line.split('\t')) for line in lines)
+    commits = {refs.get(f'refs/heads/{ref}'), refs.get(f'refs/tags/{ref}^{{}}') or refs.get(f'refs/tags/{ref}')} - {None}
+    if len(commits) > 1:
+        raise SystemExit(f'ci-dispatch: {ref} names both a branch and a tag on origin at different commits')
+    return commits.pop() if commits else None
+
+
+def is_ancestor(older, newer):
+    return subprocess.run(['git', 'merge-base', '--is-ancestor', older, newer], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
+def sentinel_verdict(commit):
+    """None when the sentinel says COMMIT or its origin/main base is green, else why not."""
+    try:
+        state = json.loads(SENTINEL.read_text())
+    except FileNotFoundError:
+        return f'no sentinel state at {SENTINEL}'
+    except ValueError as error:
+        return f'unreadable sentinel state {SENTINEL}: {error}'
+    git('fetch', '--quiet', 'origin', 'main')
+    base = git('merge-base', commit, 'origin/main', check=False)
+    status, head = state.get('state'), state.get('sha')
+    last_green, first_red = state.get('last_green_sha'), state.get('first_red_sha')
+    where = f'sentinel at {str(head)[:12]} ({status}, checked {state.get("checked_at")})'
+    if status not in ('green', 'red'):
+        return f'{where}: state is {status!r}'
+    if status == 'green' and head in (commit, base):
+        return None
+    if not last_green or not base:
+        return f'{where}: no green commit covers {commit[:12]}'
+    # A base at or before the last green commit is green unless it comes after a red the
+    # sentinel has not yet seen fixed.
+    red_before_base = status == 'red' and first_red and is_ancestor(first_red, base)
+    if (base == last_green or is_ancestor(base, last_green)) and not red_before_base:
+        return None
+    if status == 'red':
+        return f'{where}: main is red from {str(first_red)[:12]}; errors: {state.get("errors")}'
+    return f'{where}: base {base[:12]} is newer than the last green commit {last_green[:12]}'
+
+
+def in_flight(workflow, ref):
+    runs = json.loads(subprocess.check_output(
+        ['gh', 'run', 'list', '--workflow', workflow, '--branch', ref, '--limit', '50',
+         '--json', 'databaseId,status,headSha,createdAt'], cwd=ROOT, text=True))
+    return [run for run in runs if run['status'] in IN_FLIGHT]
+
+
+def log_override(workflow, ref, commit, reason):
+    OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
+    record = {'at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'user': getpass.getuser(),
+              'cwd': str(ROOT), 'workflow': workflow, 'ref': ref, 'sha': commit, 'reason': reason}
+    with OVERRIDES.open('a') as log:
+        log.write(json.dumps(record) + '\n')
+    print(f'ci-dispatch: sentinel overridden ({reason}); logged to {OVERRIDES}', flush=True)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('workflow', help='a file under .github/workflows, such as release.yml')
+    parser.add_argument('ref', help='the branch or tag the run builds')
+    parser.add_argument('-f', '--field', action='append', default=[], metavar='KEY=VALUE',
+                        help='a workflow_dispatch input, passed to gh workflow run')
+    parser.add_argument('--push-tag', action='store_true', help='create release tag REF at HEAD and push it')
+    parser.add_argument('--no-sentinel', metavar='REASON', help='dispatch without a green sentinel verdict, logged')
+    parser.add_argument('--dry-run', action='store_true', help='run every gate, then stop before dispatching')
+    args = parser.parse_args(argv)
+    workflow = Path(args.workflow).name
+    if not (ROOT / '.github/workflows' / workflow).is_file():
+        return refuse(f'.github/workflows/{workflow} does not exist')
+    if args.no_sentinel is not None and not args.no_sentinel.strip():
+        return refuse('--no-sentinel needs a reason')
+    head = git('rev-parse', 'HEAD')
+    if args.push_tag:
+        if workflow != 'release.yml' or not RELEASE_TAG.match(args.ref):
+            return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
+        if args.field:
+            return refuse('a tag push takes no workflow inputs')
+        if remote_commit(args.ref) is not None:
+            return refuse(f'{args.ref} already exists on origin')
+        commit = head
+    else:
+        commit = remote_commit(args.ref)
+        if commit is None:
+            return refuse(f'origin has no branch or tag {args.ref}')
+        if commit != head:
+            return refuse(f'origin {args.ref} is {commit[:12]} but HEAD is {head[:12]}; '
+                          'check out the commit the run builds')
+    if git('status', '--porcelain', '--untracked-files=no'):
+        return refuse('the checkout has tracked changes; the gates must see the commit the run builds')
+
+    print(f'ci-dispatch: {workflow} at {args.ref} ({commit[:12]})', flush=True)
+    if not check_workflows(ROOT):
+        return refuse('actionlint')
+    verdict = sentinel_verdict(commit)
+    if verdict is not None:
+        if args.no_sentinel is None:
+            return refuse(verdict + ' (override with --no-sentinel REASON)')
+        print(f'ci-dispatch: {verdict}', flush=True)
+        log_override(workflow, args.ref, commit, args.no_sentinel)
+    else:
+        print('ci-dispatch: sentinel green', flush=True)
+    running = in_flight(workflow, args.ref)
+    if running:
+        ids = ', '.join(str(run['databaseId']) for run in running)
+        return refuse(f'{workflow} already has a run in flight for {args.ref}: {ids}')
+    if workflow in PROBED:
+        probe = subprocess.run([str(ROOT / 'tools/toolchain-dist/link-probe/check')], cwd=ROOT)
+        if probe.returncode:
+            return refuse('the ARM64 link probe')
+    if args.dry_run:
+        print('ci-dispatch: every gate passed; --dry-run, nothing dispatched', flush=True)
+        return 0
+    if args.push_tag:
+        subprocess.run(['git', 'tag', args.ref, commit], cwd=ROOT, check=True)
+        subprocess.run(['git', 'push', 'origin', f'refs/tags/{args.ref}'], cwd=ROOT, check=True)
+    else:
+        fields = [token for field in args.field for token in ('-f', field)]
+        subprocess.run(['gh', 'workflow', 'run', workflow, '--ref', args.ref, *fields], cwd=ROOT, check=True)
+    print(f'ci-dispatch: dispatched {workflow} at {args.ref} ({commit[:12]})', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

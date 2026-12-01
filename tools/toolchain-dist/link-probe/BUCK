@@ -1,0 +1,3 @@
+load("//tools/buck2:defs.bzl", "dist_link_probe")
+
+dist_link_probe(name = "probe", crate_root = "main.rs", srcs = ["main.rs"])

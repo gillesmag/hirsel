@@ -75,7 +75,8 @@ jobs:
               echo 'mac_reason=Mac laws run separately from the nightly corpus comparison.'
               rustup toolchain install --no-self-update
               cargo fetch --locked
-              export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+              HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+              export HIRSEL_CONFIG_EXPORTER
               dist_help=$(tools/toolchain-dist/build --help)
               if ! grep -Eq -- '(^|[[:space:]])--host([=[:space:]]|$)' <<< "$dist_help"; then
                 echo 'nightly_reason=Waiting for R4: toolchain-dist/build --host aarch64-apple-darwin.'
@@ -491,7 +492,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          export HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          export HIRSEL_CONFIG_EXPORTER
           tools/toolchain-dist/build --host aarch64-apple-darwin \
             --runtime-archives "$RUNNER_TEMP/darwin-runtime-archives" --output "$RUNNER_TEMP/prefix"
       - name: Compare cross-built and native Mach-O files

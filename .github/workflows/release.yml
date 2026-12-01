@@ -159,6 +159,9 @@ jobs:
               export HIRSEL_BOLT_TOOLS_DIR=/cache/bolt-tools
               export XDG_CACHE_HOME=/cache/xdg
               . tools/toolchain-dist/linux-release-setup.sh
+              # The glibc and BOLT gates run on the first compiler link, which
+              # shares every library compile with training, before training and packing.
+              tools/toolchain-dist/build --check-link generate --local --num-threads 4
               tools/toolchain-dist/build --train-profile /profiles --work /tmp/train-work \
                 --cpu 3 --local --num-threads 4
               rm -rf /tmp/train-work

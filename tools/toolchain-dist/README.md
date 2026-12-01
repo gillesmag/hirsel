@@ -94,6 +94,17 @@ cannot keep the workaround, and Cortex-A53 hosts (Raspberry Pi 3 and many boards
 are supported. There `--train-profile` writes only the PGO profile, `--bolt` is
 refused, and `hirsel-build.json` records no `fdata_sha256`.
 
+The ARM64 link gates run first. `build-linux` starts with `build --check-link
+generate` (Nightly: `off`), which links the compiler as the job's first build does,
+then runs the glibc gate on it and, on a host whose compiler is BOLTed
+(`product.py compiler_bolted`), `llvm-bolt -instrument`. Before any of that,
+`tools/ci-dispatch` runs `link-probe/check` on the dispatching machine: Buck2
+cross-links a small `std::process` program for `//tools/buck2:dist-aarch64`
+with the compiler's dist link flags and the floor sysroot, runs the same glibc
+gate, and, when the ARM64 compiler is BOLTed, the pinned ARM64 llvm-bolt in the
+release image under qemu. The probe carries one Cortex-A53 erratum 843419 site,
+so a link that applies the workaround always shows the veneer BOLT refuses.
+
 The release workflow starts with a fast `plan` job that resolves the version and
 host targets. `build-darwin` takes the Darwin runtime archives from `build-linux`.
 `build-linux` runs `--train-profile` once, then immediately runs `--pgo` and

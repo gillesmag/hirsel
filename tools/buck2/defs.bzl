@@ -239,6 +239,21 @@ def _rust(rule, name, **attrs):
         twin.pop("labels", None)
         rule(name = name + "-clippy", **twin)
 
+def dist_link_probe(name, crate_root, srcs):
+    """A std::process program linked as the distribution compiler is: its
+    profile, link flags and floor link execution (tools/toolchain-dist/link-probe)."""
+    _rust(
+        native.rust_binary,
+        name = name,
+        crate = name.replace("-", "_"),
+        crate_root = crate_root,
+        srcs = srcs,
+        edition = "2024",
+        rustc_flags = _flags(native.package_name(), EXECUTABLE_LINK_FLAGS + DIST_COMPILER_LINK_FLAGS),
+        exec_compatible_with = _compile_constraints(name, dist_link = True),
+        visibility = ["PUBLIC"],
+    )
+
 def hirsel_library(name, crate, crate_root, srcs, features, deps, manifest_dir, package_name, version, edition, build_script = None, staticlib = False, doctests = False):
     """A workspace library. With `doctests` it is also the test of its
     documentation examples, as `cargo test` runs them (label `doctest`)."""
@@ -265,14 +280,18 @@ def hirsel_library(name, crate, crate_root, srcs, features, deps, manifest_dir, 
         visibility = ["PUBLIC"],
     )
 
+# The distribution compiler's link. dist_link_probe links a small program the
+# same way, so tools/ci-dispatch checks an ARM64 link in minutes.
+DIST_COMPILER_LINK_FLAGS = select({
+    "root//tools/buck2:profile_dist": [
+        "-Clinker-features=-lld",
+        "-Clink-arg=-fuse-ld=bfd",
+    ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
+    "DEFAULT": [],
+})
+
 def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manifest_dir, package_name, version, edition, build_script = None):
-    link_flags = select({
-        "root//tools/buck2:profile_dist": [
-            "-Clinker-features=-lld",
-            "-Clink-arg=-fuse-ld=bfd",
-        ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
-        "DEFAULT": [],
-    }) if name == "hirsel-cli-bin-hirsel" else []
+    link_flags = DIST_COMPILER_LINK_FLAGS if name == "hirsel-cli-bin-hirsel" else []
     rpath = [] if package_name == "hirsel-distribution" else LLVM_RPATH
     env = selects.apply(
         _compile_env(package_name, crate, version, build_script),

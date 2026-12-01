@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Link a small std::process program for aarch64 Linux as the release compiler is
+linked, and run the release's ARM64 link gates on it, in about a minute on any host.
+
+    tools/toolchain-dist/link-probe/check
+
+The release finds an ARM64 link failure only after about 50 minutes on a remote
+runner, yet these failures are properties of the linker, the link flags and
+rustc's target spec, not of Hirsel code. The probe (`main.rs` beside this script)
+is built by Buck2 for `//tools/buck2:dist-aarch64`: the dist profile, the
+compiler's dist link flags (defs.bzl DIST_COMPILER_LINK_FLAGS), the floor glibc
+sysroot and bfd. Then:
+
+1. `build`'s glibc gate (`check_glibc_elfs`) on it, as the compiler `hirsel`:
+   no symbol newer than the floor, no required pidfd import.
+2. When product.py's `compiler_bolted` says the ARM64 compiler is BOLTed, the
+   pinned ARM64 `llvm-bolt -instrument` on it, inside the pinned manylinux
+   aarch64 release image (user-mode emulated on an x86_64 host; this host's
+   x86_64 llvm-bolt registers no AArch64 target). The probe carries one
+   Cortex-A53 erratum 843419 site, so a link that applies that workaround
+   always leaves the veneer BOLT refuses.
+
+tools/ci-dispatch runs it before any release or nightly dispatch. Exit 0 when
+every gate passes, 1 when one refuses.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+DIST = ROOT / 'tools/toolchain-dist'
+sys.path.insert(0, str(DIST))
+from product import LINUX_IMAGES, compiler_bolted  # noqa: E402
+
+TARGET = 'aarch64-unknown-linux-gnu'
+PROBE = '//tools/toolchain-dist/link-probe:probe'
+
+
+def link(bolted):
+    command = [str(ROOT / '.buck2/bin/buck2'), 'build', '--target-platforms', '//tools/buck2:dist-aarch64',
+               '-c', 'hirsel.dist_bolt=' + ('link' if bolted else 'off'), PROBE, '--show-full-json-output']
+    print('link-probe: ' + ' '.join(command[1:]), flush=True)
+    done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if done.returncode:
+        return None
+    return Path(json.loads(done.stdout)['root' + PROBE])
+
+
+def check_glibc(probe):
+    loader = importlib.machinery.SourceFileLoader('dist_build', str(DIST / 'build'))
+    build = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(build)
+    try:
+        build.check_glibc_elfs([('hirsel', probe)], {'hirsel'})
+    except SystemExit as refused:
+        print(f'link-probe: glibc gate refused the {TARGET} link:\n{refused}', file=sys.stderr, flush=True)
+        return False
+    return True
+
+
+def bolt_tools():
+    install = ROOT / 'tools/native-toolchain/install'
+    digest = subprocess.check_output([str(install), '--bolt-tools-sha', 'aarch64'], text=True).strip()
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'hirsel' / f'bolt-tools-aarch64-{digest[:16]}'
+    if not (cache / 'bin/llvm-bolt').is_file():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        staged = Path(tempfile.mkdtemp(prefix='bolt-tools-', dir=cache.parent))
+        subprocess.run([str(install), '--bolt-tools', str(staged), 'aarch64'], check=True)
+        os.replace(staged, cache)
+    return cache
+
+
+def bolt_instrument(probe, work):
+    tools = bolt_tools()
+    shutil.copyfile(probe, work / 'hirsel')
+    if platform.machine() == 'aarch64':
+        command = [str(tools / 'bin/llvm-bolt'), str(work / 'hirsel'), '-instrument', '-o', str(work / 'hirsel.instrumented')]
+    else:
+        # The ARM64 llvm-bolt runs in the release image, under the qemu-aarch64 binfmt handler.
+        command = ['docker', 'run', '--rm', '--platform', 'linux/arm64',
+                   '-v', f'{tools}:/bolt:ro', '-v', f'{work}:/work', LINUX_IMAGES[TARGET],
+                   '/bolt/bin/llvm-bolt', '/work/hirsel', '-instrument', '-o', '/work/hirsel.instrumented']
+    print('link-probe: llvm-bolt -instrument on the probe', flush=True)
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if done.returncode:
+        refusal = [line for line in done.stdout.splitlines() if 'ERROR' in line] or done.stdout.splitlines()[-20:]
+        print(f'link-probe: BOLT refused the {TARGET} link:\n' + '\n'.join(refusal), file=sys.stderr, flush=True)
+        return False
+    return True
+
+
+def main(argv):
+    if argv:
+        raise SystemExit(__doc__)
+    bolted = compiler_bolted(TARGET)
+    probe = link(bolted)
+    if probe is None:
+        print(f'link-probe: the {TARGET} dist link failed', file=sys.stderr, flush=True)
+        return 1
+    passed = check_glibc(probe)
+    if bolted:
+        with tempfile.TemporaryDirectory(prefix='hirsel-link-probe-') as work:
+            passed = bolt_instrument(probe, Path(work)) and passed
+    else:
+        print(f'link-probe: the {TARGET} compiler is not BOLTed (product.py compiler_bolted)', flush=True)
+    print(f'link-probe: {TARGET} {"pass" if passed else "fail"}', flush=True)
+    return 0 if passed else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

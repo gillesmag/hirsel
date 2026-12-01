@@ -3,7 +3,8 @@
 #
 #   install                 print the install command and pinned asset URLs
 #   install --unpack DIR    install the verified toolchain below DIR without root
-#   install --bolt-tools DIR  unpack the verified BOLT build tools below DIR
+#   install --bolt-tools DIR [ARCH]  unpack the verified BOLT build tools below DIR
+#                           (ARCH x86_64 or aarch64; default this host's)
 #   install --source        print the pinned source build commands
 set -euo pipefail
 
@@ -11,7 +12,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/llvm-23.lock"
 
 fail() { echo "native-toolchain install: $*" >&2; exit 1; }
-usage() { echo "usage: install [--unpack DIR | --bolt-tools DIR | --source]" >&2; exit 2; }
+usage() { echo "usage: install [--unpack DIR | --bolt-tools DIR [ARCH] | --bolt-tools-sha [ARCH] | --source]" >&2; exit 2; }
+arch_suffix() {
+  case "$1" in
+    x86_64) suffix="" ;;
+    aarch64) suffix=_aarch64 ;;
+    *) usage ;;
+  esac
+}
 
 lock_value() {
   local value
@@ -47,12 +55,14 @@ case "${1:-}" in
     printf "export LD_LIBRARY_PATH=%q\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\n" "$llvm_prefix/lib"
     ;;
   --bolt-tools-sha)
-    (( $# == 1 )) || usage
+    (( $# <= 2 )) || usage
+    (( $# == 1 )) || arch_suffix "$2"
     read -r sha _ _ <<< "$(lock_value "bolt_tools$suffix")"
     echo "$sha"
     ;;
   --bolt-tools)
-    (( $# == 2 )) || usage
+    (( $# == 2 || $# == 3 )) || usage
+    (( $# == 2 )) || arch_suffix "$3"
     read -r sha size asset <<< "$(lock_value "bolt_tools$suffix")"
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
