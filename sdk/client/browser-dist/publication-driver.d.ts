@@ -38,6 +38,7 @@ export declare class PublicationDriver {
     private deliveries?;
     private version?;
     private terminal;
+    private cleared;
     constructor(subscriptions: Subscriptions, session: Session);
     observe(listener: (unit: Publication) => void): () => void;
     emit(unit: Publication, frame?: Frame, groups?: Extract<CodecPublication, {

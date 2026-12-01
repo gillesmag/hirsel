@@ -76,6 +76,8 @@ export class PublicationDriver {
      */
     version;
     terminal = false;
+    // Counts invalidations, so a frame staged before one publishes none of its content after it.
+    cleared = 0;
     /**
      * @param {Subscriptions} subscriptions
      * @param {Session} session
@@ -175,6 +177,7 @@ export class PublicationDriver {
      * @returns {void}
      */
     invalidate() {
+        this.cleared++;
         const after = this.version;
         const { handles, events } = this.subscriptions.clear();
         this.subscriptions.credit.reset();
@@ -294,12 +297,13 @@ export class PublicationDriver {
                 await this.session.incompatible(1008, epoch);
                 return;
             }
+            const { cleared } = this;
             this.deliveries = [];
             await this.session.outcomes(outcomes, version);
             if (local.length !== 0)
                 await this.localOutcomes(local, version);
             const delivered = this.takeDeliveries(order);
-            if (!current(this.session.phase(), { epoch })) {
+            if (!current(this.session.phase(), { epoch }) || cleared !== this.cleared) {
                 this.publishBatch(version, [], [], delivered);
                 return;
             }

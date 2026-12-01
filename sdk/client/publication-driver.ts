@@ -51,6 +51,8 @@ export class PublicationDriver {
   private deliveries?: Delivery[];
   private version?: bigint;
   private terminal = false;
+  // Counts invalidations, so a frame staged before one publishes none of its content after it.
+  private cleared = 0;
 
   constructor(private readonly subscriptions: Subscriptions, private readonly session: Session) {}
 
@@ -102,6 +104,7 @@ export class PublicationDriver {
   }
 
   invalidate(): void {
+    this.cleared++;
     const after = this.version;
     const {handles, events} = this.subscriptions.clear();
     this.subscriptions.credit.reset();
@@ -177,11 +180,12 @@ export class PublicationDriver {
       catch { await this.session.incompatible(1007, epoch); return; }
       const order = this.session.inspectOutcomes(outcomes, local);
       if (!staged || !order) { await this.session.incompatible(1008, epoch); return; }
+      const {cleared} = this;
       this.deliveries = [];
       await this.session.outcomes(outcomes, version);
       if (local.length !== 0) await this.localOutcomes(local, version);
       const delivered = this.takeDeliveries(order);
-      if (!current(this.session.phase(), {epoch})) { this.publishBatch(version, [], [], delivered); return; }
+      if (!current(this.session.phase(), {epoch}) || cleared !== this.cleared) { this.publishBatch(version, [], [], delivered); return; }
       await this.session.run({tag: 'PublishedVersion', epoch, version});
       this.version = version;
       const {content, seatLosses} = this.subscriptions.commit(staged);

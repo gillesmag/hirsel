@@ -380,13 +380,21 @@ export class Client extends Session {
             settle: frames => this.publications.receiveAdjacent(frames, epoch),
         });
         const probe = this.probe = new LinkProbe(this.clock, this.options.frame ?? protocolFrame, bytes => socket.send(bytes));
-        socket.onmessage = event => { if (current(this.phase, { epoch }) && !probe.receive(event.data))
+        let open = true;
+        socket.onmessage = event => { if (open && current(this.phase, { epoch }) && !probe.receive(event.data))
             receive(event); };
         socket.onclose = ({ code }) => {
+            open = false;
             probe.stop();
             // A send that was waiting for the installation lock must not reach a closed socket.
             if (this.socket === socket)
                 this.socket = undefined;
+            // The images clear in the turn that observes the close. The loss itself is ordered
+            // after the frames this socket delivered before it.
+            if (current(this.phase, { epoch })) {
+                this.reduce({ tag: 'RetireInstances' });
+                this.publications.invalidate();
+            }
             void this.enqueue(() => this.apply({ tag: 'Lost', values: [attempt, code] }));
         };
         // The Close event distinguishes a peer Close from browser status 1006.
