@@ -917,7 +917,7 @@ fn bucket_test_m2_binding(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
 }
 
 fn object_conflict_sim(tasks: Tasks, c: Clock, seed: u64, tape: Inline[std.sim.s3.Fault, 18]) ->
-    std.sim.bucket.Bucket {
+    std.sim.bucket.Bucket waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(18)
     let mut words: List[u64] = list.with_capacity(36)
     // world.pick maps word w to the high word of w * 18, so i * stride picks i.

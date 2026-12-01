@@ -144,7 +144,7 @@ fn q5_clean_site(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, operation
 }
 
 fn q5_fixture(c: Clock, tasks: Tasks, seed: u64, site: Q5Site, fault: Q5Fault) ->
-    std.sim.bucket.Bucket {
+    std.sim.bucket.Bucket waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(2)
     list.push(mut faults, Clean)
     list.push(mut faults, match fault {

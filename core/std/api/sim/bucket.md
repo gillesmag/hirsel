@@ -3,12 +3,14 @@
 [API overview](../../API.md). [Simulated S3](s3.md). [Virtual time and plans](world.md).
 
 `std.sim.bucket` gives a law one [simulated S3](s3.md) bucket with its
-virtual world already running. `start(tasks, real, take spec)` creates the
-world from `spec.seed`, spawns the task that drives its clock, and serves the
-bucket. The returned `Bucket` carries the bucket's `endpoint` and `network`,
-the virtual clock `time` that clients of the bucket must use, and the tasks
-`finish` stops. `finish(take bucket)` stops the clock driver and the server
-and returns the server's `Report`.
+virtual world already running. `start(tasks, real, take spec)` spawns the task
+that creates and drives the virtual world from `spec.seed`, starts the bucket
+server with its port inside that server task, and waits for both to be ready so
+their port and clock are refunded when `finish` stops them (MEM-24). The
+returned `Bucket` carries the bucket's `endpoint` and `network`, the virtual
+clock `time` that clients of the bucket must use, and the tasks `finish` stops.
+`finish(take bucket)` stops the clock driver and the server and returns the
+server's `Report`.
 
 The driver steps the world whenever a virtual timer is due. When none is due,
 it checks for the stop and otherwise waits one real millisecond on `real`, so

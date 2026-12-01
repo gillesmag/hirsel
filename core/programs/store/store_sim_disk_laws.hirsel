@@ -1,17 +1,25 @@
 type SimDiskTap: send = Faults(Sender[std.sim.world.Receipt]) | IoOrder(Sender[List[
     std.sim.fs.IoEvent]])
 
+const SIM_DISK_PORT_BYTES: u64 = 131072
+
+const SIM_DISK_PORT_HEADER_BYTES: u64 = 32
+
 type SimDiskMount: send {
     image: std.sim.fs.Fs,
     plan: std.sim.world.Plan,
     clock: Clock,
-    port: core.Served[DirOp],
+    port_bytes: u64,
+    ready: Sender[Dir],
     tap: Option[SimDiskTap]
 }
 
 fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
-    let SimDiskMount(image: take saved, plan: take decisions, clock, port: take port,
+    let SimDiskMount(image: take saved, plan: take decisions, clock, port_bytes, ready: take ready,
         tap: take tap) = take mount
+    let (d, port) = provide.dir(bytes port_bytes)
+    let _ = channel.try_send(ready, d)
+    drop(take ready)
     let mut image = take saved
     let mut plan = take decisions
     match take tap {
@@ -28,14 +36,14 @@ fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
 }
 
 fn sim_disk_mount(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs, take plan: std.sim.world.Plan,
-    room: u64) -> (Dir, Task[std.sim.fs.Fs]) {
+    room: u64) -> (Dir, Task[std.sim.fs.Fs]) waits {
     sim_disk_mount_tapped(tasks, c, take image, take plan, room, None)
 }
 
 // A mount whose server sends its fault and damaged-read receipts on `tap`.
 fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     take plan: std.sim.world.Plan, room: u64, take tap: Option[Sender[std.sim.world.Receipt]]) -> (
-    Dir, Task[std.sim.fs.Fs]) {
+    Dir, Task[std.sim.fs.Fs]) waits {
     let capture = match take tap {
         Some(take sender) => Some(Faults(take sender)),
         None => None,
@@ -43,14 +51,23 @@ fn sim_disk_mount_tapped(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     sim_disk_mount_with(tasks, c, take image, take plan, room, take capture)
 }
 
+fn sim_disk_mount_port(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
+    take plan: std.sim.world.Plan, port_bytes: u64, room: u64, take tap: Option[SimDiskTap]) -> (
+    Dir, Task[std.sim.fs.Fs]) waits {
+    let (ready, wait_ready): (Sender[Dir], Receiver[Dir]) = channel.new(1u64)
+    let task_bytes = int.saturating_add(room, int.saturating_add(port_bytes,
+        SIM_DISK_PORT_HEADER_BYTES))
+    let server = task.spawn(tasks, bytes task_bytes, SimDiskMount(image: take image,
+        plan: take plan, clock: c, port_bytes, ready: take ready, tap: take tap), sim_disk_serve)
+    let d = result.unwrap(channel.receive(wait_ready))
+    (d, take server)
+}
+
 fn sim_disk_mount_with(tasks: Tasks, c: Clock, take image: std.sim.fs.Fs,
     take plan: std.sim.world.Plan, room: u64, take tap: Option[SimDiskTap]) -> (Dir, Task[
-    std.sim.fs.Fs]) {
+    std.sim.fs.Fs]) waits {
     // Room for one whole pack write (65536 bytes) and its call.
-    let (d, port) = provide.dir(bytes 131072)
-    let server = task.spawn(tasks, bytes room, SimDiskMount(image: take image, plan: take plan,
-        clock: c, port: take port, tap: take tap), sim_disk_serve)
-    (d, take server)
+    sim_disk_mount_port(tasks, c, take image, take plan, SIM_DISK_PORT_BYTES, room, take tap)
 }
 
 fn sim_disk_unmount(take d: Dir, take server: Task[std.sim.fs.Fs]) -> std.sim.fs.Fs waits {
@@ -208,4 +225,40 @@ fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
     let _ = failure_result_from_rep(manifest.disk_read_frame(name, ctx, repaired, 0))?
     let _ = sim_disk_unmount(take after, take recovered)
     Ok(())
+}
+
+// MEM-24: each simulated bucket's 1 MiB net port and each simulated disk's
+// 128 KiB dir port belong to the service task that serves them, so ending the
+// service refunds both. Under a single 4 MiB bound sized for one bucket and
+// one disk, 8 sequential pairs and 32 sequential disk mounts must all succeed.
+@test
+fn sim_bucket_and_disk_ports_refunded_on_end(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
+    match (bound bytes 4194304 {
+        let mut ips: List[Ip] = list.with_capacity(1)
+        for i in 0u64 .. 8 {
+            let mut spec = std.sim.bucket.spec(200 + i)
+            spec.server_bytes = 1048576
+            let sim = std.sim.bucket.start(tasks, c, take spec)
+            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+                200 + i), 524288)
+            list.clear(mut ips)
+            let resolved = result.unwrap(host.resolve(sim.network, "bucket.s3.test", mut ips, At(
+                sim.time, 1000)))
+            failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+            let _ = sim_disk_unmount(take d, take disk_server)
+            let report = std.sim.bucket.finish(take sim)
+            if resolved != 1 || report.writes != 0 {
+                fail("sim bucket/disk port refund probe returned an unexpected outcome")
+            }
+        }
+        for i in 0u64 .. 32 {
+            let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
+                300 + i), 524288)
+            failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+            let _ = sim_disk_unmount(take d, take disk_server)
+        }
+    }) {
+        Ok(()) => Ok(()),
+        Error(problem) => Error(Full(Allocation(problem))),
+    }
 }

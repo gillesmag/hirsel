@@ -1,7 +1,7 @@
 // The bucket every law here runs against: 1 MiB request bodies and a 16 MiB
 // service task.
 fn recovery_bucket_with(tasks: Tasks, real: Clock, seed: u64, take request_holds: List[
-    std.sim.s3.Hold]) -> std.sim.bucket.Bucket {
+    std.sim.s3.Hold]) -> std.sim.bucket.Bucket waits {
     let mut spec = std.sim.bucket.spec(seed)
     spec.holds = take request_holds
     spec.max_body = 1048576

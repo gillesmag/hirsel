@@ -167,7 +167,7 @@ fn bucket_order_fresh_case(tasks: Tasks, c: Clock, r: Random, seed: u64, orderin
     Ok(())
 }
 
-fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket {
+fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(4)
     list.push(mut faults, Clean)
     list.push(mut faults, ResetAfterBody)

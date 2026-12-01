@@ -133,7 +133,7 @@ fn df_head_attach_live(s: std.sim.bucket.Bucket, tasks: Tasks, host_name: String
     Ok((cap.head, take attach))
 }
 
-fn df_complete_expired_sim(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket {
+fn df_complete_expired_sim(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
