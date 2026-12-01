@@ -573,10 +573,30 @@ pub fn law_was_paths(c: Clock) -> bool waits {
     if account.balance != 10 {
         return false
     }
-    let moved = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_moved_codec()))
+    // WasKept's open appended schema 1 under store.WasKept, a path WasMoved does not name
+    // with `was`, so it is refused: `was` never carries through another type's name.
+    let after_kept = table(mut db, "accounts", std.codec.key_u64(), was_moved_codec())
+    match take after_kept {
+        Error(Schema(_)) => {},
+        _ => return false
+    }
+    let mut moved_db = test_db(c, 1073741824)
+    result.unwrap(law_table(mut moved_db, "accounts", std.codec.key_u64(), was_old_codec()))
+    let moved_old = result.unwrap(table(mut moved_db, "accounts", std.codec.key_u64(),
+        was_old_codec()))
+    let second = run(mut moved_db, None, moved_old, fn(mut tx, call_env) -> Result[(), Error] {
+        put(mut tx, call_env, 1, WasOld(balance: 10))
+    })
+    match take second {
+        Ok(Committed(_)) => {},
+        _ => return false
+    }
+    let moved_stored = snapshot(moved_db)
+    let moved = result.unwrap(table(mut moved_db, "accounts", std.codec.key_u64(),
+        was_moved_codec()))
     let moved_shape = view moved
-    let moved_row = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), stored,
-        moved_shape, 1)))
+    let moved_row = option.unwrap(result.unwrap(get(result.unwrap(reader(moved_db, 0u64)),
+        moved_stored, moved_shape, 1)))
     moved_row.balance == 10 && moved_row.bonus == 7
 }
 

@@ -389,6 +389,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   - **found** as number n: n becomes the Table's current number, and new rows are written as n;
   - **not found:** in `Migrate`, it is appended as the next number and becomes current; in `Open` and `Follower` it is `Missing("schema")`.
 - Every other live number m is resolved once: `codec.resolve(value, schema_m)`, which applies SEM-10 (fields matched by name or by a `was` name at every depth; a definition matched by its path or a `was` path; a field the writer lacks takes its literal default; a removed field's tombstone checked).
+  - A `was` path matches only a stored number written under that path. It never carries through another type's name: a table that has stored numbers under `A` and then `B` is read by a type that lists both `was A` and `was B` (or is one of them). A type lists every earlier name its table has stored.
   - A schema m that does not resolve makes `declare_table` return `Schema(i)`, `i` the offset into schema m of its first part that fails. The declaration records every part that fails as one `EvolutionRefusal` with its field path ("The evolution plan", below).
   - The Readers are shared by one `Arc`, so a copy of a Table or Index never resolves again.
 - **Reading a row:** tag = current number, then `codec.decode`. Tag = an older number, then `codec.read` with that number's Reader. A tag the Readers do not hold is `Stale(table id)`.
