@@ -202,7 +202,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if !revision_only && let Some(template) = self.nested.get_mut(&function) {
                 template.descriptor_adapter = Some(raw);
             }
-            self.descriptor_recipes.insert(function, recipe);
+            self.descriptor_recipes.functions.insert(function, recipe);
             (
                 self.e
                     .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION]),
@@ -270,7 +270,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .any(|(g, &ty)| !g.region && has_param(&self.t, ty));
         let identity = if depends_on_enclosing {
             // Rendered per instance, as a described generic's is.
-            self.descriptor_recipes.insert(function, recipe);
+            self.descriptor_recipes.functions.insert(function, recipe);
             self.e
                 .static_bytes(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
         } else {

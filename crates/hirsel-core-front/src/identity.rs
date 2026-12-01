@@ -147,7 +147,14 @@ enum DescriptorPart {
 
 impl DescriptorRecipe {
     pub(crate) fn render(&self, arguments: &[String]) -> Option<Vec<u8>> {
-        let mut out = String::from(char::from(hirsel_core_ids::CODE_IDENTITY_VERSION));
+        let mut out = vec![hirsel_core_ids::CODE_IDENTITY_VERSION];
+        out.extend(self.render_text(arguments)?.into_bytes());
+        Some(out)
+    }
+
+    /// The identity text without its version byte: for a type, its SEM-10 type text.
+    pub(crate) fn render_text(&self, arguments: &[String]) -> Option<String> {
+        let mut out = String::new();
         let mut previous_word = false;
         for part in &self.parts {
             match part {
@@ -159,7 +166,7 @@ impl DescriptorRecipe {
                 }
             }
         }
-        Some(out.into_bytes())
+        Some(out)
     }
 }
 
@@ -444,6 +451,19 @@ impl<'a> Words<'a> {
         }
         Some(())
     }
+}
+
+/// The PROG-9 text of type `ty`, as an identity writes a type argument: definition
+/// identities, no regions. A type parameter is an argument each instance renders.
+pub(crate) fn type_text_recipe(
+    decls: &crate::Rows<TypeDecl>,
+    t: &impl TyRead,
+    ty: TyId,
+) -> Option<DescriptorRecipe> {
+    let mut words = Words::new(decls, false);
+    words.recipe = Some(DescriptorRecipe::default());
+    words.ty(t, ty)?;
+    words.recipe
 }
 
 /// PROG-9 spelling of a closed source type, with positional region names.

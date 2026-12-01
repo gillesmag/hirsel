@@ -30,6 +30,7 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                         )
                     || entry.module == "places"
                         && matches!(entry.name, "call" | "narrow" | "seed_read")
+                    || entry.module == "code" && entry.name == "type_text"
                     || entry.module == "map"
                     || entry.module == "list" && entry.name.starts_with("slots_")
                     || matches!(entry.module, "deque" | "heap")
@@ -123,6 +124,7 @@ pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
             | Kernel::CodeRevision
             | Kernel::CodeCallable
             | Kernel::CodeDescribe
+            | Kernel::CodeTypeText
             | Kernel::Cell(_)
             | Kernel::Flow(_) => false,
         }

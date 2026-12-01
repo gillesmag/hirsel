@@ -1048,12 +1048,11 @@ fn storage_mode(s: Schema) -> bool {
     }
 }
 
-fn storage_type[T](_x: T) {}
-
-fn storage_enter[T](mut s: Schema, marker: StaticFn[fn(T)]) -> Option[(u64, Option[u64])] {
+// `framed` is the type text of a Codec[T] or Key[T] (code.type_text).
+fn storage_enter(mut s: Schema, framed: Bytes) -> Option[(u64, Option[u64])] {
     let offset = list.len(s.cur)
     if let Some(mut g) = s.storage {
-        codec_storage.enter(mut g, marker, offset)
+        codec_storage.enter(mut g, framed, offset)
     } else {
         None
     }
@@ -1271,12 +1270,13 @@ pub fn schema_string(mut s: Schema) {
 pub fn schema_of[T](mut s: Schema, c: Codec[T]) -> Result[(), EncodeError] {
     if storage_mode(s) {
         if !c.structural {
-            storage_external(mut s, codec_storage.opaque_fingerprint(revision(c), c.smallest,
+            let revisions = codec_storage.revisions(code.revision(c.encoder), code.revision(
+                c.decoder), code.revision(c.describer))
+            storage_external(mut s, codec_storage.opaque_fingerprint(revisions, c.smallest,
                 c.empty))
             return Ok(())
         }
-        let marker: StaticFn[fn(T)] = code.describe(storage_type)
-        let Some((i, parent)) = storage_enter(mut s, marker) else {
+        let Some((i, parent)) = storage_enter(mut s, code.type_text(c)) else {
             return Ok(())
         }
         let saved = replace(mut s.cur, list.new())
@@ -3048,8 +3048,7 @@ pub fn schema_key[T](mut s: Schema, k: Key[T]) -> Result[(), EncodeError] {
             storage_external(mut s, codec_storage.opaque_key_fingerprint(key_revision(k)))
             return Ok(())
         }
-        let marker: StaticFn[fn(T)] = code.describe(storage_type)
-        let Some((i, parent)) = storage_enter(mut s, marker) else {
+        let Some((i, parent)) = storage_enter(mut s, code.type_text(k)) else {
             return Ok(())
         }
         let saved = replace(mut s.cur, list.new())

@@ -440,6 +440,12 @@ this encoding and nothing else, followed by the UTF-8 text `D A S`:
   `(D, arguments, dictionaries, header)`, and two descriptors have equal bytes exactly
   when those four are equal.
 
+A closed type's **type text** is the UTF-8 text `A` writes for it as a type argument,
+without the version byte. The toolchain's codec reads it through `code.type_text(x)`, a
+private core operation that returns a view of the static type text of `x`'s type: the
+front end renders it once per closed instance, and nothing at run time inspects a type.
+[SEM-10](semantics.md#sem-10-codecs) orders a storage group's members by it.
+
 So `fn double(b: Bytes) -> Bytes` in module `main` of package `local/app`
 version 1 has the identity bytes `0x02` followed by
 `local%2Fapp@1/main/double(core@1/core/List[u8])->core@1/core/List[u8]`.

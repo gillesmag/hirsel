@@ -1,6 +1,24 @@
 //! Collect the substitution and signature recipes for a checked body or adapter.
 use super::*;
 
+/// The PROG-9 texts a generic body renders once per instance: each described
+/// function's identity, and each `code.type_text` whose type names the body's
+/// type parameters.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct IdentityRecipes {
+    pub functions: BTreeMap<FuncId, crate::identity::DescriptorRecipe>,
+    pub type_texts: Vec<TypeTextSite>,
+}
+
+/// A `code.type_text` site: the static read at `data` and the length constant at
+/// `length` hold its instance's text.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct TypeTextSite {
+    pub data: ValueId,
+    pub length: ValueId,
+    pub recipe: crate::identity::DescriptorRecipe,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
@@ -12,7 +30,7 @@ pub struct GenericTemplate {
     pub numeric_sites: Vec<scalar_abi::NumericSite>,
     pub nested: BTreeMap<FuncId, GenericTemplate>,
     pub descriptor_adapter: Option<FuncId>,
-    pub descriptors: BTreeMap<FuncId, crate::identity::DescriptorRecipe>,
+    pub descriptors: IdentityRecipes,
     pub types: BTreeMap<TypeId, NameRecipe>,
     pub calls: BTreeMap<FuncId, GenericCall>,
     pub codecs: BTreeMap<TypeId, CodecRecipe>,

@@ -1094,7 +1094,7 @@ struct Cx<'c, 'a, 'e> {
     /// described function, its identity static and that static's length, so a
     /// `code.identity` or `code.callable` of one reads no descriptor.
     static_fns: HashMap<ValueId, (FuncId, hirsel_core_ir::StaticId, Option<u64>)>,
-    descriptor_recipes: std::collections::BTreeMap<FuncId, crate::identity::DescriptorRecipe>,
+    descriptor_recipes: templates::IdentityRecipes,
     flow_literals: HashSet<ValueId>,
     shared_flow_holds: &'c [std::sync::OnceLock<(u8, u64)>],
     local_flow_holds: Vec<Option<(u8, u64)>>,

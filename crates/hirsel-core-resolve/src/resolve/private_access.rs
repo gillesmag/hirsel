@@ -28,6 +28,16 @@ impl Resolver<'_, '_> {
             && caller.package.package_is("store", "1")
             && caller.modules == ["store"]
     }
+    // SEM-10 storage fingerprints order a group's members by type text; only std's
+    // codec reads it. A bare package name is the toolchain's, so no other package
+    // is std@1 whether std is installed or read from source.
+    pub(super) fn type_text_access(&self, id: DefinitionId) -> bool {
+        let callee = self.index.definition_path(id);
+        let caller = self.index.module_path(self.module);
+        callee.is_core("code.type_text")
+            && caller.package.package_is("std", "1")
+            && caller.modules == ["codec"]
+    }
     // The parser only admits a dollar in compiler-generated items. The codec
     // derive calls private protocol functions in std's codec module.
     pub(super) fn derive_access(&self, id: DefinitionId) -> bool {

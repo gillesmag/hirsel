@@ -71,6 +71,7 @@ impl Resolver<'_, '_> {
         let result = if !self.index.visible_from(d, self.module)
             && !self.derive_access(id)
             && !self.witness_access(id)
+            && !self.type_text_access(id)
         {
             LookupResult::Private(id)
         } else if construct && d.site.module != self.module && d.opaque {

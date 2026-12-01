@@ -8,7 +8,7 @@ use hirsel_core_layout::{Body as ShapeBody, FieldTy, FuncRef};
 use std::collections::BTreeMap;
 
 mod collect;
-pub use collect::GenericTemplate;
+pub use collect::{GenericTemplate, IdentityRecipes, TypeTextSite};
 mod runtime;
 
 /// Potential codec hooks are recorded without creating a constrained function
@@ -44,6 +44,7 @@ mod descriptors;
 pub(super) mod dispatch;
 pub use dispatch::{CallOperation, GenericCall};
 mod names;
+use names::names_of;
 pub use names::{NamePart, NameRecipe};
 
 /// The instance `identity` of the generic body `function` of `source`, whose type
@@ -169,14 +170,6 @@ pub fn import_instance(
 /// row (lowering's `of`); rows that enter from a closure are checked against the
 /// module's row of their name before they share it ([`import`]).
 type Names = crate::layout::ShapeNames;
-fn names_of(module: &Module) -> Names {
-    module
-        .types
-        .iter()
-        .enumerate()
-        .map(|(i, shape)| (shape.name.clone(), TypeRef(i as u32)))
-        .collect()
-}
 
 /// The rows of `closure` in `module`: each position is the module's row of its name or
 /// a new row; then the module's closure of the root must be `closure` itself, so a row
@@ -766,6 +759,7 @@ fn fill(
     }
     for inst in &mut body.insts {
         match inst {
+            Inst::ReadStatic { .. } | Inst::Const { .. } => s.type_text(inst, template)?,
             Inst::LayoutConst { query, .. } => {
                 query.map_types(|t| TypeRef(s.ty(TypeId(t.0)).0));
             }

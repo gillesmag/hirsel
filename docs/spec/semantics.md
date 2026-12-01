@@ -558,7 +558,8 @@ or built-in constructors, is in a group with every node on those cycles, and a n
 no cycle is a group of one. Every other component is a single built-in node on no cycle, which
 belongs to no group. A group lists its members, built-in nodes included, in ascending byte
 order of their type text, the definition path and type arguments as PROG-9's identity text
-writes them, which never ties. A member's node refers to a member of its own group by `1` and
+writes them ([PROG-9](programs.md#prog-9-code-descriptors)), which never ties.
+A member's node refers to a member of its own group by `1` and
 `k`, and to anything else by `0` and its fingerprint, so groups are hashed dependency-first.
 With `H` as in PROG-10, a node in no group has fingerprint `H("hirsel.codec-storage.v1", 0 ‖
 node)`. A group's hash is `H("hirsel.codec-group.v1", n ‖ nodes)` with `n` its member count as

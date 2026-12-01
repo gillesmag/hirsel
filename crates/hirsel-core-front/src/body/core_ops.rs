@@ -96,6 +96,7 @@ pub(crate) enum Kernel {
     CodeRevision,
     CodeCallable,
     CodeDescribe,
+    CodeTypeText,
     Flow(FlowOp),
     Cell(cell::CellOp),
 }
@@ -514,6 +515,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Kernel::CodeIdentity => self.runtime_code_identity(vals[0]?, result, n),
             Kernel::CodeRevision => self.runtime_code_revision(vals[0]?, result, n),
             Kernel::CodeCallable => self.runtime_code_callable(vals[0]?, result, n),
+            Kernel::CodeTypeText => self.runtime_code_type_text(types[0], result, n),
             Kernel::CodeDescribe => {
                 self.refuse(
                     "PROG-9",
@@ -1201,60 +1203,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         Some(self.read_bits(at, ty, n))
-    }
-
-    /// `code.identity(s)`: the bytes after `s`'s descriptor's three words, as
-    /// a view.
-    fn runtime_code_identity(
-        &mut self,
-        value: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let (descriptor, length) = self.code_descriptor(value, n)?;
-        let offset = self.konst(Ty::Scalar(Scalar::U64), 24, n)?;
-        let at = self.address(
-            AddressBase::Value(descriptor),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
-            n,
-        );
-        let bytes = self.pointer(at, n);
-        let Some(value) = self.identity_carrier(bytes, length, result, n) else {
-            self.gap(n, "StaticFn identity carrier is not built");
-            return None;
-        };
-        self.temp(result, Some(value));
-        Some(value)
-    }
-
-    /// A `Bytes` view `{bytes, length, 0}` of static identity bytes.
-    fn identity_carrier(
-        &mut self,
-        bytes: ValueId,
-        length: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        // A generic `identity[F]` result keeps its anchor on the StaticFn
-        // parameter.  The carrier layout is still the ordinary Bytes row, so
-        // erase only that semantic anchor when asking the emitter for storage.
-        let bare = self.bare(result);
-        let id = self
-            .e
-            .type_row(self.p, &mut self.t, result)
-            .or_else(|| self.e.type_row(self.p, &mut self.t, bare));
-        let Some(id) = id else {
-            self.gap(n, "runtime operand layout is not built");
-            return None;
-        };
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        let carrier = self.pointer(to, n);
-        self.sequence_word(carrier, 0, Ty::Ptr, bytes, n);
-        self.sequence_word(carrier, 8, Ty::Scalar(Scalar::U64), length, n);
-        self.sequence_word(carrier, 16, Ty::Scalar(Scalar::U64), zero, n);
-        Some(self.pointer(to, n))
     }
 
     /// `code.callable(s)`: the code word of `s`'s descriptor, or the function

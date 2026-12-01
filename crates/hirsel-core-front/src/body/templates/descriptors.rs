@@ -66,7 +66,7 @@ impl Substitution<'_> {
         else {
             unreachable!("a descriptor")
         };
-        if let Some(recipe) = template.descriptors.get(function) {
+        if let Some(recipe) = template.descriptors.functions.get(function) {
             *identity = self.descriptor_bytes(recipe)?;
         }
         *function = self.function(*function);
@@ -84,12 +84,43 @@ impl Substitution<'_> {
         let bytes = recipe
             .render(&self.names)
             .ok_or("a described instance's type argument names a region")?;
+        Ok(self.static_row(bytes))
+    }
+
+    /// A static read or constant of a `code.type_text` site: this instance's
+    /// text, or its length.
+    pub(super) fn type_text(
+        &mut self,
+        inst: &mut Inst,
+        template: &GenericTemplate,
+    ) -> Result<(), String> {
+        let (Inst::ReadStatic { result, .. } | Inst::Const { result, .. }) = inst else {
+            unreachable!("a static read or a constant")
+        };
+        let at = *result;
+        let sites = &template.descriptors.type_texts;
+        let Some(site) = sites.iter().find(|s| s.data == at || s.length == at) else {
+            return Ok(());
+        };
+        let text = site
+            .recipe
+            .render_text(&self.names)
+            .ok_or("a type text's type argument names a region")?;
+        match inst {
+            Inst::ReadStatic { data, .. } => *data = self.static_row(text.into_bytes()),
+            Inst::Const { bits, .. } => *bits = text.len() as u64,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn static_row(&mut self, bytes: Vec<u8>) -> StaticId {
         let row = self
             .module
             .statics
             .iter()
             .position(|row| row.literal_bytes() == Some(bytes.as_slice()));
-        Ok(if let Some(row) = row {
+        if let Some(row) = row {
             hirsel_core_ir::StaticId(row as u32)
         } else {
             let row = hirsel_core_ir::StaticId(self.module.statics.len() as u32);
@@ -97,7 +128,7 @@ impl Substitution<'_> {
                 .statics
                 .push(hirsel_core_ir::Static::Bytes { align: 1, bytes });
             row
-        })
+        }
     }
 }
 

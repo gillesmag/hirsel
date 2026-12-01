@@ -1,5 +1,15 @@
 use super::*;
 
+/// Each row of `module` by its name.
+pub(super) fn names_of(module: &Module) -> Names {
+    module
+        .types
+        .iter()
+        .enumerate()
+        .map(|(i, shape)| (shape.name.clone(), TypeRef(i as u32)))
+        .collect()
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum NamePart {
     Text(String),

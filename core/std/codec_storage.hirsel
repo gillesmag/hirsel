@@ -27,16 +27,15 @@ pub fn is_key(g: Graph) -> bool {
     g.key
 }
 
-// PROG-9 identity of storage_type[T] is framed by a fixed prefix and suffix.
-// The argument in between is the canonical type text used to order the nodes.
-const TYPE_PREFIX: String = "\u{1}std@1/codec/storage_type["
-
-const TYPE_SUFFIX: String = "]($0)->()"
-
-pub fn enter[T](mut g: Graph, _type: StaticFn[fn(T)], offset: u64) -> Option[(u64, Option[u64])] {
-    let identity = code.identity(_type)
-    let key = list.slice(identity, string.byte_len(TYPE_PREFIX), list.len(identity) -
-        string.byte_len(TYPE_SUFFIX))
+// `framed` is the PROG-9 type text of a Codec[T] or Key[T] (code.type_text). Its type
+// argument, T's canonical type text, keys and orders the nodes. A definition identity
+// writes no `[`, so the first one opens the argument.
+pub fn enter(mut g: Graph, framed: Bytes, offset: u64) -> Option[(u64, Option[u64])] {
+    let mut open: u64 = 0
+    while framed[open] != 91 {
+        open += 1
+    }
+    let key = list.slice(framed, open + 1, list.len(framed) - 1)
     let n = list.len(g.nodes)
     let mut at: u64 = 0
     while at < n && g.nodes[at].identity != key {
