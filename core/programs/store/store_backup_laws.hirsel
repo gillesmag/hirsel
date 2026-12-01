@@ -328,7 +328,7 @@ fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: Bu
 @test
 fn bucket_test_backup_restore_full_scan(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = bucket_law_sim(tasks, c, 20263, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(20263))
     let outcome = bucket_backup_restore_body(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome

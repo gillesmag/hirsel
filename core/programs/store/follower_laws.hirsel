@@ -244,7 +244,7 @@ fn bucket_test_m2_follower_steps(d: Dir, c: Clock, r: Random, tasks: Tasks, seed
     Result[(), Error] waits {
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(true))
     let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 2) {
-        let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 258), None, list.new())
+        let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 258)))
         let observed = trust_bucket_then(tasks, sim, "s3.test", object_follower_steps_law(r, tasks,
             sim, plan))
         let _ = bucket_law_finish(take sim)
@@ -793,7 +793,7 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
 @test
 fn bucket_test_m2_follower_retry(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 1201), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 1201)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", follower_refusal_retry(r, tasks, sim))
     let _ = bucket_law_finish(take sim)
     trust_seed_gate("bucket_test_m2_follower_retry", take checked)

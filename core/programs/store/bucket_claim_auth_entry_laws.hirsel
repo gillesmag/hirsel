@@ -62,17 +62,18 @@ fn permit_head_puts(report: std.sim.s3.Report) -> u64 {
 fn bucket_claim_auth_permit_delivered_twice(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     // The schedule's head PUTs before the deliveries, counted on a setup run.
-    let probe = bucket_law_sim(tasks, c, 3049, None, list.new())
+    let probe = bucket_sim(tasks, c, bucket_sim_spec(3049))
     let made = permit_store(probe, tasks, r)
-    let before = permit_head_puts(bucket_law_report(take probe))
+    let before = permit_head_puts(bucket_sim_report(take probe))
     let _ = made?
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "pA/head", from: before + 1, count: 1,
         until: Requested("PUT", "pA/head", before + 2), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 3049, None, list.new(), take holds, std.sim.world.plan(
-        3049))
+    let mut s_spec = bucket_sim_spec(3049)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = permit_twice_run(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     if outcome? != 1 {
         fail("ClaimAuth: two deliveries of one Permit did not make exactly one claim")
     }
@@ -110,9 +111,9 @@ fn permit_twice_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[u64, Error]
 @test
 fn bucket_claim_auth_deposed_standalone_meets_attached(c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
-    let s = bucket_law_sim(tasks, c, 3050, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(3050))
     let outcome = deposed_attached_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     bucket_law_head_history(report)?
     if claim_law_count_puts(report, string.from("race-b-attached-retry"), Some(string.from(

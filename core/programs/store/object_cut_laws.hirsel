@@ -100,7 +100,7 @@ fn object_locator_boundary(mut source: history.ObjectPackRead, head: history.His
 @test
 fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let seed = 992u64
-    let sim = bucket_law_sim(tasks, c, seed, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(seed))
     object_cut_law(tasks, provide.random(seed), sim)?
     let control = bucket_law_finish(take sim)
     let Some(published) = map.get(control.objects, "head") else {
@@ -116,8 +116,9 @@ fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error
             let mut holds: List[std.sim.s3.Hold] = list.new()
             list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(request.key), from: 1,
                 count: 1, until: At(0), then: CutWire(apply)))
-            let replay = bucket_law_sim_holds(tasks, c, seed, None, list.new(), take holds,
-                std.sim.world.plan(seed))
+            let mut replay_spec = bucket_sim_spec(seed)
+            replay_spec.holds = take holds
+            let replay = bucket_sim(tasks, c, take replay_spec)
             let result = object_cut_law(tasks, provide.random(seed), replay)
             let stopped = bucket_law_finish(take replay)
             if let Ok(()) = result {
@@ -220,7 +221,7 @@ fn locator_reuse_law(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
 
 @test
 fn bucket_test_m2_locator_reuse(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 530, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(530))
     let outcome = locator_reuse_law(tasks, sim)
     let report = bucket_law_finish(take sim)
     outcome?
@@ -257,7 +258,10 @@ fn bucket_test_m2_multipart_restart(c: Clock, tasks: Tasks) -> Result[(), Error]
     list.push(mut streams, take draws)
     let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 54, streams: take streams),
         0)
-    let sim = bucket_law_sim_plan(tasks, c, 54, None, take faults, take plan)
+    let mut sim_spec = bucket_sim_spec(54)
+    sim_spec.faults = take faults
+    sim_spec.plan = take plan
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let name = "p-00000000000000000007-00000000000000000001-0123456789abcdef"
     let raw = string.into_bytes(string.from("these are the complete pack bytes"))
     let sent = upload_pack_with_expired_completion(tasks, sim, name, raw)
@@ -320,7 +324,10 @@ fn bucket_test_m2_multipart_refused_cut(c: Clock, r: Random, tasks: Tasks) -> Re
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let sim = bucket_law_sim(tasks, c, 540, Some(uncut), take faults)
+    let mut sim_spec = bucket_sim_spec(540)
+    sim_spec.cut = Some(uncut)
+    sim_spec.faults = take faults
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let outcome = object_cut_upload_budget_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -527,7 +534,10 @@ fn bucket_test_m2_standalone_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let sim = bucket_law_sim(tasks, c, 1207, Some(uncut), take faults)
+    let mut sim_spec = bucket_sim_spec(1207)
+    sim_spec.cut = Some(uncut)
+    sim_spec.faults = take faults
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let outcome = object_import_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -601,7 +611,7 @@ fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
 @test
 fn bucket_test_m2_export_replay(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = bucket_law_sim(tasks, c, 611, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(611))
     let outcome = object_export_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -727,7 +737,7 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: B
 @test
 fn bucket_test_m2_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = bucket_law_sim(tasks, c, 612, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(612))
     let outcome = object_prepared_install_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -802,7 +812,7 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error]
 
 @test
 fn bucket_test_m2_pack_emission(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 992, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(992))
     let outcome = object_pack_law(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -904,7 +914,7 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
 
 @test
 fn bucket_test_m2_binding(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 77, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(77))
     let outcome = object_binding_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -925,7 +935,10 @@ fn object_conflict_sim(tasks: Tasks, c: Clock, seed: u64, tape: Inline[std.sim.s
     list.push(mut streams, take words)
     let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: seed, streams: take streams),
         0)
-    bucket_law_sim_plan(tasks, c, seed, None, take faults, take plan)
+    let mut spec = bucket_sim_spec(seed)
+    spec.faults = take faults
+    spec.plan = take plan
+    bucket_sim(tasks, c, take spec)
 }
 
 fn object_conflict_race(tasks: Tasks, sim: BucketSim) -> Result[Bytes, Error] waits {
@@ -1094,7 +1107,9 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
     let seed = bucket_law_seed(e, 0)
     let after = seed % 12
     let apply = (seed / 12) % 2 == 0
-    let s = bucket_law_sim(tasks, c, seed, Some(bucket_law_wire_cut(after, apply)), list.new())
+    let mut s_spec = bucket_sim_spec(seed)
+    s_spec.cut = Some(bucket_law_wire_cut(after, apply))
+    let s = bucket_sim(tasks, c, take s_spec)
     let writer = bucket_law_authority(s, tasks, "spare.test", 1)?
     let mut db = open_authority_funded(tasks, take writer, s.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
@@ -1147,7 +1162,9 @@ fn bucket_ignored_conditions_run(c: Clock, r: Random, tasks: Tasks, seed_grant: 
     Error] waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, IgnoreConditions)
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 2111), None, take faults)
+    let mut sim_spec = bucket_sim_spec(bucket_law_seed(seed_grant, 2111))
+    sim_spec.faults = take faults
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1)?
     let refused = match open_authority_funded(tasks, take authority, sim.time, r,
         bucket_law_options(true)) {

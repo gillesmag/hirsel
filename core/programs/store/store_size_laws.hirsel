@@ -306,7 +306,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
         fail("Bucket writer share missed an archive startup allocation")
     }
     let _ = take reserved
-    let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(2151))
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
         r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
@@ -339,7 +339,7 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     if refused.need != need {
         fail("§11.1 AP4a: the small Bucket shortage must name the whole place grant")
     }
-    let sim = bucket_law_sim(tasks, c, 2151, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(2151))
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
         r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
@@ -884,7 +884,8 @@ fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(),
             let even = (i - 2048) * 200
             (even * 2, even + 1)
         }
-        let Some((leaf, slot, _)) = head_directory.lookup(h.bank, root, 1, types.key_word(key)) else {
+        let Some((leaf, slot, _)) = head_directory.lookup(h.bank, root, 1, types.key_word(
+            key)) else {
             return Error(Missing("row missing from the patched directory"))
         }
         let value = types.key_word(expected)

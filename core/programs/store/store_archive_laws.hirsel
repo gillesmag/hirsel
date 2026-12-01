@@ -94,11 +94,13 @@ fn test_la1_named_after_stored_and_no_relisting(d: Dir, c: Clock, r: Random, tas
     // Separate request logs let us check that the sink never receives a LIST.
     let sink_sim = df_complete_expired_sim(tasks, c, 33271)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let (place_endpoint, take place_server) = bucket_law_server(tasks, sink_sim.time, Some(uncut),
-        list.new(), list.new(), std.sim.world.plan(33272))
+    let mut bucket_spec = bucket_sim_spec(33272)
+    bucket_spec.cut = Some(uncut)
+    let (place_endpoint, take place_server) = bucket_sim_server(tasks, sink_sim.time,
+        take bucket_spec)
     let outcome = la1_run(d, sink_sim, place_endpoint, tasks, r)
     let _ = result.unwrap(task.join(take place_server))
-    let sink_report = bucket_law_report(take sink_sim)
+    let sink_report = bucket_sim_report(take sink_sim)
     outcome?
     // Verify zero LIST requests were issued against the archive sink simulator.
     if arch_law_count_sink_lists(sink_report) != 0 {
@@ -336,7 +338,7 @@ fn test_la3_typed_gap_mandatory_and_attention(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33273)
     let outcome = la3_run(d, sim, tasks, c, r)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     outcome
 }
 
@@ -514,7 +516,7 @@ fn test_la6_stale_archiver_fenced(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33276)
     let outcome = la6_run(d, sim, tasks, c, r)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     outcome
 }
 
@@ -654,7 +656,7 @@ fn test_archive_retention_trace(d: Dir, c: Clock, r: Random, tasks: Tasks, out: 
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33279)
     let outcome = archive_trace_run(d, sim, tasks, c, r, out)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     outcome
 }
 

@@ -3,7 +3,7 @@ fn test_la4_archive_target_resolution(d: Dir, c: Clock, r: Random, tasks: Tasks)
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33471)
     let outcome = restore_law_archived(d, sim, tasks, r)
-    let report = bucket_law_report(take sim)
+    let report = bucket_sim_report(take sim)
     outcome?
     for entry in report.requests {
         if entry.method == "LIST" && string.starts_with(entry.key, "restore-archive/") {

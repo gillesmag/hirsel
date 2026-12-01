@@ -154,10 +154,11 @@ fn stream_unhold_race_a_wins(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1, until: Applied("PUT", string.from("p1/head"), 6), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 101, None, list.new(), take holds, std.sim.world.plan(
-        101))
+    let mut s_spec = bucket_sim_spec(101)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_unhold_race_a_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     // Completion order in report.requests: A's settle (200) completes before the
     // held H (412), followed by B's retry H (200).
@@ -206,10 +207,11 @@ fn stream_unhold_race_b_wins(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
         count: 1, until: Requested("PUT", string.from("p1/head"), 6), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 6,
         count: 1, until: Applied("PUT", string.from("p1/head"), 5), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 102, None, list.new(), take holds, std.sim.world.plan(
-        102))
+    let mut s_spec = bucket_sim_spec(102)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_unhold_race_b_run(s, tasks, r, reg)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if stream_unhold_head_status(report, 5) != Some(200u16) || stream_unhold_head_status(report,
         6) != Some(412u16) {
@@ -265,10 +267,11 @@ fn bucket_stream_unhold_token_pinning(c: Clock, r: Random, tasks: Tasks) -> Resu
     // second settle (#7) applies so C's H gets 412 Mismatch.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 6,
         count: 1, until: Applied("PUT", string.from("p1/head"), 7), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 103, None, list.new(), take holds, std.sim.world.plan(
-        103))
+    let mut s_spec = bucket_sim_spec(103)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_unhold_pinning_run(s, tasks, r, reg)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     // Completion order: A's first settle (200), A's second settle (200), then C's held H (412).
     if stream_unhold_head_status(report, 5) != Some(200u16) || stream_unhold_head_status(report,
@@ -324,10 +327,11 @@ fn bucket_stream_unhold_idle_settle(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1, until: Applied("PUT", string.from("p1/head"), 6), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 104, None, list.new(), take holds, std.sim.world.plan(
-        104))
+    let mut s_spec = bucket_sim_spec(104)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_unhold_idle_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let mut entries_in_window = 0u64
     let mut in_window = false
@@ -394,10 +398,9 @@ fn stream_unhold_idle_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), E
 @test
 fn bucket_stream_orphan_hold_close(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim_holds(tasks, c, 105, None, list.new(), list.new(), std.sim.world.plan(
-        105))
+    let s = bucket_sim(tasks, c, bucket_sim_spec(105))
     let outcome = stream_orphan_close_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let mut hold_ns = 0u64
     let mut clear_ns = 0u64
@@ -466,8 +469,7 @@ fn bucket_stream_crash_steps(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
 // Crash after step 3 (hold): Held row, head unchanged; A unholds by (a) after hold_ms.
 fn stream_crash_after_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim_holds(tasks, c, 110, None, list.new(), list.new(), std.sim.world.plan(
-        110))
+    let s = bucket_sim(tasks, c, bucket_sim_spec(110))
     let mut service = stream_unhold_service(s, tasks, r, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
@@ -481,7 +483,7 @@ fn stream_crash_after_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     }
     close(take c_db)?
     close_journal_service(take service)?
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
         fail("L90-X(step 3): Held row remained after (a) unhold")
     }
@@ -493,8 +495,7 @@ fn stream_crash_after_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
 // reads every acked row once, and A clears the Held row by (c).
 fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim_holds(tasks, c, 111, None, list.new(), list.new(), std.sim.world.plan(
-        111))
+    let s = bucket_sim(tasks, c, bucket_sim_spec(111))
     let mut service = stream_unhold_service(s, tasks, r, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
@@ -549,7 +550,7 @@ fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Resul
     close(take c_db)?
     let _ = close(take a)
     close_journal_service(take service)?
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
         fail("L90-X(step 6): Held row remained after rule (c)")
     }
@@ -590,8 +591,9 @@ fn stream_crash_h_undecided_dropped(c: Clock, r: Random, tasks: Tasks) -> Result
     // Undecided without touching A's settle (#6) at 8 s.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1, until: At(7000 * 1000000), then: Drop))
-    let s = bucket_law_sim_holds(tasks, c, 112, None, list.new(), take holds, std.sim.world.plan(
-        112))
+    let mut s_spec = bucket_sim_spec(112)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let mut service = stream_unhold_service(s, tasks, r, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
@@ -608,7 +610,7 @@ fn stream_crash_h_undecided_dropped(c: Clock, r: Random, tasks: Tasks) -> Result
     bucket_law_commit(mut a, 2)?
     close(take a)?
     close_journal_service(take service)?
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
         fail("L90-X(Undecided dropped): Held row remained after A's settle")
     }
@@ -623,8 +625,9 @@ fn stream_crash_h_undecided_applied(c: Clock, r: Random, tasks: Tasks) -> Result
     // Hold B's H (#5) past B's 6 s claim_ms deadline and then apply with lost reply.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1, until: At(7000 * 1000000), then: ApplyLoseReply))
-    let s = bucket_law_sim_holds(tasks, c, 113, None, list.new(), take holds, std.sim.world.plan(
-        113))
+    let mut s_spec = bucket_sim_spec(113)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let mut service = stream_unhold_service(s, tasks, r, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
@@ -646,7 +649,7 @@ fn stream_crash_h_undecided_applied(c: Clock, r: Random, tasks: Tasks) -> Result
     close(take c_db)?
     let _ = close(take a)
     close_journal_service(take service)?
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
         fail("L90-X(Undecided applied): Held row remained after rule (c)")
     }
@@ -689,8 +692,9 @@ fn stream_crash_concurrent_claims(c: Clock, r: Random, tasks: Tasks) -> Result[(
     // Hold the first H (#5) until the second H (#6) is requested, so both race at one tag.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1, until: Requested("PUT", string.from("p1/head"), 6), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 114, None, list.new(), take holds, std.sim.world.plan(
-        114))
+    let mut s_spec = bucket_sim_spec(114)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let mut service = stream_unhold_service(s, tasks, r, 5)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
@@ -709,7 +713,7 @@ fn stream_crash_concurrent_claims(c: Clock, r: Random, tasks: Tasks) -> Result[(
     std.clock.sleep_ns(s.time, (UNHOLD_IDLE_MS + UNHOLD_HOLD_MS) * 1000000)
     let _ = close(take a)
     close_journal_service(take service)?
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
         fail("L90-X(concurrent): rows remained after concurrent claims")
     }

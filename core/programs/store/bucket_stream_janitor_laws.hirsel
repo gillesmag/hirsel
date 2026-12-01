@@ -73,9 +73,9 @@ fn stream_janitor_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut servi
 fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let reg_a = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim(tasks, c, 141, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(141))
     let outcome = stream_orphan_no_head_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-O(2): S_A reg missing")
@@ -199,9 +199,9 @@ fn bucket_stream_capacity_and_janitor(c: Clock, r: Random, tasks: Tasks) -> Resu
 
 fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim(tasks, c, 142, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(142))
     let outcome = stream_l90c_register_full_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(1): reg missing")
@@ -268,10 +268,11 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
         list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(b1_2), from: 1, count: 1,
             until: At(0), then: DenyAccess))
     }
-    let s = bucket_law_sim_holds(tasks, c, 143, None, list.new(), take holds, std.sim.world.plan(
-        143))
+    let mut s_spec = bucket_sim_spec(143)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_l90c_dead_collecting_run(s, tasks, r, deny)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-C(2): S_A reg missing")
@@ -405,10 +406,11 @@ fn stream_l90c_paused_superseded(c: Clock, r: Random, tasks: Tasks) -> Result[()
     // until PUT reg #4 applies so the Held row persists across 4 * hold_ms.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1000, until: Applied("PUT", clone(reg_a), 4), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 144, None, list.new(), take holds, std.sim.world.plan(
-        144))
+    let mut s_spec = bucket_sim_spec(144)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_l90c_paused_superseded_run(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 
@@ -517,10 +519,11 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     // Hold #4 until #5 is requested so both race at the exact same ETag.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 4, count: 1,
         until: Requested("PUT", clone(reg), 5), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 145, None, list.new(), take holds, std.sim.world.plan(
-        145))
+    let mut s_spec = bucket_sim_spec(145)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_l90c_racing_janitors_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(4): reg missing")
@@ -564,9 +567,9 @@ fn stream_l90c_racing_janitors_run(s: BucketSim, tasks: Tasks, r: Random) -> Res
 @test
 fn bucket_stream_janitor_straggler_pin(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 146, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(146))
     let outcome = stream_straggler_pin_run(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 

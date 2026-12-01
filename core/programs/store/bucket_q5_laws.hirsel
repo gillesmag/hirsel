@@ -131,7 +131,7 @@ fn q5_incumbent(tasks: Tasks, r: Random, sim: BucketSim, operation: Q5Operation)
 
 fn q5_clean_site(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, operation: Q5Operation) ->
     Result[Q5Site, DeployError] waits {
-    let sim = bucket_law_sim(tasks, c, seed, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(seed))
     q5_incumbent(tasks, r, sim, operation)?
     let trial = Q5Actor(operation, dir: disk_test_directory(d), clock: sim.time, tasks, r,
         endpoint: sim.endpoint)
@@ -177,7 +177,11 @@ fn q5_fixture(c: Clock, tasks: Tasks, seed: u64, site: Q5Site, fault: Q5Fault) -
             then: ApplyLoseReply)),
         _ => (),
     }
-    bucket_law_sim_holds(tasks, c, seed, None, take faults, take holds, take plan)
+    let mut spec = bucket_sim_spec(seed)
+    spec.faults = take faults
+    spec.holds = take holds
+    spec.plan = take plan
+    bucket_sim(tasks, c, take spec)
 }
 
 fn q5_exhausts(fault: Q5Fault) -> bool {
@@ -383,8 +387,9 @@ fn genesis_debris_case(d: Dir, real: Clock, tasks: Tasks, seed: u64, phase: Gene
             until: Applied("PUT", clone(entry_name), 1), then: Apply),
     }
     list.push(mut holds, take hold)
-    let sim = bucket_law_sim_holds(tasks, real, seed, None, list.new(), take holds,
-        std.sim.world.plan(seed))
+    let mut sim_spec = bucket_sim_spec(seed)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, real, take sim_spec)
     let first = Q5Actor(operation: GenesisWrite, dir: d, clock: sim.time, tasks, r: provide.random(
         first_seed), endpoint: sim.endpoint)
     let second = Q5Actor(operation: GenesisWrite, dir: d, clock: sim.time, tasks, r: provide.random(
@@ -483,8 +488,9 @@ fn racing_genesis_case(c: Clock, tasks: Tasks, limits: Option[StoreLimits], stre
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 1, count: 1,
         until: Applied("PUT", "head", 2), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, c, 3679, None, list.new(), take holds, std.sim.world.plan(
-        3679))
+    let mut sim_spec = bucket_sim_spec(3679)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let requested = GenesisLimitCreator(endpoint: sim.endpoint, clock: sim.time, tasks, seed: 21,
         limits, streams)
     let running = task.spawn(tasks, bytes 33554432, take requested, create_with_limits)

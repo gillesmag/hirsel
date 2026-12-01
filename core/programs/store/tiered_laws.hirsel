@@ -8,10 +8,12 @@ fn test_l62_slots() -> Result[(), ()] {
     list.push(mut hi, 2u8)
     let mut value: Bytes = list.with_capacity(1025)
     list.fill(mut value, 1025, 106u8)
-    let blob_location = page_layout.PagePtr(pack: 11, offset: 72, len: 1033, checksum: 101, stamp: 1)
+    let blob_location = page_layout.PagePtr(pack: 11, offset: 72, len: 1033, checksum: 101,
+        stamp: 1)
     let left = page_layout.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
     let right = page_layout.PagePtr(pack: 12, offset: 160, len: 33, checksum: 103, stamp: 3)
-    let initial = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 0, offset: 0, body: 0)
+    let initial = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 0, offset: 0,
+        body: 0)
     let mut left_rows: List[page_layout.Entry] = list.new()
     list.push(mut left_rows, page_layout.Entry(key: clone(lo), cell: BlobValue(initial)))
     let left_image = result.unwrap(page_layout.encode(left_rows, 0, 2, Collection))
@@ -68,8 +70,8 @@ fn test_l62_slots() -> Result[(), ()] {
     let Some(found) = page_layout.lookup(captured, lo) else {
         return Error(())
     }
-    if list.compare_bytes(retained, value) != Equal || found != value || page_layout.rank(captured, hi,
-        true) != 2 {
+    if list.compare_bytes(retained, value) != Equal || found != value || page_layout.rank(captured,
+        hi, true) != 2 {
         return Error(())
     }
     Ok(())
@@ -205,8 +207,8 @@ fn test_l65_tiered_edges() -> Result[(), ()] {
     if !l65_wrong_edge(TieredBlob(wrong), cached) {
         return Error(())
     }
-    let wrong_kind = page_layout.PagePtr(pack: 7, offset: 72, len: 1033, checksum: reference.checksum,
-        stamp: 2)
+    let wrong_kind = page_layout.PagePtr(pack: 7, offset: 72, len: 1033,
+        checksum: reference.checksum, stamp: 2)
     if !l65_wrong_edge(TieredPage(wrong_kind), cached) {
         return Error(())
     }
@@ -271,7 +273,7 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         lo: 720, hi: 300744) {
         fail("L84: boundary, small pack or large frame range")
     }
-    let model = bucket_law_sim(tasks, c, 8420, None, list.new())
+    let model = bucket_sim(tasks, c, bucket_sim_spec(8420))
     let got = l84_fetch_window(tasks, model, item, windows[0u64].range)
     let report = bucket_law_finish(take model)
     if report.writes != 1 {
@@ -281,8 +283,8 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
 }
 
 fn l70_cache_target(stamp: u64) -> format.TieredTarget {
-    TieredBlob(page_layout.BlobRef(stamp: stamp, len: 1025, checksum: 101, pack: 7, offset: 72 + 2048 *
-        stamp, body: 0))
+    TieredBlob(page_layout.BlobRef(stamp: stamp, len: 1025, checksum: 101, pack: 7, offset: 72 +
+        2048 * stamp, body: 0))
 }
 
 fn l70_cache_frame(stamp: u64) -> Arc[format.TieredFrame] {
@@ -531,7 +533,7 @@ fn l84_parallel_read(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits 
 
 @test
 fn test_l84_parallel_bucket_windows(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_law_sim(tasks, c, 6282, None, list.new())
+    let model = bucket_sim(tasks, c, bucket_sim_spec(6282))
     let status = l84_parallel_read(tasks, model)
     let _ = bucket_law_finish(take model)
     status
@@ -733,8 +735,8 @@ fn test_l68_lazy_directory_inventory(d: Dir) -> Result[(), Error] waits {
     // the Memory map and list pages.
     let verified = validate_directory_graph(fixtures, owner, clone(page_record), true)?
     let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, None))?
-    let Some((ColdPage(ptr), row)) = page_layout.collection_slot(loaded.holders[0u64].collections.root,
-        failure_result_from_rep(catalog.prefix(9))?) else {
+    let Some((ColdPage(ptr), row)) = page_layout.collection_slot(
+        loaded.holders[0u64].collections.root, failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L68: recovery forced or discarded the Cold root")
     }
     let rows: u64 = list.word_le(row, 36)
@@ -772,8 +774,8 @@ fn l68_replay_base() -> Result[pager.JournalReplay, Error] {
     list.push(mut slots, ColdPage(page_layout.PagePtr(pack: 8, offset: 72, len: 80,
         checksum: 0xc3a9635c753cb40c, stamp: 40)))
     let mut roots = pages.empty_roots()
-    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
-        take slots, list.new())))?
+    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(
+        take image, take slots, list.new())))?
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.account_tiered = 172
     page_record.next_stamp = 101
@@ -960,7 +962,7 @@ fn l68_bucket_restore(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits
 
 @test
 fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_law_sim(tasks, c, 6811, None, list.new())
+    let model = bucket_sim(tasks, c, bucket_sim_spec(6811))
     let checked = l68_bucket_restore(tasks, model)
     let report = bucket_law_finish(take model)
     if report.writes != 2 {

@@ -1,122 +1,9 @@
 // Bucket authority laws on std.sim.s3, against the real store writer.
-type BucketSim {
-    network: Net,
-    endpoint: std.sim.s3.Endpoint,
-    time: Clock,
-    server: Task[std.sim.s3.Report],
-    driver: Task[()],
-    stop: Sender[()]
-}
-
-type BucketSimClock: send {
-    world: std.sim.world.World,
-    stop: Receiver[()],
-    real: Clock
-}
-
 const BUCKET_LAW_OP_MS: u64 = 30000
 
 const BUCKET_LAW_ROUNDS: u64 = 3
 
 const BUCKET_LAW_CUTS: u64 = 40
-
-// Advances virtual time until the law stops it and no virtual timer is
-// left. `clock.idle` also answers None while the store waits on its real
-// disk, so before the stop None means only that the driver waits a real
-// millisecond and asks again. After the stop, clients the law dropped may
-// still be backing off on virtual time; the driver ends only once they are
-// done, since a frozen clock would keep their tasks, and so the server, alive.
-fn bucket_law_clock(take input: BucketSimClock) waits {
-    let BucketSimClock(world: take initial, stop: take stop, real) = take input
-    let mut world = take initial
-    // Unbounded: drives the simulated world until the law stops it.
-    loop forever {
-        if std.sim.world.step(mut world) {
-            continue
-        }
-        if let Ok(()) = channel.try_receive(stop) {
-            return
-        }
-        host.sleep_until(real, clock.deadline_after_ms(host.mono_ns(real), 1))
-    }
-}
-
-fn bucket_law_signing_key() -> Secret {
-    // AWS's documentation example key, derived for 20130524/us-east-1/s3.
-    let raw: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221, 135,
-        199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut owned: Bytes = list.with_capacity(32)
-    for i in 0u64 .. 32 {
-        list.push(mut owned, raw[i])
-    }
-    result.unwrap(secret.seal(take owned, "mac"))
-}
-
-fn bucket_law_spare() -> Addr {
-    Addr(ip: V4(127, 0, 0, 2), port: 8080)
-}
-
-// Requests to s3.test may be cut. Requests to spare.test never are.
-fn bucket_law_sim(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
-    take faults: List[std.sim.s3.Fault]) -> BucketSim {
-    bucket_law_sim_plan(tasks, real, seed, cut, take faults, std.sim.world.plan(seed))
-}
-
-fn bucket_law_sim_plan(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
-    take faults: List[std.sim.s3.Fault], take plan: std.sim.world.Plan) -> BucketSim {
-    bucket_law_sim_holds(tasks, real, seed, cut, take faults, list.new(), take plan)
-}
-
-fn bucket_law_sim_holds(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
-    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
-    take plan: std.sim.world.Plan) -> BucketSim {
-    bucket_law_sim_latency(tasks, real, seed, cut, take faults, take holds, take plan, 0)
-}
-
-// Every request no hold selects is decided `latency_ns` of virtual time after it arrives.
-fn bucket_law_sim_latency(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
-    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
-    take plan: std.sim.world.Plan, latency_ns: u64) -> BucketSim {
-    let (world, time) = std.sim.world.new(seed, 0, 1369353600000)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
-        stop: take stopping, real), bucket_law_clock)
-    let (endpoint, take server) = bucket_law_server_sized(tasks, time, cut, take faults, take holds,
-        take plan, 33554432, latency_ns)
-    BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time, server: take server,
-        driver: take driver, stop: take stop)
-}
-
-fn bucket_law_server(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut], take faults: List[
-    std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan) -> (
-    std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
-    bucket_law_server_sized(tasks, time, cut, take faults, take holds, take plan, 33554432, 0)
-}
-
-fn bucket_law_server_sized(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut],
-    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
-    take plan: std.sim.world.Plan, server_room: u64, latency_ns: u64) -> (std.sim.s3.Endpoint, Task[
-    std.sim.s3.Report]) {
-    let address = std.net.localhost(8080)
-    let mut link = std.sim.net.defaults()
-    link.latency_ns = latency_ns
-    let mut net_model = std.sim.net.new(link)
-    let mut primary: List[Ip] = list.with_capacity(1)
-    list.push(mut primary, address.ip)
-    std.sim.net.resolve_as(mut net_model, string.from("bucket.s3.test"), take primary)
-    std.sim.net.handshake_as(mut net_model, string.from("bucket.s3.test"), Ok(Handshake(
-        protocol: Some(0), peer: (0, 0, 0, 0))))
-    let mut spare: List[Ip] = list.with_capacity(1)
-    list.push(mut spare, bucket_law_spare().ip)
-    std.sim.net.resolve_as(mut net_model, string.from("bucket.spare.test"), take spare)
-    let key = bucket_law_signing_key()
-    let verify = result.unwrap(secret.narrow(key, "verify"))
-    let config = std.sim.s3.Config(address, cut: cut, network: take net_model, after_resolve: None,
-        credential: string.from("AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"),
-        signing_key: take verify, faults: take faults, holds: take holds, exists_status: 412,
-        fragment_bytes: 4096, max_body: 16777216)
-    std.sim.s3.start_service(tasks, take config, take plan, time, 1048576, server_room)
-}
 
 fn bucket_law_place(host_name: String) -> std.object.Bucket {
     let mut endpoint = string.from("http://")
@@ -312,16 +199,8 @@ fn bucket_law_recover(tasks: Tasks, r: Random, s: BucketSim, host_name: String, 
 }
 
 fn bucket_law_finish(take s: BucketSim) -> std.sim.s3.Report waits {
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     result.unwrap(bucket_law_head_history(report))
-    take report
-}
-
-fn bucket_law_report(take s: BucketSim) -> std.sim.s3.Report waits {
-    let BucketSim(server: take server, driver: take driver, stop: take stop, ..) = take s
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take driver))
     take report
 }
 
@@ -330,7 +209,10 @@ fn bucket_law_report(take s: BucketSim) -> std.sim.s3.Report waits {
 fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: std.sim.s3.Cut,
     take faults: List[std.sim.s3.Fault]) -> Result[bool, Error] waits {
     let apply = cut.apply
-    let s = bucket_law_sim(tasks, c, seed, Some(cut), take faults)
+    let mut s_spec = bucket_sim_spec(seed)
+    s_spec.cut = Some(cut)
+    s_spec.faults = take faults
+    let s = bucket_sim(tasks, c, take s_spec)
     let (acked, finished) = bucket_law_write(tasks, r, s, BUCKET_LAW_ROUNDS)
     let recovered = bucket_law_recover(tasks, r, s, "spare.test", seed + 7)
     let _ = bucket_law_finish(take s)
@@ -342,7 +224,7 @@ fn bucket_law_cut(c: Clock, r: Random, tasks: Tasks, seed: u64, cut: std.sim.s3.
 }
 
 fn bucket_law_wire_cut(after: u64, apply: bool) -> std.sim.s3.Cut {
-    std.sim.s3.Cut(after, apply, spare: bucket_law_spare())
+    std.sim.s3.Cut(after, apply, spare: bucket_sim_spare())
 }
 
 fn bucket_law_seed(e: Env, fallback: u64) -> u64 {
@@ -425,7 +307,7 @@ fn bucket_law_fence(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error] 
 
 @test
 fn bucket_test_fence(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 5, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(5))
     let checked = bucket_law_fence(r, tasks, s)
     let report = bucket_law_finish(take s)
     checked?
@@ -490,7 +372,7 @@ fn bucket_law_capture(r: Random, tasks: Tasks, s: BucketSim) -> Result[(), Error
 
 @test
 fn bucket_test_read_only_capture(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 6, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(6))
     let checked = bucket_law_capture(r, tasks, s)
     let _ = bucket_law_finish(take s)
     checked
@@ -837,7 +719,11 @@ fn bucket_request_counts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut holds: List[std.sim.s3.Hold] = list.new()
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "counts", from: 1, count: 1, until: At(
         1), then: ApplyLoseReply))
-    let sim = bucket_law_sim_holds(tasks, c, 1, None, take faults, take holds, take plan)
+    let mut sim_spec = bucket_sim_spec(1)
+    sim_spec.faults = take faults
+    sim_spec.holds = take holds
+    sim_spec.plan = take plan
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let monitor = std.object.request_monitor(client)
     let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
@@ -1147,7 +1033,7 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     out: Stdout) -> Result[(), Error] waits {
     let checkpoint_dir = disk_test_directory(d)
     bucket_m2_seed_checkpoint(checkpoint_dir, c, r, tasks)?
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 72), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 72)))
     let (take setup, head) = bucket_m2_upload_checkpoint(checkpoint_dir, tasks, sim)?
     drop(take setup)
     let local = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576)
@@ -1164,10 +1050,10 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     check_cached_reopen(tasks, sim, head, Some(local))?
     let report = bucket_law_finish(take sim)
     bucket_cache_samples(report, 4 * BUCKET_LAW_ROUNDS + 1, out)
-    let cold_pager = bucket_law_sim(tasks, c, 8464, None, list.new())
+    let cold_pager = bucket_sim(tasks, c, bucket_sim_spec(8464))
     let window_cache = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576)
     let paging = l84_bucket_pager_batch(cold_pager, tasks, Some(window_cache))
-    let requests = bucket_law_report(take cold_pager)
+    let requests = bucket_sim_report(take cold_pager)
     paging?
     // Three PUTs, three cold GETs and one refetch of the damaged range.
     if requests.attempts != 7 {
@@ -1308,8 +1194,9 @@ fn bucket_test_pack_cache_during_fill(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(blocked), from: nth, count: 1,
         until: Requested("GET", "cache-fill-release", 1), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, c, 3683, None, list.new(), take holds, std.sim.world.plan(
-        3683))
+    let mut sim_spec = bucket_sim_spec(3683)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let published = cache_fill_run(checkpoint_dir, sim, r, tasks, disk_test_directory(d), blocked,
         nth, cold)
     let report = bucket_law_finish(take sim)
@@ -1394,13 +1281,13 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Err
 }
 
 fn seq_bucket_case(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 3737, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(3737))
     let observed = seq_bucket_capture(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     observed?
     let attached = df_complete_expired_sim(tasks, c, 3740)
     let attached_ack = seq_attached_case(tasks, r, attached)
-    let _ = bucket_law_report(take attached)
+    let _ = bucket_sim_report(take attached)
     attached_ack?
     seq_bucket_wire_cuts(tasks, c, r)
 }
@@ -1521,7 +1408,7 @@ fn seq_cut_recover(tasks: Tasks, r: Random, sim: BucketSim, through_second: bool
 
 fn seq_bucket_wire_cuts(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
     let seed = 3744u64
-    let clean = bucket_law_sim(tasks, c, seed, None, list.new())
+    let clean = bucket_sim(tasks, c, bucket_sim_spec(seed))
     let complete = seq_cut_writer(SeqCutWriter(tasks, random: r, clock: clean.time,
         endpoint: clean.endpoint))
     let trace = bucket_law_finish(take clean)
@@ -1542,8 +1429,9 @@ fn seq_bucket_wire_cuts(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
                     "PUT", "head", target + 1), then: Apply)
             }
             list.push(mut holds, take hold)
-            let sim = bucket_law_sim_holds(tasks, c, seed, None, list.new(), take holds,
-                std.sim.world.plan(seed))
+            let mut sim_spec = bucket_sim_spec(seed)
+            sim_spec.holds = take holds
+            let sim = bucket_sim(tasks, c, take sim_spec)
             let writer = SeqCutWriter(tasks, random: r, clock: sim.time, endpoint: sim.endpoint)
             let (found_ack, recovered) = if applied_cut {
                 let done = seq_cut_writer(take writer)

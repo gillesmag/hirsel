@@ -3,7 +3,7 @@ fn test_la11_bucket_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334711)
     let checked = restore_bucket_law(d, sim, r, tasks)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     checked
 }
 
@@ -244,7 +244,7 @@ fn test_la11_tiered_bucket_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334712)
     let checked = restore_tiered_bucket_law(d, sim, r, tasks)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     checked
 }
 
@@ -367,7 +367,7 @@ fn restore_tiered_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) ->
 
 @test
 fn test_bucket_cut_preserves_listed_cold_pack(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 3450, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(3450))
     let checked = bucket_cut_locator_law(sim, tasks)
     let _ = bucket_law_finish(take sim)
     checked
@@ -421,17 +421,12 @@ fn bucket_cut_locator_law(sim: BucketSim, tasks: Tasks) -> Result[(), Error] wai
 fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, tasks: Tasks) ->
     Result[(), DeployError] waits {
     let seed = 345011u64
-    let (world, time) = std.sim.world.new(seed, 0, 1369353600000)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
-        stop: take stopping, real), bucket_law_clock)
-    let (endpoint, take server) = bucket_law_server_sized(tasks, time, Some(bucket_law_wire_cut(
-        0xffffffffffffffffu64, false)), list.new(), list.new(), std.sim.world.plan(seed), 536870912,
-        0)
-    let sim = BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time,
-        server: take server, driver: take driver, stop: take stop)
+    let mut sim_spec = bucket_sim_spec(seed)
+    sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    sim_spec.server_bytes = 536870912
+    let sim = bucket_sim(tasks, real, take sim_spec)
     let checked = restore_large_tiered_bucket(d, sim, r, tasks)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     checked
 }
 
@@ -556,7 +551,7 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         },
         Error(take e) => Error(take e),
     }
-    let objects = bucket_law_report(take sim)
+    let objects = bucket_sim_report(take sim)
     let (take data, take frame_key) = fixture?
     let mut key = string.from("first-cold/")
     string.push(mut key, frame_key)
@@ -565,10 +560,12 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         until: Applied("PUT", "first-cold/release", 1), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 2, count: 1,
         until: At(0), then: DenyAccess))
-    let parked = bucket_law_sim_holds(tasks, c, 37312, Some(bucket_law_wire_cut(
-        0xffffffffffffffffu64, false)), list.new(), take holds, std.sim.world.plan(37312))
+    let mut parked_spec = bucket_sim_spec(37312)
+    parked_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    parked_spec.holds = take holds
+    let parked = bucket_sim(tasks, c, take parked_spec)
     let result = restored_bucket_delivery(d, parked, r, tasks, data, key, take objects)
-    let report = bucket_law_report(take parked)
+    let report = bucket_sim_report(take parked)
     (take result)?
     let mut gets = 0u64
     for request in report.requests {

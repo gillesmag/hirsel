@@ -60,7 +60,7 @@ fn bucket_stream_exits_and_sealed_cursor(d: Dir, c: Clock, r: Random, tasks: Tas
     Error] waits {
     let s = df_complete_expired_sim(tasks, c, 9098)
     let outcome = exit_l90_e_export_run(d, s, tasks, c, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     bucket_law_head_history(report)?
     exit_l90_e_sealed_cursor_crash(c, r, tasks)
@@ -178,10 +178,11 @@ fn exit_l90_e_sealed_cursor_crash(c: Clock, r: Random, tasks: Tasks) -> Result[(
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p4/head"), from: 6,
         count: 4, until: At(0), then: Drop))
-    let s = bucket_law_sim_holds(tasks, c, 9099, None, list.new(), take holds, std.sim.world.plan(
-        9099))
+    let mut s_spec = bucket_sim_spec(9099)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = exit_l90_e_crash_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     bucket_law_head_history(report)
 }
@@ -284,8 +285,9 @@ fn bucket_stream_cancelled_settle_joins_worker(c: Clock, tasks: Tasks, r: Random
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: string.from(batch_key), from: 1,
         count: 1, until: Requested("GET", "settle-cancel-release", 1), then: Apply))
-    let sim = bucket_law_sim_holds(tasks, c, 3267, None, list.new(), take holds, std.sim.world.plan(
-        3267))
+    let mut sim_spec = bucket_sim_spec(3267)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
     let mut place = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
@@ -306,6 +308,6 @@ fn bucket_stream_cancelled_settle_joins_worker(c: Clock, tasks: Tasks, r: Random
     }
     failure_result_from_rep(object_writer.join_worker_law(take worker))?
     close_journal_service(take service)?
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     Ok(())
 }

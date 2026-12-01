@@ -146,7 +146,8 @@ fn l84_bucket_pager_values(model: BucketSim, tasks: Tasks) -> Result[(), Error] 
         let numbered = page_layout.BlobRef(stamp: reference.stamp, len: reference.len,
             checksum: reference.checksum, pack: reference.pack, offset: reference.offset,
             body: int.truncate(row))
-        list.push(mut rows, page_layout.Entry(key: types.key_word(row + 1), cell: BlobValue(numbered)))
+        list.push(mut rows, page_layout.Entry(key: types.key_word(row + 1), cell: BlobValue(
+            numbered)))
     }
     let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 43,
         Collection)))?
@@ -229,8 +230,8 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
         }
         let ptr = page_layout.PagePtr(pack: 8 + child, offset: 72, len: 80, checksum: child,
             stamp: 40 + child)
-        list.push(mut children, page_layout.Entry(key: take separator, cell: Child(page_layout.Branch(
-            child: ptr, rows: 1, charge: 86))))
+        list.push(mut children, page_layout.Entry(key: take separator, cell: Child(
+            page_layout.Branch(child: ptr, rows: 1, charge: 86))))
     }
     let image = failure_result_from_rep(pages.page_result(page_layout.encode(children, 1, 43,
         Collection)))?
@@ -269,27 +270,27 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
 fn test_l84_pager_coalesces_sibling_demands(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     l84_branch_scan_demands(false)?
     l84_branch_scan_demands(true)?
-    let model = bucket_law_sim(tasks, c, 8464, None, list.new())
+    let model = bucket_sim(tasks, c, bucket_sim_spec(8464))
     let result = l84_bucket_pager_batch(model, tasks, None)
-    let report = bucket_law_report(take model)
+    let report = bucket_sim_report(take model)
     result?
     // Three PUTs and one cold GET per pack, including the shared 262,168-byte
     // frame. The second demand is fully cached.
     if report.attempts != 6 {
         fail("L84: nearby frames and duplicate oversized ranges share a GET")
     }
-    let paths_model = bucket_law_sim(tasks, c, 8465, None, list.new())
+    let paths_model = bucket_sim(tasks, c, bucket_sim_spec(8465))
     let paths_result = l84_bucket_pager_paths(paths_model, tasks)
-    let paths_report = bucket_law_report(take paths_model)
+    let paths_report = bucket_sim_report(take paths_model)
     paths_result?
     // Two PUTs and one GET per pack: the three distinct frames of four paths
     // are read as one batch.
     if paths_report.attempts != 4 {
         fail("L84: the frames of a demand's paths share a GET per pack")
     }
-    let values_model = bucket_law_sim(tasks, c, 8466, None, list.new())
+    let values_model = bucket_sim(tasks, c, bucket_sim_spec(8466))
     let values_result = l84_bucket_pager_values(values_model, tasks)
-    let _ = bucket_law_report(take values_model)
+    let _ = bucket_sim_report(take values_model)
     values_result?
     Ok(())
 }

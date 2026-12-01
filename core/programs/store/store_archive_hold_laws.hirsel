@@ -358,7 +358,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     release_export(mut over_db, kept_att)
     close(take over_db)?
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     let _ = archive_hold_check_all_present(copy_over, id)?
     let _ = (m_rec, exact_extra)
     Ok(())

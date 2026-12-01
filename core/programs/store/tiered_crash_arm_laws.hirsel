@@ -539,8 +539,10 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     std.sim.s3.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) ->
     Result[std.sim.s3.Report, Error] waits {
     let seed = 3758u64
-    let sim = bucket_law_sim_holds(tasks, c, seed, Some(bucket_law_wire_cut(0xffffffffffffffffu64,
-        false)), list.new(), take cut_holds, std.sim.world.plan(seed))
+    let mut sim_spec = bucket_sim_spec(seed)
+    sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    sim_spec.holds = take cut_holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let r = provide.random(seed)
     let (cache, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
         4194304)
@@ -701,7 +703,7 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         close_journal_service(take service_handle)?
     }
     let _ = sim_disk_unmount(take next_cache, take next_server)
-    let _ = bucket_law_report(take restart)
+    let _ = bucket_sim_report(take restart)
     let mut seen = false
     let head_name = if attached {
         "place/head"

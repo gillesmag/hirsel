@@ -106,10 +106,11 @@ fn stream_b4_retired_unchanged(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     // Hold B's GET of batch 10 until A raises low to 11 and deletes batch 10.
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(b10), from: 1, count: 1,
         until: Applied("DELETE", clone(b10), 1), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 131, None, list.new(), take holds, std.sim.world.plan(
-        131))
+    let mut s_spec = bucket_sim_spec(131)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_b4_retired_unchanged_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b10), 404) == 0 {
         fail("L90-B4(1): B did not encounter 404 on retired batch 10")
@@ -160,10 +161,11 @@ fn stream_b4_head_moved(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] 
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(b10), from: 1, count: 1,
         until: Applied("DELETE", clone(b10), 1), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 132, None, list.new(), take holds, std.sim.world.plan(
-        132))
+    let mut s_spec = bucket_sim_spec(132)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_b4_head_moved_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b10), 404) == 0 {
         fail("L90-B4(2): B did not encounter 404 on retired batch 10")
@@ -213,9 +215,9 @@ fn stream_b4_head_moved_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 fn stream_b4_sealed_range(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let b10 = stream_service_key(string.from("b-00000000000000000001-00000000000000000010"))
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_law_sim(tasks, c, 133, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(133))
     let outcome = stream_b4_sealed_range_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if !map.contains(report.objects, b10) {
         fail("L90-B4(3): batch 10 inside X's sealed range was deleted")
@@ -280,10 +282,11 @@ fn stream_b4_racing_create(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
         until: Requested("GET", clone(reg), 5), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 5, count: 1,
         until: Applied("PUT", clone(reg), 5), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 134, None, list.new(), take holds, std.sim.world.plan(
-        134))
+    let mut s_spec = bucket_sim_spec(134)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = stream_b4_racing_create_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b3), 404) == 0 {
         fail("L90-B4(4): reader did not see initial 404 on racing batch 3")
@@ -321,9 +324,9 @@ fn stream_b4_racing_create_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[
 // the pin so journal_slot succeeds again.
 @test
 fn bucket_stream_pin_limit(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 135, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(135))
     let outcome = stream_pin_limit_run(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 

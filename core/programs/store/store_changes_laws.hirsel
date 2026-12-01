@@ -1201,7 +1201,7 @@ fn law_changes_follower(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), E
 
 @test
 fn test_changes_follower(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, 3979, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(3979))
     let observed = law_changes_follower(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     observed

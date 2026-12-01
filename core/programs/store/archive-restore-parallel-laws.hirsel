@@ -37,7 +37,8 @@ fn restore_parallel_fixture(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> 
         fail("parallel restore fixture did not publish a base")
     }
     let (take head, _) = preview_head(mut sink, parent, due)?
-    let chain = failure_result_from_rep(history.archive_restore_index(mut sink, head, EachRequest(DF_OP_MS)))?
+    let chain = failure_result_from_rep(history.archive_restore_index(mut sink, head, EachRequest(
+        DF_OP_MS)))?
     let mut keys: List[String] = list.new()
     let id = store_key_to_rep(parent)
     for page_ref in chain.pages {
@@ -80,7 +81,7 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
     DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 34811)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
-    let original = bucket_law_report(take setup)
+    let original = bucket_sim_report(take setup)
     let first = keys[0u64]
     let second = keys[1u64]
     let last_pack = keys[list.len(keys) - 1]
@@ -109,8 +110,10 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
             keys[2u64]), 1)))
     }
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let sim = bucket_law_sim_holds(tasks, c, 34812, Some(uncut), list.new(), take holds,
-        std.sim.world.plan(34812))
+    let mut sim_spec = bucket_sim_spec(34812)
+    sim_spec.cut = Some(uncut)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     {
         let mut writer = deploy_result(arch_law_sink_client(sim, tasks, 34813, ""))?
         let bad = if corrupt {
@@ -125,7 +128,7 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
         RESTORE_LAW_PREFIX, 8))?
     let restored = restore_from_archive_funded(tasks, take client, point.token.parent, dest,
         sim.time, r, opts, Boundary(point.token),[81; 16], DF_OP_MS)
-    let report = bucket_law_report(take sim)
+    let report = bucket_sim_report(take sim)
     let mut earlier_applied = false
     let mut held_applied = false
     let mut before_release: Map[String, ()] = map.new()
@@ -219,15 +222,17 @@ fn test_restore_parallel_cancelled(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 34811)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
-    let original = bucket_law_report(take setup)
+    let original = bucket_sim_report(take setup)
     let blocked = keys[0u64]
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     let mut hold = restore_parallel_hold(blocked, Never)
     hold.count = 0xffffffffffffffffu64
     list.push(mut holds, take hold)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let sim = bucket_law_sim_holds(tasks, c, 34812, Some(uncut), list.new(), take holds,
-        std.sim.world.plan(34812))
+    let mut sim_spec = bucket_sim_spec(34812)
+    sim_spec.cut = Some(uncut)
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     {
         let mut writer = deploy_result(arch_law_sink_client(sim, tasks, 34813, ""))?
         deploy_result(restore_parallel_seed(take original, mut writer, ""))?
@@ -242,6 +247,6 @@ fn test_restore_parallel_cancelled(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
         _ => fail("archive restore did not observe cancellation during its pack read"),
     }
     restore_parallel_clean(dest)
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     Ok(())
 }

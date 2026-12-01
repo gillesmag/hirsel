@@ -1195,7 +1195,7 @@ fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 @test
 fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for lost in[false, true] {
-        let sim = bucket_law_sim(tasks, c, 3937, None, list.new())
+        let sim = bucket_sim(tasks, c, bucket_sim_spec(3937))
         let outcome = bucket_scrub_repair_case(c, r, tasks, sim, lost)
         let _ = bucket_law_finish(take sim)
         outcome?

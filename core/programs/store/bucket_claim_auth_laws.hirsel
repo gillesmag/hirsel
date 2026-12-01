@@ -78,9 +78,9 @@ fn claim_law_marker(s: BucketSim, tasks: Tasks, seed: u64, key: String) -> Resul
 @test
 fn bucket_claim_auth_race_a_delayed_move(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 30481, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(30481))
     let outcome = race_a_delayed_move_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-a-before-b"), None, None) != 0 {
         fail("race (a): delayed B performed a PUT after C won")
@@ -155,9 +155,9 @@ fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
 @test
 fn bucket_claim_auth_race_b_local_restart_after_deposed(c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 30482, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(30482))
     let outcome = race_b_local_restart_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-b-before-retries"), None, None) != 0 {
         fail("race (b): deposed local restart or missing ClaimAuth performed a PUT")
@@ -227,9 +227,9 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 @test
 fn bucket_claim_auth_race_c_stream_janitor_after_move(c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
-    let s = bucket_law_sim(tasks, c, 30483, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(30483))
     let outcome = race_c_janitor_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-c-before-janitor"), Some(string.from(
         "race-c-after-janitor")), Some(string.from("pX/head"))) != 0 {
@@ -352,9 +352,9 @@ fn bucket_claim_auth_attempt_as_holder_negative(c: Clock, r: Random, tasks: Task
 
 fn two_claimants_same_attempt(c: Clock, r: Random, tasks: Tasks, seed: u64, holder1: StoreId,
     holder2: StoreId, att: Bytes) -> Result[u64, Error] waits {
-    let s = bucket_law_sim(tasks, c, seed, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(seed))
     let outcome = two_claimants_run(s, tasks, holder1, holder2, att)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 
@@ -410,9 +410,9 @@ fn two_claimants_run(s: BucketSim, tasks: Tasks, holder1: StoreId, holder2: Stor
 @test
 fn bucket_origin_survives_advance_cut_settle_and_head_view(c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 30486, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(30486))
     let outcome = origin_and_head_view_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     let expected_origin = outcome?
     // Every 1-GET settlement window issued exactly 1 GET (and zero PUTs).
     if claim_law_count_gets_between(report, string.from("hv-open-start"), string.from(

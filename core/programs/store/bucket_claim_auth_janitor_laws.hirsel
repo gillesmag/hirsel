@@ -51,9 +51,9 @@ fn janitor_bind_head_puts(report: std.sim.s3.Report, start: String, end: String)
 @test
 fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 151, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(151))
     let outcome = janitor_cleanup_done_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-cleaned-start"), string.from(
         "a2-cleaned-end")) != 0 {
@@ -99,9 +99,9 @@ fn janitor_cleanup_done_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 @test
 fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 152, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(152))
     let outcome = janitor_wrong_store_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-foreign-start"), string.from(
         "a2-foreign-end")) != 0 {

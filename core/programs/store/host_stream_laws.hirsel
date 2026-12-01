@@ -51,28 +51,6 @@ pub fn stream_reap_pending_settle(take client: std.object.Client, c: Clock, task
     Ok(())
 }
 
-fn report_law_server(c: Clock, tasks: Tasks, take holds: List[std.sim.s3.Hold]) -> (
-    std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
-    let address = std.net.localhost(8080)
-    let mut network = std.sim.net.new(std.sim.net.defaults())
-    let mut addresses: List[Ip] = list.with_capacity(1)
-    list.push(mut addresses, address.ip)
-    std.sim.net.resolve_as(mut network, string.from("bucket.s3.test"), take addresses)
-    let derived: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
-        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut signing: Bytes = list.with_capacity(32)
-    for i in 0u64 .. 32 {
-        list.push(mut signing, derived[i])
-    }
-    let verify = result.unwrap(secret.narrow(result.unwrap(secret.seal(take signing, "mac")),
-        "verify"))
-    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
-        credential: string.from("AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"),
-        signing_key: take verify, faults: list.new(), holds: take holds, exists_status: 412,
-        fragment_bytes: 4096, max_body: 1048576)
-    std.sim.s3.start_service(tasks, take config, std.sim.world.plan(3134), c, 1048576, 4194304)
-}
-
 fn report_law_open(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, r: Random,
     prefix: String) -> Result[std.object.Client, types.Failure] waits {
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
@@ -89,7 +67,9 @@ fn report_law_open(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, r: Ran
 
 fn report_law_client(c: Clock, tasks: Tasks, r: Random) -> Result[(std.object.Client, Task[
     std.sim.s3.Report]), types.Failure] waits {
-    let (endpoint, take server) = report_law_server(c, tasks, list.new())
+    let mut spec = store.bucket_sim_spec(3134)
+    spec.server_bytes = 4194304
+    let (endpoint, take server) = store.bucket_sim_server(tasks, c, take spec)
     let client = report_law_open(endpoint, c, tasks, r, "")?
     Ok((take client, take server))
 }
@@ -274,32 +254,8 @@ fn bucket_stream_cancelled_full_lane_abandons_hold(c: Clock, tasks: Tasks, r: Ra
     hold_law_cancellation(c, tasks, r, WaitingToIssue)
 }
 
-type HoldLawClock: send {
-    world: std.sim.world.World,
-    real: Clock,
-    stop: Receiver[()]
-}
-
-fn hold_law_drive(take input: HoldLawClock) waits {
-    let HoldLawClock(world: take plan, real, stop: take stop) = take input
-    let mut world = take plan
-    // Unbounded: drives the simulated world until the law stops it.
-    loop forever {
-        if !std.sim.world.step(mut world) {
-            if let Ok(()) = channel.try_receive(stop) {
-                return
-            }
-            std.clock.sleep_ns(real, 1000000)
-        }
-    }
-}
-
 fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancelPoint) -> Result[(),
     types.Failure] waits {
-    let (take world, c) = std.sim.world.new(3134, 0, 1369353600000)
-    let (take stop, take stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let clock_driver = task.spawn(tasks, bytes 65536, HoldLawClock(world: take world, real,
-        stop: take stopping), hold_law_drive)
     let (method, key_held, request, then): (String, String, u64, std.sim.s3.Then) = match point {
         ReadingHead => (string.from("GET"), string.from("p1/head"), 1u64, Apply),
         WaitingToIssue => (string.from("PUT"), string.from("p1/block"), 1u64, Apply),
@@ -308,7 +264,12 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: string.from(method), key: string.from(key_held),
         from: request, count: 1, until: Requested("GET", "release", 1), then))
-    let (endpoint, take server) = report_law_server(c, tasks, take holds)
+    let mut sim_spec = store.bucket_sim_spec(3134)
+    sim_spec.holds = take holds
+    sim_spec.server_bytes = 4194304
+    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let c = sim.time
+    let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
     let (take key, _) = hold_law_install(mut observer, list.new())?
     let deadline = std.object.deadline_after_ms(observer, 2000)
@@ -347,9 +308,7 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
         fail("cancellation disposed of the wrong register token")
     }
     let _ = take observer
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take clock_driver))
+    let report = store.bucket_sim_report(take sim)
     if point != HIssued {
         let mut attempted = 0u64
         for request_seen in report.requests {
@@ -400,11 +359,11 @@ fn bucket_stream_hold_cleanup_admission(c: Clock, tasks: Tasks, r: Random) -> Re
 @test
 fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    let (take world, c) = std.sim.world.new(3134, 0, 1369353600000)
-    let (take stop, take stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let clock_driver = task.spawn(tasks, bytes 65536, HoldLawClock(world: take world, real,
-        stop: take stopping), hold_law_drive)
-    let (endpoint, take server) = report_law_server(c, tasks, list.new())
+    let mut sim_spec = store.bucket_sim_spec(3134)
+    sim_spec.server_bytes = 4194304
+    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let c = sim.time
+    let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
     let mut rows: List[format.RegRow] = list.with_capacity(1)
     list.push(mut rows, format.RegRow(store: HOLD_LAW_TOKEN, epoch: 1, token: types.StoreKey(
@@ -424,9 +383,7 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     }
     let (take returned, _, _) = hold_release(take claimant, ReleaseRefused)
     let _ = take returned
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take clock_driver))
+    let report = store.bucket_sim_report(take sim)
     for request in report.requests {
         if request.method == "PUT" && request.key != key {
             fail("a full register let the claimant attempt TERM or H")
@@ -445,10 +402,6 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
 @test
 fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    let (take world, c) = std.sim.world.new(3134, 0, 1369353600000)
-    let (take stop, take stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let clock_driver = task.spawn(tasks, bytes 65536, HoldLawClock(world: take world, real,
-        stop: take stopping), hold_law_drive)
     let dir = hold_law_dir()
     let key = stream_key(dir, "reg")
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
@@ -458,7 +411,12 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
         until: At(1000000), then: ApplyLoseReply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: string.from(key), from: 2, count: 8,
         until: At(2500000000), then: Apply))
-    let (endpoint, take server) = report_law_server(c, tasks, take holds)
+    let mut sim_spec = store.bucket_sim_spec(3134)
+    sim_spec.holds = take holds
+    sim_spec.server_bytes = 4194304
+    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let c = sim.time
+    let endpoint = sim.endpoint
     let mut initial = report_law_open(endpoint, c, tasks, r, "")?
     let _ = hold_law_install(mut initial, list.new())?
     let mut lane = stream_lane(hold_law_sid(), 1, 8, types.StoreKey(hi: 3134, lo: 3))?
@@ -474,9 +432,7 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
         fail("the ambiguous Hold escaped into the claim path")
     }
     let _ = take fresh
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take clock_driver))
+    let report = store.bucket_sim_report(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }
@@ -491,16 +447,17 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
 @test
 fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    let (take world, c) = std.sim.world.new(3134, 0, 1369353600000)
-    let (take stop, take stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let clock_driver = task.spawn(tasks, bytes 65536, HoldLawClock(world: take world, real,
-        stop: take stopping), hold_law_drive)
     let dir = hold_law_dir()
     let key = stream_key(dir, "reg")
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
         until: Requested("GET", "late-hold", 1), then: Apply))
-    let (endpoint, take server) = report_law_server(c, tasks, take holds)
+    let mut sim_spec = store.bucket_sim_spec(3134)
+    sim_spec.holds = take holds
+    sim_spec.server_bytes = 4194304
+    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let c = sim.time
+    let endpoint = sim.endpoint
     let mut witness = report_law_open(endpoint, c, tasks, r, "")?
     let (_, tag) = hold_law_install(mut witness, list.new())?
     let deadline = std.object.deadline_after_ms(witness, 2000)
@@ -536,9 +493,7 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
         fail("the delayed Hold did not apply")
     }
     let _ = (take dispatched, take release)
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take clock_driver))
+    let report = store.bucket_sim_report(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }

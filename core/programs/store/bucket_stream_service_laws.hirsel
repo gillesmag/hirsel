@@ -130,12 +130,12 @@ fn stream_service_expected(commits: u64) -> List[ServiceStep] {
 // attached Place that keeps its head poll.
 @test
 fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 83, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(83))
     let mut plan = stream_service_plan(4)
     // One row: 104 bytes for HEADER and INDEX, 68 for the row, 48 for FOOTER.
     plan.batching.max_batch_bytes = Some(small_place_limits().frame + 104 + 68 + 48)
     let outcome = stream_service_genesis_run(s, tasks, c, r, plan, 2)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let expected = stream_service_expected(2)
     let mut from = list.len(report.requests)
@@ -249,7 +249,7 @@ fn stream_field_code(f: StreamField) -> u64 {
 // refuses, or a bound it does not check.
 @test
 fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 89, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(89))
     let good = stream_service_plan(4)
     let fits = stream_service_bytes(good, BUCKET_LAW_OP_MS)?
     let mut cases: List[(StreamPlan, u64, Error)] = list.new()
@@ -309,7 +309,7 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         }
     }
     let small = stream_service_refused(s, tasks, r, good, fits - 1)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     if failures != 0 {
         fail("a plan out of range was not refused with its own field")
     }
@@ -331,9 +331,9 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
 // of them sends a request.
 @test
 fn bucket_stream_slot_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 91, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(91))
     let outcome = stream_service_slot_run(s, tasks, c, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     for request in report.requests {
         if !string.starts_with(request.key, "streams/") {
@@ -469,12 +469,12 @@ fn bucket_stream_cost_window(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
 
 fn stream_cost_law(c: Clock, r: Random, tasks: Tasks, wait_ms: u64, batches: u64) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 87, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(87))
     // Start strictly between two 1 s idle reg polls so the pre-window poll does
     // not land at `start` itself.
     let start = std.clock.deadline_after_ms(host.mono_ns(s.time), 10500)
     let outcome = stream_cost_run(s, tasks, r, wait_ms, start)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let end = std.clock.deadline_after_ms(start, STREAM_COST_COMMITS * STREAM_COST_SPACING_MS)
     let mut pre_batches = 0u64
@@ -551,9 +551,9 @@ fn stream_cost_run(s: BucketSim, tasks: Tasks, r: Random, wait_ms: u64, start: u
 // reading k must return and latch Fenced without releasing stale output.
 @test
 fn bucket_stream_empty_commit_fenced(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_law_sim(tasks, c, 9102, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(9102))
     let outcome = stream_empty_commit_fenced_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     let mut saw_304 = false
     for req in report.requests {
@@ -670,9 +670,9 @@ fn stream_empty_commit_fenced_run(s: BucketSim, tasks: Tasks, r: Random) -> Resu
 @test
 fn bucket_stream_reissues_overwritten_settle(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_law_sim(tasks, c, 3134, None, list.new())
+    let s = bucket_sim(tasks, c, bucket_sim_spec(3134))
     let outcome = stream_reissue_settle(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 

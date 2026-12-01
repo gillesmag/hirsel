@@ -114,7 +114,8 @@ fn blob_law_reads(r: Reader, s: Snapshot, b: Blobs[u64], value: BlobInfo, widths
 fn blob_law_rows(db: Db, b: Blobs[u64]) -> Result[u64, Error] {
     let (_, id) = blobs_identity(b)
     let key = failure_result_from_rep(catalog.prefix(id))?
-    let Some((_, raw)) = page_layout.collection_slot(snapshot(db).roots.collections.root, key) else {
+    let Some((_, raw)) = page_layout.collection_slot(snapshot(db).roots.collections.root,
+        key) else {
         return Error(Missing("blobs descriptor"))
     }
     Ok(pages.collection_descriptor(raw).rows)
@@ -314,17 +315,18 @@ fn direct_blob_wire_and_leaf_slots() -> Result[(), Error] {
     let mut second = first
     second.stamp += 1
     second.offset += 256
-    let no_load = scoped fn(_p: page_layout.PagePtr) -> Result[Arc[page_layout.Page], page_layout.Error] {
+    let no_load = scoped fn(_p: page_layout.PagePtr) -> Result[Arc[page_layout.Page],
+        page_layout.Error] {
         return Error(MalformedPage)
     }
-    failure_result_from_rep(pages.page_result(page_layout.insert_blob_ref(mut page, b"a", first, None,
-        100, mut ids, no_load)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert_blob_ref(mut page, b"a", first,
+        None, 100, mut ids, no_load)))?
     let held = arc.share(page)
-    failure_result_from_rep(pages.page_result(page_layout.insert_blob_ref(mut page, b"b", second, None,
-        100, mut ids, no_load)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert_blob_ref(mut page, b"b", second,
+        None, 100, mut ids, no_load)))?
     second.body = 1
-    if page_layout.count(page_layout.image_of(held)) != 1 || page_layout.count(page_layout.image_of(page)) !=
-        2 {
+    if page_layout.count(page_layout.image_of(held)) != 1 || page_layout.count(page_layout.image_of(
+        page)) != 2 {
         return Error(Missing("direct insertion mutated snapshot"))
     }
     let Some(ColdBlob(stored)) = page_layout.blob_slot(page, 1) else {
@@ -408,16 +410,19 @@ fn direct_blob_resident_and_cold_replay(c: Clock) -> Result[(), Error] waits {
             arc.new(direct)), prior: 0, trim: None))
         journal_apply_ops("j-1", mut ids, mut known, ops, mut account, false)?
         {
-            let child = option.unwrap(page_layout.collection_child(known.root, list.slice(key, 0, 4)))
-            let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(child), 0) else {
+            let child = option.unwrap(page_layout.collection_child(known.root, list.slice(key, 0,
+                4)))
+            let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(child),
+                0) else {
                 return Error(Missing("direct edge"))
             }
-            if edge != format.direct_ref(direct) || page_layout.stamp(page_layout.image_of(child)) <=
-                direct.stamp {
+            if edge != format.direct_ref(direct) || page_layout.stamp(page_layout.image_of(
+                child)) <= direct.stamp {
                 return Error(Missing("fixed stamp or replay watermark"))
             }
             if hydrate {
-                if page_layout.lookup(child, list.slice(key, 4, list.len(key))) != Some(view stored) {
+                if page_layout.lookup(child, list.slice(key, 4, list.len(key))) != Some(
+                    view stored) {
                     return Error(Missing("resident replay bytes"))
                 }
             } else {
@@ -509,7 +514,7 @@ fn direct_blob_directory_cut_adopts_resident_edges(d: Dir, c: Clock, r: Random, 
 @test
 fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let sim = bucket_law_sim(tasks, c, 12839, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(12839))
     let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
         sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let (take files, take named) = blob_adoption_law(mut db)?
@@ -519,7 +524,7 @@ fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Task
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, named, blob_law_widths(2, 4096,
         0))?
     close(take reopened)?
-    let _ = bucket_law_report(take sim)
+    let _ = bucket_sim_report(take sim)
     Ok(())
 }
 

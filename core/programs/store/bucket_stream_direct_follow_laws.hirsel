@@ -137,7 +137,10 @@ fn df_complete_expired_sim(tasks: Tasks, c: Clock, seed: u64) -> BucketSim {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    bucket_law_sim(tasks, c, seed, Some(uncut), take faults)
+    let mut spec = bucket_sim_spec(seed)
+    spec.cut = Some(uncut)
+    spec.faults = take faults
+    bucket_sim(tasks, c, take spec)
 }
 
 // L90-8 (direct service, A3):
@@ -161,7 +164,7 @@ fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-8 followers")
     let outcome = df_l90_8_run(s, tasks, r, fsvc, fplan)
     let _ = close_follower_service(take fsvc)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?
@@ -307,10 +310,11 @@ fn df_l90_8_cut_away_cutoff(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     // p3/head PUTs: #1 genesis, #2 law_table cut, #3 B's H, #4 B's forced open-time cut!
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg_a), from: 4, count: 1,
         until: Applied("PUT", string.from("p3/head"), 4), then: Apply))
-    let s = bucket_law_sim_holds(tasks, c, 9082, None, list.new(), take holds, std.sim.world.plan(
-        9082))
+    let mut s_spec = bucket_sim_spec(9082)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = df_l90_8_cut_away_run(s, tasks, r)
-    let _ = bucket_law_report(take s)
+    let _ = bucket_sim_report(take s)
     outcome
 }
 
@@ -352,7 +356,7 @@ fn bucket_stream_follower_round(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-F followers")
     let outcome = df_l90_f_run(s, tasks, r, fsvc, fplan)
     let _ = close_follower_service(take fsvc)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?
@@ -512,10 +516,11 @@ fn bucket_stream_blast_radius(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(drop_key), from: 1, count: 4,
         until: At(0), then: Drop))
-    let s = bucket_law_sim_holds(tasks, c, 9095, None, list.new(), take holds, std.sim.world.plan(
-        9095))
+    let mut s_spec = bucket_sim_spec(9095)
+    s_spec.holds = take holds
+    let s = bucket_sim(tasks, c, take s_spec)
     let outcome = df_l90_n_run(s, tasks, r)
-    let report = bucket_law_report(take s)
+    let report = bucket_sim_report(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?

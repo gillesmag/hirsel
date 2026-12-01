@@ -17,7 +17,7 @@ fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, task
     let _ = stdout.write(out, message)
     let sim = df_complete_expired_sim(tasks, c, 33278)
     let outcome = la8_run(d, sim, tasks, c, r)
-    let report = bucket_law_report(take sim)
+    let report = bucket_sim_report(take sim)
     outcome?
     // Verify ZERO `b-` batch keys were ever written under the archive prefix.
     for req in report.requests {
@@ -334,8 +334,10 @@ fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool,
         list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(lose_key), from: lose_at,
             count: 1, until: At(0), then: ApplyLoseReply))
     }
-    let sim = bucket_law_sim_holds(tasks, c, seed, Some(bucket_law_wire_cut(0xffffffffffffffffu64,
-        false)), list.new(), take holds, std.sim.world.plan(seed))
+    let mut sim_spec = bucket_sim_spec(seed)
+    sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    sim_spec.holds = take holds
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let r = provide.random(seed)
     let source = arch_law_sink_client(sim, tasks, 41, "hold-place/")?
     let sink = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 42, "hold-sink/", 2)?

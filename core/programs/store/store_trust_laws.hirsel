@@ -361,11 +361,11 @@ fn test_teardown_catches_corrupt_live_db(c: Clock, d: Dir, r: Random, tasks: Tas
         _ => fail("store trust: teardown missed corrupted pack in live Directory Db"),
     }
     // 3. Live Bucket Db: clean close passes; corrupted index binding goes red on drop.
-    let sim = bucket_law_sim(tasks, c, 701u64, None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(701u64))
     let (take clean_bucket, _, _) = trust_bucket_indexed_fixture(tasks, r, sim)?
     close(take clean_bucket)?
     let _ = bucket_law_finish(take sim)
-    let sim_bad = bucket_law_sim(tasks, c, 702u64, None, list.new())
+    let sim_bad = bucket_sim(tasks, c, bucket_sim_spec(702u64))
     let bucket_task = task.spawn(tasks, bytes 16777216, TeardownBucketCase(tasks, r,
         time: sim_bad.time, endpoint: sim_bad.endpoint), trust_teardown_bucket_case)
     let caught_bucket = task.join(take bucket_task)
@@ -427,7 +427,7 @@ fn test_teardown_session_opt_out_does_not_leak(d: Dir, c: Clock, r: Random, task
 
 fn bucket_m2_register_fence_run(c: Clock, tasks: Tasks, seed_grant: Env, out: Stdout) -> Result[(),
     Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 5), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 5)))
     let observed = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_register(tasks, sim))
     let report = bucket_law_finish(take sim)
     let mut trace = string.from("trace ")
@@ -446,7 +446,7 @@ fn bucket_m2_register_fence_run(c: Clock, tasks: Tasks, seed_grant: Env, out: St
 }
 
 fn bucket_m2_link_recovery_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 5), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 5)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_recover(tasks, sim))
     let _ = bucket_law_finish(take sim)
     checked?
@@ -479,7 +479,7 @@ fn bucket_m2_paged_recovery_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_
     let directory = disk_test_directory(d)
     bucket_m2_seed_checkpoint(directory, c, r, tasks)?
     trust_directory(directory)?
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 5), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 5)))
     let recovered = bucket_m2_read_packs(directory, tasks, sim)
     let _ = bucket_law_finish(take sim)
     recovered
@@ -488,7 +488,9 @@ fn bucket_m2_paged_recovery_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_
 fn bucket_m2_retry_budget_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, SlowDown)
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 39), None, take faults)
+    let mut sim_spec = bucket_sim_spec(bucket_law_seed(seed_grant, 39))
+    sim_spec.faults = take faults
+    let sim = bucket_sim(tasks, c, take sim_spec)
     let mut client = bucket_law_client(sim, tasks, "s3.test", 3)?
     let mut body = string.into_bytes(string.from("proposed head"))
     let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -511,7 +513,7 @@ fn bucket_m2_retry_budget_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result
 }
 
 fn bucket_m2_head_probe_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 17), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 17)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_probe(tasks, sim))
     let report = bucket_law_finish(take sim)
     checked?
@@ -526,7 +528,7 @@ fn bucket_m2_admitted_claim_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_
     let directory = disk_test_directory(d)
     bucket_m2_seed_checkpoint(directory, c, r, tasks)?
     trust_directory(directory)?
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 42), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 42)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_admit(directory, tasks, r,
         sim))
     let report = bucket_law_finish(take sim)
@@ -578,7 +580,7 @@ fn bucket_m2_genesis_debris_run(d: Dir, c: Clock, tasks: Tasks, seed_grant: Env)
 
 fn bucket_m2_follower_read_admission_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 1010), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 1010)))
     let verdict = follower_destination_admission(tasks, sim)
     let trace = bucket_law_finish(take sim)
     verdict?
@@ -590,7 +592,7 @@ fn bucket_m2_follower_read_admission_run(c: Clock, tasks: Tasks, seed_grant: Env
 
 fn bucket_m2_follower_overlap_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant: Env) ->
     Result[(), Error] waits {
-    let sim = bucket_law_sim(tasks, c, bucket_law_seed(seed_grant, 1101), None, list.new())
+    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 1101)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", follower_overlap_law(c, r, tasks, sim))
     let _ = bucket_law_finish(take sim)
     checked?
