@@ -195,7 +195,7 @@ impl PackedSlot {
         image: &PackedImage,
         root_limit: u64,
         n_place: u64,
-    ) -> Result<StagedPlace<'_>, PackedError> {
+    ) -> Result<StagedPlace, PackedError> {
         self.register(worker, expected, image, root_limit, n_place, None)
     }
 
@@ -207,7 +207,7 @@ impl PackedSlot {
         image: &PackedImage,
         root_limit: u64,
         n_place: u64,
-    ) -> Result<StagedPlace<'_>, PackedError> {
+    ) -> Result<StagedPlace, PackedError> {
         if !self.slot.owns(&head.checkout) {
             return Err(PackedError::Entry(Refusal::Mismatch("resident head slot")));
         }
@@ -229,7 +229,7 @@ impl PackedSlot {
         root_limit: u64,
         n_place: u64,
         resident: Option<&Arc<Execution>>,
-    ) -> Result<StagedPlace<'_>, PackedError> {
+    ) -> Result<StagedPlace, PackedError> {
         if !self.slot.accepts(&image.bindings) {
             return Err(PackedError::Slot(hirsel_code::Stop::WrongPool));
         }
@@ -317,7 +317,7 @@ impl PackedSlot {
         };
         Ok(StagedPlace {
             lease,
-            slot: &self.slot,
+            slot: self.slot.clone(),
             expected,
             routes,
             instance,
@@ -328,16 +328,16 @@ impl PackedSlot {
 /// The result of one registration. Dropping it abandons the candidate and releases its captures.
 /// A replacement of a Runner head holds its generation's lease: the resident Runner takes its
 /// typed owners once, and dispatch reaches them only after `publish`.
-pub struct StagedPlace<'a> {
+pub struct StagedPlace {
     // Dropped before the instance whose table it names.
     lease: Option<StagedRegistration>,
-    slot: &'a BindingSlot,
+    slot: BindingSlot,
     expected: u64,
     routes: Arc<Routes>,
     instance: Instance,
 }
 
-impl StagedPlace<'_> {
+impl StagedPlace {
     pub fn entries(&self) -> &[Entry] {
         &self.routes.entries
     }
@@ -373,6 +373,13 @@ impl StagedPlace<'_> {
             routes: self.routes,
             checkout,
         })
+    }
+
+    /// Give the candidate up while its Execution runs: release its lease, then
+    /// finish its table on `worker`.
+    pub fn abandon(mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        drop(self.lease.take());
+        self.instance.close(worker)
     }
 }
 

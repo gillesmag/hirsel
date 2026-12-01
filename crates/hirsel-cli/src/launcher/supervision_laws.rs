@@ -33,6 +33,10 @@ impl Images for TestImages {
         })
     }
 
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        self.resolve(digest)
+    }
+
     fn collect(
         &self,
         _: &BTreeSet<[u8; 32]>,

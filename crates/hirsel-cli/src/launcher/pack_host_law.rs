@@ -1,9 +1,11 @@
 /// A stand-in pack host (launch.md "Serving executor"). It answers its first Start with
 /// Started under the child the launcher named, sends the Place's open report on the
 /// lifecycle stream that came with the order, reports a clean end when ordered to stop,
-/// and exits without answering a second Start.
+/// and exits without answering a second Start. Between the two it takes one Stage order,
+/// which it reports staged, and one Publish order, which it refuses; it saves what the
+/// lifecycle stream carried after it staged and fails if anything came at another time.
 const PACK_HOST: &str = r#"#!/usr/bin/env python3
-import socket, struct
+import os, socket, struct
 orders = socket.socket(fileno=3)
 child = open("child", "rb").read()
 def order():
@@ -18,9 +20,29 @@ def tell(body):
 tag, body, fds = order()
 assert tag == 1 and len(fds) == 2 and child[:-12] in body
 tell(struct.pack("<I", 1) + child)
-socket.socket(fileno=fds[0]).sendall(open("opened", "rb").read())
+life = socket.socket(fileno=fds[0])
+life.sendall(open("opened", "rb").read())
+def quiet():
+    life.setblocking(False)
+    try:
+        return not life.recv(1)
+    except BlockingIOError:
+        return True
+    finally:
+        life.setblocking(True)
 tag, body, _ = order()
-assert tag == 2 and body[4:] == child
+assert tag == 4 and body[4:4 + len(child)] == child and quiet()
+tell(struct.pack("<I", 4) + child)
+head = life.recv(4, socket.MSG_WAITALL)
+frame = head + life.recv(struct.unpack("<I", head)[0], socket.MSG_WAITALL)
+open("relayed.part", "wb").write(frame)
+os.rename("relayed.part", "relayed")
+tag, body, _ = order()
+assert tag == 5 and body[4:] == child
+why = b"no replacement is staged"
+tell(struct.pack("<I", 6) + child + struct.pack("<I", len(why)) + why)
+tag, body, _ = order()
+assert tag == 2 and body[4:] == child and quiet()
 tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 order()
 "#;
@@ -41,6 +63,10 @@ impl Images for Modules {
         Ok(image)
     }
 
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        self.resolve(digest)
+    }
+
     fn collect(
         &self,
         keep: &BTreeSet<[u8; 32]>,
@@ -53,7 +79,9 @@ impl Images for Modules {
 /// An assembly with a Place module starts no process: the pack host is ordered to start
 /// it, and its lifecycle stream, stop and end carry the identity of a process child. An
 /// assembly without a module still runs as a process. A child the pack host never
-/// answered for is refused when that host is lost.
+/// answered for is refused when that host is lost. The Place's head is told of a
+/// replacement only once the pack host has staged it, is not told of a publication the
+/// pack host refused, and a replacement without a Place module is refused unordered.
 #[test]
 fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     let dir = tempfile::tempdir().unwrap();
@@ -91,6 +119,45 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     assert!(
         !work.join("ran-0").exists(),
         "a packed Place ran as a process"
+    );
+    let stage = |image: u8| HostCommand::Stage {
+        revision: vec![7],
+        digest: vec![image; 32],
+        target: "t".into(),
+        store: (0, 0),
+        activation: 1,
+        predecessor: Vec::new(),
+        max_pause_ms: 0,
+    };
+    let refused = |events: Vec<Event>| {
+        events.into_iter().find_map(|e| match e {
+            Event::Placed(c, HostReply::Refused(why)) if c == packed => Some(why),
+            _ => None,
+        })
+    };
+    let refusal = |events: &[Event]| refused(events.to_vec()).is_some();
+    rig.ask(Request::Command(packed.clone(), stage(0)));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !work.join("relayed").exists() {
+        assert!(
+            Instant::now() < end,
+            "the staged command never reached the head"
+        );
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    let mut relayed = Vec::new();
+    write_frame(&mut relayed, &stage(0)).unwrap();
+    assert_eq!(fs::read(work.join("relayed")).unwrap(), relayed);
+    rig.ask(Request::Command(packed.clone(), HostCommand::Published));
+    assert_eq!(
+        refused(rig.until(refusal)).as_deref(),
+        Some("no replacement is staged")
+    );
+    let mut events = rig.ask(Request::Command(packed.clone(), stage(1)));
+    events.extend(rig.until(|seen| refusal(&events) || refusal(seen)));
+    assert_eq!(
+        refused(events).as_deref(),
+        Some("the staged release serves in a dedicated process")
     );
     rig.ask(Request::Stop(packed.clone()));
     let events = rig.until(|e| ended(e, &packed));

@@ -43,6 +43,10 @@ impl Images for Scripts {
         })
     }
 
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        self.resolve(digest)
+    }
+
     fn collect(
         &self,
         keep: &BTreeSet<[u8; 32]>,
@@ -212,6 +216,10 @@ fn launch_identity_is_the_verified_image() {
             let image = self.stores.resolve(assembly)?;
             fs::rename(&self.replacement, &image.path).unwrap();
             Ok(image)
+        }
+
+        fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+            self.stores.for_image(digest)
         }
 
         fn collect(

@@ -125,6 +125,8 @@ enum ImageFile {
 /// objects their recipes list.
 pub(crate) trait Images {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String>;
+    /// The one retained assembly whose executable image has `digest`.
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String>;
     /// Remove every object that no kept assembly record reaches and that `reserved` does
     /// not hold for an admission in flight; answer how many.
     fn collect(
@@ -566,6 +568,12 @@ impl<I: Images> Launcher<I> {
             Route::Held(answer) => return self.session.extend(answer),
             Route::Forward(key) => key,
         };
+        if let Some(ordered) = self.replace_packed(&child, command) {
+            if let Err(why) = ordered {
+                self.emit(Event::Placed(child, HostReply::Refused(why)));
+            }
+            return;
+        }
         let accepting = *command == HostCommand::StoreAccepted;
         if self.supervisor.send_command(&child, command) {
             if let Some(key) = key {
@@ -577,6 +585,32 @@ impl<I: Images> Launcher<I> {
                 HostReply::Refused("the child has no live endpoint".into()),
             ));
         }
+    }
+
+    /// A packed Place's replacement is registered and published by the pack host,
+    /// and its head hears of each step only after the host has taken it. `None`
+    /// is a command the launcher relays itself.
+    fn replace_packed(
+        &mut self,
+        child: &Child,
+        command: &HostCommand,
+    ) -> Option<Result<(), String>> {
+        let digest = match command {
+            HostCommand::Stage { digest, .. } => Some(digest),
+            HostCommand::Published => None,
+            _ => return None,
+        };
+        if !self.supervisor.serves_packed(child) {
+            return None;
+        }
+        let image = digest
+            .map(|digest| {
+                <[u8; 32]>::try_from(digest.as_slice())
+                    .map_err(|_| "the staged image digest is not 32 bytes".to_string())
+                    .and_then(|digest| self.objects.images.for_image(digest))
+            })
+            .transpose();
+        Some(image.and_then(|image| self.supervisor.relay_packed(child, command, image.as_ref())))
     }
 
     fn collect(&mut self, roots: &[Vec<u8>]) {

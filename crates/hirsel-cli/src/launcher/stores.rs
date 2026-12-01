@@ -40,12 +40,8 @@ impl Stores {
     }
 }
 
-impl Images for Stores {
-    fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
-        let record = self
-            .records
-            .assembly(ContentHash(assembly))
-            .map_err(|e| format!("assembly record: {e}"))?;
+impl Stores {
+    fn image(&self, record: hirsel_core_driver::AssemblyRecord) -> Result<Image, String> {
         let recipe =
             hirsel_core_driver::code_admission::read_stored_recipe(&self.code, record.recipe, None)
                 .map_err(|e| format!("recipe: {e}"))?;
@@ -82,6 +78,24 @@ impl Images for Stores {
             recording: record.recording,
             prefix: hirsel_core_driver::exec_launch::arguments(&recipe).collect(),
         })
+    }
+}
+
+impl Images for Stores {
+    fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+        let record = self
+            .records
+            .assembly(ContentHash(assembly))
+            .map_err(|e| format!("assembly record: {e}"))?;
+        self.image(record)
+    }
+
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        let record = self
+            .records
+            .for_image(ContentHash(digest))
+            .map_err(|e| format!("assembly record: {e}"))?;
+        self.image(record)
     }
 
     fn collect(

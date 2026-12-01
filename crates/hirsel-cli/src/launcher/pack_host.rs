@@ -3,7 +3,9 @@
 //! packed Place as an Execution of one pool. The launcher orders each start with
 //! the Place's lifecycle and Front streams; the host installs the assembled Place
 //! module against the admitted recipe, stages and publishes it, and serves its
-//! factory with grants opened from that recipe's launch plan.
+//! factory with grants opened from that recipe's launch plan. A replacement is
+//! staged on the Execution of the Place it replaces and published in its slot;
+//! the launcher relays each step to the Place's head once the host has taken it.
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::{read_message, write_message};
 use hirsel_core_driver::code_admission::{
@@ -14,8 +16,11 @@ use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::launch::Metadata;
+use hirsel_core_net::LaunchPlan;
 use hirsel_core_rt::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
-use hirsel_pack::packed_place::{PackedImage, PackedSlot, PlaceStop};
+use hirsel_pack::packed_place::{
+    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, StagedPlace,
+};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::units::HostPool;
 use std::collections::BTreeMap;
@@ -44,6 +49,16 @@ pub(super) struct Start {
     pub(super) scratch: PathBuf,
 }
 
+/// One replacement: the Place it replaces, and where the launcher keeps the
+/// admitted release and its assembled Place module.
+pub(super) struct Stage {
+    pub(super) child: Child,
+    pub(super) code: PathBuf,
+    pub(super) root: ContentHash,
+    pub(super) module: PathBuf,
+    pub(super) n_place: u64,
+}
+
 pub(super) enum Order {
     /// Comes with the Place's lifecycle stream and its Front stream, in that order.
     Start(Box<Start>),
@@ -51,6 +66,11 @@ pub(super) enum Order {
     Stop(Child),
     /// A run stop on the Place's Execution.
     Kill(Child),
+    /// Register a replacement on the Place's Execution, in place of any
+    /// candidate still staged there. Its head takes the registration next.
+    Stage(Box<Stage>),
+    /// Make the staged replacement the Place's checkout and Runner dispatch.
+    Publish(Child),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -59,6 +79,10 @@ pub(super) enum Notice {
     Refused(Child, String),
     /// After the Place's last Unit and its registration have retired.
     Ended(Child, Status),
+    Staged(Child),
+    Published(Child),
+    /// A Stage or Publish order the host did not carry out. The Place serves on.
+    Unstaged(Child, String),
 }
 
 fn path(r: &mut Reader<'_>) -> io::Result<PathBuf> {
@@ -96,6 +120,18 @@ impl Wire for Order {
                 w.u32(3);
                 child.put(w);
             }
+            Self::Stage(stage) => {
+                w.u32(4);
+                stage.child.put(w);
+                w.bytes(text(&stage.code));
+                w.bytes(&stage.root.0);
+                w.bytes(text(&stage.module));
+                w.u64(stage.n_place);
+            }
+            Self::Publish(child) => {
+                w.u32(5);
+                child.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -111,6 +147,14 @@ impl Wire for Order {
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),
+            4 => Self::Stage(Box::new(Stage {
+                child: Child::get(r)?,
+                code: path(r)?,
+                root: ContentHash(hash(r)?),
+                module: path(r)?,
+                n_place: r.u64()?,
+            })),
+            5 => Self::Publish(Child::get(r)?),
             _ => return Err(malformed("pack host order")),
         })
     }
@@ -138,6 +182,19 @@ impl Wire for Notice {
                 w.u32(tag);
                 w.i32(value);
             }
+            Self::Staged(child) => {
+                w.u32(4);
+                child.put(w);
+            }
+            Self::Published(child) => {
+                w.u32(5);
+                child.put(w);
+            }
+            Self::Unstaged(child, why) => {
+                w.u32(6);
+                child.put(w);
+                w.bytes(why.as_bytes());
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -153,6 +210,9 @@ impl Wire for Notice {
                 };
                 Self::Ended(child, status)
             }
+            4 => Self::Staged(Child::get(r)?),
+            5 => Self::Published(Child::get(r)?),
+            6 => Self::Unstaged(Child::get(r)?, r.string()?),
             _ => return Err(malformed("pack host notice")),
         })
     }
@@ -198,33 +258,38 @@ fn program_arguments(launch: &Launch, activation: u64) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// What this thread holds for a live Place until its end has been seen. A
+/// registration is dropped before the image and the slot it was made in.
+struct Held {
+    /// The candidate the last Stage order registered, until it is published.
+    staged: Option<(StagedPlace, PackedImage)>,
+    /// Every replacement published so far: a call that entered a generation
+    /// before the next was published still runs on its table.
+    published: Vec<PackedPlace>,
+    /// The checkout a replacement must succeed.
+    head: HeadCheckout,
+    images: Vec<PackedImage>,
+    slot: PackedSlot,
+}
+
 struct Host<'a> {
     pool: &'a HostPool,
     installer: &'static hirsel_code::ServingInstaller,
     board: Arc<Mutex<Board>>,
-    /// Each live Place's slot, held on this thread until its end has been seen.
-    slots: BTreeMap<Child, (PackedSlot, PackedImage)>,
+    places: BTreeMap<Child, Held>,
 }
 
 impl Host<'_> {
-    fn start(
-        &mut self,
-        runtime: &mut ContainedWorker,
-        start: Start,
-        control: OwnedFd,
-        front: OwnedFd,
-    ) -> Result<(), Error> {
-        let child = start.launch.child();
-        let Mode::Serving(generation, serve) = &start.launch.mode else {
-            return Err("a pack host serves only a serving launch".into());
-        };
-        let store = CodeStore::new(&start.code);
-        let release = admit_local(
-            &store,
-            start.root,
-            &local_admission_limits(),
-            &NativeSemantics,
-        )?;
+    /// Admit the release at `root` and install its Place module, for a release
+    /// whose launch plan a pool Execution can serve.
+    fn admit(
+        &self,
+        code: &std::path::Path,
+        root: ContentHash,
+        module: &std::path::Path,
+    ) -> Result<(LaunchPlan, PackedImage), Error> {
+        let store = CodeStore::new(code);
+        let release = admit_local(&store, root, &local_admission_limits(), &NativeSemantics)?;
         // The plan takes every grant field from the admitted recipe.
         let plan = release
             .launch_plan(&NativeOptions::development(
@@ -240,15 +305,31 @@ impl Host<'_> {
             return Err("the release serves in a dedicated process".into());
         }
         let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
-        let bytes = std::fs::read(&start.module)?;
+        let bytes = std::fs::read(module)?;
         let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))
             .map_err(|refusal| format!("install: {refusal:?}"))?;
+        Ok((plan, image))
+    }
+
+    fn start(
+        &mut self,
+        runtime: &mut ContainedWorker,
+        start: Start,
+        control: OwnedFd,
+        front: OwnedFd,
+    ) -> Result<(), Error> {
+        let child = start.launch.child();
+        let Mode::Serving(generation, serve) = &start.launch.mode else {
+            return Err("a pack host serves only a serving launch".into());
+        };
+        let (plan, image) = self.admit(&start.code, start.root, &start.module)?;
         let loader = self.installer.loader();
         let slot = PackedSlot::new(loader);
         let place = slot
             .stage(runtime, 0, &image, plan.root_limit, start.n_place)
             .and_then(|staged| staged.publish(runtime))
             .map_err(|error| format!("publish: {error:?}"))?;
+        let head = place.head_checkout();
         let launch = Metadata::embedded(Some(start.digest), &plan.target, start.n_place, false)
             .with_wake(serve.idle)
             .with_serving_generation(*generation)
@@ -310,9 +391,50 @@ impl Host<'_> {
                 board
                     .places
                     .insert(child.clone(), Phase::Serving { stop, drain });
-                self.slots.insert(child, (slot, image));
+                let held = Held {
+                    staged: None,
+                    published: Vec::new(),
+                    head,
+                    images: vec![image],
+                    slot,
+                };
+                self.places.insert(child, held);
             }
         }
+        Ok(())
+    }
+
+    fn stage(&mut self, runtime: &mut ContainedWorker, stage: &Stage) -> Result<(), Error> {
+        if !self.places.contains_key(&stage.child) {
+            return Err("the pack host does not serve this Place".into());
+        }
+        let (plan, image) = self.admit(&stage.code, stage.root, &stage.module)?;
+        let held = self.places.get_mut(&stage.child).expect("checked above");
+        if let Some((candidate, _image)) = held.staged.take() {
+            candidate
+                .abandon(runtime)
+                .map_err(|error| format!("abandon: {error:?}"))?;
+        }
+        let staged = held
+            .slot
+            .stage_replacement(runtime, &held.head, &image, plan.root_limit, stage.n_place)
+            .map_err(|error| format!("stage: {error:?}"))?;
+        held.staged = Some((staged, image));
+        Ok(())
+    }
+
+    fn publish(&mut self, runtime: &mut ContainedWorker, child: &Child) -> Result<(), Error> {
+        let held = self
+            .places
+            .get_mut(child)
+            .ok_or("the pack host does not serve this Place")?;
+        let (staged, image) = held.staged.take().ok_or("no replacement is staged")?;
+        let place = staged
+            .publish(runtime)
+            .map_err(|error| format!("publish: {error:?}"))?;
+        held.images.push(image);
+        held.head = place.head_checkout();
+        held.published.push(place);
         Ok(())
     }
 
@@ -340,7 +462,7 @@ impl Host<'_> {
             };
             {
                 let board = self.board.lock().unwrap();
-                self.slots
+                self.places
                     .retain(|child, _| board.places.contains_key(child));
             }
             match Order::decode(&bytes)? {
@@ -358,6 +480,20 @@ impl Host<'_> {
                 }
                 Order::Stop(child) => self.stop(&child, false),
                 Order::Kill(child) => self.stop(&child, true),
+                Order::Stage(stage) => {
+                    let notice = match self.stage(runtime, &stage) {
+                        Ok(()) => Notice::Staged(stage.child),
+                        Err(error) => Notice::Unstaged(stage.child, error.to_string()),
+                    };
+                    self.board.lock().unwrap().tell(notice);
+                }
+                Order::Publish(child) => {
+                    let notice = match self.publish(runtime, &child) {
+                        Ok(()) => Notice::Published(child),
+                        Err(error) => Notice::Unstaged(child, error.to_string()),
+                    };
+                    self.board.lock().unwrap().tell(notice);
+                }
             }
         }
     }
@@ -386,7 +522,7 @@ pub(crate) fn run_worker() -> i32 {
             pool,
             installer,
             board,
-            slots: BTreeMap::new(),
+            places: BTreeMap::new(),
         };
         ContainedWorker::scope(|runtime| host.orders(runtime, orders))
             .map_err(|stop| format!("{stop:?}"))?

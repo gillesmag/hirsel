@@ -314,7 +314,8 @@ impl Checkout {
 
 /// Installation authority for activation-only images. The worker borrows their
 /// generation to call a bound adapter. The activation address is never callable
-/// through a public Code or RawSlot.
+/// through a public Code or RawSlot. A clone is another handle of the same slot.
+#[derive(Clone)]
 pub struct BindingSlot {
     lease: Lease,
 }

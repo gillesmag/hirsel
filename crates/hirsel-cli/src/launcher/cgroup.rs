@@ -312,6 +312,10 @@ mod laws {
                 Err("unused".into())
             }
 
+            fn for_image(&self, _: [u8; 32]) -> Result<Image, String> {
+                Err("unused".into())
+            }
+
             fn collect(
                 &self,
                 _: &BTreeSet<[u8; 32]>,
