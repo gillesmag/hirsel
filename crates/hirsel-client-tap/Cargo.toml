@@ -1,0 +1,19 @@
+[package]
+name = "hirsel-client-tap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Records a Hirsel client session as a Tap and exports a repro from it."
+
+# The client corpus (core/tools/client_corpus.py --rust) is this crate's harness.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+hirsel-client = { path = "../hirsel-client" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_tap)"] }

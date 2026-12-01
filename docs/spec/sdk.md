@@ -35,6 +35,34 @@ for a URLSession WebSocket session, or `HirselObservable` for a session publicat
 views. A remote consumer links no embed runtime. The `hirsel sdk swift` command generates the
 separate embedded library.
 
+## Rust remote
+
+Run `hirsel sdk rust-remote <program> --output remote_place` with a native Place or its
+already-built executable. The command reads Describe and generates a Cargo library named for
+the output directory. The name starts with a letter, holds letters, digits, `-` and `_`, and does
+not start with `hirsel`. The command writes a sibling source crate named
+`hirsel-client-<source hash>`, the kernel, which has no dependency. Generate both bindings into
+the same parent directory to share one kernel. Vendor the directories together to preserve the
+resolved dependency graph.
+
+The Place crate exports `configuration()` and one binding per entry under
+`place::<module>::<entry>`: a `CallBinding`, `QueryBinding`, `EventBinding` or `RoomBinding`
+whose `command` builds the host command from typed arguments. `hirsel_client::frame::Driver`
+runs a session. `submit` takes a command, and `frame(&budget)` does one frame's work without
+blocking: it takes what the connection has and pulls at most one unit, so a render loop can own
+the session. `release(page)` returns the held page. `next` and `wait` are the blocking forms
+for a host without a frame loop. The driver allocates its session storage and page slots at
+`Open`.
+
+The Rust profile is session-memory and Live. `Open` refuses `CrashDurable` with
+`CapabilityUnavailable`. The built-in transport is a `ws://` WebSocket. A host that needs TLS or
+another transport implements `hirsel_client::live::Transport` and gives `Driver::new` a dial
+function.
+
+The kernel crate holds a `tap` crate, `hirsel-client-tap`. It has a body, and the driver has its
+`install_tap` hook, only when both are compiled with `--cfg hirsel_tap`. A plain build contains
+neither. A recording and a repro are Rust values; the host serializes them.
+
 ## 4. Generated code
 
 `codec.js` follows `std.codec` value schemas and ordered key schemas. Integers

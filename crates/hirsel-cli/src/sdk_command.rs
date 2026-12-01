@@ -69,7 +69,7 @@ impl Options {
         }
         if matches!(
             invocation.command.name,
-            "sdk ts" | "sdk swift" | "sdk swift-remote"
+            "sdk ts" | "sdk swift" | "sdk swift-remote" | "sdk rust-remote"
         ) && out.is_none()
         {
             return Err(format!("{} requires --output DIR", invocation.command.name).into());
@@ -121,7 +121,8 @@ pub fn run(options: Options) -> Result<i32, Error> {
     run_with(options, describe)
 }
 
-pub(crate) fn write_ts_protocol(request: Request<Opt>) -> Result<(), Error> {
+pub(crate) fn write_protocol(request: Request<Opt>) -> Result<(), Error> {
+    let name = request.command.name;
     let out = request
         .options
         .into_iter()
@@ -129,8 +130,19 @@ pub(crate) fn write_ts_protocol(request: Request<Opt>) -> Result<(), Error> {
             Opt::Output(path) => Some(path),
             _ => None,
         })
-        .ok_or("sdk ts-protocol requires --output DIR")?;
-    hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
+        .ok_or_else(|| format!("{name} requires --output DIR"))?;
+    if name == "sdk rust-protocol" {
+        hirsel_sdk::write_rust_protocol(FRAME_SCHEMA, Path::new(&out))
+    } else {
+        hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
+    }
+}
+
+pub(crate) fn run_rust_remote(options: Options) -> Result<i32, Error> {
+    launch_and_generate(options, describe, |description, out| {
+        let out = out.ok_or("sdk rust-remote requires --output DIR")?;
+        hirsel_sdk::write_rust_remote(&description, FRAME_SCHEMA, &out)
+    })
 }
 
 pub(crate) fn run_swift_remote(options: Options) -> Result<i32, Error> {

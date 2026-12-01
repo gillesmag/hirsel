@@ -83,7 +83,7 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         return corpus, digests
 
 
-def swift_bindings(root, compiler, runtime, work):
+def remote_bindings(root, compiler, runtime, work, command, names):
     tests = root / 'core/programs/runner/tests'
     fixture = inputs(root, package='runner', compiler=compiler)
     fixture['packages'][-1]['sources'].extend([
@@ -103,8 +103,8 @@ def swift_bindings(root, compiler, runtime, work):
     subprocess.run(build, cwd=work, check=True)
     consumer = work / 'consumer'
     consumer.mkdir()
-    for name in ('RemotePlace', 'SecondPlace'):
-        subprocess.run([compiler, 'sdk', 'swift-remote', executable, *allowance, '-o', consumer / name],
+    for name in names:
+        subprocess.run([compiler, 'sdk', command, executable, *allowance, '-o', consumer / name],
                        check=True, cwd=work)
     protocol = work / 'protocol'
     subprocess.run([compiler, 'sdk', 'ts-protocol', '--output', protocol], check=True, cwd=work)
@@ -115,7 +115,8 @@ def swift_check(root, compiler, runtime, swift, corpus):
     import client_erasure
     with tempfile.TemporaryDirectory(prefix='hirsel-swift-corpus-') as directory:
         work = Path(directory).resolve()
-        executable, consumer, schema = swift_bindings(root, compiler, runtime, work)
+        executable, consumer, schema = remote_bindings(root, compiler, runtime, work, 'swift-remote',
+                                                       ('RemotePlace', 'SecondPlace'))
         kernel, = consumer.glob('hirsel-client-*')
         sources = consumer / 'Sources' / 'Corpus'
         sources.mkdir(parents=True)
@@ -193,18 +194,93 @@ let package = Package(
               % tuple(map(len, products)), flush=True)
 
 
+# Symbol and string fragments that exist only in the Rust Tap product.
+RUST_TAP = ('hirsel.tap.v1', 'hirsel.repro.v1', 'TapRecorder', 'install_tap')
+
+
+def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
+    """Compiles what `hirsel sdk rust-remote` published with plain rustc and runs the corpus driver."""
+    import client_erasure
+    with tempfile.TemporaryDirectory(prefix='hirsel-rust-corpus-') as directory:
+        work = Path(directory).resolve()
+        tests = root / 'core/programs/runner/tests'
+        executable, consumer, schema = remote_bindings(root, compiler, runtime, work, 'rust-remote',
+                                                       ('remote_place', 'second_place'))
+        kernel, = consumer.glob('hirsel-client-*')
+        # The CLI links crates/hirsel-client. A consumer must compile the same kernel.
+        shipped = root / 'crates/hirsel-client/src'
+        for source in sorted((kernel / 'src').iterdir()):
+            if source.read_bytes() != (shipped / source.name).read_bytes():
+                raise SystemExit(f'crates/hirsel-client/src/{source.name} is stale. Regenerate protocol.rs with '
+                                 'hirsel sdk rust-protocol.')
+        if sorted(path.name for path in shipped.iterdir()) != sorted(path.name for path in (kernel / 'src').iterdir()):
+            raise SystemExit('hirsel sdk rust-remote did not publish every kernel source')
+        expected = contract_digest(root, schema, corpus.read_bytes())
+        prefix = Path(os.environ.get('LLVM_SYS_231_PREFIX', root / 'tools/buck2/toolchains/llvm-files'))
+        linker = next((tool for tool in (prefix / 'bin/hirsel-clang', prefix / 'bin/clang') if tool.is_file()), 'cc')
+        subprocess.run([rustc, '--version'], check=True)
+        # The plain build runs the corpus unobserved. The Tap build reruns it with the Tap laws, so both
+        # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
+        products = []
+        for name, flags in (('plain', []), ('Tap', ['--cfg', 'hirsel_tap'])):
+            out = work / ('rust-' + name.lower())
+            out.mkdir()
+            base = [rustc, '--edition=2024', '-Copt-level=3', '-Dwarnings', f'-Clinker={linker}',
+                    '--out-dir', out, '-L', f'dependency={out}', *flags]
+
+            def library(crate, source, *needs):
+                externs = [f'--extern={need}={out}/lib{need}.rlib' for need in needs]
+                subprocess.run([*base, '--crate-type=rlib', '--crate-name', crate, source, *externs],
+                               check=True, cwd=work)
+
+            library('hirsel_client', kernel / 'src/lib.rs')
+            library('hirsel_client_tap', kernel / 'tap/src/lib.rs', 'hirsel_client')
+            library('remote_place', consumer / 'remote_place/src/lib.rs', 'hirsel_client')
+            library('second_place', consumer / 'second_place/src/lib.rs', 'hirsel_client')
+            crates = ('hirsel_client', 'hirsel_client_tap', 'remote_place', 'second_place')
+            subprocess.run([*base, '--crate-type=bin', '--crate-name', 'corpus', tests / 'client_corpus_rust.rs',
+                            *(f'--extern={need}={out}/lib{need}.rlib' for need in crates)], check=True, cwd=work)
+            with subprocess.Popen([executable], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as place:
+                try:
+                    url = f'ws://127.0.0.1:{int(place.stdout.readline())}/hirsel'
+                    subprocess.run([out / 'corpus', corpus, expected, url], check=True, cwd=work)
+                    for hz in (frames or ()) if name == 'plain' else ():
+                        subprocess.run([out / 'corpus', '--frames', str(hz), str(seconds), url], check=True, cwd=work)
+                finally:
+                    place.stdin.close()
+            if place.returncode != 0:
+                raise SystemExit(f'Rust corpus Runner exited with {place.returncode} for the {name} build')
+            products.append([path for path in out.iterdir() if path.is_file()])
+        try:
+            client_erasure.check_artifacts(*products, needles=RUST_TAP, what='Rust build products')
+        except client_erasure.Erasure as error:
+            raise SystemExit(f'client_erasure: {error}')
+        print('Rust erasure scan: %d plain build products hold no Tap symbol; %d Tap products hold each'
+              % tuple(map(len, products)), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--node', type=Path, help='replay the corpus into the TypeScript client')
     parser.add_argument('--swift', type=Path, help='qualify the source-only Swift port on macOS')
+    parser.add_argument('--rust', type=Path, nargs='?', const=Path(os.environ.get('HIRSEL_ARCHIVE_RUST', '')) / 'bin/rustc',
+                        help='qualify the Rust port with this rustc, or the pinned one')
+    parser.add_argument('--frames', type=int, action='append',
+                        help='with --rust: also run the frame workload at this rate')
+    parser.add_argument('--frame-seconds', type=int, default=10, help='how long each --frames rate runs')
     parser.add_argument('--control', action='append', default=[],
                         help='a mutation control the replay must reject; "all" runs each')
     parser.add_argument('--room-playout', action='store_true', help='replay only the shared native Room playout traces')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     path = ROOT / 'core/programs/runner/tests/client-corpus.json'
+    if args.rust:
+        rust_check(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
+                   args.rust.resolve(), path, args.frames, args.frame_seconds)
+        return
     if args.swift:
         swift_check(ROOT, args.compiler.resolve(), args.runtime.resolve() if args.runtime else None,
                     args.swift.resolve(), path)

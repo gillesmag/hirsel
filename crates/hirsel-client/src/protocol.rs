@@ -1,0 +1,466 @@
+//! The client contract's types. `hirsel sdk rust-protocol` writes this file.
+
+pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
+    Some("12adec4411f2c5551ce9df8dcaf016688e4f57d6d9166f43ef075eaf1c518f13");
+pub const SUBPROTOCOL: &str = "hirsel.8";
+
+crate::wire! {
+    type RowKeyTable = u32;
+}
+
+crate::wire! {
+    enum Frame {
+        0 => Hello(f0: Option<Vec<u8>>, f1: Vec<Want>, f2: WindowWant),
+        1 => Call(f0: Vec<CallItem>, f1: Vec<LocalItem>),
+        2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>),
+        3 => Unsubscribe(f0: u32),
+        4 => Welcome(f0: Caller, f1: u64, f2: CallCredit, f3: u32, f4: u64, f5: Vec<u8>, f6: String, f7: u64, f8: u64, f9: u64),
+        5 => Placed(f0: Entry),
+        6 => Batch(f0: u64, f1: Vec<Group>, f2: Vec<Done>, f3: Vec<LocalDone>),
+        7 => Ended(f0: u32, f1: Outcome),
+        8 => Reset(f0: u64, f1: Vec<Done>, f2: Vec<LocalDone>),
+        9 => Set(f0: u32, f1: Option<Vec<u8>>),
+        10 => Send(f0: u32, f1: Option<u32>, f2: Vec<u8>),
+        11 => Live(f0: Vec<Part>),
+        12 => Window(f0: u64, f1: WindowWant, f2: u64, f3: u64),
+        13 => Credit(f0: u64, f1: CallCredit),
+        14 => WindowRefused(f0: u64, f1: u32, f2: u32),
+        15 => SubjectTooLong(f0: u64, f1: u64),
+    }
+}
+
+crate::wire! {
+    struct Want {
+        identity: Vec<u8>,
+        args_fp: u64,
+        result_fp: u64,
+        recovery: Option<Recovery>,
+    }
+}
+
+crate::wire! {
+    enum Recovery {
+        0 => Recovered,
+        1 => Unrecovered,
+        2 => Participating,
+    }
+}
+
+crate::wire! {
+    struct WindowWant {
+        calls: u32,
+        byte_count: u64,
+        head_bytes: u32,
+    }
+}
+
+crate::wire! {
+    struct CallItem {
+        stream: StreamId,
+        p: u64,
+        slot: u32,
+        deadline_ms: u32,
+        arg: Vec<u8>,
+    }
+}
+
+crate::wire! {
+    struct StreamId {
+        t: u64,
+        n: u64,
+    }
+}
+
+crate::wire! {
+    struct LocalItem {
+        id: u64,
+        slot: u32,
+        deadline_ms: u32,
+        arg: Vec<u8>,
+    }
+}
+
+crate::wire! {
+    struct Caller {
+        issuer: u8,
+        subject: Vec<u8>,
+    }
+}
+
+crate::wire! {
+    struct CallCredit {
+        calls: u64,
+        byte_count: u64,
+        share_calls: u32,
+        share_bytes: u64,
+    }
+}
+
+crate::wire! {
+    enum Entry {
+        0 => Ready(f0: u32),
+        1 => Resolve(f0: u32, f1: Vec<u8>),
+        2 => Gone,
+    }
+}
+
+crate::wire! {
+    enum Group {
+        0 => Complete(f0: u32, f1: Vec<u8>, f2: Vec<Row>),
+        1 => Delta(f0: u32, f1: Option<Vec<u8>>, f2: Vec<Row>, f3: Vec<GroupEvent>),
+    }
+}
+
+crate::wire! {
+    struct Row {
+        slot: u16,
+        key: Vec<u8>,
+        value: Option<Vec<u8>>,
+    }
+}
+
+crate::wire! {
+    struct GroupEvent {
+        order: u32,
+        payload: Vec<u8>,
+    }
+}
+
+crate::wire! {
+    struct Done {
+        stream: StreamId,
+        p: u64,
+        outcome: Outcome,
+    }
+}
+
+crate::wire! {
+    enum Outcome {
+        0 => Returned(f0: Vec<u8>),
+        1 => Failed(f0: Fault),
+        2 => Refused(f0: Refusal),
+        3 => Abandoned,
+        4 => InDoubt,
+    }
+}
+
+crate::wire! {
+    enum Fault {
+        0 => Raised(f0: u32),
+        1 => OutOfBytes(f0: Room),
+        2 => OutOfTime(f0: u64),
+        3 => Gone,
+        4 => Conflict(f0: String),
+    }
+}
+
+crate::wire! {
+    struct Room {
+        requested: u64,
+        available: u64,
+    }
+}
+
+crate::wire! {
+    enum Refusal {
+        0 => NoEntry,
+        1 => Malformed(f0: Bad),
+        2 => Overloaded,
+        3 => Deadline,
+        4 => Budget(f0: Room),
+        5 => NotAllowed,
+        6 => RequestMismatch,
+        7 => HistoryUnavailable,
+        8 => StreamFuture(f0: u64),
+    }
+}
+
+crate::wire! {
+    struct Bad {
+        kind: u32,
+        at: u64,
+    }
+}
+
+crate::wire! {
+    struct LocalDone {
+        id: u64,
+        outcome: Outcome,
+    }
+}
+
+crate::wire! {
+    struct Part {
+        sub: u32,
+        kind: PartKind,
+        incarnation: (u64, u64,),
+        revision: u64,
+        snapshot: bool,
+        joined: Vec<(u32, Caller,)>,
+        states: Vec<(u32, Option<Vec<u8>>,)>,
+        msgs: Vec<(u32, bool, Vec<u8>,)>,
+        left: Vec<u32>,
+        gap: u32,
+        lost: u32,
+    }
+}
+
+crate::wire! {
+    enum PartKind {
+        0 => Complete(f0: Option<u32>),
+        1 => Delta,
+        2 => Waiting(f0: RoomFullReason),
+    }
+}
+
+crate::wire! {
+    enum RoomFullReason {
+        0 => RoomSeats,
+        1 => RosterBytes,
+        2 => PeerIds,
+        3 => AdmissionIds,
+    }
+}
+
+crate::wire! {
+    enum Capability {
+        0 => SessionMemory,
+        1 => CrashDurable,
+        2 => Live,
+    }
+}
+
+crate::wire! {
+    struct Budget {
+        bytes: u64,
+        work: u64,
+    }
+}
+
+crate::wire! {
+    struct Open {
+        required: Vec<Capability>,
+        hard: Budget,
+        reserve: Budget,
+    }
+}
+
+crate::wire! {
+    struct Scope {
+        place: Vec<u8>,
+        history: Vec<u8>,
+        principal: Caller,
+    }
+}
+
+crate::wire! {
+    struct Position {
+        stream: StreamId,
+        p: u64,
+    }
+}
+
+crate::wire! {
+    enum IntentPhase {
+        0 => Queued,
+        1 => Preparing,
+        2 => Persisted(f0: u64),
+        3 => Sent(f0: u64),
+    }
+}
+
+crate::wire! {
+    struct PendingIntent {
+        intent: Vec<u8>,
+        order: u64,
+        entry: Want,
+        arguments: Vec<u8>,
+        phase: IntentPhase,
+    }
+}
+
+crate::wire! {
+    enum FateOutcome {
+        0 => Runner(f0: Outcome, f1: u64),
+        1 => LocallyUnknown,
+        2 => LocalRefusal(f0: String),
+    }
+}
+
+crate::wire! {
+    struct Fate {
+        intent: Vec<u8>,
+        outcome: FateOutcome,
+    }
+}
+
+crate::wire! {
+    struct RecoveryIdentity {
+        scope: Scope,
+        intent: Vec<u8>,
+        position: Position,
+    }
+}
+
+crate::wire! {
+    struct CapacityEnd {
+        required: Budget,
+        hard: Budget,
+        owed: Vec<RecoveryIdentity>,
+    }
+}
+
+crate::wire! {
+    enum EndReason {
+        0 => Subscription(f0: u32, f1: Outcome),
+        1 => Closed,
+        2 => Capacity(f0: CapacityEnd),
+        3 => CapabilityUnavailable(f0: Capability),
+        4 => Malformed,
+        5 => Fenced,
+        6 => StorageUnavailable,
+    }
+}
+
+crate::wire! {
+    struct PublishedBatch {
+        version: Option<u64>,
+        groups: Vec<Group>,
+        fates: Vec<Fate>,
+    }
+}
+
+crate::wire! {
+    struct PublishedGap {
+        after: Option<u64>,
+        handles: Vec<u32>,
+        fates: Vec<Fate>,
+    }
+}
+
+crate::wire! {
+    struct PublishedEnd {
+        reason: EndReason,
+        fates: Vec<Fate>,
+    }
+}
+
+crate::wire! {
+    enum Publication {
+        0 => Batch(f0: PublishedBatch),
+        1 => Gap(f0: PublishedGap),
+        2 => Ended(f0: PublishedEnd),
+        3 => Room(f0: Vec<Part>),
+    }
+}
+
+crate::wire! {
+    struct Page {
+        id: u64,
+        unit: Publication,
+    }
+}
+
+crate::wire! {
+    enum PullResult {
+        0 => Empty,
+        1 => NeedBudget(f0: Budget),
+        2 => Page(f0: Page),
+    }
+}
+
+crate::wire! {
+    enum HostCommand {
+        0 => Open(f0: Open),
+        1 => Call(f0: Vec<u8>, f1: Want, f2: Vec<u8>, f3: u32),
+        2 => Subscribe(f0: u32, f1: Want, f2: Vec<u8>),
+        3 => Unsubscribe(f0: u32),
+        4 => Set(f0: u32, f1: Option<Vec<u8>>),
+        5 => Send(f0: u32, f1: Option<u32>, f2: Vec<u8>),
+        6 => Detach(f0: Vec<u8>),
+        7 => Pull(f0: Budget),
+        8 => Release(f0: u64),
+        9 => Close,
+        10 => Reconnect,
+    }
+}
+
+crate::wire! {
+    struct StreamState {
+        stream: StreamId,
+        next: u64,
+        retired: bool,
+        pending: Option<PendingIntent>,
+    }
+}
+
+crate::wire! {
+    struct RecoverySnapshot {
+        generation: u64,
+        streams: Vec<StreamState>,
+    }
+}
+
+crate::wire! {
+    struct StorageWrite {
+        lease: u64,
+        streams: Vec<StreamState>,
+    }
+}
+
+crate::wire! {
+    enum StoreRequest {
+        0 => Acquire(f0: Scope),
+        1 => Persist(f0: StorageWrite),
+        2 => Settle(f0: StorageWrite, f1: Vec<Fate>),
+        3 => Release(f0: u64),
+    }
+}
+
+crate::wire! {
+    enum DriverRequest {
+        0 => Connect,
+        1 => Send(f0: Frame),
+        2 => Hangup,
+        3 => Clock,
+        4 => WaitUntil(f0: u64),
+        5 => Credential,
+        6 => Storage(f0: StoreRequest),
+    }
+}
+
+crate::wire! {
+    struct StepEffect {
+        operation: u64,
+        request: DriverRequest,
+    }
+}
+
+crate::wire! {
+    enum Completion {
+        0 => Done,
+        1 => Time(f0: u64),
+        2 => Credential(f0: Option<Vec<u8>>),
+        3 => Acquired(f0: u64, f1: RecoverySnapshot),
+        4 => Fenced,
+        5 => Failed(f0: String),
+    }
+}
+
+crate::wire! {
+    enum StepInput {
+        0 => Host(f0: HostCommand),
+        1 => Received(f0: u64, f1: Frame),
+        2 => Lost(f0: u64, f1: u32),
+        3 => Completed(f0: u64, f1: Completion),
+        4 => LeaseLost(f0: u64),
+    }
+}
+
+crate::wire! {
+    struct StepOutput {
+        effects: Vec<StepEffect>,
+        pull: Option<PullResult>,
+        refusal: Option<EndReason>,
+    }
+}

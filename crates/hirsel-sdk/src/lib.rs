@@ -14,6 +14,7 @@ pub mod compute;
 pub mod contract;
 mod protocol;
 mod publish;
+mod rust;
 use binding::{BindingIr, EntryBinding, QueryBinding, RoomBinding};
 pub use binding::{CollectionKind, EntryKind, HookRole, SlotKind};
 mod describe;
@@ -779,6 +780,21 @@ pub fn write_swift_remote(
     out: &Path,
 ) -> Result<(), Error> {
     swift::remote::write(&BindingIr::from_describe(describe)?, frame_schema, out)
+}
+
+/// Generate the Rust kernel's protocol module independently of any Place.
+pub fn write_rust_protocol(frame_schema: &[u8], out: &Path) -> Result<(), Error> {
+    let files = BTreeMap::from([("protocol.rs".to_owned(), rust::protocol(frame_schema)?)]);
+    write_files(&files, out)
+}
+
+/// Generate a source-only Rust Place binding and its shared kernel from Describe.
+pub fn write_rust_remote(
+    describe: &Describe,
+    frame_schema: &[u8],
+    out: &Path,
+) -> Result<(), Error> {
+    rust::write(&BindingIr::from_describe(describe)?, frame_schema, out)
 }
 
 fn write_files(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error> {

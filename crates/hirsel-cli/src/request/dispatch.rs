@@ -220,8 +220,11 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         Invocation::Store(request) => launch::store_tool(request),
         Invocation::Sdk(mut request) => {
             use hirsel_cli_args::SdkOption;
-            if request.command.name == "sdk ts-protocol" {
-                crate::sdk_command::write_ts_protocol(request)?;
+            if matches!(
+                request.command.name,
+                "sdk ts-protocol" | "sdk rust-protocol"
+            ) {
+                crate::sdk_command::write_protocol(request)?;
                 return conclude(Outcome::Exit(0));
             }
             if request.command.name == "sdk ts"
@@ -250,12 +253,12 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                     admit_target(target, kind)?;
                 }
             }
-            let swift_remote = request.command.name == "sdk swift-remote";
+            let name = request.command.name;
             let options = crate::sdk_command::Options::read(request)?;
-            let status = if swift_remote {
-                crate::sdk_command::run_swift_remote(options)?
-            } else {
-                crate::sdk_command::run(options)?
+            let status = match name {
+                "sdk swift-remote" => crate::sdk_command::run_swift_remote(options)?,
+                "sdk rust-remote" => crate::sdk_command::run_rust_remote(options)?,
+                _ => crate::sdk_command::run(options)?,
             };
             conclude(Outcome::Exit(status))
         }

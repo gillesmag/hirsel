@@ -41,6 +41,16 @@ def runner_gates(out, call, Raw):
                                       "node": "//tools/buck2:sdk-node[bin/node]"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/tests/**", "sdk/client/*.ts", "sdk/client/*.js", "sdk/client/protocol/**"]) + ["sdk/client/package.json", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "docs/spec/CLIENT-SPEC.md", "core/programs/runner/frame-schema.bin", "core/tools/store_tests.py", "core/tools/client_corpus.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
+    # The Rust port: the kernel and Place crates `hirsel sdk rust-remote` publishes, compiled by
+    # plain rustc, run the same corpus against a real Runner, plain and with Tap.
+    out.append("\n" + call("hirsel_script_test", name="core-client-corpus-rust", script="core/tools/client_corpus.py",
+                            host=True, native_tools=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-client-corpus-rust/hirsel", "--rust",
+                                  "--frames", "240", "--frame-seconds", "1"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_ARCHIVE_RUST": "toolchains//:test-rustc"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/store/*.hirsel", "core/programs/runner/*.hirsel", "core/programs/runner/fixtures/**", "core/programs/runner/observe/*.hirsel", "core/programs/runner/refusals/*.hirsel", "core/programs/runner/tests/**", "crates/hirsel-client/src/**", "sdk/client/protocol/**"]) + ["sdk/client/package.json", "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg", "docs/spec/CLIENT-SPEC.md", "core/programs/runner/frame-schema.bin", "core/tools/store_tests.py", "core/tools/client_corpus.py", "core/tools/client_erasure.py", "core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]')))
     out.append("\n" + call("hirsel_script_test", name="core-runner-frame-schema", script="core/tools/frame_schema.py",
                             production=True, native_tools=True,
                             args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-runner-frame-schema/hirsel", "--check"],

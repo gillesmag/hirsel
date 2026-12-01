@@ -46,7 +46,7 @@ The host submits commands. Drivers submit received frames, transport loss and co
 
 **Storage.** Before the step emits the `Send` for a recovered call, the storage driver has persisted that intent's identity, position and arguments. §6 states when a stored intent is first written. The step settles a Fate in storage before it publishes it. A refused reservation leaves the position available for reuse.
 
-**Capabilities.** At open, the port names each capability the host requires and checks it against its profile. The step returns `CapabilityUnavailable(capability)` when the port cannot supply one. TypeScript has session-memory and crash-durable profiles. Swift has a session-memory profile.
+**Capabilities.** At open, the port names each capability the host requires and checks it against its profile. The step returns `CapabilityUnavailable(capability)` when the port cannot supply one. TypeScript has session-memory and crash-durable profiles. Swift and Rust have session-memory profiles.
 
 ## 2. Ordered publication
 
@@ -136,7 +136,7 @@ The step deletes every snapshot of the installation before it exposes another pr
 
 ## 7. Generated schema and qualification
 
-The SDK emits `frame.js` and `step.js` with matching TypeScript declarations, and Swift types and codecs from the same schemas. Variants are listed in tag order.
+The SDK emits `frame.js` and `step.js` with matching TypeScript declarations, and Swift and Rust types and codecs from the same schemas. Variants are listed in tag order.
 
 | Type | Shape |
 |---|---|
