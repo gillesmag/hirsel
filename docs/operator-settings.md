@@ -124,6 +124,14 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Schedules one enabled projector turn between calls after this many commits. Refuses zero and values outside the input type.
 
+<a id="place-telemetry-sample-ppm"></a>
+
+## `place.telemetry.sample_ppm`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in parts per million. The default is 1000000 and the range is 0 through 1000000.
+
+Sets the share of new trace roots the Runner marks sampled. A root is sampled when the low 56 bits of its trace id fall below this share of 2^56. A continued trace keeps its inbound flag, and records with a failed status are exported whatever the flag. Refuses values above 1000000.
+
 <a id="place-upkeep-jobs"></a>
 
 ## `place.upkeep.jobs`

@@ -372,7 +372,7 @@ def host_law(args, root, work, engine, name):
                    '--code-store', str(publish_store), '--store', str(work / 'publish-cache'),
                    '--set', f'build.root_limit={root_limit}', '--set', f'place.n_place={n_place}', '--dir', 'live',
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535']
-        for capability in ('Clock', 'Random', 'Tasks', 'Process', 'Stderr'):
+        for capability in ('Clock', 'Random', 'Telemetry', 'Tasks', 'Process', 'Stderr'):
             command += ['--grant', capability]
         return checked(command, engine=engine, case=f'{name}:publish-{n_place}').stdout.strip()
 
@@ -1051,7 +1051,7 @@ def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, 
     command = [str(args.compiler.resolve()), 'test', '--inputs', str(inputs_path), '--source-core',
                '--source-std', '--backend', engine, '--runtime', str(runtime.resolve()),
                '--store', str(store), '--json', '--filter', prefix,
-               '--set', f'tests.root_limit={64 * 1024 * 1024}', '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
+               '--set', f'tests.root_limit={64 * 1024 * 1024}', '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random', '--grant', 'Telemetry',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--dir', str(dir_for(store))]
     if output is not None:

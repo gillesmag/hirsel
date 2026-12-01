@@ -249,8 +249,8 @@ fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: W
 // CAC-5. Ordinary recovered and unrecovered calls commit their effects without
 // creating the Store table that would hold an incident tape or its reference.
 @test
-fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
@@ -262,7 +262,8 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     let _ = take to
     let mail = result.unwrap(mailbox(4u64, RowsOnly))
     result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64,
-        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64))
+        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64, head_telemetry(
+        trace_sink, r, 1000000)))
     let _ = take received
     options.settings.create = Some(false)
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))

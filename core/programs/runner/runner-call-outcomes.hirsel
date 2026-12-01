@@ -15,13 +15,14 @@ fn wake_clock(take seed: (ClockHand, Clock)) waits {
 }
 
 fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Net,
-    take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    take stop: Receiver[()], trace_sink: Telemetry) -> Result[runner.Ended,
+    runner.MainError] waits {
     let (virtual_time, take hand) = provide.clock(0u64, 1000u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let _ = idle_triggers(dir, virtual_time, random, tasks, 123456u64, None, disk_options())
     let (starts, pending): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts)
+    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts, trace_sink)
     let advancing = task.spawn(tasks, bytes 4096u64, (take hand, wall), wake_clock)
     let ended = runner.operate(take settings, take stop, result.unwrap(runner.status_root()), None)
     let _ = task.cancel_join(take advancing)
@@ -36,11 +37,11 @@ fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Ne
 }
 
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
-    tasks: Tasks, n: Net) -> Result[(), Exit] waits {
+    tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
     // The mode is the place's serving argument: an install needs none.
     let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
         let mut settings = managed_settings(d, c, r, tasks, n, std.net.localhost(0u16), runner.Stop(
-            lag_ms: 0u64, grace_ms: 1000u64))
+            lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
         settings.selection = runner.launch_selection(a) ?=> Usage
         Ok(take settings)
     }
@@ -52,7 +53,7 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
                     runner.status_root()), None) ?=> Start
                 Ok(ended)
             },
-            Some(mode) if mode == "due" => due_place(d, c, r, tasks, n, take stop),
+            Some(mode) if mode == "due" => due_place(d, c, r, tasks, n, take stop, trace_sink),
             Some(mode) if mode == "forced" => Ok(Forced(2u64)),
             Some(mode) if mode == "unstarted" => Ok(Unstarted),
             Some(mode) if mode == "error" => Error(Start(Missing("test"))),
@@ -81,8 +82,9 @@ fn drive_runs_once(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_runs_once)
+pub fn law_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_runs_once, trace_sink)
 }
 
 // Commit p0 so this stream has a durable predecessor. The Store refuses
@@ -120,7 +122,8 @@ fn refusal_schema(mut declaration: store.Declare) -> Result[Hd, store.Error] {
     schema(mut declaration)
 }
 
-pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
     let mut settings = store.default_settings()
     settings.resident_limit = Some(1048576u64)
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
@@ -142,7 +145,7 @@ pub fn law_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net) -> boo
     }
     let mut token: Bytes = list.new()
     served_on_with_place(take db, c, tasks, n, r, mut token, 0u64, drive_store_refusal,
-        code.describe(place), code.describe(refusal_schema))
+        code.describe(place), code.describe(refusal_schema), trace_sink)
 }
 
 // G1 may coalesce the Releases for the predecessor and its held successor.
@@ -245,8 +248,9 @@ fn drive_one_outcome_per_send(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_one_outcome_per_send)
+pub fn law_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, drive_one_outcome_per_send, trace_sink)
 }
 
 // L7/deadline_held (v2.4), on the real head. p0 commits at 2. p2, sent before p1, waits in
@@ -276,8 +280,9 @@ fn drive_deadline_held(take d: Drive) -> () waits {
     hang(take s0)
 }
 
-pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_deadline_held)
+pub fn law_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_deadline_held, trace_sink)
 }
 
 // The head answers the Hello stream-time read and holds each distinct request.
@@ -419,13 +424,15 @@ fn drive_retired_head(take d: Drive) -> () waits {
     hang(take prior)
 }
 
-pub fn law_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_retired_head)
+pub fn law_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_retired_head, trace_sink)
 }
 
 @test
-fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_retired_head(c, r, tasks, n) {
+fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_retired_head(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -433,8 +440,9 @@ fn test_calls_retired_head(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
 }
 
 @test
-fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_two_streams(c, r, tasks, n) {
+fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_two_streams(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -442,8 +450,9 @@ fn test_calls_two_streams(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(
 }
 
 @test
-fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_session_charge(c, r, tasks, n) {
+fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_session_charge(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -451,8 +460,9 @@ fn test_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net) -> Resul
 }
 
 @test
-fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_group_version(c, r, tasks, n) {
+fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_group_version(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -460,8 +470,9 @@ fn test_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result
 }
 
 @test
-fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_joiners(c, r, tasks, n) {
+fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if law_calls_joiners(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -469,8 +480,9 @@ fn test_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), (
 }
 
 @test
-fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_duplicate(c, r, tasks, n) {
+fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if law_calls_duplicate(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -478,8 +490,9 @@ fn test_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
 }
 
 @test
-fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_refusals(c, r, tasks, n) {
+fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if law_calls_refusals(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -487,9 +500,9 @@ fn test_calls_refusals(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), 
 }
 
 @test
-fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
-    if law_calls_one_outcome_per_send(c, r, tasks, n) {
+fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_calls_one_outcome_per_send(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -497,8 +510,9 @@ fn test_calls_one_outcome_per_send(c: Clock, r: Random, tasks: Tasks, n: Net) ->
 }
 
 @test
-fn test_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_store_refusal(c, r, tasks, n) {
+fn test_calls_store_refusal(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_store_refusal(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -515,8 +529,9 @@ fn test_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> Result[(),
 }
 
 @test
-fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_deadline_held(c, r, tasks, n) {
+fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_deadline_held(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -524,8 +539,9 @@ fn test_calls_deadline_held(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result
 }
 
 @test
-fn test_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_runs_once(c, r, tasks, n) {
+fn test_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if law_calls_runs_once(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -539,13 +555,15 @@ fn schema_refuses_late(mut d: store.Declare) -> Result[Hd, store.Error] {
 
 // L33. The declaration fails after it staged the table. Reopen the backing store: the
 // version is 0 and the schema's table "data" is not in the recovered catalog.
-pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    bool waits {
     let options = disk_options()
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (_, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1)
     let mail = result.unwrap(runner.mailbox(1, RowsOnly))
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        schema_refuses_late), take inbox, take mail, tasks, 1048576)
+        schema_refuses_late), take inbox, take mail, tasks, 1048576, runner.head_telemetry(
+        trace_sink, r, 1000000))
     if let Error(Migrate(MigrationFault)) = opened {} else {
         return false
     }
@@ -558,10 +576,11 @@ pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
 }
 
 @test
-fn test_atomic_migration(parent: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn test_atomic_migration(parent: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
-    let good = law_atomic_migration(directory, c, r, tasks)
+    let good = law_atomic_migration(directory, c, r, tasks, trace_sink)
     result.unwrap(std.dir.remove_all(parent, name))
     if good {
         Ok(())
@@ -656,7 +675,8 @@ fn drive_notes(take d: NoteDriver) -> () waits {
         "L32: B's position runs fresh")
 }
 
-pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    bool waits {
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
@@ -675,7 +695,8 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits 
     let driving = task.spawn(tasks, bytes 1048576u64, NoteDriver(head: take head,
         birth: store.keyed_time(db)), drive_notes)
     let ended = runner.place_head(take db, code.describe(note_place), N_PLACE, code.describe(
-        note_schema), take inbox, take mail, tasks, 1048576u64)
+        note_schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r,
+        1000000))
     let drove = task.join(take driving)
     match (take ended, take drove) {
         (Ok(()), Ok(())) => true,
@@ -684,8 +705,9 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits 
 }
 
 @test
-fn test_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if law_duplicate_own_reply(c, r, tasks) {
+fn test_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    if law_duplicate_own_reply(c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())

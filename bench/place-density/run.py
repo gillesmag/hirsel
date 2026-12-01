@@ -74,7 +74,7 @@ def publish(compiler, scratch, *, assembly_cache=None):
     recipe = checked([
         compiler, "build", source, "--emit", "recipe", "--backend", "llvm", '--set', f"build.root_limit={ROOT_LIMIT}",
         '--set', f"place.n_place={1 << 20}", "--code-store", scratch / "code", "--store", scratch / "compile",
-        "--dir", "live", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
+        "--dir", "live", "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks",
         "--grant", "Process", "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
     ])
     # Prepare the native objects before the first operator wait. Admission

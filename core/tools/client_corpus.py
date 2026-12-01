@@ -98,7 +98,7 @@ def remote_bindings(root, compiler, runtime, work, command, names):
              '--set', 'build.root_limit=268435456', *allowance, '--dir', work, '-o', executable]
     if runtime:
         build.extend(['--runtime', runtime])
-    for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.1/32 0-65535'):
+    for capability in ('Clock', 'Random', 'Telemetry', 'Tasks', 'Stdin', 'Stdout', 'Net=Listen 127.0.0.1/32 0-65535'):
         build.extend(['--grant', capability])
     subprocess.run(build, cwd=work, check=True)
     consumer = work / 'consumer'

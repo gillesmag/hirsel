@@ -75,7 +75,7 @@ fn list_bucket_keys(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String,
 }
 
 fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    streamed: bool) -> Result[(), String] waits {
+    streamed: bool, trace_sink: Telemetry) -> Result[(), String] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let secret_raw = string.into_bytes(string.from("local-s1-bucket-secret-key-000000"))
     let key = result.unwrap(secret.seal(take secret_raw, "kdf"))
@@ -119,7 +119,8 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
         place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
         stream_binding(take journal)), host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
-        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
+        telemetry: trace_sink, watch: None)
     let made = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take h) => take h,
         Error(Full) => {
@@ -231,9 +232,9 @@ fn run_local_bucket_law(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
 // bucket across unload/reopen, and writes no stream objects. Catches hard-coded
 // `Disk` backing or accidental stream attachment on standalone hosts.
 @test
-fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
-    run_local_bucket_law(parent, clock, random, tasks, net, false)
+fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    run_local_bucket_law(parent, clock, random, tasks, net, false, trace_sink)
 }
 
 // S1 (STORE-SPEC §12.11.1, RUNNER-SPEC §14.9): streamed Bucket backing in
@@ -242,15 +243,15 @@ fn test_local_bucket_standalone(parent: Dir, clock: Clock, random: Random, tasks
 // unload/reopen, and writes stream register and batch objects under the stream
 // root. Catches `Config.journal` being ignored or falling back to Disk/standalone.
 @test
-fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), String] waits {
-    run_local_bucket_law(parent, clock, random, tasks, net, true)
+fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    run_local_bucket_law(parent, clock, random, tasks, net, true, trace_sink)
 }
 
 // A `platform.local` host over the catalog in `dir` whose sessions live in the loopback
 // bucket, signing with `key`.
 fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[local.Local, local.Refused] waits {
+    net: Net, trace_sink: Telemetry) -> Result[local.Local, local.Refused] waits {
     let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
         bucket: "local-s1", prefix: "", style: Path)
@@ -260,7 +261,8 @@ fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Ra
         place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
         stream_binding(None)), host: platform.settings(Some(4u64), Some(60000u64)))
     let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
-        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
+        telemetry: trace_sink, watch: None)
     local.local(local.doorway(), take settings, take cfg)
 }
 
@@ -279,9 +281,9 @@ fn keys_under(keys: List[String], id: u64) -> List[String] {
 const DELETE_LAW_SESSIONS: u64 = 3
 
 fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random,
-    tasks: Tasks, net: Net) -> Result[(), String] waits {
+    tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
     // Three sessions with their stores in the bucket.
-    let take first = match bucket_host(dir, endpoint, key, clock, random, tasks, net) {
+    let take first = match bucket_host(dir, endpoint, key, clock, random, tasks, net, trace_sink) {
         Ok(take l) => take l,
         Error(Failed(take why)) => return Error("L4: the first host did not start: \(why)"),
         Error(Full) => return Error("L4: the first host was refused Full"),
@@ -308,7 +310,8 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
     // host lost after the removal's commit and before its first erase.
     let wrong = result.unwrap(secret.seal(string.into_bytes(string.from(
         "local-s1-bucket-secret-key-111111")), "kdf"))
-    let Ok(take cut) = bucket_host(dir, endpoint, wrong, clock, random, tasks, net) else {
+    let Ok(take cut) = bucket_host(dir, endpoint, wrong, clock, random, tasks, net,
+        trace_sink) else {
         return Error("L4: the cut host did not start")
     }
     for id in ids {
@@ -351,7 +354,8 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
         return Error("L4: no session was cut in the middle of its deletion")
     }
     // The next host finishes every deletion at its start.
-    let Ok(take resumed) = bucket_host(dir, endpoint, key, clock, random, tasks, net) else {
+    let Ok(take resumed) = bucket_host(dir, endpoint, key, clock, random, tasks, net,
+        trace_sink) else {
         return Error("L4: the resuming host did not start")
     }
     let _ = local.stop(take resumed)
@@ -370,7 +374,7 @@ fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, 
 // ends with nothing under the session's prefix.
 @test
 fn test_local_bucket_delete_resumes(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
+    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "local-s1-bucket-secret-key-000000")), "kdf"))
@@ -382,7 +386,7 @@ fn test_local_bucket_delete_resumes(parent: Dir, clock: Clock, random: Random, t
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let outcome = run_bucket_delete_law(dir, loopback_endpoint(at.port), key, clock, random, tasks,
-        net)
+        net, trace_sink)
     let _ = task.cancel_join(take s3_task)
     let _ = std.dir.remove_all(parent, dir_name)
     outcome

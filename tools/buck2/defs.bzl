@@ -841,7 +841,7 @@ def _dev_fixture_cache_impl(ctx):
         '  XDG_CACHE_HOME="$cache" "$compiler" build "$work/workspace/runner" --store "$dev/compiler" --dir "$dev/stores/1"'
         + ' --backend "$2" --source-core --source-std --runtime "$runtime" --libraries "$work/workspace/libraries"'
         + ' --set build.root_limit=1610612736 --set place.n_place=8388608'
-        + ' --grant Clock --grant Random --grant Tasks --grant Process --grant Stderr --grant "Net=Listen 127.0.0.1/32 0-65535"'
+        + ' --grant Clock --grant Random --grant Telemetry --grant Tasks --grant Process --grant Stderr --grant "Net=Listen 127.0.0.1/32 0-65535"'
         + ' --output "$work/place" > /dev/null',
         '}',
         # Each release the laws install (Fixture::release), and the release

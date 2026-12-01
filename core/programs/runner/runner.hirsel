@@ -132,6 +132,8 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
+    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
+    telemetry: Telemetry,
     stop: Stop,
     wire: Option[Wire[G]],
     grants: Option[Grants[G, H, S]],
@@ -288,9 +290,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
         schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
         listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
-        stop: stop_config, wire: take supplied_wire, grants: take place_grants,
-        triggers: take trigger_config, idle: configured_idle, http: take app_http,
-        members: take granted_members, ..) = take p
+        telemetry: telemetry, stop: stop_config, wire: take supplied_wire,
+        grants: take place_grants, triggers: take trigger_config, idle: configured_idle,
+        http: take app_http, members: take granted_members, ..) = take p
     let mut local_handles = take granted_members
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
@@ -373,7 +375,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let cut = latest.handle(activity.root)
     let head_job = ManagedHead(backing: take backing, options: take options,
         follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
-        random: random, head_registry: take head_registry,
+        random: random, telemetry: telemetry, head_registry: take head_registry,
         publisher_registry: take publisher_registry, settings: clone(settings), schema: schema,
         n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
         finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
@@ -1396,16 +1398,8 @@ type Head[G: send, H: shareable + inert + send] {
     parked: List[ParkedCall],
     recovery: Option[Box[RecoverClaims]],
     session: Option[Bytes],
-    upkeep: Upkeep
-}
-
-// The head selects the release under the store's LOCK before opening handles.
-pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput],
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
-    place_head_selected(take db, Current(0u64), place, n_place, schema, take inbox, take mail,
-        tasks, n_publisher)
+    upkeep: Upkeep,
+    tel: HeadTelemetry
 }
 
 type DrainWindow: shareable + send {

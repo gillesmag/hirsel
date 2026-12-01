@@ -309,11 +309,12 @@ fn gt_options() -> store.Opening {
 }
 
 // A rig over the opened Store whose streams keep the first open's identity.
-fn gt_rig(take db: store.Db, birth: Option[u64], tasks: Tasks, clock: Clock, mode: store.Mode) ->
-    W3cRig waits {
+fn gt_rig(take db: store.Db, birth: Option[u64], tasks: Tasks, clock: Clock, mode: store.Mode,
+    trace_sink: Telemetry) -> W3cRig waits {
     let mut opened = take db
     let data = gt_schema(mut opened, mode)
-    let mut rig = w3c_rig_with_data(take opened, take data, tasks, clock, provide.random(3985))
+    let mut rig = w3c_rig_with_data(take opened, take data, tasks, clock, provide.random(3985),
+        trace_sink)
     if let Some(t) = birth {
         rig.t = t
     }
@@ -331,7 +332,8 @@ fn gt_open_state(mut t: GtTrace) {
     t.acked = t.base
 }
 
-fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64) -> GtTrace waits {
+fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64, trace_sink: Telemetry) ->
+    GtTrace waits {
     let mut g = std.rand.new(seed, 3985)
     let mut options = gt_options()
     let (first_dir, first_server) = fate_crash_mount(tasks, clock, std.sim.fs.new(),
@@ -339,7 +341,7 @@ fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64) -> GtTrace wait
     let mut dir = take first_dir
     let mut server = take first_server
     let db = result.unwrap(store.open(tasks, dir, clock, random, options))
-    let mut rig = gt_rig(take db, None, tasks, clock, Migrate)
+    let mut rig = gt_rig(take db, None, tasks, clock, Migrate, trace_sink)
     let birth = rig.t
     let mut lease = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let mut t = GtTrace(out: string.new(), versions: list.new(), tickets: list.new(), base: 0u64,
@@ -408,7 +410,7 @@ fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64) -> GtTrace wait
                 kept += 1u64
             }
             list.truncate(mut t.versions, kept)
-            rig = gt_rig(take reopened, Some(birth), tasks, clock, Open)
+            rig = gt_rig(take reopened, Some(birth), tasks, clock, Open, trace_sink)
             lease = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
             t.base = kept
             gt_open_state(mut t)
@@ -428,9 +430,9 @@ fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64) -> GtTrace wait
 // The seeded run's trace goes to stdout. proofs/runner/check_proofs.py --trace-only checks it
 // against RunnerGate; the nightly board's runner-gate-trace job runs that check.
 @test
-fn test_runner_gate_trace(tasks: Tasks, clock: Clock, random: Random, out: Stdout) -> Result[(),
-    ()] waits {
-    let t = gt_run(tasks, clock, random, 3985u64)
+fn test_runner_gate_trace(tasks: Tasks, clock: Clock, random: Random, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let t = gt_run(tasks, clock, random, 3985u64, trace_sink)
     let _ = stdout.write(out, t.out)
     Ok(())
 }

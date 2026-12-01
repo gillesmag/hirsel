@@ -238,7 +238,7 @@ def seed_dev_cache(compiler, cache, env):
                  "--dir", dev / "stores/1", "--backend", backend, "--source-core", "--source-std",
                  "--runtime", env["HIRSEL_CORE_RT_ARCHIVE"], "--libraries", work / "libraries",
                  "--set", "build.root_limit=1610612736", "--set", "place.n_place=8388608",
-                 "--grant", "Clock", "--grant", "Random",
+                 "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry",
                  "--grant", "Tasks", "--grant", "Process", "--grant", "Stderr",
                  "--grant", "Net=Listen 127.0.0.1/32 0-65535", "--output", work / "place"],
                 check=True, cwd=work, env=dict(env, XDG_CACHE_HOME=str(cache)),

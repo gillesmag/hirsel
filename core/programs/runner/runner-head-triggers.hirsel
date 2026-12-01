@@ -384,8 +384,8 @@ fn trigger_entry_key[G: send, H: shareable + inert + send](r: Registry[G, H], p:
 /// the Store and the registry with how many rows settled.
 pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G,
     H], h: H, take config: TriggerConfig, revision: Bytes, clock: Clock, tasks: Tasks,
-    take attempts: Option[Sender[MintRequest[TriggerContext, G]]]) -> (store.Db, Registry[G, H],
-    Result[u64, store.Error]) waits {
+    take attempts: Option[Sender[MintRequest[TriggerContext, G]]], tel: HeadTelemetry) -> (store.Db,
+    Registry[G, H], Result[u64, store.Error]) waits {
     let found = registry_tables(r, h)
     let Some(tables) = take found else {
         return (take db, take r, Error(Missing("trigger tables")))
@@ -403,7 +403,7 @@ pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db,
         busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
         wakes: false, minted: 0u64, ports: head_ports(), cut: false, trigger_drive: Some(
         take drive), parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel)
     let settled = run_due_rows(mut hd, tables, inbox, published)
     if let Some(take stopping) = replace(mut hd.trigger_drive, None) {
         let _ = stop_triggers(take stopping)
@@ -904,15 +904,16 @@ fn trigger_effect[G: send, H: shareable + inert + send](mut hd: Head[G, H],
 // database and reads the volatile head separately from the answer.
 pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
     take registered: Registry[(), H], take handles: H, t: triggers.Tables, a: triggers.Attempt,
-    key: Bytes, arg: Bytes) -> (store.Db, u64, Result[Result[Outcome, TriggerCallError],
-    store.Error]) waits {
+    key: Bytes, arg: Bytes, trace_sink: Telemetry) -> (store.Db, u64, Result[Result[Outcome,
+    TriggerCallError], store.Error]) waits {
     let (to, from): (PublisherPost, PublisherInbox) = publisher_channel(2u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take registered, h: arc.new(
         take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1,
+        1000000)))
     let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
         key, arg)
     let at = store.version(store.snapshot(head.db))

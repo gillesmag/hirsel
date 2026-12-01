@@ -835,7 +835,8 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
 }
 
 @test
-fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
+fn test_credit_recovery_two_caller(tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    String] waits {
     for expires in[false, true] {
         let (clock, take control) = provide.clock(0u64, 1369353600000u64)
         let db = result.unwrap(store.memory(clock, provide.random(21u64), store.writer_opening(
@@ -845,7 +846,8 @@ fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,
             hand: take control, head: take head, publisher: post(mail), expires), reclaim_law_drive)
         result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64,
-            code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64))
+            code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64,
+            HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1, 1000000))))
         match task.join(take drive) {
             Ok(()) => (),
             Error(Failed(causes)) => return Error(http_law_cause(causes)),

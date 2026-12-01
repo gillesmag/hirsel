@@ -98,7 +98,7 @@ def build_place(args, out, *, directory_grant=None, linker=None):
         linker or place_linker(args),
         "--store", compile_store, "--dir", directory_grant or store, "--set", f"build.root_limit={8 << 30}",
         "--set", "place.n_place=1048576",
-        "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Process",
+        "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks", "--grant", "Process",
         "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
         "-o", place,
     ], stdout=(out / "place-build.log").open("w"))

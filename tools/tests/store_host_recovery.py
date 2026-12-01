@@ -184,7 +184,7 @@ if __name__ == "__main__":
             args = [hirsel, "build", package, "--entry", "hirsel.ai/recovery_drill@1/main/main",
                     "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
                     "--dir", "live", '--set', 'build.root_limit=2147483648', '--set', 'place.n_place=1048576']
-            for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Tasks", "Process", "Stderr"]:
+            for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
                 args.extend(["--grant", grant])
             recipe = subprocess.check_output(args, text=True, cwd=work).strip()
         assert re.fullmatch("[0-9a-f]{64}", recipe)

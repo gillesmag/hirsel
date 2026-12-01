@@ -430,8 +430,8 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
 // Run this law with hirsel test --replay on each native engine. It checks
 // the signed request and the stored outcomes under the same assertions on replay.
 @test
-fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, WEBHOOK_TIME)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -446,7 +446,7 @@ fn keyed_http_webhook_history(d: Dir, random: Random, tasks: Tasks, net: Net) ->
         publisher: post(mail), wall: take wall, random, tasks, net), webhook_law_history)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(place,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576, None, None)
+        tasks, 1048576, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }

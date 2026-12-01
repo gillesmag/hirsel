@@ -211,8 +211,8 @@ fn room_law_large_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError
         DEFAULT_STEPS)
 }
 
-fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_room: bool) ->
-    PlaceConfig[(), (), ()] {
+fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_room: bool,
+    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
     let entries = if large_room {
         code.describe(room_law_large_entries)
     } else {
@@ -225,8 +225,8 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
         selection: Current(0u64), place: entries, n_place: 1048576u64, schema: code.describe(
         empty_schema), session: config, max_sessions: 4u64, proxies: list.new(),
         publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
-        clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None,
-        triggers: None, idle: None, http: None, members: None)
+        clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
+        wire: None, grants: None, triggers: None, idle: None, http: None, members: None)
 }
 
 fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,
@@ -333,9 +333,9 @@ fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool wait
 }
 
 @test
-fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let mut roomless = room_law_settings(c, random, tasks, net, false)
+fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let mut roomless = room_law_settings(c, random, tasks, net, false, trace_sink)
     roomless.place = code.describe(empty_place)
     let with_relay = operate_bytes(roomless) ?=> |_| 10u64
     roomless.session.n_relay = 0u64
@@ -346,7 +346,7 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
     room_law_watch() ?=> |why| {
         20u64 + why
     }
-    let running = fixture.start(room_law_settings(c, random, tasks, net, false),
+    let running = fixture.start(room_law_settings(c, random, tasks, net, false, trace_sink),
         5000u64) ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, false)
     let Some(author) = room_law_you(sender) else {
@@ -391,9 +391,9 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
 }
 
 @test
-fn waiter_set_not_installed_after_promotion(c: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, false),
+fn waiter_set_not_installed_after_promotion(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, false, trace_sink),
         5000u64) ?=> |_| 1u64
     let leaving = room_law_socket(tasks, net, c, random, running, false)
     let observer = room_law_socket(tasks, net, c, random, running, false)
@@ -463,9 +463,9 @@ fn room_law_bytes(len: u64, byte: u8) -> Bytes {
 }
 
 @test
-fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn direct_destination_survives_full_block(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, true)
     let first = room_law_socket(tasks, net, c, random, running, true)
@@ -838,9 +838,9 @@ fn roster_diffs_served_under_sustained_messages() -> Result[(), u64] {
 }
 
 @test
-fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let sender = room_law_socket(tasks, net, c, random, running, true)
     if none(room_law_you(sender)) {

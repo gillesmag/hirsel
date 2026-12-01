@@ -84,7 +84,7 @@ fn swift_operate(take job: SwiftManaged) -> Result[Ended, StartError] waits {
 }
 
 pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    argv: Args, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    argv: Args, input: Stdin, out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
     launch_server(argv, clock, code.describe(swift_place), code.describe(swift_schema),
         scoped fn() -> Result[(), Exit] waits {
         let mut session = wire_defaults(65536u64, std.http_origin.native_origin())
@@ -95,9 +95,9 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
             place: code.describe(swift_place), n_place: SWIFT_CORPUS_BYTES, schema: code.describe(
             swift_schema), session, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
             4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks, clock, random,
-            stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(swift_bind),
-            8192u64, DEFAULT_STEPS)), grants: Some(ingress_fixture.bind_grants()), triggers: None,
-            idle: None, http: None, members: None)
+            telemetry: trace_sink, stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(
+            code.describe(swift_bind), 8192u64, DEFAULT_STEPS)), grants: Some(
+            ingress_fixture.bind_grants()), triggers: None, idle: None, http: None, members: None)
         settings.session.n_relay = option.unwrap(room_relay_bytes(settings, 1u64, 2u32, 0u32,
             1024u64))
         let allowance = match operate_bytes(settings) {

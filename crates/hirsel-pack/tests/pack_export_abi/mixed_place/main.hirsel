@@ -144,14 +144,14 @@ pub fn dispatch_main(_args: Args, clock: Clock, random: Random) -> Result[(), Ex
 // The same registration under a factory that takes it from its installation, so this
 // image carries a handoff.
 pub fn handoff_main(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     let _ = runner.launch_factory(clock, code.describe(dispatch_place), code.describe(schema),
         code.describe(handoff_serve))?
     unserved(clock, random)
 }
 
 fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args, process: Process,
-    errors: Stderr) -> Result[(), Exit] waits {
+    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let selected = runner.launch_selection(args) ?=> Usage
@@ -161,9 +161,9 @@ fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Arg
             schema: code.describe(schema), session: runner.wire_defaults(65536u64,
             std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
             publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-            net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64,
-            grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-            members: None)
+            net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
+            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None,
+            triggers: None, idle: None, http: None, members: None)
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })

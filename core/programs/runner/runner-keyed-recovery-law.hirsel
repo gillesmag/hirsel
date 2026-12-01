@@ -63,8 +63,8 @@ fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64)) waits {
 }
 
 @test
-fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, tasks: Tasks) -> Result[
-    (), store.Error] waits {
+fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -111,7 +111,8 @@ fn retired_quota_checked_before_idle_keyed_recovery(d: Dir, random: Random, task
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: take recovery, session: None,
-        upkeep: upkeep(operator.upkeep_defaults()))
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
+        1000000))
     let (take woken, take helpers, setup) = head_wakes(mut hd, take from_head, None, tasks)
     setup?
     let driving = task.spawn(tasks, bytes 65536, (take clock_handle, take to_head),
@@ -218,8 +219,8 @@ fn recovery_law_reply(mut db: store.Db, entry: Bytes, raw: Bytes, key: Bytes) ->
 // body runs once: the two replies are the shared counter's values 1 and 2,
 // in either order.
 @test
-fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -255,7 +256,8 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
         recovery_law_ticks)
     if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
         definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES,
-        take requests, take mail, tasks, 1048576u64, None, None) {
+        take requests, take mail, tasks, 1048576u64, None, None, head_telemetry(trace_sink, random,
+        1000000)) {
         fail(start_text(Open(take problem)))
     }
     let _ = task.join(take driving)
@@ -411,8 +413,8 @@ fn front_reply(mut db: store.Db, entry: Bytes, key: Bytes, name: String) -> Outc
 /// Failed(OutOfBytes) with the third refusal's capacity. Only the front remains, so K-7 gives
 /// it the full resident limit.
 @test
-fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
+fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -441,7 +443,8 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     let work = task.spawn(tasks, bytes 16777216u64, take seed, front_drive)
     if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
         definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES,
-        take requests, take mail, tasks, 1048576u64, None, None) {
+        take requests, take mail, tasks, 1048576u64, None, None, head_telemetry(trace_sink, random,
+        1000000)) {
         fail(start_text(Open(take problem)))
     }
     match task.join(take work) {
@@ -470,8 +473,8 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
 }
 
 @test
-fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take clock_handle) = provide.clock(0u64, 100u64)
     let input =
         b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(10), recover_max: Some(2))))), places: Some([(\"checkout\", Place(keyed: Some(Keyed(recover_max: Some(1)))))]))"
@@ -504,7 +507,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
         recovery_law_ticks)
     if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
         definition, HTTP_LAW_PLACE_BYTES)), settings, HTTP_LAW_PLACE_BYTES, take requests,
-        take mail, tasks, 1048576u64, None, None) {
+        take mail, tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000)) {
         fail(start_text(Open(take problem)))
     }
     result.unwrap(task.join(take work))

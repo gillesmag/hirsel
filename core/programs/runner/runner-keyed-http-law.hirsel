@@ -295,7 +295,7 @@ fn keyed_http_law_drive(take job: KeyedHttpLawDrive) waits {
 }
 
 fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    definition: HttpOpPlace, stage: u8) waits {
+    definition: HttpOpPlace, stage: u8, trace_sink: Telemetry) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(stage == 0u8 || stage == 3u8)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
@@ -313,7 +313,7 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_http_law_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -326,7 +326,8 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
 
 // K-9: a deploy that drops the keyed op while its claim is live refuses the
 // open, naming the claim's expiry (reply at 100 + retention 10000).
-fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks) waits {
+fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
@@ -337,7 +338,7 @@ fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     match run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None) {
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000)) {
         Error(KeyedOpDropped(store.DroppedClaimOp(op: dropped, last_expiry: Finite(
             10100u64)))) if dropped == b"increment" => (),
         _ => fail(
@@ -373,17 +374,19 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
 // drops the op (refused), two deploys with the op Retired across a result-type
 // change, and a Replied and an Admitted claim on the one retired route.
 @test
-fn keyed_http_claim_route_and_alias(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn keyed_http_claim_route_and_alias(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let (clock, take wall) = provide.clock(0u64, 100u64)
-    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place), 0u8)
-    keyed_http_dropped_open(dir, clock, random, tasks)
+    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place), 0u8,
+        trace_sink)
+    keyed_http_dropped_open(dir, clock, random, tasks, trace_sink)
     keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_changed_result),
-        1u8)
+        1u8, trace_sink)
     keyed_http_seed_admitted(dir, clock, random, tasks)
-    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_retired), 2u8)
+    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_retired), 2u8,
+        trace_sink)
     let _ = take wall
     result.unwrap(std.dir.remove_all(d, name))
     Ok(())
@@ -391,12 +394,13 @@ fn keyed_http_claim_route_and_alias(d: Dir, random: Random, tasks: Tasks, net: N
 
 // L20 HTTP half (http.md H9, K-5, K-6): two bindings and three principals.
 @test
-fn keyed_http_quota_refuses_with_503(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn keyed_http_quota_refuses_with_503(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let (clock, take wall) = provide.clock(0u64, 100u64)
-    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_quota_place), 3u8)
+    keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_quota_place), 3u8,
+        trace_sink)
     let _ = take wall
     result.unwrap(std.dir.remove_all(d, name))
     Ok(())
@@ -478,8 +482,8 @@ fn keyed_horizon_drive(take job: KeyedHorizonDrive) waits {
 // Carry 7 (http.md H9, K-6): expiry is decided by the admitting commit's
 // keyed time, never by the time the relay accepted the request.
 @test
-fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -495,7 +499,7 @@ fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_horizon_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -576,8 +580,8 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
 // held; the same key is admitted again with other arguments, and each send
 // gets its own claim's outcome.
 @test
-fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -593,7 +597,7 @@ fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_held_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -722,8 +726,8 @@ fn keyed_cold_join_drive(take job: KeyedHorizonDrive) waits {
 // execution count: core/tools/runner_http_delivery_test.py runs this law under
 // the native trace and requires 2 completed runs (this claim and "other").
 @test
-fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (clock, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -758,7 +762,7 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_cold_join_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -771,22 +775,23 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     Ok(())
 }
 
-fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> PlaceConfig[(),
-    HttpLawHandles, ()] {
+fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) ->
+    PlaceConfig[(), HttpLawHandles, ()] {
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(keyed_http_place),
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(http_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
-        0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
-        wire: None, grants: None, triggers: None, idle: None, http: None, members: None)
+        0u16)), net, tasks, clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
 }
 
 @test
-fn keyed_http_open_requires_claim_mint(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
+fn keyed_http_open_requires_claim_mint(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     for supplied in[false, true] {
-        let mut settings = keyed_http_settings(c, random, tasks, net)
+        let mut settings = keyed_http_settings(c, random, tasks, net, trace_sink)
         if supplied {
             settings.grants = Some(Grants(attempt: None, call: None, claim: None, bind: None))
         }
@@ -841,7 +846,7 @@ fn keyed_http_retired_new_headers(mut r: Registry[(), HttpLawHandles]) -> Result
 }
 
 fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks: Tasks,
-    definition: HttpOpPlace) waits {
+    definition: HttpOpPlace, trace_sink: Telemetry) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
@@ -852,7 +857,7 @@ fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let opened = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     match take opened {
         Error(KeyedOpChanged(op, _)) if op == b"increment" => (),
         Error(take problem) => fail(start_text(Open(take problem))),
@@ -862,23 +867,24 @@ fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks
 
 // The HTTP harness builds this entry twice from the same source package and
 // changes the claim body and its helper before the second build.
-pub fn keyed_http_claim_deploy(dir: Dir, random: Random, tasks: Tasks, net: Net, argv: Args) ->
-    Result[(), Exit] waits {
+pub fn keyed_http_claim_deploy(dir: Dir, random: Random, tasks: Tasks, net: Net, argv: Args,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let (clock, take wall) = provide.clock(0u64, 100u64)
     if phase == "seed" {
-        keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place), 0u8)
+        keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place), 0u8,
+            trace_sink)
     } else if phase == "replay" {
         keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_place),
-            KEYED_HTTP_REBUILT)
+            KEYED_HTTP_REBUILT, trace_sink)
         keyed_http_law_cycle(dir, clock, random, tasks, net, code.describe(keyed_http_retired),
-            KEYED_HTTP_REBUILT_RETIRED)
+            KEYED_HTTP_REBUILT_RETIRED, trace_sink)
     } else if phase == "refuse" {
         let changed: Inline[HttpOpPlace, 4] =[code.describe(keyed_http_keyed_new_function),
             code.describe(keyed_http_keyed_new_headers), code.describe(
             keyed_http_retired_new_function), code.describe(keyed_http_retired_new_headers)]
         for i in 0u64 .. 4u64 {
-            keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i])
+            keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i], trace_sink)
         }
     } else {
         return Error(Exit(status: 2u8))

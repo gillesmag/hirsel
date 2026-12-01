@@ -114,8 +114,9 @@ fn argument_law_credit(raw: Bytes, local: bool) {
     }
 }
 
-fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let empty = argument_law_slots(mut rig, code.describe(empty_argument))
     let sized = argument_law_slots(mut rig, code.describe(argument_size))
     rig.owner.config.budget = ARG_LAW_LIMIT
@@ -207,8 +208,9 @@ fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random) -> bool 
 }
 
 @test
-fn call_argument_bounds(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
-    if law_call_argument_bounds(tasks, clock, random) {
+fn call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_call_argument_bounds(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -281,7 +283,8 @@ fn argument_schema(mut d: store.Declare) -> Result[(store.Table[u64, u32], trigg
     Ok((data, triggers.declare_tables(mut d)?))
 }
 
-fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> bool waits {
     let (dir, server) = fate_crash_mount(tasks, clock, std.sim.fs.new(), std.sim.world.plan(3868))
     let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
     options.settings.resident_limit = Some(100663296)
@@ -290,7 +293,7 @@ fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) 
     options.settings.limits = Some(limits)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (data, tables) = result.unwrap(store.bind_declaration(mut db, Migrate, argument_schema))
-    let mut rig = w3c_rig_with_data(take db, take data, tasks, clock, random)
+    let mut rig = w3c_rig_with_data(take db, take data, tasks, clock, random, trace_sink)
     let (empty, sized) = argument_disk_entries(mut rig)
     for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
         let claim = argument_claim_key(n)
@@ -355,7 +358,7 @@ fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) 
     let mut next = result.unwrap(store.open(tasks, reopened, clock, random, options))
     let (opened_data, opened_tables) = result.unwrap(store.bind_declaration(mut next, Open,
         argument_schema))
-    let mut after = w3c_rig_with_data(take next, take opened_data, tasks, clock, random)
+    let mut after = w3c_rig_with_data(take next, take opened_data, tasks, clock, random, trace_sink)
     let (empty_again, sized_again) = argument_disk_entries(mut after)
     after.t = birth
     let reopened_version = store.version(store.snapshot(after.head.db))
@@ -439,9 +442,9 @@ fn law_call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) 
 }
 
 @test
-fn call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    if law_call_argument_crash_recovery(tasks, clock, random) {
+fn call_argument_crash_recovery(tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_call_argument_crash_recovery(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())

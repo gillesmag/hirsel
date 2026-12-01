@@ -43,7 +43,7 @@ fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables] {
 
 // A Place that serves `app` on its own listener, next to its Wire.
 fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: PlaceHttp[(),
-    SseLawTables]) -> PlaceConfig[(), SseLawTables, ()] {
+    SseLawTables], trace_sink: Telemetry) -> PlaceConfig[(), SseLawTables, ()] {
     let mint = Mint(seed: (), mint: app_http_law_mint, mint_bytes: 8192u64,
         mint_steps: DEFAULT_STEPS)
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
@@ -51,10 +51,10 @@ fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: Plac
         n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(sse_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
         proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(std.net.localhost(
-        0u16)), net: n, tasks, clock: c, random: r, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
-        wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)), grants: Some(Grants(
-        attempt: None, call: None, claim: None, bind: Some(take mint))), triggers: None, idle: None,
-        http: Some(take app), members: None)
+        0u16)), net: n, tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
+        grace_ms: 2000u64), wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)),
+        grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(take mint))),
+        triggers: None, idle: None, http: Some(take app), members: None)
 }
 
 // The address the started Place listens on.
@@ -85,10 +85,10 @@ fn app_http_law_http() -> std.http.Config {
 }
 
 @test
-fn app_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
+fn app_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, app_http_law_app(
-        app_http_law_http())), 5000u64))
+        app_http_law_http()), trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
     let asset = http_law_exchange(n, c, addr,
         b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
@@ -130,8 +130,8 @@ fn app_http_serves_routes_and_stops(c: Clock, r: Random, tasks: Tasks, n: Net) -
 }
 
 @test
-fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n: Net,
-    parent: Dir) -> Result[(), ()] waits {
+fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n: Net, parent: Dir,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut funds = publisher_allowance(None)
     let fields =["place.publisher_bytes", "place.server_bytes", "place.state_bytes",
         "place.request_bytes", "place.frame_bytes", "place.stream_queue"]
@@ -229,7 +229,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     cfg.state_max = 2097152u64
     cfg.handler_bytes = 262144u64
     let Error(Start(Exceeds(over))) = fixture.start(app_http_law_config(c, r, tasks, n,
-        app_http_law_app(cfg)), 5000u64) else {
+        app_http_law_app(cfg), trace_sink), 5000u64) else {
         fail("the Place must refuse an oversized SSE handoff before serving")
     }
     // 8192 + 2097152 is already a multiple of eight.
@@ -248,7 +248,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     }
     let mut unfunded = app_http_law_app(app_http_law_http())
     unfunded.server_bytes = Some(runtime.root_limit())
-    let mut over_root = app_http_law_config(c, r, tasks, n, take unfunded)
+    let mut over_root = app_http_law_config(c, r, tasks, n, take unfunded, trace_sink)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     over_root.backing = disk_backing(dir)
@@ -283,8 +283,8 @@ fn app_http_law_busy(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCal
 }
 
 @test
-fn app_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
+fn app_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let input =
         b"operator.Settings(place_template: Some(Place(http: Some(Http(binding_retry_s: Some(7), refusal_retry_s: Some(0), subscription_retry_ms: Some(37))))), places: Some([(\"checkout\", Place(http: Some(Http(binding_retry_s: Some(9)))))]))"
     let mut names: List[String] = list.new()
@@ -296,7 +296,7 @@ fn app_http_uses_place_retry_delays(c: Clock, r: Random, tasks: Tasks, n: Net) -
     }
     let mut app = app_http_law_app(app_http_law_http())
     app.http.reads_max = 0u64
-    let mut config = app_http_law_config(c, r, tasks, n, take app)
+    let mut config = app_http_law_config(c, r, tasks, n, take app, trace_sink)
     config.wire = Some(wire(code.describe(app_http_law_busy), 8192u64, DEFAULT_STEPS))
     let served = result.unwrap(fixture.start_settled(take config, settings, 5000u64))
     let addr = app_http_law_addr(served)
@@ -376,8 +376,8 @@ fn app_http_law_handler(path: String, take calls: List[Bytes]) -> HttpHandlerRou
 }
 
 @test
-fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
+fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut app = app_http_law_app(app_http_law_http())
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, app_http_law_call_key())
@@ -393,7 +393,7 @@ fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Ne
         handler: app_http_law_managed_query, calls: list.new(), reads: list.new(),
         subscriptions: take reads, renderer: None, stream_bytes: None, arg_max: 4096u64,
         body_max: Some(0u64), steps: None))
-    let mut config = app_http_law_config(c, r, tasks, n, take app)
+    let mut config = app_http_law_config(c, r, tasks, n, take app, trace_sink)
     config.place = code.describe(app_http_law_managed_place)
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = app_http_law_addr(served)
@@ -455,10 +455,11 @@ fn run_sharded_law(take job: ShardedLawRun) -> Result[Ended, StartError] waits {
 /// and the Store's minimum share, holding none of the activation, funds every task operate
 /// spawns, so the Place reaches Ready and stops in order.
 @test
-fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
-    (), ()] waits {
+fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (dialer, dials) = result.unwrap(std.wsock.dials(16u64))
-    let mut config = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()))
+    let mut config = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()),
+        trace_sink)
     config.listen = InProcess(take dials)
     let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config)
     let made = activate(config)

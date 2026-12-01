@@ -108,7 +108,8 @@ fn idle_triggers(dir: Dir, time: Clock, random: Random, tasks: Tasks, due: u64, 
 }
 
 fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, network: Net,
-    take starts: Sender[u64]) -> runner.PlaceConfig[IdleGrant, Hd, IdleSeed] {
+    take starts: Sender[u64], trace_sink: Telemetry) -> runner.PlaceConfig[IdleGrant, Hd,
+    IdleSeed] {
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 1000u64, grace_ms: 1000u64)
     let (entries, _) = idle_entries()
@@ -131,13 +132,13 @@ fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, ne
     }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
         schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network, tasks: tasks,
-        clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
-        take config_grants), triggers: Some(take config), idle: Some(IDLE_MS), http: None,
-        members: None)
+        clock: virtual_time, random: random, telemetry: trace_sink, stop: stop, wire: None,
+        grants: Some(take config_grants), triggers: Some(take config), idle: Some(IDLE_MS),
+        http: None, members: None)
 }
 
 fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Tasks,
-    at_idle_deadline: bool) -> () waits {
+    at_idle_deadline: bool, trace_sink: Telemetry) -> () waits {
     let (virtual_time, hand) = provide.clock(0u64, 1000u64)
     let mut ticks = take hand
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
@@ -153,7 +154,7 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
     let (accepts, observed_accepts): (Sender[()], Receiver[()]) = channel.new(2u64)
     let serving_net = task.spawn(tasks, bytes 16384u64, (take accepts, take provider), idle_net)
     let (starts, started): (Sender[u64], Receiver[u64]) = channel.new(2u64)
-    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts)
+    let settings = idle_settings(dir, virtual_time, random, tasks, network, take starts, trace_sink)
     let (running, stop_to, phases, status) = start_managed(tasks, take settings, false)
     loop {
         match channel.receive(phases) {
@@ -235,10 +236,10 @@ fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Task
 // L44. In the second case the trigger becomes due at the idle deadline,
 // so the head must participate in deciding whether to drain.
 @test
-fn test_idle_keeps_runs(parent: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    idle_trigger_case(parent, clock, random, tasks, false)
-    idle_trigger_case(parent, clock, random, tasks, true)
+fn test_idle_keeps_runs(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    idle_trigger_case(parent, clock, random, tasks, false, trace_sink)
+    idle_trigger_case(parent, clock, random, tasks, true, trace_sink)
     Ok(())
 }
 
@@ -256,7 +257,7 @@ fn large_attempt_place(mut r: runner.Registry[IdleGrant, Hd]) -> Result[(), runn
 
 @test
 fn test_granted_trigger_head_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), ()] waits {
+    net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     // A small Store leaves no spare recovery reservation to mask a missing head term.
@@ -264,7 +265,7 @@ fn test_granted_trigger_head_budget(parent: Dir, clock: Clock, random: Random, t
     opening.settings.limits = Some(store.small_place_limits())
     let id = idle_triggers(dir, clock, random, tasks, host.wall_ms(clock), None, take opening)
     let (starts, _started): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let mut settings = idle_settings(dir, clock, random, tasks, net, take starts)
+    let mut settings = idle_settings(dir, clock, random, tasks, net, take starts, trace_sink)
     settings.place = code.describe(large_attempt_place)
     settings.n_place = 65536u64
     settings.publisher_bytes = Some(65536u64)

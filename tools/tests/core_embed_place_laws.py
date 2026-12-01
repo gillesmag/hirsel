@@ -290,6 +290,8 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 "--grant",
                 "Random",
                 "--grant",
+                "Telemetry",
+                "--grant",
                 "Tasks",
                 "--grant",
                 "Process",
@@ -400,7 +402,7 @@ class EmbedRealPlaceLaws(unittest.TestCase):
             f"Dir={data_spec}\n"
             f"Dir={cache_spec}\n"
             f"{sec}\n"
-            "Net\nClock\nRandom\nTasks\nProcess\nStderr\n"
+            "Net\nClock\nRandom\nTelemetry\nTasks\nProcess\nStderr\n"
         )
 
     def test_m2_durability_crash_corrupt_and_m2_target(self):

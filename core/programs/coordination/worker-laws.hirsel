@@ -19,8 +19,8 @@ type ProducerHostRun {
     run: Task[Result[runner.Ended, runner.StartError]]
 }
 
-fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outside: Net) ->
-    ProducerHostRun waits {
+fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outside: Net,
+    trace_sink: Telemetry) -> ProducerHostRun waits {
     let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(2)
     let auth = runner.Mint(seed: AttemptLink(net: outside, clock: c, tasks,
         finished: take finished), mint: worker_mint, mint_bytes: 65536,
@@ -36,9 +36,9 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outs
         place: code.describe(producer_register), n_place: 4194304, schema: code.describe(
         producer_schema), session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
         max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
-        std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
-        grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
-        idle: None, http: None, members: None)
+        std.net.localhost(0u16)), net: n, tasks, clock: c, random, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: None, grants: Some(take grants),
+        triggers: Some(take drive), idle: None, http: None, members: None)
     let Server(stop: take stop, head: take run, ..) = start_place(take cfg)
     ProducerHostRun(stop: take stop, finished: take seen, run: take run)
 }
@@ -110,8 +110,8 @@ fn request_at(c: Clock, from: Receiver[Bytes], path: String) -> bool waits {
     true
 }
 
-fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
-    verified: delivery.Proof) -> Result[(), store.Error] waits {
+fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, verified: delivery.Proof,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let dir = directory(root)
     let mut db = store.open(tasks, dir, c, r, settings())?
     let h = store.bind_declaration(mut db, Migrate, producer_schema)?
@@ -131,7 +131,7 @@ fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
         let (reply, receive_reply): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
         let peer = task.spawn(tasks, bytes 1048576, HeldReply(port: take port, seen: take notify,
             reply: take receive_reply), serve_reply)
-        let host = start_producer(dir, c, r, tasks, n, net)
+        let host = start_producer(dir, c, r, tasks, n, net, trace_sink)
         let ProducerHostRun(stop: take stop, finished: take completed, run: take run) = take host
         if !request_at(c, arrived, if boundary == 0 {
             "POST /receive "

@@ -905,8 +905,8 @@ fn http_law_definition(case: HttpLawCase) -> HttpOpPlace {
     }
 }
 
-fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) -> Result[(),
-    ()] waits {
+fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(c, r, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
@@ -917,7 +917,8 @@ fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) ->
     // client workers while a refusal case pairs a second session and funds its client.
     let work = task.spawn(tasks, bytes 33554432u64, take drive, http_law_drive)
     result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES,
-        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
+        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64, head_telemetry(
+        trace_sink, r, 1000000)))
     match task.join(take work) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -967,17 +968,19 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
     }
 }
 
-pub fn law_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    subject_law_attaches(c, r, tasks, n)
-    match http_law_run(c, r, tasks, n, SubjectLengths) {
+pub fn law_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> bool waits {
+    subject_law_attaches(c, r, tasks, n, trace_sink)
+    match http_law_run(c, r, tasks, n, SubjectLengths, trace_sink) {
         Ok(()) => true,
         Error(()) => false
     }
 }
 
 @test
-fn test_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_subject_length_ingress(c, r, tasks, n) {
+fn test_subject_length_ingress(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_subject_length_ingress(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -1011,18 +1014,21 @@ fn http_law_cause(causes: Causes) -> String {
 }
 
 @test
-fn test_l10(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    http_law_run(c, r, tasks, n, RawParity)
+fn test_l10(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    http_law_run(c, r, tasks, n, RawParity, trace_sink)
 }
 
 @test
-fn test_l11(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    http_law_run(c, r, tasks, n, RawRefusals)
+fn test_l11(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    http_law_run(c, r, tasks, n, RawRefusals, trace_sink)
 }
 
 @test
-fn test_l10j(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    http_law_run(c, r, tasks, n, GeneratedParity)
+fn test_l10j(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    http_law_run(c, r, tasks, n, GeneratedParity, trace_sink)
 }
 
 fn http_anonymous_callers(c: Clock, r: Random, tasks: Tasks) -> bool waits {
@@ -1037,16 +1043,18 @@ fn http_anonymous_callers(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         a.expires_at_ms == None && b.expires_at_ms == None
 }
 
-pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    runner_calls.law_granted_copied(c, r, tasks, n) && runner_calls.law_bind_granted(c, r, tasks,
-        n) && match http_law_run(c, r, tasks, n, BindCodes) {
+pub fn law_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    runner_calls.law_granted_copied(c, r, tasks, n, trace_sink) && runner_calls.law_bind_granted(c,
+        r, tasks, n, trace_sink) && match http_law_run(c, r, tasks, n, BindCodes, trace_sink) {
         Ok(()) => true,
         Error(()) => false
     }
 }
 
-pub fn law_bind_worker_transport(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    match http_law_run(c, r, tasks, n, WorkerShortageBinding) {
+pub fn law_bind_worker_transport(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> bool waits {
+    match http_law_run(c, r, tasks, n, WorkerShortageBinding, trace_sink) {
         Ok(()) => true,
         Error(()) => false,
     }
@@ -1158,12 +1166,13 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
 }
 
 @test
-fn test_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn test_j2_binding(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
     if let Error(why) = law_bind_watched(c, r, tasks) {
         fail(take why)
     }
-    if http_anonymous_callers(c, r, tasks) && runner_calls.law_anonymous_fresh(c, r, tasks, n) &&
-        law_j2_binding(c, r, tasks, n) {
+    if http_anonymous_callers(c, r, tasks) && runner_calls.law_anonymous_fresh(c, r, tasks, n,
+        trace_sink) && law_j2_binding(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())

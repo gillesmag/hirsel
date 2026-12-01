@@ -21,7 +21,8 @@ pub type Supplied: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    net: Net
+    net: Net,
+    telemetry: Telemetry
 }
 
 // The constructor ties the plain maker to its concrete PlaceConfig. Its
@@ -89,6 +90,7 @@ pub type Config[T: cross]: send {
     clock: Clock,
     random: Random,
     net: Net,
+    telemetry: Telemetry,
     watch: Option[Sender[Change]],
 }
 
@@ -962,7 +964,8 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     let Begin(config: take config, partition: take partition, inbox: take inbox, me: take me,
         ready: take ready) = take begin
     let Config(root: root, options: take options, factory: take making, seed: take seed,
-        tasks: tasks, clock: clock, random: random, net: net, watch: take watch) = take config
+        tasks: tasks, clock: clock, random: random, net: net, telemetry: telemetry,
+        watch: take watch) = take config
     let Partition(backing: take backing, journal: take journal_plan, host: host_policy,
         shard: shard_settings, place_bytes: place_bytes, units: units, sessions: sessions) =
         take partition
@@ -993,7 +996,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         (_, None) => None,
     }
     let (shards, forwarding_places) = match start_shards(making, seed, units, place_bytes,
-        max_places, shard_settings, tasks, clock, random, net, me) {
+        max_places, shard_settings, tasks, clock, random, net, telemetry, me) {
         Ok(take made) => take made,
         Error(take why) => {
             if let Some(take svc) = take journal_service {

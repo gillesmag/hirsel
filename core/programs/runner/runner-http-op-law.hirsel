@@ -328,7 +328,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
 }
 
 fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, place: HttpOpPlace,
-    stage: u8, birth: u64) waits {
+    stage: u8, birth: u64, trace_sink: Telemetry) waits {
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, directory, c, r, options))
     let prepared = head_prepare(mut db, Install(fate.none()), false, place, code.describe(
@@ -349,7 +349,7 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     let work = task.spawn(tasks, bytes 16777216u64, take drive, http_op_drive)
     result.unwrap(run_head(take db, take registry_copy, take handles, result.unwrap(placed(place,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take inbox, take mail,
-        tasks, 1048576u64, None, None))
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, r, 1000000)))
     match task.join(take work) {
         Ok(()) => (),
         Error(Failed(causes)) => fail(http_law_cause(causes)),
@@ -358,7 +358,8 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
 }
 
 @test
-fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     if let Error(InvalidBinding(BindError(op: second, check: StreamStatus(first)))) = placed(
         code.describe(http_op_bad_status), HTTP_LAW_PLACE_BYTES) {
         if second != "other" || first != "keep" {
@@ -387,9 +388,10 @@ fn test_l_op(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
     let birth = host.wall_ms(c)
-    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_original), 0u8, birth)
-    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_moved), 1u8, birth)
-    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_gone), 2u8, birth)
+    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_original), 0u8, birth,
+        trace_sink)
+    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_moved), 1u8, birth, trace_sink)
+    http_op_cycle(directory, c, r, tasks, n, code.describe(http_op_gone), 2u8, birth, trace_sink)
     result.unwrap(std.dir.remove_all(parent, name))
     Ok(())
 }

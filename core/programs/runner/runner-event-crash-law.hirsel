@@ -68,8 +68,8 @@ fn cut_before_event_sync(take observing: (Receiver[u32], Sender[()], Stdout)) wa
     fail("event cut returned before ack")
 }
 
-pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
-    n: Net) -> Result[(), Exit] waits {
+pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, n: Net,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let Some(phase) = args.get(argv, 0u64) else {
         fail("missing phase")
     }
@@ -163,7 +163,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
         out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
         saved.ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(),
         cut: false, trigger_drive: None, parked: list.new(), recovery: None, session: None,
-        upkeep: upkeep(operator.upkeep_defaults()))
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
     result.unwrap(seal_event(mut hd, take tail))
     result.unwrap(gate(mut hd))
     if !after_ack {

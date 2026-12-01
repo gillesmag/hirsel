@@ -49,8 +49,8 @@ fn snapshot_law_decode(take reply: HostReply, what: String) -> store.CatalogSnap
 }
 
 @test
-fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
     let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
         1073741824u64, store.default_settings())))
@@ -80,7 +80,8 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks) 
         store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep(operator.upkeep_defaults()))
+        session: None, upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink,
+        random, 1000000))
     let driving = task.spawn(tasks, bytes 16777216u64, SnapshotLawDrive(to_head: take to_head,
         requests: take requests, half: half), snapshot_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None

@@ -185,7 +185,8 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 
 // What an install and serving share. The serving arguments come in `serving`.
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection) -> runner.PlaceConfig[(), Handles, ()] {
+    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceConfig[(), Handles,
+    ()] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
@@ -195,10 +196,10 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
         n_place: N_PLACE, schema: code.describe(schema), session: session,
         max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), publisher_bytes: Some(
         67108864u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-        random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), wire: Some(
-        runner.wire(code.describe(checkbox_caller), 4096u64, 65536u64)), grants: Some(runner.Grants(
-        attempt: None, call: None, claim: None, bind: Some(bind))), triggers: None, idle: None,
-        http: None, members: None)
+        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(checkbox_caller), 4096u64,
+        65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
+        bind))), triggers: None, idle: None, http: None, members: None)
 }
 
 fn serving(mut p: runner.PlaceConfig[(), Handles, ()], a: Args) -> Result[(), Exit] {
@@ -210,10 +211,11 @@ fn serving(mut p: runner.PlaceConfig[(), Handles, ()], a: Args) -> Result[(), Ex
 }
 
 pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
         scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError] {
-        Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage))
+        Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
+            trace_sink))
     }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         let mut p = take configured
@@ -240,21 +242,22 @@ type BenchmarkBoard: cross {
     args: Args,
     process: Process,
     errors: Stderr,
+    telemetry: Telemetry,
 }
 
 fn serve_board(take app: BenchmarkBoard) -> Result[(), Exit] waits {
     main(app.net, app.directory, app.web, app.clock, app.random, app.tasks, app.args, app.process,
-        app.errors)
+        app.errors, app.telemetry)
 }
 
 // The store runner's publisher, owner and reader use unit-local channels.
 // The benchmark moves the whole application into an owned unit.
 pub fn shipping_benchmark(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    a: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    a: Args, process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
         (), Exit] waits {
         let app = BenchmarkBoard(net: n, directory: directory, web: web, clock: c, random: random,
-            tasks: tasks, args: a, process: process, errors: errors)
+            tasks: tasks, args: a, process: process, errors: errors, telemetry: trace_sink)
         let h = result.unwrap(task.spawn_unit(tasks, bytes 3221225472 - 1048576, take app,
             serve_board))
         result.unwrap(task.join(take h))

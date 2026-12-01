@@ -7,7 +7,7 @@ import SimGateCore
 @testable import SimGate
 
 let fixtureCredential = Data(repeating: 0x42, count: 16)
-let baseGrants = "Clock\nRandom\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1"
+let baseGrants = "Clock\nRandom\nTelemetry\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1"
 
 func withRuntime<Value>(_ grants: String = baseGrants,
                         _ body: (EmbeddedPlace) async throws -> Value) async throws -> Value {

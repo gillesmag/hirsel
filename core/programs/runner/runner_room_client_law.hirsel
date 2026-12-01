@@ -252,9 +252,9 @@ fn one_peer(p: u32) -> List[u32] {
 }
 
 @test
-fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
         tasks, net, c, random, running)) ?=> |_| 2u64
@@ -354,9 +354,9 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
 // The fixture server pings only after its own 30 s, so a client that waited for that ping
 // instead would end the session after 200 ms and the next read would say Lost.
 @test
-fn room_client_keeps_quiet_link(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_client_keeps_quiet_link(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let mut dial = client_dial(tasks, net, c, random, running)
     dial.idle_ms = 200u64
@@ -480,9 +480,9 @@ fn settled_alone(mut joined_room: room_client.Membership[List[Bytes], Bytes], mu
 // with a far deadline, and a peer that joins and broadcasts afterwards wakes it before the
 // deadline with the frames that carry the broadcast.
 @test
-fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
         tasks, net, c, random, running)) ?=> |_| 2u64
@@ -510,9 +510,9 @@ fn room_client_note_wakes_parked_waiter(c: Clock, random: Random, tasks: Tasks, 
 // The registration survives rejoin: notify on the first session, rejoin, and a peer's
 // broadcast on the new session still wakes the parked waiter.
 @test
-fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let mut joined_room: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(
         tasks, net, c, random, running)) ?=> |_| 2u64
@@ -546,9 +546,9 @@ fn room_client_note_survives_rejoin(c: Clock, random: Random, tasks: Tasks, net:
 // message is then either delivered to it or counted in its `gap`, and the sender is told of
 // no drop. The small final broadcast always fits beside one maximal message in the ring.
 @test
-fn room_sender_burst_loses_nothing(c: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    let running = fixture.start(room_law_settings(c, random, tasks, net, true),
+fn room_sender_burst_loses_nothing(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let running = fixture.start(room_law_settings(c, random, tasks, net, true, trace_sink),
         5000u64) ?=> |_| 1u64
     let mut sender: room_client.Membership[List[Bytes], Bytes] = room_client.join(client_dial(tasks,
         net, c, random, running)) ?=> |_| 2u64
@@ -930,8 +930,8 @@ fn subject_law_source(size: u64) -> credential.Credential {
     })
 }
 
-fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
-    let mut settings = room_law_settings(c, r, tasks, n, true)
+fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) waits {
+    let mut settings = room_law_settings(c, r, tasks, n, true, trace_sink)
     settings.wire = Some(wire(code.describe(http_law_binding), 4096u64, 65536u64))
     settings.grants = Some(ingress_fixture.bind_grants())
     settings.max_sessions = 16u64

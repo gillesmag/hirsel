@@ -140,8 +140,8 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
 }
 
 // One place on a virtual clock (wall 1000 ms, mono 0); the driver holds the clock's hand.
-fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits) ->
-    bool waits {
+fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () waits,
+    trace_sink: Telemetry) -> bool waits {
     let (c, hand) = provide.clock(0u64, 1000u64)
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
         store.default_settings())))
@@ -153,7 +153,7 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
         birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64)
+        take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r, 1000000))
     let drove = task.join(take driving)
     if let Error(e) = opened {
         fail(opened_text(e))
@@ -168,8 +168,9 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
 }
 
 @test
-fn test_bind_expiry_at_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if served_expiring(r, tasks, n, drive_expiry_at_bind) {
+fn test_bind_expiry_at_bind(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    if served_expiring(r, tasks, n, drive_expiry_at_bind, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -177,8 +178,9 @@ fn test_bind_expiry_at_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
 }
 
 @test
-fn test_bind_expiry_idle(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if served_expiring(r, tasks, n, drive_expiry_idle) {
+fn test_bind_expiry_idle(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    if served_expiring(r, tasks, n, drive_expiry_idle, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -186,8 +188,9 @@ fn test_bind_expiry_idle(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] wait
 }
 
 @test
-fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if served_expiring(r, tasks, n, drive_expiry_late) {
+fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if served_expiring(r, tasks, n, drive_expiry_late, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -257,7 +260,8 @@ fn drive_revoked(take job: Revocable) -> () waits {
 /// expired credential, so a client cannot tell revocation from expiry.
 /// oracle: RUNNER-SPEC §3 "Watched binding", "Fail closed": a denied probe closes 4402.
 @test
-fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
         store.default_settings())))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
@@ -282,7 +286,8 @@ fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
     let driving = task.spawn(tasks, bytes 33554432u64, Revocable(d: take d, binding: take binding),
         drive_revoked)
     let opened = runner.place_head(take db, code.describe(revocable_place), N_PLACE, code.describe(
-        schema), take inbox, take mail, tasks, 1048576u64)
+        schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r,
+        1000000))
     let drove = task.join(take driving)
     runner.stop_grants(Some(take running))
     if let Error(e) = opened {

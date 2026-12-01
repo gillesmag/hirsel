@@ -150,22 +150,22 @@ fn generation_law_request(shared: WireShared[WireSession[TriggerContext]], take 
 // acknowledged its activation, and a refused candidate leaves the current one
 // answering on the same writer.
 @test
-fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    generation_law_switch(d, c, r, tasks, false)
+fn resident_head_switches_generation(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    generation_law_switch(d, c, r, tasks, false, trace_sink)
 }
 
 // A host lost between the head's durable answer and its publication ends the
 // head. The activated generation never answered, and the next open reads the
 // acknowledged activation.
 @test
-fn resident_head_ends_when_host_is_lost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    generation_law_switch(d, c, r, tasks, true)
+fn resident_head_ends_when_host_is_lost(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    generation_law_switch(d, c, r, tasks, true, trace_sink)
 }
 
-fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: bool) -> Result[(),
-    ()] waits {
+fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: bool,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let options = triggers.law_options()
     let n_place = 1048576u64
@@ -198,15 +198,15 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let settings = operator.defaults()
     let job: ManagedHead[TriggerContext, TriggerLawTables, ()] = ManagedHead(backing: disk_backing(
         dir), options: clone(options), follower_plan: None, selection: Current(installed),
-        tasks: tasks, clock: c, random: r, head_registry: result.unwrap(placed(code.describe(
-        generation_law_old), n_place)), publisher_registry: result.unwrap(placed(code.describe(
-        generation_law_old), n_place)), settings: take settings, schema: code.describe(
-        trigger_law_schema), n_place: n_place, n_publisher: 1048576u64, inbox: take inbox,
-        finish_from: take finish_from, to: take to, drain: take drain, head_to: channel.sender(
-        head_to), cut: result.unwrap(cut_activity()), triggering: None, granting: None, idle: None,
-        fields: standalone_fields(launch_env()), generations: Some(Generations(
-        staged: take staged_from, publisher: take reads_to)), publishing: Some(take reads_from),
-        http: None)
+        tasks: tasks, clock: c, random: r, telemetry: trace_sink, head_registry: result.unwrap(
+        placed(code.describe(generation_law_old), n_place)), publisher_registry: result.unwrap(
+        placed(code.describe(generation_law_old), n_place)), settings: take settings,
+        schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
+        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
+        head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()), triggering: None,
+        granting: None, idle: None, fields: standalone_fields(launch_env()), generations: Some(
+        Generations(staged: take staged_from, publisher: take reads_to)), publishing: Some(
+        take reads_from), http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)
@@ -362,8 +362,8 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
 // stamp. B is L70's held run: two attempts started before the hold, so the
 // released one is its third.
 @test
-fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
+fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let options = triggers.law_options()
     let n_place = 1048576u64
@@ -389,7 +389,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
     let job = ManagedHead(backing: disk_backing(dir), options: clone(options), follower_plan: None,
-        selection: Current(installed), tasks: tasks, clock: c, random: r,
+        selection: Current(installed), tasks: tasks, clock: c, random: r, telemetry: trace_sink,
         head_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
         publisher_registry: result.unwrap(placed(code.describe(fate_law_r1), n_place)),
         settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,

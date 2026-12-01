@@ -34,7 +34,8 @@ fn upkeep_law_count(db: store.Db, s: store.Snapshot, ix: store.Index[u64, u64, u
 }
 
 @test
-fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn test_head_builds_demoted_index(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
         1073741824u64, store.default_settings())))
@@ -66,7 +67,7 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -95,7 +96,8 @@ fn test_head_builds_demoted_index(random: Random, tasks: Tasks) -> Result[(), st
 // retention on its own, and releases the sweep. Oracle: 10 entries under
 // Keep(3) leave seqs [10 - 3, 10) = [7, 10).
 @test
-fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn test_head_sweeps_log_retention(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
         1073741824u64, store.default_settings())))
@@ -122,7 +124,7 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_policy(policy)))
+        operator.upkeep_policy(policy)), tel: head_telemetry(trace_sink, random, 1000000))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -159,8 +161,8 @@ fn test_head_sweeps_log_retention(random: Random, tasks: Tasks) -> Result[(), st
 }
 
 @test
-fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let max = 18446744073709551615u64
     let (time, take clock_hand) = provide.clock(37470, max - 7u64)
     let mut wall = take clock_hand
@@ -268,7 +270,7 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_policy(settings)))
+        operator.upkeep_policy(settings)), tel: head_telemetry(trace_sink, random, 1000000))
     clock.advance_to(mut wall, 37471)
     let _ = host.mono_ns(time)
     let before = store.main_commit_version(hd.db)
@@ -341,8 +343,8 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
 
 // Serves `db` from a head until every task waits with no timer due; returns
 // the Db and the head's last released snapshot.
-fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks) -> Result[(
-    store.Db, Option[store.Snapshot]), store.Error] waits {
+fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(store.Db, Option[store.Snapshot]), store.Error] waits {
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(2u64)
     let Mailbox(to: take out, from: take published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
@@ -351,7 +353,8 @@ fn upkeep_law_serve(take db: store.Db, take clock_handle: ClockHand, tasks: Task
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1,
+        1000000)))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take to_head),
         upkeep_law_finish)
     let mut no_triggers: Option[triggers.Tables] = None
@@ -397,7 +400,8 @@ fn upkeep_law_live(tx: store.Tx, env: (store.ProjectionDecl, store.Binding)) -> 
 // source, and releases it. Oracle: rows k in 0..300 hold k % 7, so the one
 // generation holds (g, k) -> Some(k % 7) for each k and nothing else.
 @test
-fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn test_head_steps_projector(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let (time, take clock_handle) = provide.clock(0, 100)
     let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
         1073741824u64, store.default_settings())))
@@ -427,7 +431,7 @@ fn test_head_steps_projector(random: Random, tasks: Tasks) -> Result[(), store.E
     }
     let filled_at = store.version(store.snapshot(db))
     let source = store.binding(t, store.main_branch(db))
-    let (take stepped, take last) = upkeep_law_serve(take db, take clock_handle, tasks)?
+    let (take stepped, take last) = upkeep_law_serve(take db, take clock_handle, tasks, trace_sink)?
     let Some(take at) = take last else {
         fail("the head released no projection")
     }
@@ -468,20 +472,21 @@ fn upkeep_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Call
 }
 
 @test
-fn head_interleaves_projector_under_load(random: Random) -> Result[(), store.Error] waits {
-    projector_under_load(random, operator.upkeep_defaults(), 32, true)?
+fn head_interleaves_projector_under_load(random: Random, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
+    projector_under_load(random, operator.upkeep_defaults(), 32, true, trace_sink)?
     let settings = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(project_commits: Some(8))))))",
         0))
-    projector_under_load(random, operator.upkeep_policy(settings), 8, true)?
+    projector_under_load(random, operator.upkeep_policy(settings), 8, true, trace_sink)?
     let disabled = result.unwrap(window_settings(
         b"operator.Settings(place_template: Some(Place(upkeep: Some(Upkeep(jobs: Some([]), project_commits: Some(8))))))",
         0))
-    projector_under_load(random, operator.upkeep_policy(disabled), 8, false)
+    projector_under_load(random, operator.upkeep_policy(disabled), 8, false, trace_sink)
 }
 
 fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, commits: u64,
-    enabled: bool) -> Result[(), store.Error] waits {
+    enabled: bool, trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let (time, take _clock_handle) = provide.clock(0, 100)
     let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
         1073741824u64, store.default_settings())))
@@ -525,7 +530,8 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
         store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep(take policy))
+        session: None, upkeep: upkeep(take policy), tel: head_telemetry(trace_sink, random,
+        1000000))
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?

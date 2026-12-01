@@ -80,7 +80,7 @@ def build(compiler, work, web, prefix=(), *, runtime=None):
         command = [
             *prefix, compiler, "build", package, "--libraries", libraries,
             "--source-core", "--store", work / "compiler-store", "--grant", f"ReadOnlyDir={web}",
-            "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Stdout",
+            "--grant", "Tasks", "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Stdout",
             "--grant", "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 0-65535;UdpSend 127.0.0.1/32 1-65535;"
                        "Connect 127.0.0.1/32 1-65535",
             "--set", f"build.root_limit={4 << 30}", "-o", executable,

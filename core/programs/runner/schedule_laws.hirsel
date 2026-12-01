@@ -365,7 +365,8 @@ fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
 }
 
 @test
-fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let (time, take control) = provide.clock(0u64, 1000u64)
     // Rows 1..7 expire at 1100, 1200, never, 1200, 1300, never, never.
     // Nothing is due at 1000; at 1199 row 1 is; at 1200 rows 2 and 4 are; at
@@ -383,7 +384,7 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks) -> Result[(), store.Er
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_policy(policy)))
+        operator.upkeep_policy(policy)), tel: head_telemetry(trace_sink, random, 1000000))
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None

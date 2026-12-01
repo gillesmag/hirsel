@@ -1,7 +1,7 @@
 // The restore changes the StoreId while preserving branch zero and all rows.
 @test
-fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    store.Error] waits {
+fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let parent = triggers.law_directory(d)
     let backup = triggers.law_directory(d)
     let child = triggers.law_directory(d)
@@ -64,7 +64,7 @@ fn restored_child_leaves_parent_work_inert(d: Dir, c: Clock, r: Random, tasks: T
     let dormant = none(open_trigger_drive(restored, child_handles, reg, c, tasks, channel.sender(
         to), 1048576u64, launch_bytes(launch_env().revision), None, None)?)
     let (take head, _, take mints) = trigger_law_head(take restored, c, tasks, take to,
-        take entries)
+        take entries, trace_sink)
     let mut hd = take head
     let advanced = advance_triggers(mut hd)?
     let after = store.snapshot(hd.db)

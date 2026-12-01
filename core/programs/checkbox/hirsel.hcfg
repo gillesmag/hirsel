@@ -22,7 +22,7 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [("tests/credentials.hirsel", "main")],
         root_limit: Some(268435456),
-        grants: [Dir("."), Clock, Random, Tasks],
+        grants: [Dir("."), Clock, Random, Telemetry, Tasks],
         runs: [],
     )),
     build: Some(Build(root_limit: Some(3221225472))),
@@ -37,6 +37,7 @@ pkg_v1.Package(
             Tasks,
             Process,
             Stderr,
+            Telemetry,
             Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
         ]),
     )),

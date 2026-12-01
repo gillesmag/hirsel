@@ -88,11 +88,11 @@ fn host_held(proc: Dir, ino: String) -> u64 waits {
 // session again. Wrong implementation: each start opens root/<workdir> before admission and
 // never releases it, so the host holds one descriptor per start (local-dir-fd-leak-2878).
 pub fn law_local_workdir_held_once(parent: Dir, proc: Dir, clock: Clock, random: Random,
-    tasks: Tasks, net: Net) -> Result[(), String] waits {
+    tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
     let mut full_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let full_dir = result.unwrap(host.mkdtemp(parent, mut full_name))
     let full = start_local_sized(full_dir, take full_name, quick_place, 60000u64, 1048576u64, clock,
-        random, tasks, net)
+        random, tasks, net, trace_sink)
     let full_ino = dir_inode(proc, full_dir, local.name_of(A))
     let mut refused = true
     for _ in 0u64 .. 8u64 {
@@ -105,7 +105,7 @@ pub fn law_local_workdir_held_once(parent: Dir, proc: Dir, clock: Clock, random:
     let mut wake_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let wake_dir = result.unwrap(host.mkdtemp(parent, mut wake_name))
     let wake = start_local_in(wake_dir, take wake_name, quick_place, 50u64, clock, random, tasks,
-        net)
+        net, trace_sink)
     let wake_ino = dir_inode(proc, wake_dir, local.name_of(A))
     let mut woke = true
     for _ in 0u64 .. 4u64 {
@@ -142,6 +142,6 @@ pub fn law_local_workdir_held_once(parent: Dir, proc: Dir, clock: Clock, random:
 
 @test
 fn test_local_workdir_held_once(proc: Dir, parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
-    law_local_workdir_held_once(parent, proc, clock, random, tasks, net)
+    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+    law_local_workdir_held_once(parent, proc, clock, random, tasks, net, trace_sink)
 }

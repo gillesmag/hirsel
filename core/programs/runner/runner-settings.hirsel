@@ -19,6 +19,12 @@ pub type Place {
     http: Option[Http],
     keyed: Option[Keyed],
     call_window: Option[CallWindow],
+    telemetry: Option[TelemetrySettings],
+}
+
+/// `place.telemetry.*`: the Runner's own telemetry (RUNNER-SPEC §Telemetry).
+pub type TelemetrySettings {
+    sample_ppm: Option[u64],
 }
 
 pub type Keyed {
@@ -89,6 +95,7 @@ pub opaque type BoundPlace: shareable + send {
     first_tick: Option[u64],
     window: Window,
     window_origin: Option[WindowOrigin],
+    sample_ppm: u64,
 }
 
 type Setting {
@@ -219,7 +226,27 @@ pub fn defaults() -> BoundPlace {
         http: http_defaults(), recovery_ns: recover_ms().default_value * NS_PER_MS,
         max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
-        reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None)
+        reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None,
+        sample_ppm: sample_ppm_setting().default_value)
+}
+
+fn sample_ppm_setting() -> Setting {
+    Setting(key: "place.telemetry.sample_ppm", anchor: "place-telemetry-sample-ppm",
+        value_type: "u64", unit: "parts per million", default_value: 1000000, min: 0, max: 1000000,
+        effect: "Sets the share of new trace roots the Runner marks sampled. A root is sampled when the low 56 bits of its trace id fall below this share of 2^56. A continued trace keeps its inbound flag, and records with a failed status are exported whatever the flag.",
+        refusal: "Refuses values above 1000000.")
+}
+
+/// The root sampling rate bound at activation, in parts per million.
+pub fn sample_ppm(settings: BoundPlace) -> u64 {
+    settings.sample_ppm
+}
+
+fn telemetry_ppm(input: Option[TelemetrySettings]) -> Option[u64] {
+    match input {
+        Some(s) => s.sample_ppm,
+        None => None,
+    }
 }
 
 pub fn call_window(settings: BoundPlace) -> Window {
@@ -307,7 +334,7 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
         request_bytes: None, subscription_read_bytes: None, frame_bytes: None, stream_queue: None,
         room_msg_blocks: None, room_ring_bytes: None, upkeep: None, http: None, keyed: None,
-        call_window: None)
+        call_window: None, telemetry: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => clone(empty),
@@ -362,11 +389,13 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let (window, take origin) = resolve_window(instance.call_window, template.call_window, document,
         place, now_ns)?
     let upkeep = resolve_upkeep(instance.upkeep, template.upkeep, document, place)?
+    let ppm = quantum(telemetry_ppm(instance.telemetry), telemetry_ppm(template.telemetry),
+        sample_ppm_setting(), document, place)?
     let room = resolve_room((instance.room_msg_blocks, instance.room_ring_bytes), (
         template.room_msg_blocks, template.room_ring_bytes), document, place)?
     Ok(BoundPlace(template_funds: funds_of(template), instance_funds: funds_of(instance), room,
         upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(
-        first_tick), window, window_origin: Some(take origin)))
+        first_tick), window, window_origin: Some(take origin), sample_ppm: ppm))
 }
 
 fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], Source) {
@@ -515,7 +544,7 @@ pub fn reference() -> String {
     for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay(),
         relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms(),
         upkeep_rows(), upkeep_sweep_bytes(), upkeep_projector_bytes(), upkeep_scrub_bytes(),
-        upkeep_rest_ms(), upkeep_project_commits()] {
+        upkeep_rest_ms(), upkeep_project_commits(), sample_ppm_setting()] {
         string.push(mut output, "\n<a id=\"\(setting.anchor)\"></a>\n\n## `\(setting.key)`\n\n")
         string.push(mut output,
             "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `")

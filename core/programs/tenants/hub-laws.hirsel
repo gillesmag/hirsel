@@ -171,7 +171,7 @@ type HubRun {
 
 // Runs the Hub's place under `runner.operate` and returns once it is Ready.
 fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, class: places.Places,
-    mac: Secret, steps: runner.steps.Tables) -> HubRun waits {
+    mac: Secret, steps: runner.steps.Tables, trace_sink: Telemetry) -> HubRun waits {
     let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(4)
     let auth = runner.Mint(seed: HubLink(class: places.within(class, b""), hub: secret.share(mac),
         finished: take finished), mint: hub_mint, mint_bytes: 65536,
@@ -189,9 +189,9 @@ fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, class: pl
         place: code.describe(hub_register), n_place: 4194304, schema: code.describe(hub_schema),
         session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
         max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
-        std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
-        grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
-        idle: None, http: None, members: None)
+        std.net.localhost(0u16)), net: n, tasks, clock: c, random, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: None, grants: Some(take grants),
+        triggers: Some(take drive), idle: None, http: None, members: None)
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1)
@@ -233,7 +233,8 @@ fn hub_committed[R, E](mut db: store.Db, take change: Result[store.Outcome[R, E]
 /// oracle: TEN-5 by hand. Rows A and B are wanted; the class holds B's child and an orphan C. After one census, one repair and the staged jobs run, the class holds exactly A's and B's keys, and A is `Active` with the `Reach` the class lists for its key.
 @test
 fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: places.Places,
-    root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), store.Error] waits {
+    root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "tenants-")
     let dir = result.unwrap(host.mkdtemp(root, mut name))
@@ -274,7 +275,7 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
         fail("the round did not name the missing child and the orphan")
     }
     store.close(take db)?
-    let hosted = start_hub(dir, c, r, tasks, n, p, mac, h.steps)
+    let hosted = start_hub(dir, c, r, tasks, n, p, mac, h.steps, trace_sink)
     let HubRun(stop: take stop, finished: take completed, run: take run) = take hosted
     for _ in 0u64 .. 2u64 {
         match channel.receive_until(completed, At(c, std.clock.deadline_after_ms(host.mono_ns(c),

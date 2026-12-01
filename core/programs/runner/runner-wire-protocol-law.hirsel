@@ -280,7 +280,8 @@ fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, 
 // The call's reply-only commit may advance the version. The writes in its
 // failed transaction must be absent at that version, including the first put.
 @test
-fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String] waits {
+fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry) -> Result[(),
+    String] waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         1074790400u64, store.default_settings())))
     let mut declarations = result.unwrap(store.declare(db, Migrate))
@@ -313,7 +314,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"),

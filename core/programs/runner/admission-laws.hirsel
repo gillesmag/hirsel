@@ -328,9 +328,10 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
 }
 
 @test
-fn test_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
+fn test_wire_admission(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
     if law_join_cleanup() && law_unread_client(tasks, clock, random) && law_hello_and_slots(tasks,
-        clock, random) && law_full_head_waits(tasks, clock, random) {
+        clock, random) && law_full_head_waits(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -414,23 +415,24 @@ type W3cRig {
 // The real wire owner, head and publisher delivery path, stepped without sockets.
 // The schema is version 1. Dropping a stream reservation consumes no version (STORE-SPEC S7).
 // Each terminal put or conclude commits once. Duplicates, refusals and computes commit nothing.
-fn w3c_rig(tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
+fn w3c_rig(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) -> W3cRig waits {
     w3c_rig_on(result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), tasks, clock, random)
+        store.default_settings()))), tasks, clock, random, trace_sink)
 }
 
-fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random) -> W3cRig waits {
+fn w3c_rig_on(take backing: store.Db, tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> W3cRig waits {
     let mut db = take backing
     let data = result.unwrap(store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[
         store.Table[u64, u32], store.Error] {
         let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
         store.finish(mut d, take declared)
     }))
-    w3c_rig_with_data(take db, take data, tasks, clock, random)
+    w3c_rig_with_data(take db, take data, tasks, clock, random, trace_sink)
 }
 
 fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], tasks: Tasks,
-    clock: Clock, random: Random) -> W3cRig waits {
+    clock: Clock, random: Random, trace_sink: Telemetry) -> W3cRig waits {
     let mut db = take backing
     let caller = option.unwrap(anonymous_caller(random))
     let t = store.keyed_time(db)
@@ -462,7 +464,8 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
         W3cHandles(data: data)), out: take to_pub, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep(operator.upkeep_defaults()))
+        session: None, upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink,
+        random, 1000000))
     W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
         releases: take releases, inbox: take inbox, t: t)
 }
@@ -588,8 +591,9 @@ fn w3c_close(take rig: W3cRig) -> () waits {
 // RUNNER-SPEC v2.23 (§3 queue table): a full head inbox does not refuse. Other sessions fill
 // the shared head; this owner's sends are still admitted, each keeping its deadline task, and
 // reach the head in send order once it has room.
-pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let filling = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let deadline = int.saturating_add(host.mono_ns(clock), 10000000000u64)
     for p in 0u64 .. 5u64 {
@@ -651,8 +655,9 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
     true
 }
 
-pub fn law_gone_slot_v5(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+pub fn law_gone_slot_v5(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let mut ok = true
     for (p, v) in[(0u64, 2u64), (0u64, 2u64), (1u64, 3u64), (1u64, 3u64)] {
         let out = w3c_send(mut rig, 77u32, p, 3u32, list.new())
@@ -663,8 +668,9 @@ pub fn law_gone_slot_v5(tasks: Tasks, clock: Clock, random: Random) -> bool wait
     ok
 }
 
-pub fn law_request_mismatch_wire(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+pub fn law_request_mismatch_wire(tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let first = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(7u32))
     let mut ok = w3c_answer(first, 2u64, w3c_stream(rig, 0u32), 0u64, w3c_ok(2u64))
     let changed = w3c_send(mut rig, 0u32, 0u64, 0u32, w3c_arg(8u32))
@@ -676,8 +682,9 @@ pub fn law_request_mismatch_wire(tasks: Tasks, clock: Clock, random: Random) -> 
     ok
 }
 
-pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let mut ok = true
     for (p, v) in[(0u64, 2u64), (1u64, 3u64)] {
         let out = w3c_send(mut rig, 0u32, p, 0u32, w3c_arg(7u32))
@@ -692,8 +699,9 @@ pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random) -> b
     ok
 }
 
-pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random) -> bool waits {
-    let mut rig = w3c_rig(tasks, clock, random)
+pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    bool waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let over = Failed(OutOfBytes(Room(requested: 8161u64, available: 8160u64)))
     let large = w3c_send(mut rig, 1u32, 0u64, 1u32, w3c_arg(8153u32))
     let mut ok = w3c_answer(large, 2u64, w3c_stream(rig, 1u32), 0u64, over)
@@ -707,8 +715,8 @@ pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random) -> bo
 }
 
 @test
-fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random) ->
-    Result[(), u64] waits {
+fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
     let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let mut sizes = store.default_settings()
@@ -717,7 +725,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     // Claim admission reserves the worst-case terminal update's keyed pages.
     sizes.resident_limit = Some(25165824u64)
     let mut options = store.writer_opening(Directory, 67108864u64, sizes)
-    let mut rig = w3c_rig(tasks, clock, random)
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     // A 4-byte Result tag, 4-byte Bytes count, and 8152 bytes fill the reply.
     let args = w3c_arg(8152u32)
     let mut value = b"\x00\x00\x00\x00\xd8\x1f\x00\x00"
@@ -776,10 +784,11 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
 }
 
 @test
-fn test_durable_wire_admission(tasks: Tasks, clock: Clock, random: Random) -> Result[(), ()] waits {
-    if law_gone_slot_v5(tasks, clock, random) && law_request_mismatch_wire(tasks, clock, random) &&
-        law_history_below_latest(tasks, clock, random) && law_reply_over_done_max(tasks, clock,
-        random) {
+fn test_durable_wire_admission(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_gone_slot_v5(tasks, clock, random, trace_sink) && law_request_mismatch_wire(tasks, clock,
+        random, trace_sink) && law_history_below_latest(tasks, clock, random, trace_sink) &&
+        law_reply_over_done_max(tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -929,12 +938,13 @@ fn test_wire_replacement_generation(tasks: Tasks, clock: Clock, random: Random) 
 
 // L33. The store has published new roots, then the frame handoff fails.
 // The head leaves without any Release for the outstanding caller.
-pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> bool waits {
+pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> bool waits {
     let mut label = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut label))
     let disk = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
         2147483648u64, store.default_settings())))
-    let mut rig = w3c_rig_on(take disk, tasks, clock, random)
+    let mut rig = w3c_rig_on(take disk, tasks, clock, random, trace_sink)
     let caller = store.Caller(issuer: 1u8, subject: list.new())
     let stream = store.StreamId(t: host.wall_ms(clock), n: 51u64)
     let codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
@@ -977,9 +987,9 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
 }
 
 @test
-fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random) -> Result[(),
-    ()] waits {
-    if law_after_publication(d, tasks, clock, random) {
+fn test_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_after_publication(d, tasks, clock, random, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -1265,8 +1275,8 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
 }
 
 @test
-fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), String] waits {
+fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let info = store.writer_opening(Memory, 33554432u64, store.default_settings())
     let db = result.unwrap(store.memory(time, random, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
@@ -1274,7 +1284,8 @@ fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, ne
     let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time,
         random), storm_drive)
     result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES,
-        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
+        code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64, head_telemetry(
+        trace_sink, random, 1000000)))
     match task.join(take work) {
         Ok(()) => Ok(()),
         Error(Failed(causes)) => Error(http_law_cause(causes)),
@@ -1308,9 +1319,10 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
 /// bug: A managed stream's writer can close its response inside a declared chunk, so the observer never sees the admitted snapshots or the cleanup that follows them.
 /// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect; RUNNER-SPEC §3 cuts an app exchange still open at `http.drain_ms`, so the Place ends inside its grace.
 @test
-fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
-    let mut cfg = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()))
+fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let mut cfg = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()),
+        trace_sink)
     cfg.place = code.describe(stream_close_place)
     let served = result.unwrap(fixture.start(take cfg, 5000u64))
     let addr = app_http_law_addr(served)
@@ -1334,7 +1346,7 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     // open past its grace.
     let mut undrained = app_http_law_http()
     undrained.drain_ms = 0u64
-    let mut next = app_http_law_config(c, r, tasks, n, app_http_law_app(undrained))
+    let mut next = app_http_law_config(c, r, tasks, n, app_http_law_app(undrained), trace_sink)
     next.place = code.describe(stream_close_place)
     let again = result.unwrap(fixture.start(take next, 5000u64))
     let next_addr = app_http_law_addr(again)

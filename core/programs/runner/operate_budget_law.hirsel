@@ -6,17 +6,17 @@ fn empty_schema(mut d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) -> PlaceConfig[(),
-    (), ()] {
+fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
     let mut session_sizes = wire_defaults(65536u64, std.http_origin.native_origin())
     session_sizes.n_pool = 4194304u64
     PlaceConfig(startup: None, backing: take disk, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(empty_place), n_place: 262144u64,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
-        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-        members: None)
+        0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
+        http: None, members: None)
 }
 
 fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, StartError] waits {
@@ -74,9 +74,10 @@ fn open_sized_place(take config: PlaceConfig[(), (), ()], work_bytes: u64) -> Re
     }
 }
 
-fn bucket_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net) -> PlaceConfig[(), (), ()] {
+fn bucket_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    PlaceConfig[(), (), ()] {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("budget fixture")), "mac"))
-    capture_budget_config(c, r, tasks, n, "http://127.0.0.1:1", key)
+    capture_budget_config(c, r, tasks, n, "http://127.0.0.1:1", key, trace_sink)
 }
 
 fn budget_adopt_auth() -> store.ClaimAuth {
@@ -87,14 +88,14 @@ fn budget_adopt_auth() -> store.ClaimAuth {
     store.ClaimAuth(expect: None, attempt: take attempt, class: Adopt)
 }
 
-fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String,
-    key: Secret) -> PlaceConfig[(), (), ()] {
+fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
+    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
     let bucket = BucketBacking(net: n, place: std.object.Bucket(endpoint: string.from(endpoint),
         aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Path),
         credentials: std.cred.from_secret("access", secret.share(key), ""),
         lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(budget_adopt_auth()))
-    let mut config = budget_config(bucket_backing(take bucket), c, r, tasks, n)
+    let mut config = budget_config(bucket_backing(take bucket), c, r, tasks, n, trace_sink)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
@@ -186,8 +187,9 @@ fn bucket_budget_store(config: PlaceConfig[(), (), ()]) -> u64 {
     store.planned_bytes(plan)
 }
 
-fn exercise_bucket_budget(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
-    let config = bucket_budget_config(c, r, tasks, n)
+fn exercise_bucket_budget(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), String] waits {
+    let config = bucket_budget_config(c, r, tasks, n, trace_sink)
     let store_bytes = bucket_budget_store(config)
     let root = keyed_budget_runner_bytes() + store_bytes
     let exact = task.spawn(tasks, bytes root, take config, bucket_budget_at_limit)
@@ -198,8 +200,8 @@ fn exercise_bucket_budget(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(
     } else {
         return Error("L60: exact Bucket root must be admitted")
     }
-    let short = task.spawn(tasks, bytes (root - 1), bucket_budget_config(c, r, tasks, n),
-        bucket_budget_at_limit)
+    let short = task.spawn(tasks, bytes (root - 1), bucket_budget_config(c, r, tasks, n,
+        trace_sink), bucket_budget_at_limit)
     match task.join(take short) {
         Ok(Error(Full(cap))) if cap.requested == root && cap.available == root - 1 => Ok(()),
         _ => Error("L60: Bucket limit refusal must name the root requirement"),
@@ -247,7 +249,8 @@ fn refused_bucket_place(take config: PlaceConfig[(), (), ()]) -> Result[Ended, S
     take ended
 }
 
-fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
+fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), String] waits {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("bucket fixture")), "kdf"))
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
@@ -257,8 +260,8 @@ fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
     let server = task.spawn(tasks, bytes 524288u64, (take listener, std.sim.s3.Loopback(
         bucket: "bucket", access_key: "access", aws_region: "us-east-1", root: secret.share(key),
         exists_status: 412u16, max_body: 65536u64), c), budget_bucket_server)
-    let id = seed_budget_bucket(capture_budget_config(c, r, tasks, n, endpoint, key))?
-    let mut stale = capture_budget_config(c, r, tasks, n, endpoint, key)
+    let id = seed_budget_bucket(capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink))?
+    let mut stale = capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink)
     stale.selection = Current(2u64)
     let root = keyed_budget_runner_bytes() + bucket_budget_store(stale)
     let refused = task.spawn(tasks, bytes root, take stale, refused_bucket_place)
@@ -286,20 +289,20 @@ fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
     Ok(())
 }
 
-fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Result[(),
+fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net, Telemetry)) -> Result[(),
     String] waits {
-    let (d, c, r, tasks, n) = take grants
+    let (d, c, r, tasks, n, trace_sink) = take grants
     if runtime.root_limit() != 67108864u64 {
         return Error("L60: executable limit")
     }
     let expected_share = runtime.root_limit() - keyed_budget_runner_bytes()
-    let memory = budget_config(memory_backing(), c, r, tasks, n)
+    let memory = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     let (_, share, memory_total, _, _) = place_store(memory) ?=> |problem| start_text(problem)
     if share != expected_share || memory_total != expected_share {
         return Error("L60: Memory share")
     }
     open_sized_place(take memory, 0u64)?
-    let disk = budget_config(temp_backing(d), c, r, tasks, n)
+    let disk = budget_config(temp_backing(d), c, r, tasks, n, trace_sink)
     let (disk_sizes, disk_share, disk_total, _, _) = place_store(disk) ?=> |problem| start_text(
         problem)
     let disk_plan = result.unwrap(store.planned(Directory, expected_share, disk.sizes))
@@ -328,13 +331,13 @@ fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64)
 /// bug: A persistent writer sized from the original task limit consumes a live executor's grant.
 /// oracle: RUNNER-SPEC §12.1. Each extra byte available beyond the Runner reservation funds one byte of the Directory grant, and the executor can spend its own allowance at Ready.
 @test
-fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
-    (), String] waits {
+fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     // The executor reserves its work before operate. It spends that allowance at Ready,
     // while the Directory writer and the serving task are both live.
-    let config = budget_config(disk_backing(directory), c, r, tasks, n)
+    let config = budget_config(disk_backing(directory), c, r, tasks, n, trace_sink)
     let work = 16777216u64
     let available = 67108864u64
     let smaller = default_disk_share_with_room(config, available)
@@ -349,15 +352,16 @@ fn default_disk_share_funds_executor(d: Dir, c: Clock, r: Random, tasks: Tasks, 
 }
 
 @test
-fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     // Keep the local executable at 64 MiB. Bucket's exact grant and the
     // loopback peer instead draw on the enclosing test's reservation.
-    let local = task.spawn(tasks, bytes 67108864u64, (d, c, r, tasks, n), exercise_local_budgets)
+    let local = task.spawn(tasks, bytes 67108864u64, (d, c, r, tasks, n, trace_sink),
+        exercise_local_budgets)
     result.unwrap(task.join(take local))?
-    exercise_bucket_budget(c, r, tasks, n)?
-    exercise_bucket_capture(c, r, tasks, n)?
-    let low = budget_config(memory_backing(), c, r, tasks, n)
+    exercise_bucket_budget(c, r, tasks, n, trace_sink)?
+    exercise_bucket_capture(c, r, tasks, n, trace_sink)?
+    let low = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     // Two MiB fund the resident and keep. The two 45,352-byte head grants
     // and the 8,192-byte walk belong to the writer.
     let minimum = 2 * 1048576u64 + 2 * 45352u64 + 8192u64
@@ -388,8 +392,8 @@ fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId)
 }
 
 fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
-    d: Dir) -> PlaceConfig[(), (), ()] {
-    let mut config = capture_budget_config(c, r, tasks, n, endpoint, key)
+    d: Dir, trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
+    let mut config = capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink)
     let Bucket(take backing, _) = replace(mut config.backing, memory_backing()) else {
         fail("Bucket restart fixture has no backing")
     }
@@ -400,8 +404,9 @@ fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: Str
 }
 
 fn cold_budget_backing(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
-    cache: Option[Dir]) -> BucketBacking {
-    let PlaceConfig(backing: take source, ..) = capture_budget_config(c, r, tasks, n, endpoint, key)
+    cache: Option[Dir], trace_sink: Telemetry) -> BucketBacking {
+    let PlaceConfig(backing: take source, ..) = capture_budget_config(c, r, tasks, n, endpoint, key,
+        trace_sink)
     let Bucket(take backing, _) = take source else {
         fail("expected a Bucket backing")
     }
@@ -427,7 +432,7 @@ fn tiered_fixture_source(opening: store.Opening) -> store.Opening {
 }
 
 fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String,
-    key: Secret) -> Result[(), String] waits {
+    key: Secret, trace_sink: Telemetry) -> Result[(), String] waits {
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(182375272u64)
     sizes.pack_bytes = Some(65536u64)
@@ -449,7 +454,7 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     store.release_export(mut parent, attempt)
     result.unwrap(store.close(take parent))
     let BucketBacking(place: take place, credentials: take credentials, lanes: lanes, op_ms: op_ms,
-        ..) = cold_budget_backing(c, r, tasks, n, endpoint, key, None)
+        ..) = cold_budget_backing(c, r, tasks, n, endpoint, key, None, trace_sink)
     let mut dst = result.unwrap(std.object.start(n, tasks, take place, take credentials, None,
         System, c, r, lanes, std.clock.deadline_after_ms(host.mono_ns(c), op_ms)))
     let child = result.unwrap(store.restore_to_bucket(tasks, StampedBackup(backup), mut dst,
@@ -462,7 +467,7 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     options.expect = Some(child.child)
     let mounts: Inline[Option[Dir], 2] =[None, Some(d)]
     for cache in mounts {
-        let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache)
+        let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache, trace_sink)
         let db = open_bucket(take backing, options, tasks, c, r, false) ?=> |problem| start_text(
             backing_start_error(take problem))
         let mut owned = take db
@@ -494,8 +499,8 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
 }
 
 @test
-fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
-    Result[(), String] waits {
+fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let key = result.unwrap(secret.seal(clone(string.as_bytes("bucket restart fixture")), "kdf"))
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
@@ -505,7 +510,8 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
         exists_status: 412u16, max_body: 65536u64), c), budget_bucket_server)
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(std.dir.create_temp(d, mut leaf))
-    let id = seed_budget_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir))?
+    let id = seed_budget_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir,
+        trace_sink))?
     let cache = result.unwrap(std.dir.narrow(dir, "objects-cache"))
     let mut pack_found = false
     let mut listing: List[std.dir.Entry] = list.new()
@@ -516,18 +522,18 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     if !pack_found {
         return Error("Bucket cut did not fill the cache")
     }
-    reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir), id)?
+    reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir, trace_sink), id)?
     result.unwrap(std.dir.remove_all(dir, "objects-cache"))
-    reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir), id)?
-    restored_publisher_rows(dir, c, r, tasks, n, endpoint, key)?
+    reopen_cached_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir, trace_sink), id)?
+    restored_publisher_rows(dir, c, r, tasks, n, endpoint, key, trace_sink)?
     result.unwrap(std.dir.remove_all(d, leaf))
     let _ = task.cancel_join(take server)
     Ok(())
 }
 
 @test
-fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
-    Result[(), ()] waits {
+fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
     let mut genesis = store.default_settings()
@@ -535,7 +541,7 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
     let db = result.unwrap(store.open(tasks, directory, c, r, store.writer_opening(Directory,
         67108864, genesis)))
     result.unwrap(store.close(take db))
-    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
+    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n, trace_sink)
     let data =
         b"operator.Settings(store_template: Some(Settings(checkpoint_bytes: Some(1048576), journal_limit: Some(2000000))), stores: Some([(\"orders\", Settings(journal_limit: Some(1376336)))]))"
     let mut input_limits = recovery_settings_limits()
@@ -573,11 +579,11 @@ fn serve_default_disk(take config: PlaceConfig[(), (), ()]) -> Result[(), String
 /// bug: the host had to guess the child grant for a Directory with the default wire pool.
 /// oracle: the host pays the derived child allowance, and both the serving and Store tasks reach Ready.
 @test
-fn default_disk_open(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn default_disk_open(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), String] waits {
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(d, mut leaf))
-    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n)
+    let mut cfg = budget_config(disk_backing(directory), c, r, tasks, n, trace_sink)
     cfg.session = wire_defaults(65536, std.http_origin.native_origin())
     let allowance = operate_task_bytes(cfg) ?=> |e| start_text(e)
     let running = task.spawn(tasks, bytes allowance, take cfg, serve_default_disk)
@@ -608,8 +614,9 @@ fn insufficient_operate(take cfg: PlaceConfig[(), (), ()]) -> StartError waits {
 /// oracle: the refusing grant travels through join. The wire reservation grows by the pool
 /// delta. The Memory writer needs its 1 MiB resident, 1 MiB keep, two directory banks and walk.
 @test
-fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
-    let mut child_cfg = budget_config(memory_backing(), c, r, tasks, n)
+fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), String] waits {
+    let mut child_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     child_cfg.session.n_pool = 33554432
     let child = task.spawn(tasks, bytes 16777216, take child_cfg, insufficient_operate)
     let problem = result.unwrap(task.join(take child))
@@ -622,7 +629,7 @@ fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         "bytes argument of task.spawn")) {
         return Error(start_text(problem))
     }
-    let mut root_cfg = budget_config(memory_backing(), c, r, tasks, n)
+    let mut root_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     root_cfg.session = wire_defaults(65536, std.http_origin.native_origin())
     let root_failure = insufficient_operate(take root_cfg)
     let Full(root) = view root_failure else {
@@ -634,7 +641,7 @@ fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         root_failure), 0, "build.root_limit")) {
         return Error(start_text(root_failure))
     }
-    let scoped_cfg = budget_config(memory_backing(), c, r, tasks, n)
+    let scoped_cfg = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     let lexical = result.unwrap(bound bytes 3145728 {
         insufficient_operate(take scoped_cfg)
     })
@@ -645,7 +652,7 @@ fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         lexical), 0, "bound bytes argument")) {
         return Error(start_text(lexical))
     }
-    let mut tiny = budget_config(memory_backing(), c, r, tasks, n)
+    let mut tiny = budget_config(memory_backing(), c, r, tasks, n, trace_sink)
     tiny.place = code.describe(exhaust_registration)
     tiny.n_place = 65536
     let error = insufficient_operate(take tiny)

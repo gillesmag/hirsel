@@ -549,8 +549,8 @@ type Running {
 // The Place over `backing`, drawing its keys from the virtual stream `stream`.
 fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, r: Random,
     tasks: Tasks, n: Net, carrier: Sender[certs.Exchange], dns: Sender[certs.DnsExchange],
-    config: certs.Config, stream: u64) -> runner.PlaceConfig[certs.Grants, certs.Tables,
-    certs.Seed] {
+    config: certs.Config, stream: u64, trace_sink: Telemetry) -> runner.PlaceConfig[certs.Grants,
+    certs.Tables, certs.Seed] {
     let kek = match secret.seal(string.into_bytes("0123456789abcdef0123456789abcdef"), "wrap") {
         Ok(take sealed) => take sealed,
         Error(_) => fail("certs law: no KEK"),
@@ -567,7 +567,8 @@ fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, 
         carrier: channel.sender(dns), clock: c)))
     let seed = certs.Seed(carrier: channel.sender(carrier), dns: take grants, keks: take keks,
         random: provide.random(stream), clock: c, config: clone(config))
-    let mut settings = match certs.place_config(take backing, sizes, take seed, c, r, tasks, n) {
+    let mut settings = match certs.place_config(take backing, sizes, take seed, c, r, tasks, n,
+        trace_sink) {
         Ok(take made) => take made,
         Error(KekMissing()) => fail("certs law: the Place refused its KEK"),
     }
@@ -576,11 +577,11 @@ fn settings_over(take backing: runner.Backing, sizes: store.Settings, c: Clock, 
 }
 
 fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
-    certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config) -> runner.PlaceConfig[
-    certs.Grants, certs.Tables, certs.Seed] {
+    certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config, trace_sink: Telemetry) ->
+    runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed] {
     let options = runner.triggers.law_options()
     settings_over(runner.disk_backing(dir), options.settings, c, r, tasks, n, carrier, dns, config,
-        7u64)
+        7u64, trace_sink)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables,
@@ -836,7 +837,7 @@ fn arrival_within(ca_inbox: Receiver[certs.Exchange], dns_inbox: Receiver[certs.
 // Place over the same Store then runs to issuance. Over DNS-01 the requests to the DNS
 // provider are numbered and cut alike. Returns how many requests the carriers saw.
 fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: acme.Challenge,
-    take cut: Option[Cut]) -> u64 waits {
+    take cut: Option[Cut], trace_sink: Telemetry) -> u64 waits {
     let dir = fresh_dir(parent)
     name_it(dir, c, r, tasks, challenge)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
@@ -846,7 +847,8 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
     let mut model = ca(r, true, None)
     model.dns01 = challenge == Dns01
     let mut zone = Dns(made: 0u64, records: list.new(), violation: None)
-    let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
+    let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config,
+        trace_sink))
     let mut pending = take cut
     let mut unsent: Option[Again] = None
     let mut seen = 0u64
@@ -900,7 +902,8 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
             }
             stop_place(take place)
             let _ = take arrived
-            let again = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
+            let again = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config,
+                trace_sink))
             place = take again
             within = 20000u64
             continue
@@ -974,15 +977,18 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
 // marked ready only while its record is at the provider, no record is created twice or
 // deleted when absent, and none is left once the authorisation settles.
 @test
-fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     let mut kinds: List[acme.Challenge] = list.new()
     list.push(mut kinds, Http01)
     list.push(mut kinds, Dns01)
     for challenge in kinds {
-        let requests = issuance(d, c, r, tasks, n, challenge, None)
+        let requests = issuance(d, c, r, tasks, n, challenge, None, trace_sink)
         for at in 0u64 .. requests {
-            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Request)))
-            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Reply)))
+            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Request)),
+                trace_sink)
+            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Reply)),
+                trace_sink)
         }
     }
     Ok(())
@@ -992,11 +998,11 @@ fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result
 // refused, it answers Unsent, and the Place's next request to the CA is the same request,
 // not the lookup a doubtful one takes. The issuance then completes with one account.
 @test
-fn certs_unsent_sends_again(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
-    let requests = issuance(d, c, r, tasks, n, Http01, None)
+fn certs_unsent_sends_again(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    let requests = issuance(d, c, r, tasks, n, Http01, None, trace_sink)
     for at in 0u64 .. requests {
-        let _ = issuance(d, c, r, tasks, n, Http01, Some(Cut(at: at, loss: Unreached)))
+        let _ = issuance(d, c, r, tasks, n, Http01, Some(Cut(at: at, loss: Unreached)), trace_sink)
     }
     Ok(())
 }
@@ -1090,7 +1096,8 @@ type Move: key = Unsent | Delivered
 
 // One issuance of NAME on one bucket by two hosts. Every request either host hands its
 // carrier reaches the model CA, except the one `Unsent` drops.
-fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool waits {
+fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move, trace_sink: Telemetry) ->
+    bool waits {
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "certs-law-bucket-secret-key-00000")), "kdf"))
@@ -1106,7 +1113,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
     let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
         1u64)
     found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused,
-        dns, law_config(), 7u64))
+        dns, law_config(), 7u64, trace_sink))
     let _ = take closed
     name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
     let (to_first, from_first): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
@@ -1116,7 +1123,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
     let config = law_config()
     let mut model = ca(r, true, None)
     let first = start_place(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r,
-        tasks, n, to_first, dns, config, 7u64))
+        tasks, n, to_first, dns, config, 7u64, trace_sink))
     let mut seen = 0u64
     let mut outside: Option[certs.Exchange] = None
     loop {
@@ -1142,13 +1149,13 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
     let second = match how {
         Unsent => {
             let opened = start_place(tasks, settings_over(bucket(n, r, endpoint, key),
-                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64))
+                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64, trace_sink))
             let _ = take x
             take opened
         },
         Delivered => {
             let opened = start_place(tasks, settings_over(bucket(n, r, endpoint, key),
-                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64))
+                bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64, trace_sink))
             let replied = serve(mut model, x, r, host.mono_ns(c))
             let _ = channel.send(x.reply, Replied(take replied))
             take opened
@@ -1212,17 +1219,17 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
 // each step at most once, no lookup changes the CA, the host that lost the claim hands
 // its carrier nothing more, and the order issues exactly the chain that is served.
 @test
-fn certs_one_sender_two_hosts(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
+fn certs_one_sender_two_hosts(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let _ = d
     for at in 0u64 .. 64u64 {
-        if !moved(c, r, tasks, n, at, Unsent) {
+        if !moved(c, r, tasks, n, at, Unsent, trace_sink) {
             if at == 0u64 {
                 fail("certs law: the issuance sent no request")
             }
             return Ok(())
         }
-        let _ = moved(c, r, tasks, n, at, Delivered)
+        let _ = moved(c, r, tasks, n, at, Delivered, trace_sink)
     }
     fail("certs law: the issuance did not end")
 }
@@ -1321,8 +1328,8 @@ fn bucket_objects(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, k
 // that shows the search reads what the Place wrote for these very keys. Catches a key
 // written unwrapped.
 @test
-fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
+fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let _ = d
     let mut drawn: Bytes = list.with_capacity(64u64)
     host.random(provide.random(KEY_STREAM), mut drawn)
@@ -1359,12 +1366,12 @@ fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
         1u64)
     found(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c, r, tasks, n, unused,
-        dns, law_config(), KEY_STREAM))
+        dns, law_config(), KEY_STREAM, trace_sink))
     let _ = take closed
     name_in(open_bucket(n, tasks, c, r, endpoint, key), Http01)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
     let running = start_place(tasks, settings_over(bucket(n, r, endpoint, key), bucket_sizes(), c,
-        r, tasks, n, carrier, dns, law_config(), KEY_STREAM))
+        r, tasks, n, carrier, dns, law_config(), KEY_STREAM, trace_sink))
     // The first request is handed over only after its `Started` is durable (CERT-2).
     let asked = receive_within(inbox, c, 20000u64)
     stop_place(take running)
@@ -1402,7 +1409,8 @@ const ORDERS: u64 = 5u64
 // oracle: nothing arrives before the Retry-After the CA gave, and the new orders it
 // counted fit the budget of PER_WINDOW per WINDOW_MS over the time the run took.
 @test
-fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
     let dir = fresh_dir(d)
     name_it(dir, c, r, tasks, Http01)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
@@ -1412,7 +1420,8 @@ fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     config.failures = certs.Limit(count: 1000u64, window_ms: 3600000u64)
     let mut model = ca(r, false, Some(RETRY_AFTER_MS))
     let started = host.mono_ns(c)
-    let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
+    let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config,
+        trace_sink))
     while list.len(model.order_times) < ORDERS {
         let Some(take x) = receive_within(inbox, c, 20000u64) else {
             fail("certs law: the Place stopped ordering")

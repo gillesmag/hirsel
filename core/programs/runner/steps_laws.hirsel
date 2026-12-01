@@ -796,8 +796,8 @@ fn law_close(take law: LawDb) -> () waits {
     result.unwrap(store.close(take db))
 }
 
-fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: Stdout) ->
-    bool waits {
+fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: Stdout,
+    trace_sink: Telemetry) -> bool waits {
     let mut law = law_open_at(d, c, r, tasks, phase == "init")
     if phase == "init" {
         let _ = law_signup(mut law)
@@ -817,7 +817,7 @@ fn law_barrier_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out
             triggers: take trigger_tables, ..) = take law
         result.unwrap(stdout.write(out, "ARM"))
         let (take after, at, take response) = runner.journal_attempt_gate(take db, take registered,
-            take handles, trigger_tables, a, wire_key, raw)
+            take handles, trigger_tables, a, wire_key, raw, trace_sink)
         let _ = take after
         if let Error(Poisoned(Other(125))) = response {
             result.unwrap(stdout.write(out, "DONE"))
@@ -919,14 +919,14 @@ fn law_park_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, phase: String, out: S
     once
 }
 
-pub fn journal_steps_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout) ->
-    Result[(), Exit] waits {
+pub fn journal_steps_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     let passed = if scenario == "steps-park" {
         law_park_cut(d, c, r, tasks, phase, out)
     } else {
-        law_barrier_cut(d, c, r, tasks, phase, out)
+        law_barrier_cut(d, c, r, tasks, phase, out, trace_sink)
     }
     if passed {
         Ok(())

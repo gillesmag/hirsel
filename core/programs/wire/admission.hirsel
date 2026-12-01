@@ -260,16 +260,16 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
 
 // launch_server answers --hirsel-describe before any grant is used, so hirsel call
 // can read this place's entries from the executable.
-pub fn main(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(),
-    Exit] waits {
+pub fn main(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.launch_server(a, c, code.describe(place), schema_descriptor(), scoped fn() -> Result[(),
         Exit] waits {
-        serve_place(n, c, random, tasks, a, out)
+        serve_place(n, c, random, tasks, a, out, trace_sink)
     })
 }
 
-fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout) -> Result[(),
-    Exit] waits {
+fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     if let Some(mode) = args.get(a, 0u64) {
         if mode == "faulted_owner_releases_slot" {
             return fault_listener(n, c, tasks, out, false)
@@ -309,7 +309,8 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
         head: take head, post: runner.post(mail))
     let h = task.spawn(tasks, bytes 1073741824u64, take seed, server)
     let _ = runner.place_head(take db, code.describe(place), 1048576u64, schema_descriptor(),
-        take inbox, take mail, tasks, 8388608u64)
+        take inbox, take mail, tasks, 8388608u64, runner.head_telemetry(trace_sink, random,
+        1000000))
     let _ = task.join(take h)
     Ok(())
 }

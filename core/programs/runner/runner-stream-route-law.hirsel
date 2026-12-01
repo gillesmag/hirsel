@@ -41,7 +41,8 @@ fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.htt
 }
 
 @test
-fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     let mut cfg = app_http_law_http()
     cfg.body_max = 512u64
     cfg.handler_bytes = 16384u64
@@ -51,8 +52,8 @@ fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net) -> Re
         stream_law_handler, Some(STREAM_LAW_TOTAL), 65536u64)))
     result.unwrap(std.router.add(mut app.raw, "POST", "/small", http_stream_route(
         stream_law_handler, Some(32u64), 65536u64)))
-    let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app),
-        5000u64))
+    let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app,
+        trace_sink), 5000u64))
     let addr = app_http_law_addr(served)
     let req = std.http_client.Request(method: "POST", target: "/transfer", headers: list.new(),
         body: Chunked)

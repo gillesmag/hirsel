@@ -30,8 +30,8 @@ fn local_law_caller() -> Caller {
     store.Caller(issuer: 9u8, subject: b"place")
 }
 
-fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Sender[RoomHandle]) ->
-    PlaceConfig[(), (), ()] {
+fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Sender[RoomHandle],
+    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
@@ -40,9 +40,9 @@ fn local_law_place(c: Clock, random: Random, tasks: Tasks, net: Net, take to: Se
         selection: Current(0u64), place: code.describe(local_law_entries), n_place: 1048576u64,
         schema: code.describe(empty_schema), session: config, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
-        0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
-        wire: None, grants: None, triggers: None, idle: None, http: None, members: Some(
-        local_members(local_law_caller(), take to)))
+        0u16)), net, tasks, clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: Some(local_members(local_law_caller(), take to)))
 }
 
 fn local_law_arg(n: u32) -> Bytes {
@@ -103,10 +103,10 @@ fn local_law_admitted(mut m: LocalMember) -> Option[u32] waits {
 }
 
 @test
-fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] waits {
+fn local_member_publishes_without_session(c: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
     let (to, handles): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
-    let running = fixture.start(local_law_place(c, random, tasks, net, take to),
+    let running = fixture.start(local_law_place(c, random, tasks, net, take to, trace_sink),
         5000u64) ?=> |_| 1u64
     let handle = channel.receive(handles) ?=> |_| 2u64
     let keys = result.unwrap(fixture.entry_keys(code.describe(local_law_entries)))

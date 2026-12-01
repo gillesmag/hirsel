@@ -62,17 +62,18 @@ fn check_cut(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Er
 }
 
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    run_with(code.describe(schema), n, directory, c, random, tasks, a, process, errors)
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+    run_with(code.describe(schema), n, directory, c, random, tasks, a, process, errors, trace_sink)
 }
 
 pub fn indexed(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     if args.get(a, 0) == Some("seed-index") {
         seed_index(directory, c, random, tasks) ?=> |_| Exit(status: 1u8)
         return Ok(())
     }
-    run_with(code.describe(indexed_schema), n, directory, c, random, tasks, a, process, errors)
+    run_with(code.describe(indexed_schema), n, directory, c, random, tasks, a, process, errors,
+        trace_sink)
 }
 
 fn seed_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
@@ -97,7 +98,7 @@ fn seed_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Err
 
 fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Error]], n: Net,
     directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
-    errors: Stderr) -> Result[(), Exit] waits {
+    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     if args.get(a, 0) == Some("check-cut") {
         check_cut(binding, directory, c, random, tasks) ?=> |_| Exit(status: 1u8)
         return Ok(())
@@ -111,9 +112,9 @@ fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Err
             selection: take selected, place: code.describe(place), n_place: 1048576,
             schema: binding, session: runner.wire_defaults(65536, std.http_origin.native_origin()),
             max_sessions: 4, proxies: list.new(), publisher_bytes: Some(67108864), listen: Tcp(Addr(
-            ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(
-            lag_ms: 0, grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None,
-            http: None, members: None)
+            ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks, clock: c, random,
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0, grace_ms: 5000), wire: None,
+            grants: None, triggers: None, idle: None, http: None, members: None)
         Ok(take config)
     }, scoped fn(take config: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {

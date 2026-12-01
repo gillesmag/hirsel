@@ -209,8 +209,8 @@ fn window_probe(take p: WindowProbe) -> (PublisherInbox, Receiver[WireEvent], bo
 
 type WindowCase = Ordered | Revoked | FailedSync | CountWindow | ByteWindow
 
-fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> Result[(),
-    String] waits {
+fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
     let opening = store.writer_opening(Directory, 134217728u64, store.default_settings())
@@ -250,7 +250,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
         out: take publish_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
     let first = store.StreamId(t: store.keyed_time(hd.db), n: 11u64)
     let second = store.StreamId(t: first.t, n: 12u64)
     let (to, calls_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
@@ -494,25 +494,26 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
 }
 
 @test
-fn event_window_ack_visibility(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    window_trial(d, c, r, tasks, Ordered)
+fn event_window_ack_visibility(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), String] waits {
+    window_trial(d, c, r, tasks, Ordered, trace_sink)
 }
 
 @test
-fn event_window_revoke(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
-    window_trial(d, c, r, tasks, Revoked)
+fn event_window_revoke(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[
+    (), String] waits {
+    window_trial(d, c, r, tasks, Revoked, trace_sink)
 }
 
 @test
-fn event_window_failed_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    window_trial(d, c, r, tasks, FailedSync)
+fn event_window_failed_suffix(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), String] waits {
+    window_trial(d, c, r, tasks, FailedSync, trace_sink)
 }
 
 @test
-fn event_window_backpressure(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    window_trial(d, c, r, tasks, CountWindow)?
-    window_trial(d, c, r, tasks, ByteWindow)
+fn event_window_backpressure(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), String] waits {
+    window_trial(d, c, r, tasks, CountWindow, trace_sink)?
+    window_trial(d, c, r, tasks, ByteWindow, trace_sink)
 }

@@ -72,7 +72,8 @@ fn corpus_install(mut db: store.Db) -> Result[Hd, store.Error] waits {
 
 // One place on a fresh memory Store under the seeded world: place_head on this task and the
 // case's driver as a task holding a Store reader and the branch head.
-fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String waits {
+fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits, trace_sink: Telemetry) ->
+    String waits {
     let (take world, c) = std.sim.world.new(CORPUS_SEED, 0u64, CORPUS_WALL_MS)
     let r = provide.random(CORPUS_SEED)
     let (n, take port) = provide.net(bytes 65536u64)
@@ -92,7 +93,8 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String wai
     let seed = Corpus(d: take d, head: take followed, rows: take reader, data: clone(handles.t))
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
-        take inbox, take mail, tasks, 1048576u64)
+        take inbox, take mail, tasks, 1048576u64, runner.HeadTelemetry(t: trace_sink,
+        ids: runner.trace_ids(1, 1, 1000000)))
     let drove = task.join(take driving)
     task.cancel(mut network)
     let _ = task.join(take network)
@@ -855,13 +857,13 @@ fn corpus_drive(take c: Corpus) -> String waits {
     text
 }
 
-pub fn client_corpus(tasks: Tasks) -> String waits {
-    corpus_served(tasks, corpus_drive)
+pub fn client_corpus(tasks: Tasks, trace_sink: Telemetry) -> String waits {
+    corpus_served(tasks, corpus_drive, trace_sink)
 }
 
 @test
-fn client_corpus_agrees_with_store(tasks: Tasks) -> Result[(), ()] waits {
-    if string.byte_len(client_corpus(tasks)) == 0u64 {
+fn client_corpus_agrees_with_store(tasks: Tasks, trace_sink: Telemetry) -> Result[(), ()] waits {
+    if string.byte_len(client_corpus(tasks, trace_sink)) == 0u64 {
         return Error(())
     }
     Ok(())

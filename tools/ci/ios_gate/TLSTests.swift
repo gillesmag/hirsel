@@ -86,7 +86,7 @@ final class TLSTests: XCTestCase {
                 rules.append("Tls hirsel-ci.test,wrong.test,localhost \(port)-\(port) System")
                 rules.append("Tls hirsel-ci.test,wrong.test,localhost \(port)-\(port) Roots=sha256:\(pin)")
             }
-            return "Clock\nRandom\nTasks\nStderr\nNet=" + rules.joined(separator: ";")
+            return "Clock\nRandom\nTelemetry\nTasks\nStderr\nNet=" + rules.joined(separator: ";")
         }
     }
 }

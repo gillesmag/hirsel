@@ -53,17 +53,18 @@ fn small_options() -> store.Opening {
 }
 
 fn small_run(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
-    Capacity], take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    LocalRun waits {
+    Capacity], take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> LocalRun waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     start_local_with(dir, take dir_name, make, 60000u64, SMALL_PLACE_BUDGET, take options, clock,
-        random, tasks, net)
+        random, tasks, net, trace_sink)
 }
 
 pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
-    let short = small_run(parent, small_dialed_place, small_options(), clock, random, tasks, net)
+    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+    let short = small_run(parent, small_dialed_place, small_options(), clock, random, tasks, net,
+        trace_sink)
     let refusal = match local.route(short.door, A) {
         Error(Failed(take why)) => take why,
         _ => return Error("expected the 512 KiB pool to refuse the default call window"),
@@ -77,7 +78,8 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
     let frame = runner.wire_socket_frame_floor()
     options.settings.limits = Some(store.StoreLimits(frame: frame + store.types.LIMIT_FRAME_ROOM,
         value: frame, meta: 65536u64))
-    let run = small_run(parent, funded_small_place, take options, clock, random, tasks, net)
+    let run = small_run(parent, funded_small_place, take options, clock, random, tasks, net,
+        trace_sink)
     let held = match local.route(run.door, A) {
         Ok(take lease) => take lease,
         Error(Full) => {
@@ -116,7 +118,7 @@ pub fn law_local_small_place_budget(parent: Dir, clock: Clock, random: Random, t
 }
 
 @test
-fn test_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
-    law_local_small_place_budget(parent, clock, random, tasks, net)
+fn test_local_small_place_budget(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    law_local_small_place_budget(parent, clock, random, tasks, net, trace_sink)
 }

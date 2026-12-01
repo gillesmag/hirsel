@@ -178,7 +178,7 @@ if __name__ == "__main__":
             for artifact, entry in [(release, "main"), (indexed, "indexed")]:
                 subprocess.run([compiler, "build", package, "--backend", "llvm", "--entry", f"hirsel.ai/recovery_drill@1/main/{entry}",
                                 "--grant", "Net=Listen 127.0.0.1/32 0-65535", "--dir", "/proc/self/cwd",
-                                "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
+                                "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks",
                                 "--grant", "Process", "--grant", "Stderr", '--set', 'build.root_limit=2147483648',
                                 "-o", artifact], cwd=root, check=True)
         check_index_repair(compiler, indexed, root)

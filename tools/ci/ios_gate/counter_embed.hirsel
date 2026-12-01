@@ -13,7 +13,7 @@ fn place(mut registry: runner.Registry[(), store.Table[u64, u64]]) -> Result[(),
 }
 
 pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,
-    random: Random, tasks: Tasks, net: Net) -> Result[(), Exit] waits {
+    random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
     let register = code.describe(place)
     let declare = code.describe(counter.schema)
     runner.main(args, process, errors, tasks, clock, register, declare, scoped fn() -> Result[
@@ -27,7 +27,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             n_place: 16777216u64, schema: declare, session: session, max_sessions: 1u64,
             proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(Addr(ip: V4(127, 0,
             0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
             idle: None, http: None, members: None)
         Ok(take config)

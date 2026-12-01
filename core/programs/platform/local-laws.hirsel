@@ -52,8 +52,9 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
         n_place: N_PLACE, schema: schema_fn, session: local_wire(), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: supplied.net, tasks: supplied.tasks, clock: supplied.clock,
-        random: supplied.random, stop: stop, wire: Some(local_test_wire()), grants: Some(
-        local_test_bind_grants()), triggers: None, idle: None, http: None, members: None)
+        random: supplied.random, telemetry: supplied.telemetry, stop: stop, wire: Some(
+        local_test_wire()), grants: Some(local_test_bind_grants()), triggers: None, idle: None,
+        http: None, members: None)
 }
 
 // A place that stops at once.
@@ -83,45 +84,46 @@ const A: u64 = 0u64
 // A host with an in-process launcher and one session `A` on disk, whose children idle out
 // after `idle_ms`.
 fn start_local(parent: Dir, make: fn(take local.Supplied) -> Result[runner.PlaceConfig[(), Hd, ()],
-    Capacity], idle_ms: u64, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    LocalRun waits {
+    Capacity], idle_ms: u64, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> LocalRun waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
-    start_local_in(dir, take dir_name, make, idle_ms, clock, random, tasks, net)
+    start_local_in(dir, take dir_name, make, idle_ms, clock, random, tasks, net, trace_sink)
 }
 
 fn start_local_in(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
     runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, clock: Clock, random: Random,
-    tasks: Tasks, net: Net) -> LocalRun waits {
+    tasks: Tasks, net: Net, trace_sink: Telemetry) -> LocalRun waits {
     // One child's charge (RUNNER-SPEC §13.4 row 7: runner.operate_bytes is what operate
     // spends): operate_bytes of the factory's own config, the Directory writer, the keep
     // and 1 MiB of slack for the child task's own bytes.
     let sized = result.unwrap(make(local.Supplied(name: string.from("a"), tasks: tasks,
-        clock: clock, random: random, net: net)))
+        clock: clock, random: random, net: net, telemetry: trace_sink)))
     let operate = result.unwrap(runner.operate_bytes(sized))
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, disk_options())))
     start_local_sized(dir, take dir_name, make, idle_ms, operate + writer + runner.PLACE_KEEP +
-        1048576u64, clock, random, tasks, net)
+        1048576u64, clock, random, tasks, net, trace_sink)
 }
 
 fn start_local_sized(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
     runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, place_bytes: u64, clock: Clock,
-    random: Random, tasks: Tasks, net: Net) -> LocalRun waits {
+    random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) -> LocalRun waits {
     start_local_with(dir, take dir_name, make, idle_ms, place_bytes, disk_options(), clock, random,
-        tasks, net)
+        tasks, net, trace_sink)
 }
 
 fn start_local_with(dir: Dir, take dir_name: String, make: fn(take local.Supplied) -> Result[
     runner.PlaceConfig[(), Hd, ()], Capacity], idle_ms: u64, place_bytes: u64,
-    take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    LocalRun waits {
+    take options: store.Opening, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> LocalRun waits {
     let (watch, changes): (Sender[local.Change], Receiver[local.Change]) = channel.new(16u64)
     let making: local.Factory[()] = local.factory(make)
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
         place_bytes), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
         host: platform.settings(Some(1u64), Some(idle_ms)))
     let config = local.Config(root: dir, options: take options, factory: take making, seed: (),
-        tasks: tasks, clock: clock, random: random, net: net, watch: Some(take watch))
+        tasks: tasks, clock: clock, random: random, net: net, telemetry: trace_sink, watch: Some(
+        take watch))
     let made = match local.local(local.doorway(), take settings, take config) {
         Ok(take made) => take made,
         Error(Full) => fail("local: refused a valid configuration (Full)"),
@@ -222,9 +224,9 @@ fn change_is_down(changes: Receiver[local.Change]) -> bool {
 // PD1 (§14.9): concurrent first routes to one cold group coalesce into one child. Wrong
 // implementation: each route that finds no Ready child starts one, so two heads run, and
 // the second cannot open the store.
-pub fn law_local_one_head(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
-    let run = start_local(parent, quick_place, 60000u64, clock, random, tasks, net)
+pub fn law_local_one_head(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, quick_place, 60000u64, clock, random, tasks, net, trace_sink)
     let (port_to, ports): (Sender[u16], Receiver[u16]) = channel.new(2u64)
     let (release_to, release_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (second_to, second_from): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -250,9 +252,9 @@ pub fn law_local_one_head(parent: Dir, clock: Clock, random: Random, tasks: Task
 }
 
 @test
-fn test_local_one_head(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
-    if law_local_one_head(parent, clock, random, tasks, net) {
+fn test_local_one_head(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_one_head(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -273,8 +275,8 @@ fn close_a(take door: local.Door) -> bool waits {
 // Wrong implementation: the route is answered with the draining child, whose phase is
 // Draining.
 pub fn law_local_route_during_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> bool waits {
-    let run = start_local(parent, lagged_place, 60000u64, clock, random, tasks, net)
+    net: Net, trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, lagged_place, 60000u64, clock, random, tasks, net, trace_sink)
     let first = match local.route(run.door, A) {
         Ok(take held) => take held,
         Error(_) => fail("local: first route refused")
@@ -299,9 +301,9 @@ pub fn law_local_route_during_unload(parent: Dir, clock: Clock, random: Random, 
 }
 
 @test
-fn test_local_route_during_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), ()] waits {
-    if law_local_route_during_unload(parent, clock, random, tasks, net) {
+fn test_local_route_during_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_route_during_unload(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -312,9 +314,9 @@ fn test_local_route_during_unload(parent: Dir, clock: Clock, random: Random, tas
 // again only after operate has closed the store. Wrong implementation: the launcher
 // reports the end as soon as it asks the child to stop, so the next child finds the store
 // still held.
-pub fn law_local_idle_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
-    let run = start_local(parent, lagged_place, 50u64, clock, random, tasks, net)
+pub fn law_local_idle_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, lagged_place, 50u64, clock, random, tasks, net, trace_sink)
     let first = match local.route(run.door, A) {
         Ok(take held) => take held,
         Error(_) => fail("local: first route refused")
@@ -390,9 +392,9 @@ fn path_in(dir: String, name: String) -> String {
 // by the activated one before any route). Wrong implementation: the start at 0 is
 // refused NotCurrent(Active(1)), the route is refused, and every later start at 0 fails
 // the same way, so the place never serves without an operator.
-pub fn law_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> bool waits {
-    let run = start_local(parent, quick_place, 60000u64, clock, random, tasks, net)
+pub fn law_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, quick_place, 60000u64, clock, random, tasks, net, trace_sink)
     let first = match local.route(run.door, A) {
         Ok(take held) => take held,
         Error(_) => fail("local: first route refused")
@@ -405,7 +407,7 @@ pub fn law_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tas
     // A host reopened on its catalog lists the session and finds it by its key, so the
     // create in start_local_in answers `A` without seeding it again.
     let reopened = start_local_in(dir, string.from(dir_name), quick_place, 60000u64, clock, random,
-        tasks, net)
+        tasks, net, trace_sink)
     let ids = local.listing(reopened.door)
     let relisted = list.len(ids) == 1u64 && ids[0u64] == A
     let LocalRun(local: take closing, ..) = take reopened
@@ -413,7 +415,8 @@ pub fn law_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tas
     let session = local.name_of(A)
     copy_tree(dir, session, "kept")
     result.unwrap(std.dir.remove_all(dir, "host"))
-    let again = start_local_in(dir, take dir_name, quick_place, 60000u64, clock, random, tasks, net)
+    let again = start_local_in(dir, take dir_name, quick_place, 60000u64, clock, random, tasks, net,
+        trace_sink)
     // The host keeps the session's workdir open, so the crash's store replaces what the
     // directory holds, not the directory.
     empty_tree(dir, session)
@@ -432,9 +435,9 @@ pub fn law_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tas
 }
 
 @test
-fn test_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_local_genesis_recovers(parent, clock, random, tasks, net) {
+fn test_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_genesis_recovers(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -447,12 +450,12 @@ fn test_local_genesis_recovers(parent: Dir, clock: Clock, random: Random, tasks:
 // bytes), so every start of the group is refused for size. Wrong implementation: the
 // launcher reports the refusal to the host but never answers the route, which waits for a
 // child that cannot start (or it is answered with an untyped failure).
-pub fn law_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
+pub fn law_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let run = start_local_sized(dir, take dir_name, quick_place, 60000u64, 1048576u64, clock,
-        random, tasks, net)
+        random, tasks, net, trace_sink)
     let full = match local.route(run.door, A) {
         Error(Full) => true,
         _ => false,
@@ -465,9 +468,9 @@ pub fn law_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Ta
 }
 
 @test
-fn test_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_local_start_full(parent, clock, random, tasks, net) {
+fn test_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_start_full(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -475,9 +478,9 @@ fn test_local_start_full(parent: Dir, clock: Clock, random: Random, tasks: Tasks
 }
 
 @test
-fn test_local_idle_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_local_idle_unload(parent, clock, random, tasks, net) {
+fn test_local_idle_unload(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_idle_unload(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -559,9 +562,9 @@ fn connect_lease(l: local.Lease, tasks: Tasks, net: Net, clock: Clock, random: R
 // PD4 (§14.4, §14.9): a group routed again after an unload keeps its committed writes, and
 // a trigger that came due while it was unloaded runs. Wrong implementation: the next child
 // starts on a fresh store (or a fresh activation), losing the write and the trigger.
-pub fn law_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
-    let run = start_local(parent, keeping_place, 60000u64, clock, random, tasks, net)
+pub fn law_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, keeping_place, 60000u64, clock, random, tasks, net, trace_sink)
     let wanted = kept_keys()
     let first = match local.route(run.door, A) {
         Ok(take held) => take held,
@@ -599,9 +602,9 @@ pub fn law_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: 
 }
 
 @test
-fn test_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_local_reopen_keeps(parent, clock, random, tasks, net) {
+fn test_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_reopen_keeps(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -614,9 +617,9 @@ fn test_local_reopen_keeps(parent: Dir, clock: Clock, random: Random, tasks: Tas
 // inbox is gone), while the new lease's session reads the write the first child
 // committed. Wrong implementation: dials kept per group rather than per child, so the old
 // lease reaches the next child (or the new lease reaches nothing).
-pub fn law_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
-    let run = start_local(parent, keeping_place, 60000u64, clock, random, tasks, net)
+pub fn law_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let run = start_local(parent, keeping_place, 60000u64, clock, random, tasks, net, trace_sink)
     let wanted = kept_keys()
     let first = match local.route(run.door, A) {
         Ok(take held) => take held,
@@ -655,9 +658,9 @@ pub fn law_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Ta
 }
 
 @test
-fn test_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_local_stale_dial(parent, clock, random, tasks, net) {
+fn test_local_stale_dial(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_local_stale_dial(parent, clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -795,15 +798,15 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net) ->
-    runner.PlaceConfig[(), (), ()] {
+fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> runner.PlaceConfig[(), (), ()] {
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Reopen, place: code.describe(budget_place), n_place: 262144u64,
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
-        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
-        members: None)
+        0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
+        http: None, members: None)
 }
 
 type ServeReady: send {
@@ -859,19 +862,19 @@ fn serve_shortfall(take config: runner.PlaceConfig[(), (), ()]) -> Result[runner
 }
 
 @test
-fn test_platform_serve_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn test_platform_serve_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     if runtime.root_limit() != 67108864u64 {
         return Error("L60: executable limit")
     }
-    serve_fits(serve_budget_config(runner.memory_backing(), c, r, tasks, n), tasks)?
-    serve_fits(serve_budget_config(runner.temp_backing(d), c, r, tasks, n), tasks)?
+    serve_fits(serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink), tasks)?
+    serve_fits(serve_budget_config(runner.temp_backing(d), c, r, tasks, n, trace_sink), tasks)?
     // RUNNER-SPEC "Store sizes": the share is the root limit − operate_bytes − the keep
     // (PLACE_KEEP and the Template's n_place), and Store's Shortage at that share is the
     // refusal. An 8 MiB child leaves this config less than a Memory store's floor.
-    let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n)
+    let limited = serve_budget_config(runner.memory_backing(), c, r, tasks, n, trace_sink)
     let sizing = task.spawn(tasks, bytes 8388608u64, serve_budget_config(runner.memory_backing(), c,
-        r, tasks, n), serve_share)
+        r, tasks, n, trace_sink), serve_share)
     let share = result.unwrap(task.join(take sizing))
     let Error(short) = store.planned(Memory, share, store.default_settings()) else {
         return Error("L60: the law's share must be short for a Memory store")
@@ -903,7 +906,7 @@ fn long_key(i: u64) -> Bytes {
 }
 
 pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
+    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
     let making: local.Factory[()] = local.factory(quick_place)
@@ -911,7 +914,7 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
         1048576u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
         host: platform.settings(Some(CREATES), Some(60000u64)))
     let config = local.Config(root: dir, options: disk_options(), factory: take making, seed: (),
-        tasks: tasks, clock: clock, random: random, net: net, watch: None)
+        tasks: tasks, clock: clock, random: random, net: net, telemetry: trace_sink, watch: None)
     let made = match local.local(local.doorway(), take settings, take config) {
         Ok(take made) => take made,
         Error(_) => return Error("local: refused a valid configuration")
@@ -949,7 +952,8 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
         1048576u64), units: Some(1), sessions: Some(1), journal: Some(Standalone),
         host: platform.settings(Some(CREATES - 1), None))
     let reopen = local.Config(root: dir, options: disk_options(), factory: local.factory(
-        quick_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+        quick_place), seed: (), tasks: tasks, clock: clock, random: random, net: net,
+        telemetry: trace_sink, watch: None)
     let capped = match local.local(local.doorway(), take smaller, take reopen) {
         Error(Failed(why)) => why == "host.max_places is below the number of catalog sessions",
         Ok(take running) => {
@@ -973,8 +977,8 @@ pub fn law_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random
 
 @test
 fn test_local_creates_to_max_places(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), String] waits {
-    law_local_creates_to_max_places(parent, clock, random, tasks, net)
+    net: Net, trace_sink: Telemetry) -> Result[(), String] waits {
+    law_local_creates_to_max_places(parent, clock, random, tasks, net, trace_sink)
 }
 
 fn create_shard_session(d: local.Door, key: Bytes) -> u64 waits {
@@ -986,8 +990,8 @@ fn create_shard_session(d: local.Door, key: Bytes) -> u64 waits {
 
 // A waits for B's token without yielding. B waits for a direct request from A
 // and replies with 41. The 42 can only come from concurrent place execution.
-fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let (events, reports): (Client[ProgressEvent], Inbox[ProgressEvent]) = result.unwrap(conn.new(
@@ -997,7 +1001,7 @@ fn local_units_run_together(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: N
         host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.seeded_factory(
         progress_settings, copy_progress), seed: Progress(events: conn.client(events)),
-        tasks: tasks, clock: c, random: r, net: n, watch: None)
+        tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink, watch: None)
     let host = result.unwrap(local.local(local.doorway(), take settings, take cfg))
     let d = local.door(host)
     let b = result.unwrap(local.route(d, create_shard_session(d, b"b")))
@@ -1050,15 +1054,16 @@ fn sized_shard_place(take s: local.Supplied) -> Result[runner.PlaceConfig[(), Hd
 // The large place adds 63 MiB to the small one's charge. The small place
 // already costs over 1 MiB in fixed charges and fits in the 64 MiB share.
 // Thus the large one costs more than 64 MiB and at most 127 MiB.
-fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(2u64 *
         SHARD_SHARE), units: Some(2u64), sessions: Some(1u64), journal: Some(Standalone),
         host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(
-        sized_shard_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+        sized_shard_place), seed: (), tasks: tasks, clock: c, random: r, net: n,
+        telemetry: trace_sink, watch: None)
     let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))
     let d = local.door(made)
     let large = create_shard_session(d, b"large")
@@ -1079,8 +1084,8 @@ fn local_shard_full(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     Ok(())
 }
 
-fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     for expected in["host.max_places", "host.place_bytes", "host.units", "host.sessions",
         "host.backing", "host.journal"] {
         let mut missing = local.Settings(shards: None, backing: Some(DiskBacking),
@@ -1106,7 +1111,7 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
         }
         let cfg_missing = local.Config(root: parent, options: disk_options(),
             factory: local.factory(quick_place), seed: (), tasks: tasks, clock: c, random: r,
-            net: n, watch: None)
+            net: n, telemetry: trace_sink, watch: None)
         match local.local(local.doorway(), take missing, take cfg_missing) {
             Error(Failed(named)) if named == expected => (),
             _ => return Error(string.from(expected)),
@@ -1116,7 +1121,8 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
         SHARD_SHARE), units: Some(0u64), sessions: Some(1u64), journal: Some(Standalone),
         host: platform.settings(Some(1u64), Some(60000u64)))
     let cfg = local.Config(root: parent, options: disk_options(), factory: local.factory(
-        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink,
+        watch: None)
     match local.local(local.doorway(), take settings, take cfg) {
         Error(Failed(field)) if field == "host.units" => (),
         _ => return Error("local: zero units must name host.units"),
@@ -1145,7 +1151,8 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
         SHARD_SHARE), units: Some(1u64), sessions: Some(1u64), journal: Some(Streamed(take plan)),
         host: platform.settings(Some(1u64), Some(60000u64)))
     let cfg_stream = local.Config(root: parent, options: disk_options(), factory: local.factory(
-        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+        quick_place), seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink,
+        watch: None)
     match local.local(local.doorway(), take streamed, take cfg_stream) {
         Error(Failed(field)) if field == "host.journal requires Bucket backing for Streamed" => Ok(
             ()),
@@ -1156,15 +1163,15 @@ fn local_units_zero(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> R
 // §14.9: a route starts only the session it names. Wrong implementation: a host that wakes
 // its co-hosted children together, answers a parked session with its sibling's lease, or
 // ends a serving child when its sibling unloads.
-fn local_sibling_stays_parked(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn local_sibling_stays_parked(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut path = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let root = result.unwrap(host.mkdtemp(parent, mut path))
     let settings = local.Settings(shards: None, backing: Some(DiskBacking), place_bytes: Some(
         134217728u64), units: Some(1u64), sessions: Some(1u64), journal: Some(Standalone),
         host: platform.settings(Some(2u64), Some(60000u64)))
     let cfg = local.Config(root: root, options: disk_options(), factory: local.factory(quick_place),
-        seed: (), tasks: tasks, clock: c, random: r, net: n, watch: None)
+        seed: (), tasks: tasks, clock: c, random: r, net: n, telemetry: trace_sink, watch: None)
     let made = result.unwrap(local.local(local.doorway(), take settings, take cfg))
     let d = local.door(made)
     let a = create_shard_session(d, b"a")
@@ -1210,15 +1217,15 @@ fn local_sibling_stays_parked(parent: Dir, c: Clock, r: Random, tasks: Tasks, n:
 }
 
 @test
-fn test_local_sibling_stays_parked(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
-    local_sibling_stays_parked(d, c, r, tasks, n)
+fn test_local_sibling_stays_parked(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    local_sibling_stays_parked(d, c, r, tasks, n, trace_sink)
 }
 
 @test
-fn test_local_units_run_together(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    String] waits {
-    local_units_zero(d, c, r, tasks, n)?
-    local_shard_full(d, c, r, tasks, n)?
-    local_units_run_together(d, c, r, tasks, n)
+fn test_local_units_run_together(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    local_units_zero(d, c, r, tasks, n, trace_sink)?
+    local_shard_full(d, c, r, tasks, n, trace_sink)?
+    local_units_run_together(d, c, r, tasks, n, trace_sink)
 }

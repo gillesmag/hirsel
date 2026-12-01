@@ -332,16 +332,18 @@ fn drive_repair_delivered(take d: Drive) -> () waits {
     hang(take b)
 }
 
-pub fn law_repair_delivered(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+pub fn law_repair_delivered(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
     if !runner.law_owner_take_wakes() || !runner.law_owner_takes_queued() {
         return false
     }
-    served(c, r, tasks, n, drive_repair_delivered)
+    served(c, r, tasks, n, drive_repair_delivered, trace_sink)
 }
 
 @test
-fn test_repair_delivered(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_repair_delivered(c, r, tasks, n) {
+fn test_repair_delivered(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_repair_delivered(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -474,13 +476,15 @@ fn drive_query_as_caller(take d: Drive) -> () waits {
     hang(take w)
 }
 
-pub fn law_query_as_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_query_as_caller)
+pub fn law_query_as_caller(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_query_as_caller, trace_sink)
 }
 
 @test
-fn test_query_as_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_query_as_caller(c, r, tasks, n) {
+fn test_query_as_caller(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
+    if law_query_as_caller(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -517,39 +521,45 @@ fn drive_query_as_via_caller(take d: Drive) -> () waits {
     hang(take w)
 }
 
-pub fn law_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_query_as_via_caller)
+pub fn law_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_query_as_via_caller, trace_sink)
 }
 
 @test
-fn test_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_query_as_via_caller(c, r, tasks, n) {
+fn test_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_query_as_via_caller(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
     }
 }
 
-pub fn law_publisher_never_blocks(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_publisher_never_blocks)
+pub fn law_publisher_never_blocks(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> bool waits {
+    served(c, r, tasks, n, drive_publisher_never_blocks, trace_sink)
 }
 
 @test
-fn test_publisher_never_blocks(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_publisher_never_blocks(c, r, tasks, n) {
+fn test_publisher_never_blocks(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_publisher_never_blocks(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
     }
 }
 
-pub fn law_subs_wired(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
-    served(c, r, tasks, n, drive_subs_wired)
+pub fn law_subs_wired(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
+    served(c, r, tasks, n, drive_subs_wired, trace_sink)
 }
 
 @test
-fn test_subs_wired(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_subs_wired(c, r, tasks, n) {
+fn test_subs_wired(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(),
+    ()] waits {
+    if law_subs_wired(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -614,9 +624,9 @@ fn clock_tick_commit(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
 /// before the wall clock reaches `expires_at`. A query run on the Snapshot taken before the
 /// expiry still answers "not yet" after the wall clock has passed it, and the Snapshot of
 /// the next commit answers "due".
-pub fn law_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    bool waits {
-    let mut settings = fixture_settings(clock, random, tasks, net, false, false)
+pub fn law_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
+    let mut settings = fixture_settings(clock, random, tasks, net, false, false, trace_sink)
     settings.place = code.describe(clock_place)
     let f = result.unwrap(fixture.start(take settings, 5000u64))
     let mut c = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), None, 5000u64))
@@ -661,9 +671,9 @@ pub fn law_subscription_drops_expired_row(clock: Clock, random: Random, tasks: T
 }
 
 @test
-fn test_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
-    if law_subscription_drops_expired_row(clock, random, tasks, net) {
+fn test_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if law_subscription_drops_expired_row(clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())

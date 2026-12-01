@@ -191,13 +191,13 @@ fn summary(db: store.Db, h: Producer) -> (fanout.Status, outbox.State) waits {
 /// bug: retries repeat a frozen recipient's business write, a stale ack clears a successor, or an out-of-order external write revives an older value.
 /// oracle: receiver account counts and sink version/content, compared to the independent frozen target and publication history across writer reopen.
 @test
-fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) -> Result[(),
-    store.Error] waits {
+fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let producer_dir = directory(root)
     let sink_dir = directory(root)
     let (auth_time, take auth_hand) = provide.clock(0, 1500000)
     let valid = verifier(auth_time)
-    let server = start_receiver(sink_dir, c, r, tasks, net, jwtbind.public_grant(valid))
+    let server = start_receiver(sink_dir, c, r, tasks, net, jwtbind.public_grant(valid), trace_sink)
     let mut db = store.open(tasks, producer_dir, c, r, settings())?
     let h = store.bind_declaration(mut db, Migrate, producer_schema)?
     act(mut db, h, StageNotice)
@@ -272,5 +272,5 @@ fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) ->
         "recipient effects differ from frozen obligations")
     let _ = take auth_hand
     store.close(take sink)?
-    worker_recovery(root, c, r, tasks, net, pa)
+    worker_recovery(root, c, r, tasks, net, pa, trace_sink)
 }

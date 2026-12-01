@@ -234,7 +234,7 @@ fn dev_fixture_print(d: Dir, c: Clock, random: Random, tasks: Tasks, errors: Std
 // The fixture's own actions and describe answer here, then the launches that only work on
 // the store. A host serves through `dev_fixture_serve`.
 pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     if let Some(action) = args.get(a, 0u64) {
         if action == "seed-fixture" {
             dev_fixture_seed(d, c, random, tasks)
@@ -263,22 +263,23 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
     }
     store_place(process, errors, tasks, scoped fn() -> Result[PlaceConfig[DevFixtureGrant,
         DevFixtureTables, ()], MainError] {
-        dev_fixture_config(d, n, c, random, tasks, a)
+        dev_fixture_config(d, n, c, random, tasks, a, trace_sink)
     })
 }
 
 fn dev_fixture_serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
         MainError] waits {
-        let configured = dev_fixture_config(d, n, c, random, tasks, a)?
+        let configured = dev_fixture_config(d, n, c, random, tasks, a, trace_sink)?
         Ok(serve_installed(a, take configured, take stop, result.unwrap(status_root()),
             errors) ?=> Start)
     })
 }
 
-fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args) -> Result[
-    PlaceConfig[DevFixtureGrant, DevFixtureTables, ()], MainError] {
+fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
+    trace_sink: Telemetry) -> Result[PlaceConfig[DevFixtureGrant, DevFixtureTables, ()],
+    MainError] {
     let reg = code.describe(dev_fixture_registration)
     let schema = code.describe(dev_fixture_schema)
     let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(seed: (),
@@ -289,11 +290,11 @@ fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a:
         selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64, schema: schema,
         session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,
         proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0,
-        1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, stop: Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: Some(wire(code.describe(dev_fixture_caller), 4096u64, 65536u64)),
-        grants: Some(take grants), triggers: Some(TriggerConfig(entries: dev_fixture_entries(),
-        author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None, http: None,
-        members: None))
+        1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
+        stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(
+        dev_fixture_caller), 4096u64, 65536u64)), grants: Some(take grants), triggers: Some(
+        TriggerConfig(entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
+        subject: list.new()))), idle: None, http: None, members: None))
 }
 
 pub fn dev_fixture_replay() -> ReplayEntry[DevFixtureGrant, DevFixtureTables] {

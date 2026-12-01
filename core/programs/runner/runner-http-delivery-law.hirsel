@@ -425,13 +425,13 @@ fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
 }
 
 @test
-fn test_l15(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn test_l15(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     l15_timers(tasks)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
-    l15_disk(directory, clock, random, tasks, net, false)
-    l15_disk(directory, clock, random, tasks, net, true)
+    l15_disk(directory, clock, random, tasks, net, false, trace_sink)
+    l15_disk(directory, clock, random, tasks, net, true, trace_sink)
     result.unwrap(std.dir.remove_all(parent, name))
     Ok(())
 }
@@ -684,8 +684,8 @@ fn l15_response(mut client: std.http_client.Connection, number: u64, replayed: b
     }
 }
 
-fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    reopening: bool) waits {
+fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, reopening: bool,
+    trace_sink: Telemetry) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     // Keep the replay fixture's fixed IDs across separate process phases.
     options.settings.stream_retention_ms = Some(18446744073709551615u64)
@@ -702,7 +702,7 @@ fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net
     }
     let started = place_head_selected(take db, selection, code.describe(l15_place),
         HTTP_LAW_PLACE_BYTES, code.describe(http_law_schema), take requests, take publisher_in,
-        tasks, 1048576u64)
+        tasks, 1048576u64, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -713,13 +713,13 @@ fn l15_disk(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net
     }
 }
 
-pub fn l15_process(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    argv: Args) -> Result[(), Exit] waits {
+pub fn l15_process(directory: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, argv: Args,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let phase = option.unwrap(args.get(argv, 0u64))
     if phase != "cut" && phase != "recover" {
         return Error(Exit(status: 2u8))
     }
-    l15_disk(directory, clock, random, tasks, net, phase == "recover")
+    l15_disk(directory, clock, random, tasks, net, phase == "recover", trace_sink)
     Ok(())
 }
 
@@ -837,7 +837,7 @@ fn l15_forward_retire(waiting: Receiver[HeadInput], head: Sender[HeadInput], who
 
 @test
 fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
-    net: Net) -> Result[(), ()] waits {
+    net: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut location = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut location))
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
@@ -853,7 +853,7 @@ fn http_request_retire_after_forward(parent: Dir, clock: Clock, random: Random, 
         retired: take retired_to), l15_retire_drive)
     let started = place_head_selected(take db, Install(fate.none()), code.describe(l15_place),
         HTTP_LAW_PLACE_BYTES, code.describe(http_law_schema), take requests, take publisher_in,
-        tasks, 1048576u64)
+        tasks, 1048576u64, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -941,7 +941,7 @@ fn delivery_carry_drive(take job: DeliveryCarryDrive) waits {
 }
 
 fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net: Net,
-    retention_ms: u64, stage: u8, birth: u64) waits {
+    retention_ms: u64, stage: u8, birth: u64, trace_sink: Telemetry) waits {
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.stream_retention_ms = Some(retention_ms)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
@@ -955,7 +955,7 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
     let work = task.spawn(tasks, bytes 16777216u64, take seed, delivery_carry_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -970,12 +970,13 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
 // unmarked and records nothing, so the SDK resends the same identity after a
 // fresh credential and it commits once.
 @test
-fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
-    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 0u8, host.wall_ms(time))
+    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 0u8, host.wall_ms(time),
+        trace_sink)
     result.unwrap(std.dir.remove_all(d, name))
     let _ = take wall
     Ok(())
@@ -986,17 +987,17 @@ fn http_binding_401_unmarked_records_nothing(d: Dir, random: Random, tasks: Task
 // marked 410. Reopened with retention 10800000 the floor would be absent, but
 // the recorded cutoff keeps the marked 410 instead of a replayed 201.
 @test
-fn http_age_refusal_survives_longer_retention(d: Dir, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn http_age_refusal_survives_longer_retention(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut wall_hand = take wall
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let birth = host.wall_ms(time)
-    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 1u8, birth)
+    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 1u8, birth, trace_sink)
     clock.set_wall(mut wall_hand, 3600100u64)
-    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 2u8, birth)
-    delivery_carry_cycle(dir, time, random, tasks, net, 10800000u64, 2u8, birth)
+    delivery_carry_cycle(dir, time, random, tasks, net, 3600000u64, 2u8, birth, trace_sink)
+    delivery_carry_cycle(dir, time, random, tasks, net, 10800000u64, 2u8, birth, trace_sink)
     result.unwrap(std.dir.remove_all(d, name))
     let _ = take wall_hand
     Ok(())
@@ -1113,8 +1114,8 @@ fn invisible_pump(take job: InvisiblePump) waits {
 // effect, Y evicts X, X's next retry is a marked 410 that runs nothing, and
 // the effects are X = 1, Y = 2, then a new stream 3.
 @test
-fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
+fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (time, take wall) = provide.clock(0u64, 100u64)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -1131,7 +1132,7 @@ fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, n
     let work = task.spawn(tasks, bytes 16777216u64, take seed, invisible_retry_drive)
     let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
         HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
-        tasks, 1048576u64, None, None)
+        tasks, 1048576u64, None, None, head_telemetry(trace_sink, random, 1000000))
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }

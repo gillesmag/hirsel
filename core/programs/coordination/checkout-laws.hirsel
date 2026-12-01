@@ -157,14 +157,14 @@ fn supervise_row(mut db: store.Db, h: Producer, row: delivery.Row) waits {
 /// bug: admission, deadline or the last acknowledgement commits without its obligations, or a restored writer dispatches a parent's payment.
 /// oracle: exact obligations per cut, the receiver's phase receipts, a fixed three-leg independent posting schedule and retained trigger holds.
 @test
-fn checkout_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) -> Result[(),
-    store.Error] waits {
+fn checkout_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let dir = directory(root)
     let receiver = directory(root)
     let (auth_time, take auth_hand) = provide.clock(0, 1500000)
     let valid = verifier(auth_time)
     let g = jwtbind.public_grant(valid)
-    let server = start_receiver(receiver, c, r, tasks, net, g)
+    let server = start_receiver(receiver, c, r, tasks, net, g, trace_sink)
     let epoch = host.wall_ms(c)
     let (time, take hand) = provide.clock(0, epoch)
     let mut ticks = take hand

@@ -111,10 +111,10 @@ fn board_observe(take observing: BoardObservation) -> (Receiver[StagedSocket],
 }
 
 @test
-fn event_publication_socket(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    let pipeline = board_socket_trial(d, clock, random, tasks, false, false)?
-    let serial = board_socket_trial(d, clock, random, tasks, false, true)?
+fn event_publication_socket(d: Dir, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let pipeline = board_socket_trial(d, clock, random, tasks, false, false, trace_sink)?
+    let serial = board_socket_trial(d, clock, random, tasks, false, true, trace_sink)?
     if pipeline != serial {
         return Error("fast writer bytes differ from serial durable release")
     }
@@ -122,14 +122,14 @@ fn event_publication_socket(d: Dir, clock: Clock, random: Random, tasks: Tasks) 
 }
 
 @test
-fn event_poison_before_ack(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    let _ = board_socket_trial(d, clock, random, tasks, true, false)?
+fn event_poison_before_ack(d: Dir, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let _ = board_socket_trial(d, clock, random, tasks, true, false, trace_sink)?
     Ok(())
 }
 
 fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison: bool,
-    serial: bool) -> Result[List[Bytes], String] waits {
+    serial: bool, trace_sink: Telemetry) -> Result[List[Bytes], String] waits {
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
     let disk_settings = store.default_settings()
@@ -196,7 +196,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         out: take hold, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     if poison {
         let handles_at_commit = Qh(t: clone(hd.h.t))
         let decided = result.unwrap(store.run(mut hd.db, None, handles_at_commit, crash_event_body))

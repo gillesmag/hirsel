@@ -57,7 +57,7 @@ pkg_v1.Package(
             ("scale_sim_laws.hirsel", "laws"),
         ],
         root_limit: Some(134217728),
-        grants: [Clock, Random, Tasks],
+        grants: [Clock, Random, Telemetry, Tasks],
         runs: [
             ("hirsel.ai/fleet@1/laws/head_stamp_provenance", TestRun(
                 root_limit: Some(268435456),

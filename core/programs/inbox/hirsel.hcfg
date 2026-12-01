@@ -22,6 +22,7 @@ pkg_v1.Package(
         grants: [
             Clock,
             Random,
+            Telemetry,
             Tasks,
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),

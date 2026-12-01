@@ -16,10 +16,11 @@ fn unrecovered_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.transact_recovered(mut r, code.describe(write), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn unrecovered_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> (Task[
-    Result[runner.Ended, runner.StartError]], Sender[()], Addr) waits {
+fn unrecovered_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> (Task[Result[runner.Ended, runner.StartError]], Sender[()],
+    Addr) waits {
     let mut settings = managed_settings(dir, clock, random, tasks, net, std.net.localhost(0u16),
-        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
+        runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
     settings.place = code.describe(unrecovered_place)
     settings.selection = Reopen
     settings.max_sessions = 2u64
@@ -43,13 +44,14 @@ fn unrecovered_client(tasks: Tasks, address: Addr, clock: Clock, random: Random,
 /// bug: A client that loses an unrecovered call's reply sends the call again, or reports an ordinary close, so the effect lands twice or the caller assumes it never ran.
 /// oracle: RUNNER-SPEC H5 and L75: one send, `LocallyUnknown` after possible dispatch, and one effect per call in the entry's table across a place crash and a new client.
 @test
-fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let bump_entry = client.unrecovered_entry(code.describe(bump))
     let write_entry = client.transact_entry(code.describe(write))
-    let (take running, _stop, address) = unrecovered_start(dir, clock, random, tasks, net)
+    let (take running, _stop, address) = unrecovered_start(dir, clock, random, tasks, net,
+        trace_sink)
     let relay = result.unwrap(fixture.relay(tasks, net, address, clock, random))
     let mut c = unrecovered_client(tasks, fixture.relay_address(relay), clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(1u64)), ..)) = client.call(mut c, bump_entry, (),
@@ -83,7 +85,7 @@ fn unrecovered_send_once(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     fixture.relay_end(take relay)
     // The place crashes with the effect committed. A new client knows nothing of the lost call.
     let _ = task.cancel_join(take running)
-    let (take reopened, stop, again) = unrecovered_start(dir, clock, random, tasks, net)
+    let (take reopened, stop, again) = unrecovered_start(dir, clock, random, tasks, net, trace_sink)
     let mut fresh = unrecovered_client(tasks, again, clock, random, net)
     if let Ok(client.Replied(answer: Returned(Ok(3u64)), ..)) = client.call(mut fresh, bump_entry,
         (), 2000u32) {} else {

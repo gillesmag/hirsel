@@ -165,8 +165,8 @@ type Running {
     stop: Sender[()],
 }
 
-fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: Control) ->
-    runner.PlaceConfig[Grants, LawHandles, Control] {
+fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: Control,
+    trace_sink: Telemetry) -> runner.PlaceConfig[Grants, LawHandles, Control] {
     let target: triggers.Entry[RunArg] = result.unwrap(triggers.granted(code.describe(run)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
@@ -183,9 +183,9 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, schema: code.describe(
         law_schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
         1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64), wire: None, grants: Some(
-        take trigger_config_grants), triggers: Some(take trigger_config), idle: None, http: None,
-        members: None)
+        random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
+        wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
+        idle: None, http: None, members: None)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandles, Control]) ->
@@ -264,8 +264,8 @@ fn recorded_step(dir: Dir, c: Clock, r: Random, tasks: Tasks, run_id: triggers.I
     answer
 }
 
-fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recovery: Recovery) ->
-    bool waits {
+fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recovery: Recovery,
+    trace_sink: Telemetry) -> bool waits {
     let mut name = string.with_capacity(64u64)
     string.push(mut name, "steps-public-")
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
@@ -274,7 +274,7 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     let arg = RunArg(recovery: recovery, value: 7u64)
     let run_id = arm(dir, c, r, tasks, arg)
     let first_settings = settings_for(dir, c, r, tasks, n, Control(effects: channel.sender(effects),
-        lookups: channel.sender(lookups)))
+        lookups: channel.sender(lookups)), trace_sink)
     let first_place = start_place(tasks, take first_settings)
     let Some(first_call) = receive_within(effect_in, c, 5000u64) else {
         fail("steps public law: first step did not call")
@@ -287,7 +287,7 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
     stop_place(take first_place)
     let _ = take first_call
     let second_settings = settings_for(dir, c, r, tasks, n, Control(effects: channel.sender(
-        effects), lookups: channel.sender(lookups)))
+        effects), lookups: channel.sender(lookups)), trace_sink)
     let second_place = start_place(tasks, take second_settings)
     let expected = match recovery {
         Park => {
@@ -346,8 +346,9 @@ fn public_api_law(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, recove
 }
 
 @test
-fn steps_public_resolve(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if public_api_law(d, c, r, tasks, n, Resolve) {
+fn steps_public_resolve(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if public_api_law(d, c, r, tasks, n, Resolve, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -355,8 +356,9 @@ fn steps_public_resolve(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Re
 }
 
 @test
-fn steps_public_resend(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if public_api_law(d, c, r, tasks, n, Resend) {
+fn steps_public_resend(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if public_api_law(d, c, r, tasks, n, Resend, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -364,9 +366,9 @@ fn steps_public_resend(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
 }
 
 @test
-fn steps_public_in_doubt_parks(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
-    if public_api_law(d, c, r, tasks, n, Park) {
+fn steps_public_in_doubt_parks(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if public_api_law(d, c, r, tasks, n, Park, trace_sink) {
         Ok(())
     } else {
         Error(())

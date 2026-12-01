@@ -73,7 +73,7 @@ def no_jwt_at_rest(args, work, engine, selection, row):
                '--source-std', '--backend', engine,
                '--runtime', str(args.runtime.resolve()), '--store', str(work / f'l68-objects-{engine}'),
                '--set', f'build.root_limit={64 * 1024 * 1024}', '--dir', str(directory), '-o', str(binary),
-               '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
+               '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random', '--grant', 'Telemetry',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
     if args.cc:
         command += ['--cc', str(args.cc.resolve())]
@@ -101,7 +101,7 @@ def no_secret_at_rest(args, work, engine, selection, row):
                '--source-std', '--backend', engine,
                '--runtime', str(args.runtime.resolve()), '--store', str(work / f'l31-objects-{engine}'),
                '--set', f'build.root_limit={64 * 1024 * 1024}', '--dir', str(directory), '-o', str(binary),
-               '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random',
+               '--grant', 'Clock', '--grant', 'Tasks', '--grant', 'Random', '--grant', 'Telemetry',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535']
     if args.cc:
         command += ['--cc', str(args.cc.resolve())]

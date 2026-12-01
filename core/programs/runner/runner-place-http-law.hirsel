@@ -27,8 +27,9 @@ fn shared_http(method: String, path: String) -> runner.PlaceHttp[Probe, Hd] {
 }
 
 fn shared_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
-    method: String, path: String) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
-    let mut p = probe_settings(clock, random, tasks, net, report, true)
+    method: String, path: String, trace_sink: Telemetry) -> runner.PlaceConfig[Probe, Hd,
+    ProbeSeed] {
+    let mut p = probe_settings(clock, random, tasks, net, report, true, trace_sink)
     p.publisher_bytes = Some(8388608u64)
     p.http = Some(shared_http(method, path))
     take p
@@ -57,8 +58,9 @@ fn shared_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> Bytes wa
 }
 
 fn shared_refused(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
-    path: String) -> bool waits {
-    match fixture.start(shared_settings(clock, random, tasks, net, report, "GET", path), 5000u64) {
+    path: String, trace_sink: Telemetry) -> bool waits {
+    match fixture.start(shared_settings(clock, random, tasks, net, report, "GET", path, trace_sink),
+        5000u64) {
         Error(Start(Route(refused))) => match refused.check {
             Reserved => true,
             _ => false,
@@ -68,11 +70,11 @@ fn shared_refused(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
 }
 
 @test
-fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
     let wired = result.unwrap(fixture.start(shared_settings(clock, random, tasks, net, report,
-        "POST", "/auth/session"), 5000u64))
+        "POST", "/auth/session", trace_sink), 5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     // The Wire upgrade binds a session on the listener.
     let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
@@ -97,8 +99,8 @@ fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tas
     fixture.close(take c)
     let _ = result.unwrap(fixture.end(take wired, 5000u64))
     // An app route under the Front's own prefixes never starts the Place.
-    if !shared_refused(clock, random, tasks, net, report, "/hirsel/session") || !shared_refused(
-        clock, random, tasks, net, report, "/place/lobby/session") {
+    if !shared_refused(clock, random, tasks, net, report, "/hirsel/session", trace_sink) ||
+        !shared_refused(clock, random, tasks, net, report, "/place/lobby/session", trace_sink) {
         fail("a reserved app route was not refused at start")
     }
     let _ = quiet(reports)

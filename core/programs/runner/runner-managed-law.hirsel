@@ -17,7 +17,7 @@ fn managed_address(status: runner.Status) -> Addr {
 }
 
 fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
-    stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
+    stop: runner.Stop, trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, ()] {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
@@ -31,9 +31,9 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
-        clock: clock, random: random, stop: stop, wire: Some(ingress_fixture.binding()),
-        grants: Some(ingress_fixture.bind_grants()), triggers: None, idle: None, http: None,
-        members: None)
+        clock: clock, random: random, telemetry: trace_sink, stop: stop, wire: Some(
+        ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
+        idle: None, http: None, members: None)
 }
 
 fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],
@@ -81,13 +81,13 @@ fn start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConf
 }
 
 @test
-fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
+fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
-    let mut small = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    let mut small = managed_settings(dir, clock, random, tasks, net, listen, stop, trace_sink)
     small.sizes.limits = Some(store.small_place_limits())
     let (allowance, need) = managed_budget(small)
     match try_start_managed(tasks, take small, true, allowance - 1) {
@@ -96,7 +96,7 @@ fn test_stop_unstarted(parent: Dir, clock: Clock, random: Random, tasks: Tasks, 
     }
     // Exercise a stop before the grace deadline. Recovery at the deadline may return Forced(0).
     let (time, take held_time) = provide.clock(0u64, 0u64)
-    let config = managed_settings(dir, time, random, tasks, net, listen, stop)
+    let config = managed_settings(dir, time, random, tasks, net, listen, stop, trace_sink)
     let (running, stop_to, phases, _) = start_managed(tasks, take config, true)
     if let Ok(Ok(Unstarted)) = task.join(take running) {} else {
         fail("stop: expected Unstarted")
@@ -151,13 +151,13 @@ fn opened_text(e: runner.OpenError) -> String {
 // implementation: the Place reads that `Closed` as a stop and ends Ok, so the process
 // exits 0 after its stop source crashed. A sent stop still ends Ok (test_stop_unstarted).
 @test
-fn test_stop_channel_lost(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), ()] waits {
+fn test_stop_channel_lost(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let listen = std.net.localhost(0u16)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
-    let config = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    let config = managed_settings(dir, clock, random, tasks, net, listen, stop, trace_sink)
     let (running, stop_to, _phases, _) = start_managed(tasks, take config, false)
     let helper = task.spawn(tasks, bytes 65536u64, take stop_to, fn(take held: Sender[()]) -> () {
         fail("stop helper died")

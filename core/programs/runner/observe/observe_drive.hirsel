@@ -246,7 +246,7 @@ fn drive(take d: Drive) -> () waits {
 }
 
 pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    seed: u64, mix: Mix) -> bool waits {
+    seed: u64, mix: Mix, trace_sink: Telemetry) -> bool waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
@@ -259,7 +259,8 @@ pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks,
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64)
+        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(
+        trace_sink, random, 1000000))
     let driven = task.join(take body)
     match opened {
         Ok(()) => (),
@@ -398,7 +399,7 @@ fn drive_join(take input: JoinDrive) -> () waits {
 }
 
 pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    scenario: JoinCase) -> bool waits {
+    scenario: JoinCase, trace_sink: Telemetry) -> bool waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         1074790400u64, store.default_settings())))
     let mut declaration = result.unwrap(store.declare(db, Migrate))
@@ -416,7 +417,8 @@ pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: T
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive_join)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
-        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64)
+        observe_fixture.schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(
+        trace_sink, random, 1000000))
     let driven = task.join(take body)
     task.cancel(mut holder)
     let _ = task.join(take holder)

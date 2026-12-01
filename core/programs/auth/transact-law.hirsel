@@ -68,7 +68,8 @@ fn drive_proof(take d: Drive) waits {
 }
 
 @test
-fn transact_authority(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+fn transact_authority(c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
         store.default_settings())))
     let t = store.bind_declaration(mut db, Migrate, auth.declare)?
@@ -86,7 +87,8 @@ fn transact_authority(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Err
     let job = task.spawn(tasks, bytes 4194304, Drive(head: take head, birth: store.keyed_time(db),
         id: clone(string.as_bytes(id))), drive_proof)
     result.unwrap(runner.place_head(take db, code.describe(auth_place), 1048576, code.describe(
-        auth.declare), take inbox, take mail, tasks, 4194304))
+        auth.declare), take inbox, take mail, tasks, 4194304, runner.head_telemetry(trace_sink, r,
+        1000000)))
     result.unwrap(task.join(take job))
     Ok(())
 }

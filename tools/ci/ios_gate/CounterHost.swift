@@ -60,7 +60,7 @@ struct CounterHost: App {
         HirselEvents.sendLifecycle(read ? 1 : 0)
         #else
         Task.detached {
-            let runtime = try EmbeddedPlace.start(grants: "Clock\nRandom\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1")
+            let runtime = try EmbeddedPlace.start(grants: "Clock\nRandom\nTelemetry\nTasks\nStderr\nNet=Connect 127.0.0.1/32 1-1")
             let session = runtime.session { Data(repeating: 0x42, count: 16) }
             let budget = Budget(bytes: 1_000_000, work: 10_000)
             try await session.submit(.open(Open(required: [.sessionMemory], hard: budget,

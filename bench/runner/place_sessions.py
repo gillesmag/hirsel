@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/tools"))
 from store_tests import inputs, place_fixture  # noqa: E402
 
-GRANTS = ("Tasks", "Stdout", "Clock", "Random",
+GRANTS = ("Tasks", "Stdout", "Clock", "Random", "Telemetry",
           "Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 1-65535")
 
 

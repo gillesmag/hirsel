@@ -70,7 +70,7 @@ def fixture(work, compiler, cc):
         compiler, "build", source, "--entry", "runner@1/runner/l15_process",
         "--backend", "cranelift", "--libraries", ROOT / "core", "--source-std",
         "--cc", cc, '--set', 'build.root_limit=67108864', "--dir", directory,
-        "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", NET,
+        "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks", "--grant", NET,
         "-o", binary,
     ])
     for phase, expected in (("cut", 3), ("recover", 0)):
@@ -89,7 +89,7 @@ def keyed_claim_rebuild(work, compiler, runtime, engine, cc):
         compiler, "build", source, "--entry", "runner@1/runner/keyed_http_claim_deploy",
         "--backend", engine, "--libraries", ROOT / "core", "--set", "build.recording=true",
         "--cc", cc, '--set', 'build.root_limit=67108864', "--dir", directory,
-        "--grant", "Random", "--grant", "Tasks", "--grant", NET,
+        "--grant", "Random", "--grant", "Telemetry", "--grant", "Tasks", "--grant", NET,
     ]
     if runtime is not None:
         command.extend(["--runtime", runtime])

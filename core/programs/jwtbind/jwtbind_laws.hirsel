@@ -536,7 +536,7 @@ fn mac_place(mut r: runner.Registry[MacBound, ()]) -> Result[(), runner.Register
 }
 
 @test
-fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, HMAC_NOW_MS)
     let Ok(one) = mac_verifier(mac_issuer(std.jwt.allow(Hs256)), mac_keys(mac_key("k1", clone(
         string.as_bytes(K1)), "verify")), c) else {
@@ -582,9 +582,10 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         selection: Current(0u64), place: code.describe(mac_place), n_place: 1048576u64,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
-        take given), triggers: None, idle: None, http: None, members: None)
+        tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES,
+        BIND_STEPS)), grants: Some(take given), triggers: None, idle: None, http: None,
+        members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
@@ -820,7 +821,8 @@ fn no_schema(mut d: store.Declare) -> Result[(), store.Error] {
 }
 
 @test
-fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
     // The seed reads a virtual clock a second before E; the place runs on the real one.
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
     let v = match static_verifier(place_issuer(), JWKS_K1, c) {
@@ -839,9 +841,10 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         selection: Current(0u64), place: code.describe(default_place), n_place: 1048576u64,
         schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: Some(runner.wire(code.describe(default_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
-        take given), triggers: None, idle: None, http: None, members: None)
+        tasks: tasks, clock: clock, random: r, telemetry: trace_sink, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(default_bound),
+        BIND_BYTES, BIND_STEPS)), grants: Some(take given), triggers: None, idle: None, http: None,
+        members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("the default place did not start")
     }

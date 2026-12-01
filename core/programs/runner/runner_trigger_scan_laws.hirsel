@@ -118,7 +118,7 @@ fn trigger_scan_law_install(mut db: store.Db, n_place: u64, place: StaticFn[fn(m
 }
 
 fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Opening,
-    explicit_empty: bool) -> Result[(), ()] waits {
+    explicit_empty: bool, trace_sink: Telemetry) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
@@ -190,12 +190,12 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let granting = Some(grant_start(option.unwrap(take grants)))
     let settings = operator.defaults()
     let job = ManagedHead(backing: disk_backing(dir), options: clone(options), follower_plan: None,
-        selection: selection, tasks: tasks, clock: c, random: r, head_registry: result.unwrap(
-        placed(code.describe(trigger_scan_law_empty), n_place)), publisher_registry: result.unwrap(
-        placed(code.describe(trigger_scan_law_empty), n_place)), settings: take settings,
-        schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
-        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
-        head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
+        selection: selection, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        head_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),
+        publisher_registry: result.unwrap(placed(code.describe(trigger_scan_law_empty), n_place)),
+        settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,
+        n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
+        drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
         triggering: take triggering, granting: take granting, idle: None, fields: standalone_fields(
         launch_env()), generations: None, publishing: None, http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))

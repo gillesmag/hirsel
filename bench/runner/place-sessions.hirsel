@@ -31,8 +31,8 @@ fn sessions_schema(mut d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn sessions_settings(c: Clock, random: Random, tasks: Tasks, net: Net, ships: u64) -> PlaceConfig[
-    (), (), ()] {
+fn sessions_settings(c: Clock, random: Random, tasks: Tasks, net: Net, ships: u64,
+    trace_sink: Telemetry) -> PlaceConfig[(), (), ()] {
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 134217728u64
     config.n_relay = 16777216u64
@@ -40,8 +40,9 @@ fn sessions_settings(c: Clock, random: Random, tasks: Tasks, net: Net, ships: u6
         selection: Current(0u64), place: code.describe(sessions_entries), n_place: 1048576u64,
         schema: code.describe(sessions_schema), session: config, max_sessions: 2u64 * ships + 2u64,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
-        0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
-        wire: None, grants: None, triggers: None, idle: None, http: None, members: None)
+        0u16)), net, tasks, clock: c, random, telemetry: trace_sink, stop: Stop(lag_ms: 1u64,
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
 }
 
 fn sessions_dial(tasks: Tasks, net: Net, c: Clock, random: Random, address: Addr, ship: u64) ->
@@ -96,12 +97,12 @@ fn sessions_read(mut seat: room_client.Membership[Bytes, Bytes], mut events: Lis
     Some((states, size))
 }
 
-fn sessions_serve(argv: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, out: Stdout) ->
-    Result[(), Exit] waits {
+fn sessions_serve(argv: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let ships = sessions_number(argv, 1u64)
     let seconds = sessions_number(argv, 2u64)
-    let running = result.unwrap(fixture.start(sessions_settings(clock, random, tasks, net, ships),
-        5000u64))
+    let running = result.unwrap(fixture.start(sessions_settings(clock, random, tasks, net, ships,
+        trace_sink), 5000u64))
     let address = option.unwrap(fixture.status(running).addr)
     let mut rooms: List[room_client.Membership[Bytes, Bytes]] = list.with_capacity(ships)
     for ship in 0u64 .. ships {
@@ -189,7 +190,7 @@ fn sessions_load(argv: Args, clock: Clock, random: Random, tasks: Tasks, net: Ne
 }
 
 pub fn place_sessions_main(argv: Args, clock: Clock, random: Random, tasks: Tasks, net: Net,
-    out: Stdout) -> Result[(), Exit] waits {
+    out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
     let Some(mode) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
     }
@@ -198,6 +199,6 @@ pub fn place_sessions_main(argv: Args, clock: Clock, random: Random, tasks: Task
     }
     launch_server(argv, clock, code.describe(sessions_entries), code.describe(sessions_schema),
         scoped fn() -> Result[(), Exit] waits {
-        sessions_serve(argv, clock, random, tasks, net, out)
+        sessions_serve(argv, clock, random, tasks, net, out, trace_sink)
     })
 }

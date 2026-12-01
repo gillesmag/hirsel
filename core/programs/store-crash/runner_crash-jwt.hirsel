@@ -80,8 +80,8 @@ fn jwt_client(take d: JwtClient) -> String waits {
     ""
 }
 
-pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[(),
-    Exit] waits {
+pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let Some(document) = args.get(argv, 0u64) else {
         fail("L68: no JWKS argument")
     }
@@ -110,7 +110,8 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
         post: runner.post(mail), wire: take session_wire, token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, jwt_client)
     result.unwrap(runner.place_head(take db, code.describe(jwt_place), N_PLACE, code.describe(
-        schema), take inbox, take mail, tasks, 1048576u64))
+        schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, r,
+        1000000)))
     clean(result.unwrap(task.join(take driving)))
     runner.stop_grants(Some(take binds))
     let mut o = options()

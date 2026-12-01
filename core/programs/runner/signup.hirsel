@@ -321,7 +321,8 @@ fn client_call[R: codec](conn: wire_client.Conn, slot: u32, take arg: Bytes, pos
 }
 
 // Run with a scratch Dir, then inspect the account and its stored step rows.
-fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> () waits {
+fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> () waits {
     let mut name = string.with_capacity(64u64)
     string.push(mut name, "signup-")
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
@@ -343,9 +344,10 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
     }, selection: Current(0u64), place: code.describe(place), n_place: PLACE_BYTES,
         schema: code.describe(schema), session: clone(wire), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(PLACE_BYTES), listen: Tcp(std.net.localhost(
-        0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
-        lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(take trigger_config_grants),
-        triggers: Some(take trigger_config), idle: None, http: None, members: None)
+        0u16)), net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(
+        take trigger_config_grants), triggers: Some(take trigger_config), idle: None, http: None,
+        members: None)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
@@ -432,17 +434,17 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
     let _ = take payments
 }
 
-pub fn main(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, out: Stdout) ->
-    Result[(), Exit] waits {
-    exercise(parent, clock, random, tasks, net)
+pub fn main(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
+    exercise(parent, clock, random, tasks, net, trace_sink)
     result.unwrap(stdout.write(out, "sign-up active; one welcome and one charge\n"))
     Ok(())
 }
 
 @test
-fn keyed_outside_step(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
-    (), ()] waits {
-    exercise(parent, clock, random, tasks, net)
+fn keyed_outside_step(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    exercise(parent, clock, random, tasks, net, trace_sink)
     let mut headers: List[std.http_client.Header] = list.new()
     if let Ok(()) = std.http_client.idempotency_key(mut headers, b"other") {} else {
         return Error(())

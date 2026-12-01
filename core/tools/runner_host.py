@@ -257,7 +257,7 @@ def bucket_processes(work, engine, compiler, runtime, cc, manifest_path, limit):
                '--set', f'build.root_limit={limit}',
                '--grant', 'Net=Resolve 127.0.0.1;Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
                '--grant', 'Secret:key=env:HIRSEL_BUCKET_T1_KEY kdf', '-o', str(executable)]
-    for capability in ('Clock', 'Random', 'Tasks', 'Process', 'Stderr', 'Stdin', 'Stdout'):
+    for capability in ('Clock', 'Random', 'Telemetry', 'Tasks', 'Process', 'Stderr', 'Stdin', 'Stdout'):
         command += ['--grant', capability]
     checked(command, engine=engine, case='bucket-place:build')
     # The root key lives only in the children's environment; nothing prints it.
@@ -676,7 +676,7 @@ def runner_wake_report(args, work, engine, row, base, store, dir_for):
                '--store', str(store),
                '--set', 'build.root_limit=134217728', '--dir', str(dir_for(store)),
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535', '-o', str(child)]
-    for capability in ('Clock', 'Tasks', 'Random', 'Process', 'Stderr'):
+    for capability in ('Clock', 'Tasks', 'Random', 'Telemetry', 'Process', 'Stderr'):
         command += ['--grant', capability]
     if engine == 'llvm':
         command.append('--release')

@@ -138,22 +138,22 @@ fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
 // Describe answers here, then the launches that only work on the store. A host serves
 // through `serve`.
 pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    args: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    args: Args, process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
         code.describe(serve))? else {
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
         jwtbind.PublicGrant, Tables, jwtbind.PublicGrant], runner.MainError] waits {
-        configuration(directory, web, net, clock, random, tasks, args)
+        configuration(directory, web, net, clock, random, tasks, args, trace_sink)
     })
 }
 
 fn serve(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, args: Args,
-    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
-        let mut config = configuration(directory, web, net, clock, random, tasks, args)?
+        let mut config = configuration(directory, web, net, clock, random, tasks, args, trace_sink)?
         serving(mut config, args)?
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
@@ -169,7 +169,7 @@ fn serving(mut config: runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.P
 
 // What an install and serving share.
 fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    args: Args) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant],
+    args: Args, trace_sink: Telemetry) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant],
     runner.MainError] waits {
     let selected = runner.launch_selection(args) ?=> Usage
     let verifier = auth.local_verifier(clock)
@@ -180,7 +180,7 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
         n_place: PLACE_BYTES, schema: code.describe(schema), session: take session,
         max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
         Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
-        code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)), grants: Some(grants(
-        verifier)), triggers: None, idle: None, http: None, members: None))
+        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+        grants: Some(grants(verifier)), triggers: None, idle: None, http: None, members: None))
 }

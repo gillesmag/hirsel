@@ -128,17 +128,17 @@ fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
 // 300 sessions fill a room on exactly the bytes room_relay_bytes gives, as 300
 // public seats or as one Join and 299 Spoke seats.
 @test
-fn room_admits_300_funded_peers(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    u64] waits {
-    room_law_funded(clock, random, tasks, net, 300u32, 0u32)?
-    room_law_funded(clock, random, tasks, net, 1u32, 299u32) ?=> |why| {
+fn room_admits_300_funded_peers(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    room_law_funded(clock, random, tasks, net, 300u32, 0u32, trace_sink)?
+    room_law_funded(clock, random, tasks, net, 1u32, 299u32, trace_sink) ?=> |why| {
         10u64 + why
     }
     Ok(())
 }
 
-fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: u32, spokes: u32) ->
-    Result[(), u64] waits {
+fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: u32, spokes: u32,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
     let public: u64 = int.widen(peers)
     let private: u64 = int.widen(spokes)
     let sessions = public + private
@@ -149,7 +149,7 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_relay = 1u64
     let short = plan_rooms(reg, config)
-    let mut place = budget_config(memory_backing(), clock, random, tasks, net)
+    let mut place = budget_config(memory_backing(), clock, random, tasks, net, trace_sink)
     place.max_sessions = sessions
     let exact = option.unwrap(room_relay_bytes(place, 1u64, peers, spokes, ROOM_ARGS_MAX))
     config.n_relay = exact - 1u64
@@ -206,9 +206,9 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
 // Place's max_sessions leaves the running relay, which keeps per-session state for all 39,
 // too few roster bytes, and a later Room is refused (32 sessions: the 7th).
 @test
-fn room_relay_sized_from_admitted_sessions(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] waits {
-    let mut place = budget_config(memory_backing(), clock, random, tasks, net)
+fn room_relay_sized_from_admitted_sessions(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
+    let mut place = budget_config(memory_backing(), clock, random, tasks, net, trace_sink)
     place.max_sessions = 39u64
     place.session.n_relay = option.unwrap(room_relay_bytes(place, 15u64, 2u32, 0u32, 128u64))
     let room_bytes = place.session.n_relay - room_relay_fixed_bytes(place.max_sessions,

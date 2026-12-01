@@ -1,0 +1,81 @@
+// Module runner: the Runner's telemetry ids and the scope an entry's handle gives.
+// RUNNER-SPEC §Telemetry. Nothing here reads the sink.
+/// Trace and span ids for one serving start. The head draws the seed from `Random` once at
+/// open, so every id is a run value: a replay draws the same seed and makes the same ids.
+pub type Ids: send {
+    pcg: std.rand.Pcg,
+    // A new root is sampled when the low 56 bits of its trace id are below this.
+    threshold: u64
+}
+
+const PPM: u64 = 1000000
+
+// 2^56: the low 56 bits of a trace id range below it.
+const SAMPLE_SPACE: u64 = 0x0100000000000000
+
+const LOW_56: u64 = 0x00FFFFFFFFFFFFFF
+
+/// The ids over seed with `place.telemetry.sample_ppm` = ppm: floor(ppm × 2^56 / 10^6), so
+/// 0 samples no root and 1000000 samples every root.
+pub fn trace_ids(seed_hi: u64, seed_lo: u64, ppm: u64) -> Ids noalloc {
+    let whole = SAMPLE_SPACE / PPM * ppm
+    let part = SAMPLE_SPACE % PPM * ppm / PPM
+    Ids(pcg: std.rand.new(seed_hi, seed_lo), threshold: whole + part)
+}
+
+// The next nonzero word. A zero draw is drawn again.
+fn draw_id(mut g: Ids) -> u64 noalloc {
+    let mut x = std.rand.next(mut g.pcg)
+    while x == 0 forever {
+        x = std.rand.next(mut g.pcg)
+    }
+    x
+}
+
+/// A new root: trace hi, trace lo, then the span id, each a nonzero draw. The sampled flag
+/// is set when the low 56 bits of the trace id are below the threshold.
+pub fn trace_root(mut g: Ids) -> std.telemetry.Context noalloc {
+    let hi = draw_id(mut g)
+    let lo = draw_id(mut g)
+    let span = draw_id(mut g)
+    let sampled: u8 = if lo & LOW_56 < g.threshold {
+        1
+    } else {
+        0
+    }
+    match std.telemetry.context(hi, lo, span, sampled) {
+        Ok(at) => at,
+        Error(_) => trace_root(mut g),
+    }
+}
+
+/// A child of parent: one draw for its span id; the trace id and flags are the parent's.
+pub fn trace_child(mut g: Ids, parent: std.telemetry.Context) -> std.telemetry.Context noalloc {
+    let (hi, lo) = std.telemetry.trace_id(parent)
+    let span = draw_id(mut g)
+    match std.telemetry.context(hi, lo, span, std.telemetry.flags(parent)) {
+        Ok(at) => at,
+        Error(_) => parent,
+    }
+}
+
+/// Ids for a task the holder starts: a generator seeded by two draws of g.
+pub fn fork_ids(mut g: Ids) -> Ids noalloc {
+    let hi = draw_id(mut g)
+    let lo = draw_id(mut g)
+    Ids(pcg: std.rand.new(hi, lo), threshold: g.threshold)
+}
+
+/// The head's sink and id generator for one serving start.
+pub type HeadTelemetry: send {
+    t: Telemetry,
+    ids: Ids
+}
+
+/// The head's telemetry: one 16-byte seed drawn from random, the serving start's only telemetry
+/// provider operation, and the threshold for ppm.
+pub fn head_telemetry(t: Telemetry, random: Random, ppm: u64) -> HeadTelemetry {
+    let mut seed: Bytes = list.with_capacity(16)
+    host.random(random, mut seed)
+    HeadTelemetry(t, ids: trace_ids(list.word_le(seed, 0), list.word_le(seed, 8), ppm))
+}

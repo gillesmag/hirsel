@@ -19,8 +19,8 @@ fn backup_law_drive(take args: (Sender[HeadInput], Dir)) -> (HostReply, HostRepl
 }
 
 @test
-fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
-    Result[(), store.Error] waits {
+fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let mut store_name = string.with_capacity(64u64)
     string.push(mut store_name, "runner-backup-store-")
     let store_dir = result.unwrap(host.mkdtemp(d, mut store_name))
@@ -59,7 +59,7 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
     let driving = task.spawn(tasks, bytes 16777216u64, (take to_head, scratch_dir),
         backup_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None

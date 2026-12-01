@@ -85,6 +85,7 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
+    telemetry: Telemetry,
     head_registry: Registry[G, H],
     publisher_registry: Registry[G, H],
     settings: operator.BoundPlace,
@@ -275,7 +276,7 @@ fn managed_head_error(take problem: OpenError) -> StartError {
 fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: ManagedHead[G, H,
     S]) -> Result[Option[ServingHead[G, H]], StartError] waits {
     let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
-        selection: selection, tasks: tasks, clock: clock, random: random,
+        selection: selection, tasks: tasks, clock: clock, random: random, telemetry: telemetry,
         head_registry: take head_registry, publisher_registry: take publisher_registry,
         settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
@@ -438,7 +439,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
         idle: idle, fields: take fields))
     match publish_head(take db, take reg, take local, take publisher_registry, settings, n_place,
-        inbox, take mail, tasks, n_publisher, closing, take trigger_drive, take reads) {
+        inbox, take mail, tasks, n_publisher, closing, take trigger_drive, take reads,
+        head_telemetry(telemetry, random, operator.sample_ppm(settings))) {
         Ok(Some((take hd, take publishing))) => Ok(Some(ServingHead(head: take hd,
             publishing: take publishing, inbox: take inbox, drain: take closing, tasks: tasks,
             grants: take running_grants, temporary: take temporary))),
@@ -456,10 +458,10 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
 fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
     take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
     take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
-    take drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[
-    Option[u64], OpenError] waits {
+    take drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]],
+    take tel: HeadTelemetry) -> Result[Option[u64], OpenError] waits {
     match publish_head(take db, take r, take h, take publisher_registry, settings, n_place, inbox,
-        take mail, tasks, n_publisher, drain, take trigger_drive, None)? {
+        take mail, tasks, n_publisher, drain, take trigger_drive, None, take tel)? {
         Some((take hd, take publisher_task)) => serve_started_head(take hd, take publisher_task,
             take inbox, tasks, take drain),
         None => Ok(None),
@@ -470,14 +472,15 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
     take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
     inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64, drain: Option[
     HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]], take generations: Option[
-    PublisherGenerations[G, H]]) -> Result[Option[(Head[G, H], Task[()])], OpenError] waits {
+    PublisherGenerations[G, H]], take tel: HeadTelemetry) -> Result[Option[(Head[G, H], Task[()])],
+    OpenError] waits {
     let wake_to = match drain {
         Some(control) => Some(channel.sender(control.head_to)),
         None => None,
     }
     let (take hd, take publisher_task) = start_head(take db, take r, take h,
         take publisher_registry, settings, n_place, take mail, tasks, n_publisher,
-        take trigger_drive, take generations, take wake_to)?
+        take trigger_drive, take generations, take wake_to, take tel)?
     if let Some(control) = drain {
         if !head_advance(control.events, inbox, Published(share_post(hd.out))) {
             let _ = task.cancel_join(take publisher_task)
@@ -493,7 +496,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
     take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
     take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[
     G]]], take generations: Option[PublisherGenerations[G, H]], take wake_to: Option[Sender[
-    HeadInput]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
+    HeadInput]], take tel: HeadTelemetry) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, settings) {
         Ok(take prepared) => take prepared,
@@ -543,7 +546,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
-        session: take session, upkeep: upkeep(operator.upkeep_policy(settings)))
+        session: take session, upkeep: upkeep(operator.upkeep_policy(settings)), tel: take tel)
     Ok((take hd, take publisher_task))
 }
 
@@ -639,16 +642,26 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
     Ok(due)
 }
 
+// The head selects the release under the store's LOCK before opening handles.
+pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput],
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take tel: HeadTelemetry) -> Result[(),
+    OpenError] waits {
+    place_head_selected(take db, Current(0u64), place, n_place, schema, take inbox, take mail,
+        tasks, n_publisher, take tel)
+}
+
 pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
     selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[
-    (), OpenError] waits {
+    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
+    take tel: HeadTelemetry) -> Result[(), OpenError] waits {
     let mut owned = take db
     let persistent = store.is_disk(owned)
     let mut made = activate_place(place, n_place)
     let ended = place_head_on(take owned, selection, persistent, activation_owners(mut made),
-        schema, n_place, take inbox, take mail, tasks, n_publisher)
+        schema, n_place, take inbox, take mail, tasks, n_publisher, take tel)
     release_activation(take made)
     take ended
 }
@@ -657,7 +670,8 @@ pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.
 fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, selection: Selection,
     persistent: bool, take owners: Result[ServingActivation[G, H], RegisterError], schema: StaticFn[
     fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64, take inbox: Receiver[HeadInput],
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take tel: HeadTelemetry) -> Result[(),
+    OpenError] waits {
     let mut owned = take db
     let (take registered, take reads): (Result[Registry[G, H], RegisterError], Option[Registry[G,
         H]]) = match take owners {
@@ -685,7 +699,7 @@ fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, select
         },
     }
     let _ = run_head(take owned, take r, take h, option.unwrap(take reads), operator.defaults(),
-        n_place, take inbox, take mail, tasks, n_publisher, None, None)?
+        n_place, take inbox, take mail, tasks, n_publisher, None, None, take tel)?
     Ok(())
 }
 

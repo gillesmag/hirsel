@@ -56,6 +56,7 @@ type ShardLaunch[T: cross]: cross {
     clock: Clock,
     random: Random,
     net: Net,
+    telemetry: Telemetry,
     events: Client[runner.PlaceEvent],
     ready: Client[Client[ShardCommand]],
 }
@@ -149,8 +150,8 @@ fn shard_overhead(max_places: u64, shard: ShardPolicy) -> Result[u64, Refused] {
 }
 
 fn start_shards[T: cross](maker: Factory[T], seed: T, units: u64, place_bytes: u64, max_places: u64,
-    shard: ShardPolicy, tasks: Tasks, clock: Clock, random: Random, net: Net, me: Sender[In]) ->
-    Result[(List[Shard], Task[()]), Refused] waits {
+    shard: ShardPolicy, tasks: Tasks, clock: Clock, random: Random, net: Net, telemetry: Telemetry,
+    me: Sender[In]) -> Result[(List[Shard], Task[()]), Refused] waits {
     let share = place_bytes / units
     let helper_header = option.unwrap(charge.task(bytes[()], 0u64))
     let allowance = share + shard_overhead(max_places, shard)? - helper_header
@@ -161,8 +162,8 @@ fn start_shards[T: cross](maker: Factory[T], seed: T, units: u64, place_bytes: u
         let (ready, commands): (Client[Client[ShardCommand]], Inbox[Client[ShardCommand]]) =
             conn.new(1u64, bytes 0u64) ?=> |_| Full
         let launch = ShardLaunch(seed: (maker.copy_seed)(seed), max_places: max_places, shard,
-            tasks: tasks, clock: clock, random: random, net: net, events: conn.client(events),
-            ready: take ready)
+            tasks: tasks, clock: clock, random: random, net: net, telemetry: telemetry,
+            events: conn.client(events), ready: take ready)
         let running = (maker.launch)(take launch, tasks, allowance)?
         let to = conn.receive(commands) ?=> |_| Full
         list.push(mut shards, Shard(to: take to, running: take running, room: share))
@@ -195,7 +196,8 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
     S]) -> () waits {
     let ShardSeed(launch: take entry, make: take make) = take seed
     let ShardLaunch(seed: take services, max_places: max_places, shard, tasks: tasks, clock: clock,
-        random: random, net: net, events: take events, ready: take ready) = take entry
+        random: random, net: net, telemetry: telemetry, events: take events, ready: take ready) =
+        take entry
     // At most one completion per live place and one undecided Start can
     // wait here. A Start carries its session name and, for Bucket hosts, its
     // bucket config and optional JournalSlot strings.
@@ -214,7 +216,7 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
             Start(take launch) => {
                 let job = launch.job
                 let supplied = Supplied(name: string.from(launch.name), tasks: tasks, clock: clock,
-                    random: random, net: net)
+                    random: random, net: net, telemetry: telemetry)
                 let config = match make {
                     Plain(f) => f(take supplied),
                     Seeded(f) => f(take supplied, services),

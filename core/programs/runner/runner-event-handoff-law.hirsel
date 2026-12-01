@@ -40,7 +40,8 @@ fn observe_event_handoff(take test: HandoffObservation) -> Result[(), String] wa
 }
 
 @test
-fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] waits {
+fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[
+    (), String] waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
         store.default_settings())))
     let handles = result.unwrap(install_subs_data(mut db))
@@ -65,7 +66,7 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     let identity = latest.new(arc.new(OwnerNumber(number: 1u64)))
     let (client, _owner): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let port = Some(wire_port(channel.sender(client)))

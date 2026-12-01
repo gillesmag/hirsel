@@ -46,16 +46,19 @@ fn drive_hung_extra(take d: Drive) -> () waits {
     drive_deadline_hung(take d, HUNG_STEPS + 2)
 }
 
-pub fn law_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+pub fn law_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    bool waits {
     let mut token: Bytes = list.new()
-    served(c, r, tasks, n, drive_hung_base) && served_on_with_place(result.unwrap(store.memory(c, r,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings()))), c, tasks, n, r,
-        mut token, 0u64, drive_hung_extra, code.describe(place_hung_extra), code.describe(schema))
+    served(c, r, tasks, n, drive_hung_base, trace_sink) && served_on_with_place(result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        c, tasks, n, r, mut token, 0u64, drive_hung_extra, code.describe(place_hung_extra),
+        code.describe(schema), trace_sink)
 }
 
 @test
-fn test_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    if law_calls_deadline_hung(c, r, tasks, n) {
+fn test_calls_deadline_hung(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_calls_deadline_hung(c, r, tasks, n, trace_sink) {
         Ok(())
     } else {
         Error(())

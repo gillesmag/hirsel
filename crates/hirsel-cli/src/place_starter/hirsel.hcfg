@@ -18,6 +18,7 @@ pkg_v1.Package(
             ReadOnlyDir("web"),
             Clock,
             Random,
+            Telemetry,
             Tasks,
             Process,
             Stderr,

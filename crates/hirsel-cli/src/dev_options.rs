@@ -175,7 +175,7 @@ impl Options {
                 format!("{}={DEV_PLACE_ROOT}", BUILD_ROOT.key).into(),
             ]);
         }
-        for grant in ["Clock", "Random", "Tasks", "Process", "Stderr"] {
+        for grant in ["Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"] {
             build.extend(["--grant".into(), grant.into()]);
         }
         if !self.net {

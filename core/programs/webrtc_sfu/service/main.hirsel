@@ -126,8 +126,8 @@ fn run_place(take o: Operated) -> Result[runner.Ended, runner.StartError] waits 
 }
 
 fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64,
-    take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[runner.RoomHandle]) ->
-    runner.PlaceConfig[Knock, (), Door] {
+    take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[runner.RoomHandle],
+    trace_sink: Telemetry) -> runner.PlaceConfig[Knock, (), Door] {
     let mut session = runner.wire_defaults(262144u64, take origin)
     session.n_pool = 33554432u64
     session.local_members = rooms
@@ -138,11 +138,12 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(room),
         n_place: 1048576u64, schema: code.describe(schema), session: session, max_sessions: owners,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(listen), net: n,
-        tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64),
-        wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)), grants: Some(
-        runner.Grants(attempt: None, call: None, claim: None, bind: Some(take minting))),
-        triggers: None, idle: None, http: None, members: Some(runner.local_members(store.Caller(
-        issuer: SERVICE_ISSUER, subject: list.new()), take seats)))
+        tasks: tasks, clock: c, random: random, telemetry: trace_sink, stop: runner.Stop(
+        lag_ms: 1u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(bind_caller),
+        4096u64, 65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None,
+        bind: Some(take minting))), triggers: None, idle: None, http: None, members: Some(
+        runner.local_members(store.Caller(issuer: SERVICE_ISSUER, subject: list.new()),
+        take seats)))
     // config.plan refused an owner count above the Wire limit, and the argument bound is
     // ROOM_ARG_BYTES, so the relay is always sized.
     place.session.n_relay = option.unwrap(runner.room_relay_bytes(place, rooms,
@@ -171,16 +172,16 @@ fn sealed(b: Bytes, uses: String) -> Option[Secret] {
 
 // `hirsel sdk ts` runs the program to describe its place: launch_server answers that
 // before any capability use.
-pub fn main(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) ->
-    Result[(), Exit] waits {
+pub fn main(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.launch_server(a, clock, code.describe(room), code.describe(schema), scoped fn() ->
         Result[(), Exit] waits {
-        run(a, n, web, clock, random, tasks, out)
+        run(a, n, web, clock, random, tasks, out, trace_sink)
     })
 }
 
-fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout) ->
-    Result[(), Exit] waits {
+fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let c = match config.parse(a) {
         Ok(c) => c,
         Error(e) => {
@@ -198,7 +199,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     let (seats_to, seats): (Sender[runner.RoomHandle], Receiver[runner.RoomHandle]) = channel.new(
         int.widen(c.pool.rooms))
     let room_config = place_config(n, web, clock, random, tasks, c.listen, c.owners, clone(
-        c.origin), int.widen(c.pool.rooms), take seats_to)
+        c.origin), int.widen(c.pool.rooms), take seats_to, trace_sink)
     let Ok(need) = runner.operate_task_bytes(room_config) else {
         say(out, "the signaling room plan does not fit")
         return Error(Exit(status: 3u8))

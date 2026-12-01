@@ -58,14 +58,15 @@ fn sim_release_bytes[T](codec: std.codec.Codec[T], value: T) -> Bytes {
 }
 
 fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, rnd: Random,
-    mut world: store.LevelWorld, seed: u64) -> Result[(), store.Error] waits {
+    mut world: store.LevelWorld, seed: u64, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
     let mut history = std.sim.history.new(seed)
     let client = sim_release_client(endpoint, time, tasks, rnd)
     let (take requests, take workers) = std.object.split(take client)
     let backing = SimBacking(requests: take requests, declaration: sim_release_levels(),
         sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
     let mut config = budget_config(sim_backing(take backing), time, rnd, tasks,
-        std.sim.s3.endpoint_network(endpoint))
+        std.sim.s3.endpoint_network(endpoint), trace_sink)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576)
@@ -134,7 +135,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         take handles), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, rnd, 1000000))
     let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64),
         0, take key, word(7), copy_port(owner.to))
     head_batch(mut hd, take request, false, false)?
@@ -252,8 +253,8 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
 }
 
 @test
-fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_grant: Env) ->
-    Result[(), store.Error] waits {
+fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_grant: Env,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
     let seed = match std.sim.world.test_seed(seed_grant) {
         Some(value) => value,
         None => 56u64
@@ -282,7 +283,7 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
     let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
         seed), time, 1048576, 33554432)
     let mut world = store.level_world(tasks, time, list.new(), 1048576)?
-    sim_release_round(endpoint, time, tasks, rnd, mut world, seed)?
+    sim_release_round(endpoint, time, tasks, rnd, mut world, seed, trace_sink)?
     let events = store.level_log(take world)?
     result.unwrap(channel.send(stop, ()))
     let report = result.unwrap(task.join(take sim))

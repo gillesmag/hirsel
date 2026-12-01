@@ -150,8 +150,8 @@ fn trigger_law_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Re
 }
 
 fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[HeadInput],
-    take allowed: triggers.Entries) -> (Head[TriggerContext, TriggerLawTables], PublisherInbox,
-    PlaceGrants[TriggerContext]) waits {
+    take allowed: triggers.Entries, trace_sink: Telemetry) -> (Head[TriggerContext,
+    TriggerLawTables], PublisherInbox, PlaceGrants[TriggerContext]) waits {
     let revision = result.unwrap(copy_bytes(string.as_bytes("trigger-law-r1")))
     let config = trigger_law_config(take allowed)
     let h = result.unwrap(store.bind_declaration(mut db, Open, trigger_law_schema))
@@ -165,7 +165,8 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None,
-        upkeep: upkeep(operator.upkeep_defaults()))
+        upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink,
+        ids: trace_ids(1, 1, 1000000)))
     (take head, take from, take running)
 }
 
@@ -209,7 +210,8 @@ fn trigger_law_invoked(outcome: Option[triggers.Terminal], expected: Result[u64,
 // followed by AfterCommit, a typed error and a fault. The clock crosses T
 // while the store is closed. The fault and error write a digit before failing,
 // so only the successful runs may publish. The error must settle, the fault must stay armed.
-pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
@@ -249,7 +251,7 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (wake, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (take built, take published, take grants1) = trigger_law_head(take reopened, c, tasks,
-        take wake, take allowed)
+        take wake, take allowed, trace_sink)
     let mut head = take built
     let initial_version = store.version(store.snapshot(head.db))
     if !result.unwrap(advance_triggers(mut head)) {
@@ -319,9 +321,9 @@ pub fn journal_law_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 }
 
 @test
-fn journal_test_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    if journal_law_trigger_transact(d, c, r, tasks) {
+fn journal_test_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if journal_law_trigger_transact(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -337,7 +339,8 @@ fn trigger_law_effect(db: store.Db, h: TriggerLawTables) -> Option[u64] waits {
 // wrote no trigger row calls no target; a row that settled is not run again by a later pass.
 // A helper that called targets without a row, or that skipped `finish_transact`, moves the
 // effect digit past 1.
-pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    bool waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
@@ -354,7 +357,7 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     })
     result.unwrap(store.durable(mut db, result.unwrap(trigger_commit(take quiet)).ticket))
     let (db1, reg1, ran1) = run_due_triggers(take db, take reg, h, trigger_law_config(clone(
-        allowed)), revision, c, tasks, None)
+        allowed)), revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
     let none_ran = result.unwrap(take ran1) == 0u64 && none(trigger_law_effect(db1, h))
     let mut db2 = take db1
     let armed = store.run(mut db2, None, (store.copy_env(h), store.copy_env(target), store.copy_env(
@@ -364,10 +367,10 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     let committed = result.unwrap(trigger_commit(take armed))
     result.unwrap(store.durable(mut db2, committed.ticket))
     let (db3, reg3, ran3) = run_due_triggers(take db2, take reg1, h, trigger_law_config(clone(
-        allowed)), revision, c, tasks, None)
+        allowed)), revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
     let once = result.unwrap(take ran3) == 1u64 && trigger_law_effect(db3, h) == Some(1u64)
     let (db4, _, ran4) = run_due_triggers(take db3, take reg3, h, trigger_law_config(take allowed),
-        revision, c, tasks, None)
+        revision, c, tasks, None, head_telemetry(trace_sink, r, 1000000))
     let settled = result.unwrap(take ran4) == 0u64 && trigger_law_effect(db4, h) == Some(1u64)
     let recorded = match result.unwrap(triggers.outcome(result.unwrap(store.reader(db4, 0u64)),
         store.snapshot(db4), h.triggers, committed.value)) {
@@ -386,7 +389,8 @@ pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
 // as journal_law_trigger_granted's head run records its attempt's. Wrong implementation:
 // a granted row refuses the pass (`Missing("granted trigger")`) or is skipped, so the count
 // is not 2 and the effect stays 1.
-pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
@@ -412,7 +416,8 @@ pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let (plain_id, granted_id) = committed.value
     let running = trigger_law_grant_task(tasks, h)
     let (ran_db, _, ran) = run_due_triggers(take db, take reg, h, trigger_law_config(take allowed),
-        string.as_bytes("trigger-law-r1"), c, tasks, trigger_law_attempts(running))
+        string.as_bytes("trigger-law-r1"), c, tasks, trigger_law_attempts(running), head_telemetry(
+        trace_sink, r, 1000000))
     let both = match ran {
         Ok(n) => n == 2u64,
         Error(_) => false,
@@ -434,8 +439,9 @@ pub fn journal_law_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
 }
 
 @test
-fn journal_test_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if journal_law_run_due_granted(d, c, r, tasks) {
+fn journal_test_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if journal_law_run_due_granted(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -443,8 +449,9 @@ fn journal_test_run_due_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
 }
 
 @test
-fn journal_test_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if journal_law_run_due_once(d, c, r, tasks) {
+fn journal_test_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if journal_law_run_due_once(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -483,7 +490,8 @@ fn trigger_via_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Re
 
 // The armed row runs the via entry once, with the descriptor's base (500) and the configured
 // author's subject byte (7): effect 0 is 501 and effect 1 is 7.
-pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    bool waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
@@ -502,7 +510,7 @@ pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
     let config = TriggerConfig(entries: take allowed, author: store.Caller(issuer: 2u8,
         subject: take subject))
     let (ran_db, _, count) = run_due_triggers(take db, take reg, h, take config, string.as_bytes(
-        "trigger-law-r1"), c, tasks, None)
+        "trigger-law-r1"), c, tasks, None, head_telemetry(trace_sink, r, 1000000))
     let ran = result.unwrap(take count) == 1u64
     let reader = result.unwrap(store.reader(ran_db, 0u64))
     let value = result.unwrap(store.get(reader, store.snapshot(ran_db), h.effects, 0u64))
@@ -512,8 +520,9 @@ pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
 }
 
 @test
-fn journal_test_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if journal_law_trigger_via(d, c, r, tasks) {
+fn journal_test_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if journal_law_trigger_via(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -560,7 +569,8 @@ fn trigger_law_granted_body(ctx: TriggerContext, caller: Caller, take digit: u64
 // close before a body can write. Reopen and run attempt 2, then try the old
 // attempt's write during attempt 2. The first attempt must have changed no row,
 // the late write must be refused, and exactly one terminal outcome must remain.
-pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
@@ -578,7 +588,7 @@ pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let (first_to, first_inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let first_allowed: triggers.Entries = clone(allowed)
     let (take first_head, take first_published, take grants2) = trigger_law_head(take initial, c,
-        tasks, take first_to, take first_allowed)
+        tasks, take first_to, take first_allowed, trace_sink)
     let mut running_head = take first_head
     if !result.unwrap(advance_triggers(mut running_head)) {
         return false
@@ -601,7 +611,7 @@ pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (take built, take published, take grants3) = trigger_law_head(take reopened, c, tasks,
-        take to, take allowed)
+        take to, take allowed, trace_sink)
     let mut head = take built
     if !result.unwrap(advance_triggers(mut head)) {
         return false
@@ -650,8 +660,9 @@ pub fn journal_law_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
 }
 
 @test
-fn journal_test_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if journal_law_trigger_granted(d, c, r, tasks) {
+fn journal_test_trigger_granted(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if journal_law_trigger_granted(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -671,7 +682,8 @@ fn trigger_law_snap[G: send, H: shareable + inert + send](mut head: Head[G, H],
 // cut at its first boundary; after reopen, attempt 2 waits at its boundary.
 // The oracle is the row the test wrote and the attempt numbers it observed:
 // attempt 1's Snap is refused, attempt 2's snapshot holds row 9.
-pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut initial = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut initial, Migrate, trigger_law_schema))
@@ -691,7 +703,7 @@ pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let (first_to, first_inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let first_allowed: triggers.Entries = clone(allowed)
     let (take first_head, take first_published, take grants4) = trigger_law_head(take initial, c,
-        tasks, take first_to, take first_allowed)
+        tasks, take first_to, take first_allowed, trace_sink)
     let mut running_head = take first_head
     if !result.unwrap(advance_triggers(mut running_head)) {
         return false
@@ -712,7 +724,7 @@ pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let reopened = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (take built, take published, take grants5) = trigger_law_head(take reopened, c, tasks,
-        take to, take allowed)
+        take to, take allowed, trace_sink)
     let mut head = take built
     if !result.unwrap(advance_triggers(mut head)) {
         return false
@@ -761,9 +773,9 @@ pub fn journal_law_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 }
 
 @test
-fn journal_test_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    ()] waits {
-    if journal_law_trigger_snapshot(d, c, r, tasks) {
+fn journal_test_trigger_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
+    if journal_law_trigger_snapshot(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -829,17 +841,18 @@ fn trigger_scan_prepared(d: Dir) -> Option[u64] waits {
 
 // L40. Use the real export and prepare writer against a recorded OLD revision.
 @test
-fn trigger_scan_classes(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+fn trigger_scan_classes(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[
+    (), ()] waits {
     let mut options = triggers.law_options()
     options.settings.pack_bytes = Some(1048576u64)
-    trigger_scan_image(d, c, r, tasks, options, false)?
-    trigger_scan_image(d, c, r, tasks, options, true)?
-    trigger_scan_last_entry(d, c, r, tasks, options, false)?
-    trigger_scan_last_entry(d, c, r, tasks, options, true)
+    trigger_scan_image(d, c, r, tasks, options, false, trace_sink)?
+    trigger_scan_image(d, c, r, tasks, options, true, trace_sink)?
+    trigger_scan_last_entry(d, c, r, tasks, options, false, trace_sink)?
+    trigger_scan_last_entry(d, c, r, tasks, options, true, trace_sink)
 }
 
 fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.Opening,
-    same_image: bool) -> Result[(), ()] waits {
+    same_image: bool, trace_sink: Telemetry) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let n_place = 1048576u64
@@ -1021,7 +1034,7 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
     store.release_export(mut db, attempt)
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (take running, take published, take grants) = trigger_law_head(take db, c, tasks, take to,
-        take new_entries)
+        take new_entries, trace_sink)
     let mut head = take running
     head.r = result.unwrap(placed(new_place, new_n_place))
     let mut drive = option.unwrap(replace(mut head.trigger_drive, None))
@@ -1087,7 +1100,8 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
 
 // ENDSTATE steps law 7. A committed request reaches the waiting body at its
 // boundary. Its ordinary return cannot replace the Cancelled terminal outcome.
-pub fn journal_law_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+pub fn journal_law_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> bool waits {
     let dir = triggers.law_directory(d)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let handles = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
@@ -1108,7 +1122,7 @@ pub fn journal_law_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     result.unwrap(store.durable(mut db, writing.ticket))
     let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (take built, take published, take grants6) = trigger_law_head(take db, c, tasks, take to,
-        take allowed)
+        take allowed, trace_sink)
     let mut head = take built
     if !result.unwrap(advance_triggers(mut head)) {
         return false
@@ -1177,8 +1191,9 @@ pub fn journal_law_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
 }
 
 @test
-fn journal_test_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
-    if journal_law_trigger_cancel(d, c, r, tasks) {
+fn journal_test_trigger_cancel(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if journal_law_trigger_cancel(d, c, r, tasks, trace_sink) {
         Ok(())
     } else {
         Error(())

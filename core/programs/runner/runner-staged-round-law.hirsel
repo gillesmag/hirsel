@@ -10,8 +10,8 @@ fn staged_law_write(mut tx: store.Tx, data: store.Table[u64, u64]) -> Result[(),
     store.put(mut tx, data, 1u64, 7u64)
 }
 
-fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), String] waits {
     let mut name = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut name))
     let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
@@ -57,7 +57,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
         ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
         return Error("head did not stage the sealed group")
@@ -299,8 +299,8 @@ type StagedBucket {
 
 type StagedTrial = Pipeline(StagedBucket) | Serial(StagedBucket) | Poison
 
-fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, trial: StagedTrial) ->
-    Result[Bytes, String] waits {
+fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, trial: StagedTrial,
+    trace_sink: Telemetry) -> Result[Bytes, String] waits {
     let mut db = take opened
     let mut schema = result.unwrap(store.declare(db, Migrate))
     let data = result.unwrap(staged_law_table(mut schema))
@@ -369,7 +369,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
         ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     let next = store.snapshot(hd.db)
     let v = store.version(next)
     if let Serial(_) = trial {
@@ -489,8 +489,8 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     Ok(take frame)
 }
 
-fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool) -> Result[Bytes,
-    String] waits {
+fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool,
+    trace_sink: Telemetry) -> Result[Bytes, String] waits {
     let seed = 61u64
     let address = std.net.localhost(8080u16)
     let mut network = std.sim.net.new(std.sim.net.defaults())
@@ -530,7 +530,7 @@ fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool)
     } else {
         Serial(take bucket)
     }
-    let tested = staged_socket_trial(take db, random, tasks, trial)
+    let tested = staged_socket_trial(take db, random, tasks, trial, trace_sink)
     let _ = result.unwrap(store.level_log(take world))
     let _ = channel.send(control, Stop)
     let _ = result.unwrap(task.join(take sim))
@@ -539,11 +539,11 @@ fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool)
 }
 
 @test
-fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    String] waits {
-    staged_round_checks(d, clock, random, tasks)?
-    let staged = staged_latched_trial(clock, random, tasks, true)?
-    let unstaged = staged_latched_trial(clock, random, tasks, false)?
+fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    staged_round_checks(d, clock, random, tasks, trace_sink)?
+    let staged = staged_latched_trial(clock, random, tasks, true, trace_sink)?
+    let unstaged = staged_latched_trial(clock, random, tasks, false, trace_sink)?
     if staged != unstaged {
         return Error("L61 staged and unstaged socket frames differ byte for byte")
     }
@@ -551,7 +551,7 @@ fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks
     let dir = result.unwrap(std.dir.create_temp(d, mut name))
     let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
     let db = result.unwrap(store.open(tasks, dir, clock, random, opts))
-    let _ = staged_socket_trial(take db, random, tasks, Poison)?
+    let _ = staged_socket_trial(take db, random, tasks, Poison, trace_sink)?
     result.unwrap(std.dir.remove_all(d, name))
     Ok(())
 }
@@ -564,8 +564,8 @@ fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks
 // subscription frame; (2) on the Poison arm, durable on the skipped ticket
 // returns Poisoned, discards output, and passes std.sim.history.recovered.
 @test
-fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: Tasks) -> Result[(),
-    String] waits {
+fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     // --- Arm 1: sim@1 bucket with S3 PUT head #7 latch (E1 + F5) ---
     let seed = 9161u64
     let address = std.net.localhost(8080u16)
@@ -662,7 +662,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
         ticket_a), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
     let v = store.version(store.snapshot(hd.db))
     result.unwrap(close_group(mut hd))
     result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 7u64))

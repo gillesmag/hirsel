@@ -115,7 +115,7 @@ fn chosen_caller(g: Probe, credential: Bytes) -> Result[runner.BindAnswer[runner
 }
 
 fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
-    call: bool) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
+    call: bool, trace_sink: Telemetry) -> runner.PlaceConfig[Probe, Hd, ProbeSeed] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     session.n_granted = 131072u64
@@ -139,10 +139,10 @@ fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: 
         probe_place), n_place: N_PLACE, schema: code.describe(ping_schema), session: session,
         max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
         std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock, random: random,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(take binding), grants: Some(
-        take grants), triggers: Some(runner.TriggerConfig(entries: take entries,
-        author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None, http: None,
-        members: None)
+        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
+        take binding), grants: Some(take grants), triggers: Some(runner.TriggerConfig(
+        entries: take entries, author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None,
+        http: None, members: None)
 }
 
 fn quiet(reports: Receiver[u64]) -> bool {
@@ -170,15 +170,16 @@ fn next_report(clock: Clock, reports: Receiver[u64]) -> u64 waits {
 
 // Each place's mint log is checked against grant_mint_model; the second place's mints
 // start their serials again, so it has its own log.
-pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> bool waits {
+pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> bool waits {
     let mut log: MintLog = list.new()
     let mut bare_log: MintLog = list.new()
     let put_entry = fixture.transact_entry(code.describe(write))
     let arm_entry = fixture.transact_entry(code.describe(arm_probe))
     let probe_entry = fixture.granted_entry(code.describe(probed))
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
-    let wired = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, true),
-        5000u64))
+    let wired = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, true,
+        trace_sink), 5000u64))
     let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
         b"\x02"), 5000u64))
     let welcome = fixture.bound_caller(c)
@@ -229,8 +230,8 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
         _ => false
     }
     // (4) Without a call mint the granted call is refused and nothing is minted.
-    let bare = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, false),
-        5000u64))
+    let bare = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net, report, false,
+        trace_sink), 5000u64))
     let mut d = result.unwrap(fixture.client(bare, client.worker_cost(SocketWorkers), Some(b"\x02"),
         5000u64))
     let bare_bound = logged_bind(mut bare_log, clock, reports) == 301u64
@@ -252,8 +253,9 @@ pub fn law_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
 }
 
 @test
-fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
-    if law_bind_granted(clock, random, tasks, net) {
+fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net, trace_sink: Telemetry) ->
+    Result[(), ()] waits {
+    if law_bind_granted(clock, random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -284,10 +286,10 @@ fn law_bind_worker_shortage(clock: Clock, random: Random, tasks: Tasks) -> bool 
 }
 
 @test
-fn test_bind_worker_shortage(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    ()] waits {
+fn test_bind_worker_shortage(clock: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), ()] waits {
     if law_bind_worker_shortage(clock, random, tasks) && runner.law_bind_worker_transport(clock,
-        random, tasks, net) {
+        random, tasks, net, trace_sink) {
         Ok(())
     } else {
         Error(())
@@ -525,8 +527,8 @@ fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_k
 }
 
 @test
-fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    String] waits {
+fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let (ticks_clock, ticks) = provide.clock(0u64, 1000u64)
     let mut hand = take ticks
     let (dir, port) = provide.dir(bytes 1048576u64)
@@ -537,16 +539,18 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let (dialer, dials) = result.unwrap(std.wsock.dials(2u64))
     let (latch, waiting): (BindLatch, Receiver[Sender[()]]) = channel.new(1u64)
     let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
-    let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop)
+    let base = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16), stop,
+        trace_sink)
     let config: runner.PlaceConfig[BindLatch, Hd, BindLatch] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(dir), sizes: clone(base.sizes), selection: Current(0u64),
         place: code.describe(denying_place), n_place: N_PLACE, schema: code.describe(schema),
         session: clone(base.session), max_sessions: 3u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: InProcess(take dials), net, tasks, clock: time,
-        random, stop, wire: Some(runner.wire(code.describe(latched_binding), 65536u64,
-        runner.DEFAULT_STEPS)), grants: Some(runner.Grants(attempt: None, call: None, claim: None,
-        bind: Some(runner.Mint(seed: take latch, mint: latch_grant, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)))), triggers: None, idle: None, http: None, members: None)
+        random, telemetry: trace_sink, stop, wire: Some(runner.wire(code.describe(latched_binding),
+        65536u64, runner.DEFAULT_STEPS)), grants: Some(runner.Grants(attempt: None, call: None,
+        claim: None, bind: Some(runner.Mint(seed: take latch, mint: latch_grant,
+        mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))), triggers: None, idle: None,
+        http: None, members: None)
     let (running, halt, phases, _) = start_managed(tasks, take config, false)
     loop {
         match channel.receive(phases) {
@@ -734,26 +738,26 @@ fn close_packet(mut reader: std.wsock.Reader, time: Clock, want_ping: bool) -> u
 }
 
 @test
-fn lifecycle_close_causes(time: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
-    String] waits {
+fn lifecycle_close_causes(time: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     for mark in 1u8 .. 7u8 {
-        close_with_admitted_work(mark, time, random, tasks, net)?
+        close_with_admitted_work(mark, time, random, tasks, net, trace_sink)?
     }
     for mark in 8u8 .. 11u8 {
-        close_while_opening(mark, time, random, tasks, net)?
+        close_while_opening(mark, time, random, tasks, net, trace_sink)?
     }
     Ok(())
 }
 
-fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), String] waits {
+fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks, net: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let (dir, port) = provide.dir(bytes 1048576u64)
     let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(
         1u64)
     let serving_disk = task.spawn(tasks, bytes 67108864u64, AdmissionDisk(port: take port,
         gates: take arms, clock: time), admission_disk)
     let mut config = managed_settings(dir, time, random, tasks, net, std.net.localhost(0u16),
-        runner.Stop(lag_ms: 0u64, grace_ms: 3000u64))
+        runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), trace_sink)
     config.place = code.describe(close_place)
     config.wire = Some(runner.wire(code.describe(lifecycle_identity), 65536u64,
         runner.DEFAULT_STEPS))
@@ -873,10 +877,10 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
     Ok(())
 }
 
-fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> runner.PlaceConfig[(), Hd,
-    ()] {
+fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net, trace_sink: Telemetry) ->
+    runner.PlaceConfig[(), Hd, ()] {
     let mut config = managed_settings(dir, c, r, t, n, std.net.localhost(0u16), runner.Stop(
-        lag_ms: 25u64, grace_ms: 25u64))
+        lag_ms: 25u64, grace_ms: 25u64), trace_sink)
     config.place = code.describe(close_place)
     config.wire = Some(runner.wire(code.describe(lifecycle_identity), 65536u64,
         runner.DEFAULT_STEPS))
@@ -884,11 +888,11 @@ fn forced_config(dir: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> runner.Plac
 }
 
 @test
-fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
-    let cfg = forced_config(dir, c, r, t, n)
+    let cfg = forced_config(dir, c, r, t, n, trace_sink)
     let socket: std.wsock.Config = clone(cfg.session.socket)
     let (running, halt, phases, status) = start_managed(t, take cfg, false)
     loop {
@@ -906,7 +910,7 @@ fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net
         return Error("deadline did not force the Place")
     }
     drop(take peer)
-    let mut restarted = forced_config(dir, c, r, t, n)
+    let mut restarted = forced_config(dir, c, r, t, n, trace_sink)
     restarted.selection = Current(1u64)
     restarted.stop.grace_ms = 3000u64
     let (again, stop, watching, _) = start_managed(t, take restarted, false)
@@ -934,15 +938,15 @@ fn lifecycle_force_and_reopen(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net
 
 // Hold the admission's journal write until the credential, handshake deadline,
 // or drain wins. A durable Open can arrive after its waiting owner has ended.
-fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net) -> Result[(),
-    String] waits {
+fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_sink: Telemetry) ->
+    Result[(), String] waits {
     let (dir, port) = provide.dir(bytes 1048576u64)
     let (gates, arms): (Sender[Sender[Sender[()]]], Receiver[Sender[Sender[()]]]) = channel.new(
         1u64)
     let disk = task.spawn(t, bytes 67108864u64, AdmissionDisk(port: take port, gates: take arms,
         clock: c), admission_disk)
     let (dialer, intake) = result.unwrap(std.wsock.dials(1u64))
-    let mut cfg = forced_config(dir, c, r, t, n)
+    let mut cfg = forced_config(dir, c, r, t, n, trace_sink)
     cfg.listen = InProcess(take intake)
     cfg.stop.lag_ms = 0u64
     cfg.stop.grace_ms = 3000u64
@@ -1100,8 +1104,8 @@ fn watch_close_call(mut writer: std.wsock.Writer, mut outgoing: std.wsock.Outbou
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, c))
 }
 
-fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) ->
-    Result[(), String] waits {
+fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
@@ -1127,10 +1131,10 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
         0u64), place: code.describe(watch_close_place), n_place: N_PLACE, schema: code.describe(
         schema), session: session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(
         1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: t, clock: c, random: r,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), wire: Some(runner.watched_wire(
-        code.describe(watch_close_identity), code.describe(watch_close_live), 65536u64,
-        runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None, http: None,
-        members: None)
+        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), wire: Some(
+        runner.watched_wire(code.describe(watch_close_identity), code.describe(watch_close_live),
+        65536u64, runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None,
+        http: None, members: None)
     let socket: std.wsock.Config = clone(cfg.session.socket)
     let (running, halt, phases, status) = start_managed(t, take cfg, false)
     loop {
@@ -1206,9 +1210,9 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
 /// expired credential, and its Place is told AuthExpired.
 /// oracle: RUNNER-SPEC §3 "Fail closed": a denied probe closes 4402 with cause Revoked.
 @test
-fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> Result[
-    (), String] waits {
-    watched_wire_closes(false, parent, c, r, t, n)
+fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    watched_wire_closes(false, parent, c, r, t, n, trace_sink)
 }
 
 /// bug: when the probe at the hand-off of a write is the first to be denied, the wire
@@ -1216,7 +1220,7 @@ fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks,
 /// oracle: RUNNER-SPEC §3 "Fail closed": every denied probe of a frame not yet begun
 /// closes 4402 with cause Revoked.
 @test
-fn watched_wire_closes_on_revocation_at_write(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) ->
-    Result[(), String] waits {
-    watched_wire_closes(true, parent, c, r, t, n)
+fn watched_wire_closes_on_revocation_at_write(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    watched_wire_closes(true, parent, c, r, t, n, trace_sink)
 }
