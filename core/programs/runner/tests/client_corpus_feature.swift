@@ -133,7 +133,7 @@ func roomFeature<V>(_ room: RoomBinding<HirselUnit, V, UInt64, UInt64>,
             switch page.unit {
             case let .room(parts): return parts
             case .batch: continue
-            default: throw LawFailure("Room ended before its next Part")
+            default: throw LawFailure("Room ended before its next Part: \(page.unit)")
             }
         }
         throw LawFailure("Room exceeded its pull budget")

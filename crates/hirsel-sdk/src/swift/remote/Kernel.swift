@@ -95,6 +95,9 @@ public struct ClientState: Sendable {
     private var spentCalls: UInt64 = 0
     private var spentBytes: UInt64 = 0
     private var window: WindowWant?
+    /// The room `Send` frames this connection may have written, and those it has.
+    private var sendCredit: UInt64 = 0
+    private var sends: UInt64 = 0
     private var intents: [Intent] = []
     private var lanes: [UInt64: Lane] = [:]
     private var nextLane: UInt64 = 0
@@ -287,6 +290,11 @@ public struct ClientState: Sendable {
                       let validate = place.entries[sub.entry].message, let wire = sub.wire,
                       sub.roster?.seat != nil else { return (nil, .malformed) }
                 try validate(message)
+                guard sends < sendCredit else {
+                    return (nil, .capacity(CapacityEnd(required: Budget(bytes: UInt64(message.count), work: 1),
+                                                       hard: open.hard, owed: [])))
+                }
+                sends += 1
                 send(.send(wire, peer, message), &effects)
             case .acknowledge:
                 // Nothing is retained in session memory.
@@ -388,6 +396,8 @@ public struct ClientState: Sendable {
                     try publishLocal([fate])
                 }
             }
+        case let (.ready, .sendCredit(total)):
+            sendCredit = max(sendCredit, total)
         case let (.ready, .batch(version, groups, stored, local)):
             try advance(version)
             let fates = try settle(stored, local, version)
@@ -727,6 +737,7 @@ public struct ClientState: Sendable {
         lastCloseCode = fromPeer && ![0, 1005, 1006, 1015].contains(code) ? code : nil
         attempt = nil
         inFlight.removeAll()
+        (sendCredit, sends) = (0, 0)
         if [1002, 1003, 1007, 1009, 4404].contains(code) {
             end(.malformed, &effects)
             return

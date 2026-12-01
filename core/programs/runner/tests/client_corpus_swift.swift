@@ -212,6 +212,47 @@ func roomFull(_ cases: [RoomFullCase]) throws {
     }
 }
 
+/// RUNNER-SPEC section 4 "Send credit": the Runner closes a session with 1002 for a `Send` it
+/// holds no credit for, so the kernel writes one only while its count is below the newest total.
+func roomSendCredit() throws {
+    let (want, place) = roomPlace()
+    var peer = Peer(place: place)
+    try peer.open()
+    _ = try peer.input(.host(.subscribe(90, want, Data())))
+    guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+    _ = try peer.input(.received(peer.attempt, RoomGrantCase.Image(seat: 1, peers: [1], revision: 1).live(wire)))
+    _ = try peer.page()
+    func written() -> [Data] {
+        peer.sends.compactMap { frame -> Data? in
+            if case let .send(_, _, message) = frame { return message }
+            return nil
+        }
+    }
+    // Peer.input throws on a refused command.
+    func send(_ byte: UInt8) -> Bool {
+        do {
+            _ = try peer.input(.host(.send(90, nil, Data([byte]))))
+            return true
+        } catch {
+            return false
+        }
+    }
+    let early = send(1)
+    try require(!early && written().isEmpty, "Send before any credit was written")
+    _ = try peer.input(.received(peer.attempt, .sendCredit(1)))
+    let (second, third) = (send(2), send(3))
+    try require(second && !third, "one credit did not carry exactly one Send")
+    // A total the kernel has already seen, or an older one, returns nothing.
+    _ = try peer.input(.received(peer.attempt, .sendCredit(1)))
+    _ = try peer.input(.received(peer.attempt, .sendCredit(0)))
+    let repeated = send(4)
+    try require(!repeated, "a repeated total carried a Send")
+    _ = try peer.input(.received(peer.attempt, .sendCredit(2)))
+    let raised = send(5)
+    try require(raised, "a raised total did not carry a Send")
+    try require(written() == [Data([2]), Data([5])], "Send frames written under credit")
+}
+
 func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
     let (want, place) = roomPlace()
     for test in cases {
@@ -505,6 +546,8 @@ struct ClientCorpus {
         let full = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-full.json")
         try roomFull(JSONDecoder().decode([RoomFullCase].self, from: Data(contentsOf: full)))
         print("PASS room_full")
+        try roomSendCredit()
+        print("PASS room_send_credit")
         let playout = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-playout.json")
         try roomPlayout(JSONDecoder().decode([PlayoutCase].self, from: Data(contentsOf: playout)))
         print("PASS room_playout")

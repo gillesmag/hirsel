@@ -35,6 +35,9 @@ for a URLSession WebSocket session, or `HirselObservable` for a session publicat
 views. A remote consumer links no embed runtime. The `hirsel sdk swift` command generates the
 separate embedded library.
 
+A room `Send` with no [send credit](../../core/programs/runner/RUNNER-SPEC.md#send-credit) left
+is refused with `Capacity` and not written. The host submits it again after a later publication.
+
 ## Rust remote
 
 Run `hirsel sdk rust-remote <program> --output remote_place` with a native Place or its
