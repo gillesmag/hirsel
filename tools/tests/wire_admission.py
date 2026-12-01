@@ -167,6 +167,8 @@ class Decode:
                 return ('out_of_time', self.word(8))
             if fault == 4:
                 return ('conflict', self.blob().decode())
+            if fault == 5:
+                return ('reply_max', self.word(8), self.word(8))
             assert fault == 3
             return ('gone',)
         if tag == 2:
@@ -416,10 +418,10 @@ def reply_over_done_max():
     s, _ = welcomed(('large', 'big', 'read'))
     with s:
         s.sendall(frame(2, call(1, 0, 0, u32(8153))))
-        done(s, (1, 0, ('out_of_bytes', 8161, 8160)), BASE + COMMIT)
+        done(s, (1, 0, ('reply_max', 8192, 8193)), BASE + COMMIT)
         # The compute reply records nothing and carries the session's last version.
         s.sendall(frame(2, call(2, 0, 1, u32(8157))))
-        done(s, (2, 0, ('out_of_bytes', 8161, 8160)), BASE + COMMIT)
+        done(s, (2, 0, ('reply_max', 8192, 8193)), BASE + COMMIT)
         s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0)))
         assert receive(s) == ('batch', BASE + COMMIT, [('complete', 1, b'', [])], [])
 
