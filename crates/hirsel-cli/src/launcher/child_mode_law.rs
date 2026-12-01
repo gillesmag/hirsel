@@ -197,7 +197,7 @@ fn dev_start_records_only_when_asked() {
             .env("HIRSEL_RECORD", work.join("inherited.tape"))
             .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
         let mut child =
-            super::dev::start_plain(command, work, &listener, timing, recorded).unwrap();
+            super::dev::start_plain(command, work, &listener, timing, recorded, None).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while child.exited().unwrap().is_none() {
             assert!(Instant::now() < end, "dev child did not exit");

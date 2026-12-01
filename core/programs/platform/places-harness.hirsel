@@ -1,0 +1,371 @@
+// Module places_harness (package platform): the `places` harness provider of `hirsel test`
+// and `hirsel dev` (launch.md "Launcher services"). It keeps one Hub's classes and their
+// children in a Memory catalog and answers the `places` stream with the platform host's own
+// catalog operations, `platform.place_ensure`, `place_remove` and `place_list`, so
+// identity, one child per key, `Gone` after `remove` and list order are the host's.
+//
+// The class of a request is the Hub's `Places` parameter at the request's position,
+// approved at its first request with a fresh secret. A child is registered and never
+// started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
+// holds a `places.Seed` would be a class child, which the harness never starts, so a seed
+// request answers `Denied`.
+//
+// It listens on `places.sock` in its working directory, writes `ready` to stdout once it
+// does, and then serves every connection, each one Hub run, until its caller ends it.
+// Frames are the `places` stream's (launch.md "Launcher services"): a request is
+// `u64 len ‖ request ‖ param ‖ scope` and an answer `u64 len ‖ tag ‖ payload`, all words
+// little-endian and every byte string a u64 length and its bytes.
+type Input: send = Joined(Socket) | Asked(Bytes, Sender[Bytes])
+
+type Accepter: send {
+    listener: UnixListener,
+    to: Sender[Input]
+}
+
+type Conn: send {
+    socket: Socket,
+    to: Sender[Input]
+}
+
+// The largest request frame: a key and a seed at their largest settings, with room for a
+// narrowed scope.
+const FRAME_BYTES: u64 = 33554432u64
+
+const OK: u8 = 0u8
+
+const FULL: u8 = 1u8
+
+const CONFLICT: u8 = 2u8
+
+const GONE: u8 = 3u8
+
+const DENIED: u8 = 4u8
+
+const UNAVAILABLE: u8 = 5u8
+
+// The Hub every class belongs to; the harness serves one.
+const HUB: String = "hub"
+
+fn accept(take seed: Accepter) -> () waits {
+    let Accepter(listener: take listener, to: take to) = take seed
+    let mut l = take listener
+    while let Ok(take s) = host.accept_unix(mut l, Never) {
+        if let Error(_) = channel.send(to, Joined(take s)) {
+            return
+        }
+    }
+}
+
+fn read_exact(mut input: ReadHalf, mut out: Bytes, size: u64) -> bool waits {
+    while list.len(out) < size {
+        match host.recv_bounded(mut input, mut out, size - list.len(out), Never) {
+            Ok(n) if n > 0u64 => (),
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn write_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
+    let mut header: Bytes = list.with_capacity(8u64)
+    list.put_word_le(mut header, list.len(body))
+    let total = 8u64 + list.len(body)
+    let mut offset = 0u64
+    while offset < total {
+        match host.send_pair(mut output, list.slice(header, std.order.min(offset, 8u64), 8u64),
+            list.slice(body, int.saturating_sub(offset, 8u64), list.len(body)), Never) {
+            Ok(n) if n > 0u64 => {
+                offset += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+// Answers one connection's frames in order until it closes or sends a frame out of bounds.
+fn serve(take seed: Conn) -> () waits {
+    let Conn(socket: take socket, to: take to) = take seed
+    let (take input, take output) = net.split(take socket)
+    let mut r = take input
+    let mut w = take output
+    loop {
+        let mut header: Bytes = list.with_capacity(8u64)
+        if !read_exact(mut r, mut header, 8u64) {
+            return
+        }
+        let size: u64 = list.word_le(header, 0u64)
+        if size == 0u64 || size > FRAME_BYTES {
+            return
+        }
+        let mut frame: Bytes = list.with_capacity(size)
+        if !read_exact(mut r, mut frame, size) {
+            return
+        }
+        let (back, answered): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
+        if let Error(_) = channel.send(to, Asked(take frame, take back)) {
+            return
+        }
+        let Ok(take reply) = channel.receive(answered) else {
+            return
+        }
+        if !write_frame(mut w, reply) {
+            return
+        }
+    }
+}
+
+// A frame's reader: every field is inside the frame, or the frame is refused.
+type Cursor {
+    at: u64,
+    ok: bool
+}
+
+fn word(b: Bytes, mut c: Cursor) -> u64 {
+    if !c.ok || list.len(b) < c.at + 8u64 {
+        c.ok = false
+        return 0u64
+    }
+    let n: u64 = list.word_le(b, c.at)
+    c.at += 8u64
+    n
+}
+
+fn field(b: Bytes, mut c: Cursor) -> Bytes {
+    let n = word(b, mut c)
+    if !c.ok || list.len(b) - c.at < n {
+        c.ok = false
+        return list.new()
+    }
+    let mut out: Bytes = list.with_capacity(n)
+    list.append(mut out, list.slice(b, c.at, c.at + n))
+    c.at += n
+    take out
+}
+
+fn put_bytes(mut out: Bytes, b: Bytes) {
+    list.put_word_le(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+fn put_reach(mut out: Bytes, place: String) {
+    put_bytes(mut out, string.as_bytes(place))
+    put_bytes(mut out, string.as_bytes(platform.place_route(place)))
+}
+
+fn tag(t: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1u64)
+    list.push(mut out, t)
+    out
+}
+
+fn refused(why: platform.PlaceRefused) -> Bytes {
+    let (kind, n): (u8, u64) = match why {
+        PlaceFull(ClassBound(n)) => (0u8, int.widen(n)),
+        PlaceFull(TenantBound(n)) => (1u8, n),
+        PlaceFull(KeyBytes(n)) => (2u8, int.widen(n)),
+        PlaceFull(SeedBytes(n)) => (3u8, int.widen(n)),
+        PlaceConflict => return tag(CONFLICT),
+        PlaceGone => return tag(GONE),
+        PlaceUnavailable(_) => return tag(UNAVAILABLE),
+    }
+    let mut out = tag(FULL)
+    list.push(mut out, kind)
+    list.put_word_le(mut out, n)
+    out
+}
+
+// Whether `key` starts with every prefix of the request's scope.
+fn in_scope(key: Bytes, scope: List[Bytes]) -> bool {
+    for p in scope {
+        if list.len(key) < list.len(p) || list.slice(key, 0u64, list.len(p)) != p {
+            return false
+        }
+    }
+    true
+}
+
+// The Hub's and every class's image digest: the harness starts no process from either.
+fn image() -> Bytes {
+    let mut b: Bytes = list.with_capacity(32u64)
+    for _ in 0u64 .. 32u64 {
+        list.push(mut b, 0u8)
+    }
+    b
+}
+
+// The class of the Hub's `Places` parameter at `param`, approved at its first request.
+fn class_at(mut h: platform.Host, mut approved: List[u64], rnd: Random, param: u64) -> Option[
+    platform.ClassId] waits {
+    let class = platform.ClassId(hub: HUB, param: "\(param)")
+    for p in approved {
+        if p == param {
+            return Some(class)
+        }
+    }
+    let mut secret: Bytes = list.with_capacity(32u64)
+    host.random(rnd, mut secret)
+    let line = platform.ClassLine(template: image(), grants: list.new(), children: 4294967295u32,
+        memory: None, retire: Keep, prefix: "places")
+    if let Error(_) = platform.class_approve(mut h, class, line, secret) {
+        return None
+    }
+    list.push(mut approved, param)
+    Some(class)
+}
+
+// The answer to one request frame.
+fn answer(mut h: platform.Host, mut approved: List[u64], rnd: Random, frame: Bytes) -> Bytes waits {
+    let mut c = Cursor(at: 1u64, ok: list.len(frame) > 0u64)
+    let request = if c.ok {
+        frame[0u64]
+    } else {
+        0u8
+    }
+    let (key, seed, after, limit): (Bytes, Bytes, Option[String], u64) = match request {
+        1u8 => {
+            let key = field(frame, mut c)
+            let seed = field(frame, mut c)
+            (key, seed, None, 0u64)
+        },
+        2u8 => (field(frame, mut c), list.new(), None, 0u64),
+        3u8 => {
+            let mut after: Option[String] = None
+            if list.len(frame) > c.at && frame[c.at] == 1u8 {
+                c.at += 1u64
+                match string.from_utf8(field(frame, mut c)) {
+                    Ok(take text) => {
+                        after = Some(take text)
+                    },
+                    Error(_) => {
+                        c.ok = false
+                    },
+                }
+            } else {
+                c.at += 1u64
+            }
+            let limit = word(frame, mut c)
+            (list.new(), list.new(), after, limit)
+        },
+        _ => return tag(DENIED),
+    }
+    let param = word(frame, mut c)
+    let n = word(frame, mut c)
+    let mut scope: List[Bytes] = list.new()
+    let mut i = 0u64
+    while c.ok && i < n {
+        list.push(mut scope, field(frame, mut c))
+        i += 1u64
+    }
+    if !c.ok || c.at != list.len(frame) {
+        return tag(UNAVAILABLE)
+    }
+    let Some(class) = class_at(mut h, mut approved, rnd, param) else {
+        return tag(UNAVAILABLE)
+    }
+    match request {
+        1u8 => match platform.place_ensure(mut h, class, key, seed) {
+            Ok((PlaceCreated(place), _)) => {
+                let mut out = tag(OK)
+                list.push(mut out, 1u8)
+                put_reach(mut out, place)
+                out
+            },
+            Ok((PlaceExists(place), _)) => {
+                let mut out = tag(OK)
+                list.push(mut out, 0u8)
+                put_reach(mut out, place)
+                out
+            },
+            Error(why) => refused(why),
+        },
+        2u8 => match platform.place_remove(mut h, class, key) {
+            Ok(_) => tag(OK),
+            Error(why) => refused(why),
+        },
+        _ => listing(h, class, take after, limit, scope),
+    }
+}
+
+// Up to `limit` children in scope after `after`, in ascending PlaceKey order.
+fn listing(h: platform.Host, class: platform.ClassId, take after: Option[String], limit: u64,
+    scope: List[Bytes]) -> Bytes waits {
+    let mut found: List[platform.PlaceChild] = list.new()
+    let mut from = take after
+    let page: u32 = 256u32
+    while list.len(found) < limit {
+        let children = match platform.place_list(h, class, clone(from), page) {
+            Ok(take children) => take children,
+            Error(why) => return refused(why),
+        }
+        let last = list.len(children) < int.widen(page)
+        for child in children {
+            from = Some(string.from(child.place))
+            if list.len(found) < limit && in_scope(child.key, scope) {
+                list.push(mut found, clone(child))
+            }
+        }
+        if last {
+            break
+        }
+    }
+    let mut out = tag(OK)
+    list.put_word_le(mut out, list.len(found))
+    for child in found {
+        put_bytes(mut out, child.key)
+        put_reach(mut out, child.place)
+    }
+    out
+}
+
+pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[(), Exit] waits {
+    let db = match store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())) {
+        Ok(take db) => take db,
+        Error(_) => return Error(Exit(status: 74u8))
+    }
+    let (take opened, _) = match platform.open(take db, platform.settings(Some(1u64), Some(
+        1000u64))) {
+        Ok(take opened) => take opened,
+        Error(_) => return Error(Exit(status: 74u8))
+    }
+    let mut h = take opened
+    let hub = platform.NewGroup(name: HUB, tenant: "harness", workdir: HUB, author: Trusted,
+        listen: string.new(), front: None, store: string.new(), memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    if let Error(_) = platform.add_group(mut h, hub) {
+        return Error(Exit(status: 74u8))
+    }
+    let listener = match host.listen_unix(n, "places", "places.sock", 16u16) {
+        Ok(take l) => take l,
+        Error(_) => return Error(Exit(status: 74u8))
+    }
+    if let Error(_) = stdout.write(out, "ready\n") {
+        return Error(Exit(status: 74u8))
+    }
+    let (to, from): (Sender[Input], Receiver[Input]) = channel.new(64u64)
+    let accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take listener,
+        to: channel.sender(to)), accept)
+    let mut approved: List[u64] = list.new()
+    let mut conns: List[Task[()]] = list.new()
+    while let Ok(take next) = channel.receive(from) {
+        match take next {
+            Joined(take s) => {
+                // A harness without room for one more connection closes it.
+                if let Ok(take t) = task.try_spawn(tasks, bytes FRAME_BYTES + 1048576u64, Conn(
+                    socket: take s, to: channel.sender(to)), serve) {
+                    list.push(mut conns, take t)
+                }
+            },
+            Asked(take frame, take reply) => {
+                let _ = channel.send(reply, answer(mut h, mut approved, rnd, frame))
+            },
+        }
+    }
+    let _ = task.cancel_join(take accepting)
+    for take t in take conns {
+        let _ = task.cancel_join(take t)
+    }
+    let _ = platform.close(take h)
+    Ok(())
+}

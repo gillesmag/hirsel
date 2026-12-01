@@ -242,6 +242,7 @@ impl Fixture {
             |ready| ready.check_registration(Some(version), expected, ALLOWANCE, binding),
             crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
             None,
+            None,
             || false,
         )
         .unwrap() else {
@@ -290,6 +291,7 @@ impl Fixture {
             &scratch,
             store.as_raw_fd(),
             crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
+            None,
             || false,
         )
         .unwrap()

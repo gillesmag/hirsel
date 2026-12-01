@@ -50,6 +50,16 @@ impl InheritedSlots {
         Self(slots)
     }
 
+    /// The lowest descriptor above every slot's target. Slots sealed as paths still
+    /// take their numbers, so the targets can be sparse.
+    pub(crate) fn above(&self) -> i32 {
+        self.0
+            .iter()
+            .map(|(_, target)| target.saturating_add(1))
+            .max()
+            .unwrap_or(FIRST_INHERITED_FD)
+    }
+
     /// Open each slot's directory and give `command`'s child each at its
     /// descriptor.
     pub(crate) fn pass(&self, command: &mut Command) -> io::Result<()> {
@@ -58,13 +68,7 @@ impl InheritedSlots {
             return Ok(());
         }
         // Above every target, so moving one slot never overwrites another's source.
-        // Slots sealed as paths still take their numbers, so the targets can be sparse.
-        let above = self
-            .0
-            .iter()
-            .map(|(_, target)| target.saturating_add(1))
-            .max()
-            .unwrap_or(FIRST_INHERITED_FD);
+        let above = self.above();
         let fds = self
             .0
             .iter()

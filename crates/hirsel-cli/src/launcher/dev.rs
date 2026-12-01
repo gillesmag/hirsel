@@ -1,5 +1,6 @@
 use super::*;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
+use hirsel_launch::places::Harness;
 use session::{PlaceReady, write_frame};
 use std::io::Seek;
 use std::time::Instant;
@@ -105,10 +106,12 @@ fn spawn_child(
     store: Option<(&Path, RawFd)>,
     timing: DevTiming,
     tape: Option<&Path>,
+    places: Option<&Harness>,
 ) -> io::Result<DevChild> {
     for name in [
         LAUNCH_IMAGE_ENV,
         hirsel_core_net::resolver::INSTANCE_ENV,
+        hirsel_core_ids::launch::PLACES_ENV,
         "HIRSEL_CONTROL_FD",
         "HIRSEL_SCRATCH",
         "HIRSEL_HOST_PID",
@@ -133,6 +136,12 @@ fn spawn_child(
     let services = hirsel_launch::services(Path::new(command.get_program()))?;
     services.designate(&mut command)?;
     let ceiling = services.resolver;
+    // A dev child inherits no directory slots, so the first inherited descriptor is free.
+    if let (true, Some(places)) = (services.places, places) {
+        let target = hirsel_core_ids::launch::FIRST_INHERITED_FD;
+        slots.push((above_launch_slots(places.stream()?.as_raw_fd())?, target));
+        command.env(hirsel_core_ids::launch::PLACES_ENV, target.to_string());
+    }
     if let Some(listener) = listener {
         slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
         command.env("LISTEN_FDS", "1");
@@ -208,6 +217,7 @@ pub(crate) fn start_plain(
     listener: &TcpListener,
     timing: DevTiming,
     tape: Option<&Path>,
+    places: Option<&Harness>,
 ) -> io::Result<DevChild> {
     spawn_child(
         command,
@@ -217,6 +227,7 @@ pub(crate) fn start_plain(
         None,
         timing,
         tape,
+        places,
     )
 }
 
@@ -229,6 +240,7 @@ pub(crate) fn open(
     validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
     timing: DevTiming,
     tape: Option<&Path>,
+    places: Option<&Harness>,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Open> {
     let mut child = spawn_child(
@@ -239,6 +251,7 @@ pub(crate) fn open(
         Some((scratch, store_fd)),
         timing,
         tape,
+        places,
     )?;
     let deadline = Instant::now() + timing.ready;
     while !stopped() && Instant::now() < deadline {
@@ -292,6 +305,7 @@ pub(crate) fn install(
     scratch: &Path,
     store_fd: RawFd,
     timing: DevTiming,
+    places: Option<&Harness>,
     stopped: impl Fn() -> bool,
 ) -> io::Result<Option<HostReply>> {
     // HostReply::PlaceInstallRefused(InstallPredecessor) holds a 32-byte digest.
@@ -305,6 +319,7 @@ pub(crate) fn install(
         Some((scratch, store_fd)),
         timing,
         None,
+        places,
     )?;
     while !stopped() {
         if let Some(status) = child.exited()? {

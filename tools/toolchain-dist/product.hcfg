@@ -68,6 +68,17 @@ product_v1.Product(
                 Dir("{cwd}/catalog"),
             ],
         )),
+        ("places_harness", Helper(
+            entry: "places_harness/main",
+            grants: [
+                Clock,
+                Random,
+                Tasks,
+                Stdout,
+                Net(UnixRoot(label: "places", path: "{cwd}")),
+                Net(UnixListen(label: "places", path: "places.sock")),
+            ],
+        )),
         ("pin_reader", Helper(entry: "platform_main/read_pin", grants: [Clock, Stdout, ReadOnlyDir("{cwd}/catalog")])),
         ("fleet_sim", Helper(
             package: Some("fleet"),

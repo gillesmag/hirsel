@@ -2355,10 +2355,10 @@ tables so the publisher can read and settle after activation.
 *Specified 2026-12-01. Built: the host catalog's part (`ensure`, `remove`, `list`, the
 drain of a live child, and the retirement of a class and of its Hub) and the program side
 of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
-narrowings, over the `places` stream). Not built: the class line of a deploy, a launcher
-that serves the `places` stream to a dedicated or packed Hub, the harness provider of
-`hirsel dev` and `hirsel test`, the Front's Place route, and `retire: Delete` in a class
-line.*
+narrowings, over the `places` stream), and the harness provider of `hirsel dev` and
+`hirsel test`. Not built: the class line of a deploy, a launcher that serves the `places`
+stream to a dedicated or packed Hub, the Front's Place route, and `retire: Delete` in a
+class line.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -3065,8 +3065,15 @@ dedicated Hub the stream, and a packed Hub reaches the same service through its 
 host. The stream is bound to one group and incarnation: the host answers each operation
 for the classes of that group only, whatever the request says. A class child's `Seed` is
 read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
-provider that keeps the classes and their children in the session's own process, under
-the rules of "Place classes" below. `hirsel run` and `hirsel launcher run` supply no
+provider, the installation's `places_harness` helper, which keeps the classes and their
+children in memory with the platform host's own catalog code, under the rules of "Place
+classes" below. `hirsel test` grants each `Places` parameter of a test itself and starts
+a harness for each run that has one, so a test never sees another test's Places. `hirsel dev` starts one for the session, the first time
+an image needs it, and gives each start of the program a new stream to it, so the
+session's Places outlive a restart. The class of a request is the program's `Places`
+parameter at its position, approved at its first request. The harness registers a Place
+and never starts it: `Reach.base` is the Place's Front route alone, and `places.Seed`
+is `Denied`, because no class child runs there. `hirsel run` and `hirsel launcher run` supply no
 `places` service, so a program with a `Places` or `Seed` parameter does not start there.
 For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 

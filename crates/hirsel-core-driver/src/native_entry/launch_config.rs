@@ -13,6 +13,14 @@ impl Plan<'_> {
                 .iter()
                 .any(|requirement| requirement.kind == compiler_kind)
     }
+
+    /// A `Places` or `places.Seed` parameter, which the `places` stream serves.
+    pub(super) fn needs_places(&self) -> bool {
+        let kinds = [grant_kind("Places").unwrap(), grant_kind("Seed").unwrap()];
+        self.parameters
+            .iter()
+            .any(|requirement| kinds.contains(&requirement.kind))
+    }
 }
 
 pub(super) fn emit(
@@ -41,8 +49,9 @@ pub(super) fn emit(
         let services = Services {
             resolver: ceiling,
             compiler: plan.designates_compiler(),
+            places: plan.needs_places(),
         };
-        if services.compiler || services.resolver.needed() {
+        if services.compiler || services.places || services.resolver.needed() {
             serde_json::to_writer(&mut bytes, &services).map_err(error)?;
         }
     }

@@ -241,9 +241,25 @@ struct Supervisor<'a> {
     control: control::State,
     compiler: Option<compiler::Compiler>,
     link: Option<SocketAddr>,
+    /// The session's `places` harness, started for the first image that needs it.
+    places: std::cell::OnceCell<hirsel_launch::places::Harness>,
 }
 
 impl Supervisor<'_> {
+    /// The session's harness when `executable` needs the `places` stream.
+    fn places(&self, executable: &Path) -> Result<Option<&hirsel_launch::places::Harness>, Error> {
+        if !hirsel_launch::services(executable)?.places {
+            return Ok(None);
+        }
+        if self.places.get().is_none() {
+            let helper = crate::operator_cli::installed("places_harness")?;
+            let _ = self
+                .places
+                .set(hirsel_launch::places::Harness::start(&helper)?);
+        }
+        Ok(self.places.get())
+    }
+
     fn open(
         &self,
         image: &Image,
@@ -264,6 +280,7 @@ impl Supervisor<'_> {
                 &self.listener,
                 self.options.timing,
                 tape.as_deref(),
+                self.places(&executable)?,
             )?;
             if let Some(status) = child.exited()? {
                 self.ended(status)?;
@@ -297,6 +314,7 @@ impl Supervisor<'_> {
             },
             self.options.timing,
             tape.as_deref(),
+            self.places(&executable)?,
             stopped,
         )?)
     }
@@ -579,6 +597,7 @@ impl Supervisor<'_> {
             &self.directory.root.join("scratch"),
             self.directory.store_fd(),
             self.options.timing,
+            self.places(&executable)?,
             stopped,
         );
         if stopped() {
@@ -881,6 +900,7 @@ fn serve_place(
         compiler: None,
         link: link_address,
         sdk_image: None,
+        places: std::cell::OnceCell::new(),
     };
     let result = watch(&mut dev, discovery);
     dev.stop_place();

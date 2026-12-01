@@ -120,8 +120,17 @@ impl LaunchSpec {
                 None => command.env_remove(name),
             };
         }
+        command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
+        // The run's own `places` harness, which ends with the run.
+        let mut _places = None;
         if let Some(path) = &self.image {
-            hirsel_launch::services(path)?.direct(&mut command)?;
+            let services = hirsel_launch::services(path)?;
+            services.direct(&mut command)?;
+            if services.places {
+                let harness = hirsel_launch::places::Harness::start(&places_harness()?)?;
+                harness.connect(&mut command, self.slots.above())?;
+                _places = Some(harness);
+            }
         } else {
             command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
         }
@@ -254,6 +263,20 @@ pub fn drive(plan: &Plan, steps: &mut impl Steps) -> io::Result<()> {
         advance(done, Some(ran), false, &mut running)?;
     }
     Ok(())
+}
+
+/// The installation's `places` harness helper (launch.md "Launcher services").
+fn places_harness() -> io::Result<PathBuf> {
+    let executable = hirsel_host_tools::compiler_executable()?;
+    hirsel_core_driver::installation::Installed::discover(&executable)?
+        .map(|installed| installed.libexec("places_harness"))
+        .filter(|helper| helper.is_file())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the test needs the places harness, which this hirsel installation does not ship",
+            )
+        })
 }
 
 /// PROG-4: each test run starts in a working directory of its own, empty

@@ -170,12 +170,11 @@ impl Source {
 
 /// PROG-4: of its run's grants a test is granted only those its parameters
 /// take, so a test without parameters is granted nothing and a grant one
-/// test needs never reaches another test's launch.
+/// test needs never reaches another test's launch. A `Places` parameter is
+/// granted a class of the run's own `places` harness (launch.md "Launcher
+/// services"); no configuration grants one.
 pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
-    let kind = |ty: &str| {
-        ty.strip_prefix("core@1/core/")
-            .and_then(hirsel_pkg::grant::kind)
-    };
+    let kind = hirsel_pkg::grant::kind_of_type;
     let named = |name: &str| hirsel_pkg::grant::kind(name).unwrap();
     let mut taken = 0u64;
     let mut directories = 0;
@@ -190,6 +189,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
         }
     }
     options.grant_mask &= taken;
+    options.grant_mask |= taken & (1 << named("Places"));
     options.directories.truncate(directories);
     options.limit_entry_grants(exec, loaders);
     if taken & (1 << named("Net")) == 0 {

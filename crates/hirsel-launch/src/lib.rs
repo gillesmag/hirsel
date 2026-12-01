@@ -10,6 +10,7 @@ use std::{
     process::{Command, ExitStatus},
 };
 
+pub mod places;
 pub mod resolver;
 mod signals;
 
@@ -21,6 +22,9 @@ const MACHO_SECTION: &str = "__hirsel_launch";
 pub struct Services {
     pub resolver: resolver::Ceiling,
     pub compiler: bool,
+    /// A `Places` or `places.Seed` parameter: the run needs the `places` stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub places: bool,
 }
 
 impl Services {

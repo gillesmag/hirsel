@@ -63,14 +63,14 @@ impl Stores {
                 root: record.recipe,
                 module,
             });
+        let declared = hirsel_launch::read_services(&verified)
+            .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
             packed,
             path: self.records.image_path(record.digest),
             services: hirsel_launch::Services {
                 resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),
-                compiler: hirsel_launch::read_services(&verified)
-                    .map_err(|error| format!("image launch config: {error}"))?
-                    .compiler,
+                ..declared
             },
             executable: ImageFile::Verified(verified),
             digest: record.digest.0,
