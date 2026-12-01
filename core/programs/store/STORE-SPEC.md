@@ -5545,7 +5545,7 @@ The earliest base of a stamped backup or archive is its coverage floor: an earli
 
 **Materialization (Successor).** Verify the containing units under the parent StoreId and original frame coordinates. Replay from the resolved base through the selected COMMIT frame end, including an interior boundary of a verified GROUP. A cut-only transition uses its own post-cut base. Emit a self-contained founding checkpoint under a fresh random child StoreId. Preserve catalog, activation and release binding, branches, pins, index and collection contents, and the allocation counters needed for new writes. The immutable `RESTORE_ORIGIN` in the founding checkpoint records parent StoreId, archive binding (absent for a stamped backup), resolved branch/version/time, physical boundary and restore attempt ID. Carry that provenance forward across cuts, reclaim and reopens. The child starts unbound. Provenance is data, grants no authority, and requires neither a lineage registry nor a separate clone operation. Bucket claim ORIGIN keeps its existing claim classes.
 
-A restored Store records provenance in one optional MUST frame (kind 0x0071) in the MANIFEST. Its 150-byte payload is little-endian: parent StoreId (two u64s), archive binding ID (u64, zero for a stamped backup), branch (u32), version and time (two u64s), source kind (u8), base ordinal and digest, unit ordinal, epoch, unit digest and frame end (six u64s), then the 16-byte restore attempt ID and 16-byte source EXPORT capture nonce (zero for an archive). At offset 125, intent 0 denotes Successor and 1 denotes Preview. The final 16-byte incarnation and u64 stamp are zero for Successor and nonzero for Preview. Preview requires a nonzero archive binding. An independent base uses frame end zero. An EXPORT stamp carries the 32-byte release binding beside its activation. A Directory backup records zero for both, and a Bucket backup takes both from the same captured head.
+A restored Store records provenance in one optional MUST frame (kind 0x0071) in the MANIFEST. Its 150-byte payload is little-endian: parent StoreId (two u64s), archive binding ID (u64, zero for a stamped backup), branch (u32), version and time (two u64s), source kind (u8), base ordinal and digest, unit ordinal, epoch, unit digest and frame end (six u64s), then the 16-byte restore attempt ID and 16-byte source EXPORT capture nonce (zero for an archive). At offset 125, intent 0 denotes Successor, 1 denotes Preview and 2 denotes Timeline (§15.7 "Timeline reads"). The final 16-byte incarnation and u64 stamp are zero for Successor and nonzero for Preview; Timeline has a nonzero incarnation and a zero stamp. Preview and Timeline require a nonzero archive binding. An independent base uses frame end zero. An EXPORT stamp carries the 32-byte release binding beside its activation. A Directory backup records zero for both, and a Bucket backup takes both from the same captured head.
 
 Verify, reseal and stream a frame at a time. Each child frame binds its child StoreId, role, sequence and offset. For a moved child, rewrite its PagePtr or BlobRef before sealing the referring page. Propagate changed payload digests through all roots, including pins and deferred references. An unchanged payload retains its content checksum. Rebuild PACK_INDEX, locator, MANIFEST and whole-object names from emitted bytes. Parent COMMIT frames end at the founding checkpoint: the child's live journal starts empty. Re-execution of parent history reports `Unknown(StateGone)`. Old handles and Positions are foreign to the child, even at `Latest`.
 
@@ -5799,6 +5799,10 @@ The Preview pack encodings (§15.7) is defined in [the Store format reference](S
 
 `proofs/store/StorePreviewHold.tla` checks these rules over conditional writes issued against a tag and applied later or never (`proofs/store/README.md` "Preview holds").
 
+**Timeline reads.** The Store desk (§15.9) reads an archive boundary without a hold. A timeline mount resolves a selector with `resolve_at` (§15.3), reads the head exactly, and mounts the resolved boundary as a Preview is mounted ("Genesis and reopen", "Reads"), with three differences. It writes nothing to the archive: it admits no hold, and under the archive's read credential it sends GET, HEAD and LIST and never PUT or DELETE. Its child is a private scratch Directory of the desk, never a store an operator opens: the scratch holds the replayed journal prefix and the child-owned class-2 list packs, its genesis records the intent `Timeline(incarnation)` in place of a hold's stamp, and no writer opens it. Every inherited data pack is read in place by ranged GET under "Reads", so a served byte is a frame whose checksum, stamp and pack membership in the boundary's verified closure were checked; a wrong byte is corruption, never a row.
+
+With no hold, expiry may pass the boundary while a session reads. The rule is the Expiry reader's: when a referenced archive key answers `NotFound`, at mount or at any later read, the reader reads the head exactly. A head whose floor base lies past the boundary's base yields `BelowFloor`. Anything else (a missing head, a head under another incarnation or binding, or a floor at or before the base) yields `Lost`. The session ends with that refusal; it never retries at another boundary and never serves a row from a neighbouring base. A `Timeline` child is refused by every writer open, backup, EXPORT and archive binding as a Preview is (`PreviewSource`).
+
 **Operations.** `archive describe` reports the binding, intervals, gaps, floor, through and settlement observations, garbage candidates and any supplied drill receipt. `archive verify` walks exact references and lengths; `--deep`<!-- doc-ref: planned --> verifies every reachable byte, digest and frame. Lost or corrupt data exits 1, contention 75. The operator walks (`archive describe`, `archive verify`, restore planning, restore copy, preview admission and staging, and expiry) grow with the archive, so [`store.archive.op_ms`](../../../docs/operator-settings.md#store-archive-op-ms) bounds each object request of a walk, with its transport retries, and never the walk: a sound archive of any size verifies and restores, and a request that does not answer ends the walk as contention after one `op_ms`. A cold drill uses the public restore and verify commands, read-only archive credentials and an offline source. Keep drill receipts outside the store. Without an independent source attestation a drill reports “restored and verified; source equality unmeasured.”
 
 ### 15.8 Archive and restore laws
@@ -5825,9 +5829,9 @@ The following are product qualification cases. The bounded retention projection 
 ### 15.9 Store desk
 
 The desk reads a store's rows without the release that wrote them. Every source answers one
-frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect` and
-`stats` today, and `eval --store` later, which reuses these types. A source is a store
-directory or a served Place ("Served source" below).
+frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect`,
+`stats` and `diff` today, and `eval --store` later, which reuses these types. A source is a
+store directory, an archive ("Archive source" below) or a served Place ("Served source" below).
 
 **Frames.** A request is one of six reads. None writes.
 
@@ -5930,6 +5934,91 @@ prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refuse
 | `platform.classes` | class name to its tenant class | never read | the class `secret` |
 | `platform.class_children` | class child to its record | never read | the child `seed` |
 
+**Archive source.** SOURCE `@ARCHIVE` is an archive descriptor, as `store archive describe`
+takes it. `libexec/hirsel/archive_tool` answers it under the archive's read credential through
+a timeline mount (§15.7 "Timeline reads") staged in a scratch directory the driver creates and
+removes. The mount is opened with `open_read_only_preview` (§11.19), so the Archive source and
+the Directory source share one read path from the capture on, and `Catalog`, `Get`, `Page`,
+`Count`, `ChangesPage` and `Stats` mean on it what they mean on a Directory. A session pins one
+Snapshot per resolved boundary: the image of the selector's branch after exactly the frames
+through the boundary, an interior COMMIT included. `Identity.head` is the boundary's version on
+that branch. `Stats` gives the collections' exact rows and charge and the storage lines of the
+mounted image; it has no journal or scrub line of the parent. The archive half writes nothing:
+every verb succeeds against an object service that refuses PUT and DELETE, and that service
+counts no write (L-D7, archive half).
+
+**Selectors.** Every desk verb takes `--at SELECTOR`; `diff` takes `--from` and `--to` in its
+place. The grammar and its parser are the ones `store restore --target` and
+`preview create --at` use: `latest | version:BRANCH,V | at:BRANCH,MS | boundary:TOKEN`. `MS` is
+milliseconds since the epoch or an RFC 3339 instant, which is converted exactly: an instant
+finer than a millisecond is a usage error, not a rounded time. Resolution is `resolve_at`
+(§15.3), and only `Present` proceeds. Every other outcome refuses the verb before a row is
+read, prints `hirsel store: refused: OUTCOME` with `Past`, `Future`, `InGap`, `BelowFloor`,
+`NoData` or `VersionAbsent`, and then the nearest valid boundaries as selectors that resolve
+`Present`:
+
+| Outcome | Lines after the refusal |
+|---|---|
+| `Past(first)` | `after boundary:TOKEN` (the first boundary) |
+| `Future(latest)` | `before boundary:TOKEN` (the latest boundary) |
+| `InGap(low, high)` | `before boundary:TOKEN`, and `after boundary:TOKEN` when the Gap has closed |
+| `BelowFloor(floor)` | `after boundary:TOKEN` (the floor) |
+| `NoData`, `VersionAbsent` | none |
+
+No verb rounds a time to a boundary, and none falls back to `latest`. On an Archive source
+`latest` is the archive's latest boundary. On a Directory source `latest` is the directory's
+own read-only capture and needs no archive. Any other selector on a Directory needs
+`--archive @ARCHIVE`, naming the archive the directory is bound to: the directory's MANIFEST
+must carry a nonzero `binding_id` equal to the head's, and its StoreId the descriptor's parent.
+A Directory with no `--archive`, or one whose `binding_id` is zero (a restored child, a backup
+or a Preview child), answers `NoArchive`; a head of another StoreId or binding answers
+`Foreign`. The pairing is a flag, not a stored path, because a store row authorizes no I/O
+(§15.7 "Preview pack ownership").
+
+**Session base.** A session may carry a base Snapshot beside the one it answers at.
+`ChangesPage` is then `changes_page(base, snapshot, lo, hi, limits)`. Stamps name a subtree's
+content only within one replay (AP6, §11.3), so a base is admitted only when it was taken in
+the same replay as the session's Snapshot: the timeline mount replays from the later
+boundary's base and takes the base Snapshot when the selector branch's head reaches the
+earlier boundary's version. Two boundaries share a replay iff they resolve on one branch under
+one incarnation and one base row (equal base ordinal and digest). Two Snapshots from different
+mounts, different bases, different branches, or a Directory capture and a mount, are never
+passed to `changes_page`, although all carry the same StoreId.
+
+**`hirsel store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]`<!-- doc-ref: planned -->.**
+It prints what changed in COLLECTION, or in every collection by name, between the two
+boundaries. Both selectors resolve first, and either refusal refuses the verb. There are two
+plans, and they print the same lines (L-D4):
+
+- `changes`: both boundaries share a replay ("Session base"). One mount; the client follows
+  `ChangesPage` through `next`, O(k log n) for k changed rows, and reads each changed key's
+  earlier value with `Get` at the base.
+- `merge`: every other pair, among them an archive boundary against a Directory's `latest`
+  past the archive's `through`, two boundaries across a Gap or a re-base, and two branches. Two
+  sessions; the client merges two key-ordered `Page` scans, O(n).
+
+`--explain` prints `plan changes` or `plan merge` first. A row is compared by its stored bytes.
+A key only at `--to` prints `added KEY VALUE`, a key only at `--from` `removed KEY VALUE`, and
+a key at both with different bytes `changed KEY FROM TO`, with both values decoded by their own
+schema numbers. When only the schema number differs and the codec bytes are equal the line is
+`schema KEY FROM_NUMBER TO_NUMBER VALUE`; `--kind changed`<!-- doc-ref: planned --> selects it with the `changed` lines.
+A key at both with equal bytes prints nothing under either plan. A `Trimmed` range prints
+`removed` for each row it held at `--from`. A collection in one catalog only is diffed against
+an empty one. With no COLLECTION each collection that has a line is headed
+`collection NAME`. `--json` prints one object per line:
+`{"kind":"added|removed|changed|schema","collection":..,"key":..}` with `value`, or `from` and
+`to`, or `from_schema`, `to_schema` and `value`. Keys and values are written as `rows` writes
+them. `diff` takes no expression.
+
+**Desk laws.** Each oracle is outside the desk.
+
+| Law | Checks |
+|---|---|
+| L-D3 selector parity | On the PITR A2 fixture, `rows --at s` equals a full scan of the child `store restore --target s` publishes, for a base boundary and an interior COMMIT. A replay that stops one COMMIT early is red. |
+| L-D4 diff | L23's cases across an archive: `diff --from a --to b` equals the key-by-key comparison of scans of the two restored children, and the `changes` plan's lines equal the `merge` plan's. A merge that drops a delete is red. |
+| L-D5 refusal | For each `resolve_at` outcome but `Present` (the PITR selector cases), `rows`, `inspect`, `stats` and `diff` refuse with that outcome and its boundaries, and the object service serves no pack range. A gap time rounded to its neighbour is red. |
+| L-D7 zero write, archive half | Every verb succeeds against the object fake that fails PUT and DELETE, and the fake counts no write. |
+
 [`place.desk.lease_ms`]: ../../../docs/operator-settings.md#place-desk-lease-ms
 [`place.desk.pin_ms`]: ../../../docs/operator-settings.md#place-desk-pin-ms
 [`place.desk.pins_max`]: ../../../docs/operator-settings.md#place-desk-pins-max
@@ -5942,7 +6031,7 @@ An atom key (an integer, `bool` or `String`) is written and printed as its value
 as `0x` and its key bytes in hex. A value is printed as JSON through the walker, or as `0x` hex
 when its schema number is not retained. `--limit N` stops after N rows and prints
 `next KEY`, the key to pass as `--lo` to continue. `--json` prints one
-`{"key":..,"value":..}` object per row and `{"next":..}`. `--at latest` is the default; any other
-selector needs an archive, and a Directory source has none, so it refuses `NoArchive`. A
-served source (`group:NAME[@INCARNATION]` with `--state DIR` or `--context NAME`) reads its
+`{"key":..,"value":..}` object per row and `{"next":..}`. `--at latest` is the default; see
+"Selectors". A served source (`group:NAME[@INCARNATION]` with `--state DIR` or
+`--context NAME`) has no archive, so any other selector refuses `NoArchive`; it reads its
 pin, taken at the first frame, and answers the same lines.
