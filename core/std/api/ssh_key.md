@@ -10,7 +10,7 @@ fingerprints. It verifies nothing; [`std.sshsig`](sshsig.md) verifies with the k
 returns.
 
 ```
-pub type Key: key + send = Ed25519(Bytes) | SkEd25519(Bytes, application: String) | Unsupported(kind: String)
+pub type Key: key + send = Ed25519(Bytes) | SkEd25519(key: Bytes, application: String) | Unsupported(kind: String)
 pub type KeyError: key + send = Malformed | TooLarge | Options | TypeMismatch | Unsupported(kind: String)
 pub const MAX_BLOB: u64 = 16384
 pub const MAX_LINE: u64 = 32768
@@ -26,7 +26,7 @@ pub fn fingerprint(k: Key, mut out: String) -> Result[u64, KeyError]
 | Blob type name | `Key` | Fields after the type name |
 |---|---|---|
 | `ssh-ed25519` | `Ed25519(pk)` | `string` of exactly 32 bytes |
-| `sk-ssh-ed25519@openssh.com` | `SkEd25519(pk, application)` | `string` of exactly 32 bytes, then `string` application ([PROTOCOL.u2f](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.u2f)) |
+| `sk-ssh-ed25519@openssh.com` | `SkEd25519(key: pk, application)` | `string` of exactly 32 bytes, then `string` application ([PROTOCOL.u2f](https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.u2f)) |
 | any other name | `Unsupported(kind)` | not read |
 
 RSA (`ssh-rsa`), DSA (`ssh-dss`), ECDSA (`ecdsa-sha2-*`), their security-key and
@@ -51,7 +51,10 @@ RSA, DSA or ECDSA verifier could take.
    starts with `authorized_keys` options (`restrict`, `from="…"`, `command="…"` and the
    rest, [sshd(8) AUTHORIZED_KEYS FILE FORMAT](https://man.openbsd.org/sshd#AUTHORIZED_KEYS_FILE_FORMAT))
    is `Options`: an option narrows what a key may do, and a parser that dropped it would
-   hand back a wider key than the file grants.
+   hand back a wider key than the file grants. As in sshd, a line whose start does not
+   read as a key is read again past one options field (up to the first space or tab
+   outside double quotes); if a key follows it, the line is `Options`, and otherwise the
+   first reading's error stands.
 3. **Files.** `parse_lines` splits on LF, drops one CR before it, skips empty lines,
    lines of only spaces and tabs, and lines whose first non-blank byte is `#`, and returns
    `parse_line` of each remaining line in file order, duplicates included. A bad line is
@@ -61,7 +64,8 @@ RSA, DSA or ECDSA verifier could take.
 4. **Fingerprints.** `fingerprint` appends `SHA256:` and the unpadded standard base64 of
    the SHA-256 of `encode(k)`, the form `ssh-keygen -l` prints. An `Unsupported` key gives
    `Unsupported(kind)`, since its fields were never read. `encode` of an `Unsupported`
-   key gives the same.
+   key gives the same. A hand-built `Key` that no blob encodes (a key other than 32 bytes,
+   an application holding a NUL byte) gives `Malformed`.
 
 `encode` and `fingerprint` append to `out` and return the bytes appended. An error leaves
 `out` at its entry length.

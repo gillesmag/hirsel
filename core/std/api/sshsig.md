@@ -44,14 +44,17 @@ of the blob in lines, LF, and `-----END SSH SIGNATURE-----`, with one optional f
 
 1. **One parse.** `parse` takes the armored form when its input starts with the header,
    and the binary blob otherwise. In the armored form CRLF is read as LF, each line between
-   header and footer holds only base64, and the joined base64 is canonical: other bytes,
-   missing padding or nonzero trailing bits are `Malformed`. A blob longer than `MAX_SIG`
+   header and footer is non-empty and holds only base64, and the joined base64 is
+   canonical: other bytes, an empty line, missing padding or nonzero trailing bits are
+   `Malformed`. A blob longer than `MAX_SIG`
    is `TooLarge`. A version other than 1 is `Version`, though `ssh-keygen` takes 0. A
    hash name other than `sha256` or `sha512` is `Hash`. An empty namespace, a non-empty
    reserved field, a trailing byte, a short field, or a signature whose framing or
    64-byte length is wrong is `Malformed`: no signer writes those, and a reader that took
-   them would see one signature in many byte strings. A public key blob `ssh_key` refuses
-   gives `Key(e)`.
+   them would see one signature in many byte strings. A signature type name that does not
+   belong to the key (invariant 3) is `Malformed` here too. A public key blob `ssh_key`
+   refuses gives `Key(e)`. For an `Unsupported` key, the signature's type name must be an
+   RFC 4251 §6 name and the rest of the signature field is kept unread in `sig`.
 2. **Exact namespace.** `verify` compares `namespace` with the blob's byte for byte. Any
    other value, an empty one included, is `Namespace`. The namespace is the domain
    separation of PROTOCOL.sshsig, so it has no prefix, case or Unicode matching.
@@ -75,7 +78,9 @@ of the blob in lines, LF, and `-----END SSH SIGNATURE-----`, with one optional f
    armored form, base64 lines of 70 characters as `ssh-keygen` writes them. It returns the
    bytes appended. An empty namespace is `Namespace`. A refusal from `secret` is
    `Sign(e)`. An error leaves `out` at its entry length. Ed25519 draws nothing, so `sign`
-   passes `secret.sign` a `Random` that supplies no draw.
+   passes `secret.sign` a `Random` that supplies no draw. `sign` and law SS5 land with
+   the `secret.public_key` of [TLS-5](../../../docs/spec/tls.md#tls-5-secrets) (slice K2);
+   until then the module has no `sign`.
 
 - **Authority.** Verification needs none. Signing uses the key's `sign(ed25519)` use
   ([secrets](../../../docs/spec/tls.md#tls-5-secrets)).
@@ -101,7 +106,7 @@ message. The RSA and ECDSA rows hold signatures that `ssh-keygen` made with thos
 | **SS3** refused kinds | an RSA or ECDSA signature verified or passed through | The `ssh-rsa` and `ecdsa-sha2-nistp256` rows parse and give `Unsupported` with that kind from `verify`. |
 | **SS4** strict blobs | a malleable blob read as the same signature | From one table row: version 0 and 2 give `Version`; a non-empty reserved field, a trailing byte, a 63-byte signature and a key/signature type mismatch give `Malformed`; `sha1` gives `Hash`; armored text with a corrupted padding bit gives `Malformed`. |
 | **SS5** sign round trip | an armored form or signed data `ssh-keygen` rejects | `sign` with the table's Ed25519 key, sealed under `sign(ed25519)`, gives the row's armored signature byte for byte (Ed25519 is deterministic, and the row uses `sha512`), so `ssh-keygen -Y verify` accepted that output. |
-| **SS6** CLI differential | the CLI signer and `std.sshsig` disagreeing on the format | The Rust CLI's ssh-agent signer signs a message under a namespace and the blob verifies under `std.sshsig`. The case sits in the CLI's signer tests. |
+| **SS6** CLI differential | the CLI signer and `std.sshsig` disagreeing on the format | The Rust CLI's ssh-agent signer signs a message under a namespace and the blob verifies under `std.sshsig`. The case sits in the CLI's signer tests. It lands with that signer. |
 
 ## Open items
 

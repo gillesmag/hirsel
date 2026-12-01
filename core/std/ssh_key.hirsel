@@ -1,0 +1,268 @@
+/// An OpenSSH public key. RSA, DSA, ECDSA, certificates and every other kind are
+/// `Unsupported`, named by the blob's type name, and no std function signs or verifies
+/// with them.
+pub type Key: key + send = Ed25519(Bytes) | SkEd25519(key: Bytes, application: String)
+    | Unsupported(kind: String)
+
+pub type KeyError: key + send = Malformed | TooLarge | Options | TypeMismatch | Unsupported(
+    kind: String)
+
+/// Longest public key blob read, in bytes.
+pub const MAX_BLOB: u64 = 16384
+
+/// Longest key line read, in bytes.
+pub const MAX_LINE: u64 = 32768
+
+const ED25519: String = "ssh-ed25519"
+
+const SK_ED25519: String = "sk-ssh-ed25519@openssh.com"
+
+pkg type Field {
+    start: u64,
+    end: u64
+}
+
+// An RFC 4251 section 5 `string`: a big-endian uint32 length and that many bytes.
+pkg fn string_field(b: Bytes, mut at: u64, end: u64) -> Result[Field, ()] {
+    if end - at < 4 {
+        return Error(())
+    }
+    let len: u32 = list.word_be(b, at)
+    let n: u64 = int.widen(len)
+    at += 4
+    if n > end - at {
+        return Error(())
+    }
+    let start = at
+    at += n
+    Ok(Field(start: start, end: at))
+}
+
+// RFC 4251 section 6: a non-empty name of printable US-ASCII, at most 64 bytes.
+pkg fn algorithm_name(b: Bytes) -> bool {
+    let n = list.len(b)
+    if n == 0 || n > 64 {
+        return false
+    }
+    for c in b {
+        if c < 0x21 || c > 0x7e {
+            return false
+        }
+    }
+    true
+}
+
+pkg fn put_string(mut out: Bytes, b: Bytes) {
+    let n: u32 = int.narrow(list.len(b))
+    list.put_word_be(mut out, n)
+    list.append(mut out, b)
+}
+
+/// Reads an OpenSSH public key blob (RFC 4253 section 6.6, RFC 8709 section 4). Ed25519
+/// and sk-ssh-ed25519 blobs are read exactly; any other well-named kind is
+/// `Unsupported(kind)` and the rest of its blob is not read. Alloc: the key.
+pub fn parse_blob(blob: Bytes) -> Result[Key, KeyError] {
+    let end = list.len(blob)
+    if end > MAX_BLOB {
+        return Error(TooLarge)
+    }
+    let mut at = 0u64
+    let name = string_field(blob, mut at, end) ?=> |_| Malformed
+    let kind = list.slice(blob, name.start, name.end)
+    let ed = kind == string.as_bytes(ED25519)
+    let sk = kind == string.as_bytes(SK_ED25519)
+    if !ed && !sk {
+        if !algorithm_name(kind) {
+            return Error(Malformed)
+        }
+        let Some(text) = string.view_utf8(kind) else {
+            return Error(Malformed)
+        }
+        return Ok(Unsupported(kind: clone(text)))
+    }
+    let pk = string_field(blob, mut at, end) ?=> |_| Malformed
+    if pk.end - pk.start != 32 {
+        return Error(Malformed)
+    }
+    let key: Bytes = clone(list.slice(blob, pk.start, pk.end))
+    if ed {
+        if at != end {
+            return Error(Malformed)
+        }
+        return Ok(Ed25519(take key))
+    }
+    let app = string_field(blob, mut at, end) ?=> |_| Malformed
+    if at != end {
+        return Error(Malformed)
+    }
+    let raw = list.slice(blob, app.start, app.end)
+    if list.find_byte(raw, 0, list.len(raw), 0) != None {
+        return Error(Malformed)
+    }
+    let Some(application) = string.view_utf8(raw) else {
+        return Error(Malformed)
+    }
+    Ok(SkEd25519(key: take key, application: clone(application)))
+}
+
+fn blank(c: u8) -> bool {
+    c == b' ' || c == b'\t'
+}
+
+fn skip_blanks(b: Bytes, mut at: u64) {
+    while at < list.len(b) && blank(b[at]) {
+        at += 1
+    }
+}
+
+fn token_end(b: Bytes, from: u64) -> u64 {
+    let mut at = from
+    while at < list.len(b) && !blank(b[at]) {
+        at += 1
+    }
+    at
+}
+
+// The end of an authorized_keys options field: up to the first blank outside double
+// quotes, a backslash-escaped quote staying inside them (sshd's auth_parse_options).
+fn options_end(b: Bytes) -> u64 {
+    let n = list.len(b)
+    let mut at = 0u64
+    let mut quoted = false
+    while at < n && (quoted || !blank(b[at])) {
+        if quoted && b[at] == b'\\' && at + 1 < n && b[at + 1] == b'"' {
+            at += 2
+            continue
+        }
+        if b[at] == b'"' {
+            quoted = !quoted
+        }
+        at += 1
+    }
+    at
+}
+
+// `type SP base64 [SP comment]` from byte `from` of the line.
+fn key_at(b: Bytes, from: u64) -> Result[Key, KeyError] {
+    let type_end = token_end(b, from)
+    let mut at = type_end
+    skip_blanks(b, mut at)
+    if type_end == from || at == type_end {
+        return Error(Malformed)
+    }
+    let data_end = token_end(b, at)
+    let mut blob: Bytes = list.new()
+    if !base64.decode(mut blob, list.slice(b, at, data_end)) {
+        return Error(Malformed)
+    }
+    let key = parse_blob(blob)?
+    let mut name_at = 0u64
+    let name = string_field(blob, mut name_at, list.len(blob)) ?=> |_| Malformed
+    if list.slice(blob, name.start, name.end) != list.slice(b, from, type_end) {
+        return Error(TypeMismatch)
+    }
+    Ok(key)
+}
+
+/// Reads one key line, `type SP base64 [SP comment]`, each separator one or more spaces
+/// or tabs. A line that starts with authorized_keys options is `Options`. Alloc: the
+/// decoded blob and the key.
+pub fn parse_line(line: String) -> Result[Key, KeyError] {
+    let b = string.as_bytes(line)
+    if list.len(b) > MAX_LINE {
+        return Error(TooLarge)
+    }
+    match key_at(b, 0) {
+        Ok(key) => Ok(key),
+        Error(e) => {
+            // sshd reads a line whose key does not parse at its start as options
+            // followed by a key.
+            let mut at = options_end(b)
+            skip_blanks(b, mut at)
+            if at < list.len(b) && is_key(key_at(b, at)) {
+                Error(Options)
+            } else {
+                Error(e)
+            }
+        }
+    }
+}
+
+fn is_key(r: Result[Key, KeyError]) -> bool {
+    match r {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+/// Reads an authorized_keys file or a forge's `.keys` listing: one result per key line,
+/// in file order. Lines split on LF with one CR before it dropped; empty lines, lines of
+/// only spaces and tabs and lines whose first non-blank byte is `#` are skipped. A bad
+/// line is its own error. Alloc: the list and each line's key.
+pub fn parse_lines(text: String) -> List[Result[Key, KeyError]] {
+    let b = string.as_bytes(text)
+    let n = list.len(b)
+    let mut out: List[Result[Key, KeyError]] = list.new()
+    let mut start = 0u64
+    while start < n {
+        let lf = match list.find_byte(b, start, n, b'\n') {
+            Some(i) => i,
+            None => n,
+        }
+        let mut end = lf
+        if lf < n && end > start && b[end - 1] == b'\r' {
+            end -= 1
+        }
+        let mut first = start
+        skip_blanks(b, mut first)
+        if first < end && b[first] != b'#' {
+            list.push(mut out, parse_line(string.slice(text, start, end)))
+        }
+        start = lf + 1
+    }
+    out
+}
+
+/// Appends `k`'s OpenSSH blob to `out` and returns the bytes appended. An
+/// `Unsupported(kind)` key gives `Unsupported(kind)`; a key no blob encodes (a key that is
+/// not 32 bytes, an application holding a NUL) is `Malformed`. An error leaves `out` at
+/// its entry length. Alloc: GROWTH of out.
+pub fn encode(k: Key, mut out: Bytes) -> Result[u64, KeyError] {
+    let start = list.len(out)
+    match view k {
+        Ed25519(pk) => {
+            if list.len(pk) != 32 {
+                return Error(Malformed)
+            }
+            put_string(mut out, string.as_bytes(ED25519))
+            put_string(mut out, pk)
+        }
+        SkEd25519(key: pk, application: application) => {
+            let app = string.as_bytes(application)
+            if list.len(pk) != 32 || list.find_byte(app, 0, list.len(app), 0) != None || list.len(
+                app) > MAX_BLOB {
+                return Error(Malformed)
+            }
+            put_string(mut out, string.as_bytes(SK_ED25519))
+            put_string(mut out, pk)
+            put_string(mut out, app)
+        }
+        Unsupported(kind: kind) => return Error(Unsupported(kind: clone(kind))),
+    }
+    Ok(list.len(out) - start)
+}
+
+/// Appends `SHA256:` and the unpadded standard base64 of the SHA-256 of `encode(k)`, the
+/// form `ssh-keygen -l` prints, and returns the bytes appended. Errors as `encode`, with
+/// `out` at its entry length. Alloc: the blob and GROWTH of out.
+pub fn fingerprint(k: Key, mut out: String) -> Result[u64, KeyError] {
+    let mut blob: Bytes = list.new()
+    let _ = encode(k, mut blob)?
+    let digest = sha256.hash(blob)
+    let start = string.byte_len(out)
+    string.push(mut out, "SHA256:")
+    base64.encode(mut out, bytebuf.view_inline(digest, 0, 32))
+    // 32 bytes encode to 43 digits and one `=`.
+    string.truncate(mut out, string.byte_len(out) - 1)
+    Ok(string.byte_len(out) - start)
+}
