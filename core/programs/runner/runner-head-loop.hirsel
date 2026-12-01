@@ -75,9 +75,12 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         if head.cut {
             return Ok(HeadDone(false))
         }
-        if state.clocked && !state.flight && !none(head.last) {
+        // A group closed outside the seal (a keyed claim closes the open group before it
+        // admits) still holds unhanded records, so the seal runs while anything is unreleased.
+        if state.clocked && !state.flight && unreleased(head) {
+            let open = !none(head.last)
             if seal_open(mut head)? {
-                state.closed_group = true
+                state.closed_group = state.closed_group || open
             } else {
                 state.flight = true
             }
@@ -505,8 +508,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
     }
 }
 
-// H3: seal when the writer's buffer is back. The writer takes every unsealed record, the open
-// group closes behind the held ones, and every held group the acknowledgement covers is
+// H3: seal when the writer's buffer is back. The writer takes every unhanded record, the open
+// group (if any) closes behind the held ones, and every held group the acknowledgement covers is
 // released. False while a write is in flight: it is the only delay, and the calls run
 // meanwhile seal at its completion.
 fn seal_open[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[bool,
