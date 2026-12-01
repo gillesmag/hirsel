@@ -709,3 +709,70 @@ fn test_l96_memory_backup_admission_and_budget(d: Dir, c: Clock, r: Random, task
     }
     deploy_result(close(take db))
 }
+
+// §15.6 "A repairing open". A Directory store's data pack A is damaged at
+// rest after the writer closed, so no resident copy survives. An open whose
+// plan lists no image, or only an image whose copy of A is gone, returns
+// `Corrupt` naming A and writes nothing: MANIFEST keeps its bytes. With an
+// image of this store taken before the damage, the open loads A from the
+// image, cuts once before returning, and so A is not listed, the damage set
+// is empty with one pack repaired, every row reads its hand-written value,
+// and a later open with no source succeeds.
+@test
+fn disk_test_repairing_open_from_image(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    let _ = checkpoint(mut db)?
+    let (a, _) = repair_listing(db, path)?
+    let a_name = failure_result_from_rep(manifest.paged_pack_path(a))?
+    let good = tiered_repair_image(mut db, d)?
+    let lacking = tiered_repair_image(mut db, d)?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(lacking, a_name))?
+    close(take db)?
+    let _ = repair_damage_first_frame(path, a)?
+    let before = failure_result_from_rep(manifest.read_page_manifest_bytes(path))?
+    let mut offers: List[Option[Dir]] = list.new()
+    list.push(mut offers, None)
+    list.push(mut offers, Some(lacking))
+    for image in offers {
+        let mut refused: OpenPlan = clone(options)
+        let mut offered: List[RepairSource] = list.new()
+        if let Some(source) = image {
+            list.push(mut offered, Image(source))
+        }
+        refused.repair_sources = take offered
+        match open_funded(tasks, path, c, r, refused) {
+            Error(Corrupt(fault)) if fault.file == a_name => (),
+            _ => fail("without a verifying copy the open must refuse naming the damaged pack"),
+        }
+        if failure_result_from_rep(manifest.read_page_manifest_bytes(path))? != before {
+            fail("a refused repairing open must write nothing")
+        }
+    }
+    let mut repairing: OpenPlan = clone(options)
+    let mut sources: List[RepairSource] = list.new()
+    list.push(mut sources, Image(good))
+    repairing.repair_sources = take sources
+    let mut opened = open_funded(tasks, path, c, r, repairing)?
+    let status = repair_status(mut opened)
+    if repair_listed(opened, a) || status.damaged != 0 || status.repaired != 1 {
+        fail("the repairing open must cut the damaged pack out of the listing")
+    }
+    let back = table(mut opened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if !repair_rows_are(opened, back, 2000, 0)? {
+        fail("the repairing open changed a row")
+    }
+    close(take opened)?
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let again = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if !repair_rows_are(reopened, again, 2000, 0)? {
+        fail("after the repairing open a plain open must read every row")
+    }
+    close(take reopened)
+}

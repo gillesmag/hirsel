@@ -700,6 +700,14 @@ pub fn prune_pack_scrubs(mut state: PackDiskState) {
     }
 }
 
+// §15.6 "A repairing open": a pack the open loaded from a repair source
+// joins the damage set, so the open's cut relocates it.
+pub fn mark_pack_damaged(mut state: PackDiskState, seq: u64) -> Result[(), types.Failure] {
+    types.capacity(map.try_reserve(mut state.damaged, 1))?
+    map.insert(mut state.damaged, seq, ())
+    Ok(())
+}
+
 pub fn pack_damaged(state: PackDiskState) -> View[Map[u64, ()]] in state {
     view state.damaged
 }

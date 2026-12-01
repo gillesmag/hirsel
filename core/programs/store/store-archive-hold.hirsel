@@ -128,6 +128,7 @@ fn disk_start_with_mode(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Ar
 fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: ArchiveOpenMode,
     take selected: Result[(StoreId, manifest.PageManifest), Error]) -> Result[journal.DiskStartup,
     Error] waits {
+    let mut repaired: Map[u64, ()] = map.new()
     let mut loaded_pair = match take selected {
         Ok((id, take page_record)) => {
             failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
@@ -140,8 +141,9 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                 ServingPreview(source) => Some(view source),
                 _ => None,
             }
-            let (take validated, take prefix, take holds) = select_page_manifest_holds(d, id,
-                take page_record, c, options.lock_poll_ns, preview)?
+            let (take validated, take prefix, take holds) = select_page_manifest_repairing(d, id,
+                take page_record, c, options.lock_poll_ns, preview, repair_images(options,
+                store_key_to_rep(id)), mut repaired)?
             let bound_id = validated.manifest.binding_id
             if bound_id != 0 {
                 match mode {
@@ -255,6 +257,9 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
         }
     }))?
     failure_result_from_rep(manifest.carry_historical_packs(mut page_disk, holds.protected_packs))?
+    for (damaged, _) in repaired {
+        failure_result_from_rep(manifest.mark_pack_damaged(mut page_disk, damaged))?
+    }
     let kept_receipts = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds(d,
         page_record, take holds))?
     // Fence the removal of an orphan END before making its successor HEADER.
@@ -612,5 +617,43 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
         retention: journal.record_retention(cut_first), packs: take page_disk,
         archive_hold: take archive_hold, pending_binding: None, archiver: None, backend: DirBackend(
         take directory), tasks, tiered: take reader_state))
+    repair_on_open(mut db)?
     Ok(take db)
+}
+
+// §15.6 "A repairing open": the images among the plan's repair sources whose
+// `EXPORT` stamp names this StoreId (§11.17 check 1), in the plan's order.
+fn repair_images(options: OpenPlan, owner: types.StoreKey) -> List[Dir] waits {
+    let mut images: List[Dir] = list.new()
+    for source in options.repair_sources {
+        if let Image(image) = source {
+            if let Ok(stamp) = read_export_stamp(image) {
+                if stamp.store_hi == owner.hi && stamp.store_lo == owner.lo {
+                    list.push(mut images, image)
+                }
+            }
+        }
+    }
+    take images
+}
+
+// The packs the open loaded from an image are in the damage set: one cut,
+// outside the round budget, relocates them before the open returns. The
+// account is left as it was, empty until a tour sets it.
+fn repair_on_open(mut db: Db) -> Result[(), Error] waits {
+    if map.len(manifest.pack_damaged(disk_state(db).packs)) == 0 {
+        return Ok(())
+    }
+    let before = manifest.pack_repair_account(disk_state(db).packs)
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        manifest.set_repair_account(mut state.packs, manifest.RepairAccount(
+            bytes_left: 18446744073709551615u64, ops_left: before.ops_left,
+            ms_left: before.ms_left))
+    })
+    let cut = checkpoint(mut db)
+    edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
+        manifest.set_repair_account(mut state.packs, before)
+    })
+    let _ = cut?
+    Ok(())
 }
