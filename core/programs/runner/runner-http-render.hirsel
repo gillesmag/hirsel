@@ -1,7 +1,8 @@
 /// One group's codec value, encoded rows and encoded occurrences. A delta that leaves the
 /// value unchanged has `value` None. `events` is a codec `List[GroupEvent]`, absent on a
-/// complete. Row keys omit the table prefix. A present zero-byte value is distinct from a
-/// deletion.
+/// complete. A row key is the ordered Store key without its table prefix, the bytes a
+/// WebSocket `SubRow` carries: read it with `std.codec.decode_key` and the slot's key codec.
+/// A present zero-byte value is distinct from a deletion.
 pub scoped type HttpRenderBatch {
     version: u64,
     complete: bool,

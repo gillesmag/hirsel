@@ -278,17 +278,17 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
 // The request allowance `budget` holds the subscription's input record and its staged frames.
 // The view it holds while it lives is charged to `place.subscription_read_bytes`.
 fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    read_bytes: u64, frame_limit: u64) -> Result[SubscriptionInput, Refusal] {
+    read_bytes: u64, frame_limit: u64, json_keys: bool) -> Result[SubscriptionInput, Refusal] {
     let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit,
         budget)) ?=> |c| Budget(capacity_room(c))
-    Ok(subscription_hold_for(mut quota, take caller, take key, take arg, true) ?=> |c| Budget(
+    Ok(subscription_hold_for(mut quota, take caller, take key, take arg, json_keys) ?=> |c| Budget(
         capacity_room(c)))
 }
 
 fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, take arg: Bytes,
     budget: u64) -> Result[HttpOwner, Refusal] {
     let input = http_subscription_input(take caller, take key, take arg, budget, access.read_bytes,
-        access.frame_limit)?
+        access.frame_limit, true)?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
     http_join(owner, take ports, take input, None)?
     Ok(take owner)
@@ -771,9 +771,13 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 operation_index = route - 1u64
                 budget = limit
                 path = take route_path
+                let json_keys = match http_route_renderer(site.routes, binding) {
+                    Some(_) => false,
+                    None => true,
+                }
                 let started = http_stream_join(owner, option.unwrap(replace(mut join_ports, None)),
                     take caller, take key, take arg, limit, site.read_bytes, site.frame_limit,
-                    replace(mut credit, None))
+                    json_keys, replace(mut credit, None))
                 match take started {
                     Ok(()) => {
                         awaiting_admit = true
@@ -1029,9 +1033,9 @@ fn matches_normal(ending: Option[(u64, HttpStreamEnd)]) -> bool {
 
 fn http_stream_join(owner: HttpOwner, take ports: HttpJoinPorts, take caller: Caller,
     take key: Bytes, take arg: Bytes, budget: u64, read_bytes: u64, frame_limit: u64,
-    take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
+    json_keys: bool, take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
     let input = http_subscription_input(take caller, take key, take arg, budget, read_bytes,
-        frame_limit)?
+        frame_limit, json_keys)?
     http_join(owner, take ports, take input, take credit)
 }
 

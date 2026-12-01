@@ -1,5 +1,5 @@
-// This form is private to the HTTP sink. The key still starts with the
-// collection id, followed by K's value codec bytes for B-4.
+// This form is private to the HTTP JSON envelope, which renders keys through `key_json`. The key
+// still starts with the collection id, followed by K's value codec bytes for B-4.
 fn http_group_keys(group: Arc[Bytes], complete: bool, bindings: List[BoundSlot], maximum: u64) ->
     Result[Arc[Bytes], Outcome] {
     // A group without rows already has the same layout on both transports.
@@ -134,7 +134,7 @@ fn http_group_for[G: send, H: shareable + inert + send](b: Board[G, H], who: u64
     let Some(lease) = entry.input.room else {
         return None
     }
-    if !lease.http {
+    if !lease.json_keys {
         return None
     }
     let Some(Query(_, _, registered)) = registered_adapter(b.r, entry.input.key) else {

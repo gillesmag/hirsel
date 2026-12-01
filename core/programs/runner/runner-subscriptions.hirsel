@@ -16,7 +16,10 @@ resource type SubscriptionLease: send {
     charge: u64,
     ledger: u64,
     frame_limit: u64,
-    http: bool
+    // The HTTP JSON envelope renders this subscription's row keys through `key_json`, so the
+    // publisher re-encodes them in K's value codec (http.md B-11). Every other reader, a route
+    // renderer included, gets the ordered Store key.
+    json_keys: bool
 } drop(lease) {
     let _ = channel.try_send(lease.refund, lease.charge)
 }
@@ -55,7 +58,7 @@ fn subscription_hold(mut quota: SubscriptionRoom, take caller: Caller, take key:
 }
 
 fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take key: Bytes,
-    take arg: Bytes, http: bool) -> Result[SubscriptionInput, Capacity] {
+    take arg: Bytes, json_keys: bool) -> Result[SubscriptionInput, Capacity] {
     while let Ok(charge) = channel.try_receive(quota.from) {
         quota.held -= charge
         quota.used -= 1u64
@@ -68,7 +71,7 @@ fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take 
         return Error(Capacity(requested: charge, available: available))
     }
     let lease = match SubscriptionLease(refund: channel.sender(quota.to), charge: charge,
-        ledger: quota.ledger, frame_limit: quota.frame_limit, http: http) {
+        ledger: quota.ledger, frame_limit: quota.frame_limit, json_keys: json_keys) {
         Ok(take l) => take l,
         Error((c, _)) => return Error(c)
     }
@@ -614,8 +617,8 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                 (Error(problem), _) => {
                     let over = Some(ReadOver(limit: subscription_ledger(input),
                         actual: problem.requested))
-                    retain_initial_failure(mut b.subs, mut o, sub, generation, take input,
-                        Refused(Budget(capacity_room(problem))), clone(image.reads), over)
+                    retain_initial_failure(mut b.subs, mut o, sub, generation, take input, Refused(
+                        Budget(capacity_room(problem))), clone(image.reads), over)
                 },
                 (_, Error(problem)) => retain_initial_failure(mut b.subs, mut o, sub, generation,
                     take input, Refused(Budget(capacity_room(problem))), clone(image.reads), None),
@@ -640,8 +643,8 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
 // A publisher-made Ended can only be sent with its read dependencies indexed. `over` names a
 // refusal by the subscription's read-set ledger, which its Ended or Reset carries.
 fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, generation: u64,
-    take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read],
-    over: Option[ReadOver]) {
+    take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read], over: Option[
+    ReadOver]) {
     let who = out.session
     let charge = subscription_charge(subs, who, sub, input, read_charge(reads))
     if let Ok(assigned) = charge {
@@ -658,8 +661,8 @@ fn append_terminal(mut out: Owe, sub: u32, generation: u64, take why: Outcome) {
     append_terminal_over(mut out, sub, generation, take why, None)
 }
 
-fn append_terminal_over(mut out: Owe, sub: u32, generation: u64, take why: Outcome,
-    over: Option[ReadOver]) {
+fn append_terminal_over(mut out: Owe, sub: u32, generation: u64, take why: Outcome, over: Option[
+    ReadOver]) {
     let version = out.version
     if let Content(mut content) = out.body {
         list.push(mut content.ended, TerminalUpdate(sub: sub, generation: generation,

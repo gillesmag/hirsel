@@ -733,7 +733,7 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
         let id = i + 2u64
         let (take owner, take ports) = result.unwrap(http_owner(out, 5u64))
         let input = result.unwrap(http_subscription_input(law_caller(id), clone(key), no_arg(),
-            65536u64, 65536u64, 65536u64))
+            65536u64, 65536u64, 65536u64, true))
         result.unwrap(http_join(owner, take ports, take input, None))
         let Join(to: take to, mark: take mark, first: Some(take first), ..) = sse_law_take_join(
             inbox) else {

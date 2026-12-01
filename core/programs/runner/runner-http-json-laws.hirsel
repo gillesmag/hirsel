@@ -291,3 +291,222 @@ fn http_law_key_projection(c: Clock) waits {
         fail("L13 the publisher ignored the key's actual via codec")
     }
 }
+
+type KeyWireTables: shareable + send {
+    rows: store.Table[u64, ()],
+}
+
+fn key_wire_schema(mut d: store.Declare) -> Result[KeyWireTables, store.Error] {
+    let rows = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_unit())?
+    Ok(KeyWireTables(rows: store.finish(mut d, take rows)?))
+}
+
+fn key_wire_rows(h: KeyWireTables) -> store.Table[u64, ()] {
+    clone(h.rows)
+}
+
+fn key_wire_slots() -> Slots[KeyWireTables] {
+    let mut views: Slots[KeyWireTables] = slots()
+    result.unwrap(slot(mut views, "rows", code.describe(key_wire_rows)))
+    take views
+}
+
+fn key_wire_query(_tx: store.Tx, h: KeyWireTables, take _arg: ()) -> Result[Answer[()], Capacity] {
+    let mut visible = covers()
+    cover(mut visible, "rows", h.rows, Unbounded, Unbounded) ?=> |_| Capacity(requested: 1u64,
+        available: 0u64)
+    Ok(Answer(value: (), covers: take visible))
+}
+
+// Writes 256 before 1, so key order differs from write order.
+fn key_wire_insert(mut tx: store.Tx, h: KeyWireTables, _caller: Caller, take _arg: ()) -> Result[(),
+    ()] {
+    store.put(mut tx, h.rows, 256u64, ()) ?=> |_| ()
+    store.put(mut tx, h.rows, 1u64, ()) ?=> |_| ()
+    Ok(())
+}
+
+fn key_wire_place(mut r: Registry[(), KeyWireTables]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(key_wire_query), key_wire_slots(), 65536u64, DEFAULT_STEPS)?
+    transact_recovered(mut r, code.describe(key_wire_insert), 65536u64, DEFAULT_STEPS)
+}
+
+fn key_wire_query_key() -> Bytes {
+    client.view_entry_key(client.query_entry(code.describe(key_wire_query), key_wire_slots()))
+}
+
+fn key_wire_insert_key() -> Bytes {
+    client.entry_key(client.transact_entry(code.describe(key_wire_insert)))
+}
+
+fn key_wire_post(req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(stream) = http_request_identity(req) else {
+        return Ok(Reply(http_identity_refusal()?))
+    }
+    let outcome = ctx.call(context, CallWant(key: key_wire_insert_key(), stream: stream.0,
+        p: stream.1, arg: list.new(), deadline_ms: 1000u32))
+    let Returned(_) = outcome else {
+        fail("the insert did not commit")
+    }
+    std.http.empty_reply(201u16, false)
+}
+
+fn key_wire_subscribe(_req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder,
+    context: Ctx) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    ctx.subscribe(context, key_wire_query_key(), list.new())
+}
+
+// Each event is `data: ` and the group tag, then every row's key bytes in lowercase hex, in the
+// order the batch carries them.
+fn key_wire_render(batch: HttpRenderBatch, _previous: Bytes) -> HttpRendered {
+    let mut text = string.from("data: ")
+    string.push(mut text, if batch.complete {
+        "C"
+    } else {
+        "D"
+    })
+    let mut first = true
+    ctx.rows(batch, scoped fn(row: HttpRenderRow) {
+        if !first {
+            string.push(mut text, ",")
+        }
+        first = false
+        std.hex.encode(mut text, row.key)
+    })
+    string.push(mut text, "\n\n")
+    HttpRendered(image: b"i", event: string.into_bytes(take text))
+}
+
+fn key_wire_token() -> List[std.http_client.Header] {
+    let mut headers: List[std.http_client.Header] = list.new()
+    list.push(mut headers, std.http_client.Header(name: "Authorization", value: Public(b"token")))
+    take headers
+}
+
+fn key_wire_mint(_seed: (), _h: KeyWireTables, _request: ()) -> Result[(), Capacity] {
+    Ok(())
+}
+
+/// bug: a route renderer reads a row key in a second byte form (K's value codec, little-endian)
+/// instead of the ordered Store key every other reader gets, so `decode_key` reads key 1 as
+/// 72057594037927936.
+/// oracle: the ordered u64 key is 8 big-endian bytes (STORE key codec), written by hand:
+/// 1 is `0000000000000001`, 256 is `0000000000000100`, and rows come in that key order.
+@test
+fn http_renderer_rows_carry_ordered_store_keys(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
+    (), ()] waits {
+    let mut managed: List[HttpHandlerRoute] = list.new()
+    let mut calls: List[Bytes] = list.new()
+    list.push(mut calls, key_wire_insert_key())
+    list.push(mut managed, HttpHandlerRoute(method: "POST", path: "/insert", handler: key_wire_post,
+        calls: take calls, reads: list.new(), subscriptions: list.new(), renderer: None,
+        stream_bytes: None, arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    let mut watched: List[Bytes] = list.new()
+    list.push(mut watched, key_wire_query_key())
+    let renderer = HttpRenderer(allowance: 4096u64, steps: DEFAULT_STEPS, render: key_wire_render,
+        withdraw: arc.new(std.http.copy_bytes(b"event: reset\ndata: withdrawn\n\n")))
+    list.push(mut managed, HttpHandlerRoute(method: "GET", path: "/keys",
+        handler: key_wire_subscribe, calls: list.new(), reads: list.new(),
+        subscriptions: take watched, renderer: Some(take renderer), stream_bytes: None,
+        arg_max: 4096u64, body_max: Some(0u64), steps: None))
+    let mint = Mint(seed: (), mint: key_wire_mint, mint_bytes: 8192u64, mint_steps: DEFAULT_STEPS)
+    let config: PlaceConfig[(), KeyWireTables, ()] = PlaceConfig(startup: None,
+        backing: memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
+        place: code.describe(key_wire_place), n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(
+        key_wire_schema), session: wire_defaults(262144u64, std.http_origin.native_origin()),
+        max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
+        std.net.localhost(0u16)), net: n, tasks, clock: c, random: r, stop: Stop(lag_ms: 1u64,
+        grace_ms: 2000u64), wire: Some(wire(code.describe(http_op_bind_original), 8192u64,
+        DEFAULT_STEPS)), grants: Some(Grants(attempt: None, call: None, claim: None, bind: Some(
+        take mint))), triggers: None, idle: None, http: Some(PlaceHttp(raw: std.router.builder(),
+        managed: take managed, http: app_http_law_http(), err: http_law_log(), relay: RelayConfig(
+        http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64), server_bytes: Some(
+        16777216u64), state_bytes: Some(2097152u64), request_bytes: Some(65536u64),
+        subscription_read_bytes: None, frame_bytes: Some(65536u64), stream_queue: Some(4u64))))
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = option.unwrap(fixture.status(served).addr)
+    let mut events = key_wire_events(n, c, addr, "/keys", key_wire_token())
+    if key_wire_event(mut events) != b"data: C\n\n" {
+        fail("the initial complete was not empty")
+    }
+    let mut posted = key_wire_token()
+    let stream = http_law_stream(host.wall_ms(c), 1u32)
+    list.push(mut posted, std.http_client.Header(name: "Idempotency-Key", value: Public(
+        std.http.copy_bytes(string.as_bytes("\"\(stream.t:016x)\(stream.n:016x).0\"")))))
+    let mut inserted = key_wire_dial(n, c, addr, "POST", "/insert", take posted)
+    result.unwrap(std.http_client.finish_request(mut inserted, 65536u64))
+    let insert_status = std.http_client.status(std.http_client.head(inserted))
+    std.http_client.close(take inserted)
+    if insert_status != 201u16 {
+        fail("the insert route refused")
+    }
+    let delta = key_wire_event(mut events)
+    if delta != b"data: D0000000000000001,0000000000000100\n\n" {
+        let mut detail = string.from("renderer row keys are not the ordered Store keys: ")
+        string.push(mut detail, result.unwrap(string.from_utf8(take delta)))
+        fail(take detail)
+    }
+    let KeyWireEvents(conn: take open, ..) = take events
+    std.http_client.close(take open)
+    let _ = result.unwrap(fixture.end(take served, 5000u64))
+    Ok(())
+}
+
+// An open `text/event-stream` response and the bytes read past its last whole event.
+type KeyWireEvents {
+    conn: std.http_client.Connection,
+    pending: Bytes
+}
+
+fn key_wire_dial(n: Net, c: Clock, addr: Addr, method: String, target: String, take headers: List[
+    std.http_client.Header]) -> std.http_client.Connection waits {
+    let req = std.http_client.Request(method: clone(method), target: clone(target),
+        headers: take headers, body: Fixed(0u64))
+    result.unwrap(std.http_client.dial(n, addr, "law", c, req, std.clock.deadline_after_ms(
+        host.mono_ns(c), 4000u64)))
+}
+
+fn key_wire_events(n: Net, c: Clock, addr: Addr, target: String, take headers: List[
+    std.http_client.Header]) -> KeyWireEvents waits {
+    let mut asked = take headers
+    list.push(mut asked, std.http_client.Header(name: "Accept", value: Public(
+        b"text/event-stream")))
+    let mut conn = key_wire_dial(n, c, addr, "GET", target, take asked)
+    result.unwrap(std.http_client.finish_request(mut conn, 65536u64))
+    if std.http_client.status(std.http_client.head(conn)) != 200u16 {
+        fail("the event stream did not open")
+    }
+    KeyWireEvents(conn: take conn, pending: list.with_capacity(4096u64))
+}
+
+// The next event through its blank line, skipping `:` comments and `retry:` hints.
+fn key_wire_event(mut e: KeyWireEvents) -> Bytes waits {
+    loop {
+        let mut size = 0u64
+        for i in 1u64 .. list.len(e.pending) {
+            if size == 0u64 && e.pending[i] == b'\n' && e.pending[i - 1u64] == b'\n' {
+                size = i + 1u64
+            }
+        }
+        if size != 0u64 {
+            let mut whole: Bytes = list.with_capacity(size)
+            list.append(mut whole, list.slice(e.pending, 0u64, size))
+            let rest = list.len(e.pending) - size
+            for i in 0u64 .. rest {
+                e.pending[i] = e.pending[size + i]
+            }
+            list.truncate(mut e.pending, rest)
+            if whole[0u64] != b':' && (size < 6u64 || list.slice(whole, 0u64, 6u64) != b"retry:") {
+                return take whole
+            }
+            continue
+        }
+        if list.len(e.pending) == list.capacity(e.pending) {
+            list.reserve(mut e.pending, list.len(e.pending))
+        }
+        if result.unwrap(std.http_client.read(mut e.conn, mut e.pending)) == 0u64 {
+            fail("the event stream ended")
+        }
+    }
+}
