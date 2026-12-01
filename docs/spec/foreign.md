@@ -5,10 +5,11 @@ the native code behind a **foreign module**. This is a module of signatures only
 other package can name it. The package's ordinary modules wrap those signatures in a safe
 API, and that API is what other packages use. A call into native code takes a `Foreign[I]`
 capability that only an entry grant makes. Arguments and results are fixed-width scalars,
-call-scoped byte loans and opaque handles that the run checks before every call. A call
-either runs on the host stack or, when declared `waits`, on a helper thread while its task
-is parked. A program that can reach native code has no recording, no replay and no reused
-test pass.
+call-scoped loans of scalar lists and opaque handles that the run checks before every call.
+A call either runs on the host stack or, when declared `waits`, on a helper thread while its
+task is parked. An interface may pin its calls to one OS thread. An archive imports only
+the audited symbols of the system libraries its manifest row declares. A program that can
+reach native code has no recording, no replay and no reused test pass.
 
 FFI-1 to FFI-9 govern native archives. The [`sqlite` package](#the-sqlite-package) is the
 acceptance consumer. FFI-10 to FFI-16 govern [contained foreign code](#contained-foreign-code).
@@ -34,8 +35,9 @@ call boundary, it is bounded and does not block when it is not `waits`, an issue
 call finishes without waiting for any foreign call that has not yet been issued (FFI-7), a
 pointer it returns as a new handle is a new owner that the kind's release ends exactly once
 and is neither a pointer into an argument nor an object that another handle owns (FFI-6), it
-does not call back into Hirsel, and it reaches the outside world only as its package's audit
-says it does.
+does not call back into Hirsel, it loads no library and no code other than the system
+libraries its row declares (FFI-3), code it runs outside a call keeps the native-thread rules
+below, and it reaches the outside world only as its package's audit says it does.
 A callee that breaks the native contract is outside every guarantee of this specification:
 the fixed goals ([index](index.md#fixed-goals)) hold for a run only while its foreign
 callees keep that contract. A process abort, a signal, a stack overflow or memory corruption
@@ -45,23 +47,61 @@ cleanup and no finalizer for it, and the exit status is the host's. The archive 
 admission rule for exactly the code that was audited. It says nothing about what that code
 does.
 
-**No foreign code without a grant.** Native code runs only when a foreign call enters it,
-and a foreign call needs a `Foreign[I]` value, which only an entry grant makes (FFI-4). FFI-3
-admits no archive that could run code any other way: no member holds an initializer,
-finalizer, constructor or destructor section or an indirect-function resolver, and no symbol
-it defines can stand in for one of the runtime's, the generated code's or the system
-libraries'. So a process with no `Foreign` grant runs no foreign code, before `main`, at exit,
-or in describe or preview.
+**No foreign code without a grant.** Archive code first runs in a process when a foreign
+call enters it, and a foreign call needs a `Foreign[I]` value, which only an entry grant
+makes (FFI-4). After that first call, archive code runs only inside a foreign call or on a
+native thread that a foreign call started (below). FFI-3 admits no archive that could run
+code any other way: no member holds an initializer, finalizer, constructor or destructor
+section or an indirect-function resolver, no Mach-O member defines an Objective-C class,
+category or protocol, whose `+load` method the Objective-C runtime would call when the image
+loads, and no symbol a member defines can stand in for one of the runtime's, the generated
+code's or the system libraries'. So a process with no `Foreign` grant runs no foreign code,
+before `main`, at exit, or in describe or preview. A system library that the image links for
+an archive (FFI-3) runs its own initializers when the image loads, as the libc does. That is
+host code, and it enters no archive code.
+
+**Native threads.** A **native thread** is an OS thread on which archive code runs outside a
+foreign call. It is a thread the archive creates, or a thread of a system library or of the
+host that runs a function the archive registered: an audio render callback, a completion
+handler, a block on a dispatch queue, a loop thread of the audio server's client library.
+The native contract for native threads is:
+
+- An archive creates a native thread, or registers a function that one will run, only inside
+  a foreign call. So no native thread exists before the first granted call.
+- Code on a native thread reads and writes only memory the archive owns. It never touches a
+  loan, during the lending call or after it. It never touches a Hirsel value or the
+  runtime's state, and it never calls into Hirsel. Data crosses between Hirsel and a native
+  thread only when a foreign call copies it between a loan and archive memory.
+- A native thread started for a handle's object has stopped before that handle's release
+  returns (FFI-6): the release joins a thread the archive created, and it unregisters a
+  function and waits until no call of it is in flight. Any other native thread may last
+  until the process exits. The end of the run does not stop it, and the process exits with
+  it running ([FAIL-15](failure.md#fail-15-run-stops)).
+- An archive installs no signal handler and changes no signal disposition and no signal mask
+  that the process's other threads share or inherit. A fault on a native thread is
+  environmental termination.
+- The package audit lists each native thread: the call that starts it, the code that runs on
+  it, the archive memory it shares with calls and how that sharing is synchronized, and
+  what stops it.
+
+The runtime does not create, count, join or signal a native thread, and no setting bounds
+them. Code that a system library runs on a lane's thread inside a foreign call, such as a
+run loop's callbacks during a pump call (FFI-7), is part of that call and is not a native
+thread.
 
 **The audit and the operator.** The audit unit of a foreign module is its wrapper, its
-foreign module's headers (the ABI text of FFI-3), the archive of each target row and
-everything that archive links; the pin names exactly the audited bytes. A `Foreign` grant is
+foreign module's headers (the ABI text of FFI-3), the archive of each target row, the system
+libraries that row declares and everything the archive links; the pin names exactly the
+audited bytes. A `Foreign` grant is
 explicit at launch: it is given on the command that starts the run, `--grant Foreign=D` for
 `hirsel run`, `hirsel test` and `hirsel deploy`, and never only by a package's configuration
 or a recipe (FFI-4). Before any process runs with the grant, the launcher writes, for each
 `Foreign` grant, one line to stderr (for `hirsel deploy`, to the deploy's output):
-`foreign: D: target T, archive sha256 E, recipe R`, with `E` the selected archive's pin and
-`R` the recipe's root (launch). The operator who passes the grant has seen what it trusts.
+`foreign: D: target T, archive sha256 E, thread H, system L, recipe R`, with `E` the selected
+archive's pin, `H` the module's thread declaration (`any`, `own` or `initial`, FFI-2), `L`
+the selected row's system libraries in ascending order separated by single spaces, or `none`,
+and `R` the recipe's root (launch). The operator who passes the grant has seen what it
+trusts.
 
 FFI-10 to FFI-16 define the containment boundary for unaudited extensions.
 
@@ -90,6 +130,16 @@ foreign: Some([
                     file: "native/x86_64-unknown-linux-gnu/libhirsel_sqlite.a",
                     sha256: "<64 lower-case hex digits>"),
     ])),
+    ("window", Native(symbols: "hwin_", thread: Some(Initial), archives: [
+        ArchiveFile(target: "aarch64-apple-darwin",
+                    file: "native/aarch64-apple-darwin/libhirsel_window.a",
+                    sha256: "<64 lower-case hex digits>",
+                    system: Some(["AppKit", "Foundation", "QuartzCore", "objc"])),
+        ArchiveFile(target: "x86_64-unknown-linux-gnu",
+                    file: "native/x86_64-unknown-linux-gnu/libhirsel_window.a",
+                    sha256: "<64 lower-case hex digits>",
+                    system: Some(["wayland-client", "xkbcommon"])),
+    ])),
 ]),
 ```
 
@@ -98,6 +148,9 @@ foreign: Some([
   prefix followed by `f`. In the SQLite wrapper, `native.open_memory` names `hsq_open_memory`. Two foreign
   modules in one program with the same prefix are refused here, at the second prefix, with
   the first one as the causal site.
+- `thread` is the module's **thread declaration**: `Any`, `Own` or `Initial`. An omitted
+  field is `Any`. `Own` and `Initial` make the module's interface a **pinned interface**
+  (FFI-7). The declaration belongs to the module, so it is the same on every target.
 - `archives` is the **archive table**. It has one row per full target triple, for example
   `x86_64-unknown-linux-gnu`. The libc is part of the triple. A target is nonempty, uses `[a-z0-9_.-]` and is at most
   `foreign_target_max_bytes` bytes. Two rows with one target
@@ -107,14 +160,19 @@ foreign: Some([
   through the same reading rule, for every row whatever the build's target
   ([packages](packages.md#1-canonical-library-content)). One file is named by one row of the
   package, and the source and archive paths of a package form one case-folded tree. `sha256` is
-  the SHA-256 of the file's raw bytes.
+  the SHA-256 of the file's raw bytes. `system` lists the **system libraries** the row's
+  archive imports from, each by a name FFI-3 defines for the row's target. An omitted field
+  is the empty list. The list's order means nothing: the names are taken, encoded and listed
+  in ascending order bytewise. A name given twice, or a name FFI-3 does not define for the
+  row's target, is refused as a bad field, at the name, for example
+  `hirsel: window/hirsel.hcfg: foreign.window: Cocoa is not a system library of aarch64-apple-darwin`.
 - A `Package.foreign` key that names no source module, a module formed by more than one
   source file, or a module that a test-only file joins is refused as a bad field
   ([packages](packages.md#9-diagnostics)), for example
   `hirsel: sqlite/hirsel.hcfg: foreign.native: module native is formed by 2 files`.
 
-A published library's content `C` holds each foreign module's prefix, its archive table and
-the archives' bytes ([packages](packages.md#1-canonical-library-content)), so its root pins
+A published library's content `C` holds each foreign module's prefix, its thread declaration,
+its archive table with each row's system libraries and the archives' bytes ([packages](packages.md#1-canonical-library-content)), so its root pins
 exactly the audited archives. The pin covers every byte the linker reads, because FFI-3 admits
 only self-contained archives whose members are inside those bytes.
 
@@ -156,7 +214,7 @@ identity, and refuses the build at the first failed check:
 | every member holds only admitted object features: each section's type is `SHT_NULL`, `SHT_PROGBITS`, `SHT_NOBITS`, `SHT_SYMTAB`, `SHT_STRTAB`, `SHT_RELA`, `SHT_REL`, `SHT_NOTE`, `SHT_GROUP`, `SHT_LLVM_ADDRSIG`, and for x86-64 `SHT_X86_64_UNWIND` or for AArch64 `SHT_AARCH64_ATTRIBUTES`; no section is named `.init`, `.fini`, `.ctors`, `.dtors`, `.init_array`, `.fini_array` or `.preinit_array`, or one of these followed by `.` and more, and no section's name is a C identifier, for which the linker would define `__start_` and `__stop_` symbols that other code iterates; a note section is `.note.GNU-stack` or `.note.gnu.property`; the member has a `.note.GNU-stack` without `SHF_EXECINSTR`; no symbol has type `STT_GNU_IFUNC` or binding `STB_GNU_UNIQUE`; and no relocation is `R_X86_64_IRELATIVE` or `R_AARCH64_IRELATIVE` | `FFI-3: archive F of P for T: member N has X, which is not an admitted object feature`, `X` one of `section NAME of type TYPE`, `no .note.GNU-stack`, `an executable stack`, `indirect function S`, `symbol S with binding STB_GNU_UNIQUE`, `an IRELATIVE relocation` (the first in section, then symbol, then relocation order) |
 | every symbol a member defines with binding `STB_GLOBAL` or `STB_WEAK` starts with `M`'s symbol prefix | `FFI-3: archive F of P for T: member N defines S, which does not start with the prefix X` |
 | its members hold, in all, exactly one section named `.hirsel_abi`, of type `SHT_PROGBITS`, and for every reached foreign function of `M` that section holds exactly one line for its symbol S, equal to the line of S in `M`'s ABI text (below) | `FFI-3: archive F of P for T has no ABI text` (none or more than one section), or `FFI-3: archive F of P for T: the ABI of S is L, but its header declares A, declared at SITE` (`L` the archive's line or `missing`) |
-| no global or weak symbol it defines is also defined by another admitted archive, by the runtime, by the program's generated objects or by another link input of the image (the libc and the system libraries the toolchain links, read from their symbol tables and dynamic symbol tables) | `FFI-3: symbol S is defined by archive F1 of P1 and by G` (`G` an archive, `the runtime`, `the generated code` or `link input L`) |
+| no global or weak symbol it defines is also defined by another admitted archive, by the runtime, by the program's generated objects or by another link input of the image (the libraries the toolchain links for the runtime, read from their symbol tables and dynamic symbol tables, and every system library of the target, read from its list) | `FFI-3: symbol S is defined by archive F1 of P1 and by G` (`G` an archive, `the runtime`, `the generated code` or `link input L`) |
 
 `P` is the module's definition path (`hirsel.ai/sqlite@1/native`), `T` the target triple, `F` the
 row's `file` and `N` the member's name. The digest is checked first. So a file that is not an
@@ -171,10 +229,11 @@ grant" rests on. An initializer, finalizer, constructor or destructor section, o
 function's resolver, would run archive code when the image loads or exits, with no call and no
 grant; a symbol outside the prefix could stand in for `malloc` or a runtime entry. The set of
 features is closed: a section type, note or relocation this table does not admit is refused,
-not ignored. An archive adds no link input: its undefined symbols resolve only against the
-image's other inputs, and the driver passes the linker no library, search path or option for
-it. A member that needs another library never pulls one in: the import check below refuses
-it before the linker runs.
+not ignored. An archive adds no link input of its own choosing: the only inputs the driver
+adds for it are the stubs of the system libraries its row declares (below), and the driver
+passes the linker no other library, search path or option for it. A member that needs
+another library never pulls one in: the import check below refuses it before the linker
+runs.
 
 The member, symbol, feature, prefix and ABI rows of the table are written for an ELF target
 (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`). The other rows, and the import
@@ -193,6 +252,7 @@ The target's platform number and floor come from [EMB-2](embed.md#emb-2-apple-ta
 | every load command is `LC_SEGMENT_64`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_BUILD_VERSION`, `LC_DATA_IN_CODE` or `LC_LINKER_OPTIMIZATION_HINT`. `LC_LINKER_OPTION`, which asks the linker to load a library or framework, is refused like every other command | none; the feature `load command NAME` |
 | each reached symbol S is defined in one member as an external (`N_EXT`) symbol of type `N_SECT` in a section with `S_ATTR_SOME_INSTRUCTIONS` or `S_ATTR_PURE_INSTRUCTIONS`, under its C name with the platform's leading `_`, and the index's entry names that member | the `STB_GLOBAL`/`STT_FUNC` row |
 | each section's type (the low byte of its flags) is `S_REGULAR`, `S_ZEROFILL`, `S_CSTRING_LITERALS`, `S_4BYTE_LITERALS`, `S_8BYTE_LITERALS`, `S_16BYTE_LITERALS`, `S_LITERAL_POINTERS`, `S_COALESCED`, `S_THREAD_LOCAL_REGULAR`, `S_THREAD_LOCAL_ZEROFILL`, `S_THREAD_LOCAL_VARIABLES` or `S_THREAD_LOCAL_VARIABLE_POINTERS`. So `S_MOD_INIT_FUNC_POINTERS`, `S_MOD_TERM_FUNC_POINTERS`, `S_INIT_FUNC_OFFSETS`, `S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`, `S_INTERPOSING` and `S_DTRACE_DOF` are refused, and so is a section in segment `__LLVM` (bitcode). No symbol has `N_SYMBOL_RESOLVER`, the Mach-O indirect function | the object-feature row; `X` adds `section SEG,SECT of type TYPE` and `symbol resolver S` |
+| no member holds a section named `__objc_classlist`, `__objc_nlclslist`, `__objc_catlist`, `__objc_catlist2`, `__objc_nlcatlist` or `__objc_protolist`, in any segment. A member may hold Objective-C selector, class and message references, and it defines no class, category or protocol | the object-feature row; the feature `section SEG,SECT, which defines Objective-C metadata` |
 | every external or weak (`N_WEAK_DEF`) symbol a member defines starts with `_` followed by `M`'s symbol prefix | the prefix row |
 | exactly one section `__TEXT,__hirsel_abi` holds the ABI text | the `.hirsel_abi` row |
 
@@ -202,26 +262,130 @@ refused by the import check, because no admitted input defines it.
 
 **Imports** (every target). Before the linker runs, every symbol a member leaves undefined
 (an ELF global or weak symbol in `SHN_UNDEF`; a Mach-O external `N_UNDF` symbol with no
-size, or an `N_PBUD` one), weak or not, must be defined by another member of the same archive, another admitted
-archive, the runtime, the program's generated objects, or another link input of the image
-(the libc and the system libraries the toolchain links, as the collision row reads them),
-and nothing else. Otherwise: `FFI-3: archive F of P for T: member N imports S, which no
-admitted input defines`, for the first such import in ascending order of module definition
-identity, then member, then symbol table order. On `aarch64-apple-darwin` the only system library is the libSystem
-stub, generated from the Hirsel-owned libSystem allowlist. The Security and CoreFoundation stubs that the runtime links for
-`Trust.System` define nothing an archive may import.
-That allowlist leaves out `fsync` and `fdatasync`, which on macOS return before the drive
-has flushed. A C library that calls them is refused for Darwin with the symbol named. Its
-recipe answers by defining the call itself, for example with a package function that calls
-`fcntl(F_FULLFSYNC)`, so a database inside a foreign archive never has weaker durability on
-macOS than the Store. Package authors build a Darwin row on any host with the pinned clang
-and the pinned Zig's Darwin headers at build time. Hirsel redistributes no Apple file.
+size, or an `N_PBUD` one), weak or not, must be defined by another member of the same
+archive, another admitted archive, the runtime, the program's generated objects, the
+target's base list, or the list of a system library that the archive's row declares, and
+nothing else. The import's kind, and its symbol version on a target that versions symbols,
+must be the list entry's. The first failing import, in ascending order of module definition
+identity, then member, then symbol table order, refuses the build:
+
+| the import `S` of member `N` | refused with |
+|---|---|
+| is in the list of a system library `L` of the target that the row does not declare | `FFI-3: archive F of P for T: member N imports S of system library L, which its row does not declare` |
+| is in no admitted input and no list of the target | `FFI-3: archive F of P for T: member N imports S, which no admitted input defines` |
+
+After the imports, a row that declares a system library from which no member imports is
+refused, for the least such name: `FFI-3: archive F of P for T declares system library L and
+imports nothing from it`. So a row's `system` list is exactly the set of system libraries its
+archive links.
+
+**System libraries.** A **system library** is a shared library of the host that an image may
+link for a foreign archive. For each target Hirsel owns a closed set of them, and for each
+one a **list**: the audited symbols an archive may import from it. The lists are files of
+the toolchain and part of its identity. The rule is the same on every target.
+
+- A list entry is a symbol's name, its kind, and its symbol version where the library
+  versions its symbols. The kind is a function or a data object, and a data object's entry
+  gives its size on an ELF target. An Objective-C class is the data entry
+  `OBJC_CLASS_$_NAME`.
+- A list records the library's identity as the host loader knows it, its install name on
+  Darwin and its soname on Linux, and a floor version. It holds only symbols that the floor
+  version exports.
+- A symbol is in the list of the library that defines it under that library's own install
+  name or soname. So the lists of one target are disjoint, and a name is never an umbrella
+  that re-exports other libraries: a row declares `AppKit`, `Foundation` and `CoreGraphics`,
+  and `Cocoa` is not a system library.
+- Each target has a **base list**, its C library, which every archive may import from and
+  no row declares: libSystem on Darwin, and on the Linux targets the glibc libraries that
+  every image links. The Darwin base list holds the blocks runtime, the dispatch queues,
+  `os_unfair_lock` and the Mach time entries along with the C library, because libSystem
+  is the library that exports them.
+
+The initial lists are these. A manifest row names a library by the first column.
+
+| target | name | library | covers |
+|---|---|---|---|
+| `aarch64-apple-darwin` | `objc` | `/usr/lib/libobjc.A.dylib` | message sending, selector and class lookup, class creation, autorelease pools |
+| | `CoreFoundation` | `CoreFoundation.framework` | constant strings, run loops, the reference-counted base types |
+| | `Foundation` | `Foundation.framework` | the Foundation classes and constants |
+| | `AppKit` | `AppKit.framework` | the application, windows, views and events |
+| | `CoreGraphics` | `CoreGraphics.framework` | geometry, displays and colour spaces |
+| | `QuartzCore` | `QuartzCore.framework` | `CAMetalLayer` and `CAMetalDisplayLink` |
+| | `Metal` | `Metal.framework` | the system default device and the Metal classes |
+| | `CoreVideo` | `CoreVideo.framework` | display timing and pixel buffers |
+| | `CoreAudio` | `CoreAudio.framework` | audio devices and their properties |
+| | `AudioToolbox` | `AudioToolbox.framework` | audio units and their render callbacks |
+| | `IOKit` | `IOKit.framework` | HID devices and power assertions |
+| | `GameController` | `GameController.framework` | game controllers |
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `vulkan` | `libvulkan.so.1` | the Vulkan loader's instance bootstrap and its two `vkGet*ProcAddr` lookups |
+| | `wayland-client` | `libwayland-client.so.0` | the display connection, proxies, and the core protocol's `wl_*_interface` data objects |
+| | `xkbcommon` | `libxkbcommon.so.0` | keymaps and key state, with the library's symbol versions |
+| | `pipewire-0.3` | `libpipewire-0.3.so.0` | the client library: loops, contexts and streams |
+
+A framework's library is `/System/Library/Frameworks/NAME.framework/Versions/V/NAME`, with
+the version letter its list records. The Darwin floor is the target's floor
+([EMB-2](embed.md#emb-2-apple-target-records)). The Security stub that the runtime links for
+`Trust.System` has no list, so an archive imports nothing from it. The lists bound what an
+archive imports and not what the runtime links for itself.
+
+The Darwin base list leaves out `fsync` and `fdatasync`, which on macOS return before the
+drive has flushed. A C library that calls them is refused for Darwin with the symbol named.
+Its recipe answers by defining the call itself, for example with a package function that
+calls `fcntl(F_FULLFSYNC)`, so a database inside a foreign archive never has weaker
+durability on macOS than the Store. Package authors build a Darwin row on any host with the
+pinned clang and the pinned Zig's Darwin headers at build time. Hirsel redistributes no
+Apple file.
+
+**Linking a system library.** An image links a system library exactly when its checked reach
+(FFI-8) holds a foreign function of a module whose selected row declares it. It links
+through a stub that the toolchain generates from the list alone. The stub exports exactly
+the list's entries, with their kinds, sizes and versions; on a glibc target each versioned
+entry is bound with `.symver`. So no build reads a host's or an SDK's copy of the library,
+and the image records the library by its install name or soname. The host's loader loads
+each linked library when the process starts. A host that lacks the library, or whose copy
+lacks an imported symbol, refuses to start the process, with the loader's own message, and
+an image that links a library loads it whether or not the run holds the grant.
+A linked system library is a direct load in FFI-2's closure audit, so a Linux Place subject
+to P3 admits no archive whose row declares one.
+
+**No loading by name.** No list of any target holds `dlopen`, `dlsym`, `dlvsym`, `dlmopen`
+or any other entry that loads a library or finds a C symbol by name, and the native
+contract (FFI-1) forbids an archive to load code any other way. So a library that C code
+would otherwise open with `dlopen`, as a windowing, graphics or audio client library often
+is on Linux, is declared in the row and linked like every other system library. The audit
+sees it in the manifest, in the foreign leaf and in the launch line. A library that may be
+absent on a supported host is a [deferred design](#deferred-designs-not-built).
+
+**What a list bounds.** A list bounds what an archive links, and not everything it can call
+through what it links. A declared library hands out functions at run time: the Vulkan
+loader returns every command other than its bootstrap entries through
+`vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`, and the Objective-C runtime sends any
+message to any class. Those are the declared library's own interface, and no Hirsel list
+names them. The package audit names what the archive uses of it: the Vulkan version and
+extensions it enables, the Objective-C classes and protocols it messages, the PipeWire
+interfaces it binds. What a declared library itself loads, such as the Vulkan loader's
+drivers and layers, PipeWire's plug-ins or Metal's drivers, is the host's configuration.
+Declaring the library covers it, and Hirsel pins the bytes of no host library, the C
+library's included.
+
+**Objective-C.** A class that an archive needs of its own, such as a delegate or a view
+subclass, is created inside a foreign call with `objc_allocateClassPair`, under a name that
+starts with the module's symbol prefix, because class names are global to the process. The
+`objc` list leaves out the entries that replace the methods of a class the archive did not
+create or that hook the runtime's loading: `method_exchangeImplementations`,
+`method_setImplementation`, `class_replaceMethod`, the `objc_setHook_` family and
+`objc_addLoadImageFunc`. A member compiled with selector stubs imports `objc_msgSend$NAME`
+symbols that only the linker defines, and the import check refuses it; its recipe compiles
+with `-fno-objc-msgsend-selector-stubs`.
 
 **ABI text.** A foreign module's **ABI text** is derived from its headers alone: one line per
 foreign function, in ascending order of C symbol bytewise, each
-`S MODE (P1, P2, ...) -> RESULT` and a line feed. `MODE` is `waits` or `stack`. The
-parameters are those after the `Foreign` one, in order: a scalar as its type name (`u8` ..
-`f64`), `bytes` for an immutable loan, `mut bytes` for an exclusive one, `handle K` for a
+`S MODE (P1, P2, ...) -> RESULT` and a line feed. `MODE` says where the function runs
+(FFI-7): `stack`, `waits`, or for a function of a pinned interface `own` or `initial`, the
+module's thread declaration. So an archive built for another thread declaration is refused.
+The parameters are those after the `Foreign` one, in order: a scalar as its type name (`u8` ..
+`f64`), `list T` for an immutable loan of a `List[T]` and `mut list T` for an exclusive one,
+with `T` the element's type name, so a `Bytes` loan is `list u8`, `handle K` for a
 handle in use, `take K` for a release, and `dir` for a `Dir`, where `K` is the handle
 kind's definition identity (FFI-6). With no parameters the list is `()`. `RESULT` is `()`, a
 scalar's type name, or `new K` for `Option[foreign.Ptr[K]]`. So `sqlite`'s close is the line
@@ -245,11 +409,13 @@ The **release recipe** ([launch](launch.md#release-recipe-and-host-assembly)) ha
 The **foreign modules** part has one record, a **foreign leaf**, per foreign module that the
 entry's closure reaches, in strictly ascending order of the module's identity encoding. A
 leaf holds its module's definition path as a text, with the components escaped as in PROG-9,
-its symbol prefix as a text, its whole archive
+its symbol prefix as a text, FFI-16's containment byte, its thread declaration as one byte
+(`0` for `Any`, `1` for `Own`, `2` for `Initial`), its whole archive
 table, and its reached functions. The table is the number of rows and then each row in
-ascending order of target, as the target text, the 32-byte pin and the byte length as a
-number. The rows, without the count before them, are exactly the bytes FFI-9's archive-set
-digest is taken over. The reached
+ascending order of target, as the target text, the 32-byte pin, the byte length as a
+number, and the row's system libraries: their number and then each name as a text, in
+ascending order. The thread byte and the rows, without the count between them, are exactly
+the bytes FFI-9's archive-set digest is taken over. The reached
 functions are their number and then each function, in strictly ascending order of identity
 encoding, as that encoding and its PROG-9 header text `S` as a text. So a reader with no
 source recomputes every foreign function's address from the leaf, and selects the row for
@@ -328,16 +494,18 @@ other type or mode is refused here, at the parameter or the result.
 | `u8` `u16` `u32` `u64` `i8` `i16` `i32` `i64` | `uint8_t` .. `int64_t` | by value |
 | `f32`, `f64` | `float`, `double` | by value; a NaN result becomes SEM-2's one NaN |
 | result `()` or no result | `void` | |
-| `b: Bytes` | `const uint8_t *b_ptr, uint64_t b_len` | an **immutable loan** |
-| `mut b: Bytes` | `uint8_t *b_ptr, uint64_t b_len` | an **exclusive loan** |
+| `b: List[T]`, `T` a type of the first two rows | `const C *b_ptr, uint64_t b_len`, `C` the C type of `T` | an **immutable loan** |
+| `mut b: List[T]`, `T` a type of the first two rows | `C *b_ptr, uint64_t b_len` | an **exclusive loan** |
 | `p: foreign.Ptr[K]` | `void *p` | a handle of kind `K` in use for the call (FFI-6) |
 | `take p: foreign.Ptr[K]` | `void *p` | a **release** of the handle (FFI-6) |
 | result `Option[foreign.Ptr[K]]` | `void *` | `NULL` is `None`, and any other pointer is a new handle of kind `K` (FFI-6) |
 
-A `Bytes` parameter becomes two C parameters in place, the pointer first. A parameter of type
-`Bytes` also takes a `View[Bytes]` ([OWN-7](ownership.md#own-7-parameter-modes)), such as a
-`list.slice` or a `string.as_bytes`, and passes that view's range. `bool`, `char`, `String`,
-other lists, records, variants, callables, other capabilities, `View` results, `bytes`
+A loan parameter becomes two C parameters in place, the pointer first. `Bytes` is `List[u8]`,
+so `b: Bytes` is `const uint8_t *b_ptr, uint64_t b_len` and `mut s: List[f32]` is
+`float *s_ptr, uint64_t s_len`. A parameter of type `List[T]` also takes a `View[List[T]]`
+([OWN-7](ownership.md#own-7-parameter-modes)), such as a `list.slice` or, for `Bytes`, a
+`string.as_bytes`, and passes that view's range. `bool`, `char`, `String`, a list of any
+other element type, records, variants, callables, other capabilities, `View` results, `bytes`
 parameters, a `foreign.Ptr` result without `Option`, and a `mut` handle are all refused.
 A function with a `take` parameter is a **release** of its kind. It has exactly the
 `Foreign` parameter and that one `take` parameter, and its result is `()` or a scalar, so the
@@ -350,15 +518,33 @@ use in the module. Each `f32` or `f64` result that is a NaN is replaced by the o
 floating-point environment (round to nearest, no traps, no flush to zero) on the thread before
 Hirsel code runs on it again, after every foreign call on the host stack or on a helper.
 
-**Loans.** `ptr` addresses the first byte of the loaned range, and `len` is its **length**:
-the number of initialized elements, `list.len`, never the capacity. For an exclusive loan the
-callee may read and write exactly bytes `0 .. len`. It cannot change the length, and the
-list's spare capacity is never part of the range. So a callee that fills a buffer is lent a
-list whose length the wrapper has first set, with `list.fill`, to the number of bytes it may
-write. **Zero length**: when `len` is 0, `ptr` is not `NULL`. It is the address of a static
-byte of the runtime, and the callee may neither read nor write through it. So `(ptr, 0)`
-always means an empty range, never an absent one. This keeps, for example, SQLite's empty blob
+**Loans.** One rule covers every loan, a `Bytes` loan included. `ptr` addresses the first
+element of the loaned range, and `len` is its **length** in elements: the number of
+initialized elements, `list.len`, never the capacity, and a count of bytes only when the
+element is one byte. The range is `len` objects of the C element type, contiguous with no
+padding between them, each in the target's own representation: two's-complement integers
+and IEEE 754 binary32 and binary64 in the target's byte order, which is little-endian on
+every supported target. `ptr` is aligned for the C element type. On a native target an
+engine stores a list of a scalar type this way, so the loan is the list's own storage and
+nothing is copied. For an exclusive loan the callee may read and write exactly elements
+`0 .. len`. It cannot change the length, and the list's spare capacity is never part of the
+range. So a callee that fills a buffer is lent a list whose length the wrapper has first
+set, with `list.fill`, to the number of elements it may write. **Zero length**: when `len`
+is 0, `ptr` is not `NULL`. It is an address in the runtime's static storage, aligned for the
+element type, and the callee may neither read nor write through it. So `(ptr, 0)` always
+means an empty range, never an absent one. This keeps, for example, SQLite's empty blob
 apart from SQL `NULL`.
+
+**Float elements.** A callee may leave any bit pattern in an exclusive loan of `f32` or
+`f64`. At delivery, before the task resumes, the run replaces each NaN in such a loan with
+SEM-2's one NaN, as it does a NaN result. This is part of the call's one step. An immutable
+loan needs no pass, because the callee does not write it.
+
+**Records are not loaned.** A list of records, tuples, variants or `Inline` values has no
+loan form: an engine's layout of them is private
+([MEM-13](memory.md#mem-13-own-layout)), and [R4](reserved.md) reserves a declared layout.
+A wrapper that passes structured data lends parallel scalar lists, or one scalar list in an
+order its adapter defines.
 
 **What stays pinned.** From the call's entry until the C function returns, the loaned storage
 does not move, grow, shrink or get freed. The places it comes from are held as the ownership
@@ -460,8 +646,8 @@ fail.
 refuse, for example `sqlite3_close`, which returns `SQLITE_BUSY` while statements remain, binds
 a function that always ends the object instead (for SQLite, the control record of the
 [`sqlite` package](#the-sqlite-package)). So one release rule covers every handle. Once
-reached, a release is issued: its entry, its wait for a helper and its wait for an in-flight
-use are not cancellation points ([CONC-7](tasks.md#conc-7-cancellation-points)), it has no
+reached, a release is issued: its entry, its wait for a helper or a lane and its wait for an
+in-flight use are not cancellation points ([CONC-7](tasks.md#conc-7-cancellation-points)), it has no
 loan, so nothing is allocated for it, and only its handle checks can stop it before C. Every
 live handle is an **obligation** that exactly one release discharges, and the run, not a
 value, keeps it. It is discharged by the first of:
@@ -476,6 +662,11 @@ value, keeps it. It is discharged by the first of:
 - **run-end release**: when a run ends in an orderly way, after its last task has ended, the
   run calls the kind's release for every handle still live, in descending order of ordinal,
   so a child made after its parent is released first, with the results discarded.
+
+A release of a kind of a pinned interface is a function of that interface, so it runs on the
+interface's lane (FFI-7), whichever of the three discharges it: a finalizer's mechanical
+release and the run-end release are queued to the lane as an explicit one is. A lane stops
+only after the run-end release has returned.
 
 So an allocation refusal, a cancellation, a failed resource literal, an exhausted step bound
 or a use in flight never loses the release; at worst it moves it to the resource's cleanup or
@@ -542,6 +733,68 @@ SIGTERM or SIGINT, a test timeout or any other termination by the host ends the 
 the call still running. No release runs then, and what the native code had not yet written is
 lost. This is the same outcome as a killed process.
 
+**Pinned interfaces.** A foreign module whose thread declaration is `Own` or `Initial`
+(FFI-2) has a **pinned interface**: every call of its functions, for the whole run, runs on
+one OS thread, its **lane**. A lane is a helper outside the pool that serves one interface.
+The lane of an `Own` interface is a thread the run creates for it. The lane of an `Initial`
+interface is the process's initial thread.
+
+- Every function of a pinned interface is declared `waits`. Any other is refused here, at
+  its header: `FFI-7: a function of the pinned interface I is waits`. So no pinned function
+  runs on its caller's thread.
+- A call takes the five steps above, with the lane in place of the pool. At admission the
+  task joins the lane's own queue, which is first in, first out, and the lane issues one
+  call at a time, in the order of admission, whichever tasks and units the calls come from.
+  Entry and the wait in the queue are cancellation points as steps 1 and 3 say, a release
+  waits uncancelled, and nothing cancels a call once it is issued.
+- The interface's releases run on the lane too (FFI-6), and its handles stay `send`: any
+  task may hold one and pass it to a call, and only the C runs on the lane.
+- The lane's thread has at least `native_call_stack_min` bytes of native stack free at each
+  entry, and FFI-5's floating-point rule holds on it as on a helper.
+- Lanes exist before `main` runs when the program's reach holds a function of the interface,
+  as the pool's helpers do, and a host that refuses one stops the run from starting with
+  `foreign helpers: R`. A lane is not one of the pool's helpers: `host.foreign.helper_width`
+  counts the pool alone, the pool never runs a pinned call, and a lane never runs a call of
+  another interface.
+- An issued call holds its lane, and every other call of the interface waits behind it. So
+  the native contract's progress clause reads on a lane as it does on the pool, and a pinned
+  function that runs long delays its whole interface.
+
+**The initial thread.** At most one foreign module of a program declares `Initial`. A build
+whose checked reach holds functions of two such modules is refused at the second, in
+ascending order of module definition identity: `FFI-7: P1 and P2 both claim the initial
+thread`. In a program whose reach holds a function of an `Initial` module, the process's
+initial thread is that lane and nothing else: it runs no task and is no unit's worker, and
+the root unit runs on another thread. The initial thread serves the lane from before `main`
+until the run-end release has returned, and then the process exits as the run's end
+decides. A test is its own run ([PROG-4](programs.md#prog-4-tests)), so a test that reaches
+such a function runs in a process whose initial thread is the lane. An embedded image
+([EMB-1](embed.md#emb-1-output-kinds)) does not own its process's initial thread, so a build with `--emit
+staticlib` whose reach holds a function `G` of an `Initial` module is refused: `FFI-7: an
+embedded image cannot claim the initial thread: E reaches G`.
+
+**Run loops and pumps.** A lane runs foreign calls and nothing else. Between calls it does
+not turn the host's run loop, and it drains no autorelease pool. An archive whose library
+needs the thread's run loop turned, as AppKit's events and a `CAMetalDisplayLink` on the
+main run loop do, declares a pinned function, a **pump**, that runs the loop in C until an
+event, a display tick or its timeout, and hands what happened back through a loan. Code that
+the loop runs during the pump is part of that call (FFI-1). The native contract requires
+the pump's timeout to be bounded, because an issued pump holds the lane and every other call
+of the interface, its releases included, waits behind it. A library may keep the pump
+inside a loop of its own for as long as a user's gesture lasts, as AppKit does while a
+window is being resized. The archive then draws from its display-link callback inside the
+pump, from archive memory, and the pump returns when the gesture ends; the package's audit
+states that excess over the timeout. An archive whose calls make autoreleased objects
+brackets each call with its own autorelease pool.
+
+**What a lane carries.** A lane serializes its interface. A package therefore puts on a
+pinned interface only the calls its library ties to the thread, such as the pump, window
+management and presentation, and puts work that any thread may do, such as Vulkan and Metal
+command encoding, on a second interface that is not pinned. The two interfaces are two
+foreign modules and two archives. One archive may import the other's symbols (FFI-3), and
+what the two share is archive memory under the archives' own synchronization; a handle
+never crosses from one interface to the other (FFI-6).
+
 **Native work is accounted for separately.** A foreign call takes the one step of its call
 expression. The native code's time takes no steps, a step bound does not bound it, and a slice
 end cannot fall inside it ([MEM-30](budgets.md#mem-30-step-bounds)). The memory the native code
@@ -583,13 +836,16 @@ results deterministic.
 A foreign function has no checked IR. Its code address ([PROG-10](programs.md#prog-10-code-addresses))
 is `H("hirsel.code-foreign.v1", e ‖ s ‖ x ‖ a)`. `e` is its identity encoding, and `s` its
 PROG-9 header text `S` as a text. `x` is its C symbol as a text. `a` is the module's
-**archive-set digest**: SHA-256 over the module's archive table, with no row count, each row
+**archive-set digest**: SHA-256 over the module's thread declaration, as the foreign leaf's
+byte, and then its archive table, with no row count, each row
 written in ascending order of target as the target text (its length as an unsigned LEB128
-number, then its bytes), the 32-byte pin and the file's byte length as an unsigned
-LEB128 number. A slot that names a foreign function is bound `External` to that address. So
+number, then its bytes), the 32-byte pin, the file's byte length as an unsigned
+LEB128 number, and the row's system libraries as their number and then each name as a text
+in ascending order. A slot that names a foreign function is bound `External` to that address. So
 the address, and each caller's address and revision ([PROG-9](programs.md#prog-9-code-descriptors)),
 is the same on every target, and it changes when any target's archive changes, when a row is
-added or when the header or prefix changes. A revision names the code a call runs on every
+added, when a row's system libraries change, or when the header, the prefix or the thread
+declaration changes. A revision names the code a call runs on every
 target, so adding a musl row changes the revisions of the functions that reach that module.
 See FFI-16 for contained function addresses.
 
@@ -932,7 +1188,7 @@ build. Sites and `P`, `F` and `S` are as in FFI-3.
 | it imports no table, global or tag, and each function it imports is a **null import** (FFI-12) with the type that FFI-12 gives | `FFI-11: module F of P imports MOD.NAME, which is not a null import` |
 | it has no start function, exports no `_start`, and exports `_initialize` only as `[] -> []` | `FFI-11: module F of P has a start function` (or `exports _start`) |
 | every function it exports, other than `_initialize`, starts with `M`'s prefix | `FFI-11: module F of P exports NAME, which does not start with the prefix X` |
-| for each reached foreign function, `S` is exported as a function whose core type is the one FFI-12 derives from the header; when any reached function has a `Bytes` parameter, `<prefix>loan_area` is exported as `[i32] -> [i32]` | `FFI-11: module F of P does not export S, declared at SITE`, or `… exports S as T, but its header gives U` |
+| for each reached foreign function, `S` is exported as a function whose core type is the one FFI-12 derives from the header; when any reached function has a loan parameter, `<prefix>loan_area` is exported as `[i32] -> [i32]` | `FFI-11: module F of P does not export S, declared at SITE`, or `… exports S as T, but its header gives U` |
 | it has exactly one custom section `hirsel_abi`, and for each reached function its line equals the ABI text line, with `MODE` set to `contained` | `FFI-11: module F of P has no ABI text`, or `… the ABI of S is L, but its header declares A` |
 
 **Admitted features.** Hirsel accepts the
@@ -960,8 +1216,8 @@ pointer is a 32-bit address in the instance's linear memory.
 | `u64` `i64` | `i64` | `uint64_t`, `int64_t` | by value |
 | `f32` `f64` | `f32` `f64` | `float`, `double` | by value; every NaN on either side is SEM-2's one NaN (FFI-14) |
 | result `()` | no result | `void` | |
-| `b: Bytes` | `i32 i32` | `const uint8_t *b_ptr, uint32_t b_len` | an immutable loan, **copied in** |
-| `mut b: Bytes` | `i32 i32` | `uint8_t *b_ptr, uint32_t b_len` | an exclusive loan, **copied in and back** |
+| `b: List[T]`, `T` a scalar | `i32 i32` | `const C *b_ptr, uint32_t b_len`, `C` the C type of `T` | an immutable loan, **copied in** |
+| `mut b: List[T]`, `T` a scalar | `i32 i32` | `C *b_ptr, uint32_t b_len` | an exclusive loan, **copied in and back** |
 | `p: foreign.Ptr[K]` | `i32` | `void *p` | a handle in use (FFI-6) |
 | `take p: foreign.Ptr[K]` | `i32` | `void *p` | a release (FFI-6) |
 | result `Option[foreign.Ptr[K]]` | `i32` | `void *` | 0 is `None` |
@@ -973,16 +1229,19 @@ for long it yields at slice ends (FFI-13), so `waits` would mean nothing. Leavin
 the caller's signatures honest.
 
 **Loans are copies.** Linear memory is the module's, so a loan is never a pointer into Hirsel
-storage. When a call has `Bytes` parameters, the run first calls `<prefix>loan_area(n)` on the
-instance. `n` is the sum, over the loans, of each length rounded up to 8, and it is at most
+storage. FFI-5's loan rule gives each loan's elements, their representation and its length
+in elements, and a loan's **bytes** are its length times its element's size. When a call has
+loan parameters, the run first calls `<prefix>loan_area(n)` on the
+instance. `n` is the sum, over the loans, of each loan's bytes rounded up to 8, and it is at most
 `2^32 − 8`. A larger total fails the call before anything runs, with `Fail("contained loans
 exceed linear memory")`. The returned address `a` must be nonzero, a multiple of 8, and satisfy
 `a + n` ≤ the memory's current size. Otherwise the call fails with `Fail("contained loan area
 out of bounds")` and the function is never entered. The loans are laid out in parameter order
 from `a`, each at an offset that is a multiple of 8. Each loan's bytes are copied in, and the
-function is called with each loan's address and length. An empty loan gets the address of its
+function is called with each loan's address and its length in elements. An empty loan gets the address of its
 own place in the layout, which is nonzero, with length 0. When the function returns normally,
-each exclusive loan's `len` bytes are copied back into its Hirsel list. The list's length never
+each exclusive loan's bytes are copied back into its Hirsel list, each NaN of a float loan as
+SEM-2's one NaN. The list's length never
 changes. When the call traps or runs out of steps, nothing is copied back, so an exclusive loan
 keeps its bytes from before the call. `loan_area` is the module's own code, and its fuel
 counts toward the call (FFI-13). Because a loan is a copy, a module that keeps a loan's address
@@ -1249,8 +1508,8 @@ and revision change when the module's bytes, its header or its prefix change. Th
 the same on every target, because one module serves every target. The domain distinguishes these addresses from FFI-9 addresses.
 
 The release recipe's foreign leaf ([FFI-3](#ffi-3-archives-are-admitted-by-their-pin-before-linking),
-[launch](launch.md#release-recipe-and-host-assembly)) carries a containment byte between its
-symbol prefix and its archive table. The byte is 0 for native, followed by the archive table,
+[launch](launch.md#release-recipe-and-host-assembly)) carries a containment byte after its
+symbol prefix. The byte is 0 for native, followed by the thread byte and the archive table,
 and 1 for wasm, followed in place of the table by the module row: its 32-byte pin and its byte
 length as a number. The reached functions follow. The foreign archives part lists that
 pin as it lists an archive's. The bytes are an object of the code store, named by the pin, and
@@ -1283,6 +1542,9 @@ and [Wasm fixture](../../core/programs/wasm_laws/) own these cases.
 
 Darwin qualification for contained Wasm includes target artifact identity, executable
 mapping and Mach exception handling. Native callbacks and out-of-process foreign
-workers are reserved in [R5](reserved.md).
+workers are reserved in [R5](reserved.md). A system library that may be absent on a
+supported host, with the archive told at run time whether it loaded, is not built: every
+declared system library is linked and required (FFI-3). Loans of records wait on the
+declared layout of [R4](reserved.md).
 SQLite cancellation via `sqlite3_interrupt`, progress-handler budgets and a heap
 limit are also deferred.

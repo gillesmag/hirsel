@@ -549,7 +549,9 @@ its root, refunds sent to its limits by other units, and its providers' results.
 with the same entry that receive the same inputs in the same order behave the same. The order
 in which inputs from different senders reach a unit is free. How many workers run the
 units, which worker or thread runs a unit at any moment, and which thread carries out a
-host call while its unit waits are not observable.
+host call while its unit waits are not observable. A pinned foreign interface fixes the
+thread its native code runs on ([FFI-7](foreign.md#ffi-7-host-stack-and-waits)). That thread
+is a lane: it runs no task, and no unit is tied to it.
 
 Every charged byte has one payer, a limit, at each moment, and each reservation is released
 at one point. A limit's spendable balance changes only at an operation of its own unit or

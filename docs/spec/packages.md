@@ -53,7 +53,7 @@ with no prerelease ([MIN-1](#minimum-hirsel)). It enters `C`.
 **Encoding.** In `C`, a number is unsigned LEB128 with no redundant byte, and a text is its
 byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
 
-1. the encoding version, the number 4;
+1. the encoding version, the number 5;
 2. the package's minimum Hirsel: `MAJOR`, `MINOR` and `PATCH` as numbers. Every later
    encoding version keeps items 1 and 2 at these positions;
 3. the package's name, a text, then its version: `MAJOR`, `MINOR` and `PATCH` as numbers and
@@ -72,9 +72,12 @@ byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
    bytes (their length as a number, then the raw bytes);
 7. its **foreign modules** ([FFI-2](foreign.md#ffi-2-foreign-modules)): their count, then each.
    One is its module path, encoded as in item 6, its symbol prefix (a text) and its
-   containment tag. Tag `0` (native) is followed by its archive rows: their count, then each
-   row, as the target (a text), the file's path (a text), the 32-byte pin, and the archive's
-   bytes (their length as a number, then the raw bytes). Tag `1` (contained) is followed by its
+   containment tag. Tag `0` (native) is followed by its thread declaration, one byte as in the
+   foreign leaf ([FFI-3](foreign.md#ffi-3-archives-are-admitted-by-their-pin-before-linking)),
+   and its archive rows: their count, then each
+   row, as the target (a text), the file's path (a text), the 32-byte pin, its system
+   libraries (their count, then each name as a text, in strictly ascending order), and the
+   archive's bytes (their length as a number, then the raw bytes). Tag `1` (contained) is followed by its
    module row: the file's path (a text), the 32-byte pin, and the module's bytes (their length
    as a number, then the raw bytes).
 
@@ -149,7 +152,7 @@ store. It refuses, and its first failure is reported in these words:
 
 | refused | first decoding failure |
 |---|---|
-| an encoding version below 4, or above 4 with a satisfied minimum | `unknown version <n>` |
+| an encoding version below 5, or above 5 with a satisfied minimum | `unknown version <n>` |
 | a minimum below the [minimum base](#minimum-hirsel) | `bad minimum <min>` |
 | a number with a redundant byte, or above its range (a major, minor or patch above 4294967295) | `bad number at byte <offset>` |
 | a text that is not UTF-8 | `bad text at byte <offset>` |
@@ -178,7 +181,7 @@ two packages with one root have one meaning, and a reader never admits a package
 manifest could publish. The decoder does not parse an archive's bytes: whether they are an
 indexed `ar` archive is FFI-3's check at link time.
 
-A decoder reads items 1 and 2 first. For an encoding version of 4 or more, a minimum the
+A decoder reads items 1 and 2 first. For an encoding version of 5 or more, a minimum the
 running toolchain does not satisfy is the `minimum unsatisfied` refusal of section 9 and
 not a decoding failure, whatever follows it in `C`.
 

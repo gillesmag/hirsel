@@ -595,9 +595,11 @@ defines the meaning and validity of each rule.
 ### Foreign modules
 
 The [`ForeignModule` and `ArchiveFile` schemas][pkg-schema] define
-`Native(symbols: String, archives: List[ArchiveFile])` and
+`Native(symbols: String, thread: Option[Thread], archives: List[ArchiveFile])` and
 `Contained(symbols: String, file: String, sha256: String)`.
-Each `ArchiveFile` requires `target: String`, `file: String` and `sha256: String`.
+`Thread` is `Any`, `Own` or `Initial`, and an omitted `thread` is `Any`.
+Each `ArchiveFile` requires `target: String`, `file: String` and `sha256: String`,
+and takes `system: Option[List[String]]`, the row's system libraries, empty when omitted.
 See [FFI-2](foreign.md#ffi-2-foreign-modules) and
 [FFI-10](foreign.md#ffi-10-contained-modules-and-their-build) for module,
 file, symbol and pin checks.

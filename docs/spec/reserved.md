@@ -40,8 +40,10 @@ rules. No language failure unwinds across foreign frames; foreign crash/stack ov
 environmental termination. Unsafe/foreign operations require explicit authority and are
 outside replay unless an explicit model/provider contract admits them." *v1:* FFI-1 to FFI-9
 ([foreign](foreign.md)): audited archives pinned per target, entry-granted `Foreign[I]`,
-call-scoped loans, checked handles, and no recording, replay or reused pass for a program that
-reaches native foreign code. FAIL-17 makes Hirsel stack exhaustion the failure `Stack`. On Linux
+call-scoped loans of scalar lists, checked handles, per-row system libraries with
+Hirsel-owned import lists, interfaces pinned to one OS thread, native threads that touch
+only archive memory, and no recording, replay or reused pass for a program that
+reaches native foreign code. Callbacks into Hirsel stay reserved. FAIL-17 makes Hirsel stack exhaustion the failure `Stack`. On Linux
 targets, a module marked `containment = "wasm"` may ship one pinned core WebAssembly
 module. Embedded Wasmtime (48 LTS) runs it with no OS access. The runtime charges linear
 memory to the byte limit and fuel to the step bound, maps traps to failures, and supports
@@ -151,8 +153,8 @@ the computed bound `noalloc_drop` ([OWN-4](ownership.md#own-4-bounds)). Absence 
 A raw-byte/FFI operation requires an explicit contiguous/alignment contract or conversion;
 column and packed projections retain the same lexical freeze/overlap rules. New layout
 attributes do not change existing unannotated declarations." *v1:* OWN-8, MEM-13; the only
-raw-byte contract is FFI-5's: a `Bytes` loan is its initialized bytes as one contiguous `(ptr,
-len)` range ([foreign](foreign.md#ffi-5-argument-and-result-types)).
+raw-byte contract is FFI-5's: a loan of a list of a scalar type is its initialized elements
+as one contiguous, aligned `(ptr, len)` range ([foreign](foreign.md#ffi-5-argument-and-result-types)).
 
 **R16.** Scoped types declare every anchor; their owned fields make them move; they never
 escape their anchors, enter storable fields or move to a task; ordinary generic `T` stays
