@@ -30,11 +30,16 @@ const CO_TIERED_RESTORE: u64 = 3
 // An empty table that was Tiered and became Memory.
 const CO_EMPTY_TO_MEMORY: u64 = 4
 
-const CO_ALL: u64 = 31
+// A scrub step whose tour reported damage on a Memory store, whose cut
+// published, and whose second tour found none of the reported packs.
+const CO_REPAIRED: u64 = 5
+
+const CO_ALL: u64 = 63
 
 fn csim_outcome_name(outcome: u64) -> String {
-    let names: Inline[String, 5] =["recovery from a power cut", "recovery above the durable floor",
-        "D6 suffix loss", "Tiered backup and restore", "empty Tiered-to-Memory conversion"]
+    let names: Inline[String, 6] =["recovery from a power cut", "recovery above the durable floor",
+        "D6 suffix loss", "Tiered backup and restore", "empty Tiered-to-Memory conversion",
+        "scrub repair"]
     string.from(names[outcome])
 }
 
@@ -69,14 +74,14 @@ fn csim_config(seed: u64) -> std.prop.Config {
 // A passing run that never reached its outcome is red here. Each row replays
 // one seed through csim_draw and the ordinary oracles, then requires the
 // outcomes in its mask.
-// Production rows: a seed whose plan has no write fault and no scripted
-// fault, then the CO_* bits it reaches. Each replays with --seed on
+// Production rows: a seed whose plan has no write fault, no rot and no
+// scripted fault, then the CO_* bits it reaches. Each replays with --seed on
 // test_store_crash_sim.
-const CSIM_GATES: Inline[(u64, u64), 5] =[(96, 2), (124, 8), (139, 10), (145, 11), (165, 9)]
+const CSIM_GATES: Inline[(u64, u64), 5] =[(24, 2), (20, 8), (78, 10), (145, 11), (127, 27)]
 
 // A historic failure or a rare outcome as a skeleton: the steps it needs, in
 // order, with drawn steps around them that keep its preconditions.
-type CsimShape: send = Production | EmptyTieredToMemory | TieredBackup | D6SuffixLoss
+type CsimShape: send = Production | EmptyTieredToMemory | TieredBackup | D6SuffixLoss | ScrubRepair
 
 // One position: a step the shape needs, or up to three drawn steps from
 // CSIM_AROUND[first .. first + n].
@@ -89,10 +94,15 @@ const CSIM_AROUND: Inline[u64, 13] =[CS_PUT, CS_DURABLE, CS_DELETE, CS_CAPTURE, 
 
 const CSIM_SHAPE_SEEDS: Inline[u64, 3] =[7, 96, 145]
 
-// D6SuffixLoss seeds whose damage lands in an acknowledged frame. In 7, 15,
-// 20 and 28 a corrupted group write, which restarts at the tail's 4096-byte
-// block, damages an older acknowledged frame than the ones it appends.
-const CSIM_D6_SEEDS: Inline[u64, 7] =[1, 6, 12, 7, 15, 20, 28]
+// D6SuffixLoss seeds whose damage lands in an acknowledged frame. A
+// corrupted group write restarts at the tail's 4096-byte block, so it can
+// damage an older acknowledged frame than the ones it appends.
+const CSIM_D6_SEEDS: Inline[u64, 6] =[6, 9, 15, 16, 22, 28]
+
+// ScrubRepair seeds whose rot lands in a listed pack before the scrub step.
+// In 17 and 25 the reopen then reads that pack, so a cut that left it listed
+// fails clause (d)'s Corrupt excuse even without the second tour.
+const CSIM_REPAIR_SEEDS: Inline[u64, 3] =[17, 25, 3]
 
 fn csim_skeleton(shape: CsimShape) -> List[CsimSlot] {
     let mut slots: List[CsimSlot] = list.new()
@@ -129,6 +139,19 @@ fn csim_skeleton(shape: CsimShape) -> List[CsimSlot] {
             list.push(mut slots, Needs(CS_POWER, 0, 0))
             list.push(mut slots, Around(0, 13))
         },
+        // §11.17: packs written by a cut on a disk that rots one durable
+        // byte before one request in ten or more, then a scrub step on a
+        // store that was never Tiered, then a reopen that reads the packs.
+        ScrubRepair => {
+            list.push(mut slots, Around(0, 5))
+            list.push(mut slots, Needs(CS_DURABLE, 0, 0))
+            list.push(mut slots, Needs(CS_DURABLE, 0, 1))
+            list.push(mut slots, Needs(CS_CUT, 0, 0))
+            list.push(mut slots, Around(0, 5))
+            list.push(mut slots, Needs(CS_SCRUB, 0, 0))
+            list.push(mut slots, Needs(CS_REOPEN, 0, 0))
+            list.push(mut slots, Around(0, 10))
+        },
     }
     take slots
 }
@@ -142,10 +165,14 @@ fn csim_shaped(mut src: std.prop.Source, take drawn: CsimPlan, shape: CsimShape)
     }
     let mut plan = take drawn
     plan.faults = std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
+    plan.rest = std.sim.world.RestFaults(rot: 0)
     plan.script_permille = 0
     if let D6SuffixLoss = shape {
         plan.faults.corrupt = 1000 + 500 * std.prop.below(mut src, 5)
         plan.options.group_commits = 1
+    }
+    if let ScrubRepair = shape {
+        plan.rest.rot = 1000 + 500 * std.prop.below(mut src, 5)
     }
     let mut steps: List[CsimStep] = list.new()
     for slot in slots {
@@ -163,7 +190,7 @@ fn csim_shaped(mut src: std.prop.Source, take drawn: CsimPlan, shape: CsimShape)
     take plan
 }
 
-const CO_NONE: u64 = 5
+const CO_NONE: u64 = 6
 
 // The negative control's generator: the plan with what produces `off` taken
 // out. Every remaining step still runs under the ordinary oracles.
@@ -186,6 +213,9 @@ fn csim_disabled(take given: CsimPlan, off: u64) -> CsimPlan {
             plan.steps[i].op = CS_CRASH
         }
         if off == CO_TIERED_RESTORE && op == CS_BACKUP {
+            plan.steps[i].op = CS_CUT
+        }
+        if off == CO_REPAIRED && op == CS_SCRUB {
             plan.steps[i].op = CS_CUT
         }
         if off == CO_EMPTY_TO_MEMORY && op == CS_RESIDENCY {
@@ -220,7 +250,7 @@ fn csim_gated_case(take case: std.prop.Case[CsimGated]) -> Result[(), String] wa
     let CsimGated(seed, plan: take plan, need) = take gated
     let (_, reached) = csim_run_outcomes(std.prop.Case(value: take plan, index: nth, world_seed,
         tasks), None)?
-    for outcome in 0u64 .. 5 {
+    for outcome in 0u64 .. 6 {
         if need & (1u64 << outcome) != 0 && reached[outcome] == 0 {
             return Error(csim_unreached(seed, outcome))
         }
@@ -256,6 +286,9 @@ fn csim_gate_rows() -> List[(u64, CsimShape, u64)] {
     for seed in CSIM_D6_SEEDS {
         list.push(mut gates, (seed, D6SuffixLoss, 1u64 << CO_D6))
     }
+    for seed in CSIM_REPAIR_SEEDS {
+        list.push(mut gates, (seed, ScrubRepair, 1u64 << CO_REPAIRED))
+    }
     for (seed, need) in CSIM_GATES {
         list.push(mut gates, (seed, Production, need))
     }
@@ -284,7 +317,7 @@ fn test_store_crash_outcome_coverage(tasks: Tasks) -> Result[(), String] waits {
 @test
 fn test_store_crash_outcome_coverage_negative(tasks: Tasks) -> Result[(), String] waits {
     let rows = csim_gate_rows()
-    for off in 0u64 .. 5 {
+    for off in 0u64 .. 6 {
         let mut ran = false
         for (seed, shape, need) in rows {
             if ran || need & (1u64 << off) == 0 {

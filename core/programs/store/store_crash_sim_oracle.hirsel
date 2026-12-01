@@ -17,7 +17,11 @@ type CsimEvidence {
     // How often the driver dropped the Db without a clean close.
     crashes: u64,
     // The most commits one journal write takes (OpenPlan.group_commits).
-    group: u64
+    group: u64,
+    // The pack files (by leaf) a scrub tour reported on a Memory store and
+    // a published cut then repaired (§11.17), less any a later fault
+    // receipt names again. A Corrupt naming one is not excused.
+    repaired: Map[String, ()]
 }
 
 // A damaging journal write, with the number of worlds the history held and
@@ -30,7 +34,7 @@ type CsimWrite {
 
 fn csim_evidence(group: u64) -> CsimEvidence {
     CsimEvidence(seen: list.new(), journal: list.new(), persisted: list.new(), crashes: 0,
-        group: group)
+        group: group, repaired: map.new())
 }
 
 // A cut-level point: no earlier journal write can explain a rollback.
@@ -69,6 +73,13 @@ fn csim_without(rs: List[std.sim.world.Receipt], mount: u64, site: u64) -> List[
 // Undelivered one withdraws its site's receipts: the reply that would have
 // shown the fault never reached the store.
 fn csim_note(mut ev: CsimEvidence, take r: std.sim.world.Receipt, worlds: u64) {
+    match r.outcome {
+        Undelivered => (),
+        DamagedRead => (),
+        _ => {
+            let _ = map.remove(mut ev.repaired, csim_leaf(r.path))
+        },
+    }
     match r.outcome {
         Undelivered => {
             ev.seen = csim_without(ev.seen, r.mount, r.site)
@@ -120,8 +131,14 @@ fn csim_io_excused(ev: CsimEvidence, e: Error) -> bool {
 
 // Corrupt is excused only by a damaged read of the file it names (by leaf,
 // so damage a backup copied out of `s/` still names its source), and
-// Unsupported by any damaged read on this mount.
+// Unsupported by any damaged read on this mount. A pack a published cut
+// repaired is no excuse until a later fault receipt names it again.
 fn csim_damage_excused(ev: CsimEvidence, e: Error) -> bool {
+    if let Corrupt(f) = e {
+        if map.contains(ev.repaired, f.file) {
+            return false
+        }
+    }
     for r in ev.seen {
         if csim_damaged_read(r) {
             match e {

@@ -116,6 +116,19 @@ fn restore_fold(tasks: Tasks, private_dir: Dir, c: Clock, r: Random, options: Op
     selected_options.create = false
     selected_options.expect = Some(parent)
     let mut db = deploy_result(open_funded(tasks, private_dir, c, r, selected_options))?
+    // Restore returns every failure below to its caller, so a Db it drops
+    // or closes poisoned hides no fault from the test teardown check.
+    if let Error(e) = restore_fold_cut(mut db, point) {
+        allow_unverified_teardown(mut db)
+        return Error(e)
+    }
+    if let Some(_) = observe_teardown_poison(mut db) {
+        allow_unverified_teardown(mut db)
+    }
+    deploy_result(close(take db))
+}
+
+fn restore_fold_cut(mut db: Db, point: RestorePoint) -> Result[(), DeployError] waits {
     if version(snapshot(db)) != point.main_version {
         return Error(ExportMismatch)
     }
@@ -123,7 +136,7 @@ fn restore_fold(tasks: Tasks, private_dir: Dir, c: Clock, r: Random, options: Op
     // discretionary checkpoint is allowed to retire an orphan deployment pin.
     let saved = deploy_result(cut_install(mut db, RemovePins(list.new())))?
     deploy_result(durable(mut db, saved))?
-    deploy_result(close(take db))
+    Ok(())
 }
 
 fn restore_write_foundation(private_dir: Dir, to: Dir, child: StoreId, point: RestorePoint,

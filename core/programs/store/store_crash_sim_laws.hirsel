@@ -3,8 +3,9 @@
 // list of steps, then runs the steps against a real Directory store on the
 // simulated disk (std.sim.fs), with process crashes (the Db dropped without
 // `close`, unsynced bytes kept) and power cuts (std.sim.fs.crash: synced
-// state plus a seeded prefix of the rest), scripted Eio/SyncUnknown faults
-// and seeded WriteFaults.
+// state plus a seeded prefix of the rest), scripted Eio/SyncUnknown faults,
+// seeded WriteFaults and seeded bit rot at rest (RestFaults). A scrub step
+// runs a full tour and the cut that repairs what it found (§11.17).
 //
 // The oracle is the reference world below, written from STORE-SPEC and
 // sharing nothing with the store's code: per branch name and per pin name,
@@ -27,7 +28,11 @@
 //       read damaged bytes (Corrupt: of the file it names), and Io or
 //       Poisoned only after the disk delivered an Eio or failed barrier
 //       (store_crash_sim_oracle.hirsel); a value that decodes but differs
-//       from its edit is a failure.
+//       from its edit is a failure. On a store that never held the table
+//       Tiered, a pack a scrub tour reported leaves the listing in the cut
+//       that follows: a second tour reports none of them, and a Corrupt
+//       naming one is no longer excused, unless a later fault receipt names
+//       that pack again.
 // Every value carries its edit in byte 0 and a fill derived from key and
 // edit, so a read is checked without trusting the store's own encoding.
 // ---- the run ---------------------------------------------------------------
@@ -36,8 +41,9 @@ type CsimState {
     held: List[CsimHeld],
     // 0 Memory, 1 Tiered, 2 unknown after an uncertain residency change.
     tiered: u8,
-    // Configured write-fault rates: silent damage may reach files no call
-    // reports, so teardown verification is off. No oracle excuse reads it.
+    // Configured write-fault or rot rates: silent damage may reach files no
+    // call reports, so teardown verification is off. No oracle excuse reads
+    // it.
     write_faults: bool,
     damage_seen: bool,
     // The current mount's receipt tap and what was drained from it, and the
@@ -57,12 +63,12 @@ type CsimState {
     faulted: bool,
     // Per op kind, then recoveries, power cuts, held-Snapshot checks and
     // allowed-world peaks, for the failure text.
-    stats: Inline[u64, 20],
+    stats: Inline[u64, 21],
     at: u64,
     note: String,
     // Verified outcomes by CO_* (store_crash_sim_corpus.hirsel), each counted
     // after its check passed, and whether the last unmount took a power cut.
-    outcomes: Inline[u64, 5],
+    outcomes: Inline[u64, 6],
     cut: bool,
     // The retention trace recorder (store_retention_trace_laws.hirsel).
     trace: Option[RtTrace]
@@ -71,10 +77,10 @@ type CsimState {
 fn csim_fail(st: CsimState, what: String) -> String {
     let mut text = string.from("crash sim: ")
     string.push(mut text, "\(what) at step \(st.at); \(st.note); ran")
-    for i in 0u64 .. 20 {
+    for i in 0u64 .. 21 {
         if st.stats[i] != 0 {
             string.push(mut text, " ")
-            string.push(mut text, if i < 16 {
+            string.push(mut text, if i < 17 {
                 csim_op_name(i)
             } else {
                 csim_stat_name(i)
@@ -91,9 +97,9 @@ fn csim_fail(st: CsimState, what: String) -> String {
 
 fn csim_stat_name(i: u64) -> String {
     match i {
-        16 => "recoveries",
-        17 => "power_cuts",
-        18 => "held_checks",
+        17 => "recoveries",
+        18 => "power_cuts",
+        19 => "held_checks",
         _ => "peak_worlds",
     }
 }
@@ -137,8 +143,8 @@ fn csim_cut_point(mut st: CsimState) {
 
 fn csim_record(mut st: CsimState, take w: CsimWorld) {
     list.push(mut st.history, take w)
-    if list.len(st.history) > st.stats[19] {
-        st.stats[19] = list.len(st.history)
+    if list.len(st.history) > st.stats[20] {
+        st.stats[20] = list.len(st.history)
     }
 }
 
@@ -193,7 +199,7 @@ fn csim_check_views(db: Db, rows: Table[u64, Bytes], mut st: CsimState) -> Resul
         return Error(csim_fail(st, take text))
     }
     for i in 0u64 .. list.len(st.held) {
-        st.stats[18] += 1
+        st.stats[19] += 1
         match csim_read(db, rows, st.held[i].snap) {
             Ok(got) => if !csim_rows_equal(got, st.held[i].rows) {
                 let mut text = string.from(
@@ -259,7 +265,7 @@ fn csim_recovered(db: Db, rows: Table[u64, Bytes], mut st: CsimState, mark: u64)
         string.push(mut text, " worlds allowed")
         return Error(csim_fail(st, take text))
     }
-    st.stats[16] += 1
+    st.stats[17] += 1
     if after_cut {
         st.outcomes[CO_POWER] += 1
         // vopr probe
@@ -590,10 +596,77 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
         },
         op if op == CS_BACKUP => csim_backup(mut db, tasks, c, r, root, options, rows, mut st,
             step),
+        op if op == CS_SCRUB => csim_scrub(mut db, mut st),
         op if op == CS_CRASH => Ok(Crash),
         op if op == CS_POWER => Ok(Power),
         _ => Ok(Reopen),
     }
+}
+
+// Every pack file (by leaf) a full scrub tour reported.
+fn csim_tour(mut db: Db) -> Result[Map[String, ()], Error] waits {
+    let mut tour = begin_scrub(mut db)?
+    let mut found: Map[String, ()] = map.new()
+    loop {
+        let report = scrub_step(mut tour, 1048576)?
+        for f in report.faults {
+            map.insert(mut found, csim_leaf(f.file), ())
+        }
+        if let None = report.next {
+            return Ok(take found)
+        }
+    }
+}
+
+// (d) after a repair: a full tour, then the cut that repairs (§11.17). On a
+// store that never held the table Tiered every listed pack is a Memory pack,
+// the round's account covers the run's live bytes, and a cut retires a
+// Memory pack with no live frame, so each pack the tour reported leaves the
+// listing in that cut. A second tour then reports none of them unless a
+// later fault receipt names it, and a Corrupt naming one is no longer
+// excused (CsimEvidence.repaired).
+fn csim_scrub(mut db: Db, mut st: CsimState) -> Result[CsimNext, String] waits {
+    let untiered = st.tiered == 0 && map.len(st.tiered_names) == 0
+    let reported = match csim_tour(mut db) {
+        Ok(take found) => take found,
+        Error(e) => return csim_error(mut st, "scrub", e, None),
+    }
+    match scrub_repair(mut db) {
+        Ok(Some(_)) => (),
+        Ok(None) => {
+            if untiered && map.len(reported) != 0 {
+                return Error(csim_fail(st,
+                    "(d) a tour reported a damaged Memory pack and scrub_repair cut nothing"))
+            }
+            return Ok(Go)
+        },
+        Error(e) => return csim_error(mut st, "scrub_repair", e, None),
+    }
+    csim_cut_point(mut st)
+    csim_drain(mut st)
+    if !untiered || map.len(reported) == 0 {
+        return Ok(Go)
+    }
+    for (leaf, _) in reported {
+        map.insert(mut st.ev.repaired, clone(leaf), ())
+    }
+    let again = match csim_tour(mut db) {
+        Ok(take found) => take found,
+        Error(e) => return csim_error(mut st, "scrub", e, None),
+    }
+    csim_drain(mut st)
+    for (leaf, _) in again {
+        if map.contains(st.ev.repaired, leaf) {
+            let mut text = string.from("(d) pack ")
+            string.push(mut text, leaf)
+            string.push(mut text, " is still listed and damaged after the cut that repairs it")
+            return Error(csim_fail(st, take text))
+        }
+    }
+    st.outcomes[CO_REPAIRED] += 1
+    // vopr probe
+    let _ = std.prop.sometimes("crash sim repaired a damaged pack", true)
+    Ok(Go)
 }
 
 // (c): a backup leased at main's head, with a commit after the lease, then
@@ -711,6 +784,7 @@ fn csim_mount_plan(plan: CsimPlan, world_seed: u64, epoch: u64) -> std.sim.world
     let seed = std.prop.world_seed(world_seed, 100 + epoch)
     let mut p = std.sim.world.plan(seed)
     std.sim.world.set_write_faults(mut p, plan.faults)
+    std.sim.world.set_rest_faults(mut p, plan.rest)
     let mut g = std.rand.new(seed, 0x9e3779b97f4a7c15)
     if plan.script_permille > 0 && std.rand.below(mut g, 1000) < plan.script_permille {
         let site = std.rand.below(mut g, 400)
@@ -738,15 +812,16 @@ fn csim_run(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> 
 
 // The same, with the verified outcome counts.
 fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTrace]) -> Result[(
-    Option[RtTrace], Inline[u64, 5]), String] waits {
+    Option[RtTrace], Inline[u64, 6]), String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let write_faults = plan.faults.corrupt + plan.faults.misdirect + plan.faults.lost_write > 0
+    let write_faults = plan.faults.corrupt + plan.faults.misdirect + plan.faults.lost_write +
+        plan.rest.rot > 0
     let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults,
         damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)),
         floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0],
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0], at: 0, note: string.new(), outcomes: [0, 0, 0, 0, 0, 0],
         cut: false, trace: take trace)
     list.push(mut st.history, csim_empty())
     // A clean setup mount: the store directory and the one table.
@@ -946,7 +1021,7 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         }
         st.damage_seen = false
         if power {
-            st.stats[17] += 1
+            st.stats[18] += 1
             let mut cut = std.sim.world.plan(std.prop.world_seed(world_seed, 5000 + epoch))
             std.sim.fs.crash(mut image, mut cut)
             st.cut = true

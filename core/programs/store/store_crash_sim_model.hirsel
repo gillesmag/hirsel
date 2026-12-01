@@ -14,8 +14,10 @@ type CsimStep: send {
 
 type CsimPlan: send {
     options: OpenPlan,
-    weights: Inline[u64, 16],
+    weights: Inline[u64, 17],
     faults: std.sim.world.WriteFaults,
+    // At-rest damage: bit rot in durable file bytes (§11.17).
+    rest: std.sim.world.RestFaults,
     script_permille: u64,
     steps: List[CsimStep]
 }
@@ -76,10 +78,13 @@ const CS_POWER: u64 = 14
 
 const CS_REOPEN: u64 = 15
 
+// A full scrub tour, then the cut that repairs what it found (§11.17).
+const CS_SCRUB: u64 = 16
+
 fn csim_op_name(op: u64) -> String {
-    let names: Inline[String, 16] =["put", "durable", "delete", "cut", "pin", "capture", "release",
+    let names: Inline[String, 17] =["put", "durable", "delete", "cut", "pin", "capture", "release",
         "pin_held", "unpin", "fork", "drop_branch", "residency", "backup", "crash", "power",
-        "reopen"]
+        "reopen", "scrub"]
     string.from(names[op])
 }
 
@@ -109,9 +114,9 @@ fn csim_pin_name(n: u64) -> String {
 }
 
 // ---- generator -------------------------------------------------------------
-fn csim_pick(weights: Inline[u64, 16], choice: u64) -> u64 {
+fn csim_pick(weights: Inline[u64, 17], choice: u64) -> u64 {
     let mut left = choice
-    for i in 0u64 .. 16 {
+    for i in 0u64 .. 17 {
         if left < weights[i] {
             return i
         }
@@ -140,8 +145,8 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     let mut options = l70_source_plan(floor, 260 + CSIM_STEPS * 3 * 2048)
     options.probe_budget = probes[std.prop.below(mut src, 4)]
     options.compact_permille = permille[std.prop.below(mut src, 3)]
-    let mut weights: Inline[u64, 16] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    for op in 0u64 .. 16 {
+    let mut weights: Inline[u64, 17] =[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for op in 0u64 .. 17 {
         let enabled = std.prop.weighted(mut src, 1, 2)
         let weight = 1u64 << std.prop.below(mut src, 3)
         if enabled {
@@ -162,8 +167,13 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     } else {
         0
     }
+    let rest = std.sim.world.RestFaults(rot: if mode == 3 {
+        1 + std.prop.below(mut src, 8)
+    } else {
+        0
+    })
     let mut total = 0u64
-    for i in 0u64 .. 16 {
+    for i in 0u64 .. 17 {
         total += weights[i]
     }
     let mut steps: List[CsimStep] = list.new()
@@ -180,12 +190,12 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
             None => break,
         }
     }
-    CsimPlan(options: take options, weights, faults, script_permille, steps: take steps)
+    CsimPlan(options: take options, weights, faults, rest, script_permille, steps: take steps)
 }
 
 fn csim_show(p: CsimPlan, mut out: String) {
     let o = view p.options
-    let settings: Inline[(String, u64), 9] =[
+    let settings: Inline[(String, u64), 10] =[
         ("group_commits", int.widen(o.group_commits)),
         ("pack_bytes", o.pack_bytes),
         ("checkpoint_bytes", o.checkpoint_bytes),
@@ -194,6 +204,7 @@ fn csim_show(p: CsimPlan, mut out: String) {
         ("corrupt", p.faults.corrupt),
         ("misdirect", p.faults.misdirect),
         ("lost_write", p.faults.lost_write),
+        ("rot", p.rest.rot),
         ("script_permille", p.script_permille),
     ]
     for (name, value) in settings {
