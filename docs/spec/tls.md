@@ -150,6 +150,156 @@ When the provider is asked to perform the handshake, these failures are possible
 `connect` consumes `s` on every result. Success transfers ownership to the two halves.
 Failure, refusal or cancellation closes the socket exactly once and releases its TLS state.
 
+**Client certificates (specified, not built).**
+
+```text
+pub fn connect_presenting(n: Net, take s: Socket, name: String, trust: Trust, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+TlsFailure gains Unrequested
+Secret use: mtls_client_id(<patterns>)
+```
+
+`tls.connect_presenting` is `tls.connect` with one more requirement: the server must ask
+for a client certificate, and the client answers with `chain` and proves possession of
+`key`. Everything `connect` specifies for `s`, `name`, `trust`, `alpn`, the peer digest,
+the channel binding, STARTTLS and the consumption of `s` holds unchanged, and the stream's
+verified name is `name`. `tls.connect` itself does not change: it holds no credential.
+Presenting is a second operation because it takes a `Secret` and a chain that no plain
+client has, as `accept_verified` stands beside `accept`
+([TLS-9](#tls-9-server-handshake)).
+
+- **Chain.** `chain` holds DER certificates in RFC 8446 §4.4.2 order, leaf first, as
+  `tls.accept` takes them. They are public bytes the program holds. Verifying the chain,
+  its validity and its name belongs to the server.
+- **Key.** `key` is a `Secret` whose policy holds `mtls_client_id(<patterns>)` with a
+  pattern that covers `name` (the use, below). Its bytes are a PKCS#8 private key of a kind
+  `tls.accept` takes, under the same RSA modulus range, so an ML-DSA-65 key gives
+  `Tls(Key)`. Its public half must be the leaf's subject public key. The signature is
+  `ed25519`, `ecdsa_secp256r1_sha256` or RSA-PSS-RSAE with SHA-512, SHA-384 or SHA-256,
+  selected in provider preference order from the `signature_algorithms` of the server's
+  CertificateRequest (RFC 8446 §4.3.2).
+- **Version.** Only TLS 1.3 is offered. TLS 1.2 sends the client's certificate in
+  cleartext and signs RSA with PKCS#1 v1.5, and TLS 1.3 does neither. Its client
+  CertificateVerify is signed over a context string of its own (RFC 8446 §4.4.3), so a
+  signature made here is never a server's. A server that answers a TLS 1.3 offer with
+  `protocol_version` gives `Tls(Protocol(70))`.
+- **Resumption.** The handshake offers no ticket and stores none. Every handshake is full
+  and signs with `key`, so the ticket cache never holds a session that stands for a
+  credential, and a ticket from `tls.connect` never carries one. Early data is disabled.
+- **The server's request.** The client holds one credential and presents it or fails. It
+  does not read the request's `certificate_authorities` or `oid_filters` to choose, since
+  it has nothing to choose among; the server's verifier judges what it receives.
+  - A server that sends no CertificateRequest gives `Tls(Unrequested)`. The client
+    verifies the server as `connect` does, then makes one nonblocking attempt to send
+    `close_notify` and closes. No application plaintext is sent or delivered. A credential
+    is never dropped in silence.
+  - A request whose `signature_algorithms` holds no scheme `key` signs gives
+    `Tls(Protocol(0))`, with the same closure. No certificate is sent.
+- **The server's verdict.** A TLS 1.3 client sends its Finished before the server has read
+  its certificate. So success means the credential was presented, not that it was accepted.
+  A server that refuses it sends a fatal alert, and the first receive on the stream gives
+  `Tls(Protocol(d))` with its code: `certificate_required` (116), `unknown_ca` (48),
+  `certificate_expired` (45), `access_denied` (49) or `bad_certificate` (42) from
+  `tls.accept_verified`. A send before that receive may commit bytes the server discards
+  (TLS-2).
+- **A plain client and a server that asks.** `tls.connect` answers a CertificateRequest
+  with an empty Certificate message (RFC 8446 §4.4.2, and RFC 5246 §7.4.6 under TLS 1.2),
+  and the server decides. `tls.accept_verified` refuses it as `Certificate(Absent)`, which
+  the client reads as `Tls(Protocol(116))` at its first receive.
+
+These checks run in order before issue, after `connect`'s five. Each closes `s` and has no
+other host effect:
+
+6. No `mtls_client_id` pattern of `key` covers `name`: `Denied`.
+7. `chain` breaks the limits of `tls.accept`'s check 2, including the server certificate
+   chain entry limit and the 65,535-byte Certificate message that `accept_verified` reads:
+   `Tls(Chain)`.
+
+These results join `connect`'s table:
+
+| case | result |
+|---|---|
+| `key` is not PKCS#8 of a supported kind, its public key is not the leaf's, or the leaf does not parse | `Tls(Key)`, before the provider sends any byte |
+| the server sent no CertificateRequest | `Tls(Unrequested)` |
+| the server's request names no signature scheme `key` signs | `Tls(Protocol(0))` |
+
+**The use.** `mtls_client_id(<patterns>)` permits `tls.connect_presenting` with the secret
+as the client's private key, on a handshake whose verification name one of the
+comma-separated TLS-3 patterns covers. The patterns name the servers the identity may be
+shown to, as `tls_send` patterns name the servers a secret may be sent to. The name is the
+one the handshake verifies under the `Tls` rule that covers it (TLS-3), so the rule's trust
+is the authority for it. Without patterns a program could authenticate as the key's owner
+to every server its `Net` reaches that trusts the same issuer.
+
+- The use always carries patterns. The bare word `mtls_client_id` is `Invalid`, and so is
+  a bare `*` pattern, as for `tls_send` (TLS-5). There is no command-line sugar: a grant
+  writes `mtls_client_id(broker.internal)`.
+- Wherever TLS-5 reads `tls_send` patterns, it reads these the same way: `seal`'s and
+  `narrow`'s `pattern_bytes`, `narrow`'s intersection (the use remains when the
+  intersection is not empty), and `unwrap`'s subset check. The canonical text keeps the
+  use last.
+- It is an ordinary use and may share a policy with `tls_send`, `tls_serve` and
+  `sign(<alg>)`. A key that is both `tls_serve` and `mtls_client_id` is one identity on
+  both sides of a connection. No derivation gives a child the use, and `sign_key` and
+  `sign_key_from_seed` make no key with it.
+- The holder obtains signatures only over RFC 8446 §4.4.3's client CertificateVerify
+  content, which binds the provider's random and key share and the server's messages. It
+  cannot choose a message. For an RSA key the use adds PSS signatures over that content,
+  which `sign(rs256)` cannot make.
+- The `Tls(Key)` verdict and the CertificateVerify sent to the server join TLS-5's list of
+  the values computed from a secret's bytes. `Tls(Key)` can reveal whether the supplied
+  leaf's public key matches the secret, as `tls.accept`'s can.
+
+The provider borrows the PKCS#8 document, releases the parsed key and treats a host
+randomness failure as `tls.accept` does (TLS-9).
+
+**In userspace.** Issuing the certificate, deciding which identity goes to which server,
+and replacing a short-lived credential are the program's. A replacement key reaches a
+running program as a `wrap` blob under a KEK it was granted, whose bound policy holds the
+use (TLS-5), and an entry grant is read at a start (TLS-10). The proof of a replacement is
+a request the server answers, since a handshake succeeds before the server's verdict.
+
+**Recording, provider and scripted provider.** `connect_presenting` is `TLS_CONNECT`
+(tag 22). `TlsRequest` gains `chain`, a run of entries as in `TlsAcceptRequest`, and `key`,
+the key's designation, which the provider resolves to run-owned bytes and an external
+provider never sees. Both are empty for `connect`, and `hirsel_core_host_tls_connect`
+gains them. `IoError.code` encodes `Unrequested` as 10 in the low byte. The issue's
+canonical arguments gain, after the ALPN entries, the byte 0 for `connect`, or 1 followed
+by the chain's entries in order and the key's designation and policy. The delivery is
+`connect`'s. The key's bytes and the CertificateVerify stay out of the recording, and
+replay delivers the recorded result without a handshake or the key: a granted client key
+on replay has no bytes ([recording](../recording.md#credentials)). The issue frame's
+layout differs for every `TLS_CONNECT`, so the build takes the next tape format word, and
+a tape of another word is `UnsupportedFormat`.
+
+On a socket of `provide.net` the runtime runs the seven checks before issue, then issues
+`Present(socket, name, alpn, system, chain)`: `Handshake`'s fields, then the chain's run of
+entries. The key is never sent: the server sees neither its bytes nor its designation. The
+server answers `Secured(h)` or `Failed(e)`. It does no cryptography and reports a key
+mismatch or an absent request itself, with `Failed(Tls(Key))` or
+`Failed(Tls(Unrequested))`. No signature is made, so a granted key passes here as a
+granted serving key does on a served `accept`.
+
+**Build slices.** The laws are in [Laws](#laws).
+
+1. **The use.** `mtls_client_id(<patterns>)` in the policy grammar, the canonical text,
+   `narrow`, `unwrap` and the seal charge, and the bare word deleted from the grammar and
+   the grant syntax text in the same landing. Depends on nothing. Law:
+   `mtls_client_id_patterns`. Small.
+2. **The handshake.** `tls.connect_presenting`, `TlsFailure.Unrequested`, the OS
+   provider's client credential and its request check, the evaluator's check 6, the
+   `TLS_CONNECT` issue arguments, the tape format word and the `TLS_CONNECT` row of
+   [recording](../recording.md). The `text` fence above becomes a core declaration
+   fence and "(specified, not built)" goes. Depends on slice 1. Laws: `client_presents_to_verifier`,
+   `client_identity_stays_in_pattern`, `client_credential_never_dropped`,
+   `client_certificate_is_never_cleartext` and `client_key_stays_off_tape`. Medium.
+3. **The scripted provider.** `NetOp.Present` in `provide.net`, with
+   [NET](net.md) and [provider operations](provider-operations.md). Depends on slice 2.
+   Law: `client_presents_to_verifier`'s served case. Small.
+4. **The HTTP client.** The pool dials with `connect_presenting` when it was given a chain
+   and key for an origin. Its interface is [HTTP](http.md)'s to specify first. Depends on
+   slice 2. Law: a pooled request to a loopback `accept_verified` server is answered, and
+   the server's `verified_name` is the fixture's name. Medium.
+
 ### TLS-2: Plaintext on a TLS stream
 
 The halves from `tls.connect` are ordinary halves. The rules of
@@ -288,7 +438,8 @@ and abort results. TLS-2 defines their plaintext effects.
 `TLS_CONNECT`, `TLS_HELLO` and `TLS_ACCEPT`. CAP-5 applies to the evaluator.
 A scripted peer supplies the handshake failure or the negotiated protocol and peer
 digest, the plaintext to receive and the plaintext it expects to be sent.
-The client offers no client certificate. TLS-9 defines the server operations.
+`tls.connect` holds no client certificate; TLS-1 specifies the client that presents one
+(client certificates). TLS-9 defines the server operations.
 
 ### TLS-5: Secrets
 
@@ -331,7 +482,7 @@ most once:
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
-| `mtls_client_id` | reserved TLS client identity use |
+| `mtls_client_id` | reserved for `mtls_client_id(<patterns>)`: `tls.connect_presenting` with the secret as the client's private key, to a server one of the patterns covers ([TLS-1](#tls-1-client-handshake), client certificates; specified, not built) |
 
 A bare `*` is not a `tls_send` pattern: `hirsel run` refuses a grant that has it, and a
 `seal` or `unwrap` policy that has it is `Invalid`.
@@ -359,7 +510,8 @@ word or a malformed pattern list is `Invalid`. The canonical text, which recordi
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
 order above, the `seed` uses in the order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
 `traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
-`mtls_client_id` participates in policy intersection and authorizes no built operation.
+The bare word `mtls_client_id` participates in policy intersection and authorizes no
+operation; TLS-1's client certificates give the use its patterns and delete the bare word.
 
 A length class is part of the policy and public: it is what a redactor's charge, steps and
 recording are computed from, so none of them depends on the secret's own length. Two
@@ -2585,8 +2737,8 @@ the program's: mapping a name to an account, a tenant or a route, allow and deny
 (by name, or by `Handshake.peer` for one certificate), certificate issuance
 (`std.x509_build`) and rotation, and choosing per connection whether to require a
 certificate. URI and e-mail names, SPIFFE IDs and revocation lists have no core support.
-The client side is not specified here: `tls.connect` offers no certificate, and
-`mtls_client_id` stays reserved (TLS-5).
+The client side is `tls.connect_presenting` ([TLS-1](#tls-1-client-handshake), client
+certificates).
 
 **Recording, provider and scripted provider.** `accept_verified` is `TLS_ACCEPT` (tag 175).
 `TlsAcceptRequest` gains `roots`, a borrowed buffer that is empty for `accept`, `name_out`
@@ -2759,6 +2911,53 @@ holds for it only in this form: no certificate, credential or key set waits on t
   passed its proof, and at no instant is none installed while an unexpired one exists.
   *Oracle:* a pure model of the five rules. The cases join the credential refresh cases
   in `core/std/tests/object_credentials.hirsel`, one material at a time.
+
+The client certificate laws (TLS-1; specified, not built) are cases of
+`tls_server_loopback_laws` in the TLS server laws, where a `tls.connect_presenting` client
+meets the built `tls.accept_verified` server under a `TlsClient` rule, except where a law
+names another harness. The fixture CA signs each client leaf, and its names are written in
+the fixture.
+
+- **`client_presents_to_verifier`.** It catches a client that sends no certificate, the
+  wrong chain order, or a CertificateVerify the leaf's key did not make. A client holding
+  the `alpha.test` leaf and its key as `mtls_client_id(server.test)` connects to
+  `server.test`; the server's `accept_verified` succeeds, its `verified_name` is
+  `alpha.test`, and its `Handshake.peer` is the SHA-256 of the fixture leaf's DER. The
+  served case in [served TLS server cases](../../core/core/tests/provide_tls_serve.hirsel)
+  checks that `Present` carries the chain's entries and no key. *Oracle:* the server's
+  verifier and the fixture's bytes, neither of which the client code computes.
+- **`client_identity_stays_in_pattern`.** It catches a pattern that is not checked, or is
+  checked against the socket's address or the `Tls` rule instead of the verification name.
+  With a `Tls` rule covering `*.test`, the same key connecting to `other.test` gives
+  `Denied` with `os::probe::CALLS` empty and no byte at the server, and a key holding only
+  `tls_serve` gives the same. *Oracle:* the use table.
+- **`client_credential_never_dropped`.** It catches a credential that is silently unused,
+  and a plain client that hangs or invents one. `connect_presenting` to a plain
+  `tls.accept` server gives `Tls(Unrequested)` and the server's first receive is 0 bytes.
+  `tls.connect` to an `accept_verified` server gives the server `Certificate(Absent)` and
+  the client `Tls(Protocol(116))` at its first receive. A chain whose leaf holds another
+  key gives `Tls(Key)` and the server's `hello` gives `Tls(Closed)`. *Oracle:* TLS-1's
+  result tables and RFC 8446 §6.2's alert code.
+- **`client_certificate_is_never_cleartext`.** It catches a presenting client that offers
+  TLS 1.2, where the certificate crosses the wire unencrypted, or that offers a ticket.
+  Against a recording test server, the ClientHello's `supported_versions` holds TLS 1.3
+  alone and no `pre_shared_key`, on a second connection to the same name as on the first.
+  *Oracle:* the bytes the test server received, read by its own parser.
+- **`mtls_client_id_patterns`.** It catches a bare use that authorizes every server, and a
+  `narrow` or `unwrap` that widens. As cases in
+  [the secret grant tests](../../crates/hirsel-core-net/src/secret_grant/tests.rs) and
+  [secret and SCRAM laws](../../core/std/tests/secret_kdf.hirsel): `mtls_client_id` and
+  `mtls_client_id(*)` are `Invalid`; `mtls_client_id(*.a.test)` narrowed by
+  `mtls_client_id(x.a.test,b.test)` is `mtls_client_id(x.a.test)`; and an `unwrap` asking
+  for `mtls_client_id(b.test)` of a blob bound to `mtls_client_id(a.test)` is `Denied`.
+  *Oracle:* TLS-3's intersection rules, worked by hand.
+- **`client_key_stays_off_tape`.** It catches key bytes or a signature in a recording, and
+  a replay that needs the key. In
+  [the TLS replay laws](../../crates/hirsel-core-rt/src/tape/tls.rs), a recorded
+  `connect_presenting` with a granted key has an issue frame holding the chain and the
+  designation and policy, no frame holds a run of the PKCS#8 document's bytes, and replay
+  with no key bytes delivers the recorded `Handshake`. *Oracle:* the frame layout of
+  TLS-1 and the fixture key's bytes.
 
 - [TLS runtime laws](../../crates/hirsel-core-rt/src/host/tls/tests.rs)
 - [TLS server laws](../../crates/hirsel-core-rt/src/host/tls/tests/server.rs)
