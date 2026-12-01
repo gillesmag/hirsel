@@ -1,3 +1,11 @@
+// The key a span resumes after: the batch's final row, or none at the end.
+fn span_batch_resume(rows: List[(Bytes, Arc[Bytes])]) -> Result[Option[Bytes], Error] {
+    match list.last(rows) {
+        Some((key, _)) => Ok(Some(failure_result_from_rep(types.copied(key))?)),
+        None => Ok(None),
+    }
+}
+
 fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, snap: Snapshot,
     collection_id: u32) -> Result[(u64, u64), Error] waits {
     let Some(inventory) = view snap.roots.collections.paging else {
@@ -8,11 +16,18 @@ fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, sna
     let mut previous: Option[Bytes] = None
     let mut row_total = 0u64
     let mut checksum = std.check.start()
-    while let Some((take key, value, take resume)) = snapshot_tiered_span_step_direct(d, id,
-        writer_pin_bytes, snap, inventory, low, high, previous)? {
-        failure_result_from_rep(transfer.checksum_row(mut checksum, key, value))?
-        row_total += 1
+    let mut limit = SPAN_BATCH
+    loop {
+        let rows = snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap, inventory, low,
+            high, previous, mut limit)?
+        let Some(take resume) = span_batch_resume(rows)? else {
+            break
+        }
         previous = Some(take resume)
+        for (key, value) in rows {
+            failure_result_from_rep(transfer.checksum_row(mut checksum, key, value))?
+            row_total += 1
+        }
     }
     Ok((row_total, std.check.finish(checksum)))
 }
@@ -26,13 +41,20 @@ fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: S
     let low = deploy_result(failure_result_from_rep(catalog.prefix(collection_id)))?
     let high = deploy_result(failure_result_from_rep(catalog.prefix(collection_id + 1u32)))?
     let mut previous: Option[Bytes] = None
-    while let Some((take key, value, take resume)) = deploy_result(snapshot_tiered_span_step_direct(
-        d, id, writer_pin_bytes, snap, inventory, low, high, previous))? {
-        let row = transfer.PreparedRow(key: take key, value: deploy_result(failure_result_from_rep(
-            types.copied(value)))?)
-        scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x0084,
-            row_codec, row)))?
+    let mut limit = SPAN_BATCH
+    loop {
+        let rows = deploy_result(snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap,
+            inventory, low, high, previous, mut limit))?
+        let Some(take resume) = deploy_result(span_batch_resume(rows))? else {
+            break
+        }
         previous = Some(take resume)
+        for take (take key, value) in take rows {
+            let row = transfer.PreparedRow(key: take key, value: deploy_result(
+                failure_result_from_rep(types.copied(value)))?)
+            scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x0084,
+                row_codec, row)))?
+        }
     }
     Ok(())
 }
@@ -519,7 +541,7 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
 // Chunked Tiered `migrate_table` and Tiered declared index build (§4.4)
 // ---------------------------------------------------------------------------
 // Runs every deferred Tiered `migrate_table` build queued in `plan`, reading
-// each source span through `snapshot_tiered_span_step_direct`, converting rows,
+// each source span through `snapshot_tiered_span_batch_direct`, converting rows,
 // writing into the Tiered target collection, and cutting at `dirty_bytes`.
 fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut plan: SchemaPlan) ->
     Result[(), Error] waits {
@@ -543,14 +565,18 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
                 let Some(inventory) = view plan.schema.roots.collections.paging else {
                     return Error(Io(Closed))
                 }
+                let mut limit = SPAN_BATCH
                 while list.len(batch) < maintenance.INDEX_CHUNK {
-                    let Some((take k, v, take res)) = snapshot_tiered_span_step_direct(ctx.dir,
-                        store_key_from_rep(ctx.store), ctx.writer_pin_bytes, snap, inventory, low,
-                        high, previous)? else {
+                    let rows = snapshot_tiered_span_batch_direct(ctx.dir, store_key_from_rep(
+                        ctx.store), ctx.writer_pin_bytes, snap, inventory, low, high, previous,
+                        mut limit)?
+                    let Some(take resume) = span_batch_resume(rows)? else {
                         break
                     }
-                    list.push(mut batch, (take k, failure_result_from_rep(types.copied(v))?))
-                    previous = Some(take res)
+                    previous = Some(take resume)
+                    for take (take k, v) in take rows {
+                        list.push(mut batch, (take k, failure_result_from_rep(types.copied(v))?))
+                    }
                 }
             }
             if list.len(batch) == 0 {
@@ -623,7 +649,7 @@ fn find_binding_index(bindings: indexes.IndexBindings, table_id: u32, index_id: 
 }
 
 // Runs every deferred Tiered index build queued in `pending` in chunks against
-// `roots` / `next_node`, reading source rows via `snapshot_tiered_span_step_direct`
+// `roots` / `next_node`, reading source rows via `snapshot_tiered_span_batch_direct`
 // (or resident cursor if Memory table + Tiered index) and cutting at `dirty_bytes`.
 fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u64, pending: List[
     transfer.DeferredIndexBuild], bindings: indexes.IndexBindings, mut roots: pages.Roots,
@@ -651,14 +677,18 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                 let Some(inventory) = view roots.collections.paging else {
                     return Error(Io(Closed))
                 }
+                let mut limit = SPAN_BATCH
                 while list.len(batch) < maintenance.INDEX_CHUNK {
-                    let Some((take k, v, take res)) = snapshot_tiered_span_step_direct(ctx.dir,
-                        store_key_from_rep(ctx.store), ctx.writer_pin_bytes, snap, inventory, low,
-                        high, previous)? else {
+                    let rows = snapshot_tiered_span_batch_direct(ctx.dir, store_key_from_rep(
+                        ctx.store), ctx.writer_pin_bytes, snap, inventory, low, high, previous,
+                        mut limit)?
+                    let Some(take resume) = span_batch_resume(rows)? else {
                         break
                     }
-                    list.push(mut batch, (take k, failure_result_from_rep(types.copied(v))?))
-                    previous = Some(take res)
+                    previous = Some(take resume)
+                    for take (take k, v) in take rows {
+                        list.push(mut batch, (take k, failure_result_from_rep(types.copied(v))?))
+                    }
                 }
             } else {
                 let cursor: Option[Bytes] = match previous {
