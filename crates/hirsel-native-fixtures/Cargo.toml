@@ -13,6 +13,5 @@ test = false
 doctest = false
 
 [dependencies]
-hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 serde_json = "1"

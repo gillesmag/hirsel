@@ -89,13 +89,17 @@ pub fn start_resident_serving(
     shared(&mut server);
     let mut server = server.spawn().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let identity =
-        hirsel_native_link::link_identity::read(&mut std::fs::File::open(harness()).unwrap())
-            .unwrap();
-    let socket = runtime
-        .join("hirsel")
-        .join(format!("{}.sock", &identity.to_string()[..32]));
-    while !socket.exists() {
+    // The server names its socket from its toolchain (resident.rs); the
+    // law's runtime directory holds only this server's, so wait for any.
+    let sockets = runtime.join("hirsel");
+    let listening = || {
+        std::fs::read_dir(&sockets).is_ok_and(|mut entries| {
+            entries.any(|entry| {
+                entry.is_ok_and(|entry| entry.path().extension().is_some_and(|ext| ext == "sock"))
+            })
+        })
+    };
+    while !listening() {
         assert!(
             server.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline,
             "the server did not start"

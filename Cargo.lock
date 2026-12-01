@@ -1584,7 +1584,6 @@ name = "hirsel-native-fixtures"
 version = "0.2.0-pre"
 dependencies = [
  "hirsel-driver-fixtures",
- "hirsel-native-link",
  "serde_json",
 ]
 
