@@ -69,7 +69,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let db = result.unwrap(store.open(tasks, first, c, rnd, options))
     let original = store.identity(db)
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
-    let mut a = rig_on(take db, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
+    let mut a = rig_on(take db, rnd, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
     add(mut a, "g", "t")
     let Rig(h: take first_host, ..) = take a
     let _ = result.unwrap(store.close(close(take first_host)))
@@ -82,7 +82,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let other = result.unwrap(store.open(tasks, second, c, rnd, options))
     let replacement_id = store.identity(other)
     expect(replacement_id != original, "catalog replacement reused the authority")
-    let mut b = rig_on(take other, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
+    let mut b = rig_on(take other, rnd, launcher.fake(), settings(Some(4u64), Some(1000u64)), now)
     add(mut b, "g", "t")
     let target = must(subject_of(b.h, "g"), "group")
     let id = request_id(77u64)

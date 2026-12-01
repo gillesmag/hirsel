@@ -289,8 +289,9 @@ fn feed(mut r: Rig, take events: List[launcher.Event]) waits {
     pump(mut r, take reqs)
 }
 
-fn rig_on(take db: store.Db, f: launcher.Fake, config: Settings, now: Now) -> Rig waits {
-    let (h, hello) = must(open(take db, config), "open")
+fn rig_on(take db: store.Db, rnd: Random, f: launcher.Fake, config: Settings, now: Now) ->
+    Rig waits {
+    let (h, hello) = must(open(take db, rnd, config), "open")
     let mut r = Rig(h: take h, f: clone(f), now: now, starts: list.new(), sent: list.new(),
         asked: list.new(), d: None, a: launcher.Attempt(hi: 0u64, lo: 0u64), req: list.new(),
         conn: 0u64, conns: 0u64, got: list.new())
@@ -300,8 +301,8 @@ fn rig_on(take db: store.Db, f: launcher.Fake, config: Settings, now: Now) -> Ri
 
 fn rig(c: Clock, rnd: Random, max_places: u64) -> Rig waits {
     rig_on(result.unwrap(store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), launcher.fake(), settings(Some(max_places), Some(1000u64)),
-        Now(wall_ms: T0, mono_ns: SECOND_NS))
+        store.default_settings()))), rnd, launcher.fake(), settings(Some(max_places), Some(
+        1000u64)), Now(wall_ms: T0, mono_ns: SECOND_NS))
 }
 
 // Ends the host process: only its store and the launcher survive.
@@ -312,7 +313,8 @@ fn restart(take r: Rig, max_places: u64) -> Rig waits {
 fn restart_with(take r: Rig, config: Settings) -> Rig waits {
     let Rig(h: take h, f: take f, now: now, starts: _, sent: _, asked: _, d: _, a: a, req: take req,
         conn: _, conns: conns, got: _) = take r
-    let mut n = rig_on(close(take h), f, config, now)
+    let rnd = h.random
+    let mut n = rig_on(close(take h), rnd, f, config, now)
     n.a = a
     n.req = take req
     n.conns = conns
@@ -575,7 +577,7 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
         _ => fail("L41: an operator request with no slot was not answered Full"),
     }
     let Rig(h: take held_host, ..) = take full
-    match open(close(take held_host), settings(Some(1), None)) {
+    match open(close(take held_host), rnd, settings(Some(1), None)) {
         Error(Busy(2)) => (),
         _ => fail("L41: restart accepted a bound below the two dirty Places"),
     }
@@ -850,8 +852,9 @@ fn answer(mut r: Rig, ch: launcher.Child, take said: runner.HostReply) waits {
 fn restart_bare(take r: Rig, max_places: u64) -> Rig waits {
     let Rig(h: take h, f: _, now: now, starts: _, sent: _, asked: _, d: _, a: a, req: take req,
         conn: _, conns: conns, got: _) = take r
-    let mut n = rig_on(close(take h), launcher.fake(), settings(Some(max_places), Some(1000u64)),
-        now)
+    let rnd = h.random
+    let mut n = rig_on(close(take h), rnd, launcher.fake(), settings(Some(max_places), Some(
+        1000u64)), now)
     n.a = a
     n.req = take req
     n.conns = conns
@@ -1509,7 +1512,7 @@ fn pin_offline_reader(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
         Ok(take db) => take db,
         Error(_) => fail("open the catalog")
     }
-    let (h0, _) = must(open(take db, settings(Some(4u64), Some(1000u64))), "open")
+    let (h0, _) = must(open(take db, rnd, settings(Some(4u64), Some(1000u64))), "open")
     let mut h = take h0
     let id = bytes_of(16u64, 3u8)
     let gone = bytes_of(16u64, 4u8)

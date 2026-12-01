@@ -324,6 +324,7 @@ type Collecting = Unfenced | Fencing
 
 pub opaque type Host {
     db: store.Db,
+    random: Random,
     policy: Policy,
     t: Tables,
     vol: Map[String, Vol],
@@ -381,15 +382,15 @@ fn due_key() -> std.codec.Key[DueKey] {
 // The host's tables, declared into the caller's declaration: one store may hold the host
 // beside the caller's own tables, and the caller seals once before `open`.
 // A store holding only the host: declares its tables, seals, and opens.
-pub fn open(take opened: store.Db, input: Settings) -> Result[(Host, List[launcher.Request]),
-    Refused] waits {
+pub fn open(take opened: store.Db, random: Random, input: Settings) -> Result[(Host, List[
+    launcher.Request]), Refused] waits {
     let first = resolve(input) ?=> Missing
     let events = reserve_events(first)?
     let mut db = take opened
     let mut d = st(store.declare(db, Migrate))?
     let t = st(declare_tables(mut d))?
     let _ = st(store.seal(mut db, take d))?
-    open_reserved(take db, take t, first, take events)
+    open_reserved(take db, random, take t, first, take events)
 }
 
 // Ends a host turn: one sync covers every decision of the turn, since the journal is a
@@ -425,13 +426,9 @@ fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refuse
     take r
 }
 
-// A sync failed: the host must end without sending anything more.
-pub fn sync_failed(h: Host) -> bool {
-    h.failed
-}
-
-fn open_reserved(take opened: store.Db, take t: Tables, first: Policy, take events: List[
-    operator.LifecycleEvent]) -> Result[(Host, List[launcher.Request]), Refused] waits {
+fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: Policy,
+    take events: List[operator.LifecycleEvent]) -> Result[(Host, List[launcher.Request]),
+    Refused] waits {
     let mut db = take opened
     let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
     let made = store.run(mut db, None, (store.copy_env(limits), store.copy_env(t)), fn(mut tx,
@@ -447,12 +444,12 @@ fn open_reserved(take opened: store.Db, take t: Tables, first: Policy, take even
         st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
         Ok(next_node(mut tx, call_env.1)?)
     })
-    let mut h = Host(db: take db, policy: first, t: take t, vol: map.new(), queue: list.new(),
-        probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false, clock_s: 0u64,
-        observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64, events: take events,
-        collecting: Unfenced, owners: map.new(), shown: map.new(), outbox: list.new(),
-        later: list.new(), unsynced: None, failed: false, next_backup: 1u64, node: NodeRow(
-        enrolled: None, incarnation: 0u64))
+    let mut h = Host(db: take db, random: random, policy: first, t: take t, vol: map.new(),
+        queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
+        clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
+        events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
+        outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
+        node: NodeRow(enrolled: None, incarnation: 0u64))
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?

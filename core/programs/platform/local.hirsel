@@ -943,7 +943,7 @@ fn open_host(tasks: Tasks, root: Dir, clock: Clock, random: Random, options: sto
             return Error(Failed(string.from("host catalog")))
         }
     }
-    match platform.open_declared(take db, take tables, first) {
+    match platform.open_declared(take db, random, take tables, first) {
         Ok((take h, take hello)) => Ok((take h, take sessions, take hello)),
         Error(r) => Error(refused_of(r)),
     }

@@ -524,15 +524,42 @@ fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits 
     conn
 }
 
+// The class rows of `hub`, in parameter order.
+fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
+    let reader = result.unwrap(store.reader(r.h.db, 0u64))
+    let mut rows = result.unwrap(store.scan(reader, store.snapshot(r.h.db), r.h.t.classes, Included(
+        ClassId(hub: string.from(hub), param: string.new())), Unbounded))
+    let mut out: List[(String, ClassRow)] = list.new()
+    while let Some((k, c)) = result.unwrap(store.next(reader, mut rows)) {
+        if k.hub != hub {
+            break
+        }
+        list.push(mut out, (string.from(k.param), clone(c)))
+    }
+    out
+}
+
+// Whether `rows` is exactly the approved `repos_class` line of a Hub whose store is `store`.
+fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
+    if list.len(rows) != 1u64 {
+        return false
+    }
+    let line = repos_class()
+    let c = rows[0u64].1
+    rows[0u64].0 == "repos" && c.template == line.template && c.grants == line.grants &&
+        c.children == 5000u32 && c.memory == line.memory && c.prefix == store_dir && list.len(
+        c.secret) == 32u64 && c.count == 0u32
+}
+
 // L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
 // approval, hold, refusal and malformed-line arms. The oracle is the decision log: the class
 // line a Hub's group holds is one the operator's approved decision showed, fact for fact.
 // A registration with a class holds before anything is reserved, and its grant diff is the
 // class line written out here by hand. A refusal, or an approval of a decision that hides
-// the line, leaves no group. An approval of the shown decision registers the Hub. Two classes
-// on one parameter, and a class with no parameter, are refused before a decision. Recording
-// the approved line in the class table waits on the host drawing a class secret at approval;
-// the `ensure`, wake and cutover arms wait on it too.
+// the line, leaves no group. An approval of the shown decision registers the Hub and records
+// the line as its class row, with a secret the host draws per approval. Two classes on one
+// parameter, a class with no parameter, and a bound above u32::MAX are refused before a
+// decision.
 @test
 fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -564,6 +591,22 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = decide_with(mut r, hidden_d, take held, Approve(runner.fate.none()))
     expect(!is_none(must(group_row(r.h, "hub"), "row")),
         "L2: an approval of the shown class line did not register the Hub")
+    // The approval's commit records the line as the Hub's one class row, its prefix the Hub's
+    // store (red when approval records no row).
+    let hub_rows = class_rows(r, "hub")
+    expect(holds_repos_line(hub_rows, "hub"),
+        "L2: an approved creation did not leave exactly its class line's row")
+    // A second Hub approving the same line draws its own secret (red when approval passes a
+    // constant secret).
+    let other_d = request_id(35u64)
+    let _ = propose(mut r, other_d, hub_with_class("hub2", clone(approved)))
+    let Some(AwaitDecision(other)) = status_of(mut r, other_d) else {
+        fail("L2: a second Hub with a Place class did not hold for a decision")
+    }
+    let _ = decide_with(mut r, other_d, take other, Approve(runner.fate.none()))
+    let other_rows = class_rows(r, "hub2")
+    expect(holds_repos_line(other_rows, "hub2") && other_rows[0u64].1 .secret !=
+        hub_rows[0u64].1 .secret, "L2: two approvals of one class line shared a secret")
     // Malformed class lines are refused before any decision.
     let mut twice: List[operator.ClassLine] = clone(approved)
     list.push(mut twice, repos_class())
@@ -576,6 +619,16 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(errored(r, dup, InvalidClass) && errored(r, blank, InvalidClass) && is_none(must(
         request_row(r.h, request_id(33u64)), "row")),
         "L2: a duplicate or unnamed class line was not refused before a decision")
+    // A bound wider than a class row's u32 is refused before anything is reserved (red when
+    // the bound is first narrowed at approval).
+    let mut wide = repos_class()
+    wide.children = 4294967296u64
+    let mut wides: List[operator.ClassLine] = list.new()
+    list.push(mut wides, take wide)
+    let too_many = propose(mut r, request_id(36u64), hub_with_class("wide", take wides))
+    expect(errored(r, too_many, InvalidClass) && is_none(must(request_row(r.h, request_id(36u64)),
+        "row")) && is_none(must(group_row(r.h, "wide"), "row")),
+        "L2: a class bound above u32::MAX was not refused before reservation")
     unplug(mut r)
     Ok(())
 }

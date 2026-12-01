@@ -290,7 +290,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let (take h0, take hello) = match platform.open(take db, config) {
+    let (take h0, take hello) = match platform.open(take db, r, config) {
         Ok(take opened) => take opened,
         Error(_) => return Error(Exit(status: 74u8))
     }

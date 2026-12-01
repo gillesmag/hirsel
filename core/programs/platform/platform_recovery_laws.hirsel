@@ -16,7 +16,8 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
     let fixture = result.unwrap(std.codec.decode(codec, raw))
     let db = result.unwrap(store.open(tasks, dir, c, rnd, store.writer_opening(Directory,
         2147483648u64, store.default_settings())))
-    let (take opened, _) = must(open(take db, settings(Some(4u64), Some(60000u64))), "T1: catalog")
+    let (take opened, _) = must(open(take db, rnd, settings(Some(4u64), Some(60000u64))),
+        "T1: catalog")
     let mut h = take opened
     let name = "app"
     if mode == "seed" {

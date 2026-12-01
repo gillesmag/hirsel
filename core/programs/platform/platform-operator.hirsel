@@ -152,7 +152,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         },
         RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        RetireAsk(d, subject, disposal) => propose_retirement(mut h, conn, ask, d, subject, disposal),
+        RetireAsk(d, subject, disposal) => propose_retirement(mut h, conn, ask, d, subject,
+            disposal),
         BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         BackupAsk(name) => backup_ask(mut h, conn, name, mut out),
@@ -489,12 +490,17 @@ pub fn outgoing(mut h: Host, mono_ns: u64) -> List[Sent] {
     out
 }
 
+// A sync failed: the host must end without sending anything more.
+pub fn sync_failed(h: Host) -> bool {
+    h.failed
+}
+
 // Opens the host on its store: creates the catalog on first use, and returns the host
 // with the `Hello` that starts its control session.
-pub fn open_declared(take opened: store.Db, take t: Tables, first: Policy) -> Result[(Host, List[
-    launcher.Request]), Refused] waits {
+pub fn open_declared(take opened: store.Db, random: Random, take t: Tables, first: Policy) ->
+    Result[(Host, List[launcher.Request]), Refused] waits {
     let events = reserve_events(first)?
-    open_reserved(take opened, take t, first, take events)
+    open_reserved(take opened, random, take t, first, take events)
 }
 
 pub fn event_reservation(first: Policy) -> Option[u64] {

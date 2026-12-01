@@ -225,17 +225,37 @@ fn live_class(tx: store.Tx, t: Tables, class: ClassId) -> Result[ClassRow, Place
     Ok(c)
 }
 
-// Records an approved class line (launch.md "The class line"). A new class takes `secret`,
-// 32 bytes the caller drew from the host's `Random`. A class that exists keeps its secret
-// and its children, and takes the line's other facts. An ending class takes no line.
-pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine, secret: Bytes) -> Result[(),
-    Refused] waits {
-    let r = class_approve_turn(mut h, class, line, secret)
+// A fresh 32-byte class secret, drawn from the host's entry `Random` (launch.md "Identity").
+fn class_secret(h: Host) -> Bytes {
+    let mut secret: Bytes = list.with_capacity(32u64)
+    host.random(h.random, mut secret)
+    secret
+}
+
+// Records an approved class line (launch.md "The class line"). A new class takes a secret
+// the host draws from its `Random`. A class that exists keeps its secret and its children,
+// and takes the line's other facts. An ending class takes no line.
+pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
+    let r = class_approve_turn(mut h, class, line)
     turned_result(mut h, take r)
 }
 
-fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine, secret: Bytes) -> Result[(),
-    Refused] waits {
+fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
+    let secret = class_secret(h)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
+            secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
+            class_put(mut tx, env.3, env.0, env.1, env.2)
+        })
+    }
+    decided(mut h, take made)
+}
+
+// Writes an approved class line's row in the caller's transaction. `secret` is taken only
+// by a class that has no row yet.
+fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes) -> Result[
+    (), Refused] {
     if list.len(line.template) != 32u64 {
         return Error(Missing("class template"))
     }
@@ -245,32 +265,24 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine, secret: Byte
     if let Delete = line.retire {
         return Error(Denied("a class line that names retire: Delete is refused"))
     }
-    let made = {
-        let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
-            secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
-            let Some(hub) = st(store.fetch(tx, env.3 .groups, env.0 .hub))? else {
-                return Error(Unknown)
-            }
-            if let Some(_) = hub.class {
-                return Error(Denied("a class child holds no Place class"))
-            }
-            let mut row = ClassRow(template: clone(env.1 .template), grants: clone(env.1 .grants),
-                children: env.1 .children, count: 0u32, memory: env.1 .memory,
-                retire: env.1 .retire, prefix: string.from(env.1 .prefix), secret: clone(env.2),
-                draining: 0u32, ending: None)
-            if let Some(old) = st(store.fetch(tx, env.3 .classes, env.0))? {
-                if let Some(_) = old.ending {
-                    return Error(Retiring)
-                }
-                row.count = old.count
-                row.secret = clone(old.secret)
-                row.draining = old.draining
-            }
-            st(store.put(mut tx, env.3 .classes, env.0, row))
-        })
+    let Some(hub) = st(store.fetch(tx, t.groups, class.hub))? else {
+        return Error(Unknown)
     }
-    decided(mut h, take made)
+    if let Some(_) = hub.class {
+        return Error(Denied("a class child holds no Place class"))
+    }
+    let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
+        children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
+        prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None)
+    if let Some(old) = st(store.fetch(tx, t.classes, class))? {
+        if let Some(_) = old.ending {
+            return Error(Retiring)
+        }
+        row.count = old.count
+        row.secret = clone(old.secret)
+        row.draining = old.draining
+    }
+    st(store.put(mut tx, t.classes, class, row))
 }
 
 // `places.ensure` (launch.md "`ensure`"): one catalog transaction that creates the child
@@ -489,8 +501,7 @@ fn ending_classes(h: Host, hub: Option[String]) -> Result[List[ClassId], Refused
         Some(name) => Included(ClassId(hub: string.from(name), param: string.new())),
         None => Unbounded,
     }
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, take from,
-        Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, take from, Unbounded))?
     let mut out: List[ClassId] = list.new()
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if let Some(name) = hub {

@@ -25,7 +25,17 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     }
     let line = ClassLine(template: image(), grants: list.new(), children: children, memory: None,
         retire: Keep, prefix: "places")
-    let _ = must(class_approve(mut r.h, repos(), line, secret), "class_approve")
+    // The PlaceKey vectors need a known secret, so the row is written with one in place of
+    // the host's draw.
+    let made = {
+        let t = view r.h.t
+        store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(secret), store.copy_env(
+            t)), fn(mut tx, env) -> Result[(), Refused] {
+            class_put(mut tx, env.2, repos(), env.0, env.1)
+        })
+    }
+    let _ = must(decided(mut r.h, take made), "class_put")
+    let _ = must(synced(mut r.h), "class sync")
     r
 }
 

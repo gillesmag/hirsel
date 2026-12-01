@@ -180,6 +180,9 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
         if list.len(classes[i].template) != 32u64 {
             return Some("a Place class template is a 32-byte recipe hash")
         }
+        if classes[i].children > 4294967295u64 {
+            return Some("Place class `\(classes[i].param)` holds at most 4294967295 children")
+        }
         for j in 0u64 .. i {
             if classes[j].param == classes[i].param {
                 return Some("two Place classes bind parameter `\(classes[i].param)`")
@@ -187,6 +190,23 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
         }
     }
     None
+}
+
+// The class row facts of an approved line. The Hub's store is the prefix of every child's
+// store, and `class_refusal` bounded `children` before anything was reserved.
+fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
+    ClassLine(template: clone(c.template), grants: clone(c.grants), children: int.narrow(
+        c.children), memory: c.memory, retire: Keep, prefix: string.from(prefix))
+}
+
+// The approved class lines of a Hub, each with a secret drawn for it at approval.
+fn approved_classes(h: Host, spec: operator.Registration) -> List[(ClassId, ClassLine, Bytes)] {
+    let mut out: List[(ClassId, ClassLine, Bytes)] = list.new()
+    for c in spec.classes {
+        list.push(mut out, (ClassId(hub: string.from(spec.name), param: string.from(c.param)),
+            approved_line(c, spec.store), class_secret(h)))
+    }
+    out
 }
 
 // A new creation proposal records the observed absence. The name, listener and
@@ -292,11 +312,12 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
+    let classes = approved_classes(h, spec)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(requested), deadline,
-            store.copy_env(spec), store.copy_env(canonical), store.copy_env(t)), fn(mut tx,
-            call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
+            store.copy_env(spec), store.copy_env(canonical), store.copy_env(t), store.copy_env(
+            classes)), fn(mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
             if let Some(_) = st(store.fetch(tx, call_env.5 .groups, call_env.3 .name))? {
                 return Error(Exists)
             }
@@ -324,6 +345,11 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             st(store.put(mut tx, call_env.5 .meta, 0u64, meta))?
             st(store.put(mut tx, call_env.5 .name_generations, call_env.3 .name, g.incarnation))?
             st(store.put(mut tx, call_env.5 .groups, call_env.3 .name, g))?
+            // The approved class lines become the Hub's class rows in the commit that
+            // registers it (launch.md "The class line").
+            for (class, line, secret) in call_env.6 {
+                class_put(mut tx, call_env.5, class, line, secret)?
+            }
             u.groups += 1u64
             st(store.put(mut tx, call_env.5 .usage, call_env.3 .tenant, u))?
             let a = fresh_attempt(mut tx, call_env.5)?

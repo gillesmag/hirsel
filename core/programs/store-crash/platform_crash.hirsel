@@ -48,7 +48,7 @@ fn crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, poisoned:
     let Ok(take db) = store.open(tasks, d, c, r, crash_options()) else {
         return
     }
-    let Ok((take opened, _)) = platform.open(take db, config()) else {
+    let Ok((take opened, _)) = platform.open(take db, r, config()) else {
         return
     }
     let mut h = take opened
@@ -80,7 +80,7 @@ pub fn platform_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args
     let poisoned = scenario == "poison-segment"
     if phase == "init" {
         let db = result.unwrap(store.open(tasks, d, c, r, crash_options()))
-        let (take opened, _) = must(platform.open(take db, config()), "init open")
+        let (take opened, _) = must(platform.open(take db, r, config()), "init open")
         let mut h = take opened
         let _ = must(platform.add_group(mut h, group("a")), "init group")
         result.unwrap(store.close(platform.close(take h)))
@@ -93,7 +93,7 @@ pub fn platform_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args
     let mut options = crash_options()
     options.settings.create = Some(false)
     let db = result.unwrap(store.open(tasks, d, c, r, options))
-    let (take h, _) = must(platform.open(take db, config()), "restart open")
+    let (take h, _) = must(platform.open(take db, r, config()), "restart open")
     if !has(h, "a") {
         fail("the init turn's group was lost")
     }
