@@ -325,7 +325,11 @@ fn cli_tls_replay(with_secret: bool) {
             assert_secrets_absent(&[&refused.stdout, &refused.stderr]);
             assert_not_started(
                 &refused,
-                &format!("not started: grant `token` SecretSource({source:?})\n"),
+                &format!(
+                    "not started: grant `token` [secret] source dotenv file `{}`: \
+                     field `TOKEN` is missing\n",
+                    dotenv.display()
+                ),
             );
         }
         for name in ["", "1TOKEN", "BAD-NAME", "TÖKEN"] {
