@@ -344,6 +344,14 @@ fn refusal(error: Refusal) -> (u64, Vec<u8>) {
         Refusal::Busy => (8, vec![]),
         Refusal::ToolRefusal(s) | Refusal::Unavailable(s) => (9, s.into_bytes()),
         Refusal::Internal(s) => (10, s.into_bytes()),
+        Refusal::Minimum { required, running } => {
+            let mut reply = Vec::with_capacity(8 + required.len() + running.len());
+            for text in [required, running] {
+                reply.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                reply.extend_from_slice(text.as_bytes());
+            }
+            (11, reply)
+        }
     }
 }
 
@@ -402,6 +410,7 @@ impl Reply {
         self.text(&checked.root)?;
         self.text(&checked.header.identity)?;
         self.text(&checked.header.version)?;
+        self.text(&checked.header.min_hirsel)?;
         self.text(&checked.header.charge)?;
         self.count(checked.bindings.len())?;
         for binding in &checked.bindings {

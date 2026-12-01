@@ -19,7 +19,9 @@ pub const WORKER_ARG: &str = "__check-library";
 pub mod wire;
 use sha2::{Digest, Sha256};
 pub use wire::canonical_json;
-use wire::{LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX, UNSUPPORTED_PREFIX, write_wire_request};
+use wire::{
+    LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX, MINIMUM_PREFIX, UNSUPPORTED_PREFIX, write_wire_request,
+};
 
 /// Remove launch-only syscall permissions before processing any worker input.
 pub fn seal_worker() -> std::io::Result<()> {
@@ -90,6 +92,7 @@ pub struct CheckLibraryRequest<'a> {
 pub struct CheckedHeader {
     pub identity: String,
     pub version: String,
+    pub min_hirsel: String,
     pub charge: String,
 }
 
@@ -399,11 +402,16 @@ pub(super) fn run_cancellable(
     // 1. Validate all input caps before taking a seat, allocating, or spawning.
     validate_input_limits(request, caps)?;
     let id_line_len = wire::ID_PREFIX.len() + 65;
-    let tag_len = [UNSUPPORTED_PREFIX, LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX]
-        .map(str::len)
-        .into_iter()
-        .max()
-        .unwrap();
+    let tag_len = [
+        UNSUPPORTED_PREFIX,
+        LIMIT_INPUT_PREFIX,
+        LIMIT_OUTPUT_PREFIX,
+        MINIMUM_PREFIX,
+    ]
+    .map(str::len)
+    .into_iter()
+    .max()
+    .unwrap();
     let worker::Reply {
         status,
         bytes: reply_bytes,
@@ -450,6 +458,16 @@ pub(super) fn run_cancellable(
                         )
                         .into_owned(),
                     ));
+                }
+                if let Some((required, running)) = line
+                    .strip_prefix(MINIMUM_PREFIX.as_bytes())
+                    .and_then(|rest| std::str::from_utf8(rest).ok())
+                    .and_then(|rest| rest.split_once(' '))
+                {
+                    return Err(Refusal::Minimum {
+                        required: required.to_owned(),
+                        running: running.to_owned(),
+                    });
                 }
                 if line.starts_with(LIMIT_INPUT_PREFIX.as_bytes()) {
                     return Err(Refusal::Limit(Limit::Input));

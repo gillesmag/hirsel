@@ -22,6 +22,7 @@ pub type CheckLibrary {
 pub type Header {
     identity: String,
     version: String,
+    min_hirsel: String,
     charge: String
 }
 
@@ -88,8 +89,9 @@ pub type CheckedLibrary {
 
 pub type ResourceLimit = Input | Cpu | Wall | Memory | Output
 
-pub type Refusal = Rejected(String) | Unsupported(String) | Limit(ResourceLimit) | Busy
-    | Unavailable(String) | Internal(String)
+// Minimum names a package's minimum Hirsel and the worker toolchain's version below it.
+pub type Refusal = Rejected(String) | Unsupported(String) | Minimum(String, String) | Limit(
+    ResourceLimit) | Busy | Unavailable(String) | Internal(String)
 
 // This private row receives only component lengths and bytes. It writes one
 // complete reply to the empty owned carrier before returning its refusal tag.
@@ -429,6 +431,11 @@ fn refusal(tag: u64, take reply: Bytes) -> Refusal {
     if tag == 10 {
         return Internal(result.unwrap(string.from_utf8(take reply)))
     }
+    if tag == 11 {
+        let mut at = 0u64
+        let required = read_text(reply, mut at)
+        return Minimum(take required, read_text(reply, mut at))
+    }
     Unavailable(result.unwrap(string.from_utf8(take reply)))
 }
 
@@ -548,7 +555,7 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
 fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
     let root = read_text(b, mut at)
     let head = Header(identity: read_text(b, mut at), version: read_text(b, mut at),
-        charge: read_text(b, mut at))
+        min_hirsel: read_text(b, mut at), charge: read_text(b, mut at))
     let n = count(b, mut at)
     let mut bindings: List[Binding] = list.with_capacity(n)
     for _ in 0u64 .. n {

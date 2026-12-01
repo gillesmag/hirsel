@@ -8,6 +8,8 @@ pub const WIRE_MAGIC: &[u8; 4] = b"HCL2";
 pub const UNSUPPORTED_PREFIX: &str = "check_library: unsupported: ";
 pub const LIMIT_INPUT_PREFIX: &str = "check_library: limit: input: ";
 pub const LIMIT_OUTPUT_PREFIX: &str = "check_library: limit: output: ";
+/// A package's minimum Hirsel above the worker's toolchain: `<required> <running>`.
+pub const MINIMUM_PREFIX: &str = "check_library: min-hirsel: ";
 
 pub const ID_PREFIX: &str = "check_library: compiler_id: ";
 /// An accepted worker's last diagnostic line: the source files it checked.
@@ -20,6 +22,7 @@ pub const STAGING_ENV: &str = "HIRSEL_CHECK_STAGING";
 pub enum Failure {
     Rejected(String),
     Unsupported(String),
+    Minimum { required: String, running: String },
     InputLimit(String),
     OutputLimit(String),
     Unavailable(String),

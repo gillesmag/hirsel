@@ -181,9 +181,10 @@ pub(crate) fn run(
                     generation,
                     root: Some(&root),
                     body: json!([
-                        "publish-v2",
+                        "publish-v3",
                         job.id.to_string(),
                         job.version.to_string(),
+                        job.min_hirsel.to_string(),
                         descriptions[&job.id],
                         options.source_commit,
                         initial,

@@ -440,6 +440,7 @@ fn g22_check_library_boundary() {
         CheckedHeader {
             identity: "github.com/acme/head@2".into(),
             version: "2.0.0".into(),
+            min_hirsel: "0.4.4".into(),
             charge: "charge-v1".into(),
         }
     );

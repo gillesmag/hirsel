@@ -278,6 +278,14 @@ impl Content {
         Self::decode_for(bytes, toolchain, running)
     }
 
+    /// The minimum `bytes` declares when `running` does not satisfy it: the refusal that
+    /// `decode_for` makes first (MIN-3), as a value for a caller that reports it apart.
+    pub fn unsatisfied_minimum(bytes: &Bytes, running: &HirselVersion) -> Option<Core> {
+        let mut input = Reader::new(bytes, CONTENT_LIMIT).ok()?;
+        let (_, minimum) = leading_items(&mut input).ok()?;
+        (!running.satisfies(minimum)).then_some(minimum)
+    }
+
     /// `decode_as` as the toolchain `running` reads it. Items 1 and 2 come first, and
     /// decide in order (MIN-3): an encoding version below 4 is unknown; a minimum
     /// `running` does not satisfy is refused whatever follows it; an encoding version
@@ -288,15 +296,7 @@ impl Content {
         running: &HirselVersion,
     ) -> Result<Self, String> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT)?;
-        let version = input.number(u64::MAX)?;
-        if version < CONTENT_VERSION {
-            return Err(format!("unknown version {version}"));
-        }
-        let min_hirsel = Core::new(
-            input.number(u32::MAX as u64)? as u32,
-            input.number(u32::MAX as u64)? as u32,
-            input.number(u32::MAX as u64)? as u32,
-        );
+        let (version, min_hirsel) = leading_items(&mut input)?;
         if !running.satisfies(min_hirsel) {
             return Err(format!(
                 "requires Hirsel {min_hirsel} or later; this is Hirsel {running}"
@@ -695,6 +695,20 @@ impl Writer {
 }
 
 use crate::publication_closure::read_number;
+
+/// Items 1 and 2 of `C`: an encoding version at least 4 and the minimum Hirsel.
+fn leading_items(input: &mut Reader<'_>) -> Result<(u64, Core), String> {
+    let version = input.number(u64::MAX)?;
+    if version < CONTENT_VERSION {
+        return Err(format!("unknown version {version}"));
+    }
+    let minimum = Core::new(
+        input.number(u32::MAX as u64)? as u32,
+        input.number(u32::MAX as u64)? as u32,
+        input.number(u32::MAX as u64)? as u32,
+    );
+    Ok((version, minimum))
+}
 
 struct Reader<'a> {
     data: &'a [u8],

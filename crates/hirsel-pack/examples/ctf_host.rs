@@ -347,6 +347,7 @@ fn compile_line(refusal: &Refusal) -> String {
     let (kind, text) = match refusal {
         Refusal::Rejected(text) => ("Rejected", text.clone()),
         Refusal::Unsupported(text) => ("Unsupported", text.clone()),
+        Refusal::Minimum { required, running } => ("Minimum", format!("{required} {running}")),
         Refusal::Limit(limit) => ("Limit", format!("{limit:?}")),
         Refusal::Busy => ("Busy", String::new()),
         Refusal::ToolRefusal(text) => ("ToolRefusal", text.clone()),

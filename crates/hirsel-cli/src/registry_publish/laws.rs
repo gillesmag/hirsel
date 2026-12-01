@@ -640,7 +640,7 @@ impl State {
                 .unwrap(),
             );
         }
-        assert_eq!(intent[6][0], "publish-v2");
+        assert_eq!(intent[6][0], "publish-v3");
         let member = intent[6][1]
             .as_str()
             .unwrap()
@@ -679,10 +679,11 @@ impl State {
                 generation.to_string(),
                 digest,
                 [
-                    "publish-v2",
+                    "publish-v3",
                     format!("fixture.test/{member}@1"),
                     "1.2.3",
-                    intent[6][3].as_str().expect("description text"),
+                    "0.4.4",
+                    intent[6][4].as_str().expect("description text"),
                     SOURCE,
                     null,
                     match member {
@@ -694,7 +695,7 @@ impl State {
                 ],
             ])
         );
-        let description = intent[6][3].clone();
+        let description = intent[6][4].clone();
         let intent = signed;
         if let Some(prior) = self.intent.insert(member.to_owned(), intent.clone()) {
             assert_eq!(prior, intent, "retry changed authorized bytes");

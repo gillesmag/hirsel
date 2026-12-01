@@ -1,4 +1,5 @@
 use super::{Failure, now, wire::Frames};
+use hirsel_core_ids::hirsel_version::Core;
 use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
 use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
@@ -12,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Job {
     pub(super) id: Id,
     pub(super) version: Version,
+    pub(super) min_hirsel: Core,
     pub(super) root: Root,
     pub(super) ceilings: Vec<(String, Vec<&'static str>)>,
     /// The head followed by the unlogged exact closure in digest order.
@@ -142,6 +144,7 @@ pub(super) fn prepare(
             .collect();
         let (root, bytes) = content.inventory()?.encode()?;
         let version = content.version.clone();
+        let min_hirsel = content.min_hirsel;
         members.insert(id.clone(), root);
         planned.insert(
             root,
@@ -155,6 +158,7 @@ pub(super) fn prepare(
                 ceilings,
                 id,
                 version,
+                min_hirsel,
                 root,
                 frames: vec![root],
                 logged: BTreeSet::new(),

@@ -145,6 +145,11 @@ pub enum Refusal {
     Rejected(String),
     /// The release cannot be a module.
     Unsupported(String),
+    /// A package's minimum Hirsel (`required`) is above this toolchain's version (`running`).
+    Minimum {
+        required: String,
+        running: String,
+    },
     Limit(Limit),
     /// The service's queue is full.
     Busy,

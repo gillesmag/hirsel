@@ -123,12 +123,14 @@ The bytes to authorize are
 | Action | Generation | Root | Body |
 |---|---|---|---|
 | `enroll` | `"0"` | null | The initial grant set |
-| `publish` | `"0"` when it carries enrollment, otherwise the current generation | P | `["publish-v2",identity,version,description,source_commit,enrollment,ceilings]` |
+| `publish` | `"0"` when it carries enrollment, otherwise the current generation | P | `["publish-v3",identity,version,min_hirsel,description,source_commit,enrollment,ceilings]` |
 | `scope-rebind` | The current generation | null | The complete next grant set |
 | `retire`, `reinstate`, `advise`, `takedown` | As in §3 | The affected P | `[previous_event,payload]` as in §3 |
 
-The description is the released package's own manifest `description`, or empty when it has
-none ([packages §2](packages.md#2-hirselhcfg)). `enrollment` is the initial grant set when the
+`min_hirsel` is the head's minimum Hirsel as `MAJOR.MINOR.PATCH`
+([packages MIN-1](packages.md#minimum-hirsel)). The description is the released package's own
+manifest `description`, or empty when it has none ([packages §2](packages.md#2-hirselhcfg)).
+`enrollment` is the initial grant set when the
 publish enrolls the scope, otherwise null. An `enroll` commits the scope-bind entry alone. A
 publish that carries enrollment commits the same scope-bind entry, followed by its release, in
 one batch. The generation is zero for enrollment, one for the initial committed bind, and
@@ -385,12 +387,13 @@ read-only handle with a checked length.
 CheckLibrary = { root: digest, content: bytes,
                  closure: [{root: digest, content: bytes}],
                  history: [{origin: origin, identity: id, version: semver, root: digest}] }
-CheckedLibrary = { root: digest, header: {identity: id, version: semver, charge: "charge-v1"},
+CheckedLibrary = { root: digest,
+                   header: {identity: id, version: semver, min_hirsel: core, charge: "charge-v1"},
                    bindings: [Binding], interface: InterfaceV1, authority: Card }
 Binding = [alias, id, "toolchain"] | [alias, id, "exact", tested_root]
         | [alias, id, "floor", tested_root, bound_version]
-Refusal = Rejected(text) | Unsupported(text) | Limit(Input|Cpu|Wall|Memory|Output)
-        | Busy | Unavailable(text) | Internal(text)
+Refusal = Rejected(text) | Unsupported(text) | Minimum(core, version)
+        | Limit(Input|Cpu|Wall|Memory|Output) | Busy | Unavailable(text) | Internal(text)
 ```
 
 `Unavailable` means the check did not run or was cancelled: the host cannot confine a
@@ -403,9 +406,11 @@ The registry constructs `history` **only** from release leaves whose inclusion i
 a trusted checkpoint of the registry routed for the child's scope. The uploader may supply
 proofs and bytes but cannot assert a verified history row. Supply a row for every distinct floor
 target in the closure; supplied rows for exact children must match their decoded headers too. The worker computes every root and decodes every C with the driver's
-canonical v3 decoder. Verify the exact tested closure under
+canonical decoder. Verify the exact tested closure under
 [CAC-2](launch.md#content-addressed-publications), then perform the library front-end check
-with the installed toolchain. For **each** floor compare the child's decoded identity,
+with the installed toolchain. The worker's decoder applies the minimum check of packages MIN-4
+with the installed toolchain's version to the head and to every closure entry. An unsatisfied
+minimum is `Minimum(required, running)`: the package's minimum and the registry's version. For **each** floor compare the child's decoded identity,
 version and root against both the binding and its verified history tuple. A self-declared
 SemVer, a label, or a valid proof from another scope's registry cannot establish a floor.
 Exact pins require the matching child's C; toolchain bindings come from the installed
@@ -446,7 +451,7 @@ reached operation names and is encoded as a sorted JSON array. Compute this from
 checked program. Later instantiations and consumer ceilings still get checked on every build.
 Publish the RFC 8785 encoding of the success object as a sidecar. Discovery checks the digest of the intent at `e/<intent-digest>`, its canonical envelope,
 registry origin, action, release fields and checked alias coverage before exposing declarations.
-Replay refuses a publish body without the version tag and ceilings.
+Replay refuses a publish body other than `publish-v3`.
 Missing or corrupt evidence refuses replay. The log binds the sidecar digest
 and the compiler build identity. The service never implements a second Hirsel decoder for C.
 
@@ -557,7 +562,7 @@ right), and the empty tree is SHA-256(empty). Use RFC 6962 tree shape and proof 
 |---|---|
 | Initial scope | `["scope-bind",scope,grants,enrollment_digest,time,auth]` |
 | Scope change | `["scope-rebind",scope,old_generation,grants,time,auth]` |
-| Release | `["release",identity,version,root,description,source_commit,time,generation,compiler_id,facts_digest,auth]` |
+| Release | `["release",identity,version,min_hirsel,root,description,source_commit,time,generation,compiler_id,facts_digest,auth]` |
 | Retirement | `["retire",root,previous_event,reason,message,time,auth]` |
 | Reinstatement | `["reinstate",root,previous_event,message,time,auth]` |
 | Advisory | `["advise",root,previous_event,osv_id,osv_digest,time,auth]` |
@@ -657,7 +662,7 @@ are insufficient to acknowledge it.
 
 At the origin, expose the two C2SP prefixes, content and public evidence. Keep reservations
 and pending private. The derived static version hint at `/versions/<name>` is a canonical list
-of `[version,release_index,first_head_size]` rows. It may be rebuilt by scanning the release
+of `[version,min_hirsel,release_index,first_head_size]` rows. It may be rebuilt by scanning the release
 log; lag may delay discovery. A publisher receipt supplies the same locator immediately.
 Clients check hints against the logs. The history is sufficient to regenerate every hint.
 
@@ -666,7 +671,7 @@ registry. These paths carry no protocol meaning, and clients must not depend on 
 
 0. **Admit before any write.** Verify the precise intent and current scope authority,
    capture the parent and authenticated child history, check the Zstd and C limits and P,
-   and run §2. Check that header identity and version equal the requested label. Check all row
+   and run §2. Check that the header's identity, version and minimum equal the intent's. Check all row
    sizes, the signer's grant and role, quotas, generation, label conflicts and state
    transition, in the order of §1, before
    accepting any durable reservation. A refused admission writes nothing. Freeze the entry
@@ -836,7 +841,8 @@ byte length. A 413 with any other body comes from a layer in front of the writer
 edge body cap. The CLI reports it as a size refusal with the byte length and the first 200 bytes
 of that body. `Limit(Wall)` returns 503 with `["unavailable"]` because host contention
 can exhaust the wall budget. A §2 `Internal` refusal returns 500 with `["internal"]` and
-writes nothing.
+writes nothing. An unsatisfied minimum returns 422 with `["min-hirsel",required,registry_version]`
+and writes nothing.
 With a workspace, preflight the entire requested member graph for cycles, unpublishable names
 and routing. Publish dependency-first, breaking ties by canonical identity. Use the committed
 child root and version when packing its parent. Obtain separate authorization per root and
@@ -853,8 +859,12 @@ An unqualified new name takes the highest eligible stable version. Update of an 
 identity stays within its major and the [resolution floors and 0.minor rules](packages.md#5-resolution). Explicit local directory paths
 use `./` or `../` when they resemble a scoped name. For every involved registry obtain
 accepted release/status heads, verify release inclusion, replay all status events, filter
-retired/taken-down roots and apply floors, exact pins, compatibility and the
+retired/taken-down roots and apply floors, exact pins, compatibility, the minimum Hirsel bound
+([packages MIN-7](packages.md#minimum-hirsel)) and the
 [dependency authority ceilings](packages.md#11-dependency-authority).
+The client reads each candidate's minimum from its release row, verified by inclusion. A
+fetched `C` whose minimum differs from its row refuses as `fetch mismatch`. A locked build
+performs no selection and refuses an unsatisfied minimum from `C` alone.
 Report advisories with OSV IDs. Audit checks the effective graph and reports current statuses
 and advisories for affected roots, exiting nonzero on a retired, taken-down or affected
 unwithdrawn advisory pin (exit 2). A frozen audit can use an already complete, fresh verified replay

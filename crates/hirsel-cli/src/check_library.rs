@@ -3,7 +3,8 @@
 //!
 //! Reads one binary length-delimited request from stdin, enforces all input
 //! caps before allocating, verifies every Phase 0 library root (`Root::of`),
-//! decodes every `C` with the canonical v3 decoder (`package_content.rs`),
+//! decodes every `C` with the canonical decoder (`package_content.rs`), refusing a
+//! minimum Hirsel this toolchain does not satisfy (MIN-4),
 //! verifies the tested closure with CAC-2, validates verified
 //! release history for floor (and optional exact) children, runs the
 //! target-independent library front-end + §11 CoreIR authority card check, and
@@ -31,6 +32,7 @@ use hirsel_compiler::check_library::wire::*;
 struct CheckedHeader<'a> {
     identity: String,
     version: String,
+    min_hirsel: String,
     charge: &'a str,
 }
 
@@ -60,6 +62,10 @@ pub(crate) fn run_worker() -> i32 {
         }
         Err(Failure::Unsupported(reason)) => {
             let _ = writeln!(io::stderr().lock(), "{UNSUPPORTED_PREFIX}{reason}");
+            2
+        }
+        Err(Failure::Minimum { required, running }) => {
+            let _ = writeln!(io::stderr().lock(), "{MINIMUM_PREFIX}{required} {running}");
             2
         }
         Err(Failure::InputLimit(reason)) => {
@@ -94,7 +100,16 @@ fn execute() -> Result<(Vec<u8>, usize), Failure> {
             if entries.contains_key(&root) {
                 return Err(Failure::Rejected(format!("duplicate package root {root}")));
             }
-            let content = Content::decode_as(&Bytes::from(raw), false)
+            let raw = Bytes::from(raw);
+            let running = hirsel_pkg::installed::running_version()
+                .map_err(|e| Failure::Unavailable(format!("toolchain version: {e}")))?;
+            if let Some(minimum) = Content::unsatisfied_minimum(&raw, running) {
+                return Err(Failure::Minimum {
+                    required: minimum.to_string(),
+                    running: running.to_string(),
+                });
+            }
+            let content = Content::decode_for(&raw, false, running)
                 .map_err(|e| Failure::Rejected(format!("content {root}: {e}")))?;
             entries.insert(
                 root,
@@ -124,6 +139,7 @@ fn check_library(
     let head_entry = &archive.entries[&archive.head].content;
     let head_id = head_entry.id.clone();
     let head_version = head_entry.version.clone();
+    let head_min_hirsel = head_entry.min_hirsel;
     let head_bindings = head_entry.bindings.clone();
     let app = PackageDir::from_archive(
         &archive,
@@ -219,6 +235,7 @@ fn check_library(
     let header = CheckedHeader {
         identity: head_id.to_string(),
         version: head_version.to_string(),
+        min_hirsel: head_min_hirsel.to_string(),
         charge: CHARGE,
     };
 
