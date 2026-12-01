@@ -85,9 +85,9 @@ def source_probes(source, path, laws):
     return probes
 
 
-def seeded_package_laws(directory, probes=None):
+def seeded_package_laws(directory, probes=None, manifest=None):
     """A package test opts in with its simulation-specific Env parameter."""
-    manifest = hcfg.package(directory)
+    manifest = manifest or hcfg.package(directory)
     version = manifest['version'].split('.')[0]
     laws = {}
     for file, module in manifest.get('tests', {}).get('sources', {}).items():
@@ -104,12 +104,14 @@ def seeded_package_laws(directory, probes=None):
     return laws
 
 
-def external_workspace(pinset, stage):
+def external_workspace(pinset, stage, compiler):
     """Stage the one source revision a pinset binds, keyed by member directory.
 
     Every pin is an exact Git binding to a member of one commit. The package
     format omits test sources, so the commit itself is fetched into a run-owned
     ordinary workspace outside every --libraries root, with its workspace lock.
+    Fetched manifests are outside the checkout's RE projections, so the
+    compiler reads them.
     """
     members, revisions = {}, set()
     for alias, pin in hcfg.package(pinset)['dependencies'].items():
@@ -136,7 +138,7 @@ def external_workspace(pinset, stage):
     if not (stage / 'hirsel.lock').is_file():
         raise ValueError(f'{url}#{rev}: the workspace has no lock')
     for member, source in members.items():
-        manifest = hcfg.package(source['directory'])
+        manifest = source['manifest'] = hcfg.package(source['directory'], compiler)
         found = f'{manifest["name"]}@{manifest["version"].split(".")[0]}'
         if found != source['package']:
             raise ValueError(f'{source["revision"]} holds {found}, but the pinset binds {source["package"]}')
@@ -153,7 +155,7 @@ def seeded_package_inventory(probes=None, external=None):
     directories |= {member: source['directory'] for member, source in external.items()}
     inventory = {}
     for member, directory in directories.items():
-        if laws := seeded_package_laws(directory, probes):
+        if laws := seeded_package_laws(directory, probes, external.get(member, {}).get('manifest')):
             inventory[member] = laws
     return inventory
 
@@ -557,6 +559,8 @@ def main():
                         help='take the members this pinset binds from its one pinned source revision')
     parser.add_argument('--list', action='store_true')
     args = parser.parse_args()
+    if args.external_workspace and not args.compiler:
+        parser.error('--external-workspace reads the pinned manifests with --compiler')
     if not args.list and (not args.compiler or not args.work or (args.seeds is not None and args.seeds <= 0)):
         parser.error('preparation needs --compiler and --work, with a positive --seeds override')
     if bool(args.runtime) != bool(args.recording_runtime):
@@ -570,7 +574,8 @@ def main():
         external = None
         if args.external_workspace:
             external = external_workspace(args.external_workspace.resolve(strict=True),
-                                          work / 'external' / args.external_workspace.name)
+                                          work / 'external' / args.external_workspace.name,
+                                          args.compiler.resolve())
         return campaign(parser, args, work, external)
 
 

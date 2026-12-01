@@ -478,7 +478,6 @@ pkg_v1.Package(
             ("tiered_gate_laws.hirsel", "store"),
             ("tiered_pin_gate_laws.hirsel", "store"),
             ("tiered_random_laws.hirsel", "store"),
-            ("store_swarm_laws.hirsel", "store"),
             ("store_crash_sim_laws.hirsel", "store"),
             ("store_recovery_alloc_laws.hirsel", "store"),
             ("store_crash_sim_model.hirsel", "store"),

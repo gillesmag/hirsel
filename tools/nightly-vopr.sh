@@ -53,12 +53,6 @@ if (( refresh )); then
   commit=$(git rev-parse HEAD)
   exec "$checkout/tools/nightly-vopr.sh" --resume "$run" "${law_filter[@]}"
 fi
-phase=inventory
-# The realtime members come from the one revision their pinset binds, so both the
-# inventory and the preparation read the pinset of this commit.
-external=(--external-workspace tools/pins/realtime)
-python3 core/tools/sim_campaign.py --list --nightly-results "$run" "${external[@]}" "${law_filter[@]}" \
-  > "$run/inventory"
 phase=build
 scratch=$(mktemp -d "$checkout/../prepare.XXXXXX")
 manifest="$scratch/prepared/manifest.json"
@@ -87,6 +81,13 @@ resolved=$(resolve_outputs "$driver" "$runtime" "$recording" <<<"$outputs")
 readarray -t paths <<<"$resolved"
 export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
 export LD_LIBRARY_PATH="$LLVM_SYS_231_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+phase=inventory
+# The realtime members come from the one revision their pinset binds, so both the
+# inventory and the preparation read the pinset of this commit. Their fetched
+# manifests have no RE projection, so the built compiler reads them.
+external=(--external-workspace tools/pins/realtime)
+python3 core/tools/sim_campaign.py --list --compiler "${paths[0]}" --nightly-results "$run" \
+  "${external[@]}" "${law_filter[@]}" > "$run/inventory"
 status=0
 seed_budget=()
 if [[ -n ${HIRSEL_VOPR_SEEDS:-} ]]; then

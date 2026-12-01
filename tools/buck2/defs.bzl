@@ -618,7 +618,7 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
     `files_env` names further input files as environment variables. `host`
     runs it on the invoking host, never the pool: for a tool built there.
     """
-    if any([path in data for path in ["core/tools/store_tests.py", "core/tools/m1.py", "core/tools/law_board.py", "core/tools/sim_campaign.py"]]) or name in ("test-fmt", "test-check-boundaries", "test-check-target"):
+    if any([path in data for path in ["core/tools/store_tests.py", "core/tools/m1.py", "core/tools/law_board.py", "core/tools/sim_campaign.py"]]) or name in ("test-fmt", "test-check-boundaries", "test-check-target", "test-vopr-failure-groups"):
         if "//tools/toolchain-dist:hcfg.py" not in data:
             data = data + ["//tools/toolchain-dist:hcfg.py"]
         files_env = dict(files_env, HIRSEL_CONFIG_EXPORTER = "//:hirsel-config-export-bin-hirsel-config-export")

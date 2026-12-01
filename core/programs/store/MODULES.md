@@ -948,7 +948,7 @@ Lanes land in order on top of each other. Each lane:
 - **Move.** `store-tx.hirsel`, commit, attempts, the rest of mux, fork, cell, log, edge, streams (including `check_stream_quota`), keyed-claims, keyed-lifecycle, reexec, tiered-tx-read and the §7.2 `txn` row. Tx-bound functions are rewritten over `txn.TxState`. `available_resident`, `available_journal` and `draft_credit` take limits and accounting as arguments.
 - **Stays.** Callback invocation over nominal `Tx`, `stage_call`'s use of the root callback, the pre-commit cut, the final handoff, `settle_admit`'s handoff and the commit functions that take `Db` (`commit_prepared`, `settle_draft`'s cut call, `prepare_run_commit` and so on) stay at the root. `settle_draft` returns `txn.CutDecision` to the root.
 - **State.** `accounting: txn.AccountingState` (mutable `ceiling`) and `call_streams: txn.CallStreamState`.
-- **Laws.** `store_put_laws`(`_2`), `store_tx_range_laws`, `cell_log_laws`, `store_claim_crash_laws`, `store_claim_quota_laws`, `store_reexec_laws`, `store_swarm_laws`, `store_trust_laws`; O1; O4 (`TxState` control).
+- **Laws.** `store_put_laws`(`_2`), `store_tx_range_laws`, `cell_log_laws`, `store_claim_crash_laws`, `store_claim_quota_laws`, `store_reexec_laws`, `store_trust_laws`; O1; O4 (`TxState` control).
 
 ### L13 — `transfer`
 - **Move.** Export, object-export, object-import, prepared-check, catch-up, rounds, install and activation privates, and the §7.2 `transfer` row.

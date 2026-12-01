@@ -398,7 +398,7 @@ print(json.dumps({"tests": rows}))
     ))],
 )
 """)
-            external = prepare.external_workspace(pinset, root / "stage")
+            external = prepare.external_workspace(pinset, root / "stage", None)
             laws = prepare.selected_laws(probes={}, external=external)
         self.assertEqual(laws["dtls"], {"hirsel.ai/dtls@1/laws/pinned_law": "hirsel.ai/dtls@1/laws/pinned_law"})
         self.assertEqual(external["dtls"]["revision"], f"git:file://{repo}#{commits[0]}/dtls")
@@ -413,6 +413,7 @@ print(json.dumps({"tests": rows}))
         self.assertEqual(probes["store@1/store/test_store_crash_sim"], {
             "crash sim recovered from a power cut": False,
             "crash sim recovered past the durable floor": False,
+            "crash sim repaired a damaged pack": False,
             "crash sim restored a backup leased on Tiered": True,
         })
 
