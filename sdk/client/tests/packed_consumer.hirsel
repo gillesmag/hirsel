@@ -109,7 +109,8 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
     take frame
 }
 
-fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit] waits {
+fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), Exit] waits {
     let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
         1074790400u64, store.default_settings())))
     let mut d = result.unwrap(store.declare(db, Migrate))
@@ -127,7 +128,8 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     let job = task.spawn(tasks, bytes 1048576u64, Publisher(head: take head, post: runner.post(
         mail)), first_batch)
     result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, code.describe(
-        schema), take inbox, take mail, tasks, 1048576u64))
+        schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(trace_sink, random,
+        1000000u64)))
     let batch = result.unwrap(task.join(take job))
     let reply = result.unwrap(packed_reply(()))
     let codec: std.codec.Codec[Reply[u32]] = std.codec.of()
@@ -147,10 +149,10 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     }
 }
 
-pub fn main(args: Args, out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[(),
-    Exit] waits {
+pub fn main(args: Args, out: Stdout, clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), Exit] waits {
     let serve = scoped fn() -> Result[(), Exit] waits {
-        payload(out, clock, random, tasks)
+        payload(out, clock, random, tasks, trace_sink)
     }
     runner.launch_server(args, clock, code.describe(place), code.describe(schema), serve)
 }

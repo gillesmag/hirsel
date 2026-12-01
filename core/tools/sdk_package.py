@@ -100,7 +100,7 @@ def prepare(root, compiler, runtime, node_dist, tool_tarballs, work, *, env=None
     executable = work / 'fixture'
     subprocess.run([compiler, 'build', app, '--libraries', libraries, '--source-std', '--runtime', runtime,
                     '--entry', 'local/sdk_test@1/packed_consumer/main', '--grant', 'Stdout',
-                    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks',
+                    '--grant', 'Clock', '--grant', 'Random', '--grant', 'Tasks', '--grant', 'Telemetry',
                     '--store', store or work / 'store', '-o', executable], cwd=work, env=env, check=True)
     subprocess.run([compiler, 'sdk', 'ts', executable, '--output', consumer / 'generated'],
                    cwd=work, env=env, check=True)

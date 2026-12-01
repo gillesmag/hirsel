@@ -21,7 +21,7 @@ export function watchItem(adapter: Adapter, api: Api, id: bigint,
   });
 }
 
-/** The `packed_consumer.packed_reply` preview: the item shows reopened until the call settles. */
+/** The `packed_consumer.packed_recovered` preview: the item shows reopened until the call settles. */
 export function reopenItem(sub: Items, id: bigint) {
   return (projection: Projection) => {
     const item = projection.get(sub, 'items', id);

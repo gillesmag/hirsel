@@ -63,7 +63,16 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
         .arg(runtime)
         .args(["--entry", "local/sdk_test@1/packed_consumer/main"])
         .args([
-            "--grant", "Stdout", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
+            "--grant",
+            "Stdout",
+            "--grant",
+            "Clock",
+            "--grant",
+            "Random",
+            "--grant",
+            "Tasks",
+            "--grant",
+            "Telemetry",
         ])
         .arg("--store")
         .arg(&store)

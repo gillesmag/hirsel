@@ -300,10 +300,11 @@ try {
     const item: ItemRow = {slot: 'items', key: 9007199254740993n,
       value: {tag: 'Some', value: {title: 'crème', done: true}}};
     const displayed: string[] = [];
-    // The registered packed_reply preview runs whatever projection the step below sets.
+    // Previews project stored transact intents only (sdk.md "L3 reconciliation"), so the
+    // registered packed_recovered preview runs whatever projection the step below sets.
     let preview: ((projection: Projection) => void) | undefined;
     const adapter = signals(client, {
-      previews: {'packed_consumer.packed_reply': (_args, projection) => preview?.(projection)},
+      previews: {'packed_consumer.packed_recovered': (_args, projection) => preview?.(projection)},
       onError: error => diagnostic(error instanceof Error ? error : new Error(String(error))),
     });
     const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
@@ -326,8 +327,8 @@ try {
     });
     assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
     preview = reopenItem(sub, item.key);
-    const reopened = api.call.packed_consumer.packed_reply(undefined);
-    assert.deepEqual(await reopened, expected);
+    const reopened = api.call.packed_consumer.packed_recovered(undefined);
+    assert.deepEqual(await reopened, recovered);
     assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
     let ran = false;
     preview = projection => {
@@ -342,8 +343,8 @@ try {
       projection.value(sub, undefined);
       ran = true;
     };
-    const confirmed = api.call.packed_consumer.packed_reply(undefined);
-    assert.deepEqual(await confirmed, expected);
+    const confirmed = api.call.packed_consumer.packed_recovered(undefined);
+    assert.deepEqual(await confirmed, recovered);
     assert(ran);
   }
 } finally {
