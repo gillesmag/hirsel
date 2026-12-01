@@ -352,6 +352,8 @@ rename table accounts to customers
 
 A schema that states a table as former and also declares it is refused as SE203, and a store that holds both names of a rename is refused as SE204 with nothing merged or deleted.
 
+A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(OutOfBytes(Room{requested: reply size, available: reply_max − 32}))`. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
+
 ## 5. Task fan-out over channels and isolated units
 
 Tasks within a unit share nothing except values moved through `task.spawn`, channels, and

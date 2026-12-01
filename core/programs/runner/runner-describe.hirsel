@@ -165,7 +165,7 @@ pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
 }
 
 pub type DescribeError: codec + send = PlaceCapacity(Room) | AlreadyRegistered(Bytes) | Bounds
-    | BadHttpBinding(BindError)
+    | BadHttpBinding(BindError) | UnservableView(Bytes, Room)
 
 fn launch_emit(data: Bytes) -> bool {
     false
@@ -273,6 +273,10 @@ fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, plac
                 Bounds => Bounds,
                 EventLimit(_) => Bounds,
                 RoomBounds => Bounds,
+                Unservable(take u) => {
+                    let UnservableBound(entry: take entry, requested, available) = take u
+                    UnservableView(take entry, Room(requested, available))
+                },
             }
             let codec: std.codec.Codec[DescribeError] = std.codec.of()
             let mut out: Bytes = list.new()

@@ -402,6 +402,35 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
     Ok(())
 }
 
+// RUNNER-SPEC §1.1 "Unservable bounds". Every session that can subscribe to a view has the
+// view's own reply bound m among its slots, so the most room any session gives the view's
+// Complete is the 262,144 B frame less the 24 B Batch envelope and the outcome reserve
+// C·(m + 48) with C = 5: 262,120 − 5·(m + 48). An empty Complete is 16 B. At m = 52,372 that
+// leaves 20 B; at m = 52,373 it leaves 15 B, and registration refuses the view.
+fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
+    let mut r: Registry[(), Qh] = registry()
+    with_reply_max(mut r, reply_max, scoped fn(mut reg: Registry[(), Qh]) -> Result[(),
+        RegisterError] {
+        query(mut reg, code.describe(q1), law_query_slots()?, 65536u64, DEFAULT_STEPS)
+    })
+}
+
+@test
+fn unservable_view_refused_at_registration() -> Result[(), String] {
+    if let Error(_) = unservable_view_at(52372u64) {
+        return Error("a view with 20 B left for its Complete was refused")
+    }
+    match unservable_view_at(52373u64) {
+        Error(Unservable(u)) => if u.requested != 16u64 || u.available != 15u64 || u.entry !=
+            code.identity(code.describe(q1)) {
+            Error("the refusal named the wrong view or sizes")
+        } else {
+            Ok(())
+        },
+        _ => Error("a view no session can serve was registered"),
+    }
+}
+
 @test
 fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
     reply_ceiling_subscribe(clock, random, tasks)?

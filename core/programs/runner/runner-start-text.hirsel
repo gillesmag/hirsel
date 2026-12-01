@@ -268,6 +268,12 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "Place registration: ")
             push_event_limit(mut line, range)
         },
+        Open(Place(Unservable(u))) => {
+            string.push(mut line, "Place registration: view ")
+            push_identity(mut line, u.entry)
+            string.push(mut line,
+                " cannot be served: its reply_max leaves \(u.available) B for a \(u.requested) B Complete in the largest frame; register it outside runner.with_reply_max or lower the bound (RUNNER-SPEC §1.1)")
+        },
         Open(Place(_)) => string.push(mut line, "place registration failed"),
         Open(Migrate(e)) => {
             string.push(mut line, "migration failed: ");
@@ -360,3 +366,14 @@ pub type Bound: shareable + cross {
 
 pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
     String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity) | Route(BindError)
+
+// A code identity (PROG-5) is a version byte and its UTF-8 text.
+fn push_identity(mut line: String, identity: Bytes) {
+    if list.len(identity) < 2u64 {
+        return
+    }
+    match string.from_utf8(clone(list.slice(identity, 1u64, list.len(identity)))) {
+        Ok(take text) => string.push(mut line, text),
+        Error(_) => std.hex.encode(mut line, identity),
+    }
+}

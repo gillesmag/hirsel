@@ -726,8 +726,20 @@ fn http_law_binding_refusal(d: HttpLawDrive, address: Addr, keys: List[Bytes], c
     }
 }
 
+// The call entry at the ceiling; its view keeps the default bound, because a view at the
+// ceiling is refused at registration (RUNNER-SPEC §1.1 "Unservable bounds").
 fn large_reply_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    with_reply_max(mut reg, REPLY_CEILING, http_law_place)
+    with_reply_max(mut reg, REPLY_CEILING, scoped fn(mut r: Registry[(), HttpLawHandles]) -> Result[
+        (), RegisterError] {
+        transact_recovered(mut r, code.describe(http_law_increment), 65536u64, DEFAULT_STEPS)
+    })?
+    query(mut reg, code.describe(http_law_query), slots(), 65536u64, DEFAULT_STEPS)?
+    let mut fields: List[FieldSource] = list.with_capacity(1u64)
+    list.push(mut fields, FieldSource(field: "request", source: Body))
+    let entry = http_law_key(reg.t.exported[0u64])
+    bind(mut reg, HttpBinding(op: "increment", method: Post, path: "/generated", entry: take entry,
+        fields: take fields, mode: Stream, ok_status: 200u16, error_status: 422u16,
+        body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
 }
 
 fn http_law_pairing_refusals(d: HttpLawDrive, keys: List[Bytes]) waits {

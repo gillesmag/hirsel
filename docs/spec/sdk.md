@@ -127,6 +127,14 @@ where `a` and `b` are the two entries written `module.path::name`, for example
 The transport implements `call(want, argsBytes, resultDecoder)`, returning
 `Promise<Outcome<R>>`.
 
+A call's encoded reply must fit its entry's reply bound, 8,192 B unless the Place
+registers the entry inside `runner.with_reply_max(mut r, maximum, register)` (up to
+`runner.REPLY_CEILING`, [RUNNER-SPEC "The reply bound"](../../core/programs/runner/RUNNER-SPEC.md#13-outcomes)).
+A reply over it resolves `Failed(OutOfBytes({requested, available}))` for that call, where
+`requested` is the encoded reply size and `available + 32` is the entry's `reply_max`.
+Register only the calls that need it under the raised bound: a view registered there takes
+the bound into every session that subscribes to it.
+
 Calls made during connection or reconnect backoff enter the ordinary pending
 queue in submission order. They can dispatch after the session is ready.
 The pending budget refuses excess calls with `ClientError('CallQueueFull')`.

@@ -495,6 +495,15 @@ pub fn place_error(bytes: &[u8]) -> Result<String, Error> {
         1 => format!("AlreadyRegistered({:?})", r.bytes()?),
         2 => "Bounds".to_owned(),
         3 => http::bind_error(&mut r)?,
+        4 => {
+            let entry = r.bytes()?;
+            let entry = String::from_utf8_lossy(entry.get(1..).unwrap_or_default()).into_owned();
+            format!(
+                "UnservableView({entry}, Room {{ requested: {}, available: {} }})",
+                r.word()?,
+                r.word()?
+            )
+        }
         _ => return Err("Malformed: describe error tag".into()),
     };
     r.done()?;

@@ -943,6 +943,8 @@ defaults to the current directory. It works without a running dev session. Paste
 the token into the starter's sign-in form. The token expires after 600 seconds
 by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 
+A registration that declares a view no session could serve fails the edit before it serves (RUNNER-SPEC §1.1 "Unservable bounds"). Describe reports `UnservableView(D, Room { requested: 16, available: A })`, where `D` is the view's definition identity, and `hirsel serve` prints `Place registration: view D cannot be served: its reply_max leaves A B for a 16 B Complete in the largest frame`.
+
 The [`place.n_place`](../launch-settings.md#place-n-place) setting binds at session start. The session uses this allowance for describe, install and
 serve. `--fresh` starts a new dev-owned store generation. A user-supplied `--store DIR`
 persists across sessions. The build options remain fixed for each session. Dev reads its timing settings from

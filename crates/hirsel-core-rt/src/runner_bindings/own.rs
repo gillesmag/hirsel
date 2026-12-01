@@ -156,7 +156,7 @@ pub unsafe extern "C" fn hirsel_core_place_enter(
             3 => "runner: place registration refused: Bounds",
             4 => "runner: place registration refused: RoomBounds",
             5 => "runner: place registration refused: InvalidBinding",
-            6 => "runner: place registration refused: Diverged",
+            6 => "runner: place registration refused: Unservable",
             _ => return unsafe { super::no_entry(context) },
         };
         return unsafe { raise(context, refused) };

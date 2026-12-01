@@ -1,6 +1,15 @@
 pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
     | AlreadyRegistered(Bytes) | Bounds | EventLimit(EventLimitRange) | RoomBounds | InvalidBinding(
-    BindError)
+    BindError) | Unservable(UnservableBound)
+
+/// A declared bound no session could serve (RUNNER-SPEC §1.1 "Unservable bounds"): `entry` is
+/// the view's code identity, `requested` the bytes it needs and `available` the room the
+/// Place's fixed frame limits leave it.
+pub type UnservableBound: shareable + cross {
+    entry: Bytes,
+    requested: u64,
+    available: u64,
+}
 
 // A place's registration (RUNNER-SPEC §3 "One Registry"): `place` runs once and derives the
 // Template and every adapter; the head, the publisher and the serving task each take the
@@ -157,6 +166,7 @@ fn refusal_code(e: RegisterError) -> u64 {
         EventLimit(_) => 3u64,
         RoomBounds => 4u64,
         InvalidBinding(_) => 5u64,
+        Unservable(_) => 6u64,
     }
 }
 
@@ -453,6 +463,13 @@ fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], t
 fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes, mark: Bytes,
     take d: Option[Exported], take s: Slot[G, H], take argument: Option[CheckedArgument],
     take binding: BoundRow) -> Result[(), RegisterError] {
+    if is_view(s) {
+        let available = view_group_allowance(r.reply_max)
+        if available < COMPLETE_HEADER_BYTES {
+            return Error(Unservable(UnservableBound(entry: clone(mark),
+                requested: COMPLETE_HEADER_BYTES, available)))
+        }
+    }
     let index: EntryIndex = CheckedSlot(list.len(captured_rows(r)))
     register_index(mut r, take key, mark, take d, index, argument)?
     if let CapturedRows(mut rows) = r.slots {
@@ -461,6 +478,21 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
         fail("runner: closed registration")
     }
     Ok(())
+}
+
+fn is_view[G: send, H: shareable + inert + send](s: Slot[G, H]) -> bool {
+    match s {
+        Query(_, _, _) => true,
+        _ => false,
+    }
+}
+
+// F12 (RUNNER-SPEC §3 "Frame bounds"): a view's own reply bound is in every session that
+// can subscribe to it, so the session that negotiates only the view has the most room any
+// session can give its Complete: the largest frame less the outcome reserve and Batch envelope.
+fn view_group_allowance(reply_max: u64) -> u64 {
+    int.saturating_sub(WIRE_FRAME_MAX, done_frame_reserve(order.max(REFUSAL_ROW_BYTES, reply_max)) +
+        BATCH_HEADER_BYTES)
 }
 
 fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
