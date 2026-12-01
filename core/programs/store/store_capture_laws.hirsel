@@ -422,3 +422,89 @@ fn inspect_catalog_reads_cold_tiered_roots(d: Dir, c: Clock, r: Random, tasks: T
     }
     close(take db)
 }
+
+// A read-only capture of a Tiered store answers what the live writer answers
+// for the same rows: Cold pages of the last cut and rows the journal carries
+// past it. Once a pack the captured MANIFEST lists is gone, a read that needs
+// it is refused at that pack and returns no row.
+@test
+fn read_only_capture_reads_tiered_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let dir = disk_test_directory(d)
+    let mut overrides = default_settings()
+    overrides.resident_limit = Some(182375272u64)
+    let options = bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing(
+        "tiered capture sizing")
+    let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 1024 + INSPECT_COLD_ROWS *
+        256))?
+    let mut schema = declare(db, Migrate)?
+    let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = finish(mut schema, take declared)?
+    let _ = seal(mut db, take schema)?
+    let written = run(mut db, Some(10000000), copy_env(rows), fn(mut tx: Tx, t: Table[u64, u64]) ->
+        Result[(), Error] {
+        for key in 0u64 .. INSPECT_COLD_ROWS {
+            put(mut tx, t, key, key * 3)?
+        }
+        Ok(())
+    })?
+    let Committed(done) = written else {
+        fail("tiered capture fixture rows did not commit")
+    }
+    durable(mut db, done.ticket)?
+    set_residency(mut db, rows.id, Tiered)?
+    let cut = checkpoint(mut db)?
+    durable(mut db, cut)?
+    let later = run(mut db, Some(10000000), copy_env(rows), fn(mut tx: Tx, t: Table[u64, u64]) ->
+        Result[(), Error] {
+        put(mut tx, t, 3, 900)?
+        put(mut tx, t, INSPECT_COLD_ROWS, 7)
+    })?
+    let Committed(tail) = later else {
+        fail("tiered capture fixture tail did not commit")
+    }
+    durable(mut db, tail.ticket)?
+    // A capture beside a live writer stops at the END the writer recorded
+    // (BL4), so the writer is reopened to put the tail under that END.
+    close(take db)?
+    let mut live_db = open_funded(tasks, dir, c, r, l70_source_plan(options, 1024 +
+        INSPECT_COLD_ROWS * 256))?
+    let mut reopened = declare(live_db, Open)?
+    let again = declare_table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let live_rows = finish(mut reopened, take again)?
+    let _ = seal(mut live_db, take reopened)?
+    let captured = open_read_only_funded(dir, c, l70_source_plan(options, 1024 + INSPECT_COLD_ROWS *
+        256))?
+    let seen = read_only_snapshot(captured)
+    let Some((ColdPage(_), _)) = std.page.collection_slot(seen.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(live_rows.id))?) else {
+        fail("tiered capture fixture has no Cold root")
+    }
+    let reading = read_only_reader(captured, READER_PIN_MIN)?
+    let t = read_only_table(captured, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let writer_reader = reader(live_db, READER_PIN_MIN)?
+    let at = snapshot(live_db)
+    for key in 0u64 ..= INSPECT_COLD_ROWS + 1 {
+        if get(reading, seen, t, key)? != get(writer_reader, at, live_rows, key)? {
+            fail("read-only capture of a Tiered store differs from its writer")
+        }
+    }
+    if get(reading, seen, t, 3)? != Some(900) || get(reading, seen, t, 4)? != Some(12) {
+        fail("read-only capture of a Tiered store lost a Cold row or a row past the cut")
+    }
+    if read_only_get(captured, t, 5)? != get(writer_reader, at, live_rows, 5)? {
+        fail("read_only_get of a Tiered store differs from its writer")
+    }
+    let cold = l96_listed_tiered_packs(live_db)
+    close(take live_db)?
+    let mut gone: List[String] = list.new()
+    for (seq, _) in cold {
+        let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
+        failure_result_from_rep(manifest.disk_io(host.remove(dir, path)))?
+        list.push(mut gone, take path)
+    }
+    match get(reading, seen, t, 0) {
+        Error(Corrupt(Fault(file: name, why: Absent, ..))) if list.contains(gone, name) => Ok(()),
+        _ => fail("a missing Cold pack did not refuse the read at that pack"),
+    }
+}

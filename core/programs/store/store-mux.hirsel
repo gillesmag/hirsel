@@ -142,7 +142,7 @@ fn call_page_source(db: Db, source: u64) -> Result[pager.TieredPageSource, Error
         Some(requests) => Some(view requests),
         None => None,
     }
-    capture_page_source(pager_link, pages.holder_heads(db.holders)[0].roots.collections,
+    capture_page_source(pager_link, None, pages.holder_heads(db.holders)[0].roots.collections,
         pages.holder_bases(db.holders), source)
 }
 

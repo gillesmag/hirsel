@@ -9,9 +9,17 @@ type ReaderPool: send {
     grant: Arc[pager.TieredReaderGrant]
 }
 
+// A read-only capture's Reader has no pager task (§3.3b): its misses are
+// read in the reading task and pinned on that task's own limit.
+type DirectRead: send {
+    pages: pager.DirectPages,
+    grant: Arc[pager.TieredReaderGrant]
+}
+
 pub opaque type ReaderState: send {
     access: ReadAccess,
     pool: Option[ReaderPool],
+    direct: Option[DirectRead],
     holder: Option[HolderRead],
     observed: Option[pages.BucketObservations],
     directory: Option[Dir]
@@ -37,7 +45,29 @@ pub fn open_reader(input: ReaderInput, requests_in: Option[Sender[pager.TieredPa
 
 fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]) -> ReaderState {
     ReaderState(access: ReadAccess(store: store, opened: opened, check: hot_read_access),
-        pool: take pool, holder: None, observed: None, directory: None)
+        pool: take pool, direct: None, holder: None, observed: None, directory: None)
+}
+
+// `tiered` is whether the capture holds a Tiered collection: only then is a
+// pin request below the minimum refused, as on a Tiered open (§13.4).
+pub fn open_direct_reader(input: ReaderInput, d: Dir, preview: Option[View[pager.PreviewRead]],
+    tiered: bool) -> Result[ReaderState, types.Failure] {
+    if tiered {
+        pager.check_reader_pin_bytes(input.pin_bytes)?
+    }
+    let grant = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
+        types.Failure] {
+        Ok(arc.new(pager.TieredReaderGrant(store: input.store, opened: input.opened,
+            pin_bytes: input.pin_bytes)))
+    })?
+    let mut r = make_reader(input.store, input.opened, None)
+    r.direct = Some(DirectRead(pages: pager.DirectPages(dir: d, store: input.store,
+        preview: match preview {
+        Some(held) => Some(pager.share_preview(held)),
+        None => None,
+    }), grant: take grant))
+    r.directory = Some(d)
+    Ok(take r)
 }
 
 pub fn witness_bucket(mut r: ReaderState, shared: pages.BucketObservations) {
@@ -65,10 +95,16 @@ pub fn snapshot_pager(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
     inventory: pages.TieredReadInventory, opened: u64, branch: u32, root_stamp: u64) -> Result[(
     pager.TieredPageSource, Option[ColdWitness], Arc[pager.TieredReaderGrant], pager.TieredPinRoot),
     types.Failure] {
+    let direct = match view r.direct {
+        Some(own) => Some(pager.share_direct_pages(own.pages)),
+        None => None,
+    }
     let (take requests, take grant): (Option[Sender[pager.TieredPagerMessage]], Arc[
         pager.TieredReaderGrant]) = match r.pool {
         Some(pool) => (Some(channel.sender(pool.requests)), arc.share(pool.grant)),
-        None => {
+        None => if let Some(own) = view r.direct {
+            (None, arc.share(own.grant))
+        } else {
             // A follower with an empty Tiered root can read its journal overlay
             // before it needs a pager. Only a demand requires a request sender.
             let empty = manifest.disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant],
@@ -78,8 +114,8 @@ pub fn snapshot_pager(r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
             (None, take empty)
         },
     }
-    let source = pager.TieredPageSource(pager: take requests, packs: std.omap.snapshot(
-        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0)
+    let source = pager.TieredPageSource(pager: take requests, direct: take direct,
+        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0)
     let root = pager.TieredPinRoot(domain: opened, branch, generation: inventory.generation,
         root_stamp, tails: list.new())
     Ok((take source, reader_witness(r, inventory, lease), take grant, root))
@@ -376,6 +412,16 @@ pub fn plain_reader(store: types.StoreKey, opened: u64) -> ReaderState {
 pub fn reader_grant(r: ReaderState) -> Option[View[Arc[pager.TieredReaderGrant]]] in r {
     match view r.pool {
         Some(pool) => Some(view pool.grant),
+        None => match view r.direct {
+            Some(own) => Some(view own.grant),
+            None => None,
+        },
+    }
+}
+
+pub fn reader_direct(r: ReaderState) -> Option[View[pager.DirectPages]] in r {
+    match view r.direct {
+        Some(own) => Some(view own.pages),
         None => None,
     }
 }
@@ -412,18 +458,22 @@ pub opaque type ReadOnlyState: shareable + send {
     head: u64,
     roots: pages.Roots,
     watermark: u64,
-    bases: pages.TailBases
+    bases: pages.TailBases,
+    directory: Dir,
+    // A Preview child's origin, when the capture was opened with its archive.
+    preview: Option[manifest.RestoreOrigin]
 }
 
-pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: Option[String]) ->
-    Result[ReadOnlyState, types.Failure] {
+pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: Option[String],
+    directory: Dir, preview: Option[manifest.RestoreOrigin]) -> Result[ReadOnlyState,
+    types.Failure] {
     let bases = manifest.capture_tail_bases(replay.state.pins)?
     if let Some(name) = pin {
         for held in replay.state.pins {
             if held.owner == ApplicationPin && pages.same_name(held.name, name) {
                 return Ok(ReadOnlyState(store: store, branch: held.branch, head: held.version,
                     roots: pages.share_roots(held.roots), watermark: held.watermark,
-                    bases: take bases))
+                    bases: take bases, directory, preview))
             }
         }
         return Error(Missing(catalog.named(name)?))
@@ -432,7 +482,30 @@ pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: 
     let roots = pages.share_roots(main.roots)
     let watermark = catalog.stamp_after(replay.next_node)?
     Ok(ReadOnlyState(store: store, branch: 0, head: main.head, roots: take roots,
-        watermark: watermark, bases: take bases))
+        watermark: watermark, bases: take bases, directory, preview))
+}
+
+pub fn read_only_directory(source: ReadOnlyState) -> Dir {
+    source.directory
+}
+
+pub fn read_only_preview(source: ReadOnlyState) -> Option[manifest.RestoreOrigin] {
+    source.preview
+}
+
+// Whether a capture's roots, its tail bases included, hold a Tiered collection.
+pub fn read_only_tiered(source: ReadOnlyState) -> bool {
+    if let Some(_) = source.roots.collections.paging {
+        return true
+    }
+    if let Some(held) = view source.bases {
+        for at in 0 .. list.len(held) {
+            if let Some(_) = held[at].roots.collections.paging {
+                return true
+            }
+        }
+    }
+    false
 }
 
 pub fn read_only_branch(source: ReadOnlyState) -> u32 {

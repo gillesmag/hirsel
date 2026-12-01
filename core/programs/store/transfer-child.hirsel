@@ -245,5 +245,6 @@ pub fn clone_pager_backend(backend: pager.TieredPageBackend) -> pager.TieredPage
         NoPager => NoPager,
         PagerTask(sender) => PagerTask(channel.sender(sender)),
         PagerDirect(d, id) => PagerDirect(d, id),
+        PagerPreview(d, id, preview) => PagerPreview(d, id, pager.share_preview(preview)),
     }
 }

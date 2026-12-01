@@ -259,8 +259,8 @@ fn test_l79_fold_checks_cold_evidence(d: Dir, tasks: Tasks) -> Result[(), Error]
         writer_pin_bytes: 89, pager_task_bytes: 1048576, cut_pins: true)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
         tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding))?
-    let source = pager.TieredPageSource(pager: Some(take requests), packs: take all_packs,
-        next_stamp: 43, deadline: 0)
+    let source = pager.TieredPageSource(pager: Some(take requests), direct: None,
+        packs: take all_packs, next_stamp: 43, deadline: 0)
     let checked = l79_fold_and_emit(source, base, parent, right, queued_blob, owner)
     let _ = take source
     let _ = result.unwrap(task.join(take worker))

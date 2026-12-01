@@ -22,8 +22,24 @@ pub type TieredPagerTarget: send {
     deadline: u64
 }
 
+// A capture with no pager task reads in its own task: the directory's packs,
+// and a Preview child's foreign packs through its archive read capability.
+pub type DirectPages: send {
+    dir: Dir,
+    store: types.StoreKey,
+    preview: Option[PreviewRead]
+}
+
+pub fn share_direct_pages(source: DirectPages) -> DirectPages {
+    DirectPages(dir: source.dir, store: source.store, preview: match source.preview {
+        Some(held) => Some(share_preview(held)),
+        None => None,
+    })
+}
+
 pub type TieredPageSource {
     pager: Option[Sender[TieredPagerMessage]],
+    direct: Option[DirectPages],
     packs: std.omap.OMap[u64, pages.TieredPagerPack],
     next_stamp: u64,
     deadline: u64

@@ -667,7 +667,7 @@ pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     let cut = result.unwrap(checkpoint(mut db))
     result.unwrap(durable(mut db, cut))
     let (_, page_record) = result.unwrap(read_page_manifest_file(d))
-    let checked = result.unwrap(validate_page_manifest(d, db.store, clone(page_record)))
+    let checked = result.unwrap(validate_directory_graph(d, db.store, clone(page_record), false))
     let mut large_pack = false
     for (seq, pack) in checked.inventory {
         if pack.class != 1 {

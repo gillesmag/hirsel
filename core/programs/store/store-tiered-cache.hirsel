@@ -257,7 +257,7 @@ pub fn tiered_cache_admit(mut pager_cache: TieredCache, frame: Arc[format.Tiered
 // STORE-SPEC §13.4: the least pin_bytes a Reader may ask for on a Tiered open.
 pub const READER_PIN_MIN: u64 = types.VALUE_LIMIT + 1048576
 
-fn check_reader_pin_bytes(requested: u64) -> Result[(), types.Failure] {
+pub fn check_reader_pin_bytes(requested: u64) -> Result[(), types.Failure] {
     if requested < READER_PIN_MIN {
         return Error(Missing("pin_bytes"))
     }

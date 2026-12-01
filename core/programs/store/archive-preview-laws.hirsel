@@ -24,7 +24,18 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     let mut mounts = 0u64
     let mut before_damage = true
     let mut child_deletes = 0u64
+    let mut capturing = false
+    let mut capture_gets = 0u64
     for item in report.requests {
+        if item.key == "preview/capture-begin" {
+            capturing = true
+        }
+        if item.key == "preview/capture-end" {
+            capturing = false
+        }
+        if capturing && item.method != "GET" && item.method != "HEAD" {
+            fail("read-only capture sent the archive a write")
+        }
         if item.key == "preview/mount-begin" {
             mounting = true
         }
@@ -61,10 +72,13 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
             if reading {
                 ranged += 1
             }
+            if capturing {
+                capture_gets += 1
+            }
         }
     }
     if mounts != 2 || list.len(reads) != 2 || reads[0u64] == 0 || reads[1u64] == 0 ||
-        child_deletes == 0 || before_damage {
+        child_deletes == 0 || before_damage || capture_gets == 0 {
         fail("missing on-demand range or child delete witness")
     }
     let mut msg = if existing {
@@ -187,6 +201,23 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     }
     deploy_result(la14_check_suffix(mut child))?
     let _ = std.object.stat(opener, "read-end", due)
+    // A read-only capture of the child reads its foreign Cold packs from the
+    // archive and answers what the child's writer answers.
+    let _ = std.object.stat(opener, "capture-begin", due)
+    let captured = deploy_result(open_read_only_preview_funded(dst, sim.time, opts, opener,
+        DF_OP_MS))?
+    let capture_rows = deploy_result(read_only_table(captured, "rows", std.codec.key_u64(),
+        std.codec.of_bytes()))?
+    let held_reader = deploy_result(read_only_preview_reader(captured, opener, DF_OP_MS,
+        READER_PIN_MIN))?
+    for key in 0u64 .. 8 {
+        if deploy_result(get(held_reader, read_only_snapshot(captured), capture_rows, key))? !=
+            deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
+            key))? {
+            fail("read-only capture of a Preview child differs from its writer")
+        }
+    }
+    let _ = std.object.stat(opener, "capture-end", due)
     let forbidden = disk_test_directory(d)
     match begin_backup(mut child, forbidden, exit_attempt(6)) {
         Error(Store(PreviewSource)) => (),
@@ -391,6 +422,19 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
     match pager.preview_pack_range(read_source, seq, ref, 0, 72, 0) {
         Error(Lost) => (),
         _ => fail("missing held parent pack must be Lost"),
+    }
+    let mut refused = 0u64
+    for key in 0u64 .. 8 {
+        match get(held_reader, read_only_snapshot(captured), capture_rows, key) {
+            Ok(Some(found)) if found == payload => (),
+            Error(Lost) => {
+                refused += 1
+            },
+            _ => fail("read-only capture answered a missing parent pack with other than Lost"),
+        }
+    }
+    if refused == 0 {
+        fail("read-only capture read a row from an erased parent pack")
     }
     deploy_result(close(take child))?
     match prepare_backup(dst, forbidden, c) {

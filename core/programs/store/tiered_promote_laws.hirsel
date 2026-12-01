@@ -115,8 +115,8 @@ fn test_l88_promotion_converges_tiered_stamps(d: Dir, tasks: Tasks) -> Result[()
         writer_pin_bytes: 89, pager_task_bytes: 1048576, cut_pins: true)
     let (take requests, take worker) = failure_result_from_rep(object_writer.start_tiered_pager(
         tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), funding))?
-    let captured = pager.TieredPageSource(pager: Some(take requests), packs: take with_probe,
-        next_stamp: 43, deadline: 0)
+    let captured = pager.TieredPageSource(pager: Some(take requests), direct: None,
+        packs: take with_probe, next_stamp: 43, deadline: 0)
     let first_check = l88_converges_locations(captured, parent, old, moved, sibling)
     let checked = match take first_check {
         Ok(()) => l88_probe_keeps_progress(captured, probe_pack, probed_leaf),

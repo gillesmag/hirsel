@@ -731,6 +731,7 @@ pkg_v1.Package(
             ("store@1/store/need_covers", TestRun(root_limit: Some(536870912))),
             ("store@1/store/describe_suffix_free", TestRun(root_limit: Some(536870912))),
             ("store@1/store/inspect_catalog_reads_cold_tiered_roots", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/read_only_capture_reads_tiered_rows", TestRun(root_limit: Some(402653184))),
             ("store@1/store/test_blobs_tiered_resume_after_reopen_and_pinned_read", TestRun(root_limit: Some(268435456))),
             ("store@1/store/disk_test_scrub_pack_index_names_its_frames", TestRun(root_limit: Some(536870912))),
             ("store@1/store/disk_test_scrub_paced_and_history", TestRun(root_limit: Some(536870912))),

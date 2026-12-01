@@ -1,12 +1,3 @@
-// Standalone read-only opens have no apply worker to fund a pager.
-fn validate_page_manifest(d: Dir, id: StoreId, take page_record: manifest.PageManifest) -> Result[
-    manifest.ValidatedPageManifest, Error] waits {
-    if page_record.account_tiered != 0 {
-        return Error(Unsupported(0x0031))
-    }
-    validate_directory_graph(d, id, take page_record, false)
-}
-
 fn validate_directory_graph(d: Dir, id: StoreId, take page_record: manifest.PageManifest,
     allow_tiered: bool) -> Result[manifest.ValidatedPageManifest, Error] waits {
     let none = manifest.new_page_locations()

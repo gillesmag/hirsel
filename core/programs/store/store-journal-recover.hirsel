@@ -117,8 +117,8 @@ fn recover_directory_prefix(d: Dir, id: StoreId, take prefix: DirectoryJournalPr
 }
 
 fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
-    take walk: journal.CaptureWalk, take initial: pager.JournalReplay) -> Result[
-    pager.JournalReplay, Error] waits {
+    take walk: journal.CaptureWalk, take initial: pager.JournalReplay, preview: Option[View[
+    pager.PreviewRead]]) -> Result[pager.JournalReplay, Error] waits {
     let journal.CaptureWalk(segments: take selected, torn_tail: torn_tail, ..) = take walk
     let mut segments = take selected
     let segment_count = list.len(segments)
@@ -149,8 +149,11 @@ fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
         let scanned = journal_scan(mut source, path, id, seq, 72, boundary, torn, mut replay,
             scoped fn(mut recovered_state: pager.JournalReplay, take event: format.JournalEvent) ->
             Result[(), Error] waits {
-            journal_apply(path, mut recovered_state, capture_directory_event(dir, id, deadline,
-                take event)?)
+            let ready = match preview {
+                Some(_) => directory_replay_event(dir, id, recovered_state, preview, take event)?,
+                None => capture_directory_event(dir, id, deadline, take event)?,
+            }
+            journal_apply(path, mut recovered_state, take ready)
         })
         let consumed = format.take_journal_file(take source)
         let mut file = take consumed

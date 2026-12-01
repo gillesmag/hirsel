@@ -108,9 +108,21 @@ pub fn open_read_only_pin(d: Dir, c: Clock, input: Opening, name: String) -> Res
     open_read_only_selected(d, c, input, Some(clone(name)))
 }
 
+/// Captures a Preview child Directory (§15.7). `archive` grants range reads
+/// of the parent's archive and nothing else: the capture and its Readers
+/// send GET requests only and write no hold, lease or head.
+pub fn open_read_only_preview(d: Dir, c: Clock, input: Opening, archive: std.object.Opener,
+    op_ms: u64) -> Result[ReadOnly, Error] waits {
+    capture_read_only(d, c, None, Some(view archive), op_ms, scoped fn(id: StoreId,
+        limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+        let plan = bind_recorded_directory(input, id, limits, quota)?
+        Ok((plan.resident_limit, plan.lock_poll_ns))
+    })
+}
+
 fn open_read_only_selected(d: Dir, c: Clock, input: Opening, take selection: Option[String]) ->
     Result[ReadOnly, Error] waits {
-    capture_read_only(d, c, take selection, scoped fn(id: StoreId, limits: types.LimitsRep,
+    capture_read_only(d, c, take selection, None, 0, scoped fn(id: StoreId, limits: types.LimitsRep,
         quota: u64) -> Result[(u64, u64), Error] {
         let plan = bind_recorded_directory(input, id, limits, quota)?
         Ok((plan.resident_limit, plan.lock_poll_ns))
@@ -118,13 +130,23 @@ fn open_read_only_selected(d: Dir, c: Clock, input: Opening, take selection: Opt
 }
 
 fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly, Error] waits {
+    read_only_funded(d, c, options, None, 0)
+}
+
+fn open_read_only_preview_funded(d: Dir, c: Clock, options: OpenPlan, archive: std.object.Opener,
+    op_ms: u64) -> Result[ReadOnly, Error] waits {
+    read_only_funded(d, c, options, Some(view archive), op_ms)
+}
+
+fn read_only_funded(d: Dir, c: Clock, options: OpenPlan, archive: Option[View[std.object.Opener]],
+    op_ms: u64) -> Result[ReadOnly, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
     failure_result_from_rep(object_writer.open_checks(options.group_commits, options.group_bytes,
         optional_limits_to_rep(options.limits)))?
-    capture_read_only(d, c, None, scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) ->
-        Result[(u64, u64), Error] {
+    capture_read_only(d, c, None, archive, op_ms, scoped fn(id: StoreId, limits: types.LimitsRep,
+        quota: u64) -> Result[(u64, u64), Error] {
         failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
             options.expect), store_key_to_rep(id)))?
         check_recorded_open_limits(options, limits, quota)?
@@ -132,14 +154,35 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
     })
 }
 
-fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], fund: scoped fn(StoreId,
-    types.LimitsRep, u64) -> Result[(u64, u64), Error]) -> Result[ReadOnly, Error] waits {
+// A Tiered store is captured like any other (§3.3b): its Cold pages stay
+// Cold, and the capture keeps the identity of the MANIFEST it read so that a
+// Reader can decide each Cold result against the directory (§13.5).
+fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], archive: Option[View[
+    std.object.Opener]], op_ms: u64, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64,
+    u64), Error]) -> Result[ReadOnly, Error] waits {
     let mut restarted = false
     loop {
         let (take raw, store, take page_record) = failure_result_from_rep(
             capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
         let (allowance, poll_ns) = fund(id, page_record.limits, page_record.streams_max)?
+        let held: Option[pager.PreviewRead] = match archive {
+            Some(opener) => {
+                let Some(origin) = page_record.origin else {
+                    return Error(Foreign)
+                }
+                Some(preview_source(opener, store, origin, op_ms)?)
+            },
+            None => None,
+        }
+        let preview: Option[View[pager.PreviewRead]] = match view held {
+            Some(source) => Some(view source),
+            None => None,
+        }
+        let origin = match preview {
+            Some(_) => page_record.origin,
+            None => None,
+        }
         let candidate = failure_result_from_rep(journal.capture_walk(d, store_key_to_rep(id),
             page_record.first_live, restarted))?
         let Some(take selected) = take candidate else {
@@ -154,10 +197,12 @@ fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], fund: sco
             restarted = false
             continue
         }
-        let mut initial = read_only_checkpoint(validate_page_manifest(d, id, take page_record)?,
-            None)?
+        let none = manifest.new_page_locations()
+        let validated = walk_directory_preview(d, id, take page_record, true, false,
+            manifest.SettledPacks(below: 0, locations: view none), preview)?
+        let mut initial = read_only_checkpoint(take validated, Some((store, std.sha256.hash(raw))))?
         initial.immutable = true
-        let captured = capture_scan(d, id, None, take walk, take initial)
+        let captured = capture_scan(d, id, None, take walk, take initial, preview)
         if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
             restarted = false
             continue
@@ -165,7 +210,11 @@ fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], fund: sco
         let replay = (take captured)?
         failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(
             journal.journal_account(replay))?, allowance))?
-        let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection))?
+        if let Some(source) = preview {
+            failure_result_from_rep(pager.preview_recheck(source))?
+        }
+        let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection, d,
+            origin))?
         return Ok(ReadOnly(inner: take inner))
     }
 }

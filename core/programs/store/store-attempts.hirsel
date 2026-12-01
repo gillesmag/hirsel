@@ -89,17 +89,25 @@ fn capture_pin_root(opened: u64, branch_id: u32, primary: pages.PageTree, bases:
 
 // The inventory a latched miss resolves through (§13.3 "A miss names its
 // source tree"): the primary's, or that of the tail base the miss named.
-fn capture_page_source(requests: Option[View[Sender[pager.TieredPagerMessage]]],
-    primary: pages.PageTree, bases: pages.TailBases, source: u64) -> Result[pager.TieredPageSource,
-    Error] {
+fn capture_page_source(requests: Option[View[Sender[pager.TieredPagerMessage]]], direct: Option[
+    View[pager.DirectPages]], primary: pages.PageTree, bases: pages.TailBases, source: u64) ->
+    Result[pager.TieredPageSource, Error] {
     if source == 0 {
-        return failure_result_from_rep(pager.tx_page_source(requests, primary))
+        return capture_tree_source(requests, direct, primary)
     }
     let Some(held) = view bases else {
         fail("store: a miss names a tail base its capture does not carry")
     }
     assert(source <= list.len(held))
-    failure_result_from_rep(pager.tx_page_source(requests, held[source - 1].roots.collections))
+    capture_tree_source(requests, direct, held[source - 1].roots.collections)
+}
+
+fn capture_tree_source(requests: Option[View[Sender[pager.TieredPagerMessage]]], direct: Option[
+    View[pager.DirectPages]], tree: pages.PageTree) -> Result[pager.TieredPageSource, Error] {
+    failure_result_from_rep(match direct {
+        Some(own) => pager.direct_page_source(own, tree),
+        None => pager.tx_page_source(requests, tree),
+    })
 }
 
 fn deliver_call_miss(db: Db, primary: pages.PageTree, bases: pages.TailBases,
@@ -113,7 +121,7 @@ fn deliver_call_miss(db: Db, primary: pages.PageTree, bases: pages.TailBases,
         Some(pager) => Some(view pager),
         None => None,
     }
-    let source = capture_page_source(requests, primary, bases, state.miss_source)?
+    let source = capture_page_source(requests, None, primary, bases, state.miss_source)?
     failure_result_from_rep(object_writer.serve_tiered_miss(source, clone(pins.root), state, sought,
         TieredPoint, None, mut pins, mut pending))
 }
@@ -291,8 +299,8 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
                     return Error(Missing("pin_bytes"))
                 }
                 let pager_link = read.reader_requests(r.inner)
-                let source = capture_page_source(pager_link, s.roots.collections, s.bases,
-                    state.miss_source)?
+                let source = capture_page_source(pager_link, read.reader_direct(r.inner),
+                    s.roots.collections, s.bases, state.miss_source)?
                 if let Error(problem) = object_writer.serve_tiered_miss(source, clone(pins.root),
                     state, sought, TieredPoint, Some(arc.share(grant)), mut pins, mut pending) {
                     return failure_result_from_rep(match view witness {

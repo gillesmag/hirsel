@@ -4,7 +4,7 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     failure_result_from_rep(manifest.disk_write_synced(path, "p-1",
         manifest.page_data_pack_vector()))?
     failure_result_from_rep(manifest.disk_write_synced(path, "p-2", page_list_pack_vector()))?
-    let validated = validate_page_manifest(path, id, take page_record)?
+    let validated = validate_directory_graph(path, id, take page_record, false)?
     {
         let Some(data_pack) = map.get(validated.inventory, 1u64) else {
             return Error(Foreign)

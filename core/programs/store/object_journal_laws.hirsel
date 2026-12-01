@@ -638,7 +638,7 @@ type RetentionFixture {
 fn retention_fixture(d: Dir, predecessor: history.HistoryHead) -> Result[RetentionFixture,
     Error] waits {
     let (id, take source) = read_page_manifest_file(d)?
-    let validated = validate_page_manifest(d, id, take source)?
+    let validated = validate_directory_graph(d, id, take source, false)?
     let manifest.ValidatedPageManifest(manifest: take initial, inventory: take inventory, ..) =
         take validated
     let mut page_record = take initial

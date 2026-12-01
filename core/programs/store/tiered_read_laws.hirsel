@@ -354,7 +354,8 @@ fn l62_read_replayed_point(source: pager.TieredPageSource, base: std.page.PagePt
     replay_tiered_op("j-1", mut tree, mut ids, mut account, before, put_op)?
     root.root_stamp = pages.tree_stamp(tree)
     let overlay_only = pager.TieredPageSource(pager: pager.share_page_requests(source),
-        packs: std.omap.new(), next_stamp: source.next_stamp, deadline: source.deadline)
+        direct: None, packs: std.omap.new(), next_stamp: source.next_stamp,
+        deadline: source.deadline)
     let Some(replayed) = l62_read_point_bytes(overlay_only, grant, root, tree, key)? else {
         fail("L62: a replay put did not answer without the Cold inventory")
     }
@@ -393,8 +394,8 @@ fn test_l62_pager_reads_replayed_points(d: Dir, tasks: Tasks) -> Result[(), Erro
         tasks, store_key_to_rep(owner), 0, PagerDirectory(fixtures), pager.TieredPagerFunding(
         queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 32 * 1048576, writer_pin_bytes: 0,
         pager_task_bytes: 1048576, cut_pins: false)))?
-    let source = pager.TieredPageSource(pager: Some(take pager_link), packs: take packs,
-        next_stamp: 41, deadline: 0)
+    let source = pager.TieredPageSource(pager: Some(take pager_link), direct: None,
+        packs: take packs, next_stamp: 41, deadline: 0)
     let checked = l62_read_replayed_point(source, base)
     let _ = take source
     let _ = result.unwrap(task.join(take worker))
@@ -450,8 +451,8 @@ fn test_l62_batch_error_follows_touch(d: Dir, tasks: Tasks) -> Result[(), Error]
         tasks, store_key_to_rep(owner), 1, PagerDirectory(fixtures), pager.TieredPagerFunding(
         queue_slots: DEFAULT_PAGER_QUEUE, cache_bytes: 4096, writer_pin_bytes: 0,
         pager_task_bytes: 1048576, cut_pins: false)))?
-    let source = pager.TieredPageSource(pager: Some(take pager_link), packs: take packs,
-        next_stamp: 51, deadline: 0)
+    let source = pager.TieredPageSource(pager: Some(take pager_link), direct: None,
+        packs: take packs, next_stamp: 51, deadline: 0)
     let checked = l62_check_batch_error_order(source, owner, base)
     let _ = take source
     let _ = result.unwrap(task.join(take worker))
@@ -922,8 +923,8 @@ fn test_l62_replayed_log_masks_cold_rows() -> Result[(), Error] waits {
     let (requests, receiver): (Sender[pager.TieredPagerMessage], Receiver[
         pager.TieredPagerMessage]) = channel.new(1)
     let _ = take receiver
-    let source = pager.TieredPageSource(pager: Some(take requests), packs: std.omap.new(),
-        next_stamp: ids, deadline: 0)
+    let source = pager.TieredPageSource(pager: Some(take requests), direct: None,
+        packs: std.omap.new(), next_stamp: ids, deadline: 0)
     let grant = arc.new(pager.TieredReaderGrant(store: store_key_to_rep(owner), opened: 1,
         pin_bytes: VALUE_LIMIT + 1048576))
     let root = pager.TieredPinRoot(domain: 1, branch: 0, generation: 1,

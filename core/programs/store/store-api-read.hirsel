@@ -122,9 +122,33 @@ pub fn follower_reader(f: Follower, pin_bytes: u64) -> Result[Reader, Error] wai
     Ok(take reading)
 }
 
-pub fn read_only_reader(source: ReadOnly, pin_bytes: u64) -> Result[Reader, Error] waits {
+/// A Reader over a read-only capture. It has no pager: a Cold page is read
+/// in the calling task and pinned on that task's limit, up to `pin_bytes`.
+pub fn read_only_reader(source: ReadOnly, pin_bytes: u64) -> Result[Reader, Error] {
+    if let Some(_) = read.read_only_preview(source.inner) {
+        return Error(Missing("preview archive"))
+    }
+    capture_reader(source, None, pin_bytes)
+}
+
+/// The Reader of a capture opened by `open_read_only_preview`. `archive` is
+/// the same read capability: a Cold page of a parent pack is one range GET.
+pub fn read_only_preview_reader(source: ReadOnly, archive: std.object.Opener, op_ms: u64,
+    pin_bytes: u64) -> Result[Reader, Error] waits {
+    let Some(origin) = read.read_only_preview(source.inner) else {
+        return Error(Foreign)
+    }
     let (id, _, _) = read.read_only_identity(source.inner)
-    open_reader(store_key_from_rep(id), 0, None, pin_bytes)
+    let held = preview_source(archive, id, origin, op_ms)?
+    capture_reader(source, Some(view held), pin_bytes)
+}
+
+fn capture_reader(source: ReadOnly, preview: Option[View[pager.PreviewRead]], pin_bytes: u64) ->
+    Result[Reader, Error] {
+    let (id, _, _) = read.read_only_identity(source.inner)
+    let input = read.ReaderInput(store: id, opened: 0, pin_bytes: pin_bytes)
+    wrap_reader(failure_result_from_rep(read.open_direct_reader(input, read.read_only_directory(
+        source.inner), preview, read.read_only_tiered(source.inner)))?)
 }
 
 pub fn staged_reader(source: Preparation, pin_bytes: u64) -> Result[Reader, Error] waits {
@@ -761,7 +785,12 @@ pub fn read_only_table[K, V](read_source: ReadOnly, take name: String, take key:
 
 pub fn read_only_get[K, V](read_source: ReadOnly, t: Table[K, V], key: K) -> Result[Option[V],
     Error] waits {
-    get(read_only_reader(read_source, 0)?, read_only_snapshot(read_source), t, key)
+    let pin_bytes = if read.read_only_tiered(read_source.inner) {
+        READER_PIN_MIN
+    } else {
+        0u64
+    }
+    get(read_only_reader(read_source, pin_bytes)?, read_only_snapshot(read_source), t, key)
 }
 
 pub fn read_only_snapshot(read_source: ReadOnly) -> Snapshot {

@@ -122,7 +122,7 @@ fn log_follow_capture(d: Dir, c: Clock, poll_ns: u64, deadline: u64,
         let initial = read_only_checkpoint(validate_store_manifest(d, id, take page_record)?, Some((
             store, key.manifest)))?
         let torn_tail = walk.torn_tail
-        let captured = capture_scan(d, id, replay_deadline, take walk, take initial)
+        let captured = capture_scan(d, id, replay_deadline, take walk, take initial, None)
         if let Error(_) = view captured {
             if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
                 restarted = false

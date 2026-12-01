@@ -11,12 +11,18 @@ pub fn tiered_replayed_row(tree: pages.PageTree, logical: Bytes) -> Option[View[
 }
 
 pub type TieredPageBackend = PagerTask(Sender[TieredPagerMessage]) | PagerDirect(Dir,
-    types.StoreKey) | NoPager
+    types.StoreKey) | PagerPreview(Dir, types.StoreKey, PreviewRead) | NoPager
 
 pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
-    match source.pager {
-        Some(requests) => PagerTask(channel.sender(requests)),
-        None => NoPager,
+    if let Some(requests) = source.pager {
+        return PagerTask(channel.sender(requests))
+    }
+    let Some(direct) = view source.direct else {
+        return NoPager
+    }
+    match direct.preview {
+        Some(held) => PagerPreview(direct.dir, direct.store, share_preview(held)),
+        None => PagerDirect(direct.dir, direct.store),
     }
 }
 
@@ -110,6 +116,16 @@ pub fn tx_page_source(pager: Option[View[Sender[TieredPagerMessage]]], tree: pag
     let Some(inventory) = view tree.paging else {
         fail("store: a Cold edge has no pack inventory")
     }
-    Ok(TieredPageSource(pager: Some(channel.sender(requests)), packs: std.omap.snapshot(
-        inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
+    Ok(TieredPageSource(pager: Some(channel.sender(requests)), direct: None,
+        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
+}
+
+// The source a pager-less capture's misses are served from (§3.3b).
+pub fn direct_page_source(direct: DirectPages, tree: pages.PageTree) -> Result[TieredPageSource,
+    types.Failure] {
+    let Some(inventory) = view tree.paging else {
+        fail("store: a Cold edge has no pack inventory")
+    }
+    Ok(TieredPageSource(pager: None, direct: Some(share_direct_pages(direct)),
+        packs: std.omap.snapshot(inventory.packs), next_stamp: inventory.next_stamp, deadline: 0))
 }
