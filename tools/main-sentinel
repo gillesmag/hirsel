@@ -65,10 +65,11 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 AGGREGATE = 'kind("rust_library|rust_binary", //:)'
 BOOTSTRAP = 64
-# A change to any of these since the last preparation reruns it; generated.stale()
-# covers the Cargo manifests and the Rust sources the generator reads.
-PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/|^tools/native-toolchain/|^tools/check_|^rust-toolchain\.toml$"
-                         r"|^third-party/|^\.buckconfig$)")
+# A change to any of these since the last preparation reruns it (config projections
+# and pins); generated.stale() covers the generator and everything it reads. A build
+# that still fails without a failed action is prepared and built once more.
+PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-toolchain/|^rust-toolchain\.toml$"
+                         r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
 REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{40})", re.M)
 
@@ -162,23 +163,31 @@ class Checkout:
         Without `targets`, the toolchain and then, when that is green, the Rust aggregate.
         `self.took` holds the seconds each step took."""
         head, self.took = self.git("rev-parse", "HEAD"), {}
-        started = time.monotonic()
-        if self.stale(prepared):
-            failed = self.prepare()
-            self.took["prepare"] = round(time.monotonic() - started)
-            if failed:
-                return "unknown", failed, [], None
-            prepared = head
+        fresh = self.stale(prepared)
+        while True:
+            if fresh:
+                started = time.monotonic()
+                failed = self.prepare()
+                self.took["prepare"] = round(time.monotonic() - started)
+                if failed:
+                    return "unknown", failed, [], None
+                prepared = head
+            state, errors, failed = self.groups(targets)
+            if state != "unknown" or fresh:
+                return state, errors, failed, prepared
+            fresh = True
+
+    def groups(self, targets):
         for name, group in ((("given", targets),) if targets else (("toolchain", [TARGET]), ("aggregate", None))):
             started = time.monotonic()
             group = self.aggregate() if group is None else group
             if group is None:
-                return "unknown", ["buck2 uquery of the Rust aggregate failed"], [], prepared
+                return "unknown", ["buck2 uquery of the Rust aggregate failed"], []
             state, errors, failed = self.buck(group) if group else ("green", [], [])
             self.took[name] = round(time.monotonic() - started)
             if state != "green":
-                return state, errors, failed, prepared
-        return "green", [], [], prepared
+                return state, errors, failed
+        return "green", [], []
 
     def buck(self, targets):
         self.scratch.mkdir(parents=True, exist_ok=True)
