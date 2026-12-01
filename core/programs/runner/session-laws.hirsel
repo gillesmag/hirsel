@@ -151,8 +151,9 @@ fn call_window_reclaim_zero() -> Result[(), String] {
 @test
 fn call_window_reclaim_conversion() -> Result[(), String] {
     let overflow =
-        b"operator.Settings(place_template: Some(Place(call_window: Some(CallWindow(reclaim_delay_ms: Some(18446744073710))))))"
-    // The clock is near its end: the delay must refuse on its range, before any deadline sum.
+        b"operator.Settings(place_template: Some(Place(keyed: Some(Keyed(recover_ms: Some(1))), call_window: Some(CallWindow(reclaim_delay_ms: Some(18446744073710))))))"
+    // The clock is near its end (recover_ms 1 keeps the keyed deadline in range): the delay must
+    // refuse on its range, before any deadline sum.
     match window_range(overflow, 18446744073708051615u64) {
         Some(operator.OutOfRange(key, value: 18446744073710u64, ..)) if key ==
             "place.call_window.reclaim_delay_ms" => Ok(()),
