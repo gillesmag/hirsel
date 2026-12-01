@@ -7,7 +7,7 @@ request, and in-tree that caller is `certs.present`, `certs.clear` and `certs.lo
 
 ## The credential grant
 
-```hirsel signatures dns_route53/route53
+```hirsel signatures dns_route53/dns_route53
 pub type Provider: send { hosted_zone: String, credentials: std.cred.Credentials, ttl: u32, poll_ms: u64 }
 pub fn share(p: Provider) -> Provider
 ```
@@ -26,7 +26,7 @@ which is where the global Route 53 endpoint signs.
 
 ## The step contract
 
-```hirsel signatures dns_route53/route53
+```hirsel signatures dns_route53/dns_route53
 pub fn call(p: Provider, op: Op, name: String, value: String) -> Call
 pub fn next(p: Provider, c: Call, clock: Clock) -> Next
 pub fn step(take c: Call, status: u16, take body: Bytes) -> Call

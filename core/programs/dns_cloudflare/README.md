@@ -8,7 +8,7 @@ nothing. The caller carries each request, and in-tree that caller is `certs.pres
 
 ## The credential grant
 
-```hirsel signatures dns_cloudflare/cloudflare
+```hirsel signatures dns_cloudflare/dns_cloudflare
 pub type Provider: send { zone_id: String, token: Secret, ttl: u32 }
 pub fn share(p: Provider) -> Provider
 ```
@@ -20,7 +20,7 @@ header, so its bytes never pass through this package.
 
 ## The step contract
 
-```hirsel signatures dns_cloudflare/cloudflare
+```hirsel signatures dns_cloudflare/dns_cloudflare
 pub fn call(p: Provider, op: Op, name: String, value: String) -> Call
 pub fn next(p: Provider, c: Call) -> Next
 pub fn step(take c: Call, status: u16, take body: Bytes) -> Call
