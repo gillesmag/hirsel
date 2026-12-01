@@ -45,6 +45,8 @@ from urllib.request import Request, urlopen
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "buck2"))
+from prepare import configure_test_executor
 from release_record import encode, sha
 
 HOME = Path.home()
@@ -202,6 +204,9 @@ def remote_identity():
     before = pool()
     if REMOTE_HOOK.is_file():
         run(REMOTE_HOOK, CHECKOUT, stderr=subprocess.DEVNULL)
+        # The hook rewrites the file without prepare.py's [test] section. Put it back now,
+        # so the builder's prepare.py finds the file it last wrote and keeps the daemon.
+        configure_test_executor(CHECKOUT)
     text = pool()
     files = [Path(value) for value in re.findall(r"^tls_(?:ca_certs|client_cert) = (\S+)$", text, re.M)]
     if len(files) != 2 or "[buck2_re_client]" not in text:
@@ -219,8 +224,11 @@ def ensure_builder():
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
     volumes = [f"--volume={path}:{path}" for path in (CHECKOUT, common, SHARE)]
     volumes += [f"--volume={path}:{path}:ro" for path in identity]
-    # The pool's CPU share of the unit (PLAN 5114 §D); the container is outside its cgroup.
-    spec = ["--init", "--network", "host", f"--user={os.getuid()}:{os.getgid()}", "--cpus=6",
+    # The build's whole CPU policy (PLAN 5114 §D). The container runs outside the unit's
+    # cgroup, so the unit's settings never reach it, and a nice value inside it only ranks
+    # the container's own processes. Six CPUs bound the parallel local actions; the fat-LTO
+    # dist link uses one.
+    spec =["--init", "--network", "host", f"--user={os.getuid()}:{os.getgid()}", "--cpus=6",
             "--cpu-shares=205", "--memory=24g", "--memory-swap=24g", *volumes,
             f"--tmpfs={BUILDER_TEMP}:rw,exec,size=16g,mode=1777", f"--env=HOME={SHARE / 'home'}",
             f"--env=CARGO_HOME={SHARE / 'cache/cargo'}", f"--env=XDG_CACHE_HOME={SHARE / 'cache/xdg'}",
@@ -242,7 +250,7 @@ def ensure_builder():
 def in_builder(*command, env=(), check=True, **kwargs):
     environment = [f"--env={name}={value}" for name, value in (("TMPDIR", BUILDER_TEMP), *env)]
     return subprocess.run(["docker", "exec", "--workdir", str(CHECKOUT), *environment, BUILDER,
-                           "nice", "-n", "19", *map(str, command)], check=check, **kwargs)
+                           *map(str, command)], check=check, **kwargs)
 
 
 # Qualification ---------------------------------------------------------------

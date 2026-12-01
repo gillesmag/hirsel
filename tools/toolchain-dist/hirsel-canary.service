@@ -5,10 +5,11 @@ Description=Build, qualify and publish a Hirsel canary of main
 
 [Service]
 Type=oneshot
+# These reach the host-side checks only. The build runs in the builder container,
+# outside this cgroup, under the CPU policy `canary` gives that container.
 Nice=19
 CPUWeight=20
 IOWeight=20
-CPUQuota=600%
 Environment=TMPDIR=/dev/shm/hirsel-canary
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
