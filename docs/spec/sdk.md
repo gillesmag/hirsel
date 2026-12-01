@@ -60,8 +60,8 @@ another transport implements `hirsel_client::live::Transport` and gives `Driver:
 function.
 
 The kernel crate holds a `tap` crate, `hirsel-client-tap`. It has a body, and the driver has its
-`install_tap` hook, only when both are compiled with `--cfg hirsel_tap`. A plain build contains
-neither. A recording and a repro are Rust values; the host serializes them.
+`install_tap` hook, only when both are compiled with the rustc setting `cfg hirsel_tap`. A plain
+build contains neither. A recording and a repro are Rust values; the host serializes them.
 
 ## 4. Generated code
 
