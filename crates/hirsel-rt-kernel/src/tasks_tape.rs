@@ -75,8 +75,9 @@ pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
         }
         let group = (*task).running.group.unwrap();
         use crate::recording::group::Turn;
-        // Nothing due: `turn` is the plain event, which every arm below passes.
-        if !(*task).running.latest_pair && !group.due() {
+        // Nothing due but a later dispatch's TURN: `turn` is the plain event
+        // or that dispatch, which every arm below passes.
+        if !(*task).running.latest_pair && !group.due_before_turn() {
             return;
         }
         if (*task).running.latest_pair {
@@ -266,7 +267,9 @@ impl Scheduler {
             }
             if let Some(group) = self.tape {
                 use crate::recording::group::Turn;
-                loop {
+                // No WAKE, CANCEL, DONE or OBSERVE is due while the next frame
+                // is later, or is the TURN of the dispatch after these inputs.
+                while group.due_before_turn() {
                     let turn = group.turn();
                     if phase == crate::tasks::host_input::WakePhase::Cancellation
                         && !matches!(turn, Turn::Cancel(_))

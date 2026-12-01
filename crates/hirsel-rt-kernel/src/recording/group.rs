@@ -20,6 +20,9 @@ pub trait Operations: Any + Sync {
     /// Whether a replay's poll has to read the stream at this event: until
     /// then `turn` is the plain event and no credit or retirement is due.
     fn due(&self, group: Group) -> bool;
+    /// `due`, for a poll that passes a `TURN` like the plain event: false
+    /// too while the next frame is the `TURN` of a dispatch still to come.
+    fn due_before_turn(&self, group: Group) -> bool;
     fn abort_corrupt(&self, group: Group);
     fn seal_deadlock(&self, group: Group) -> Result<(), Deadlock>;
     fn check(&self, group: Group) -> Result<(), Fault>;
@@ -27,6 +30,10 @@ pub trait Operations: Any + Sync {
     fn child(&self, group: Group) -> Group;
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool);
     fn turn(&self, group: Group) -> Turn;
+    /// A replay's dispatch, in one read: take the `TURN` due now if `select`
+    /// accepts its task. The replay fails on a `TURN` it refuses, and on a
+    /// `ready` task with no `TURN` due. False: no `TURN` was taken.
+    fn take_turn(&self, group: Group, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool;
     fn dispatch(&self, group: Group);
     /// The running task of `group` reached a slice end (MEM-30).
     fn slice(&self, group: Group);
@@ -72,6 +79,10 @@ impl Group {
 
     pub fn due(self) -> bool {
         self.owner.due(self)
+    }
+
+    pub fn due_before_turn(self) -> bool {
+        self.owner.due_before_turn(self)
     }
 
     pub fn abort_corrupt(self) {
@@ -127,6 +138,9 @@ impl Group {
     }
     pub fn turn(self) -> Turn {
         self.owner.turn(self)
+    }
+    pub fn take_turn(self, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool {
+        self.owner.take_turn(self, ready, select)
     }
     /// Record the dispatch of this task.
     pub fn dispatch(self) {

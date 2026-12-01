@@ -19,14 +19,19 @@ impl Pace {
     const REACHES: u64 = 1 << 30;
     /// The tape's chooser is FIFO.
     const FIFO: u64 = 1 << 29;
+    /// The replay's next frame is a `TURN` that no event has passed: until
+    /// the dispatcher takes it, `turn` is the plain event or its dispatch.
+    const TURN: u64 = 1 << 28;
     const SLACK: u32 = 18;
     const COMMITTED: u32 = 8;
     /// The largest slack and event count. A longer quiet stretch is
     /// published again when this much of it has passed.
     const SPAN: u64 = (1 << 10) - 1;
-    const REACHED: u64 = 0xff;
-    /// What locking leaves of a pace: its generation and chooser.
-    const CLOSE: u64 = !0 << Self::GENERATION | Self::FIFO;
+    /// The tape is a replay.
+    const REPLAY: u64 = 1 << 7;
+    const REACHED: u64 = 0x7f;
+    /// What locking leaves of a pace: its generation, chooser and mode.
+    const CLOSE: u64 = !0 << Self::GENERATION | Self::FIFO | Self::REPLAY;
 
     /// No tape: nothing counts and nothing is due.
     fn idle(generation: u32) -> Self {
@@ -69,13 +74,26 @@ impl Live {
         let events = self.fault.is_none() && self.schedule.chooser() != format::CHOOSER_COMMIT;
         let reaches = self.recording() || self.replaying();
         let fifo = self.schedule.chooser() == format::CHOOSER_FIFO;
+        let replay = self.mode == Mode::Replay;
         Pace(
             u64::from(generation) << Pace::GENERATION
                 | u64::from(events) * Pace::EVENTS
                 | u64::from(reaches) * Pace::REACHES
                 | u64::from(fifo) * Pace::FIFO
+                | u64::from(self.turn_ahead()) * Pace::TURN
+                | u64::from(replay) * Pace::REPLAY
                 | self.slack().min(Pace::SPAN) << Pace::SLACK,
         )
+    }
+
+    /// Whether this replay's next frame is a `TURN` at or after this event.
+    fn turn_ahead(&self) -> bool {
+        self.replaying()
+            && matches!(
+                self.replayer.as_ref().unwrap().lookahead,
+                Some(Frame::Turn { gap, .. })
+                    if self.schedule.last.checked_add(gap).is_some_and(|at| at >= self.schedule.events)
+            )
     }
 
     /// The events and take points a pace counted, as `commit` and `reach`
@@ -229,5 +247,16 @@ impl Cell {
     pub(super) fn pace_due(&self, generation: u32) -> bool {
         self.pace_of(generation)
             .is_some_and(|pace| pace.slack() == 0)
+    }
+
+    /// `pace_due`, for a poll that a `TURN` passes like the plain event.
+    pub(super) fn pace_due_before_turn(&self, generation: u32) -> bool {
+        self.pace_of(generation)
+            .is_some_and(|pace| pace.slack() == 0 && pace.0 & Pace::TURN == 0)
+    }
+
+    pub(super) fn pace_replay(&self, generation: u32) -> bool {
+        self.pace_of(generation)
+            .is_some_and(|pace| pace.0 & Pace::REPLAY != 0)
     }
 }

@@ -19,28 +19,25 @@ impl Scheduler {
         unsafe {
             if let Some(tape) = self.tape
                 && tape.replaying()
-                && tape.check().is_ok()
             {
-                use crate::recording::group::Turn;
-                if let Turn::Dispatch(id) = tape.turn() {
-                    let selected = if tape.fifo() {
+                let fifo = tape.fifo();
+                let mut selected = ptr::null_mut();
+                if tape.take_turn(first.is_some(), &mut |id| {
+                    let task = if fifo {
                         first
                             .and_then(|key| self.tasks.resolve(key))
                             .map_or(ptr::null_mut(), |task| task.as_ptr())
                     } else {
                         self.recorded_task(id)
                     };
-                    if selected.as_ref().is_some_and(|task| {
+                    selected = task;
+                    task.as_ref().is_some_and(|task| {
                         task.state == State::Ready
                             && task.running.group.is_some_and(|owner| owner.task == id)
-                    }) {
-                        tape.consume_input();
-                        self.runnable.remove(&mut self.tasks, (*selected).key);
-                        return selected;
-                    }
-                    tape.fail();
-                } else if first.is_some() {
-                    tape.fail();
+                    })
+                }) {
+                    self.runnable.remove(&mut self.tasks, (*selected).key);
+                    return selected;
                 }
             }
         }

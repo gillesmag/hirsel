@@ -91,6 +91,10 @@ impl Operations for Cell {
         self.pace_due(group.generation)
     }
 
+    fn due_before_turn(&self, group: Group) -> bool {
+        self.pace_due_before_turn(group.generation)
+    }
+
     fn abort_corrupt(&self, group: Group) {
         self.with(group.generation, |live| {
             live.abort_replay(Fault::Corrupt, 0)
@@ -190,9 +194,28 @@ impl Operations for Cell {
     fn slice(&self, group: Group) {
         self.with(group.generation, |live| live.schedule.sliced = true);
     }
+    fn take_turn(&self, group: Group, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool {
+        self.with(group.generation, |live| {
+            if live.mode != Mode::Replay || live.fault.is_some() {
+                return false;
+            }
+            match live.turn() {
+                Turn::Dispatch(task) if select(task) => {
+                    live.replayer.as_mut().unwrap().next().unwrap();
+                    live.schedule.sliced = false;
+                    live.schedule.last = live.schedule.events;
+                    return true;
+                }
+                Turn::Dispatch(_) => live.schedule_fault(None),
+                _ if ready => live.schedule_fault(None),
+                _ => {}
+            }
+            false
+        })
+        .unwrap_or(false)
+    }
     fn replaying(&self, group: Group) -> bool {
-        self.with(group.generation, |live| live.mode == Mode::Replay)
-            .unwrap_or(false)
+        self.pace_replay(group.generation)
     }
     fn fail(&self, group: Group, ready: Option<usize>) {
         self.with(group.generation, |live| live.schedule_fault(ready));

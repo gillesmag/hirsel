@@ -55,8 +55,9 @@ impl LangUnit {
     /// pump takes it. Its tasks' replay boundaries let them run on to their
     /// take points or parks, so the unit idles and pumps.
     pub(crate) fn take_due(&self) -> bool {
-        self.tape
-            .is_some_and(|group| group.replaying() && matches!(group.turn(), Turn::Take))
+        self.tape.is_some_and(|group| {
+            group.replaying() && group.due_before_turn() && matches!(group.turn(), Turn::Take)
+        })
     }
 }
 
