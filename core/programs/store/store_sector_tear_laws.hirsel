@@ -177,7 +177,8 @@ fn st_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: st
     if let Ok(()) = committed {
         return Late
     }
-    while let Ok(take receipt) = channel.try_receive(rx) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(take receipt) = channel.try_receive(rx) forever {
         if let Refused = receipt.outcome {
             if csim_journal_segment(receipt.path) && receipt.len != 0 {
                 return Hit(take receipt, take after)
@@ -207,7 +208,7 @@ fn st_sectors(runs: List[(u64, u64)]) -> List[u64] {
     let mut out: List[u64] = list.new()
     for (at, n) in runs {
         let mut s = at
-        while s < at + n {
+        while s < at + n limit at + n {
             list.push(mut out, s)
             s += std.sim.fs_disk.SECTOR
         }
@@ -509,7 +510,8 @@ fn nc_trial(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take image: st
     }
     let after = sim_disk_unmount(take d, take server)
     let mut faulted = false
-    while let Ok(take receipt) = channel.try_receive(rx) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(take receipt) = channel.try_receive(rx) forever {
         faulted = true
         if let Barrier(_) = receipt.outcome {
             if receipt.op == "sync_dir" && !cut_done {

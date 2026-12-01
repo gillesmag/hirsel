@@ -9,7 +9,8 @@ pub fn tiered_diff_overlay_spans(mut spans: List[(Bytes, Bytes)], tree: pages.Pa
     }
     let mut cursor = std.omap.range(overlay.entries, Included(types.copied(low)?), Excluded(
         types.copied(high)?))
-    while let Some((take key, _)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, _)) = std.omap.next(mut cursor) forever {
         let mut after = types.copied(key)?
         list.push(mut after, 0u8)
         pager.tiered_diff_push(mut spans, take key, take after, low, high)?
@@ -101,7 +102,8 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
         Some(replay) => std.omap.get(replay.collections, collection),
         None => None,
     }
-    while from < to {
+    // Unbounded: narrows a key range until it is empty.
+    while from < to forever {
         let nearest = {
             let mut cursor = if reverse {
                 std.omap.range_reverse(staged, Included(clone(from)), Excluded(clone(to)))
@@ -234,7 +236,8 @@ pub fn read_tiered_tail[C, T](input: TieredReadInput, base: pages.PageTree, base
             next_tail_row(input, base, base_source, id, old_tiered, empty, mut from, span.1)?
         }
         let mut new_row = next_tail_row(input, head, 0, id, new_tiered, staged, mut to, span.1)?
-        loop {
+        // Unbounded: merges two row streams until both end.
+        loop forever {
             let comparison = match view old_row {
                 Some((key, _)) => match view new_row {
                     Some((next_key, _)) => list.compare_bytes(key, next_key),
@@ -318,7 +321,7 @@ fn tail_spans(attempt: core.Cell[pager.TieredTouchSet], pins: Map[pager.TieredCa
     Result[List[(Bytes, Bytes)], types.Failure] {
     let mut left = pager.tiered_diff_root(base, prefix)
     let mut right = pager.tiered_diff_root(head, prefix)
-    loop {
+    loop limit pager.PAGE_LEVELS + 1 {
         pager.tiered_diff_drop_shared(mut left, mut right)
         let top = pager.tiered_diff_top(left, right)
         if top == 0 {
@@ -341,7 +344,8 @@ fn tail_spans(attempt: core.Cell[pager.TieredTouchSet], pins: Map[pager.TieredCa
     tiered_diff_overlay_spans(mut spans, base, id, low, high)?
     tiered_diff_overlay_spans(mut spans, head, id, low, high)?
     let mut cursor = std.omap.range(staged, Included(clone(low)), Excluded(clone(high)))
-    while let Some((take key, _)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, _)) = std.omap.next(mut cursor) forever {
         let after = pager.scan_page_after(key)?
         pager.tiered_diff_push(mut spans, take key, take after, low, high)?
     }

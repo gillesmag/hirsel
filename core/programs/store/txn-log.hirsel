@@ -89,7 +89,7 @@ fn staged_log_state[Event: inert + shareable + send](tx: TxState[Event], id: u32
         return Some(existing)
     }
     let mut layer = list.len(tx.below)
-    while layer > 0 {
+    while layer > 0 limit layer {
         layer -= 1
         if let Some(existing) = map.get(tx.below[layer].ops.logs, id) {
             return Some(existing)

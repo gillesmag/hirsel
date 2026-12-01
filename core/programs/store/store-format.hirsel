@@ -498,8 +498,8 @@ pub fn disk_fault(file: String, at: u64, why: types.WhyRep) -> types.Failure {
 
 pub const CLAIM_BYTES: u64 = 24
 
-pub fn page_edge_order(path: String, parent: page_layout.PagePtr, child: page_layout.PagePtr) -> Result[
-    (), types.Failure] {
+pub fn page_edge_order(path: String, parent: page_layout.PagePtr, child: page_layout.PagePtr) ->
+    Result[(), types.Failure] {
     if child.pack > parent.pack || (child.pack == parent.pack && child.offset >= parent.offset) {
         return Error(disk_fault(path, parent.offset, Order))
     }
@@ -510,7 +510,8 @@ pub const PACK_INDEX_LIMIT: u64 = 1048576 - 16
 
 pub fn history_number(mut key: String, n: u64) {
     let mut divisor = 10000000000000000000u64
-    while divisor > n && divisor > 1 {
+    // Unbounded: ends when the value runs out of digits.
+    while divisor > n && divisor > 1 forever {
         string.push_char(mut key, '0')
         divisor /= 10
     }

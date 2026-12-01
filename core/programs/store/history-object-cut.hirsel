@@ -93,7 +93,8 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
     let mut rows = take packs
     let mut depth = 0u8
     let mut layer_capacity = HISTORY_LOCATE_ROWS
-    while layer_capacity < list.len(rows) {
+    // Unbounded: doubles the layer capacity until it holds every row.
+    while layer_capacity < list.len(rows) forever {
         let Some(larger) = int.checked_mul(layer_capacity, HISTORY_LOCATE_ROWS) else {
             return Error(Limit(Ids))
         }
@@ -106,7 +107,7 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
         list.clear(mut workspace.compare)
         types.capacity(list.try_reserve(mut workspace.compare, 88 + 32 * HISTORY_LOCATE_ROWS))?
     }
-    while list.len(rows) > HISTORY_LOCATE_ROWS {
+    while list.len(rows) > HISTORY_LOCATE_ROWS limit list.len(rows) {
         let row_count = list.len(rows)
         let length = (row_count - 1) / HISTORY_LOCATE_ROWS + 1
         layer_capacity /= HISTORY_LOCATE_ROWS
@@ -116,7 +117,7 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
         })?
         let ctx = format.DiskContext(store: id, role: 8, seq)
         let mut first_index = 0u64
-        while first_index < row_count {
+        while first_index < row_count limit row_count {
             let remaining = (layer_capacity - list.len(parents) - 1) * HISTORY_LOCATE_ROWS
             let minimum_end = order.max(first_index + 1, int.saturating_sub(row_count, remaining))
             let (chunk, chunk_end) = match history_reusable_chunk(inherited, rows, first_index,
@@ -263,7 +264,7 @@ pub fn history_copy_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, 
 fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Upload, raw: Bytes,
     mut bodies: List[Bytes], width: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let mut at = 0u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let end = at + order.min(list.len(raw) - at, width)
         list.clear(mut bodies[0u64])
         list.append(mut bodies[0u64], list.slice(raw, at, end))
@@ -286,7 +287,8 @@ fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, 
     types.capacity(list.try_reserve(mut scratch, width))?
     let mut at = 0u64
     let mut tag: Option[std.object.ETag] = None
-    loop {
+    // Unbounded: fetches and compares a written object range by range.
+    loop forever {
         let end = at + order.min(width, length - at)
         list.clear(mut scratch)
         let (take fetched, take bytes_back) = if length == 0 {

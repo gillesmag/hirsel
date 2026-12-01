@@ -20,9 +20,11 @@
 pkg_v1.Package(
     name: "store",
     version: "1.0.0",
+    stated_loops: Some(true),
     charge: ChargeV1,
     sources: [
         ("page_layout.hirsel", "page_layout"),
+        ("page_layout-prefix.hirsel", "page_layout"),
         ("page_descriptor.hirsel", "page_descriptor"),
         ("page_inline.hirsel", "page_inline"),
         ("page_walk.hirsel", "page_walk"),

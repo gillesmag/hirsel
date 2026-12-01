@@ -110,7 +110,8 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
     let mut rows = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(
         2), Included(2)))
     let mut sum: u64 = 0
-    while let Some((_, v)) = result.unwrap(next(law_reader(rows.capture), mut rows)) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, v)) = result.unwrap(next(law_reader(rows.capture), mut rows)) forever {
         sum += v
     }
     if sum != 64 || typed_value(frozen, sh, 1) != 2 || typed_value(snapshot(db), sh, 1) != 99 {
@@ -121,7 +122,8 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
         let own = option.unwrap(fetch(tx, call_env.0, 1)?)
         let mut cursor = lookup(tx, call_env.1, Included(2), Included(2))?
         let mut total = own
-        while let Some((_, v)) = next_indexed(mut cursor)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((_, v)) = next_indexed(mut cursor)? forever {
             total += v
         }
         Ok(total)
@@ -531,7 +533,8 @@ fn collapse(k: u64, v: NewAccount) -> Result[Option[(u64, NewAccount)], Capacity
 fn bonus_order(s: Snapshot, ix: Index[u64, u64, NewAccount, ()]) -> Result[u64, Error] waits {
     let mut rows = find(law_reader(s), s, ix, Unbounded, Unbounded)?
     let mut keys = 0u64
-    while let Some((k, v)) = next(law_reader(rows.capture), mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = next(law_reader(rows.capture), mut rows)? forever {
         keys = keys * 10000 + k * 1000 + v.bonus
     }
     Ok(keys)

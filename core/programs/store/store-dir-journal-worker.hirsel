@@ -166,7 +166,7 @@ fn journal_write_oversized[S](mut segment: HostFile, block_at: u64, frame: Bytes
     let room = list.capacity(buffer)
     let mut at = block_at
     let mut consumed = 0u64
-    while consumed < list.len(frame) {
+    while consumed < list.len(frame) limit list.len(frame) {
         let width = order.min(room - list.len(buffer), list.len(frame) - consumed)
         list.append(mut buffer, list.slice(frame, consumed, consumed + width))
         journal_write_aligned(mut segment, at, mut buffer)?
@@ -241,7 +241,8 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
     // the configured count of smaller groups in a row (§3.3a Bulk).
     let mut small_groups = cadence_spec.small_groups
     let mut observation = take initial
-    loop {
+    // Unbounded: the directory journal worker's service loop.
+    loop forever {
         let mut next_message: Option[DirJournalMsg] = None
         let mut closing = false
         if groups != 0 {
@@ -288,7 +289,8 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             } else {
                 0u64
             }
-            while window - end < target / 2 {
+            // Unbounded: grows the read window until it covers the target.
+            while window - end < target / 2 forever {
                 match channel.try_receive(receive) {
                     Ok(take msg) => {
                         next_message = Some(take msg)
@@ -504,7 +506,8 @@ pub fn disk_new_segment(d: Dir, c: Clock, id: types.StoreKey, seq: u64, prev_end
         Ok((take path, take end_path, take header, take end_bytes))
     })?
     let mut file = manifest.disk_io(host.open(d, path, Direct))?
-    while !manifest.disk_io(host.try_lock(mut file))? {
+    // Unbounded: waits until the lock is free.
+    while !manifest.disk_io(host.try_lock(mut file))? forever {
         std.clock.sleep_ns(c, poll_ns)
     }
     list.copy_from_slice(mut creation, 0, journal)

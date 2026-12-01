@@ -98,7 +98,8 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
     let no_prefix: Bytes = list.new()
     let mut sampled: Option[u64] = None
     let mut encoded: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut encoded)
         let Some(_) = page_layout.cursor_next_key(mut ops, mut encoded, no_prefix) else {
             break

@@ -214,7 +214,8 @@ pub fn tiered_cache_evict(mut pager_cache: TieredCache) -> Result[bool, Capacity
 fn tiered_cache_room(mut pager_cache: TieredCache, extra: u64) -> Result[u64, Capacity] {
     tiered_cache_refresh_grants(mut pager_cache)
     tiered_cache_refresh_overlap(mut pager_cache)
-    loop {
+    // Unbounded: evicts or demotes one cache entry per round until room or empty.
+    loop forever {
         let available = pager_cache.shared_bytes - pager_cache.reader_reserved -
             pager_cache.overlap_bytes - pager_cache.cached_bytes
         if available >= extra || !tiered_cache_evict(mut pager_cache)? {

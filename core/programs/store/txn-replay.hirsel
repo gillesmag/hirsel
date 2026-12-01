@@ -79,7 +79,8 @@ pub fn journal_apply_ops(file: String, mut ids: u64, mut tree: pages.PageTree, o
                 return Error(format.disk_fault(file, 0, Malformed))
             }
             let (kind, tiered_descriptor, row_count) = {
-                let Some(descriptor) = page_layout.lookup(tree.root, list.slice(op.key, 0, 4)) else {
+                let Some(descriptor) = page_layout.lookup(tree.root, list.slice(op.key, 0,
+                    4)) else {
                     return Error(format.disk_fault(file, 0, Malformed))
                 }
                 pager.journal_collection_descriptor(descriptor)
@@ -210,7 +211,8 @@ pub fn replay_overlay_trim(mut overlay: Arc[pages.ReplayOverlay], path: String, 
             let mut cursor = std.omap.range(overlay.entries, Included(clone(suffix_key)), Excluded(
                 pager.log_key(collection, end)?))
             let mut n = 0u64
-            while let Some((key, row)) = std.omap.next(mut cursor) {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some((key, row)) = std.omap.next(mut cursor) forever {
                 let ReplayPut(value) = view row.now else {
                     return Error(format.disk_fault(path, at, Malformed))
                 }
@@ -252,8 +254,8 @@ pub fn replay_tiered_op(file: String, mut tree: pages.PageTree, mut next_stamp: 
     Result[(), types.Failure] {
     let id: u32 = list.word_be(op.key, 0)
     let (take ready_root, take next_branch_overlay, following_stamp, total) =
-        manifest.disk_allocation(scoped fn() -> Result[(Arc[page_layout.Page], Arc[pages.ReplayBranch],
-        u64, u64), types.Failure] {
+        manifest.disk_allocation(scoped fn() -> Result[(Arc[page_layout.Page], Arc[
+        pages.ReplayBranch], u64, u64), types.Failure] {
         let previous = match tree.replay {
             Some(existing) => arc.share(existing),
             None => arc.new(pages.ReplayBranch(collections: std.omap.new(), fork_time: None, ids: 0,

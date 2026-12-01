@@ -80,7 +80,7 @@ pub fn tail_bytes(from: Dir, id: types.StoreKey, terminal: u64, end: u64, final_
     let mut total = 0u64
     let mut seq = terminal
     let mut start = end
-    loop {
+    loop limit int.saturating_sub(final_seq, seq) + 1 {
         let boundary = segment_boundary(from, id, seq, final_seq, final_end)?
         if boundary < start {
             return Error(format.disk_fault(manifest.journal_path(seq, "")?, start, Truncated))
@@ -116,7 +116,7 @@ fn append_export_range(from: Dir, to: Dir, name: String, low: u64, high: u64) ->
     let mut output = manifest.disk_io(host.open(to, name, Append))?
     let mut chunk: Bytes = list.with_capacity(65536)
     let mut at = low
-    while at < high {
+    while at < high limit high {
         list.clear(mut chunk)
         let read_size = manifest.disk_io(host.read_at(mut input, at, mut chunk))?
         if read_size == 0 {
@@ -195,7 +195,7 @@ pub fn object_export_copy(plan: ObjectExportCopy, to: Dir, id: types.StoreKey, t
             continue
         }
         let mut at = 112u64
-        while at < item.len {
+        while at < item.len limit item.len {
             let frame = deploy_result(manifest.disk_frame_bytes(key, remote, raw, at))?
             if frame.kind == 0x0090 || frame.kind == 0x00C0 {
                 return Error(Store(format.disk_fault(key, at, Malformed)))
@@ -220,7 +220,7 @@ pub fn copy_tail(from: Dir, to: Dir, id: types.StoreKey, terminal: u64, end: u64
     last_end: u64) -> Result[u64, DeployFailure] waits {
     let mut total = 0u64
     let mut seq = terminal
-    loop {
+    loop limit int.saturating_sub(last_seq, seq) + 1 {
         let path = scratch_result(types.capacity(manifest.disk_path("j-", seq, "")))?
         let boundary = scratch_result(segment_boundary(from, id, seq, last_seq, last_end))?
         if seq == terminal {

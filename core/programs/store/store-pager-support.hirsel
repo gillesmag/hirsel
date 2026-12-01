@@ -44,7 +44,8 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], 
     types.Failure] waits {
     let mut pages = 0u64
     let mut cursor = page_layout.cursor_open(arc.share(installed), None, true, false)
-    while pages < budget {
+    // Unbounded: spends a page budget that skipped entries do not charge.
+    while pages < budget forever {
         let Some(row) = page_layout.cursor_next(mut cursor) else {
             break
         }
@@ -56,7 +57,8 @@ pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], 
             row.value), mut queue, mut pages)?
     }
     let mut at = 0u64
-    while pages < budget && at < list.len(queue.added) {
+    // Unbounded: spends a page budget that skipped entries do not charge.
+    while pages < budget && at < list.len(queue.added) forever {
         if !map.contains(moving, next_seq + at) {
             let row: manifest.DeferredFree = clone(queue.added[at])
             drain_queue_row(cut, next_seq + at, 0, row, mut queue, mut pages)?

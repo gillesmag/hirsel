@@ -413,8 +413,9 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
     }
     if pages.collection_descriptor(desc).residency == ResidentMemory {
         let mut rows = deploy_result(byte_cursor(tree, Included(low), high))?
+        // Unbounded: walks a cursor until its rows run out.
         while let Some((take logical, raw)) = deploy_result(failure_result_from_rep(
-            catalog.next_bytes(mut rows)))? {
+            catalog.next_bytes(mut rows)))? forever {
             list.push(mut base, (clone(list.slice(logical, 4, list.len(logical))), deploy_result(
                 failure_result_from_rep(types.copied(raw)))?))
         }
@@ -430,7 +431,8 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
     }))?
     let root = txn.tiered_pin_root(open_number(db), 0u32, tree)
     let mut from = low
-    loop {
+    // Unbounded: reads a span row by row until it is exhausted.
+    loop forever {
         let backend: pager.TieredPageBackend = match pager.pager_requests(db.pager) {
             Some(sender) => PagerTask(channel.sender(sender)),
             None => PagerDirect(deploy_result(log_directory(db))?, store_key_to_rep(db.store)),

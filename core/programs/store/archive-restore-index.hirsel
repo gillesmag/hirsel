@@ -44,7 +44,7 @@ fn restore_append_intervals(mut out: List[format.ArchiveIntervalRep], incoming: 
     format.ArchiveIntervalRep], floor: format.ArchiveBaseRowRep, kind: u8) -> Result[(),
     types.Failure] {
     let mut i = list.len(incoming)
-    while i > 0 {
+    while i > 0 limit i {
         i -= 1
         let iv = view incoming[i]
         if iv.through.gen < floor.base_ordinal {
@@ -93,7 +93,7 @@ pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHe
     }
     restore_append_intervals(mut intervals, head.intervals, floor, head.source_kind)?
     let mut cursor = tail
-    loop {
+    loop limit tail.ordinal - stop + 1 {
         let page = archive_index_page(mut sink, head.store, head.incarnation, head.source_kind,
             cursor, budget)?
         restore_append_intervals(mut intervals, page.spilled_intervals, floor, head.source_kind)?

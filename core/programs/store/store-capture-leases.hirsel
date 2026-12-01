@@ -67,7 +67,7 @@ fn capture_at(disk: DiskState, primary: pages.PageTree, bases: pages.TailBases, 
 
 fn prune_captures(mut held: List[HeldCapture], now: u64) {
     let mut k = 0u64
-    while k < list.len(held) {
+    while k < list.len(held) limit list.len(held) {
         let ended = now >= held[k].token.deadline || match arc.with_unique(mut held[k].token, fn(
             mut _token: pages.CaptureLease) {}) {
             Some(()) => true,
@@ -91,7 +91,7 @@ fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64
     let mut generations = 1u64
     let mut previous = capture.token.generation
     let mut k = list.len(active)
-    while k != 0 {
+    while k != 0 limit k {
         k -= 1
         if active[k].token.generation != previous {
             previous = active[k].token.generation
@@ -102,7 +102,8 @@ fn register_capture(mut active: List[HeldCapture], take input: (HeldCapture, u64
     if generations > limit {
         let oldest = active[0u64].token.generation
         let next_floor = arc.new(pages.LeaseFloor(generation: int.saturating_add(oldest, 1u64)))
-        while list.len(active) != 0 && active[0u64].token.generation == oldest {
+        while list.len(active) != 0 && active[0u64].token.generation == oldest limit list.len(
+            active) {
             let _ = list.remove(mut active, 0)
         }
         return Some(take next_floor)

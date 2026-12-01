@@ -10,7 +10,7 @@ fn history_apply_entry(domain: core.Cell[u64], mut client: std.object.Client, de
     }
     let mut at = 112u64
     let mut frames = 0u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let current = failure_result_from_rep(manifest.disk_frame_bytes(path, ctx, raw, at))?
         if current.kind == 0x0090 || current.kind == 0x00C0 {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))

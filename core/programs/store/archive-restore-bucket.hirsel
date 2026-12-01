@@ -33,7 +33,8 @@ fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u6
     Error] waits {
     let mut batch: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
     let mut after = string.new()
-    loop {
+    // Unbounded: object listing pages until the bucket reports no more.
+    loop forever {
         list.clear(mut batch)
         let page = std.object.list(mut dst, mut batch, "", after, due) ?=> Remote
         let mut name = string.new()

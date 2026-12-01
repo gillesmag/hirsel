@@ -31,7 +31,8 @@ fn tiered_changes(r: Reader, a: Snapshot, b: Snapshot, take lo: Option[Bytes], h
     limits: Option[Limits]) -> Result[ChangeOutput, Error] waits {
     let mut out = change_output(limits)
     let mut low = take lo
-    loop {
+    // Unbounded: reads changes part by part until the span is done.
+    loop forever {
         let part = disk_allocation(scoped fn() -> Result[ChangeOutput, Error] {
             let mut part = read.change_output(out.limits, change_row, trimmed_span)
             part.remaining = out.remaining
@@ -106,7 +107,8 @@ fn tiered_span_changes(r: Reader, a: Snapshot, b: Snapshot, mut out: ChangeOutpu
         types.copied(low))?, done: !diff.before, visited: 0)
     let mut right = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
         types.copied(low))?, done: !diff.after, visited: 0)
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         tiered_diff_fill(ReaderPages(view r), a, diff.id, mut left, high)?
         tiered_diff_fill(ReaderPages(view r), b, diff.id, mut right, high)?
         let old_key: Option[View[Bytes]] = if left.at < list.len(left.rows) {
@@ -170,7 +172,7 @@ fn tiered_diff_spans(via: TieredDiffPages, a: Snapshot, b: Snapshot, diff: pager
     }
     let mut left = pager.tiered_diff_root(a.roots.collections, key)
     let mut right = pager.tiered_diff_root(b.roots.collections, key)
-    loop {
+    loop limit pager.PAGE_LEVELS + 1 {
         pager.tiered_diff_drop_shared(mut left, mut right)
         let top = pager.tiered_diff_top(left, right)
         if top == 0 {
@@ -294,7 +296,8 @@ fn tiered_diff_fill(via: TieredDiffPages, s: Snapshot, id: u32, mut side: pager.
 // reads again; one row is the least it asks for.
 fn tiered_diff_batch(via: TieredDiffPages, s: Snapshot, id: u32, low: Bytes, high: Bytes,
     mut limit: u64) -> Result[List[(Bytes, Arc[Bytes])], Error] waits {
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let read = snapshot_collection_rows(via, s, id, low, high, limit)
         match take read {
             Error(Full(Cache(_))) if limit > 1 && tiered_diff_direct(via) => {
@@ -361,7 +364,8 @@ fn snapshot_collection_rows(via: TieredDiffPages, s: Snapshot, id: u32, low: Byt
                     key))
                 let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
                 let mut start = failure_result_from_rep(types.copied(low))?
-                while list.len(rows) < limit {
+                // Unbounded: runs until its data-dependent condition fails.
+                while list.len(rows) < limit forever {
                     let Some((take row_key, take value)) = failure_result_from_rep(
                         pager.tiered_span_collection(attempt, visible, s.roots.collections, edge,
                         slot_descriptor, id, start, high))? else {
@@ -378,7 +382,8 @@ fn snapshot_collection_rows(via: TieredDiffPages, s: Snapshot, id: u32, low: Byt
         let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
         let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
             types.copied(low))?), high)?
-        while list.len(rows) < limit {
+        // Unbounded: runs until its data-dependent condition fails.
+        while list.len(rows) < limit forever {
             let Some((take row_key, take value)) = failure_result_from_rep(catalog.next_bytes(
                 mut cursor))? else {
                 break

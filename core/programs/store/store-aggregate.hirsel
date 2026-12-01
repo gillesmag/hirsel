@@ -96,7 +96,7 @@ pub fn totals_bytes(encoding: GroupFormat, members: u64, sum: u64) -> Result[Byt
                 list.put_word_le(mut raw, sum)
             } else {
                 let mut mask = sum
-                while mask != 0 {
+                while mask != 0 limit int.widen(int.count_ones(mask)) {
                     list.push(mut raw, int.truncate(int.trailing_zeros(mask)))
                     mask = mask & (mask - 1)
                 }

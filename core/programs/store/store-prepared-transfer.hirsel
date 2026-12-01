@@ -50,8 +50,9 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
                 built_roots.collections, desc.id)))?
             let mut row_total = 0u64
             let mut checksum = std.check.start()
+            // Unbounded: walks a cursor until its rows run out.
             while let Some((key, value)) = deploy_result(failure_result_from_rep(catalog.next_bytes(
-                mut cursor)))? {
+                mut cursor)))? forever {
                 deploy_result(failure_result_from_rep(transfer.checksum_row(mut checksum, key,
                     value)))?
                 row_total += 1
@@ -108,8 +109,9 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
         } else {
             let mut rows = deploy_result(failure_result_from_rep(transfer.entries_of(
                 built_roots.collections, desc.id)))?
+            // Unbounded: walks a cursor until its rows run out.
             while let Some((take key, value)) = deploy_result(failure_result_from_rep(
-                catalog.next_bytes(mut rows)))? {
+                catalog.next_bytes(mut rows)))? forever {
                 let row = transfer.PreparedRow(key: take key, value: deploy_result(
                     failure_result_from_rep(types.copied(value)))?)
                 scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file,

@@ -155,7 +155,8 @@ fn claim_fill_tiered_fixture(mut db: Db, rows: Table[u64, Bytes], key: u64, widt
 fn claim_fill_reopen_room(mut db: Db, rows: Table[u64, Bytes], room: u64) -> Result[(),
     Error] waits {
     let mut key = 0u64
-    while accounts(db).logical + 8 * history.MIB + manifest.PAGE_LIMIT < room {
+    // Unbounded: fills the fixture until the room runs out.
+    while accounts(db).logical + 8 * history.MIB + manifest.PAGE_LIMIT < room forever {
         claim_fill_tiered_fixture(mut db, rows, key, 8 * history.MIB)?
         key += 1
     }
@@ -915,7 +916,7 @@ fn claim_reserve_run(mut db: Db, rows: Table[u64, Bytes], take completion: Compl
         // Rows of at most 64 KiB from key 1000, input.1 value bytes in all.
         let mut left = input.1
         let mut slot = 1000u64
-        while left > 0 {
+        while left > 0 limit left {
             let chunk = order.min(left, 65536)
             let mut data: Bytes = list.with_capacity(chunk)
             list.fill(mut data, chunk, 9u8)
@@ -937,7 +938,8 @@ fn claim_reserve_fill(mut db: Db, rows: Table[u64, Bytes], c: Clock, first_slot:
     for band in 0u64 .. 4u64 {
         let width = widths[band]
         let mut room = true
-        while room {
+        // Unbounded: fills the fixture until the room runs out.
+        while room forever {
             let prepared = append_transaction_at(mut db, 0, host.wall_ms(c), None, keep, scoped fn(
                 mut tx: Tx) -> Result[(), Error] {
                 let mut data: Bytes = list.with_capacity(width)

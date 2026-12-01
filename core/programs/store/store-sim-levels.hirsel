@@ -115,7 +115,7 @@ fn level_released(name: String, holds: List[LevelHold], events: List[LevelEvent]
 fn level_sample(mut opens: List[object_writer.LevelOpen], holds: List[LevelHold], mut events: List[
     LevelEvent], clock: Clock) {
     let mut i = 0u64
-    while i < list.len(opens) {
+    while i < list.len(opens) limit list.len(opens) {
         if let Error(Closed) = channel.try_receive(opens[i].lifetime) {
             let _ = list.swap_remove(mut opens, i)
         } else {
@@ -124,7 +124,8 @@ fn level_sample(mut opens: List[object_writer.LevelOpen], holds: List[LevelHold]
     }
     // A barrier may release a held level on an earlier open in this pass.
     let mut changed = true
-    while changed {
+    // Unbounded: repeats until a pass changes nothing.
+    while changed forever {
         changed = false
         let n = list.len(opens)
         for slot_index in 0u64 .. n {
@@ -180,7 +181,8 @@ fn level_world_loop(take input: LevelStart) -> List[LevelEvent] waits {
     let _ = channel.try_send(input.ready, ())
     let mut opens: List[object_writer.LevelOpen] = list.new()
     let mut events: List[LevelEvent] = list.new()
-    while let Ok(take command) = channel.receive(input.commands) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take command) = channel.receive(input.commands) forever {
         level_sample(mut opens, input.holds, mut events, input.clock)
         match take command {
             WakeLevels => (),

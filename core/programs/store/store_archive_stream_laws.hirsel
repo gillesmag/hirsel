@@ -281,7 +281,7 @@ fn residency_hold_price(report: std.sim.s3.Report, a: pages.HistoryRef, b: pages
         fail("no shared pack in the archive budget fixture")
     }
     let mut link = b
-    while link.seq > a.seq {
+    while link.seq > a.seq limit int.saturating_sub(link.seq, a.seq) {
         let key = residency_hold_name("e-", link)
         let Some(member) = map.get(report.objects, key) else {
             fail(clone(key))
@@ -451,7 +451,8 @@ fn residency_archive_eraser(d: Dir, mut db: Db, mut sink: std.object.Client, b: 
     let id = store_key_to_rep(db.store)
     let due = std.object.deadline_after_ms(sink, DF_OP_MS)
     let (take old_head, tag) = preview_head(mut sink, db.store, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, EachRequest(DF_OP_MS)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, EachRequest(
+        DF_OP_MS)))?
     let rows = restore_base_rows(mut sink, old_head, idx, DF_OP_MS)?
     let floor = expiry_select(rows, KeepFromBase(b.seq), None)?
     if floor.base_ordinal != b.seq {

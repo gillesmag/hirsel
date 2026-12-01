@@ -20,7 +20,7 @@ fn capture_chunk_at(mut file: HostFile, path: String, mut source: CaptureChunk, 
     source.base = at
     let width = order.min(format.REPLAY_CHUNK_BYTES, source.end - at)
     source.raw = manifest.disk_read_buffer(width)?
-    while list.len(source.raw) < width {
+    while list.len(source.raw) < width limit width {
         format.check_journal_deadline(source.deadline)?
         let off = at + list.len(source.raw)
         if manifest.disk_io(host.read_at(mut file, off, mut source.raw))? == 0 {
@@ -36,7 +36,7 @@ fn capture_prefix(mut file: HostFile, path: String, mut source: CaptureChunk, at
         return Error(format.disk_fault(path, at, Truncated))
     }
     let mut raw = manifest.disk_read_buffer(size)?
-    while list.len(raw) < size {
+    while list.len(raw) < size limit size {
         let start = capture_chunk_at(mut file, path, mut source, at + list.len(raw))?
         let width = order.min(size - list.len(raw), list.len(source.raw) - start)
         list.append(mut raw, list.slice(source.raw, start, start + width))
@@ -65,7 +65,7 @@ fn capture_read_frame(mut file: HostFile, path: String, mut source: CaptureChunk
     let mut check = types.capacity(format.disk_check_start(ctx, at, head))?
     let end = at + 16 + frame.size
     let mut offset = at + 16
-    while offset < end {
+    while offset < end limit end {
         let start = capture_chunk_at(mut file, path, mut source, offset)?
         let width = order.min(end - offset, list.len(source.raw) - start)
         std.check.add(mut check, source.raw, start, start + width)
@@ -100,7 +100,7 @@ pub fn capture_scan_frames[S](mut file: HostFile, id: types.StoreKey, seq: u64,
         2, Some(seq), Some(id))?
     let mut at = 72u64
     let mut frames = 0u64
-    while at < end {
+    while at < end limit end {
         let frame = match capture_read_frame(mut file, path, mut source, header.context, limits, at,
             keep) {
             Ok(take good) => take good,

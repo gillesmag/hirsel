@@ -283,8 +283,8 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 fn install_cold_companion(mut roots: pages.Roots, stamp: u64) -> Result[(), Error] {
     let warm_key = failure_result_from_rep(catalog.prefix(1))?
     let (take resident_root, take resident_descriptor) = {
-        let Some((warm_root, warm_descriptor)) = page_layout.collection_entry(roots.collections.root,
-            warm_key) else {
+        let Some((warm_root, warm_descriptor)) = page_layout.collection_entry(
+            roots.collections.root, warm_key) else {
             return Error(Missing("warm fixture root"))
         }
         (arc.share(warm_root), failure_result_from_rep(types.copied(warm_descriptor))?)
@@ -306,8 +306,8 @@ fn install_cold_companion(mut roots: pages.Roots, stamp: u64) -> Result[(), Erro
     list.push(mut slots, ColdPage(cold))
     let image = failure_result_from_rep(pages.page_result(page_layout.encode(descriptors, 0, stamp,
         CollectionMap)))?
-    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
-        take slots, list.new())))?
+    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(
+        take image, take slots, list.new())))?
     Ok(())
 }
 
@@ -490,10 +490,11 @@ fn batch_law_compare(candidate: pages.PageTree, oracle: pages.PageTree) -> Resul
         batch_law_bounds(got, None, None)?
         let mut a = page_layout.cursor_open(want, None, true, false)
         let mut b = page_layout.cursor_open(got, None, true, false)
-        while let Some(row) = page_layout.cursor_read(mut a, scoped fn(key: Bytes, value: Bytes) -> (
-            Bytes, Bytes) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(row) = page_layout.cursor_read(mut a, scoped fn(key: Bytes, value: Bytes) ->
+            (Bytes, Bytes) {
             (clone(key), clone(value))
-        }) {
+        }) forever {
             let equal = page_layout.cursor_read(mut b, scoped fn(key: Bytes, value: Bytes) -> bool {
                 key == row.0 && value == row.1
             })
@@ -606,8 +607,8 @@ fn source_layout_witness(outlined: bool) -> Result[(), Error] {
         if !outlined {
             let left = option.unwrap(page_layout.child(actual, 0))
             let right = option.unwrap(page_layout.child(actual, 1))
-            if page_layout.count(page_layout.image_of(left)) != 3 || page_layout.count(page_layout.image_of(
-                right)) != 2 {
+            if page_layout.count(page_layout.image_of(left)) != 3 || page_layout.count(
+                page_layout.image_of(right)) != 2 {
                 return Error(Missing("five-row source separator layout"))
             }
         }
@@ -719,8 +720,8 @@ fn batch_law_collection_edits(ops: pages.DataRows, order: format.DataOrder, id: 
             Some(SealedChunk(chunk)) => Some(BatchShared(arc.share(chunk.stored))),
             None => None,
         }
-        list.push(mut edits, page_layout.BatchEdit(key: clone(list.slice(op.key, 4, list.len(op.key))),
-            value: take value, prior: None))
+        list.push(mut edits, page_layout.BatchEdit(key: clone(list.slice(op.key, 4, list.len(
+            op.key))), value: take value, prior: None))
     }
     Ok(take edits)
 }
@@ -777,8 +778,8 @@ fn batch_law_join() -> Result[(), Error] {
     let mut rebuilt = arc.share(base)
     let mut edited_ids = ids
     let mut rebuilt_ids = ids
-    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut edited, thinned, 1024,
-        mut edited_ids)))?
+    failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut edited, thinned,
+        1024, mut edited_ids)))?
     failure_result_from_rep(pages.page_result(page_layout.rebuild_sorted_batch(mut rebuilt, thinned,
         1024, mut rebuilt_ids)))?
     if edited_ids != rebuilt_ids || page_layout.count(page_layout.image_of(rebuilt)) != leaves - 1 {
@@ -823,8 +824,8 @@ fn batch_law_3152() -> Result[(), Error] {
     failure_result_from_rep(txn.materialize_ordered_rows(mut inserted, ops, order, false, first,
         mut draw))?
     failure_result_from_rep(pages.canonical_tree(mut inserted))?
-    let collection = option.unwrap(page_layout.collection_child(inserted.root, failure_result_from_rep(
-        catalog.prefix(1))?))
+    let collection = option.unwrap(page_layout.collection_child(inserted.root,
+        failure_result_from_rep(catalog.prefix(1))?))
     let (_, descriptor) = option.unwrap(page_layout.collection_entry(inserted.root,
         failure_result_from_rep(catalog.prefix(1))?))
     let leaf = list.capacity(page_layout.payload(page_layout.image_of(collection)))
@@ -967,8 +968,8 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
             let previous = arc.share(rebuilt[c])
             failure_result_from_rep(pages.page_result(page_layout.apply_sorted_batch(mut edited[c],
                 edits, 1024, mut edited_ids)))?
-            failure_result_from_rep(pages.page_result(page_layout.rebuild_sorted_batch(mut rebuilt[c],
-                edits, 1024, mut rebuilt_ids)))?
+            failure_result_from_rep(pages.page_result(page_layout.rebuild_sorted_batch(
+                mut rebuilt[c], edits, 1024, mut rebuilt_ids)))?
             if edited_ids != rebuilt_ids {
                 return Error(Missing("in-place batch stamp draws"))
             }

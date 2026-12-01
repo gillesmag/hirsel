@@ -16,7 +16,8 @@ type JournalIdleTimer: send {
 }
 
 fn journal_idle_timer(take timer: JournalIdleTimer) waits {
-    while let Ok(()) = channel.receive(timer.requests) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(()) = channel.receive(timer.requests) forever {
         std.clock.sleep_ns(timer.clock, timer.interval_ns)
         if let Error(_) = channel.send(timer.journal, IdleCheck) {
             return

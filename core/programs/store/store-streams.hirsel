@@ -574,7 +574,8 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
     let at = keyed_time(db)
     let floor = stream_control(db)?.expiry_floor
     let mut rows = page_layout.cursor_open(roots.streams.root, None, true, false)
-    while let Some(row) = page_layout.cursor_next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(row) = page_layout.cursor_next(mut rows) forever {
         let Some(name) = format.parse_stream_key(row.key) else {
             continue
         }
@@ -608,7 +609,8 @@ pub fn assess_replies(db: Db, declarations: Map[Bytes, u64]) -> Result[ReplyAsse
     if list.len(roots.keyed) != 0 {
         let slot: u64 = int.widen(format.CLAIMS)
         let mut claims = page_layout.cursor_open(roots.keyed[slot].root, None, true, false)
-        while let Some(row) = page_layout.cursor_next(mut claims) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(row) = page_layout.cursor_next(mut claims) forever {
             let state = claim_parse(row.value)?
             if !state.replied {
                 continue

@@ -315,7 +315,8 @@ pub fn close_directory(take state: DirJournalState, take prior: Option[types.Fai
         },
     }
     if let Some(receiver) = remaining {
-        while let Ok(ack) = channel.try_receive(receiver) {
+        // Unbounded: drains the messages already queued, which senders may still add to.
+        while let Ok(ack) = channel.try_receive(receiver) forever {
             if let DirBroken(e) = ack {
                 if let None = poison {
                     poison = Some(e)

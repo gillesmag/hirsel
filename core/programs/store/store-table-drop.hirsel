@@ -29,7 +29,8 @@ fn stage_drop_table_key(mut plan: SchemaPlan, catalog_key: Bytes, table_id: u32)
     let low = failure_result_from_rep(catalog.index_prefix(table_id))?
     let high = failure_result_from_rep(catalog.index_prefix(table_id + 1))?
     let mut cursor = byte_cursor(roots.catalog, Included(take low), high)?
-    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? forever {
         if !plan.schema.retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
         }

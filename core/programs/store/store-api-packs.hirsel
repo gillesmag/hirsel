@@ -98,8 +98,8 @@ fn plan_page_cut(base: manifest.PageRetryBase, holders: List[manifest.HeldPage],
 fn prepare_page_cut[T](base: manifest.PageLocations, damaged: Map[u64, ()], mut next_stamp: u64,
     attempt: scoped fn(Map[u64, ()], Option[View[core.Log[bool]]], mut u64) -> Result[T,
     Error] waits) -> Result[T, Error] waits {
-    failure_result_from_rep(manifest.prepare_page_cut(base, damaged, mut next_stamp, scoped fn(marks: Map[
-        u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T,
+    failure_result_from_rep(manifest.prepare_page_cut(base, damaged, mut next_stamp, scoped fn(
+        marks: Map[u64, ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[T,
         types.Failure] waits {
         failure_result_to_rep(attempt(marks, relocated, mut stamp))
     }))
@@ -125,7 +125,8 @@ fn disk_rotate(mut db: Db, id: StoreId, seq: u64, previous: u64) -> Result[(), E
     }
     if closed {
         // The task sends Broken before ending. Preserve that first error.
-        loop {
+        // Unbounded: drains journal acks until the worker reports Broken.
+        loop forever {
             let ack = journal_receive(db);
             journal_ack(mut db, take ack)?
         }

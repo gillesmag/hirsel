@@ -251,8 +251,9 @@ fn window_insertions(r: Reader, mut out: ChangeOutput, after: Snapshot, id: u32,
         }
     }
     let mut rows = byte_cursor(tree, Included(take low), high)?
+    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, take value)) = failure_result_from_rep(catalog.next_bytes(
-        mut rows))? {
+        mut rows))? forever {
         list.push(mut out.rows, Change(tree_key: take key, value: Some(take value)))
     }
     Ok(())

@@ -11,7 +11,8 @@ fn stream_is_latched(lane: StreamLane) -> bool {
 // Processes out-of-band head reports from Places: settle completions (rule a),
 // fenced head observations (rule c and cutoff ticket verdicts), and closes.
 fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] waits {
-    loop {
+    // Unbounded: drains reports until the channel is empty.
+    loop forever {
         let received = conn.try_receive(s.reports)
         let report = match take received {
             Ok(take r) => take r,
@@ -80,7 +81,7 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                 let mut ok_through = 0u64
                 let mut has_unsettled = false
                 let mut i = 0u64
-                while i < list.len(s.tickets) {
+                while i < list.len(s.tickets) limit list.len(s.tickets) {
                     if s.tickets[i].slot == slot && types.same(s.tickets[i].store.hi,
                         s.tickets[i].store.lo, store.hi, store.lo) && s.tickets[i].epoch ==
                         old_epoch {
@@ -129,7 +130,7 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
                 s.slots[slot].unsent = None
                 stream_clear_place_tracking(mut s, store, epoch)
                 let mut i = 0u64
-                while i < list.len(s.tickets) {
+                while i < list.len(s.tickets) limit list.len(s.tickets) {
                     if s.tickets[i].slot == slot {
                         let _ = list.remove(mut s.tickets, i)
                     } else {
@@ -159,7 +160,7 @@ fn stream_report_matches(s: StreamService, slot: u64, store: types.StoreKey, epo
 
 fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoch: u64) {
     let mut i = 0u64
-    while i < list.len(s.lane.stalled) {
+    while i < list.len(s.lane.stalled) limit list.len(s.lane.stalled) {
         if types.same(s.lane.stalled[i].store.hi, s.lane.stalled[i].store.lo, store.hi, store.lo) &&
             s.lane.stalled[i].epoch == epoch {
             let _ = list.remove(mut s.lane.stalled, i)
@@ -168,7 +169,7 @@ fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoc
         }
     }
     i = 0
-    while i < list.len(s.active_settles) {
+    while i < list.len(s.active_settles) limit list.len(s.active_settles) {
         if types.same(s.active_settles[i].store.hi, s.active_settles[i].store.lo, store.hi,
             store.lo) && s.active_settles[i].epoch == epoch {
             let _ = list.remove(mut s.active_settles, i)
@@ -177,7 +178,7 @@ fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoc
         }
     }
     i = 0
-    while i < list.len(s.stall_polls) {
+    while i < list.len(s.stall_polls) limit list.len(s.stall_polls) {
         if types.same(s.stall_polls[i].store.hi, s.stall_polls[i].store.lo, store.hi, store.lo) &&
             s.stall_polls[i].epoch == epoch {
             let _ = list.remove(mut s.stall_polls, i)
@@ -189,7 +190,7 @@ fn stream_clear_place_tracking(mut s: StreamService, store: types.StoreKey, epoc
 
 fn stream_sync_observed(mut s: StreamService, now: u64) {
     let mut i = 0u64
-    while i < list.len(s.observed_rows) {
+    while i < list.len(s.observed_rows) limit list.len(s.observed_rows) {
         let tok = s.observed_rows[i].token
         let mut alive_held = false
         for row in s.lane.reg.rows {
@@ -622,7 +623,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
 fn stream_service_unstall(mut s: StreamService, store: types.StoreKey, epoch: u64) {
     let mut acked_slot: Option[(u64, u64, u64)] = None
     let mut i = 0u64
-    while i < list.len(s.tickets) {
+    while i < list.len(s.tickets) limit list.len(s.tickets) {
         if types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo) &&
             s.tickets[i].epoch == epoch {
             let t = list.remove(mut s.tickets, i)

@@ -5,7 +5,8 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0,
+        4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -63,7 +64,8 @@ fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) 
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0,
+        4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -234,7 +236,8 @@ pub fn tx_tiered_count[Event: inert + shareable + send](tx: TxState[Event], coll
     let mut total = committed
     let mut cursor = std.omap.range(staged, Included(types.copied(low)?), Excluded(types.copied(
         high)?))
-    while let Some((key, value)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, value)) = std.omap.next(mut cursor) forever {
         let had = match tx_page_row(tx, key)? {
             Some(_) => true,
             None => false,

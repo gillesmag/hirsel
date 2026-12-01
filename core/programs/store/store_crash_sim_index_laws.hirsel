@@ -107,7 +107,7 @@ fn csim_index_conversion_scenario(tasks: Tasks) -> Result[(), String] waits {
     let expected = csim_index_rows_expected()
     let mut image = sim_disk_unmount(take clean, take clean_server)
     let mut round = 0u64
-    while round < 4 {
+    while round < 4 limit 4 {
         round += 1
         let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed +
             round), CSIM_ROOM)

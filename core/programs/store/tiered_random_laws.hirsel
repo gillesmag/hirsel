@@ -459,7 +459,8 @@ fn random_paged(read_handle: Reader, a: Option[Snapshot], b: Snapshot, per_page:
     let mut hi: Bytes = list.new()
     list.push(mut hi, 255u8)
     let mut paged: List[Change] = list.new()
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let page = changes_page(read_handle, clone(a), b, low, hi, Limits(rows: per_page,
             byte_limit: VALUE_LIMIT + 1048576))?
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
@@ -527,7 +528,8 @@ fn random_span(read_handle: Reader, s: Snapshot, t: Table[u64, Bytes], model: Ma
     let whole = span_changes(read_handle, s, low, high)?
     let mut stepped: List[Change] = list.new()
     let mut cursor = open_span_changes(read_handle, s, low, high)?
-    while let Some(take change) = next_span_change(read_handle, mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take change) = next_span_change(read_handle, mut cursor)? forever {
         list.push(mut stepped, take change)
     }
     for seen in[whole, stepped] {
@@ -1079,7 +1081,8 @@ fn test_l69_pin_after_its_pack_retires(d: Dir, c: Clock, r: Random, tasks: Tasks
     let probed = compact_branch_root(db, 0, rows.id)?.pack
     let s = snapshot(db)
     let mut cuts = 0u64
-    while compact_listed(db, probed) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(db, probed) forever {
         let _ = checkpoint(mut db)?
         cuts += 1
         if cuts == 200 {

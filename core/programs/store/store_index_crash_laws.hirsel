@@ -49,7 +49,8 @@ fn location_indexes_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, Byt
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut grouped: List[(u64, u64)] = list.new()
     let mut owners: List[(u64, u64)] = list.new()
-    while let Some((key, value)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, value)) = next_in(tx, mut rows)? forever {
         let groups = failure_result_from_rep(types.capacity(location_group(key, value)))?
         for group in groups {
             list.push(mut grouped, (group, key))
@@ -65,7 +66,8 @@ fn index_build_entries_match(tx: Tx, input: (Table[u64, u64], Index[u64, u64, u6
     bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut expected: List[(u64, u64)] = list.new()
-    while let Some((key, value)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, value)) = next_in(tx, mut rows)? forever {
         list.push(mut expected, (value, key))
     }
     Ok(list.len(expected) == 96 && exact_index_entries(tx, input.1, take expected)?)
@@ -123,7 +125,8 @@ fn index_build_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     rebuild_index(mut db, schema.by_v)?
     rebuild_aggregate(mut db, schema.by_sum)?
     let mut round = 0u64
-    while let Some(_) = index_build_step(mut db, 16)? {
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 16)? forever {
         let k = (round * 37) % 96
         lix_write(mut db, schema.rows, k, Some(k + 500))?
         round += 1
@@ -192,7 +195,8 @@ fn index_build_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: boo
         good = good && !required_new
     }
     // Resume the aggregate before overwrites can hide an incorrect total.
-    while let Backfilling(_) = lix_state(db, "by_sum")? {
+    // Unbounded: steps the index build until it finishes.
+    while let Backfilling(_) = lix_state(db, "by_sum")? forever {
         if let None = index_build_step(mut db, 16)? {
             return Ok(false)
         }
@@ -201,7 +205,8 @@ fn index_build_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: boo
     for k in 0u64 .. 96 {
         lix_write(mut db, schema.rows, k, Some(k + 2000))?
     }
-    while let Some(_) = index_build_step(mut db, 16)? {}
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 16)? forever {}
     good = good && lix_serves(db, schema.by_v, "by_v")? && index_build_sums_match(db, schema)?
     let id = schema.by_v.id
     let mut expected: List[Bytes] = list.new()
@@ -430,7 +435,8 @@ fn d7_expect_entries(db: Db, snap: Snapshot, ix: Index[u64, u64, u64, ()], first
 }
 
 fn d7_finish_index(mut db: Db) -> Result[(), Error] waits {
-    while let Some(_) = index_build_step(mut db, 1)? {}
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 1)? forever {}
     Ok(())
 }
 

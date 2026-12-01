@@ -33,7 +33,9 @@ pub fn catalog_snapshot(db: Db, describe: u32) -> Result[CatalogSnapshot, Error]
     let mut held: List[SnapshotEntry] = list.new()
     let mut rows = failure_result_from_rep(pages.open_page_range(roots.catalog, None, true, false,
         None))?
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_page_range(
+        mut rows))? forever {
         let stored = decode_catalog(raw)?
         let record = failure_result_from_rep(types.copied(raw))?
         failure_result_from_rep(types.capacity(list.try_reserve(mut held, 1)))?

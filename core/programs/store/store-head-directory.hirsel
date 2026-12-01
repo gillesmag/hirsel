@@ -118,7 +118,8 @@ fn push_frame(mut stack: List[WalkFrame], take page: Arc[page_layout.Page]) {
 }
 
 fn next_leaf(mut stack: List[WalkFrame], depth: u64) -> Option[Arc[page_layout.Page]] {
-    while list.len(stack) > depth {
+    // Unbounded: descends one page level per pass.
+    while list.len(stack) > depth forever {
         let top = list.len(stack) - 1
         if page_layout.level(page_layout.image_of(stack[top].page)) == 0 {
             let WalkFrame(page: take leaf, remaining: _) = option.unwrap(list.pop(mut stack))
@@ -166,10 +167,11 @@ fn collection_id(image: page_layout.Image, slot: u64) -> u32 {
 fn walk_leaves(root: Arc[page_layout.Page], mut stack: List[WalkFrame], visit: scoped fn(Arc[
     page_layout.Page], u32, u64, u64) -> Option[()]) -> Option[()] {
     push_frame(mut stack, arc.share(root))
-    while let Some(take map_leaf) = next_leaf(mut stack, 0) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take map_leaf) = next_leaf(mut stack, 0) forever {
         let image = page_layout.image_of(map_leaf)
         let mut slot = page_layout.count(image)
-        while slot > 0 {
+        while slot > 0 limit slot {
             slot -= 1
             let descriptor = option.unwrap(page_layout.value_at(map_leaf, slot))
             if result.unwrap(page_descriptor.collection_descriptor(descriptor)).residency ==
@@ -180,7 +182,8 @@ fn walk_leaves(root: Arc[page_layout.Page], mut stack: List[WalkFrame], visit: s
                 let (total, _) = page_layout.totals(collection)
                 let mut first = total
                 push_frame(mut stack, take collection)
-                while let Some(take leaf) = next_leaf(mut stack, depth) {
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some(take leaf) = next_leaf(mut stack, depth) forever {
                     if page_layout.count(page_layout.image_of(leaf)) != 0 {
                         first -= page_layout.count(page_layout.image_of(leaf))
                         visit(leaf, id, leaf_route(stack, depth), first)?
@@ -202,7 +205,7 @@ fn insert_leaf[I: plain + shareable + send](mut bank: BankColumns[I], leaf: Arc[
     bank.leaf_count = leaf_number
     let image = page_layout.image_of(leaf)
     let mut slot = page_layout.count(image)
-    while slot > 0 {
+    while slot > 0 limit slot {
         slot -= 1
         let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
         let hash = hash_key(collection, prefix, suffix)
@@ -218,9 +221,9 @@ fn insert_leaf[I: plain + shareable + send](mut bank: BankColumns[I], leaf: Arc[
     Some(())
 }
 
-fn build_columns[I: plain + shareable + send](root: Arc[page_layout.Page], mut stack: List[WalkFrame],
-    capacity: u64, leaf_capacity: u64, hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) ->
-    I) -> Option[Arc[BankColumns[I]]] {
+fn build_columns[I: plain + shareable + send](root: Arc[page_layout.Page], mut stack: List[
+    WalkFrame], capacity: u64, leaf_capacity: u64, hash_key: fn(u32, Bytes, Bytes) -> u64,
+    encode: fn(u64) -> I) -> Option[Arc[BankColumns[I]]] {
     let mut bank: BankColumns[I] = BankColumns(buckets: list.with_capacity(capacity),
         links: list.with_capacity(capacity), row_leaves: list.with_capacity(capacity),
         row_slots: list.with_capacity(capacity), fingerprints: list.with_capacity(capacity),
@@ -247,8 +250,8 @@ pub fn build(root: Arc[page_layout.Page]) -> Option[Bank] {
     build_with_hash(root, key_hash)
 }
 
-pub fn build_with_hash(root: Arc[page_layout.Page], hash_key: fn(u32, Bytes, Bytes) -> u64) -> Option[
-    Bank] {
+pub fn build_with_hash(root: Arc[page_layout.Page], hash_key: fn(u32, Bytes, Bytes) -> u64) ->
+    Option[Bank] {
     let shape = measure(root)?
     build_measured(root, shape, hash_key)
 }
@@ -289,8 +292,8 @@ pub fn materialize(root: Arc[page_layout.Page], shape: Shape) -> Option[Bank] {
     build_measured(root, shape, key_hash)
 }
 
-fn build_measured(root: Arc[page_layout.Page], shape: Shape, hash_key: fn(u32, Bytes, Bytes) -> u64) ->
-    Option[Bank] {
+fn build_measured(root: Arc[page_layout.Page], shape: Shape, hash_key: fn(u32, Bytes, Bytes) ->
+    u64) -> Option[Bank] {
     let Shape(rows, leaves) = shape
     if rows == 0 {
         return Some(EmptyBank)
@@ -315,8 +318,8 @@ pub type Location: key {
 // Resolve the key and capture its collection-relative route in the same descent.
 // The transaction's step grant covers this work whether the cached stamp is
 // current or stale. A stale slot cannot change the path passed to the planner.
-fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64) -> Option[(View[Arc[
-    page_layout.Page]], u64, u64)] in root {
+fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64) -> Option[(View[
+    Arc[page_layout.Page]], u64, u64)] in root {
     let image = page_layout.image_of(root)
     if let Some(child) = page_layout.descend(image, key) {
         let Some(HotPage(next)) = page_layout.child_slot(root, child) else {
@@ -343,8 +346,8 @@ fn walk_position(root: Arc[page_layout.Page], key: Bytes, route: u64, depth: u64
 
 // A cached slot in a current leaf still needs the complete key comparison:
 // fingerprints collide. A changed stamp makes the rooted search authoritative.
-fn check_slot(root: Arc[page_layout.Page], key: Bytes, hint_slot: u64, stamp: u64) -> Option[(View[Arc[
-    page_layout.Page]], u64, Location)] in root {
+fn check_slot(root: Arc[page_layout.Page], key: Bytes, hint_slot: u64, stamp: u64) -> Option[(View[
+    Arc[page_layout.Page]], u64, Location)] in root {
     let (leaf, slot, route) = walk_position(root, key, 0, 0)?
     let changed = page_layout.stamp(page_layout.image_of(leaf)) != stamp
     let same_row = hint_slot == slot
@@ -359,7 +362,8 @@ fn narrow_value(bank: BankColumns[u32], root: Arc[page_layout.Page], collection:
     let bucket = bucket_number(hash, bank.bucket_mask, list.len(bank.buckets))
     let mark = fingerprint(hash)
     let mut row = widen_index(bank.buckets[bucket])
-    while row != 0 {
+    // Unbounded: follows a block row chain to its end.
+    while row != 0 forever {
         let index = row - 1
         let n = widen_index(bank.row_leaves[index]) - 1
         if bank.fingerprints[index] == mark && bank.collections[n] == collection {

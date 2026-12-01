@@ -186,7 +186,8 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
 }
 
 fn stream_service_loop(mut s: StreamService) -> Result[(), types.Failure] waits {
-    loop {
+    // Unbounded: the stream service task's service loop.
+    loop forever {
         match conn.receive(s.rings) {
             Ok(_) => (),
             Error(Closed) => return Ok(()),
@@ -208,7 +209,8 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
     }
     stream_service_reports(mut s)?
     stream_service_poll(mut s)?
-    loop {
+    // Unbounded: gathers and sends batches until none are pending.
+    loop forever {
         let mut batch: List[BatchEntry] = list.new()
         stream_gather(mut s, mut batch)?
         if list.len(batch) == 0 {
@@ -227,11 +229,13 @@ fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] wait
 }
 
 fn stream_drain_rings(s: StreamService) {
-    while let Ok(_) = conn.try_receive(s.rings) {}
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(_) = conn.try_receive(s.rings) forever {}
 }
 
 fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] waits {
-    loop {
+    // Unbounded: drains control messages until the channel is empty.
+    loop forever {
         match channel.try_receive(s.control) {
             Ok(NewSlot(take answers)) => {
                 let granted = stream_new_slot(mut s, false)
@@ -336,7 +340,7 @@ fn stream_slot_closed(mut slot: ServiceSlot) -> bool {
 
 fn stream_retire_slot_settles(mut s: StreamService, slot: u64) {
     let mut i = 0u64
-    while i < list.len(s.active_settles) {
+    while i < list.len(s.active_settles) limit list.len(s.active_settles) {
         if s.active_settles[i].slot == slot {
             let _ = list.remove(mut s.active_settles, i)
         } else {
@@ -421,7 +425,8 @@ fn stream_gather(mut s: StreamService, mut batch: List[BatchEntry]) -> Result[()
                 continue
             }
         }
-        loop {
+        // Unbounded: drains one slot's inbox until it is empty.
+        loop forever {
             let message = match replace(mut s.slots[i].held, None) {
                 Some(take kept) => take kept,
                 None => {
@@ -506,7 +511,8 @@ fn stream_take_frame(mut s: StreamService, i: u64, mut filling: BatchEntry, widt
     let at = list.len(filling.slice.octets)
     types.capacity(list.try_reserve(mut filling.slice.octets, width + format.BINDING_BYTES))?
     list.append(mut filling.slice.octets, first)
-    while list.len(filling.slice.octets) - at < width {
+    // Unbounded: refills a slot buffer until it holds the width.
+    while list.len(filling.slice.octets) - at < width forever {
         let received = match s.slots[i].inbox {
             Some(inbox) => conn.receive(inbox),
             None => fail("stream service: a frame's slot closed"),
@@ -552,7 +558,8 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
     let batch_seq = s.lane.seq
     let deadline = std.object.deadline_after_ms(s.client, s.op_ms)
     let mut outcome = stream_cycle(mut s.lane, mut s.client, slices, deadline)
-    loop {
+    // Unbounded: retries a stream cycle until it is decided.
+    loop forever {
         match take outcome {
             Ok(take decided) => {
                 s.last_reg_ns = host.mono_ns(s.clock)

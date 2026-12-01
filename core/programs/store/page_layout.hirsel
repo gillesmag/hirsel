@@ -694,15 +694,6 @@ pub fn decode(take raw: Bytes, domain: Domain) -> Result[Image, Error] {
     Ok(Image(raw: take raw, domain: domain))
 }
 
-pub fn common_prefix(a: Bytes, b: Bytes) -> u64 {
-    let end = order.min(list.len(a), list.len(b))
-    let mut n = 0u64
-    while n < end && a[n] == b[n] {
-        n += 1
-    }
-    n
-}
-
 /// Append the shortest prefix of `right` that sorts after `left`. Keys out of order leave
 /// `out` unchanged. Alloc: growth of `out` by that prefix's length.
 pub fn separator(mut out: Bytes, left: Bytes, right: Bytes) -> Result[(), Error] {
@@ -751,7 +742,8 @@ fn probe_words(a: Bytes, at: u64, b: Bytes, bt: u64, width: u64, matched: u64) -
         return (head_word(a, at + width, width), head_word(b, bt + width, width))
     }
     let mut offset = matched
-    loop {
+    loop forever {
+        // Unbounded: runs until an exit inside the body.
         let i = order.min(offset, width - 8)
         let left: u64 = list.word_be(a, at + i)
         let right: u64 = list.word_be(b, bt + i)
@@ -781,7 +773,8 @@ fn search_slots(raw: Bytes, key: Bytes, fields: u64) -> (u64, bool) {
     let tail = key_width - p
     let query_width = order.min(tail, 8)
     let word = head_word(key, p + query_width, query_width)
-    while lo < hi {
+    while lo < hi forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let mid = (lo + hi) / 2
         let slot: u16 = list.word_le(raw, start + 2 * mid)
         let at: u64 = int.widen(slot)
@@ -874,7 +867,8 @@ pub fn diff_leaves(left: Arc[Page], a: u64, right: Arc[Page], b: u64) -> (u64, u
     let same_prefix = list.compare_bytes(pa, pb) == Equal
     let mut i = a
     let mut j = b
-    while i < na && j < nb {
+    while i < na && j < nb forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let at = u16_at(raw_a, slots_a + 2 * i)
         let bt = u16_at(raw_b, slots_b + 2 * j)
         let ac = at + 2 + u16_at(raw_a, at)
@@ -941,8 +935,7 @@ pub fn entry(image: Image, slot: u64) -> Option[Entry] {
         return None
     }
     let at = entry_at(image, slot)
-    Some(Entry(key: slot_key(image, slot), cell: cell_at(image, at + 2 + u16_at(image.raw,
-        at))))
+    Some(Entry(key: slot_key(image, slot), cell: cell_at(image, at + 2 + u16_at(image.raw, at))))
 }
 
 pub fn owning_edge(image: Image, slot: u64) -> Option[Edge] {
@@ -1584,7 +1577,8 @@ fn move_last_body(mut page: Page, removed: u64, slot: u64) {
 fn open_slot[T](mut xs: List[T], slot: u64, take value: T) {
     let mut i = list.len(xs)
     list.push(mut xs, take value)
-    while i > slot {
+    while i > slot forever {
+        // Unbounded: runs until its data-dependent condition fails.
         list.swap(mut xs, i, i - 1)
         i -= 1
     }
@@ -2094,7 +2088,8 @@ fn bulk_level(nodes: List[Built], domain: Domain, mut next: u64) -> Result[List[
     }
     let mut out: List[Built] = list.new()
     let mut lo = 0u64
-    while lo < n {
+    while lo < n forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let mut hi = branch_end(seps, lo)
         if hi == n - 1 {
             // Merge a unary tail with a two-child predecessor, or borrow its
@@ -2161,13 +2156,15 @@ pub fn bulk(rows: List[Row], domain: Domain, inline: u64, mut next: u64) -> Resu
     let mut bulk_blobs: Option[u64] = None
     let mut nodes: List[Built] = list.new()
     let mut lo = 0u64
-    while lo < n {
+    while lo < n forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let (hi, prefix, width) = bulk_leaf_end(rows, visit_bulk_row, lo, n, inline)?
         list.push(mut nodes, bulk_leaf(rows, visit_bulk_row, lo, hi, prefix, width, inline, domain,
             mut cursor, mut bulk_blobs)?)
         lo = hi
     }
-    while list.len(nodes) > 1 {
+    while list.len(nodes) > 1 forever {
+        // Unbounded: runs until its data-dependent condition fails.
         nodes = bulk_level(nodes, domain, mut cursor)?
     }
     Ok(Some(arc.share(nodes[0u64].root)))
@@ -2229,28 +2226,6 @@ type PackedSlot {
     key_len: u64,
     width: u64,
     at: u64
-}
-
-// Byte i of a slot's key: the incoming key, or the leaf prefix followed by the suffix.
-fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 {
-    if s.at == 0 {
-        return incoming[i]
-    }
-    let p = u16_at(image.raw, 4)
-    if i < p {
-        image.raw[HEADER + i]
-    } else {
-        image.raw[s.key_at + i - p]
-    }
-}
-
-fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 {
-    let end = order.min(a.key_len, b.key_len)
-    let mut n = 0u64
-    while n < end && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b, n) {
-        n += 1
-    }
-    n
 }
 
 // Copies key bytes from .. to of a slot to raw at dst.
@@ -3044,7 +3019,9 @@ fn merge_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start
     let mut changed = false
     for i in start .. end {
         edit_at(source, i, scoped fn(edit: SourceEdit) -> Result[(), Error] {
-            while row < list.len(rows) && list.compare_bytes(rows[row].row.key, edit.key) == Less {
+            while row < list.len(rows) && list.compare_bytes(rows[row].row.key, edit.key) ==
+                Less forever {
+                // Unbounded: runs until its data-dependent condition fails.
                 list.push(mut merged, clone(rows[row]))
                 row += 1
             }
@@ -3070,7 +3047,7 @@ fn merge_batch_leaf[T](root: Arc[Page], source: T, edit_at: EditSource[T], start
             Ok(())
         })?
     }
-    while row < list.len(rows) {
+    while row < list.len(rows) limit list.len(rows) {
         list.push(mut merged, clone(rows[row]))
         row += 1
     }
@@ -3084,10 +3061,12 @@ fn batch_pieces(items: List[PageSlot], domain: Domain, lvl: u8, mut next: u64) -
     let n = list.len(items)
     let mut parts: List[PagePiece] = list.new()
     let mut lo = 0u64
-    while lo < n {
+    while lo < n forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let mut sum = full_size(items[lo].row)
         let mut hi = lo + 1
-        while hi < n {
+        while hi < n forever {
+            // Unbounded: runs until its data-dependent condition fails.
             sum += full_size(items[hi].row)
             if !legal(lvl, hi - lo + 1, slot_size_with_prefix(items, lvl, lo, hi + 1, sum)) {
                 break
@@ -3117,7 +3096,8 @@ fn batch_pieces(items: List[PageSlot], domain: Domain, lvl: u8, mut next: u64) -
 fn batch_children(mut rows: List[PageSlot], domain: Domain, child_level: u8, first: u64,
     mut next: u64) -> Result[(), Error] {
     let mut i = 0u64
-    while i < list.len(rows) && list.len(rows) > 1 {
+    while i < list.len(rows) && list.len(rows) > 1 forever {
+        // Unbounded: merges or steps rows.
         let (unary, room) = {
             let Some(edge) = view rows[i].kid else {
                 fail("page: batch branch has no child")
@@ -3360,7 +3340,8 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
     let mut touched: List[(u64, List[PagePiece])] = list.new()
     let mut at = start
     let size = count(root.image)
-    while at < end {
+    while at < end forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let from = at
         let mut slot = size - 1
         if !rightmost {
@@ -3374,7 +3355,8 @@ fn batch_path[T](root: Arc[Page], source: T, edit_at: EditSource[T], start: u64,
             at = end
         } else if at < end {
             let high = slot_key(root.image, slot + 1)
-            while at < end {
+            while at < end forever {
+                // Unbounded: runs until its data-dependent condition fails.
                 let mut before = false
                 edit_at(source, at, scoped fn(edit: SourceEdit) -> Result[(), Error] {
                     before = list.compare_bytes(edit.key, high) == Less
@@ -3545,7 +3527,8 @@ fn bulk_from_source[T](source: T, edit_at: EditSource[T], start: u64, end: u64, 
     let mut parts: List[PagePiece] = list.new()
     let mut prior_key: Bytes = list.new()
     let mut lo = start
-    while lo < end {
+    while lo < end forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let (hi, common, width) = bulk_leaf_end(source, row_at, lo, end, inline)?
         let leaf = bulk_leaf(source, row_at, lo, hi, common, width, inline, domain, mut next,
             mut bulk_blobs)?
@@ -3568,14 +3551,16 @@ fn finish_source_batch(mut root: Arc[Page], mut parts: List[PagePiece], mut next
         root = empty(0, 0, domain)
         return Ok(())
     }
-    while list.len(parts) > 1 {
+    while list.len(parts) > 1 forever {
+        // Unbounded: runs until its data-dependent condition fails.
         let mut rows: List[PageSlot] = list.with_capacity(list.len(parts))
         append_piece_slots(mut rows, parts)
         let lvl = level(parts[0u64].root.image) + 1
         parts = batch_pieces(rows, domain, lvl, mut next)?
     }
     let mut reduced = arc.share(parts[0u64].root)
-    while level(reduced.image) != 0 && count(reduced.image) == 1 {
+    while level(reduced.image) != 0 && count(reduced.image) == 1 forever {
+        // Unbounded: descends.
         let descendant = arc.share(hot_child(reduced.kids[0u64]))
         reduced = take descendant
     }
@@ -4050,7 +4035,8 @@ pub fn install_planned(mut root: Arc[Page], take replacement: Arc[Page]) {
                 let mut fresh = take page
                 if level(installed.image) == level(fresh.image) && list.len(installed.kids) ==
                     list.len(fresh.kids) {
-                    while let Some(take descendant) = list.pop(mut fresh.kids) {
+                    // Unbounded: walks a cursor until its rows run out.
+                    while let Some(take descendant) = list.pop(mut fresh.kids) forever {
                         let slot = list.len(fresh.kids)
                         match take descendant {
                             HotPage(take ready) => {
@@ -4137,7 +4123,8 @@ fn cursor_leaf_stop(image: Image, n: u64, stop: Option[Bytes], reverse: bool) ->
 
 fn cursor_path(mut cursor: Cursor, root: Arc[Page], boundary: Option[Bytes], inclusive: bool) {
     let mut walking = arc.share(root)
-    while count(walking.image) != 0 {
+    while count(walking.image) != 0 forever {
+        // Unbounded: walks down the tree to a leaf.
         let n = count(walking.image)
         if level(walking.image) == 0 {
             let position = match boundary {
@@ -4226,7 +4213,8 @@ fn cursor_row(page: Arc[Page], slot: u64) -> CursorRow {
 }
 
 fn cursor_step(mut cursor: Cursor) -> Option[u64] {
-    while list.len(cursor.path) != 0 {
+    while list.len(cursor.path) != 0 forever {
+        // Unbounded: unwinds the cursor path.
         let top = list.len(cursor.path) - 1
         let stop = cursor.path[top].stop_slot
         let candidate = cursor.path[top].next_slot

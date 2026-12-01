@@ -115,7 +115,8 @@ pub fn capture_walk(d: Dir, id: types.StoreKey, first: u64, restarted: bool) -> 
     let mut seen: List[CaptureSegment] = list.new()
     let mut terminal_image: Option[Bytes] = None
     let mut seq = first
-    loop {
+    // Unbounded: walks segment files until the first missing one.
+    loop forever {
         let path = manifest.journal_path(seq, "")?
         let mut file = match host.open(d, path, Read) {
             Ok(take opened) => take opened,
@@ -179,7 +180,8 @@ pub fn capture_fence(d: Dir, c: Clock, deadline: u64, poll_ns: u64, mut walk: Ca
     if segment_count == 0 {
         return Ok(())
     }
-    loop {
+    // Unbounded: polls the tail lock until it frees or the deadline passes.
+    loop forever {
         if manifest.disk_io(host.try_lock_shared(mut walk.segments[segment_count - 1].file))? {
             return Ok(())
         }
@@ -198,7 +200,7 @@ pub fn capture_fence(d: Dir, c: Clock, deadline: u64, poll_ns: u64, mut walk: Ca
 pub fn journal_sorted_run(ops: List[format.JournalOp], start: u64) -> u64 {
     let collection = list.slice(ops[start].key, 0, 4)
     let mut end = start + 1
-    while end < list.len(ops) {
+    while end < list.len(ops) limit list.len(ops) {
         let op = view ops[end]
         if let Some(_) = op.trim {
             break

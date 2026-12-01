@@ -17,7 +17,8 @@ fn tiered_range_inventory_direct(d: Dir, id: StoreId, writer_pin_bytes: u64, sna
     let mut row_total = 0u64
     let mut checksum = std.check.start()
     let mut limit = SPAN_BATCH
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let rows = snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap, inventory, low,
             high, previous, mut limit)?
         let Some(take resume) = span_batch_resume(rows)? else {
@@ -42,7 +43,8 @@ fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: S
     let high = deploy_result(failure_result_from_rep(catalog.prefix(collection_id + 1u32)))?
     let mut previous: Option[Bytes] = None
     let mut limit = SPAN_BATCH
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let rows = deploy_result(snapshot_tiered_span_batch_direct(d, id, writer_pin_bytes, snap,
             inventory, low, high, previous, mut limit))?
         let Some(take resume) = deploy_result(span_batch_resume(rows))? else {
@@ -104,7 +106,8 @@ fn catch_up_span_changes(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Sna
         types.copied(low))?, done: !diff.before, visited: 0)
     let mut right = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
         types.copied(low))?, done: !diff.after, visited: 0)
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), before, diff.id, mut left, high)?
         tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), after, diff.id, mut right, high)?
         let has_left = left.at < list.len(left.rows)
@@ -170,7 +173,8 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
         Some(take raw) => ReplayPut(arc.new(take raw)),
         None => ReplayAbsent,
     }
-    loop {
+    // Unbounded: reruns the apply after pinning each missed page.
+    loop forever {
         let attempt = pager.tiered_attempt(pager.pin_partition(db.pager), 0)
         let apply_res = disk_allocation(scoped fn() -> Result[Result[(pages.PageTree, u64),
             DeployError], Error] {
@@ -514,7 +518,8 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
         let mut previous: Option[Bytes] = None
         let mut read = 0u64
         let mut written = 0u64
-        loop {
+        // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+        loop forever {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             {
                 let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(
@@ -525,7 +530,7 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
                     return Error(Io(Closed))
                 }
                 let mut limit = SPAN_BATCH
-                while list.len(batch) < maintenance.INDEX_CHUNK {
+                while list.len(batch) < maintenance.INDEX_CHUNK limit maintenance.INDEX_CHUNK {
                     let rows = snapshot_tiered_span_batch_direct(ctx.dir, store_key_from_rep(
                         ctx.store), ctx.writer_pin_bytes, snap, inventory, low, high, previous,
                         mut limit)?
@@ -627,7 +632,8 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
         let low = failure_result_from_rep(catalog.prefix(record.owner))?
         let high = failure_result_from_rep(catalog.prefix(record.owner + 1u32))?
         let mut previous: Option[Bytes] = None
-        loop {
+        // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+        loop forever {
             let mut batch: List[(Bytes, Bytes)] = list.new()
             if source_tiered {
                 let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(
@@ -637,7 +643,7 @@ fn run_deferred_index_builds_roots(mut ctx: transfer.ChildCutContext, opened: u6
                     return Error(Io(Closed))
                 }
                 let mut limit = SPAN_BATCH
-                while list.len(batch) < maintenance.INDEX_CHUNK {
+                while list.len(batch) < maintenance.INDEX_CHUNK limit maintenance.INDEX_CHUNK {
                     let rows = snapshot_tiered_span_batch_direct(ctx.dir, store_key_from_rep(
                         ctx.store), ctx.writer_pin_bytes, snap, inventory, low, high, previous,
                         mut limit)?

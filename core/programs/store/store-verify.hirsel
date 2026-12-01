@@ -57,7 +57,9 @@ pub fn walk_coverage(db: Db) -> Result[List[IndexCoverage], Error] {
     let mut out: List[IndexCoverage] = list.new()
     let mut records = failure_result_from_rep(catalog.named_catalog(pages.holder_heads(
         db.holders)[0].roots.catalog, IndexPrefix))?
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
+        mut records))? forever {
         let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
         let coverage = if !catalog.record_public(raw) {
             NotPublic
@@ -308,7 +310,7 @@ fn walk_entries(db: Db, mut walk: IndexWalk, record: indexes.Catalog, name: Stri
         return Error(Stale(record.id))
     }
     let mut read = 0u64
-    while read < limit {
+    while read < limit limit limit {
         let Some((take entry_key, raw)) = failure_result_from_rep(maintenance.next_verify_entry(
             mut indexed))? else {
             failure_result_from_rep(maintenance.walk_past(mut walk.inner))?
@@ -464,7 +466,8 @@ fn verify_teardown(db: Db) waits {
         }
     }
     let mut walk = begin_verify(Report)
-    loop {
+    // Unbounded: verifies in 128-row steps until the walk ends.
+    loop forever {
         match verify_step_read(db, mut walk, 128u64, true) {
             Ok((report, _)) => {
                 if list.len(report.findings) != 0 {

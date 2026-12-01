@@ -340,7 +340,8 @@ fn seq_model_rows(r: Reader, s: Snapshot, seq: SeqTable[u64], model: SeqModel) -
     Error] waits {
     let mut rows = seq_scan(r, s, seq, Unbounded, Unbounded)?
     let mut num_rows = 0u64
-    while let Some((id, value)) = next(r, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((id, value)) = next(r, mut rows)? forever {
         if option.copied(map.get(model.rows, id)) != Some(value) {
             fail("sequence row disagrees with reference model")
         }

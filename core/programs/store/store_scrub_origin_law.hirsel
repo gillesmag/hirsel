@@ -2,7 +2,8 @@
 // actual file sizes for the intervals, independently of the pacer's estimate.
 fn scrub_origin_time(generation: u64, total: u64, start: u64, end: u64) -> u64 {
     let mut seed = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let mut rng = std.rand.new(seed, generation)
         let byte = std.rand.below(mut rng, total)
         if byte >= start && byte < end {
@@ -45,7 +46,8 @@ fn disk_test_scrub_restart_origins(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
             1])
         let mut pacer = begin_scrub_pacer(db, now)?
         let mut seen = 0u64
-        loop {
+        // Unbounded: ends at a break when the law has walked every row or step.
+        loop forever {
             let step = scrub_pacer_step(mut pacer, mut db, now)?
             if list.len(step.faults) != 0 {
                 fail("clean fixture reported a fault")

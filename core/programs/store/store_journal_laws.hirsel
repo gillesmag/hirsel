@@ -391,7 +391,8 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let mut group_count = 0u64
     let mut final_number = previously_acked
     let mut final_bytes = previously_acked * 42
-    while let Ok(ack) = channel.try_receive(received) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(ack) = channel.try_receive(received) forever {
         match ack {
             DirJournaled(n, bytes_out) => {
                 group_count += 1

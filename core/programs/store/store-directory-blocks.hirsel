@@ -104,7 +104,7 @@ fn root_shift(height: u64) -> u64 {
 pub fn height_for(size: u64) -> u64 {
     let mut nodes = size
     let mut height = 0u64
-    while nodes > 1 {
+    while nodes > 1 limit nodes {
         nodes = int.div_ceil(nodes, RADIX)
         height += 1
     }
@@ -114,7 +114,7 @@ pub fn height_for(size: u64) -> u64 {
 // The caller sets the height from row capacity. Reusing a different leaf
 // number after recovery keeps the same lookup depth.
 pub fn raise[T: shareable + send](mut blocks: Blocks[T], height: u64) {
-    while blocks.height < height {
+    while blocks.height < height limit height {
         if let Some(mut root) = blocks.root {
             let mut kids: List[Arc[Node[T]]] = list.with_capacity(RADIX)
             list.push(mut kids, arc.share(root))
@@ -251,7 +251,7 @@ fn free_replaced_node[T: shareable + send](take node: Arc[Node[T]], renewed: Arc
             let mut bits = replaced
             let mut freed = branch_bytes
             // A swap removal leaves all lower slots at their original indices.
-            while bits != 0 {
+            while bits != 0 limit int.widen(int.count_ones(bits)) {
                 let slot = 15u64 - int.widen(int.leading_zeros(bits))
                 bits = bits ^ (1u16 << int.truncate(slot))
                 let child = std.list.swap_remove(mut kids, slot)

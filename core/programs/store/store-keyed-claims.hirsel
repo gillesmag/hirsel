@@ -235,7 +235,8 @@ fn recovered_keyed_credit(roots: pages.Roots, resident: u64, allowance: u64, unc
         let prefix_bytes: Bytes = list.new()
         let mut recovered = format.no_keyed_credit()
         let mut key: Bytes = list.new()
-        loop {
+        // Unbounded: runs until an exit inside the body.
+        loop forever {
             list.clear(mut key)
             let Some(_) = page_layout.cursor_next_key(mut cursor, mut key, prefix_bytes) else {
                 break

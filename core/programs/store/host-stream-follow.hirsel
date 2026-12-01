@@ -61,7 +61,8 @@ pub fn stream_follow_scan_slices(mut client: std.object.Client, mut lane: Stream
     let mut slices: List[FollowSlice] = list.new()
     let mut seq = start_seq
     let mut name = string.with_capacity(48)
-    loop {
+    // Unbounded: follows stream batches until the tail ends or the head moves.
+    loop forever {
         format.stream_batch_key(mut name, tail.inc, seq)
         let key = stream_key(lane.dir, name)
         if let None = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE,

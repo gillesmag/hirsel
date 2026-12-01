@@ -31,7 +31,7 @@ fn capture_open_pack(packs: CapturePacks, path: String, seq: u64) -> Result[Host
 fn capture_pack_slot(files: List[HeldCapturePack], seq: u64) -> u64 {
     let mut lo = 0u64
     let mut hi = list.len(files)
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let mid = lo + (hi - lo) / 2
         if files[mid].seq < seq {
             lo = mid + 1
@@ -67,8 +67,8 @@ fn capture_with_pack[T](mut packs: CapturePacks, path: String, seq: u64, stamp: 
     read(mut packs.files[lo].file)
 }
 
-fn capture_page(mut packs: CapturePacks, ptr: page_layout.PagePtr, domain: page_layout.Domain, class: u8,
-    expected_level: Option[u8]) -> Result[page_layout.Image, types.Failure] waits {
+fn capture_page(mut packs: CapturePacks, ptr: page_layout.PagePtr, domain: page_layout.Domain,
+    class: u8, expected_level: Option[u8]) -> Result[page_layout.Image, types.Failure] waits {
     let path = manifest.paged_pack_path(ptr.pack)?
     let id = packs.id
     let width: u64 = int.widen(ptr.len)
@@ -231,7 +231,8 @@ fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: pa
     key: Bytes) -> Result[Option[Bytes], types.Failure] waits {
     let mut ptr = root
     let mut expected: Option[u8] = None
-    while ptr.stamp != 0 {
+    // Unbounded: follows page pointers down to a leaf.
+    while ptr.stamp != 0 forever {
         let path = manifest.paged_pack_path(ptr.pack)?
         let image = capture_page(mut packs, ptr, domain, 0, expected)?
         let height = page_layout.level(image)
@@ -240,7 +241,8 @@ fn capture_lookup(mut packs: CapturePacks, root: page_layout.PagePtr, domain: pa
             if !hit {
                 return Ok(None)
             }
-            let page_layout.Entry(cell: take found, ..) = option.unwrap(page_layout.entry(image, slot))
+            let page_layout.Entry(cell: take found, ..) = option.unwrap(page_layout.entry(image,
+                slot))
             return match take found {
                 InlineValue(take raw) => Ok(Some(take raw)),
                 _ => Error(format.disk_fault(path, ptr.offset, Malformed)),

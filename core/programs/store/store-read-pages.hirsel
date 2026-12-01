@@ -82,8 +82,8 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, 
     read_snapshot_page(take high, row_limit, byte_limit, mut cursor, scoped fn(
         mut current: pages.CollectionCursor, previous: Option[Bytes], full: bool, remaining: Option[
         u64]) -> Result[SnapshotPageStep[K, V], types.Failure] {
-        let stepped = page_layout.cursor_read(mut current.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
-            Result[SnapshotPageStep[K, V], types.Failure] {
+        let stepped = page_layout.cursor_read(mut current.walk, scoped fn(suffix: Bytes,
+            raw: Bytes) -> Result[SnapshotPageStep[K, V], types.Failure] {
             if full {
                 return Ok(PageLimit)
             }
@@ -125,7 +125,8 @@ fn read_snapshot_page[K, V, W](take high: Bytes, row_limit: u64, byte_limit: u64
     let mut page: List[(K, V)] = list.new()
     let mut byte_count = 0u64
     let mut final_item: Option[Bytes] = None
-    while true {
+    // Unbounded: ends at a break inside the body.
+    while true forever {
         let full = list.len(page) == row_limit
         let remaining: Option[u64] = if list.len(page) == 0 {
             None

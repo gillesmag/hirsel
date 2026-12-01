@@ -148,7 +148,8 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
     root: String, op_ms: u64, group_bytes: u64, group_commits: u64) -> Result[SettleOutcome,
     types.Failure] waits {
     let mut tail_bufs = stream_tail_buffers()?
-    loop {
+    // Unbounded: settles sealed tails until none remain.
+    loop forever {
         let first_opt: Option[format.SealedTail] = match history.register_attach(register) {
             Some(a) if list.len(a.sealed) != 0 => Some(a.sealed[0u64]),
             _ => None,
@@ -167,7 +168,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
         let mut cursor_frame = st.tail.from_frame
         let mut seq = st.tail.from_seq
         let mut name = string.with_capacity(48)
-        while seq <= st.cutoff {
+        while seq <= st.cutoff limit int.saturating_add(st.cutoff, 1) {
             format.stream_batch_key(mut name, st.tail.inc, seq)
             let key = stream_key(dir, name)
             let due = std.object.deadline_after_ms(client, op_ms)
@@ -182,7 +183,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
                 let batch_ctx = format.DiskContext(store: store, role: format.ROLE_BATCH, seq)
                 let mut at = 0u64
                 let mut fidx = 0u64
-                while at < list.len(tail_bufs.slice) {
+                while at < list.len(tail_bufs.slice) limit list.len(tail_bufs.slice) {
                     let frame = manifest.disk_frame_bytes(key, batch_ctx, tail_bufs.slice, at)?
                     if fidx >= skip {
                         if frame.kind == 0x0040 {
@@ -283,7 +284,7 @@ fn reclaim_batch_packs(mut client: std.object.Client, mut buffers: TailBuffers, 
         let ctx = format.DiskContext(store, role: format.ROLE_BATCH, seq)
         let mut at = 0u64
         let mut i = 0u64
-        while at < list.len(buffers.slice) {
+        while at < list.len(buffers.slice) limit list.len(buffers.slice) {
             let frame = manifest.disk_frame_bytes(key, ctx, buffers.slice, at)?
             if frame.kind == 0x0011 && i >= skip {
                 let mut refs: List[Arc[format.DirectBlob]] = list.new()
@@ -316,7 +317,7 @@ pub fn reclaim_attached_packs(mut client: std.object.Client, head: history.Histo
         let epoch = stream_sealed_tail_epoch(mut client, mut buffers, root, st, head.store,
             deadline)?
         let mut seq = st.tail.from_seq
-        loop {
+        loop limit int.saturating_sub(st.cutoff, seq) + 1 {
             reclaim_batch_packs(mut client, mut buffers, root, st.tail, seq, head.store, epoch,
                 mut keep, deadline)?
             if seq == st.cutoff {

@@ -158,7 +158,7 @@ fn ace_parse_ops(scenario: String) -> Result[List[String], Exit] {
     let mut start = 4u64
     let n = list.len(raw)
     let mut i = start
-    while i <= n {
+    while i <= n limit int.saturating_add(n, 1) {
         if i == n || raw[i] == b',' {
             if i > start {
                 let mut part: Bytes = list.with_capacity(i - start)
@@ -367,7 +367,8 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     }
     let mut ix_rows = find(rd, main_snap, schema.by_len, Unbounded, Unbounded)?
     let mut ix_count = 0u64
-    while let Some((k, v)) = next(law_reader(ix_rows.capture), mut ix_rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = next(law_reader(ix_rows.capture), mut ix_rows)? forever {
         if k == 0u64 {
             if Some(v) != row_a {
                 fail("ACE index by_len row 0 mismatch")
@@ -403,7 +404,8 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     let lb = log_bounds(rd, main_snap, schema.events)?
     let mut log_vals: List[u64] = list.new()
     let mut log_cur = log_scan(rd, main_snap, schema.events, Unbounded, Unbounded)?
-    while let Some((_, v)) = next(rd, mut log_cur)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, v)) = next(rd, mut log_cur)? forever {
         list.push(mut log_vals, v)
     }
     let (has_pin, pin_row_a) = match pinned(db, "p") {

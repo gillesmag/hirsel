@@ -35,7 +35,7 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         let raw = failure_result_from_rep(manifest.disk_read_file(d, failure_result_from_rep(
             types.capacity(manifest.disk_path("p-", seq, "")))?, 8500))?
         let mut at = 72u64
-        while at < list.len(raw) {
+        while at < list.len(raw) limit list.len(raw) {
             let kind = format.read_le(raw, at, 2)
             let stamp = format.read_le(raw, at + (if kind == 33 {
                 24u64
@@ -747,15 +747,15 @@ fn law_empty_collection_pages() -> Result[List[Arc[page_layout.Page]], Error] {
     }
     let mut children: List[Arc[page_layout.Page]] = list.with_capacity(6)
     for id in 1u32 .. 7 {
-        let Some((page, descriptor)) = page_layout.collection_entry(tree.root, failure_result_from_rep(
-            catalog.prefix(id))?) else {
+        let Some((page, descriptor)) = page_layout.collection_entry(tree.root,
+            failure_result_from_rep(catalog.prefix(id))?) else {
             return Error(Foreign)
         }
         let image = page_layout.image_of(page)
         let mut unlocated: Bytes = list.new()
         page_layout.encode_ptr(mut unlocated, page_layout.unlocated(0))
-        if page_layout.stamp(image) != 0 || page_layout.count(image) != 0 || list.slice(descriptor, 0,
-            36) != unlocated {
+        if page_layout.stamp(image) != 0 || page_layout.count(image) != 0 || list.slice(descriptor,
+            0, 36) != unlocated {
             return Error(Foreign)
         }
         list.push(mut children, arc.share(page))
@@ -768,7 +768,7 @@ fn law_empty_collection_resident() -> bool {
     let mut resident = 0u64
     // The fixture has dropped the map. Only the last handle to each distinct
     // allocation unwraps, so its image capacity contributes exactly once.
-    while let Some(take page) = list.pop(mut pages) {
+    while let Some(take page) = list.pop(mut pages) limit list.len(pages) {
         let image_capacity = list.capacity(page_layout.payload(page_layout.image_of(page)))
         if let Ok(_) = arc.try_unwrap(take page) {
             resident += image_capacity
@@ -806,8 +806,8 @@ fn law_resident_name(lead: String, slot: u64) -> String {
 fn law_location_cow_charge() -> Result[bool, Error] {
     let mut installed = manifest.new_page_locations()
     for stamp in 1u64 .. 3 {
-        failure_result_from_rep(manifest.add_location(mut installed, page_layout.unlocated(stamp), 0,
-            0, list.new()))?
+        failure_result_from_rep(manifest.add_location(mut installed, page_layout.unlocated(stamp),
+            0, 0, list.new()))?
     }
     let mut candidate = manifest.share_page_locations(installed)
     failure_result_from_rep(manifest.add_page_source(mut candidate, 1, HolderSource(0, 0, 0)))?

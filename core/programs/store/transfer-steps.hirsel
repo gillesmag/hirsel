@@ -44,10 +44,10 @@ fn step_collections_covered(before: pages.PageTree, after: pages.PageTree, ids: 
     let mut left = read.start_diff(Some(view before.root), None)
     let mut right = read.start_diff(Some(view after.root), None)
     let mut key: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
-        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
-            None) else {
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, None) else {
             break
         }
         let id: u32 = list.word_be(key, 0)
@@ -157,7 +157,7 @@ pub fn discard_replayed_collection(mut tree: pages.PageTree, id: u32) -> Result[
 // catch-up diff skips it.
 pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[ReplayStep],
     mut stepped: u64, through: u64) -> Result[(), types.Failure] {
-    while stepped < list.len(steps) && steps[stepped].version <= through {
+    while stepped < list.len(steps) && steps[stepped].version <= through limit list.len(steps) {
         let step = view steps[stepped]
         if replay.state.tips[0u64].id != 0u32 || int.checked_add(replay.state.tips[0u64].head, 1) !=
             Some(step.version) {

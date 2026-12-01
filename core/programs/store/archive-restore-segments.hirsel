@@ -49,7 +49,7 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
     }
     let mut state = std.check.start()
     let mut pos = 0u64
-    while pos < meta.size {
+    while pos < meta.size limit meta.size {
         let end = pos + order.min(meta.size - pos, 65536u64)
         let (part, take raw) = restore_range_read(sink, key, pos, end, op_ms)?
         if part.etag != meta.etag || part.size != meta.size {
@@ -71,7 +71,7 @@ fn read_archive_chunk[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u
         pos = 72
         visit(mut target, key, digest, pos, 0, list.new())?
     }
-    while pos < meta.size {
+    while pos < meta.size limit meta.size {
         if meta.size - pos < 16 {
             return Error(failure_from_rep(format.disk_fault(key, from + pos, Truncated)))
         }
@@ -114,16 +114,15 @@ fn restore_archive_log(mut sink: std.object.Client, parent: StoreId, inc: Inline
         return Error(failure_from_rep(format.disk_fault("archive-head", 72, Order)))
     }
     let mut seq = first
-    loop {
+    loop limit int.saturating_sub(terminal, seq) + 1 {
         let limit = if seq == terminal {
             bound_end
         } else {
             restore_sealed_end(mut sink, parent, inc, seq + 1, op_ms)?
         }
         let mut from = 0u64
-        while from < limit {
-            from = restore_archive_chunk(mut sink, parent, inc, seq, from, limit, mut walk,
-                op_ms)?
+        while from < limit limit limit {
+            from = restore_archive_chunk(mut sink, parent, inc, seq, from, limit, mut walk, op_ms)?
         }
         if seq == terminal {
             break

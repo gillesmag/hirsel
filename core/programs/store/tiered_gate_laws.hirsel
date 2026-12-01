@@ -647,7 +647,8 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let mut old: List[u64] = list.new()
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(
         probing).packs).packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 3 || pack.class == 4 {
             list.push(mut old, seq)
         }
@@ -725,8 +726,9 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     draining.probe_budget = 0
     let mut db_drained = open_funded(tasks, d, c, r, draining)?
     let mut rounds = 0u64
+    // Unbounded: follows a linked chain until its zero end.
     while page_layout.count(page_layout.image_of(manifest.pack_lists(disk_state(
-        db_drained).packs).deferred)) != 0 {
+        db_drained).packs).deferred)) != 0 forever {
         if rounds == 16 {
             fail("L87 (c): the drain consumes every moved row")
         }
@@ -736,7 +738,8 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     let _ = checkpoint(mut db_drained)?
     let mut left = std.omap.range(manifest.pack_locations(disk_state(
         db_drained).packs).packs.values, Unbounded, Unbounded)
-    while let Some((_, pack)) = std.omap.next(mut left) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, pack)) = std.omap.next(mut left) forever {
         if (pack.class == 3 || pack.class == 4) && pack.live != 0 {
             fail("L87 (c): the drain files every moved frame dead")
         }

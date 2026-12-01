@@ -3,11 +3,12 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
     limits: Limits) -> Result[ChangePage, Error] {
     let mut out = change_output(Some(limits))
     let beginning = list.slice(low, 0, order.min(4, list.len(low)))
-    let mut collections = page_layout.cursor_open(data.root, Some(failure_result_from_rep(types.copied(
-        beginning))?), true, false)
+    let mut collections = page_layout.cursor_open(data.root, Some(failure_result_from_rep(
+        types.copied(beginning))?), true, false)
     let no_prefix: Bytes = list.new()
     let mut id: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut id)
         let Some(_) = page_layout.cursor_next_key(mut collections, mut id, no_prefix) else {
             break
@@ -35,9 +36,10 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
             view collection_end
         }
         let mut start = failure_result_from_rep(types.copied(from))?
+        // Unbounded: walks a cursor until its rows run out.
         while let Some((take key, take value)) = failure_result_from_rep(
             pager.tiered_span_collection(attempt, visible, data, edge, descriptor, collection,
-            start, until))? {
+            start, until))? forever {
             if !admit_change(mut out, key, list.len(key) + list.len(value))? {
                 break
             }

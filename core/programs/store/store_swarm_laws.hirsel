@@ -200,7 +200,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     // Corrupt is expected only after the store read damaged bytes of the
     // file it names (store_crash_sim_oracle.hirsel).
     let mut ev = csim_evidence(1)
-    while let Ok(take receipt) = channel.try_receive(rx) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(take receipt) = channel.try_receive(rx) forever {
         csim_note(mut ev, take receipt, 0)
     }
     if std.sim.fs.receipts_dropped(final_image) != 0 {

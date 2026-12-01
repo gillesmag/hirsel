@@ -48,7 +48,7 @@ fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw:
     let mut pack = pages.PagePack(foreign: None, class: class, frames: 0, live: 0, payload_bytes: 0,
         index: 0)
     let mut at = 72u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let width: u32 = list.word_le(raw, at + 4)
         let size: u64 = int.widen(width)
         let body = at + 16
@@ -96,7 +96,7 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
     let mut data = 72u64
     let mut previous = 0u64
     let mut checked = 0u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let end = at + 16 + format.read_le(raw, at + 4, 4)
         let row_count = format.read_le(raw, at + 16, 4)
         if format.read_le(raw, at, 2) != 0x0023 || format.read_le(raw, at + 20, 8) != previous ||
@@ -256,7 +256,7 @@ fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.Page
         let on_branch = page[0u64] != 0
         let mut slot = list.len(page) - 2 * slots
         let mut previous: Option[Bytes] = None
-        while slot < list.len(page) {
+        while slot < list.len(page) limit list.len(page) {
             let row = format.read_le(page, slot, 2)
             let cell = row + 2 + format.read_le(page, row, 2)
             let first = slot == list.len(page) - 2 * slots
@@ -451,7 +451,7 @@ fn law_parse_locations(d: Dir, expected_fence: Option[u32]) -> Result[LawLocatio
         at = roots + 116
     }
     at += 8 // streams_max
-    while at + 256 <= payload_end {
+    while at + 256 <= payload_end limit payload_end {
         let slot = format.read_le(raw, at, 4)
         if slot >= branches + pins {
             fail("location law: unknown keyed holder")
@@ -810,7 +810,8 @@ fn walk_all(mut db: Db, rows: Table[u64, u64], mode: WalkMode, limit: u64, betwe
     let mut walk = begin_verify(mode)
     let mut found: List[WalkFinding] = list.new()
     let mut slices = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         if slices > 1000 {
             fail("§1.2 walker: the walk never ended")
         }
@@ -932,7 +933,8 @@ fn walk_corrupt_case(c: Clock, which: u64, edited: Bytes, val: Option[Bytes], fa
     if list.len(drift) != 1 || drift[0].index != name || drift[0].count != 1 {
         fail("§1.2 walker: a finding counts as drift once")
     }
-    while let Some(_) = index_build_step(mut fx.db, 16)? {}
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut fx.db, 16)? forever {}
     let (again, _) = walk_all(mut fx.db, fx.rows, Repair, 3, walk_still)?
     if list.len(again) != 0 {
         fail("§1.2 walker: a rebuilt index still has findings")

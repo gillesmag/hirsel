@@ -111,7 +111,7 @@ fn l102_g_seed(mut db: Db) -> Result[Index[u64, u64, Bytes, ()], Error] waits {
     rebuild_index(mut db, sparse)?
     set_residency(mut db, t.id, Tiered)?
     let mut k = L102_G_SEED_ROWS
-    while k < L102_G_ROWS {
+    while k < L102_G_ROWS limit L102_G_ROWS {
         let to = order.min(k + 256u64, L102_G_ROWS)
         l102_g_put(mut db, t, k, to)?
         k = to

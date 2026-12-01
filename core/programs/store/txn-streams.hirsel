@@ -58,7 +58,7 @@ pub fn raise_expiry(mut control: txn.StreamControl, t: u64) {
 
 pub fn stream_prefix_end(caller_prefix: Bytes) -> Option[Bytes] {
     let mut end: Bytes = clone(caller_prefix)
-    while let Some(byte) = list.pop(mut end) {
+    while let Some(byte) = list.pop(mut end) limit list.len(end) {
         if byte != 255u8 {
             list.push(mut end, byte + 1u8)
             return Some(take end)

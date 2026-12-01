@@ -20,7 +20,7 @@ fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Erro
         let previous_count = list.len(collections)
         let mut rows = failure_result_from_rep(catalog.named_catalog(tree, tag))?
         while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut rows))? {
+            mut rows))? forever {
             let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
             if !std.string.starts_with(name, "hirsel.") {
                 let kind: CollectionKind = match failure_result_from_rep(catalog.checked_kind(key,
@@ -564,7 +564,9 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
     let mut numbers: Map[u32, u16] = map.new()
     let mut old_rows = failure_result_from_rep(pages.open_page_range(before, None, true, false,
         None))?
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut old_rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
+        mut old_rows))? forever {
         let stored = decode_catalog(raw)?
         list.push(mut names, (failure_result_from_rep(catalog.catalog_collection_name(key))?,
             stored.id))
@@ -579,7 +581,9 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
     let mut depends: List[EvolutionRefusal] = list.new()
     let mut new_rows = failure_result_from_rep(pages.open_page_range(after, None, true, false,
         None))?
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut new_rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
+        mut new_rows))? forever {
         let stored = decode_catalog(raw)?
         let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
         if failure_result_from_rep(catalog.checked_kind(key, raw))? == IndexKind ||
@@ -635,7 +639,9 @@ fn catalog_descriptions(catalog_tree: pages.PageTree) -> Result[List[DeclaredCol
     let mut rows = failure_result_from_rep(pages.open_page_range(catalog_tree, None, true, false,
         None))?
     let mut descriptions: List[DeclaredCollection] = list.new()
-    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = failure_result_from_rep(catalog.next_page_range(
+        mut rows))? forever {
         let stored = decode_catalog(raw)?
         let described_kind = catalog.kind_byte(failure_result_from_rep(catalog.checked_kind(key,
             raw))?)
@@ -658,7 +664,8 @@ fn catalog_numbers(catalog_tree: pages.PageTree) -> Result[Map[u32, u16], Error]
     let mut rows = failure_result_from_rep(pages.open_page_range(catalog_tree, None, true, false,
         None))?
     let mut numbers: Map[u32, u16] = map.new()
-    while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? forever {
         let stored = decode_catalog(raw)?
         map.insert(mut numbers, stored.id, stored.next)
     }

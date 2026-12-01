@@ -8,7 +8,8 @@ fn pack_cache_scan(d: Dir, requested: u64, evict: bool) -> Result[u64, types.Fai
     let mut buf = manifest.disk_read_buffer(1024)?
     let mut remaining = requested
     let mut total = 0u64
-    loop {
+    // Unbounded: directory entry batches until the host reports none.
+    loop forever {
         list.clear(mut buf)
         if manifest.disk_io(host.next_entries(mut listing, mut buf))? == 0 {
             return Ok(if evict {
@@ -18,7 +19,7 @@ fn pack_cache_scan(d: Dir, requested: u64, evict: bool) -> Result[u64, types.Fai
             })
         }
         let mut offset = 0u64
-        while offset < list.len(buf) {
+        while offset < list.len(buf) limit list.len(buf) {
             let kind = buf[offset]
             let size: u16 = list.word_le(buf, offset + 1)
             let from = offset + 3

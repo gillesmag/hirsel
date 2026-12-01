@@ -89,7 +89,7 @@ pub fn object_follow_floor(mut source: history.ObjectPackRead, expected: Option[
         return Ok(Some(take chosen))
     }
     let mut remaining = list.len(mark.retained)
-    while remaining > 0 {
+    while remaining > 0 limit remaining {
         remaining -= 1
         let reference = mark.retained[remaining]
         let mut older = head

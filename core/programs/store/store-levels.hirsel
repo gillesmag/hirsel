@@ -74,7 +74,8 @@ fn durable_weak(mut db: Db, receipt: Ticket, slot_index: u64) -> Result[(), Erro
     let Journal(seq, _, _) = receipt.mark else {
         return durable(mut db, receipt)
     }
-    while !covered(db, receipt.mark) && !weak_covered(db, slot_index, seq) {
+    // Unbounded: polls the journal until the mark it waits on is acknowledged.
+    while !covered(db, receipt.mark) && !weak_covered(db, slot_index, seq) forever {
         let outcome = journal_poll_groups(mut db)
         if covered(db, receipt.mark) || weak_covered(db, slot_index, seq) {
             return Ok(())

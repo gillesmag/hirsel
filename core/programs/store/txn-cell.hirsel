@@ -35,7 +35,7 @@ fn cell_matches(before: Option[View[Bytes]], after: Option[Bytes]) -> bool {
 fn lower_cell_edit(layers: List[Arc[pages.Staged]], id: u32) -> Option[View[
     pages.CellEdit]] in layers {
     let mut layer = list.len(layers)
-    while layer > 0 {
+    while layer > 0 limit layer {
         layer -= 1
         if let Some(edit) = map.get(layers[layer].ops.cells, id) {
             return Some(edit)
@@ -102,8 +102,8 @@ fn apply_cell(mut tree: pages.PageTree, key: Bytes, raw: Option[View[Bytes]], sh
         None => None,
     }
     let descriptor = pages.cell_record(root, inline)?
-    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take root), tree.inline,
-        first, mut ids))
+    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take root),
+        tree.inline, first, mut ids))
 }
 
 fn cell_edit[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Option[View[

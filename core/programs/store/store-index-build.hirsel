@@ -45,7 +45,7 @@ fn snapshot_rows_after(db: Db, s: Snapshot, inventory: pages.TieredReadInventory
     }
     let mut out: List[(Bytes, Bytes)] = list.new()
     if let Some(d) = direct_dir {
-        while list.len(out) <= limit {
+        while list.len(out) <= limit limit limit + 1 {
             let Some((take key, value, take resume)) = snapshot_tiered_span_step_direct(d, db.store,
                 pager.pin_partition(db.pager), s, inventory, low, high, previous)? else {
                 return Ok((take out, true))
@@ -68,7 +68,7 @@ fn snapshot_rows_after(db: Db, s: Snapshot, inventory: pages.TieredReadInventory
         }
     }
     let r = reader(db, READER_PIN_MIN)?
-    while list.len(out) <= limit {
+    while list.len(out) <= limit limit limit + 1 {
         let Some((take key, value, take resume)) = snapshot_tiered_span_step(r, s, inventory, low,
             high, previous)? else {
             return Ok((take out, true))
@@ -366,7 +366,9 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
         let low = failure_result_from_rep(catalog.index_prefix(from.id))?
         let high = failure_result_from_rep(catalog.index_prefix(from.id + 1))?
         let mut catalog_rows = byte_cursor(roots.catalog, Included(take low), high)?
-        while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(mut catalog_rows))? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(
+            mut catalog_rows))? forever {
             if !plan.schema.retained {
                 live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
             }

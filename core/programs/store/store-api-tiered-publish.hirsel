@@ -201,7 +201,7 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
         // Step 4 is optional (§13.6a T8): a refused drain leaves the queue as
         // it stands, and the cut publishes the mandatory steps.
         Error(Full(Allocation(_))) => {
-            while list.len(queue.added) > kept {
+            while list.len(queue.added) > kept limit list.len(queue.added) {
                 let _ = list.pop(mut queue.added)
             }
             queue.drained = list.new()

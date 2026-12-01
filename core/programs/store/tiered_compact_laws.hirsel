@@ -71,7 +71,8 @@ fn compact_walk(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] w
     compact_walk_from(d, db, root)
 }
 
-fn compact_walk_from(d: Dir, db: Db, root: page_layout.PagePtr) -> Result[CompactWalk, Error] waits {
+fn compact_walk_from(d: Dir, db: Db, root: page_layout.PagePtr) -> Result[CompactWalk,
+    Error] waits {
     let mut walk = CompactWalk(live: map.new(), places: map.new())
     compact_walk_frame(d, db, root, mut walk)?
     Ok(take walk)
@@ -108,7 +109,8 @@ fn compact_listed(db: Db, seq: u64) -> bool {
 fn compact_dead_pack(db: Db) -> bool {
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((_, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, listed)) = std.omap.next(mut inventory) forever {
         if listed.class >= 3 && listed.live == 0 {
             return true
         }
@@ -145,7 +147,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     }
     let before = snapshot(db)
     let mut cuts = 0u64
-    while compact_listed(db, probed) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(db, probed) forever {
         if cuts == 64 {
             fail("L88 (h): the probe ends")
         }
@@ -173,7 +176,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     // reaches in it: a move kills each old ancestor once.
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class == 3 && listed.live != map.get_or(walk.live, seq, 0) {
             fail("L88 (h): a Tiered pack's live bytes are its reachable frames")
         }
@@ -182,7 +186,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     // and further cuts keep its file while the Snapshot lives. They also
     // retire, with no match to move, each pack the first moves left dead.
     let mut idle = 0u64
-    while idle < 3 || compact_dead_pack(db) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while idle < 3 || compact_dead_pack(db) forever {
         if idle == 16 {
             fail("L88 (h): a dead Tiered pack retires")
         }
@@ -196,7 +201,8 @@ fn test_l88_compaction_retires_a_cold_pack(d: Dir, c: Clock, r: Random, tasks: T
     let settled = compact_walk(d, db, events.binding.id)?
     let mut packs_after = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut packs_after) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut packs_after) forever {
         if listed.class == 3 && listed.live != map.get_or(settled.live, seq, 0) {
             fail("L88 (h): live bytes stay the reachable frames after the dead packs retire")
         }
@@ -293,7 +299,8 @@ fn test_l87_probe_across_a_fork(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         fail("L87 (b): main's edit commits")
     }
     let mut cuts = 0u64
-    while compact_listed(db, probed) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(db, probed) forever {
         if cuts == 128 {
             fail("L87 (b): the probe ends")
         }
@@ -348,7 +355,8 @@ fn compact_blob_pack(db: Db) -> Result[u64, Error] {
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
     let mut found: Option[u64] = None
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class == 4 {
             if found != None {
                 fail("L88 (h): the fixture's cut lays its blobs out in one class-4 pack")
@@ -377,7 +385,8 @@ fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error]
     let idle = map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class < 3 {
             continue
         }
@@ -427,8 +436,9 @@ fn test_l88_compaction_relocates_blobs(d: Dir, c: Clock, r: Random, tasks: Tasks
     }
     let before = snapshot(db)
     let mut cuts = 0u64
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
     while compact_listed(db, probed) || map.len(pager.disk_compaction(disk_state(
-        db).tiered).probes) != 0 {
+        db).tiered).probes) != 0 forever {
         if cuts == 256 {
             fail("L88 (h): the class-4 probe ends")
         }
@@ -517,7 +527,8 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
     let start = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let mut restored = 0u64
     let mut limit = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         if limit > 67108864 {
             fail("L88 (h): the probes run under a large enough bound")
         }
@@ -790,7 +801,8 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
     if demote_main {
         set_residency(mut db, rows.id, Memory)?
         let mut drains = 0u64
-        while list.len(l87_queue(db)?) != 0 {
+        // Unbounded: checkpoints until compaction reaches the state the law waits for.
+        while list.len(l87_queue(db)?) != 0 forever {
             if drains == 8 {
                 fail("L100 (a): main's old Cold root drains")
             }
@@ -870,7 +882,8 @@ fn l100_b_setup(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes
     let mut db = open_funded(tasks, d, c, r, budget_zero)?
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
-    while list.len(l87_queue(db)?) != 0 {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while list.len(l87_queue(db)?) != 0 forever {
         if drains == 8 {
             fail("L100 (b): the converted table's Cold root drains")
         }

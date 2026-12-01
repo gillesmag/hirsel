@@ -187,14 +187,15 @@ fn scan_archive_manifest_entries(d: Dir) -> Result[List[(u64, bool)], types.Fail
     let mut buf = take buf_init
     let mut out = take out_init
     let mut listing = disk_io(host.entries(d, None))?
-    loop {
+    // Unbounded: directory entry batches until the host reports none.
+    loop forever {
         list.clear(mut buf)
         let read_entries = disk_io(host.next_entries(mut listing, mut buf))?
         if read_entries == 0 {
             break
         }
         let mut offset = 0u64
-        while offset < list.len(buf) {
+        while offset < list.len(buf) limit list.len(buf) {
             let kind = buf[offset]
             let size: u16 = list.word_le(buf, offset + 1)
             let from = offset + 3
@@ -283,18 +284,20 @@ fn cleanup_segments_below(d: Dir, prev_first: u64, mut name: String) -> Result[(
     })?
     let mut buf = take buf_init
     let mut batch = take batch_init
-    loop {
+    // Unbounded: batched directory rescans until a pass fits.
+    loop forever {
         list.clear(mut batch)
         let mut listing = disk_io(host.entries(d, None))?
         let mut full = false
-        loop {
+        // Unbounded: directory entry batches until the host reports none.
+        loop forever {
             list.clear(mut buf)
             let read_entries = disk_io(host.next_entries(mut listing, mut buf))?
             if read_entries == 0 {
                 break
             }
             let mut offset = 0u64
-            while offset < list.len(buf) {
+            while offset < list.len(buf) limit list.len(buf) {
                 let kind = buf[offset]
                 let size: u16 = list.word_le(buf, offset + 1)
                 let from = offset + 3

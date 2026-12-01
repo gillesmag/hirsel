@@ -139,7 +139,8 @@ fn test_tiered_plan_steps_grow_with_rows(d: Dir, c: Clock, r: Random, tasks: Tas
     }
     set_residency(mut db, rows.id, Tiered)?
     let mut small = 16384u64
-    while !plan_steps_commit(mut db, rows, 800, 25, small)? {
+    // Unbounded: runs until its data-dependent condition fails.
+    while !plan_steps_commit(mut db, rows, 800, 25, small)? forever {
         small = 2 * small
         if small > 1u64 << 40 {
             fail("plan steps: twenty-five overwrites never fit a budget")

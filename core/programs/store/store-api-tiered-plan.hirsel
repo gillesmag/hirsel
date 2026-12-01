@@ -16,7 +16,8 @@ fn prepare_tiered_index_chunk(mut db: Db, record: indexes.Catalog, rows: List[(B
     Result[TieredIndexChunk, Error] waits {
     let mut pins = pager.empty_tiered_pins(call_pin_root(db, 0), pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
-    loop {
+    // Unbounded: reruns the attempt after pinning each missed page.
+    loop forever {
         let attempt = pager.tiered_attempt(pager.pin_partition(db.pager), pager.tiered_window(pins))
         let prepared = disk_allocation(scoped fn() -> Result[Result[TieredIndexChunk, Error],
             Error] {

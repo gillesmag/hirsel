@@ -291,7 +291,8 @@ pub fn journal_law_step_stop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     let ran = result.unwrap(run(mut db, Some(65536u64), t, fn(mut tx, call_env) -> Result[(),
         Error] {
         put(mut tx, call_env, 7u64, 70u64)?
-        loop {}
+        // Unbounded: runs until the step bound stops it.
+        loop forever {}
     }))
     match take ran {
         Stopped(e) => if e.steps != 65536 {

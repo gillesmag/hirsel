@@ -56,7 +56,8 @@ pub fn tiered_reset_pins(mut pins: TieredPins, root: TieredPinRoot) {
 fn tiered_pin_eviction(pins: TieredPins, touched: Map[u64, ()], needed: u64) -> Option[u64] {
     let mut oldest = list.len(pins.ordered)
     let mut left = needed
-    while left != 0 && oldest != 0 {
+    // Unbounded: spends a budget whose passes may spend nothing.
+    while left != 0 && oldest != 0 forever {
         oldest -= 1
         let key = pins.ordered[oldest]
         let frame = option.unwrap(map.get(pins.frames, key))
@@ -95,7 +96,7 @@ pub fn tiered_install_pin(mut pins: TieredPins, from_root: TieredPinRoot, touche
     types.capacity(map.try_reserve(mut pins.frames, 1))?
     types.capacity(list.try_reserve(mut pins.ordered, 1))?
     let mut slot = list.len(pins.ordered)
-    while slot > oldest {
+    while slot > oldest limit int.saturating_sub(slot, oldest) {
         slot -= 1
         let key = pins.ordered[slot]
         let (protected, width) = {

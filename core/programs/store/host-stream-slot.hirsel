@@ -171,7 +171,8 @@ pub fn slot_attach(mut link: SlotLink, store: types.StoreKey, epoch: u64, place_
 pub fn slot_send(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.Failure] waits {
     let total = list.len(raw)
     let mut at = 0u64
-    loop {
+    // Unbounded: sends one frame in slot-sized chunks.
+    loop forever {
         let end = order.min(at + link.chunk, total)
         let mut piece = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
             Ok(list.with_capacity(end - at))
@@ -207,7 +208,8 @@ pub fn slot_wait(mut link: SlotLink, sequence: u64) -> Result[(), types.Failure]
     let Some(answers) = view link.answers else {
         return Error(format.disk_fault("slot", 0, Malformed))
     }
-    loop {
+    // Unbounded: waits for the slot's acknowledgement.
+    loop forever {
         match conn.receive(answers) {
             Ok(SlotAcked(through, batch_seq)) => {
                 link.last_batch_seq = order.max(link.last_batch_seq, batch_seq)
@@ -520,7 +522,7 @@ pub fn slot_advance_batch(mut link: SlotLink, batch_seq: u64, record_commit: boo
 
 pub fn slot_trim_batches(mut link: SlotLink, from_seq: u64) {
     let mut i = 0u64
-    while i < list.len(link.commit_batches) {
+    while i < list.len(link.commit_batches) limit list.len(link.commit_batches) {
         if link.commit_batches[i] < from_seq {
             let _ = list.remove(mut link.commit_batches, i)
         } else {

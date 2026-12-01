@@ -496,13 +496,15 @@ fn cover_observe(tx: Tx, a: Table[u64, u64], b: Table[u64, u64], ia: Index[u64, 
         _ => Excluded(6)
     }
     let mut left = range(tx, a, lo, hi)?
-    while let Some((k, v)) = next_in(tx, mut left)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = next_in(tx, mut left)? forever {
         cover_push(mut out, k)?;
         cover_push(mut out, v)?
     }
     cover_push(mut out, 65535)?
     let mut right = range(tx, b, lo, hi)?
-    while let Some((k, v)) = next_in(tx, mut right)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = next_in(tx, mut right)? forever {
         cover_push(mut out, k)?;
         cover_push(mut out, v)?
     }

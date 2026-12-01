@@ -66,7 +66,8 @@ pub fn materialize_ordered_rows(mut tree: pages.PageTree, operations: pages.Data
             if let Some(descriptor) = pages.collection_by_key(tree, collection) {
                 if descriptor.kind == TableCollection || descriptor.kind == IndexCollection {
                     processed = slot_order + 1
-                    while processed < pages.data_row_count(operations) {
+                    while processed < pages.data_row_count(operations) limit pages.data_row_count(
+                        operations) {
                         let following = pager.ordered_row(operations, order, processed)
                         if list.slice(following.key, 0, 4) != collection {
                             break
@@ -140,8 +141,8 @@ fn materialize_collection_batch(mut tree: pages.PageTree, operations: pages.Data
     order: format.DataOrder, start: u64, end: u64, first: u64, mut draw: u64) -> Result[(),
     types.Failure] {
     let collection = list.slice(pager.ordered_row(operations, order, start).key, 0, 4)
-    let edit_at = scoped fn(_unused: (), slot: u64, visit: scoped fn(page_layout.SourceEdit) -> Result[
-        (), page_layout.Error]) -> Result[(), page_layout.Error] {
+    let edit_at = scoped fn(_unused: (), slot: u64, visit: scoped fn(page_layout.SourceEdit) ->
+        Result[(), page_layout.Error]) -> Result[(), page_layout.Error] {
         visit_materialized_edit(operations, order, slot, visit)
     }
     pages.page_result(pages.apply_collection_batch(mut tree, collection, (), edit_at, start, end,

@@ -49,7 +49,8 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
     let mut queue_roots: List[pager.TieredPromotionRoot] = list.new()
     let mut rows = page_layout.cursor_open(arc.share(manifest.pack_lists(installed).deferred), None,
         true, false)
-    while let Some(queue_row) = page_layout.cursor_next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(queue_row) = page_layout.cursor_next(mut rows) forever {
         failure_result_from_rep(pager.promotion_queue_root(source, manifest.queued_free(
             queue_row.value), mut queue_roots))?
     }

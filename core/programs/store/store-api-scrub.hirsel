@@ -56,7 +56,8 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         let mut seqs: List[u64] = list.new()
         let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
             Unbounded, Unbounded)
-        while let Some((seq, pack)) = std.omap.next(mut cursor) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
             let object: Option[pages.HistoryRef] = match cut_locator(db) {
                 Some(locator) => match map.get(history.locator_rows(locator), seq) {
                     Some(item) => Some(clone(item)),
@@ -196,7 +197,8 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits {
     let mut faults: List[Fault] = list.new()
     let mut spent = 0u64
-    while tour.remaining > 0 && (spent == 0 || spent < budget) {
+    // Unbounded: steps the scrub tour until its budget or its packs run out.
+    while tour.remaining > 0 && (spent == 0 || spent < budget) forever {
         match scrub_next(mut tour, mut spent) {
             Ok(()) => (),
             Error(Corrupt(take fault)) => {

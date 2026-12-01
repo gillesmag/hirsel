@@ -89,7 +89,8 @@ pub fn walk_index(tree: pages.PageTree, owner: indexes.IndexOwner, mut walk: Ind
     }
     let end_key = catalog.prefix_after(catalog.named_key(IndexPrefix, "")?)?
     let mut records = read.byte_cursor(tree, Included(take low), end_key)?
-    while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
         if !catalog.record_public(raw) {
             continue
         }

@@ -63,7 +63,9 @@ fn lcu_unique_entries(db: Db, id: u32) -> Result[List[(Bytes, u64)], Error] {
     let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
         catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
     let mut out: List[(Bytes, u64)] = list.new()
-    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(
+        mut cursor))? forever {
         let owner: u64 = list.word_be(value, 4)
         list.push(mut out, (take key, owner))
     }
@@ -74,7 +76,8 @@ fn lcu_public(db: Db, id: u32) -> Result[bool, Error] {
     let mut records = byte_cursor(pages.holder_heads(db.holders)[0].roots.catalog, Included(
         failure_result_from_rep(catalog.index_prefix(0))?), failure_result_from_rep(
         catalog.index_prefix(4294967295u32))?)?
-    while let Some((_, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
         let record = decode_catalog(raw)?
         if record.id == id {
             return Ok(catalog.record_public(raw))
@@ -289,7 +292,8 @@ fn lcu_untouched_check(db: Db, ix: Index[u64, u64, u64, ()], by_v: u32) -> Resul
     let read_handle = deploy_result(reader(db, 0u64))?
     let mut rows = deploy_result(find(read_handle, snapshot(db), ix, Unbounded, Unbounded))?
     let mut found: List[(u64, u64)] = list.new()
-    while let Some((k, v)) = deploy_result(next(read_handle, mut rows))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = deploy_result(next(read_handle, mut rows))? forever {
         list.push(mut found, (k, v))
     }
     if found != expected {
@@ -338,7 +342,8 @@ fn lcu_import_leaf(db: Db) -> Result[page_layout.PagePtr, DeployError] {
         fail("L-IX catch-up: the kept import holds a pin")
     }
     let frames = manifest.pack_locations(disk_state(db).packs).frames
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let Some(record) = manifest.disk_index_get(frames, stamp) else {
             fail("L-IX catch-up: the import pin's pages are located")
         }

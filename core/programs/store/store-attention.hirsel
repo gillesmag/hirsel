@@ -161,7 +161,9 @@ fn index_reports(db: Db) -> Result[List[IndexReport], Error] {
     let mut out: List[IndexReport] = list.new()
     let mut records = failure_result_from_rep(catalog.named_catalog(pages.holder_heads(
         db.holders)[0].roots.catalog, IndexPrefix))?
-    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut records))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
+        mut records))? forever {
         let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
         let state = public_index_state(catalog_index(record)?.state)?
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?

@@ -38,7 +38,7 @@ fn pack_index_row_room(row: PackIndexRow) -> u64 {
 fn pack_index_frame_end(rows: List[PackIndexRow], begin: u64) -> (u64, u64) {
     let mut room = PACK_INDEX_PREFIX
     let mut end = begin
-    while end < list.len(rows) {
+    while end < list.len(rows) limit list.len(rows) {
         let row_room = pack_index_row_room(rows[end])
         if row_room > format.PACK_INDEX_LIMIT - room {
             break
@@ -54,7 +54,7 @@ pub fn append_pack_index(mut out: Bytes, context: format.DiskContext, rows: List
     let first = list.len(out)
     let mut prev = 0u64
     let mut begin = 0u64
-    while begin < list.len(rows) {
+    while begin < list.len(rows) limit list.len(rows) {
         let (end, room) = pack_index_frame_end(rows, begin)
         if end == begin {
             return Error(Limit(Key))
@@ -169,7 +169,8 @@ pub fn decode_pack_index(file: String, offset: u64, raw: Bytes, mut final_item: 
     let mut cursor = take initial
     let mut rows: List[PackIndexRow] = list.new()
     types.capacity(list.try_reserve(mut rows, cursor.remaining))?
-    while let Some(take row) = next_pack_index(file, offset, raw, mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take row) = next_pack_index(file, offset, raw, mut cursor)? forever {
         final_item = row.offset
         list.push(mut rows, take row)
     }

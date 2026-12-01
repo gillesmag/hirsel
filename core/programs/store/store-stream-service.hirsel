@@ -268,7 +268,7 @@ fn stream_intent_apply(intent: RegIntent, base: format.StreamRegister, max_rows:
         },
         Unhold(tokens) => {
             let mut i = 0u64
-            while i < list.len(built.rows) {
+            while i < list.len(built.rows) limit list.len(built.rows) {
                 if stream_token_in(tokens, built.rows[i].token) {
                     let _ = list.remove(mut built.rows, i)
                 } else {
@@ -278,7 +278,7 @@ fn stream_intent_apply(intent: RegIntent, base: format.StreamRegister, max_rows:
         },
         ClearEpoch(store, observed_epoch) => {
             let mut i = 0u64
-            while i < list.len(built.rows) {
+            while i < list.len(built.rows) limit list.len(built.rows) {
                 if types.same(built.rows[i].store.hi, built.rows[i].store.lo, store.hi, store.lo) &&
                     built.rows[i].epoch < observed_epoch {
                     let _ = list.remove(mut built.rows, i)
@@ -289,7 +289,7 @@ fn stream_intent_apply(intent: RegIntent, base: format.StreamRegister, max_rows:
         },
         ClearDetached(store, observed_epoch) => {
             let mut i = 0u64
-            while i < list.len(built.rows) {
+            while i < list.len(built.rows) limit list.len(built.rows) {
                 if types.same(built.rows[i].store.hi, built.rows[i].store.lo, store.hi, store.lo) &&
                     built.rows[i].epoch <= observed_epoch {
                     let _ = list.remove(mut built.rows, i)
@@ -395,7 +395,8 @@ fn stream_fence_incarnation(mut client: std.object.Client, dir: String, sid: typ
     deadline: u64) -> Result[u64, types.Failure] waits {
     let mut term = order.max(start_seq, 1)
     let mut name = string.with_capacity(48)
-    loop {
+    // Unbounded: probes stream batches until the first absent one.
+    loop forever {
         format.stream_batch_key(mut name, old_inc, term)
         let key = stream_key(dir, name)
         let probed = stream_tail_range(mut client, key, 0, format.STREAM_INDEX_PROBE, mut compare,
@@ -410,7 +411,8 @@ fn stream_fence_incarnation(mut client: std.object.Client, dir: String, sid: typ
             },
         }
     }
-    loop {
+    // Unbounded: conditional-write retry until the term lands.
+    loop forever {
         format.stream_batch_key(mut name, old_inc, term)
         let key = stream_key(dir, name)
         format.stream_term_encode(mut body, sid, old_inc, term, authority_kind)?

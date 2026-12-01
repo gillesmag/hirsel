@@ -144,7 +144,7 @@ fn compact_fold(source: TieredPageSource, mut reads: TieredRepairReads,
 
 pub fn prune_tiered_leases(mut held: List[Arc[pages.TieredReadInventory]]) {
     let mut slot = 0u64
-    while slot < list.len(held) {
+    while slot < list.len(held) limit list.len(held) {
         let ended = match arc.with_unique(mut held[slot], fn(
             mut _inventory: pages.TieredReadInventory) {}) {
             Some(_) => true,
@@ -399,7 +399,8 @@ fn compact_row_reads(mut work: TieredCompactWork, mut reads: TieredRepairReads,
     page_layout.Page], first_added: u64, seq: u64, row: manifest.PackIndexRow) -> Result[bool,
     types.Failure] waits {
     let mut rows = page_layout.cursor_open(arc.share(installed_queue), None, true, false)
-    while let Some(queue_row) = page_layout.cursor_next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(queue_row) = page_layout.cursor_next(mut rows) forever {
         compact_queue_row(mut work, mut reads, source, list.word_be(queue_row.key, 0),
             manifest.queued_free(queue_row.value), seq, row)?
     }
@@ -640,7 +641,8 @@ pub fn select_compaction(installed: manifest.PageLocations, running: Map[u64, Ti
     }
     let mut probes: Map[u64, TieredProbeCursor] = map.new()
     let mut inventory = std.omap.range(installed.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if !map.contains(admitted, seq) && !pack_selected_for_compaction(pack, permille) {
             continue
         }
@@ -753,7 +755,8 @@ pub fn compact_resident_probes(installed: manifest.PageLocations, running: Map[u
     let mut retiring: List[u64] = list.new()
     let mut left = budget
     let mut inventory = std.omap.range(installed.packs.values, Unbounded, Unbounded)
-    while left > 0 {
+    // Unbounded: spends a budget whose passes may spend nothing.
+    while left > 0 forever {
         let Some((seq, pack)) = std.omap.next(mut inventory) else {
             break
         }

@@ -34,7 +34,7 @@ fn prepared_read_input(mut input: PreparedInput, n: u64) -> Result[Bytes, types.
 
 pub fn prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, types.Failure] waits {
     let mut out: Bytes = list.with_capacity(n)
-    while list.len(out) < n {
+    while list.len(out) < n limit n {
         let room = n - list.len(out)
         // Keep the old temporary's admission before issuing the read.
         let charge = ((room + 7u64) / 8u64) * 8u64

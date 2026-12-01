@@ -91,8 +91,8 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
         string.push_u64(mut name, int.widen(i + 10))
         let record = indexes.Catalog(record: CatalogTable, id: i, owner: 0, epoch: 1,
             key: list.new(), schemas: list.new(), next: 1, by: list.new(), revision: list.new())
-        list.push(mut catalog_rows, page_layout.Entry(key: failure_result_from_rep(catalog.table_key(
-            name))?, cell: InlineValue(encode_catalog(record)?)))
+        list.push(mut catalog_rows, page_layout.Entry(key: failure_result_from_rep(
+            catalog.table_key(name))?, cell: InlineValue(encode_catalog(record)?)))
     }
     let mut schemas: List[catalog.ValueSchema] = list.with_capacity(32)
     for i in 1u16 .. 33 {
@@ -109,14 +109,16 @@ fn capture_test_catalog(mut m: manifest.PageManifest, id: StoreId, d: Dir) -> Re
         fail("catalog BLOB fixture did not cross a chunk boundary")
     }
     let mut payload: Bytes = list.new()
-    failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, 1, large_value)))?
+    failure_result_from_rep(pages.page_result(page_layout.encode_blob(mut payload, 1,
+        large_value)))?
     let mut blob_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(large, 0,
         0)))?
     list.append(mut blob_bytes, failure_result_from_rep(types.capacity(format.disk_seal(large, 72,
         0x0022, 1, payload)))?)
     failure_result_from_rep(manifest.disk_write_synced(d, "p-2", blob_bytes))?
-    let reference = page_layout.BlobRef(stamp: 1, len: list.len(large_value), checksum: std.check.xxh3(
-        large_value, 0, list.len(large_value)), pack: 2, offset: 72, body: 0)
+    let reference = page_layout.BlobRef(stamp: 1, len: list.len(large_value),
+        checksum: std.check.xxh3(large_value, 0, list.len(large_value)), pack: 2, offset: 72,
+        body: 0)
     list.push(mut catalog_rows, page_layout.Entry(key: failure_result_from_rep(
         catalog.catalog_index_key(1, "large"))?, cell: BlobValue(reference)))
     let leaf = failure_result_from_rep(pages.page_result(page_layout.encode(catalog_rows, 0, 2,
@@ -171,7 +173,7 @@ fn capture_test_meta_ceiling(mut m: manifest.PageManifest) -> Result[(), Error] 
         let width = (remaining - 143 * left) / left
         let mut label = string.with_capacity(width)
         string.push_u64(mut label, i)
-        while string.byte_len(label) < width {
+        while string.byte_len(label) < width limit width {
             string.push(mut label, "m")
         }
         let id: u32 = int.truncate(2 + i)

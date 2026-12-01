@@ -441,7 +441,7 @@ pub fn blob_sweep[K](mut tx: Tx, b: Blobs[K], stale_before: u64, limit: u64) -> 
     }
     let mut lists = blob_lists(tx, b)?
     let mut done = 0u64
-    while done < limit && lists.staged_last != 0 {
+    while done < limit && lists.staged_last != 0 limit limit {
         let oldest = lists.staged_last
         let row = blob_known_row(tx, b, oldest)?
         if row.started >= stale_before {
@@ -451,10 +451,10 @@ pub fn blob_sweep[K](mut tx: Tx, b: Blobs[K], stale_before: u64, limit: u64) -> 
         blob_kill(mut tx, b, mut lists, oldest, row)?
         done += 1
     }
-    while done < limit && lists.dead_first != 0 {
+    while done < limit && lists.dead_first != 0 limit limit {
         let upload = lists.dead_first
         let mut row = blob_known_row(tx, b, upload)?
-        while done < limit && row.count != 0 {
+        while done < limit && row.count != 0 limit limit {
             row.count -= 1
             let key = blob_chunk_key(b.binding.id, upload, row.count, false)?
             let _ = blob_remove(mut tx, b, key)?

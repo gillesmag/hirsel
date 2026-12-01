@@ -29,7 +29,8 @@ fn drain_tiered_frees(cut: pager.TieredPageSource, mut queue: manifest.TieredDef
     let mut lower: std.omap.Bound[u64] = Unbounded
     let mut pages = 0u64
     let mut killed: List[manifest.TieredDrainKill] = list.new()
-    while pages < budget {
+    // Unbounded: spends a page budget that skipped entries do not charge.
+    while pages < budget forever {
         let item: Option[(u64, manifest.DeferredFree)] = disk_allocation(scoped fn() -> Result[
             Option[(u64, manifest.DeferredFree)], Error] {
             let mut cursor = std.omap.range(queue.rows, lower, Unbounded)

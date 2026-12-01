@@ -197,12 +197,13 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
     Ok(())
 }
 
-fn read_page_ptr(file: String, raw: Bytes, mut at: u64) -> Result[page_layout.PagePtr, types.Failure] {
+fn read_page_ptr(file: String, raw: Bytes, mut at: u64) -> Result[page_layout.PagePtr,
+    types.Failure] {
     if at > list.len(raw) || list.len(raw) - at < 36 {
         return Error(format.disk_fault(file, at, Truncated))
     }
-    let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36)) ?=> |_| format.disk_fault(file, at,
-        Malformed)
+    let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36)) ?=> |_| format.disk_fault(file,
+        at, Malformed)
     at += 36
     Ok(ptr)
 }
@@ -221,7 +222,7 @@ fn read_keyed_roots(file: String, raw: Bytes, mut at: u64, mut branches: List[Lo
     let branch_count = list.len(branches)
     let holders = branch_count + list.len(pins)
     let mut next_holder = 0u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let holder = format.disk_number(file, raw, mut at, 4)?
         if holder < next_holder || holder >= holders {
             return Error(format.disk_fault(file, at - 4, Order))

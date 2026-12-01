@@ -117,7 +117,8 @@ fn retry_tiered_staged[R](take backend: pager.TieredPageBackend, packs: std.omap
     types.Failure], ReadDependence) waits {
     let mut pins = pager.empty_tiered_pins(root, root_grant.pin_bytes)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
-    loop {
+    // Unbounded: reruns the read after pinning each missed page.
+    loop forever {
         // The attempt lives outside the body's isolation, so a stop that
         // escapes the body still leaves its touches and latch readable.
         let window = if direction == TieredPoint {
@@ -197,9 +198,9 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
 
 pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSource, witness: Option[
     ColdWitness], grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot,
-    tree: pages.PageTree, edge: page_layout.Slot, descriptor: Bytes, collection: u32, take low: Bytes,
-    take high: Bytes, reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[
-    V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
+    tree: pages.PageTree, edge: page_layout.Slot, descriptor: Bytes, collection: u32,
+    take low: Bytes, take high: Bytes, reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32,
+    Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
     let (take start, take stop) = pager.tiered_scan_bounds(descriptor, collection, take low,
         take high)?
     if start >= stop {
@@ -240,9 +241,10 @@ pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSourc
 
 pub fn snapshot_scan_step[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
     pages.CaptureLease]], tree: pages.PageTree, inventory: pages.TieredReadInventory, opened: u64,
-    branch: u32, edge: page_layout.Slot, descriptor: Bytes, collection: u32, low: Bytes, high: Bytes,
-    previous_key: Option[Bytes], reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32,
-    Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
+    branch: u32, edge: page_layout.Slot, descriptor: Bytes, collection: u32, low: Bytes,
+    high: Bytes, previous_key: Option[Bytes], reverse: bool, decoder: RowDecoder[K, R], decode: fn(
+    R, u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))],
+    types.Failure] waits {
     let mut start = types.copied(low)?
     let mut stop = types.copied(high)?
     if let Some(previous) = previous_key {

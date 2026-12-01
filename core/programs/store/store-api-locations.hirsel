@@ -4,7 +4,8 @@
 fn export_lease_pack_sequences(known: manifest.PageLocations) -> List[u64] {
     let mut result: List[u64] = list.new()
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.live != 0 || pack.class >= 3 {
             list.push(mut result, seq)
         }

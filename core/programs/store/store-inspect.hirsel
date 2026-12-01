@@ -36,8 +36,9 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
     for tag in prefixes {
         let previous_count = list.len(out)
         let mut records = failure_result_from_rep(catalog.named_catalog(s.roots.catalog, tag))?
+        // Unbounded: walks a cursor until its rows run out.
         while let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut records))? {
+            mut records))? forever {
             let record = failure_result_from_rep(indexes.decode_catalog_row(key, raw))?
             let (name, owner_name, form, state) = if let CatalogIndex(
                 index_meta) = view record.record {
@@ -109,7 +110,8 @@ pub fn verify_release[H](mut db: Db, schema: StaticFn[fn(mut Declare) -> Result[
     match begin_scrub(mut db) {
         Ok(take tour) => {
             let mut scrubbing = take tour
-            loop {
+            // Unbounded: scrubs in OPERATOR_SCRUB_BYTES steps until the tour ends.
+            loop forever {
                 let report = scrub_step(mut scrubbing, maintenance.OPERATOR_SCRUB_BYTES)?
                 for f in report.faults {
                     failure_result_from_rep(types.capacity(list.try_reserve(mut faults, 1)))?
@@ -127,7 +129,8 @@ pub fn verify_release[H](mut db: Db, schema: StaticFn[fn(mut Declare) -> Result[
     let mut walk = begin_verify(Report)
     let mut findings: List[WalkFinding] = list.new()
     let mut checked = 0u64
-    loop {
+    // Unbounded: verifies in OPERATOR_ROWS steps until the walk ends.
+    loop forever {
         let report = verify_step(mut db, mut walk, maintenance.OPERATOR_ROWS)?
         checked = report.checked
         for f in report.findings {
@@ -156,7 +159,8 @@ pub type RepairOutcome: send {
 pub fn repair_indexes(mut db: Db) -> Result[RepairOutcome, Error] waits {
     let mut walk = begin_verify(Repair)
     let mut findings: List[WalkFinding] = list.new()
-    loop {
+    // Unbounded: repairs in OPERATOR_ROWS steps until the walk ends.
+    loop forever {
         let report = verify_step(mut db, mut walk, maintenance.OPERATOR_ROWS)?
         for f in report.findings {
             failure_result_from_rep(types.capacity(list.try_reserve(mut findings, 1)))?
@@ -168,7 +172,8 @@ pub fn repair_indexes(mut db: Db) -> Result[RepairOutcome, Error] waits {
         }
     }
     let mut built: List[String] = list.new()
-    while let Some(take name) = index_build_step(mut db, maintenance.OPERATOR_ROWS)? {
+    // Unbounded: steps the index build until it finishes.
+    while let Some(take name) = index_build_step(mut db, maintenance.OPERATOR_ROWS)? forever {
         let so_far = list.len(built)
         if so_far == 0 || built[so_far - 1] != name {
             failure_result_from_rep(types.capacity(list.try_reserve(mut built, 1)))?

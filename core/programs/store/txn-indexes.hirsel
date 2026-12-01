@@ -36,7 +36,7 @@ fn plan_index_put[Event: inert + shareable + send](tx: TxState[Event],
     let indexes.IndexValue(keys: take keys, payload: take payload, ..) = take incoming
     let mut old = 0u64
     for take key in take keys {
-        while old < list.len(old_keys) && old_keys[old] < key {
+        while old < list.len(old_keys) && old_keys[old] < key limit list.len(old_keys) {
             append_index_remove(tx, mut edits, record, primary, types.copied(old_keys[old])?,
                 mut frame)?
             old += 1
@@ -56,7 +56,7 @@ fn plan_index_put[Event: inert + shareable + send](tx: TxState[Event],
         frame = put_frame(tx, key, payload, frame)?
         indexes.push_index_edit(mut edits, StoreRow(take key, types.copied(payload)?))
     }
-    while old < list.len(old_keys) {
+    while old < list.len(old_keys) limit list.len(old_keys) {
         append_index_remove(tx, mut edits, record, primary, types.copied(old_keys[old])?,
             mut frame)?
         old += 1
@@ -361,7 +361,8 @@ fn plan_aggregate_edit[Event: inert + shareable + send](tx: TxState[Event],
     }
     let mut i = 0u64
     let mut j = 0u64
-    while i < list.len(old_keys) || j < list.len(new_keys) {
+    while i < list.len(old_keys) || j < list.len(new_keys) limit list.len(old_keys) + list.len(
+        new_keys) {
         let take_old = i < list.len(old_keys) && (j >= list.len(new_keys) || old_keys[i] <=
             new_keys[j])
         let take_new = j < list.len(new_keys) && (i >= list.len(old_keys) || new_keys[j] <=

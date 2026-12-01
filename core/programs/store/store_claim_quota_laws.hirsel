@@ -104,7 +104,7 @@ fn claim_quotas_reclaim_their_own_scope() -> Result[(), Error] waits {
     let mut cursor = claim_sweep_start()
     let mut deleted = 0u64
     let mut passes = 0u64
-    while passes < 8 {
+    while passes < 8 limit 8 {
         let work = sweep_claims(mut ordered, mut cursor, ship_only)?
         if work.examined > 3 || (work.examined > 1 && work.deleted_rows == 0) {
             fail("a sweep pass examined too much")
@@ -162,7 +162,7 @@ fn claim_sweep_bounds_a_full_op_of_many_keys() -> Result[(), Error] waits {
     let mut db = test_db(time, 4294967296)
     let base = accounts(db).logical
     let mut i = 0u64
-    while i < keys {
+    while i < keys limit keys {
         claim_quota_reply(mut db, claim_many_key(i), policy)?
         i += 1
     }
@@ -181,7 +181,7 @@ fn claim_sweep_bounds_a_full_op_of_many_keys() -> Result[(), Error] waits {
     let mut cursor = claim_sweep_start()
     let mut deleted = 0u64
     let mut passes = 0u64
-    while passes < 1 + keys / 2 + 1 {
+    while passes < 1 + keys / 2 + 1 limit 1 + keys / 2 + 1 {
         let work = sweep_claims(mut db, mut cursor, unbound)?
         if work.examined > 3 {
             fail("a sweep pass examined more than 3 entries")

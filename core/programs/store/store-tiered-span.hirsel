@@ -11,7 +11,8 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
         false)
     let no_prefix: Bytes = list.new()
     let mut id: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut id)
         let Some(_) = page_layout.cursor_next_key(mut collections, mut id, no_prefix) else {
             break

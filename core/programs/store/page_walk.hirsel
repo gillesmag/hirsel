@@ -35,7 +35,8 @@ pub fn seek(root: Arc[page_layout.Page], low: Bytes) -> Walk {
     }
     let mut current = arc.share(root)
     let mut whole = 0u64
-    while page_layout.level(page_layout.image_of(current)) != 0 {
+    // Unbounded: follows a linked chain until its zero end.
+    while page_layout.level(page_layout.image_of(current)) != 0 forever {
         let slot = option.unwrap(page_layout.descend(page_layout.image_of(current), low))
         let child = option.unwrap(page_layout.child(current, slot))
         list.push(mut walk.path, WalkFrame(page: take current, slot: slot + 1, whole: false))
@@ -54,7 +55,8 @@ pub fn seek(root: Arc[page_layout.Page], low: Bytes) -> Walk {
         next(mut walk)
     } else if slot == 0 {
         // Every edge below this frame leads to a leftmost child.
-        while list.len(walk.path) > whole + 1 {
+        // Unbounded: runs until its data-dependent condition fails.
+        while list.len(walk.path) > whole + 1 forever {
             let _ = list.pop(mut walk.path)
         }
         walk.path[whole].whole = true
@@ -97,7 +99,8 @@ fn diff_key(walk: Walk) -> Option[Bytes] {
         return Some(take found)
     }
     let mut at = n - 1
-    while at != 0 {
+    // Unbounded: follows a linked chain until its zero end.
+    while at != 0 forever {
         at -= 1
         let parent = view walk.path[at]
         if parent.slot > 1 {
@@ -142,7 +145,8 @@ fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
 pub fn diff_position(mut left: Walk, mut right: Walk, mut out: Bytes, high: Option[Bytes]) ->
     Option[Order] {
     let entry_len = list.len(out)
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let old_span = subtree(left)
         let new_span = subtree(right)
         if let (Some(a), Some(b)) = (old_span, new_span) {
@@ -265,7 +269,8 @@ pub fn blob_stamp(walk: Walk) -> u64 {
     if top.whole {
         return 0
     }
-    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
+    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page),
+        top.slot) {
         edge.stamp
     } else {
         0
@@ -279,7 +284,8 @@ pub fn owned_value(walk: Walk) -> Option[Arc[Bytes]] {
     if top.whole {
         return None
     }
-    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
+    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page),
+        top.slot) {
         return page_layout.body(top.page, edge.body)
     }
     let Some(held) = page_layout.value_at(top.page, top.slot) else {
@@ -316,7 +322,8 @@ pub fn next(mut walk: Walk) {
         }
     }
     let _ = list.pop(mut walk.path)
-    while list.len(walk.path) != 0 {
+    // Unbounded: follows a linked chain until its zero end.
+    while list.len(walk.path) != 0 forever {
         let parent = list.len(walk.path) - 1
         let slot = walk.path[parent].slot
         if slot < page_layout.count(page_layout.image_of(walk.path[parent].page)) {

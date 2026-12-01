@@ -52,7 +52,7 @@ fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
     let mut earlier: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut shared: Option[format.ArchivePackRefRep] = None
     let mut order_index = list.len(idx.pages)
-    while order_index > 0 {
+    while order_index > 0 limit order_index {
         order_index -= 1
         let page = failure_result_from_rep(history.archive_index_page(mut inspect, head2.store,
             head2.incarnation, head2.source_kind, idx.pages[order_index], EachRequest(DF_OP_MS)))?

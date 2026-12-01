@@ -16,7 +16,8 @@ pub fn check_rewrite_indexes(tree: pages.PageTree, bindings: indexes.IndexBindin
     schema: u16, key: Bytes, old: Bytes, raw: Bytes) -> Result[(), types.Failure] {
     let mut records = read.byte_cursor(tree, Included(catalog.index_prefix(id)?),
         catalog.index_prefix(id + 1)?)?
-    while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? forever {
         let record = indexes.decode_catalog(encoded)?
         let Some(ix) = indexes.binding_for_schema(bindings, id, schema, record) else {
             return Error(Stale(id))
@@ -37,7 +38,8 @@ pub fn check_registered_rewrite(tree: pages.PageTree, registry: indexes.IndexRow
     schema: u16, key: Bytes, old: Bytes, raw: Bytes) -> Result[(), types.Failure] {
     let mut records = read.byte_cursor(tree, Included(catalog.index_prefix(id)?),
         catalog.index_prefix(id + 1)?)?
-    while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((name_key, encoded)) = catalog.next_bytes(mut records)? forever {
         let record = indexes.decode_catalog(encoded)?
         let Some(ix) = indexes.registered_index(registry, id, schema, record) else {
             return Error(Stale(id))

@@ -74,15 +74,15 @@ fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: 
     Ok((take m, activation))
 }
 
-fn restore_range(mut sink: std.object.Client, key: String, lo: u64, hi: u64, op_ms: u64) ->
-    Result[(std.object.Meta, Bytes), Error] waits {
+fn restore_range(mut sink: std.object.Client, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[(
+    std.object.Meta, Bytes), Error] waits {
     restore_range_read(std.object.opener(sink), key, lo, hi, op_ms)
 }
 
 // An archive walk grows with the archive, so `op_ms` bounds each request and
 // never the walk: every range read starts its own deadline here.
-fn restore_range_read(sink: std.object.Opener, key: String, lo: u64, hi: u64, op_ms: u64) ->
-    Result[(std.object.Meta, Bytes), Error] waits {
+fn restore_range_read(sink: std.object.Opener, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[
+    (std.object.Meta, Bytes), Error] waits {
     restore_range_until(sink, key, lo, hi, std.object.opener_deadline_ms(sink, op_ms))
 }
 
@@ -119,7 +119,7 @@ fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inlin
     }
     let mut suffix = failure_result_from_rep(history.history_link_slots(end.seq - start.seq))?
     let mut unit = end
-    while unit.seq > start.seq {
+    while unit.seq > start.seq limit int.saturating_sub(unit.seq, start.seq) {
         let key = restore_object_key(parent, inc, "e-", unit)?
         let (meta, take prefix) = restore_range_read(sink, key, 0, 112, op_ms)?
         if meta.size != unit.len {
@@ -157,7 +157,7 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
     std.check.add(mut digest, prefix, 0, 112)
     let mut pos = 112u64
     let mut substantive = false
-    while pos < unit.len {
+    while pos < unit.len limit unit.len {
         if unit.len - pos < 16 {
             return Error(failure_from_rep(format.disk_fault(key, pos, Truncated)))
         }
@@ -178,8 +178,7 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
         let payload: Bytes = if fh.size == 0 {
             list.new()
         } else {
-            let (chunk, take bytes_in) = restore_range_read(sink, key, pos + 16, frame_end,
-                op_ms)?
+            let (chunk, take bytes_in) = restore_range_read(sink, key, pos + 16, frame_end, op_ms)?
             if chunk.etag != meta.etag {
                 return Error(Lost)
             }

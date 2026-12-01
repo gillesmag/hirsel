@@ -122,7 +122,7 @@ fn child_place(known: PageLocations, seq: u64, emitted: List[page_layout.PagePtr
     }
     let mut low = 0u64
     let mut high = list.len(emitted)
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let middle = low + (high - low) / 2
         if emitted[middle].offset < place.offset {
             low = middle + 1
@@ -146,7 +146,8 @@ pub fn emit_located_page(mut out: Bytes, page: Arc[page_layout.Page], size: u64,
 }
 
 pub fn emit_located_frame(mut out: Bytes, context: format.DiskContext, frame: PackFrame,
-    locate: scoped[view] fn(u64) -> page_layout.PagePtr) -> Result[page_layout.PagePtr, types.Failure] {
+    locate: scoped[view] fn(u64) -> page_layout.PagePtr) -> Result[page_layout.PagePtr,
+    types.Failure] {
     let offset = list.len(out)
     let kind: u16 = match frame.body {
         BlobBody(_) => 0x0022,
@@ -291,12 +292,14 @@ pub fn repair_selection(known: PageLocations, damaged: Map[u64, ()], bytes_left:
 pub fn moved_frames(known: PageLocations, lists: bool, damaged: Map[u64, ()]) -> List[u64] {
     let mut moved: List[u64] = list.new()
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class < 3 && (pack.class == 2) == lists && (sparse_pack(pack) || (pack.live != 0 &&
             map.contains(damaged, seq))) {
             let mut members = std.omap.range(known.members.values, Included((seq, 0u64)), Included((
                 seq, 18446744073709551615u64)))
-            while let Some(((_, stamp), _)) = std.omap.next(mut members) {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(((_, stamp), _)) = std.omap.next(mut members) forever {
                 list.push(mut moved, stamp)
             }
         }
@@ -366,8 +369,8 @@ fn visit_manifest_edit(edits: ManifestEdits, at: u64, visit: scoped fn(page_layo
         prior: prior))
 }
 
-fn draw_manifest_edits(mut stamp: u64, take batch: (Arc[page_layout.Page], ManifestEdits)) -> Result[
-    Arc[page_layout.Page], types.Failure] {
+fn draw_manifest_edits(mut stamp: u64, take batch: (Arc[page_layout.Page], ManifestEdits)) ->
+    Result[Arc[page_layout.Page], types.Failure] {
     let (take base, take edits) = take batch
     let mut root = take base
     pages.page_result(page_layout.apply_sorted_source(mut root, edits, visit_manifest_edit, 0,
@@ -375,8 +378,8 @@ fn draw_manifest_edits(mut stamp: u64, take batch: (Arc[page_layout.Page], Manif
     Ok(take root)
 }
 
-fn apply_manifest_edits(mut root: Arc[page_layout.Page], take edits: ManifestEdits, issued: core.Cell[
-    u64]) -> Result[(), types.Failure] {
+fn apply_manifest_edits(mut root: Arc[page_layout.Page], take edits: ManifestEdits,
+    issued: core.Cell[u64]) -> Result[(), types.Failure] {
     if list.len(edits.offsets) != 0 {
         root = cell.with(issued, (arc.share(root), take edits), draw_manifest_edits)?
     }
@@ -401,14 +404,16 @@ pub fn edit_pack_list(mut root: Arc[page_layout.Page], known: PageLocations, ret
     let mut old = next_installed_pack(mut cursor)
     let mut retire = 0u64
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 2 {
             continue
         }
-        while retire < list.len(retiring) && retiring[retire] < seq {
+        while retire < list.len(retiring) && retiring[retire] < seq limit list.len(retiring) {
             retire += 1
         }
-        while let Some((old_seq, _)) = old {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((old_seq, _)) = old forever {
             if old_seq >= seq {
                 break
             }
@@ -498,7 +503,8 @@ pub fn retiring_list_packs(known: PageLocations, emission: CutFrames, mut retiri
         }
     }
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 2 && pack.live == map.get_or(moving, seq, 0) {
             map.insert(mut retiring, seq, ())
         }

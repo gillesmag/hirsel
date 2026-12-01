@@ -64,7 +64,7 @@ pub fn probe_tiered_index[S](cut: TieredPageSource, seq: u64, mut cursor: Tiered
     }
     let pack = listed.inventory
     let mut work = 0u64
-    while work < budget && cursor.index_at < pack.payload_bytes {
+    while work < budget && cursor.index_at < pack.payload_bytes limit budget {
         let at = cursor.index_at
         let raw = pin_tiered_index(cut, seq, at, listed)?
         let payload = list.slice(raw, 16, list.len(raw))
@@ -78,7 +78,7 @@ pub fn probe_tiered_index[S](cut: TieredPageSource, seq: u64, mut cursor: Tiered
                 take first
             },
         }
-        while work < budget {
+        while work < budget limit budget {
             let before: manifest.PackIndexCursor = clone(inside)
             let Some(take row) = manifest.next_pack_index(path, at, payload, mut inside)? else {
                 break

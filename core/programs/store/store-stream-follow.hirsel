@@ -1,3 +1,6 @@
+// Follower rounds (§12.11.9) before a follow gives up as Deadline.
+const FOLLOW_ROUNDS: u64 = 32
+
 // Applies any remaining slices of a sealed `(sid, inc)` tail in `[from_seq, cutoff]`
 // that landed after step 1 stopped and before the claim's cutoff (Case B).
 fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: std.object.Client,
@@ -10,7 +13,7 @@ fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: std.obje
         host_stream_id_from_rep(st.tail.sid)), authority_kind, 2, store_key_to_rep(store)))?
     seal_lane.dir = string.from(dir)
     let mut seq = from_seq
-    while seq <= st.cutoff {
+    while seq <= st.cutoff limit int.saturating_add(st.cutoff, 1) {
         let skip: u64 = if seq == st.tail.from_seq {
             int.widen(st.tail.from_frame)
         } else {
@@ -51,7 +54,8 @@ fn stream_follow_load_fresh(mut source: history.ObjectPackRead, root: String, pl
     expected: Option[StoreId], mut buffers: host_stream.TailBuffers, mut scratch: Bytes,
     ceiling: u64, initial: bool) -> Result[(history.HistoryHead, std.object.ETag, Option[
     format.Attach], Bytes, pager.JournalReplay), Error] waits {
-    loop {
+    // Unbounded: refetches the head until a capture is consistent.
+    loop forever {
         let (take capture, take attach, tag) = failure_result_from_rep(
             host_stream.stream_follow_fetch_head(mut source.client, source.authority_kind,
             mut scratch, source.deadline, initial))?
@@ -220,9 +224,9 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
     }
     // Follower round loop (§12.11.9) on `cur_head` with `cur_attach.live = Some(tail)`.
     let mut rounds = 0u64
-    loop {
+    loop limit FOLLOW_ROUNDS + 1 {
         rounds += 1
-        if rounds > 32 {
+        if rounds > FOLLOW_ROUNDS {
             return Error(Remote(Retriable(Deadline)))
         }
         let live_opt: Option[format.StreamRef] = match view cur_attach {
@@ -334,7 +338,7 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
                 let base_seq = cur_head.entry.seq
                 let mut done_seq = base_seq
                 let mut idx = j + 1
-                while idx < list.len(na.sealed) {
+                while idx < list.len(na.sealed) limit list.len(na.sealed) {
                     let st = na.sealed[idx]
                     if st.at < done_seq || st.at > after_head.entry.seq {
                         return Error(failure_from_rep(format.disk_fault("head", 72, Malformed)))

@@ -13,7 +13,7 @@ fn original_disk_fault(file: String, at: u64, why: Why) -> Error {
 fn original_prepared_read(mut file: HostFile, n: u64) -> Result[Bytes, Error] waits {
     let mut out: Bytes = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut out, n)))?
-    while list.len(out) < n {
+    while list.len(out) < n limit n {
         let mut chunk: Bytes = list.new()
         failure_result_from_rep(types.capacity(list.try_reserve(mut chunk, n - list.len(out))))?
         if failure_result_from_rep(manifest.disk_io(host.read(mut file, mut chunk)))? == 0 {
@@ -535,7 +535,7 @@ fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows
         "PREPARED", 1048576)))?
     let mut at = 72u64
     let mut final_kind = 0u64
-    while at + 16 <= list.len(file) {
+    while at + 16 <= list.len(file) limit list.len(file) {
         let kind: u16 = list.word_le(file, at)
         let n: u32 = list.word_le(file, at + 4)
         final_kind = int.widen(kind)

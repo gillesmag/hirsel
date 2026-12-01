@@ -5,7 +5,8 @@ pub type InlineDraft {
     streams: StreamPages
 }
 
-pub type StreamPages = InlineStreams(page_layout.InlinePlan) | MaterializedStreams(Arc[page_layout.Page])
+pub type StreamPages = InlineStreams(page_layout.InlinePlan) | MaterializedStreams(Arc[
+    page_layout.Page])
 
 pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) -> Result[(),
     Capacity] {
@@ -54,7 +55,7 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
                         return false
                     }
                 }
-                while end < count {
+                while end < count limit count {
                     if list.slice(pager.ordered_row(rows, order, end).key, 0, 4) != collection {
                         break
                     }
@@ -130,8 +131,8 @@ pub fn install_inline_tree(mut tree: pages.PageTree, mut node: page_layout.Inlin
     } else {
         0u64
     }
-    page_layout.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(Bytes,
-        Bytes)) {
+    page_layout.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(
+        Bytes, Bytes)) {
         let row = pager.ordered_row(rows, order, slot)
         let Some(raw) = view row.value else {
             fail("store: planned inline put has a value")

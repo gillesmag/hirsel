@@ -20,7 +20,8 @@ fn backup_law_same_rows(left: Db, at_left: Snapshot, right: Db, at_right: Snapsh
     let mut expected = deploy_result(scan(left_reader, at_left, t, Unbounded, Unbounded))?
     let mut actual = deploy_result(scan(right_reader, at_right, twin_table, Unbounded, Unbounded))?
     let mut matched = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let want = deploy_result(next(left_reader, mut expected))?
         let got = deploy_result(next(right_reader, mut actual))?
         if want != got {
@@ -41,7 +42,8 @@ fn backup_law_same_index(left: Db, at_left: Snapshot, right: Db, at_right: Snaps
     let mut actual = deploy_result(find(result.unwrap(reader(right, 0u64)), at_right, twin_index,
         Unbounded, Unbounded))?
     let mut matched = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let want = deploy_result(next(law_reader(expected.capture), mut expected))?
         let got = deploy_result(next(law_reader(actual.capture), mut actual))?
         if want != got {
@@ -63,7 +65,8 @@ fn backup_law_same_log(left: Db, at_left: Snapshot, right: Db, at_right: Snapsho
     let mut actual = deploy_result(log_scan(right_reader, at_right, twin_log, Unbounded,
         Unbounded))?
     let mut matched = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let want = deploy_result(next(left_reader, mut expected))?
         let got = deploy_result(next(right_reader, mut actual))?
         if want != got {
@@ -390,7 +393,8 @@ fn backup_residual_fence(d: Dir, c: Clock, r: Random, tasks: Tasks, options: Ope
         offline_law_copy(work.0, work.1, work.2)
     })
     let mut probe = failure_result_from_rep(manifest.disk_io(host.open(source, "LOCK", Read)))?
-    while failure_result_from_rep(manifest.disk_io(host.try_lock(mut probe)))? {
+    // Unbounded: waits until the lock is free.
+    while failure_result_from_rep(manifest.disk_io(host.try_lock(mut probe)))? forever {
         failure_result_from_rep(manifest.disk_io(host.unlock(mut probe)))?
         std.clock.sleep_ns(c, 1000000)
     }
@@ -651,7 +655,7 @@ fn test_l96_memory_backup_admission_and_budget(d: Dir, c: Clock, r: Random, task
     // spawned copy task and verify exact passes while exact - 1 fails.
     let mut low = 0u64
     let mut high = 4194304u64
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = low + (high - low) / 2
         let probe_dir = disk_test_directory(d)
         let probe_job = begin_backup(mut db, probe_dir, result.unwrap(failure_result_from_rep(

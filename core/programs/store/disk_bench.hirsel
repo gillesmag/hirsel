@@ -86,7 +86,7 @@ fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mo
     result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), dictionary))
     let t = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), dictionary))
     let mut n = 0u64
-    while n < 64 {
+    while n < 64 limit 64 {
         let committed = disk_bench_commit(mut db, t, n)
         result.unwrap(durable(mut db, committed))
         n += 1
@@ -107,7 +107,8 @@ fn disk_bench_journal(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, mo
             n += 1
         }
     } else {
-        loop {
+        // Unbounded: ends at a break when the law has walked every row or step.
+        loop forever {
             let mut latest_commit = disk_bench_commit(mut db, t, n)
             n += 1
             for _ in 1u64 .. 64 {
@@ -206,7 +207,8 @@ fn disk_bench_burst_rows(reopened: ReadOnly, t: Table[u64, DiskAccount], out: St
     let low = result.unwrap(failure_result_from_rep(catalog.prefix(t.id)))
     let high = result.unwrap(failure_result_from_rep(catalog.prefix(t.id + 1)))
     let mut rows = result.unwrap(open_span_changes(read, read_only_snapshot(reopened), low, high))
-    while let Some(take row) = result.unwrap(next_span_change(read, mut rows)) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take row) = result.unwrap(next_span_change(read, mut rows)) forever {
         let Change(tree_key: take tree_key, value: take stored) = take row
         let value = option.unwrap(take stored)
         let mut line = string.new()
@@ -240,7 +242,8 @@ fn disk_bench_burst(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, widt
         disk_bench_burst_substitution(mut db, t)
         n = 1
     }
-    while file_end(db) - 72 < 8388608 {
+    // Unbounded: commits until the file reaches its target size.
+    while file_end(db) - 72 < 8388608 forever {
         let committed = disk_bench_burst_commit(mut db, t, n, 4096)
         result.unwrap(durable(mut db, committed))
         n += 1
@@ -421,7 +424,8 @@ fn disk_bench_bl15_follower(d: Dir, c: Clock, tasks: Tasks, out: Stdout, name: S
     disk_bench_say(out, "FOLLOWING", result.unwrap(applied(replica, trunk)).version)
     let forever = 18446744073709551615u64
     let mut polls = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let at = result.unwrap(applied(replica, trunk))
         if at.version >= target {
             break
@@ -651,7 +655,7 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         let ctx = result.unwrap(manifest.disk_read_header(path, raw, 3, Some(seq), Some(
             store_key_to_rep(id)))).context
         let mut offset = 72u64
-        while offset < list.len(raw) {
+        while offset < list.len(raw) limit list.len(raw) {
             let frame = result.unwrap(manifest.disk_read_frame(path, ctx, raw, offset))
             if frame.kind == 0x0021 {
                 pages += 1
@@ -706,7 +710,8 @@ fn disk_bench_sized(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: u
         let mut rows = result.unwrap(scan(read, snapshot(db), t, Unbounded, Unbounded))
         let mut visited = 0u64
         let mut digest = 0u64
-        while let Some(row) = result.unwrap(next(read, mut rows)) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(row) = result.unwrap(next(read, mut rows)) forever {
             digest = disk_bench_sized_hash(digest, row)
             visited += 1
         }

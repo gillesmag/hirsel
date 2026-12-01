@@ -5,8 +5,8 @@ type TieredScanLeaf {
 }
 
 pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], low: Bytes, high: Option[View[
-    Bytes]], reverse: bool) -> Result[Option[TieredScanLeaf], types.Failure] {
+    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], low: Bytes, high: Option[
+    View[Bytes]], reverse: bool) -> Result[Option[TieredScanLeaf], types.Failure] {
     // The scan's top edge arms its read-ahead, so a miss at any level names
     // the scan's leaves (§13.3).
     if let None = expected {
@@ -77,8 +77,8 @@ fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[page_layou
 // The Cold leaves of a scan's window: up to `window` children of the leaf
 // parent `page` beyond slot `selected`, in the scan's direction. A list that
 // cannot be reserved is empty: a prefetch never fails the read.
-pub fn tiered_ahead_siblings(page: Arc[page_layout.Page], selected: u64, window: u64, reverse: bool) ->
-    List[format.TieredTarget] {
+pub fn tiered_ahead_siblings(page: Arc[page_layout.Page], selected: u64, window: u64,
+    reverse: bool) -> List[format.TieredTarget] {
     let n = page_layout.count(page_layout.image_of(page))
     let remaining = if reverse {
         selected
@@ -110,7 +110,8 @@ fn tiered_scan_overlay(edits: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes,
     } else {
         std.omap.range(edits.entries, Included(clone(low)), Excluded(clone(high)))
     }
-    while let Some((key, row)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, row)) = std.omap.next(mut cursor) forever {
         if let ReplayAbsent = view row.now {
             continue
         }
@@ -142,7 +143,8 @@ pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
     }
     let mut start = take capped_low
     let mut stop = take capped_high
-    while start < stop {
+    // Unbounded: narrows a key range until it is empty.
+    while start < stop forever {
         let found = {
             let cold_low = list.slice(start, 4, list.len(start))
             let stop_collection: Option[u32] = if list.len(stop) >= 4 {
@@ -186,8 +188,8 @@ pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
 }
 
 pub fn tiered_snapshot_primary(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], tree: pages.PageTree, edge: page_layout.Slot, primary: Bytes, owner: u32) ->
-    Result[Arc[Bytes], types.Failure] {
+    format.TieredFrame]], tree: pages.PageTree, edge: page_layout.Slot, primary: Bytes,
+    owner: u32) -> Result[Arc[Bytes], types.Failure] {
     if let Some(row) = tiered_replayed_row(tree, primary) {
         let ReplayPut(value) = view row.now else {
             return Error(Stale(owner))

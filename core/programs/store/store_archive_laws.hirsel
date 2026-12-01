@@ -41,7 +41,8 @@ fn arch_law_text_contains(hay: String, needle: String) -> bool {
 
 fn arch_law_probe_sink(take inbox: Receiver[history.ArchiveLaneMsg]) -> List[u64] waits {
     let mut observed: List[u64] = list.new()
-    while let Ok(take message) = channel.receive(inbox) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take message) = channel.receive(inbox) forever {
         let ArchiveSinkHeadProbe(take req) = take message else {
             fail("unexpected archive request")
         }
@@ -231,7 +232,8 @@ fn la1_run(d: Dir, sim: BucketSim, place_endpoint: std.sim.s3.Endpoint, tasks: T
     let mut bad_packs: List[format.ArchivePackRefRep] = list.new()
     // Find an ordinal < prev_base.frontier.next_pack not in prev_packs (or 0 if all present).
     let mut bad_ord = 1u64
-    while map.contains(prev_packs, bad_ord) && bad_ord < prev_base.frontier.next_pack {
+    while map.contains(prev_packs, bad_ord) && bad_ord <
+        prev_base.frontier.next_pack limit prev_base.frontier.next_pack {
         bad_ord += 1
     }
     if bad_ord == prev_base.frontier.next_pack {

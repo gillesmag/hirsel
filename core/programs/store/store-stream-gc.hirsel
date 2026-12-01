@@ -287,7 +287,8 @@ fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, St
     }
     let mut buffers = stream_tail_buffers()?
     let mut name = string.with_capacity(48)
-    while scan_inc <= old_inc {
+    // Unbounded: walks batch keys from the scan cursor up to the old term.
+    while scan_inc <= old_inc forever {
         if scan_inc == old_inc && scan_seq >= term {
             break
         }
@@ -490,7 +491,8 @@ fn stream_gc_delete_below(mut s: StreamService, old_k: u64, next_k: u64, deadlin
     let low_inc = s.lane.reg.low_inc
     let low_seq = s.lane.reg.low_seq
     let mut name = string.with_capacity(48)
-    while format.stream_pair_below(s.gc.deleted_inc, s.gc.deleted_seq, low_inc, low_seq) {
+    // Unbounded: walks batch keys from the deleted watermark up to low.
+    while format.stream_pair_below(s.gc.deleted_inc, s.gc.deleted_seq, low_inc, low_seq) forever {
         if s.gc.deleted_inc < low_inc {
             let past_term = match stream_gc_fence_of(s.gc.fences, s.gc.deleted_inc) {
                 Some(term) => s.gc.deleted_seq > term,

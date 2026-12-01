@@ -283,7 +283,8 @@ type HoldLawClock: send {
 fn hold_law_drive(take input: HoldLawClock) waits {
     let HoldLawClock(world: take plan, real, stop: take stop) = take input
     let mut world = take plan
-    loop {
+    // Unbounded: drives the simulated world until the law stops it.
+    loop forever {
         if !std.sim.world.step(mut world) {
             if let Ok(()) = channel.try_receive(stop) {
                 return

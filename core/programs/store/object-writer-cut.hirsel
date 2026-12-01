@@ -72,7 +72,8 @@ fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreK
     history_write_pack_run(mut client, id, epoch, kind, cache, lists.run_packs, mut known,
         mut packs, mut buffers, mut workspace, deadline)?
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, record)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, record)) = std.omap.next(mut cursor) forever {
         // For Cold packs the probe decides retirement. A zero live estimate
         // can still be listed, and a retired pack can still have a positive estimate.
         let retained = if record.class >= 3 {

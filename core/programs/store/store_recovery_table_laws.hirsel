@@ -314,7 +314,8 @@ fn table_serve(take fixture: TablePort) waits {
     list.push(mut files, None)
     let mut walks = 0u64
     let mut probes = 0u64
-    while let Some(take submitted) = provide.next(mut server) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take submitted) = provide.next(mut server) forever {
         let mut call = take submitted
         let reply: DirReply = match provide.dir_op(call) {
             Open(path: width, mode: mode, ..) => {
@@ -404,7 +405,8 @@ fn table_serve(take fixture: TablePort) waits {
 // refused fence's 1 ms polls and a deadline happen in observation order.
 fn table_drive(take hand: ClockHand) waits {
     let mut held = take hand
-    loop {
+    // Unbounded: advances the clock until no task waits.
+    loop forever {
         let Some(due) = clock.idle(mut held) else {
             return
         }

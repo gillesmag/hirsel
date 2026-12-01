@@ -36,7 +36,8 @@ fn snapshot_tiered_span_batch_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: 
         }
     })?
     let empty_hint: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let grant = disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
             Ok(arc.new(pager.TieredReaderGrant(store: store_key_to_rep(owner), opened: s.open,
                 pin_bytes: pin_bytes)))
@@ -48,11 +49,12 @@ fn snapshot_tiered_span_batch_direct(d: Dir, owner: StoreId, pin_bytes: u64, s: 
         let read = retry_tiered_read_witnessed(PagerDirect(d, store_key_to_rep(owner)),
             std.omap.snapshot(inventory.packs), inventory.next_stamp, 0, None, take grant, root,
             empty_hint, None, TieredForward, scoped fn(attempt: core.Cell[pager.TieredTouchSet],
-            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[(Bytes,
-            Arc[Bytes])], Error] {
+            visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[(Bytes, Arc[
+            Bytes])], Error] {
             let mut out: List[(Bytes, Arc[Bytes])] = list.new()
             let mut start = failure_result_from_rep(types.copied(beginning))?
-            while list.len(out) < wanted {
+            // Unbounded: runs until its data-dependent condition fails.
+            while list.len(out) < wanted forever {
                 let Some((take key, take value)) = failure_result_from_rep(pager.tiered_span_row(
                     attempt, visible, s.roots.collections, start, high))? else {
                     break
@@ -105,8 +107,9 @@ fn snapshot_tiered_span(r: Reader, s: Snapshot, inventory: pages.TieredReadInven
         format.TieredFrame]]) -> Result[List[Change], Error] {
         let mut out: List[Change] = list.new()
         let mut start = failure_result_from_rep(types.copied(low))?
+        // Unbounded: walks a cursor until its rows run out.
         while let Some((take key, take value)) = failure_result_from_rep(pager.tiered_span_row(
-            attempt, visible, s.roots.collections, start, high))? {
+            attempt, visible, s.roots.collections, start, high))? forever {
             start = failure_result_from_rep(pager.scan_page_after(key))?
             list.push(mut out, Change(tree_key: take key, value: Some(take value)))
         }

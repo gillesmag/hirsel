@@ -109,7 +109,8 @@ fn csim_drain(mut st: CsimState) {
     let Some(take rx) = replace(mut st.tap, None) else {
         return
     }
-    while let Ok(take r) = channel.try_receive(rx) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(take r) = channel.try_receive(rx) forever {
         csim_note(mut st.ev, take r, list.len(st.history))
     }
     st.tap = Some(take rx)
@@ -607,7 +608,8 @@ fn csim_step(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options: 
 fn csim_tour(mut db: Db) -> Result[Map[String, ()], Error] waits {
     let mut tour = begin_scrub(mut db)?
     let mut found: Map[String, ()] = map.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let report = scrub_step(mut tour, 1048576)?
         for f in report.faults {
             map.insert(mut found, csim_leaf(f.file), ())
@@ -844,7 +846,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     // Whether the Db before the next open was closed with Ok. Any other end
     // is a crash for D6.
     let mut tidy = true
-    while !done {
+    // Unbounded: runs the crash-sim plan until it is done or loses power.
+    while !done forever {
         epoch += 1
         if epoch > CSIM_STEPS + 16 {
             return Error(csim_fail(st, "the store never reopened"))
@@ -857,7 +860,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         let (root, server) = sim_disk_mount_tapped(tasks, c, take image, csim_mount_plan(plan,
             world_seed, epoch), CSIM_ROOM, Some(take tx))
         let mut power = false
-        while !power && !done {
+        // Unbounded: runs the crash-sim plan until it is done or loses power.
+        while !power && !done forever {
             if !tidy {
                 st.ev.crashes += 1
             }
@@ -909,7 +913,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                 },
             }
             let mut after = Go
-            while st.at < list.len(plan.steps) {
+            // Unbounded: runs the crash-sim plan until it is done or loses power.
+            while st.at < list.len(plan.steps) forever {
                 csim_drain(mut st)
                 let step = plan.steps[st.at]
                 st.note = string.from(csim_op_name(step.op))
@@ -1171,7 +1176,7 @@ fn twin_probe(mut db: Db, i: u64, job: TwinPut, steps: Option[u64], grant: Optio
 fn twin_boundary(mut db: Db, i: u64, job: TwinPut, by_room: bool) -> u64 {
     let mut lo = 0u64
     let mut hi = TWIN_GRANT
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let mid = lo + (hi - lo) / 2
         let (staged, _) = if by_room {
             twin_probe(mut db, i, job, None, Some(mid))
@@ -1206,7 +1211,7 @@ fn twin_release(db: Db, rows: Table[u64, Bytes], take h: TwinHeld) -> Result[(),
 
 fn twin_release_all(mut n: TwinNemesis, db: Db, rows: Table[u64, Bytes]) -> Result[(),
     String] waits {
-    while let Some(take h) = list.pop(mut n.held) {
+    while let Some(take h) = list.pop(mut n.held) limit list.len(n.held) {
         twin_release(db, rows, take h)?
     }
     if let Some(take h) = replace(mut n.published, None) {
@@ -1543,7 +1548,7 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
     let mut image = sim_disk_unmount(take clean, take clean_server)
     let mut at = 0u64
     let mut epoch = 0u64
-    while at < TWIN_STEPS {
+    while at < TWIN_STEPS limit TWIN_STEPS {
         epoch += 1
         let (root, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(seed + epoch),
             CSIM_ROOM)
@@ -1556,7 +1561,8 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
         let mut power = false
         let mut tidy = false
         let mut up = true
-        while up && at < TWIN_STEPS {
+        // Unbounded: runs the crash-sim plan until it is done or loses power.
+        while up && at < TWIN_STEPS forever {
             at += 1
             if let Some(mut n) = nemesis {
                 twin_turn(mut n, mut db, rows)?
@@ -1696,7 +1702,7 @@ fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), St
             let same = match other {
                 Some(found) => {
                     let width = order.min(list.len(raw), list.len(found))
-                    while at < width && raw[at] == found[at] {
+                    while at < width && raw[at] == found[at] limit width {
                         at += 1
                     }
                     at == list.len(raw) && at == list.len(found)

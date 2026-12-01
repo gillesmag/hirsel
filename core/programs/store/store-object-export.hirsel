@@ -130,7 +130,8 @@ fn object_export_capture(db: Db, mut lane: object_writer.ObjectJournalSession,
         }
         let mut direct_rows = std.omap.range(manifest.direct_packs(disk_state(
             db).packs).rows.values, Unbounded, Unbounded)
-        while let Some((_, row)) = std.omap.next(mut direct_rows) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((_, row)) = std.omap.next(mut direct_rows) forever {
             let Some(reference) = row.pack.object else {
                 return Error(Lost)
             }

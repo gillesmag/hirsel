@@ -45,7 +45,7 @@ fn archive_unit_direct(path: String, raw: Bytes, start: u64) -> Result[List[Arc[
     types.Failure] {
     let mut refs: List[Arc[format.DirectBlob]] = list.new()
     let mut at = start
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         if list.len(raw) - at < 16 {
             return Error(format.disk_fault(path, at, Truncated))
         }
@@ -120,13 +120,13 @@ pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
     ()], deadline: u64) -> Result[Option[u64], types.Failure] waits {
     let mut entry = newest
     let mut added = Some(0u64)
-    while entry.seq > mark.seq {
+    while entry.seq > mark.seq limit int.saturating_sub(entry.seq, mark.seq) {
         let key = history_read_key("e-", entry)?
         let raw = history_read_object(mut client, key, entry, deadline)?
         history_object_digest(key, entry, raw)?
         let (ctx, pred) = history_entry_context(key, id, entry, raw)?
         let mut at = 112u64
-        while at < entry.len {
+        while at < entry.len limit entry.len {
             let frame = manifest.disk_frame_bytes(key, ctx, raw, at)?
             if frame.kind == 0x0011 {
                 let mut refs: List[Arc[format.DirectBlob]] = list.new()
@@ -192,13 +192,14 @@ fn archive_check_log_interval(mut sink: std.object.Client, head: format.ArchiveH
     iv: format.ArchiveIntervalRep, deadline: u64) -> Result[(), types.Failure] waits {
     let mut seq = iv.through.ordinal
     let mut limit = iv.through.sub
-    loop {
+    // Unbounded: walks archived segments back to the interval's first base.
+    loop forever {
         if seq < iv.first_base.first_unit {
             return Error(format.disk_fault("archive-head", 0, Order))
         }
         let mut from = 0u64
         let mut previous = 0u64
-        while from < limit {
+        while from < limit limit limit {
             let path = format.archive_key(head.store, head.incarnation,
                 format.archive_log_journal_rel(seq, from))
             let raw = archive_read_staged(mut sink, path, limit - from, deadline)?
@@ -243,7 +244,8 @@ fn archive_check_promised_direct(mut sink: std.object.Client, head: format.Archi
         } else {
             let mut entry = pages.HistoryRef(seq: iv.through.ordinal, epoch: iv.through.sub,
                 len: iv.through.len, digest: iv.through.digest)
-            while entry.seq > iv.first_base.base_ordinal {
+            while entry.seq > iv.first_base.base_ordinal limit int.saturating_sub(entry.seq,
+                iv.first_base.base_ordinal) {
                 let key = format.archive_key(head.store, head.incarnation, history_read_key("e-",
                     entry)?)
                 let mut raw = manifest.disk_read_buffer(entry.len)?

@@ -1,6 +1,7 @@
 // A collection's lookup roots include the candidate queue and every earlier
 // promotion of this cut. A queued subtree starts at its own root.
-pub type TieredPromotionRoot: send = PromotionPage(page_layout.Slot) | PromotionBlob(page_layout.BlobRef)
+pub type TieredPromotionRoot: send = PromotionPage(page_layout.Slot) | PromotionBlob(
+    page_layout.BlobRef)
 
 pub type TieredPromotion {
     installed: TieredPageSource,
@@ -33,8 +34,8 @@ fn promotion_page_stamp(edge: page_layout.Slot) -> u64 {
     }
 }
 
-fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[page_layout.Page],
-    types.Failure] waits {
+fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[
+    page_layout.Page], types.Failure] waits {
     match edge {
         ColdPage(ptr) => {
             let frame = fold_frame_at(source, TieredPage(ptr))?
@@ -47,7 +48,8 @@ fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Resu
 fn promotion_find_path(cut: TieredPageSource, root: page_layout.Slot, need: TieredPromotionNeed,
     key: Bytes) -> Result[Option[TieredPromotionHit], types.Failure] waits {
     let mut edge: page_layout.Slot = clone(root)
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         if need == PromotionPageStamp(promotion_page_stamp(edge)) {
             return Ok(Some(PromotedPage(take edge)))
         }
@@ -99,7 +101,8 @@ fn promotion_can_keep(cut: TieredPromotion, pack: u64, offset: u64) -> bool {
 }
 
 fn promotion_resolve_blob(cut: TieredPromotion, reference: page_layout.BlobRef,
-    current: page_layout.BlobSlot, key: Bytes) -> Result[page_layout.BlobSlot, types.Failure] waits {
+    current: page_layout.BlobSlot, key: Bytes) -> Result[page_layout.BlobSlot,
+    types.Failure] waits {
     if let Some(PromotedBlob(take found)) = promotion_find(cut, PromotionBlobStamp(reference.stamp),
         key)? {
         return Ok(take found)
@@ -131,8 +134,8 @@ fn promotion_ref(reference: page_layout.BlobRef, mut slot: page_layout.BlobSlot,
     }
 }
 
-pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_layout.Slot) -> Result[
-    page_layout.Slot, types.Failure] waits {
+pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_layout.Slot) ->
+    Result[page_layout.Slot, types.Failure] waits {
     let stamp = promotion_page_stamp(root)
     if stamp == 0 {
         return Ok(clone(root))
@@ -201,7 +204,8 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_
     }
     manifest.disk_allocation(scoped fn() -> Result[page_layout.Slot, types.Failure] {
         let ready = pages.page_result(page_layout.encode(rows, height, stamp, Collection))?
-        let winner = pages.page_result(page_layout.attach(take ready, clone(children), clone(bodies)))?
+        let winner = pages.page_result(page_layout.attach(take ready, clone(children), clone(
+            bodies)))?
         Ok(HotPage(take winner))
     })
 }

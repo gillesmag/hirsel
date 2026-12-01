@@ -44,7 +44,8 @@ fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFix
     let mut frames = 0u64
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(
         probing).packs).packs.values, Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class < 3 {
             continue
         }
@@ -131,7 +132,8 @@ fn gate_pin_rows(db: Db, name: String, rows: Table[u64, Bytes], edits: Map[u64, 
 fn gate_settle(d: Dir, mut db: Db, collection: u32, pack: u64, cut_limit: u64) -> Result[u64,
     Error] waits {
     let mut cuts = 0u64
-    while compact_listed(db, pack) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(db, pack) forever {
         if cuts == cut_limit {
             fail("L88: P's probe finishes within its PACK_INDEX rows at budget one")
         }
@@ -361,7 +363,8 @@ fn gate_l88_pin_every_cut(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Gate
     }
     if let NoCrash = crash {
         let mut pins = 0u64
-        while compact_listed(db, fixture.pack) {
+        // Unbounded: checkpoints until compaction reaches the state the law waits for.
+        while compact_listed(db, fixture.pack) forever {
             if pins == fixture.frames {
                 fail(
                     "L88 (f): P retires within its PACK_INDEX rows while a pin publishes at every cut")
@@ -510,8 +513,8 @@ fn gate_l88_hot_slots(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCras
         fail("L88 (c): the puts commit")
     }
     let s = snapshot(db)
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
-        rows.id))?) {
+    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
+        catalog.prefix(rows.id))?) {
         Some((HotPage(_), _)) => (),
         _ => fail("L88 (c): puts before any cut leave the captured Tiered root Hot"),
     }
@@ -602,7 +605,8 @@ fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
-    while list.len(l87_queue(db)?) != 0 {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while list.len(l87_queue(db)?) != 0 forever {
         if drains == 8 {
             fail("L100 (d): the converted table's Cold tree drains")
         }
@@ -619,7 +623,8 @@ fn idle_l100_pin_after_idle(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: Ga
     let mut settling = take pinned_db
     let _ = idle_walk_holders(d, settling, rows.id)?
     let mut cuts = 0u64
-    while compact_listed(settling, fixture.pack) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(settling, fixture.pack) forever {
         if cuts == 4 * fixture.frames + 8 {
             fail("L100 (d): P retires within its PACK_INDEX rows at budget one")
         }
@@ -715,7 +720,8 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: R
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
-    while list.len(l87_queue(db)?) != 0 {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while list.len(l87_queue(db)?) != 0 forever {
         if drains == 8 {
             fail("L100 (d1): the converted table's Cold tree drains")
         }
@@ -744,7 +750,8 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(d: Dir, c: Clock, r: R
 fn idle_l100_has_tiered_pack(db: Db) -> bool {
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((_, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, listed)) = std.omap.next(mut inventory) forever {
         if listed.class == 3 || listed.class == 4 {
             return true
         }
@@ -771,7 +778,8 @@ fn test_l100_idle_retire_lease_defers_remove_until_pin(d: Dir, c: Clock, r: Rand
     let s = snapshot(db)
     set_residency(mut db, rows.id, Memory)?
     let mut drains = 0u64
-    while list.len(l87_queue(db)?) != 0 {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while list.len(l87_queue(db)?) != 0 forever {
         if drains == 8 {
             fail("L100 (d2): the converted table's Cold tree drains")
         }

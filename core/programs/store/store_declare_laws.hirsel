@@ -842,8 +842,9 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
             let mut cursor = byte_cursor(txn.tx_roots(tx.inner).collections, Included(
                 failure_result_from_rep(catalog.prefix(index_id))?), failure_result_from_rep(
                 catalog.prefix(index_id + 1))?)?
+            // Unbounded: walks a cursor until its rows run out.
             while let Some((row_key, _)) = failure_result_from_rep(catalog.next_bytes(
-                mut cursor))? {
+                mut cursor))? forever {
                 found += 1
                 target = failure_result_from_rep(types.copied(row_key))?
             }
@@ -883,7 +884,8 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         Error(NotReady(name)) if name == "bucket" => (),
         _ => return Error(Foreign),
     }
-    while let Some(_) = index_build_step(mut db, 16)? {}
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 16)? forever {}
     let rebuilt_seen = attention(db)?.drift
     if bucket_reported(db)? != 0 || list.len(rebuilt_seen) != 1 || rebuilt_seen[0].count != 1 ||
         rebuilt_seen[0].demoted != 1 {

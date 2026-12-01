@@ -74,7 +74,7 @@ fn preview_head(mut src: std.object.Client, parent: StoreId, due: u64) -> Result
 
 fn preview_position(head: format.ArchiveHeadRep, child: types.StoreKey) -> u64 {
     let mut i = 0u64
-    while i < list.len(head.holds) {
+    while i < list.len(head.holds) limit list.len(head.holds) {
         let k = head.holds[i].child
         if k.hi > child.hi || (k.hi == child.hi && k.lo >= child.lo) {
             break
@@ -88,9 +88,10 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
     settings: PreviewSettings, op_ms: u64) -> Result[PreviewHold, PreviewError] waits {
     let id = store_key_to_rep(child)
     let mut stamped: Option[(Inline[u8, 16], format.PreviewHoldRep)] = None
-    loop {
-        let (take observed, tag) = preview_head(mut src, token.parent,
-            std.object.deadline_after_ms(src, op_ms)) ?=> Store
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
+        let (take observed, tag) = preview_head(mut src, token.parent, std.object.deadline_after_ms(
+            src, op_ms)) ?=> Store
         if let Some((id_before, _)) = stamped {
             if id_before != observed.incarnation {
                 stamped = None
@@ -130,7 +131,7 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
         failure_result_from_rep(types.capacity(list.try_reserve(mut candidate.holds, 1))) ?=> Store
         list.push(mut candidate.holds, h)
         let mut i = list.len(candidate.holds) - 1
-        while i > at {
+        while i > at limit int.saturating_sub(i, at) {
             candidate.holds[i] = candidate.holds[i - 1]
             i -= 1
         }
@@ -143,7 +144,8 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
 fn change_preview_hold(mut src: std.object.Client, hold: PreviewHold, extend_to: Option[u64],
     op_ms: u64) -> Result[(), PreviewError] waits {
     let due = std.object.deadline_after_ms(src, op_ms)
-    loop {
+    // Unbounded: conditional-write retry on the archive head until it applies.
+    loop forever {
         let observed = failure_result_from_rep(history.archive_head_fetch(mut src, store_key_to_rep(
             hold.parent), due)) ?=> Store
         let Some((take head, tag)) = take observed else {

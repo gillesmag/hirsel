@@ -714,7 +714,7 @@ fn opener_find_next_entry(source: Sender[ArchiveFetchReq], head: HistoryHead, ta
     types.Failure] waits {
     let mut current = head.entry
     let mut found: Option[pages.HistoryRef] = None
-    while current.seq >= target_seq {
+    while current.seq >= target_seq limit int.saturating_sub(current.seq, target_seq) + 1 {
         if current.seq == target_seq {
             found = Some(current)
         }
@@ -744,7 +744,7 @@ fn entry_main_version_and_at(file: String, store: types.StoreKey, reference: pag
     let mut at = 112u64
     let mut main_ver = init_ver
     let mut main_at = init_at
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let frame = manifest.disk_frame_bytes(file, ctx, raw, at)?
         if frame.kind == 0x0090 {
             return Ok((true, main_ver, main_at))

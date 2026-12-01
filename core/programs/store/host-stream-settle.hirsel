@@ -177,7 +177,7 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
     if !drop_attach {
         let tail_start = order.max(live_tail.from_seq, last_acked + 1)
         let mut s = tail_start
-        while s <= through_seq {
+        while s <= through_seq limit int.saturating_add(through_seq, 1) {
             types.capacity(list.try_reserve(mut seqs, 1))?
             list.push(mut seqs, s)
             s += 1
@@ -239,7 +239,7 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
             let batch_ctx = format.DiskContext(store: store, role: format.ROLE_BATCH, seq)
             let mut at = 0u64
             let mut fidx = 0u64
-            while at < list.len(buffers.slice) {
+            while at < list.len(buffers.slice) limit list.len(buffers.slice) {
                 let frame = manifest.disk_frame_bytes(key, batch_ctx, buffers.slice, at)?
                 if fidx >= skip {
                     if frame.kind == 0x0040 {

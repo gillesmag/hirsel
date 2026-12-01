@@ -140,7 +140,8 @@ fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseR
     let mut batch: List[std.object.Entry] = list.with_capacity(1000)
     let mut after = string.new()
     let mut removed = 0u64
-    loop {
+    // Unbounded: object listing pages until the bucket reports no more.
+    loop forever {
         list.clear(mut batch)
         let page = std.object.list(mut src, mut batch, "", after, std.object.deadline_after_ms(src,
             op_ms)) ?=> Remote

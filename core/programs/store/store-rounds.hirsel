@@ -294,7 +294,7 @@ fn orphan_owner3_delta(db: Db) -> HolderDelta {
 // its pin when it goes.
 fn drop_pin_slots(mut db: Db, slots: List[u64]) {
     let mut at = list.len(slots)
-    while at > 0 {
+    while at > 0 limit at {
         at -= 1
         let slot = slots[at]
         let count_bytes = manifest.pin_root_bytes(pages.holder_pins(db.holders)[slot].name,

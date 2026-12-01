@@ -35,7 +35,7 @@ pub fn ceil_millis_ratio(num: u64, den: u64) -> u64 {
             // k <= 1000, so both terms and their sum fit.
             let mut low = 1u64
             let mut high = 1000u64
-            while low < high {
+            while low < high limit int.saturating_sub(high, low) {
                 let k = (low + high) / 2
                 if k * (den / 1000) + k * (den % 1000) / 1000 < r {
                     low = k + 1

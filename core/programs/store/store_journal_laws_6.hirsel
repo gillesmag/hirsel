@@ -265,7 +265,8 @@ fn anonymous_startup_scan_keeps_current_open_caller(d: Dir, c: Clock, r: Random,
         return Error(4u64)
     }
     let _ = law_settle_reply(mut reopened, take current_held, b"")
-    while let Some(take at) = replace(mut cursor, None) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take at) = replace(mut cursor, None) forever {
         cursor = result.unwrap(reclaim_startup_streams(mut reopened, at, fn(name: Caller) -> bool {
             name == active
         }))

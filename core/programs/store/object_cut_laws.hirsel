@@ -373,7 +373,8 @@ fn object_import_rows(read_handle: Reader, visible: Snapshot, table_handle: Tabl
     let mut batch = scan_page(read_handle, visible, table_handle, Unbounded, Unbounded, limit)?
     let mut seen = 0u64
     let mut previous: Option[u64] = None
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         for (key, value) in batch.rows {
             let Some(expected_value) = map.get(expected, key) else {
                 fail("the restored table has a row outside its frozen map")

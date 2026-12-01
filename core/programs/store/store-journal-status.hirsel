@@ -180,7 +180,8 @@ pub fn submit_journal_group(mut db: Db, wait: bool) -> Result[bool, Error] waits
 fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(), Error] waits {
     if let Some(raw) = frame {
         let size = format.frame_length(raw)
-        while queue_accounting(disk_state(db)).inflight > db.limits.frame - size {
+        // Unbounded: polls the journal until the mark it waits on is acknowledged.
+        while queue_accounting(disk_state(db)).inflight > db.limits.frame - size forever {
             let closed = match disk_state(db).backend {
                 DirBackend(directory) => {
                     let keep = match raw {
@@ -239,7 +240,8 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
 
 fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
     let mut groups = prior
-    while !covered(db, mark) {
+    // Unbounded: polls the journal until the mark it waits on is acknowledged.
+    while !covered(db, mark) forever {
         let _ = submit_journal_group(mut db, true)?
         let ack = journal_receive(db)
         journal_ack(mut db, take ack) ?=> durable_latch_error
@@ -302,7 +304,8 @@ fn poll_ticket(mut db: Db, mark: Mark) -> Result[u64, Error] {
         return journal_poll_groups(mut db)
     }
     let mut groups = 0u64
-    while !covered(db, mark) {
+    // Unbounded: polls the journal until the mark it waits on is acknowledged.
+    while !covered(db, mark) forever {
         let Some(take ack) = close_ack(db) else {
             break
         }
@@ -319,7 +322,8 @@ fn journal_poll(mut db: Db) -> Result[(), Error] {
 
 fn journal_poll_groups(mut db: Db) -> Result[u64, Error] {
     let mut groups = 0u64
-    while let Some(take ack) = close_ack(db) {
+    // Unbounded: polls the journal until the mark it waits on is acknowledged.
+    while let Some(take ack) = close_ack(db) forever {
         journal_ack(mut db, take ack)?
         groups += 1
     }

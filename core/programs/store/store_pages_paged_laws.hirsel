@@ -5,7 +5,8 @@ fn page_row_count(tree: pages.PageTree) -> u64 {
     }
     let mut rows = 0u64
     let mut cursor = page_layout.cursor_open(tree.root, None, true, false)
-    while let Some(item) = page_layout.cursor_next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(item) = page_layout.cursor_next(mut cursor) forever {
         let count_in_collection: u64 = list.word_le(item.value, 36)
         rows = int.saturating_add(rows, count_in_collection)
     }
@@ -104,8 +105,8 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         let Some(child) = page_layout.descend(image, inner) else {
             return Error(Missing("branched collection"))
         }
-        let Below(located, _, Some(remaining_path)) = page_inline.locate(image, prefix, inner,
-            Some(location.path)) else {
+        let Below(located, _, Some(remaining_path)) = page_inline.locate(image, prefix, inner, Some(
+            location.path)) else {
             return Error(Missing("directory ancestor route"))
         }
         let AtRow(row, true) = page_inline.locate(page_layout.image_of(leaf), prefix, inner, Some(
@@ -292,8 +293,8 @@ fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, sho
             return Error(Missing("collection"))
         }
         let image = page_layout.image_of(root)
-        if page_layout.level(image) != 0 || page_layout.count(image) != 5 || page_layout.sealed_size(
-            image) != 3758 {
+        if page_layout.level(image) != 0 || page_layout.count(image) != 5 ||
+            page_layout.sealed_size(image) != 3758 {
             return Error(Missing("merged root leaf"))
         }
         let s = snapshot(db)

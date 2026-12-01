@@ -219,8 +219,9 @@ pub fn span_changes(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List
     }
     let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(types.copied(
         lo))?), hi)?
+    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, take value)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? {
+        mut cursor))? forever {
         list.push(mut out, Change(tree_key: take key, value: Some(take value)))
     }
     Ok(take out)

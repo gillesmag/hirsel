@@ -49,7 +49,7 @@ pub fn pack_cache_read(cache: pager.ObjectsCache, path: String, width: u64, expe
     let stored_width = width + trailer
     if let Ok(status) = host.stat_file(mut file) {
         if status.size == stored_width {
-            while list.len(raw) < stored_width {
+            while list.len(raw) < stored_width limit stored_width {
                 let Ok(read) = host.read(mut file, mut raw) else {
                     break
                 }
@@ -93,7 +93,7 @@ pub fn pack_cache_open(cache: pager.ObjectsCache, path: String, width: u64) -> O
 
 fn pack_cache_span(mut file: HostFile, offset: u64, width: u64, mut raw: Bytes) -> bool waits {
     list.clear(mut raw)
-    while list.len(raw) < width {
+    while list.len(raw) < width limit width {
         let Ok(received) = host.read_at(mut file, offset + list.len(raw), mut raw) else {
             return false
         }

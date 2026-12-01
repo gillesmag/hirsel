@@ -99,7 +99,8 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
     std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
     let mut after = take start
     let kind = reclaim_kind_for_prefix(lead)
-    loop {
+    // Unbounded: object listing pages until the bucket reports no more.
+    loop forever {
         list.clear(mut members)
         let page = failure_result_from_rep(object_writer.list_reclaim_objects(mut lane, lead, after,
             mut members, deadline))?
@@ -138,7 +139,8 @@ fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession,
     pass: object_writer.ReclaimPass, mut acc: PreviewAcc, deadline: u64) -> Result[(),
     Error] waits {
     let mut after: Option[std.object.UploadCursor] = None
-    loop {
+    // Unbounded: pending-upload pages until the bucket reports no more.
+    loop forever {
         let mut uploads: List[std.object.PendingUpload] = list.new()
         let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
             deadline) {
@@ -276,7 +278,8 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession,
     }
     if uploads_wanted > 0u64 {
         let mut after: Option[std.object.UploadCursor] = None
-        loop {
+        // Unbounded: pending-upload pages until the bucket reports no more.
+        loop forever {
             let mut uploads: List[std.object.PendingUpload] = list.new()
             let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
                 deadline) {

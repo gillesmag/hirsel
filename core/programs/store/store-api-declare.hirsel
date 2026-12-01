@@ -661,8 +661,9 @@ fn finish_declared_row[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[
     let high = failure_result_from_rep(catalog.index_prefix(table_id + 1))?
     let mut cursor = byte_cursor(d.plan.schema.roots.catalog, Included(failure_result_from_rep(
         catalog.index_prefix(table_id))?), high)?
+    // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
-        mut cursor))? {
+        mut cursor))? forever {
         let record = decode_catalog(raw)?
         if !map.contains(d.indexes, record.id) {
             if let Migrate = d.mode {
@@ -686,8 +687,9 @@ fn undeclared_collections(d: Declare) -> Result[List[(String, u32)], Error] {
     for tag in prefixes {
         let mut cursor = failure_result_from_rep(catalog.named_catalog(d.plan.schema.roots.catalog,
             tag))?
+        // Unbounded: walks a cursor until its rows run out.
         while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut cursor))? {
+            mut cursor))? forever {
             let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
             if !std.string.starts_with(name, "hirsel.") {
                 let id: u32 = int.truncate(format.read_le(raw, 1, 4))

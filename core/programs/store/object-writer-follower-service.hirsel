@@ -23,7 +23,8 @@ pub fn follower_response[T: send](take answer: Receiver[T]) -> Result[T, types.F
 }
 
 pub fn reap_followers(mut registry: Option[FollowerNode]) waits {
-    loop {
+    // Unbounded: reaps followers until the registry is empty.
+    loop forever {
         let closed = match registry {
             Some(active) => if let Error(Closed) = channel.try_receive(active.entry.retired) {
                 true

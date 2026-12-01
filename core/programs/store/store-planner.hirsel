@@ -181,7 +181,7 @@ fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64], bank: Option[
     tiered_queue: Option[(u64, u64)]) -> u64 {
     let mut low = 0u64
     let mut high = room
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let distance = high - low
         let r = low + distance / 2 + distance % 2
         let phase = match cut {
@@ -277,7 +277,7 @@ fn tiered_sizes(kind: Kind, resident_limit: u64, o: Settings) -> TieredSizes {
     let mut best = initial
     let mut low = MIN_WRITER_PINS
     let mut high = 64 * history.MIB
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let middle = low + (high - low + 1) / 2
         match tiered_sizes_at(middle, resident_limit, o) {
             Some(next_shape) => {
@@ -310,7 +310,8 @@ pub fn directory_writer_need(o: Settings) -> u64 {
         return unbounded
     }
     let mut share = 0u64
-    loop {
+    // Unbounded: raises the share to a fixed point; each round strictly raises it.
+    loop forever {
         match disk_reservation(Directory, share, o) {
             Ok(_) => return share,
             Error(parts) => {
@@ -339,7 +340,8 @@ pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage] {
         }
     }
     let mut share = 0u64
-    loop {
+    // Unbounded: raises the share to a fixed point; each round strictly raises it.
+    loop forever {
         match planned(kind, share, o) {
             Ok(_) => return Ok(share),
             Error(take short) => {

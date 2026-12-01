@@ -78,7 +78,8 @@ fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, widt
     let walk = compact_walk_from(d, db, compact_branch_root(db, 0, rows.id)?)?
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if listed.class >= 3 && listed.live < map.get_or(walk.live, seq, 0) {
             fail("§13.6 crash: a Tiered pack's live bytes cover its reachable frames")
         }
@@ -174,7 +175,8 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelle
     // The store carries on: later cuts finish the probe and remove the file.
     let mut cuts = 0u64
     // Above 1000 every fresh pack is selected again, so only P is waited on.
-    while compact_listed(reopened, probed) {
+    // Unbounded: checkpoints until compaction reaches the state the law waits for.
+    while compact_listed(reopened, probed) forever {
         if cuts == 256 {
             fail("§13.6 crash: the probe ends after reopen")
         }
@@ -357,7 +359,7 @@ fn residency_history_walk(report: std.sim.s3.Report, scratch: Dir, attached: boo
     let store = list.slice(head, 32, 48)
     let selected = residency_wire_ref(head, 152, false)
     let mut suffix = residency_wire_ref(head, 120, false)
-    while suffix.seq > selected.seq {
+    while suffix.seq > selected.seq limit int.saturating_sub(suffix.seq, selected.seq) {
         let raw = residency_wire_object(report, store, suffix, prefix, "e-", 2)
         if format.read_le(raw, 72, 2) != 0xb0 || format.read_le(raw, 76, 4) != 24 {
             fail("suffix has no predecessor LINK")

@@ -483,7 +483,7 @@ fn replay_export(d: Dir, id: StoreId, first: u64, from: u64, terminal: u64, limi
     let mut seq = first
     let mut start = from
     let mut stepped = 0u64
-    loop {
+    loop limit int.saturating_sub(terminal, seq) + 1 {
         let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", seq, "")))?
         let boundary = if seq == terminal {
             limit

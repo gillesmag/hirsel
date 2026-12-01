@@ -82,7 +82,8 @@ fn residency_pages(r: Reader, a: Snapshot, b: Snapshot, t: Table[u64, u32], limi
     let mut low = failure_result_from_rep(catalog.prefix(t.id))?
     let hi = failure_result_from_rep(catalog.prefix(t.id + 1u32))?
     let mut all: List[Change] = list.new()
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let ChangePage(changes: take rows, next: take resume, ..) = changes_page(r, Some(clone(a)),
             b, low, hi, limits)?
         for take change in take rows {

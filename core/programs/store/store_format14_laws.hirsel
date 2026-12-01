@@ -598,7 +598,8 @@ fn format14_index_law() -> Result[(), Error] {
     let mut other = failure_result_from_rep(types.copied(key))?
     let _ = list.set(mut other, 5, 121u8)
     let first = page_layout.BlobRef(stamp: 17, len: 1025, checksum: 0, pack: 6, offset: 72, body: 0)
-    let second = page_layout.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121, body: 1)
+    let second = page_layout.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121,
+        body: 1)
     let mut rows: List[manifest.PackIndexRow] = list.new()
     list.push(mut rows, manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(
         key))?))
@@ -836,7 +837,7 @@ fn reviewed_store_format21() -> Result[(), ()] {
     let mut completed = 0u64
     let mut accepted = 0u64
     let mut families = 0u64
-    while at < string.byte_len(data) {
+    while at < string.byte_len(data) limit string.byte_len(data) {
         let end = option.unwrap(string.find(data, at, "\n"))
         let row = string.slice(data, at, end)
         let mut column = 0u64

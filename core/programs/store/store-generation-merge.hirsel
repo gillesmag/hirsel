@@ -121,7 +121,7 @@ pub fn merge_generations[V](mut tx: Tx, t: Table[(u32, Bytes), V], inputs: List[
         list.push(mut runs, take source)
     }
     let mut node = list.len(runs)
-    while node > 1 {
+    while node > 1 limit node {
         node -= 1
         winners[node] = generation_winner(runs, winners[node * 2], winners[node * 2 + 1])
     }

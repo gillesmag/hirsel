@@ -160,8 +160,8 @@ pub fn history_reader(take client: std.object.Client, deadline: u64) -> ObjectPa
 }
 
 pub fn history_list_page(mut client: std.object.Client, locator: HistoryLocator, deadline: u64,
-    cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String,
-    page_layout.Image), types.Failure] waits {
+    cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(
+    String, page_layout.Image), types.Failure] waits {
     let Some(item) = map.get(locator.rows, ptr.pack) else {
         let file = manifest.paged_pack_path(ptr.pack)?
         return Error(format.disk_fault(file, ptr.offset, Dangling(ptr.stamp)))
@@ -264,7 +264,7 @@ fn history_stream_refill(mut client: std.object.Client, deadline: u64, path: Str
 fn history_stream_copy(mut client: std.object.Client, deadline: u64, path: String,
     mut stream: HistoryPackStream, need: u64, mut dst: Bytes) -> Result[(), types.Failure] waits {
     list.clear(mut dst)
-    while list.len(dst) < need {
+    while list.len(dst) < need limit need {
         if stream.offset == list.len(stream.available) {
             history_stream_refill(mut client, deadline, path, mut stream)?
         }
@@ -279,7 +279,7 @@ fn history_stream_hash(mut client: std.object.Client, deadline: u64, path: Strin
     mut stream: HistoryPackStream, width: u64, mut check: std.check.Xxh3) -> Result[(),
     types.Failure] waits {
     let mut remaining = width
-    while remaining != 0 {
+    while remaining != 0 limit remaining {
         if stream.offset == list.len(stream.available) {
             history_stream_refill(mut client, deadline, path, mut stream)?
         }
@@ -309,7 +309,7 @@ pub fn history_scan_list_pack(mut client: std.object.Client, deadline: u64, path
     let mut at = 72u64
     let mut validated_offsets = 0u64
     let mut live_bytes = 0u64
-    while at < item.len {
+    while at < item.len limit item.len {
         history_stream_copy(mut client, deadline, path, mut stream, 16, mut frame_prefix)?
         let frame = manifest.disk_read_frame_head(path, frame_prefix, at)?
         if item.len - at < 16 || frame.size > item.len - at - 16 {
@@ -471,7 +471,8 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
 pub fn history_resolve_pack(path: String, pack: manifest.LoadedPack,
     inventory: manifest.RecoveryInventory, seq: u64, mut pending: Map[u64, List[LocatedNeed]],
     mut graph: manifest.PageGraph) -> Result[(), types.Failure] {
-    while let Some(take needs) = map.remove(mut pending, seq) {
+    // Unbounded: works a queue that each pass may refill.
+    while let Some(take needs) = map.remove(mut pending, seq) forever {
         for wanted in needs {
             match wanted {
                 NeedPage(ptr, domain, height) => history_resolve_page(path, pack, inventory, ptr,

@@ -109,8 +109,9 @@ fn check_journal_commit(dir: Dir, id: types.StoreKey, target: Option[Dir],
             0 => {
                 let op_count = failure_result_from_rep(format.disk_count(path, raw, mut at, 9))?
                 let mut ops = format.CaptureOps(at: at, left: op_count, identities: None)
+                // Unbounded: walks a cursor until its rows run out.
                 while let Some(op) = failure_result_from_rep(format.capture_next_op(path, raw,
-                    state.limits.value, mut ops))? {
+                    state.limits.value, mut ops))? forever {
                     if let CaptureDirect(_, _, _, place) = op {
                         let _ = failure_result_from_rep(manifest.read_directory_direct(dir, id,
                             place, target, false, None))?

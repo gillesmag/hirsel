@@ -3,8 +3,7 @@ fn cell_walk_value(walking: page_walk.Walk) -> Option[Arc[Bytes]] {
     pages.owned_cell(page_walk.collection(walking), descriptor)
 }
 
-pub fn diff_advance(mut left: page_walk.Walk, mut right: page_walk.Walk,
-    comparison: Order) {
+pub fn diff_advance(mut left: page_walk.Walk, mut right: page_walk.Walk, comparison: Order) {
     if comparison != Greater {
         page_walk.next(mut left)
     }
@@ -13,8 +12,7 @@ pub fn diff_advance(mut left: page_walk.Walk, mut right: page_walk.Walk,
     }
 }
 
-pub fn start_diff(root: Option[View[Arc[page_layout.Page]]], low: Option[Bytes]) ->
-    page_walk.Walk {
+pub fn start_diff(root: Option[View[Arc[page_layout.Page]]], low: Option[Bytes]) -> page_walk.Walk {
     let Some(page) = root else {
         return page_walk.empty()
     }
@@ -63,10 +61,10 @@ pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -
 pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: page_walk.Walk,
     mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, types.Failure] {
     let mut key: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
-        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
-            high) else {
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, high) else {
             break
         }
         let logical = catalog.logical_key(id, key)?
@@ -90,8 +88,7 @@ pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: pa
 }
 
 fn page_change_cell[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, low: Option[Bytes]) -> Result[bool,
-    types.Failure] {
+    right: page_walk.Walk, comparison: Order, low: Option[Bytes]) -> Result[bool, types.Failure] {
     if let Some(lower) = low {
         if key < lower {
             return Ok(true)
@@ -142,8 +139,8 @@ fn page_change_trim[C, T](mut out: ChangeOutput[C, T], take first: Bytes, take e
 }
 
 fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, low: Option[Bytes], high: Option[Bytes]) ->
-    Result[bool, types.Failure] {
+    right: page_walk.Walk, comparison: Order, low: Option[Bytes], high: Option[Bytes]) -> Result[
+    bool, types.Failure] {
     let before: Option[View[Bytes]] = if comparison == Greater {
         None
     } else {
@@ -210,8 +207,8 @@ fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_wal
 }
 
 fn collection_row_changes[C, T](mut out: ChangeOutput[C, T], id: u32, left: page_walk.Walk,
-    right: page_walk.Walk, comparison: Order, start: Option[Bytes], stop: Option[Bytes]) ->
-    Result[bool, types.Failure] {
+    right: page_walk.Walk, comparison: Order, start: Option[Bytes], stop: Option[Bytes]) -> Result[
+    bool, types.Failure] {
     // A Tiered side's Cold pages need the pager, which waits, so the walk
     // stops here and `tiered_changes` diffs these rows outside it.
     let before = comparison != Greater
@@ -250,10 +247,10 @@ pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[
     }
     let mut right = start_diff(Some(view after.root), low_id)
     let mut key: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
-        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
-            high) else {
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, high) else {
             break
         }
         let kind = {
@@ -343,10 +340,10 @@ pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.P
     let mut left = start_diff(Some(view before.root), None)
     let mut right = start_diff(Some(view after.root), None)
     let mut key: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
-        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key,
-            None) else {
+        let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, None) else {
             break
         }
         let id: u32 = list.word_be(key, 0)
@@ -389,7 +386,8 @@ fn defer_replay_overlays(tree: pages.PageTree, before: pages.PageTree, after: pa
         return Ok(())
     }
     let mut cursor = std.omap.range(overlays.collections, Unbounded, Unbounded)
-    while let Some((id, _)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((id, _)) = std.omap.next(mut cursor) forever {
         if list_contains_u32(skip_ids, id) {
             continue
         }

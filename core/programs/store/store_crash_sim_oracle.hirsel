@@ -46,7 +46,7 @@ fn csim_forget_journal(mut ev: CsimEvidence) {
 // The last component of a served path: `/s/j-3` is `j-3`.
 fn csim_leaf(p: String) -> String {
     let mut from = 0u64
-    while let Some(i) = string.find(p, from, "/") {
+    while let Some(i) = string.find(p, from, "/") limit string.byte_len(p) {
         from = i + 1
     }
     string.from(string.slice(p, from, string.byte_len(p)))

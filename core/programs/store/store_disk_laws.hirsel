@@ -551,7 +551,8 @@ fn disk_read_synced(d: Dir, path: String, limit: u64) -> Result[Bytes, Error] wa
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
     failure_result_from_rep(manifest.disk_io(host.sync(mut file)))?
     let mut raw: Bytes = list.new()
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let size = list.len(raw)
         let room = if size < limit {
             if limit - size < 16384 {

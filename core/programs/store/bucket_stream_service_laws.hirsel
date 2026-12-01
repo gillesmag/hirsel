@@ -440,7 +440,7 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
     let mut db = open_authority_funded(tasks, take attached, clock, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let mut i = nth
-    while i < STREAM_COST_COMMITS {
+    while i < STREAM_COST_COMMITS limit STREAM_COST_COMMITS {
         host.sleep_until(clock, std.clock.deadline_after_ms(start, i * STREAM_COST_SPACING_MS))
         let receipt = bucket_order_commit(mut db)?
         durable(mut db, receipt)?
@@ -534,7 +534,7 @@ fn stream_cost_run(s: BucketSim, tasks: Tasks, r: Random, wait_ms: u64, start: u
         list.push(mut places, task.spawn(tasks, bytes 16777216, take place, stream_cost_place))
     }
     let mut failed: Option[Error] = None
-    while let Some(running) = list.pop(mut places) {
+    while let Some(running) = list.pop(mut places) limit list.len(places) {
         let joined: Result[(), Error] = result.unwrap(task.join(take running))
         if let Error(take e) = joined {
             failed = Some(take e)
@@ -698,7 +698,8 @@ fn stream_reissue_settle(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Er
         store_key_to_rep(place.store), epoch, limits_to_rep(place.limits), take answer_client,
         take answers, object_sender(disk_state(place))))?
     let stalled = stream_unhold_commit_ticket(mut place, 2)?
-    while let Ok(()) = channel.try_send(object_sender(disk_state(place)), Barrier) {}
+    // Unbounded: fills the journal channel until it is full.
+    while let Ok(()) = channel.try_send(object_sender(disk_state(place)), Barrier) forever {}
     stream_unhold_raw_hold(s, tasks, 240, place.store, epoch, StoreId(hi: 3134, lo: 1))?
     // Keep the journal paused past both the first rule-(a) request and the
     // following head poll. The first settle is queued and then overwritten.

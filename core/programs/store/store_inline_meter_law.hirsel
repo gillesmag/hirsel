@@ -36,7 +36,7 @@ fn inline_admitted(draft: DraftedCall) -> bool {
 fn inline_boundary(db: Db, complete: Completion, byte_limit: bool) -> u64 {
     let mut lo = 0u64
     let mut hi = 131072u64
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let mid = lo + (hi - lo) / 2
         let n = if byte_limit {
             mid

@@ -305,7 +305,8 @@ fn cell_law_nested(mut db: Db, target: Cell[Bytes], head_value: Bytes, outer_val
                 })?
                 cell_law_require(cell_fetch(middle, c)? == Some(failure_result_from_rep(
                     types.copied(a))?), "reverted middle value")?
-                loop {}
+                // Unbounded: runs until the step bound stops it.
+                loop forever {}
             })
             match stopped {
                 Error(_) => (),
@@ -469,7 +470,8 @@ fn log_rollback_law(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
         let stopped = rollback_writes_on_overrun(mut tx, 8192, scoped fn(mut child: Tx) -> Result[
             (), Error] {
             cell_law_require(append(mut child, l, value)? == 0, "overrun append sequence")?
-            loop {}
+            // Unbounded: runs until the step bound stops it.
+            loop forever {}
         })
         match stopped {
             Error(_) => (),
@@ -501,8 +503,8 @@ fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
         let image = page_layout.image_of(leaf)
         let mut lo: Bytes = list.new()
         assert(page_layout.key_at(mut lo, image, 0))
-        cell_law_require(page_layout.count(image) == counts[slot] && decode_word(lo) == starts[slot],
-            "append leaf boundary")?
+        cell_law_require(page_layout.count(image) == counts[slot] && decode_word(lo) ==
+            starts[slot], "append leaf boundary")?
     }
     Ok(())
 }
@@ -613,7 +615,8 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         return Error(Missing("pretrim root"))
     }
     let before_image = page_layout.image_of(before)
-    cell_law_require(page_layout.level(before_image) == 2, "trim join fixture needs a branch donor")?
+    cell_law_require(page_layout.level(before_image) == 2,
+        "trim join fixture needs a branch donor")?
     let left = option.unwrap(page_layout.child(before, 0))
     let left_image = page_layout.image_of(left)
     let final_leaf = option.unwrap(page_layout.child(left, page_layout.count(left_image) - 1))
@@ -914,8 +917,8 @@ fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) 
     Ok(())
 }
 
-fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V],
-    mode: page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
+fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V], mode: page_descriptor.Residency,
+    next_id: u64) -> Result[(), Error] waits {
     let Some(rows) = pages.collection_by_key(s.roots.collections, failure_result_from_rep(
         catalog.prefix(seq.rows.id))?) else {
         fail("sequence Snapshot lost its row descriptor")

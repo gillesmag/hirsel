@@ -140,7 +140,8 @@ pub fn direct_page_retry_base(state: PackDiskState, holders: List[HeldPage], roo
         types.capacity(disk_index_put(mut known.packs, seq, pack, pack_edge_charge))?
     }
     let mut rows = std.omap.range(state.direct.rows.values, Unbounded, Unbounded)
-    while let Some((seq, proposed)) = std.omap.next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, proposed)) = std.omap.next(mut rows) forever {
         let mut pack = proposed.pack.inventory
         pack.live = 0
         types.capacity(disk_index_put(mut known.packs, seq, pack, pack_edge_charge))?
@@ -152,7 +153,8 @@ pub fn adopt_direct_packs(mut known: PageLocations, installed: PackDiskState, co
     Result[(), types.Failure] {
     let journal = direct_packs(installed)
     let mut stamps = std.omap.range(journal.stamps.values, Unbounded, Unbounded)
-    while let Some((stamp, chunk)) = std.omap.next(mut stamps) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((stamp, chunk)) = std.omap.next(mut stamps) forever {
         if map_has_location(known, stamp) || map.contains(cold, stamp) {
             let _ = types.capacity(disk_index_update(mut known.packs, chunk.pack, pack_edge_charge,
                 fn(mut pack: pages.PagePack) {
@@ -161,7 +163,8 @@ pub fn adopt_direct_packs(mut known: PageLocations, installed: PackDiskState, co
         }
     }
     let mut rows = std.omap.range(journal.rows.values, Unbounded, Unbounded)
-    while let Some((seq, _)) = std.omap.next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, _)) = std.omap.next(mut rows) forever {
         let live_bytes = option.unwrap(disk_index_get(known.packs, seq)).live
         if live_bytes == 0 {
             let _ = types.capacity(disk_index_remove(mut known.packs, seq, pack_edge_charge))?
@@ -238,7 +241,8 @@ pub fn resident_direct_kills[in installed, in proposed](state: PackDiskState, af
     }
     for (stamp, held_on) in journal_holders {
         let mut birth: u32 = held_on
-        while let Some(fork_row) = map.get(lineage.forks, birth) {
+        // Unbounded: follows fork parents to the root lineage.
+        while let Some(fork_row) = map.get(lineage.forks, birth) forever {
             if stamp >= fork_row.watermark {
                 break
             }

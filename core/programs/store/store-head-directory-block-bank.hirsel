@@ -118,8 +118,9 @@ fn link_block_row[I: plain + shareable + send](mut bank: BlockBank[I], row: u64,
     bank.row_count += 1
 }
 
-fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape: Shape, capacity: u64,
-    hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) -> I) -> Option[Arc[BlockBank[I]]] {
+fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape: Shape,
+    capacity: u64, hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) -> I) -> Option[Arc[
+    BlockBank[I]]] {
     let zero = encode(0)
     let mut bank = new_block_bank(zero)
     for _i in 0u64 .. capacity / SLOT_GROUP {
@@ -134,7 +135,7 @@ fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape:
         bank.leaf_count += 1
         let image = page_layout.image_of(leaf)
         let mut slot = page_layout.count(image)
-        while slot > 0 {
+        while slot > 0 limit slot {
             slot -= 1
             let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
             let hash = hash_key(collection, prefix, suffix)
@@ -155,7 +156,8 @@ fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[page_l
     let bucket = block_bucket(bank, hash)
     let mark = decode(encode(hash))
     let mut row = first_row(bank, bucket, decode)
-    while row != 0 {
+    // Unbounded: follows a block row chain to its end.
+    while row != 0 forever {
         let at = row - 1
         let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
         let i = at % SLOT_GROUP

@@ -172,7 +172,8 @@ pub fn current_tx_view[Event: inert + shareable + send](tx: TxState[Event]) -> R
         None => false,
     }
     let layers = list.len(tx.below)
-    while v.layer < layers {
+    // Unbounded: advances the view one layer per pass through a helper.
+    while v.layer < layers forever {
         let layer = view tx.below[v.layer]
         advance_tx_view(mut v, layer.ops.rows, memory_only)?
         v.layer += 1
@@ -270,7 +271,8 @@ pub fn restore_frozen[Event: inert + shareable + send](mut tx: TxState[Event]) {
 // first-write order, so every slot, and the frame-tail slot, stays put.
 fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
     let mut frozen: List[pages.Staged] = list.new()
-    while tx.own != 0 {
+    // Unbounded: pops owned layers until none remain.
+    while tx.own != 0 forever {
         let Some(top) = list.pop(mut tx.below) else {
             break
         }
@@ -288,7 +290,7 @@ fn fold_own[Event: inert + shareable + send](mut tx: TxState[Event]) {
     let pages.Staged(ops: take ops, stream_ops: take stream_ops) = take oldest
     let mut data = take ops
     let mut streams = take stream_ops
-    while let Some(take newer) = list.pop(mut frozen) {
+    while let Some(take newer) = list.pop(mut frozen) limit list.len(frozen) {
         let pages.Staged(ops: take o, stream_ops: take so) = take newer
         fold_ops(mut data, tx.below, false, None, take o)
         fold_ops(mut streams, tx.below, true, None, take so)
@@ -569,8 +571,8 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
         None => {
             let lookup: (u32, Option[head_directory.Location]) = match tx.bank {
                 Some(bank) => match head_directory.lookup(bank, held.root, held.id, inner) {
-                    Some((leaf, slot, path)) => (page_layout.slot_prior(page_layout.image_of(leaf), slot),
-                        Some(path)),
+                    Some((leaf, slot, path)) => (page_layout.slot_prior(page_layout.image_of(leaf),
+                        slot), Some(path)),
                     None => (0u32, None),
                 },
                 None => (format.stored_prior(page_layout.lookup(held.root, inner)), None),
@@ -737,7 +739,8 @@ fn transaction_write_height[Event: inert + shareable + send](tx: TxState[Event],
     if pager.tiered_stopped(attempt) {
         return Error(Missed)
     }
-    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0,
+        4)) else {
         return Error(Stale(list.word_be(key, 0)))
     }
     if pages.collection_descriptor(descriptor).residency == ResidentMemory {

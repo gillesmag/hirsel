@@ -80,7 +80,8 @@ fn rt_listed(db: Db) -> List[u64] {
     let mut xs: List[u64] = list.new()
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut inventory) forever {
         if pack.class == 3 || pack.class == 4 {
             list.push(mut xs, seq)
         }
@@ -128,7 +129,8 @@ fn rt_inventory(s: Snapshot) -> (u64, List[u64]) {
         return (0, take xs)
     }
     let mut packs = std.omap.range(inventory.packs, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut packs) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut packs) forever {
         if pack.inventory.class == 3 || pack.inventory.class == 4 {
             list.push(mut xs, seq)
         }

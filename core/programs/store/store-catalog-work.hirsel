@@ -93,7 +93,8 @@ pub fn next_page_range(mut rows: pages.PageRange) -> Result[Option[(Bytes, Arc[B
         }
         return Ok(None)
     }
-    loop {
+    // Unbounded: walks page cursors until they end.
+    loop forever {
         if list.len(rows.active) != 0 {
             if let Some(take item) = page_layout.cursor_next(mut rows.active[0u64]) {
                 let page_layout.CursorRow(key: take key, value: take value, ..) = take item
@@ -159,12 +160,12 @@ pub fn encode_key[K](k: std.codec.Key[K], value: K) -> Result[Bytes, types.Failu
 pub fn prefix_after(raw: Bytes) -> Result[Bytes, types.Failure] {
     let mut out = types.copied(raw)?
     let mut i = list.len(out)
-    while i > 0 {
+    while i > 0 limit i {
         i -= 1
         if out[i] != 255 {
             let byte = out[i] + 1
             let _ = list.set(mut out, i, byte)
-            while list.len(out) > i + 1 {
+            while list.len(out) > i + 1 limit list.len(out) {
                 let _ = list.pop(mut out)
             }
             return Ok(take out)

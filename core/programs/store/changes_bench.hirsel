@@ -36,7 +36,7 @@ fn write_batch(mut db: store.Db, t: store.Table[u64, Account], first: u64, until
 fn write_rows(mut db: store.Db, t: store.Table[u64, Account], count: u64, stride: u64,
     bump: i64) waits {
     let mut first = 0u64
-    while first < count {
+    while first < count limit count {
         let until = order.min(count, first + BATCH)
         write_batch(mut db, t, first, until, stride, bump)
         first = until
@@ -62,7 +62,8 @@ fn diff_all(db: store.Db, a: store.Snapshot, b: store.Snapshot, check: Option[(u
     let high = span_high()
     let mut low = span_low()
     let mut seen = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let page = result.unwrap(store.changes_page(result.unwrap(store.reader(db, 0u64)), Some(
             clone(a)), b, low, high, store.Limits(rows: 4096, byte_limit: 16777216)))
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {

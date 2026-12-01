@@ -99,7 +99,7 @@ pub fn history_suffix(mut client: std.object.Client, head: HistoryHead, from: pa
     let mut refs = history_link_slots(row_count)?
     let mut prefix_buffer: Bytes = manifest.disk_read_buffer(112)?
     let mut current = head.entry
-    while current.seq > from.seq {
+    while current.seq > from.seq limit int.saturating_sub(current.seq, from.seq) {
         let name = history_read_key("e-", current)?
         let leaf = HistoryLink(epoch: current.epoch, len: current.len, digest: current.digest)
         let _ = list.set(mut refs, current.seq - from.seq - 1, leaf)

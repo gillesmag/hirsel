@@ -3,7 +3,7 @@
 fn restore_segment_hash(mut f: HostFile, path: String, end: u64) -> Result[u64, Error] waits {
     let mut h = std.check.start()
     let mut pos = 0u64
-    while pos < end {
+    while pos < end limit end {
         let raw = failure_result_from_rep(manifest.read_disk_bytes(mut f, path, pos, order.min(
             65536u64, end - pos)))?
         std.check.add(mut h, raw, 0, list.len(raw))
@@ -29,7 +29,7 @@ fn restore_scan_backup_segment(d: Dir, parent: StoreId, seq: u64, end: u64, term
     token.boundary.frame_end = 72
     restore_note(mut walk, token, 0, false)
     let mut pos = 72u64
-    while pos < end {
+    while pos < end limit end {
         let raw_head = failure_result_from_rep(manifest.read_disk_bytes(mut file, path, pos, 16))?
         let fh = failure_result_from_rep(manifest.disk_read_frame_head(path, raw_head, pos))?
         if end - pos < 16 || fh.size > end - pos - 16 {
@@ -84,7 +84,7 @@ pub fn plan_backup_restore(d: Dir, target: RestoreTarget) -> Result[RestoreResol
     let mut walk = deploy_result(restore_scan_start(target, token, m, history.HistoryActivation(
         number: stamp.activation, binding: release)))?
     let mut seq = m.first_live
-    loop {
+    loop limit int.saturating_sub(stamp.terminal, seq) + 1 {
         let terminal = seq == stamp.terminal
         let end = if terminal {
             stamp.end

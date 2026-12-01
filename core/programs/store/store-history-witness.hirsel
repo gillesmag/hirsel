@@ -6,7 +6,8 @@ pub type HistoryWitness = HistoryEvicted(HistoryCapture) | HistoryWitnessLost
 pub fn history_witness(mut client: std.object.Client, capture: HistoryHead, required_pair: Option[
     HistoryPair], file: String, missing_seq: Option[u64], mut observed: Bytes, deadline: u64) ->
     Result[HistoryWitness, types.Failure] waits {
-    while std.object.deadline_after_ms(client, 0) < deadline {
+    // Unbounded: retries until its deadline passes.
+    while std.object.deadline_after_ms(client, 0) < deadline forever {
         let _ = history_fetch(mut client, "head", mut observed, deadline)?
         if let Some(pair) = required_pair {
             let (_, field) = history_head_frame(observed)?
@@ -115,7 +116,8 @@ fn witness_bytes(opener: std.object.Opener, name: String, capacity: u64, due: u6
 pub fn refresh_missing_capture(opener: std.object.Opener, op_ms: u64, owner: types.StoreKey,
     observed: pages.BucketObservations) -> Result[(), types.Failure] waits {
     let due = std.object.opener_deadline_ms(opener, op_ms)
-    while std.object.opener_deadline_ms(opener, 0) < due {
+    // Unbounded: retries until its deadline passes.
+    while std.object.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
         let (take capture, _) = history_decode_head_attach(bytes_in)?
         manifest.check_expected_store(Some(owner), capture.head.store)?

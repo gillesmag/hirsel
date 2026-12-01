@@ -135,7 +135,7 @@ pub fn retain_publication(mut db: Db, publication: AdmittedPublication) -> Resul
             None => {
                 let mut at = 0u64
                 let mut n = 0u64
-                while at < width {
+                while at < width limit width {
                     let end = at + order.min(chunk_room, width - at)
                     let chunk = failure_result_from_rep(types.copied(list.slice(part.canonical, at,
                         end)))?
@@ -259,7 +259,8 @@ fn append_publication_key(mut out: Bytes, key: PublicationKey) {
 
 fn append_publication_length(mut out: Bytes, length: u64) {
     let mut amount = length
-    while amount >= 128 {
+    // Unbounded: ends when the value runs out of digits.
+    while amount >= 128 forever {
         let low: u8 = int.truncate(amount & 127)
         list.push(mut out, low | 128u8)
         amount >>= 7

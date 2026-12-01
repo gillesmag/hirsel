@@ -87,7 +87,8 @@ pub fn catch_up_indexes(plan: catalog.SchemaPlan, bindings: indexes.IndexBinding
     let mut found: List[CatchUpIndex] = list.new()
     let mut records = deploy_result(pages.open_page_range(plan.roots.catalog, None, true, false,
         None))?
-    while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? forever {
         let record = deploy_result(indexes.decode_catalog(raw))?
         let mut shipped = false
         for shipped_range in ranges {

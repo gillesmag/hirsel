@@ -52,7 +52,8 @@ fn oc_plan(seed: u64, scripted: Option[(u64, std.sim.world.Fault)]) -> std.sim.w
 
 // Drains the tap as the crash sim would with `worlds` worlds recorded.
 fn oc_drain(rx: Receiver[std.sim.world.Receipt], mut ev: CsimEvidence, worlds: u64) {
-    while let Ok(take r) = channel.try_receive(rx) {
+    // Unbounded: drains the messages already queued, which senders may still add to.
+    while let Ok(take r) = channel.try_receive(rx) forever {
         csim_note(mut ev, take r, worlds)
     }
 }

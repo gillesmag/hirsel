@@ -13,7 +13,7 @@ pub fn check_list_pack(d: Dir, id: types.StoreKey, seq: u64, next_stamp: u64, of
     let mut slot_order = 0u64
     let mut live_bytes = 0u64
     let mut checked_pack = manifest.pack_scan(2, next_stamp)
-    while at < format.journal_input_size(input) {
+    while at < format.journal_input_size(input) limit format.journal_input_size(input) {
         let mut spent = 0u64
         let frame = manifest.read_pack_frame(mut input, path, header.context, mut checked_pack, at,
             false, mut spent)?
@@ -83,7 +83,7 @@ pub fn disk_read_end(file: String, id: types.StoreKey, seq: u64, raw: Bytes) -> 
     let mut at = 72u64
     let mut room = 0u64
     let mut found: Option[u64] = None
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let frame = manifest.disk_read_frame(file, header.context, raw, at)?
         if frame.kind == 0x0012 {
             if let Some(_) = found {
@@ -175,7 +175,8 @@ pub fn disk_lock(d: Dir, c: Clock, wait_ms: u64, poll_ns: u64) -> Result[HostFil
         return Error(Held)
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), wait_ms)
-    loop {
+    // Unbounded: polls a lock until it frees or the deadline passes.
+    loop forever {
         let now = host.mono_ns(c)
         if now >= deadline {
             return Error(Held)
@@ -243,8 +244,9 @@ pub fn apply_log_append(mut tree: pages.PageTree, key: Bytes, value: Bytes, shar
     let collection = list.slice(key, 0, 4)
     let suffix = list.slice(key, 4, list.len(key))
     let inline = tree.inline
-    pages.page_result(page_layout.edit_collection(mut tree.root, collection, first, mut ids, scoped fn(
-        mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+    pages.page_result(page_layout.edit_collection(mut tree.root, collection, first, mut ids,
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(),
+        page_layout.Error] {
         page_layout.append_row(mut root, suffix, value, shared, inline, first, mut stamps)
     }))
 }

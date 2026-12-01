@@ -122,7 +122,8 @@ fn follower_service_loop(take initial: FollowerServiceStart) waits {
     }
     let _ = take ready
     let mut registry: Option[object_writer.FollowerNode] = None
-    while let Ok(take command) = channel.receive(inbox) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take command) = channel.receive(inbox) forever {
         object_writer.reap_followers(mut registry)
         if let Provision(take requested) = take command {
             let FollowerProvision(plan, reply: take outlet) = box.unbox(take requested)

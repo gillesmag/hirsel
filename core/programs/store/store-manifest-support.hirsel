@@ -594,7 +594,7 @@ pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskSta
     // cut: relocated, or retired by the ordinary rule.
     // The set is a handful of packs, so a rescan per removal costs nothing
     // and install allocates nothing.
-    loop {
+    loop limit map.len(installing.damaged) + 1 {
         let mut gone: Option[u64] = None
         for (seq, _) in installing.damaged {
             if let None = disk_index_get(installing.locations.packs, seq) {
@@ -674,9 +674,10 @@ pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease], tak
 pub fn prune_pack_scrubs(mut state: PackDiskState) {
     prune_scrubs(mut state.scrubs)
     let mut slot = 0u64
-    while slot < list.len(state.feeds) {
+    while slot < list.len(state.feeds) limit list.len(state.feeds) {
         let mut closed = false
-        loop {
+        // Unbounded: drains a feed until it is empty or closed.
+        loop forever {
             if let Error(_) = map.try_reserve(mut state.damaged, 1) {
                 break
             }
@@ -807,7 +808,7 @@ fn journal_read_prefix(mut input: format.JournalInput, path: String, offset: u64
     let mut raw = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
         Ok(list.with_capacity(width))
     })?
-    while list.len(raw) < width {
+    while list.len(raw) < width limit width {
         let start = journal_chunk(mut input, path, offset + list.len(raw))?
         let part = order.min(width - list.len(raw), list.len(format.journal_input_chunk(input)) -
             start)
@@ -858,7 +859,7 @@ fn disk_stream_payload_counted(mut input: format.JournalInput, path: String,
     })?
     let end = offset + 16 + frame.size
     let mut at = offset + 16
-    while at < end {
+    while at < end limit end {
         let start = journal_chunk(mut input, path, at)?
         let part = order.min(end - at, list.len(format.journal_input_chunk(input)) - start)
         std.check.add(mut check, format.journal_input_chunk(input), start, start + part)
@@ -895,7 +896,8 @@ fn journal_chunk(mut input: format.JournalInput, path: String, offset: u64) -> R
 
 pub fn journal_wait_shared(mut file: HostFile, c: Clock, poll_ns: u64) -> Result[(),
     types.Failure] waits {
-    while !disk_io(host.try_lock_shared(mut file))? {
+    // Unbounded: waits until the lock is free.
+    while !disk_io(host.try_lock_shared(mut file))? forever {
         std.clock.sleep_ns(c, poll_ns)
     }
     Ok(())

@@ -131,7 +131,7 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
     let mut used_bytes = 0u64
     let extra_avail = total - ordinary_count
     let mut idx = extra_avail
-    while idx > 0 && ordinary_count + list.len(extra_rev) < 254 {
+    while idx > 0 && ordinary_count + list.len(extra_rev) < 254 limit idx {
         idx -= 1
         let cp = all_candidates[idx]
         // Stop once everything at or below `cp` is already witnessed archived.
@@ -168,7 +168,7 @@ pub fn archive_retain_for_cut_with_live(mut lane: ObjectJournalSession,
     let mut merged: List[pages.HistoryRef] = list.new()
     types.capacity(list.try_reserve(mut merged, list.len(extra_rev) + ordinary_count))?
     let mut r_i = list.len(extra_rev)
-    while r_i > 0 {
+    while r_i > 0 limit r_i {
         r_i -= 1
         list.push(mut merged, extra_rev[r_i])
     }
@@ -209,7 +209,7 @@ pub fn archive_reclaim_protect(mut lane: ObjectJournalSession, mut pass: Reclaim
     let mut held_bytes = 0u64
     let chain_len = list.len(pass.chain)
     let mut idx = chain_len
-    while idx > 0 {
+    while idx > 0 limit idx {
         idx -= 1
         let seq = pass.recovered_checkpoint + 1 + idx
         if seq <= acked_through {

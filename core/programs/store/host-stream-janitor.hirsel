@@ -59,7 +59,7 @@ pub fn stream_foreign_watch_poll(mut watch: ForeignStreamWatch, mut lane: Stream
     watch.collecting_rev = None
     // Prune tokens no longer present on S'/reg.
     let mut i = 0u64
-    while i < list.len(watch.watched_tokens) {
+    while i < list.len(watch.watched_tokens) limit list.len(watch.watched_tokens) {
         let tok = watch.watched_tokens[i].0
         let mut present = false
         for row in lane.reg.rows {
@@ -239,8 +239,9 @@ fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane,
     mut client: std.object.Client, old_k: u64, next_k: u64, deadline: u64) -> Result[(),
     types.Failure] waits {
     let mut name = string.with_capacity(48)
+    // Unbounded: walks batch keys from the deleted watermark up to low.
     while format.stream_pair_below(gc.deleted_inc, gc.deleted_seq, lane.reg.low_inc,
-        lane.reg.low_seq) {
+        lane.reg.low_seq) forever {
         if gc.deleted_inc < lane.reg.low_inc {
             let past_term = match stream_gc_fence_of(gc.fences, gc.deleted_inc) {
                 Some(term) => gc.deleted_seq > term,

@@ -95,7 +95,7 @@ pub fn enqueue_parked(mut state: PagerState, kept: Option[u64], attempts: u64,
         },
     }
     let mut place = list.len(state.parked.entries)
-    while place != 0 && state.parked.entries[place - 1].id > id {
+    while place != 0 && state.parked.entries[place - 1].id > id limit place {
         place -= 1
     }
     list.insert(mut state.parked.entries, place, ParkEntry(id: id, ready: false, attempts: attempts,

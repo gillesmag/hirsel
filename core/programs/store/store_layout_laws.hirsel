@@ -2,7 +2,7 @@
 fn fetch_threshold[V](tx: Tx, sh: Table[u64, V], k: u64) -> u64 {
     let mut low = 0u64
     let mut high = 100000u64
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = (low + high) / 2
         let probe = bound steps mid {
             let _ = fetch(tx, sh, k)
@@ -37,7 +37,8 @@ fn overrun_probe(mut db: Db, t: Table[u64, u64], rows: u64, outer: u64, inner: u
             let stopped = rollback_writes_on_overrun(mut w, inner, scoped fn(mut i: Tx) -> Result[
                 (), Error] {
                 log.append(entered, 1)
-                loop {}
+                // Unbounded: runs until the step bound stops it.
+                loop forever {}
             })
             if let Error(OutOfTime(steps: n)) = stopped {
                 if n == inner {
@@ -58,7 +59,8 @@ fn overrun_probe(mut db: Db, t: Table[u64, u64], rows: u64, outer: u64, inner: u
 fn overrun_threshold(mut db: Db, t: Table[u64, u64], rows: u64, inner: u64) -> u64 waits {
     let mut low = inner
     let mut high = inner * 2
-    while true {
+    // Unbounded: ends at a break inside the body.
+    while true forever {
         let (entered, _) = overrun_probe(mut db, t, rows, high, inner)
         if entered {
             break
@@ -68,7 +70,7 @@ fn overrun_threshold(mut db: Db, t: Table[u64, u64], rows: u64, inner: u64) -> u
         }
         high *= 2
     }
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = low + (high - low) / 2
         let (entered, _) = overrun_probe(mut db, t, rows, mid, inner)
         if entered {
@@ -96,7 +98,7 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
     }
     let mut low = 0u64
     let mut high = threshold - 1
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = low + (high - low) / 2
         let (_, returned) = overrun_probe(mut db, t, 2, mid, inner)
         if returned {
@@ -123,7 +125,8 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
                 put(mut w, t, 1, 11)?
                 put(mut w, t, 2, 20)?
                 log.append(wrote, 1)
-                loop {}
+                // Unbounded: runs until the step bound stops it.
+                loop forever {}
             })
             match over {
                 Error(OutOfTime(steps: n)) => if n != inner {
@@ -169,7 +172,8 @@ type LayoutAnswers {
 fn collect_layout_rows[K, V](take source: Rows[K, V]) -> List[(K, V)] waits {
     let mut rows = take source
     let mut all: List[(K, V)] = list.new()
-    while let Some(take row) = result.unwrap(next(law_reader(rows.capture), mut rows)) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take row) = result.unwrap(next(law_reader(rows.capture), mut rows)) forever {
         list.push(mut all, take row)
     }
     take all
@@ -201,7 +205,7 @@ fn layout_answers(mut db: Db) -> LayoutAnswers waits {
     let sh = view t
     let mut points: List[Option[u64]] = list.new()
     let mut k = 1u64
-    while k <= 2000 {
+    while k <= 2000 limit 2001 {
         list.push(mut points, result.unwrap(get(result.unwrap(reader(db, 0u64)), at, sh, k)))
         k += 17
     }
@@ -258,7 +262,7 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
             match call_env.4 {
                 0u8 => {
                     let mut k = 2000u64
-                    while k > 0 {
+                    while k > 0 limit k {
                         put(mut tx, call_env.0, k, k)?
                         k -= 1
                     }
@@ -269,7 +273,7 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
                 },
                 2u8 => {
                     let mut k = 7u64
-                    while k <= 2000 {
+                    while k <= 2000 limit 2001 {
                         let _ = delete(mut tx, call_env.0, k)?
                         k += 7
                     }
@@ -295,8 +299,9 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
 // Every page a head reaches is in its canonical image and unmarked (AP3).
 fn heads_canonical(db: Db) -> bool {
     let roots = pages.holder_heads(db.holders)[0u64].roots
-    result.unwrap(page_layout.canonical(roots.collections.root)) && result.unwrap(page_layout.canonical(
-        roots.streams.root)) && result.unwrap(page_layout.canonical(roots.catalog.root))
+    result.unwrap(page_layout.canonical(roots.collections.root)) && result.unwrap(
+        page_layout.canonical(roots.streams.root)) && result.unwrap(page_layout.canonical(
+        roots.catalog.root))
 }
 
 // AP2/AP3: unpacking a cut and replaying a journal preserve the logical
@@ -473,7 +478,8 @@ fn seq_rollback_cases(mut db: Db, fixture: SeqFixture) -> Result[(), Error] wait
                 fail("overrun setup lost the rolled-back candidate")
             }
             log.append(reached, 1)
-            loop {}
+            // Unbounded: runs until the step bound stops it.
+            loop forever {}
         })
         if let Ok(_) = stopped {
             fail("nested step overrun did not stop")

@@ -83,7 +83,7 @@ pub fn check_envelope(p: PreparedState, mut pack: CheckPack, target: Option[Dir]
     let index_at = pack.size
     let mut scanned = manifest.pack_scan_indexed(pack.class, p.manifest.next_stamp, index_at)
     let mut at = 72u64
-    while at < format.journal_input_size(input) {
+    while at < format.journal_input_size(input) limit format.journal_input_size(input) {
         let frame = match manifest.read_pack_frame(mut input, path, header.context, mut scanned, at,
             false, mut spent) {
             Ok(found) => found,
@@ -113,7 +113,7 @@ pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: page_layout.Pa
     }
     let mut lo = 0u64
     let mut hi = list.len(packs)
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let mid = lo + (hi - lo) / 2
         if packs[mid].seq < ptr.pack {
             lo = mid + 1
@@ -147,7 +147,7 @@ pub fn check_at_head(mut input: format.JournalInput, mut pack: CheckPack, path: 
     } else {
         72u64
     }
-    while at < ptr.offset {
+    while at < ptr.offset limit ptr.offset {
         let head = manifest.disk_read_frame_head(path, manifest.journal_prefix(mut input, path, at,
             16)?, at)?
         at += 16 + head.size
@@ -200,7 +200,7 @@ pub fn check_arrive(mut walk: CheckWalk, path: String, ptr: page_layout.PagePtr,
         if check_bit(walk.visits.repeated, stamp) {
             let mut lo = 0u64
             let mut hi = list.len(walk.locations)
-            while lo < hi {
+            while lo < hi limit int.saturating_sub(hi, lo) {
                 let mid = lo + (hi - lo) / 2
                 if walk.locations[mid].0 < stamp {
                     lo = mid + 1

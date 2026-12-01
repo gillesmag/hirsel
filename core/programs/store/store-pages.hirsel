@@ -33,8 +33,8 @@ pub fn share_keyed_pages(trees: List[PageTree]) -> List[PageTree] {
 }
 
 pub fn attach_page_tree(pages: Map[u64, Arc[page_layout.Page]], ptr: page_layout.PagePtr,
-    domain: page_layout.Domain, inline: u64, take empty_collection: Option[Arc[page_layout.Page]]) ->
-    PageTree {
+    domain: page_layout.Domain, inline: u64, take empty_collection: Option[Arc[
+    page_layout.Page]]) -> PageTree {
     let root = if ptr.stamp == 0 {
         page_layout.empty(0, 0, domain)
     } else {
@@ -134,7 +134,7 @@ pub fn collection_by_id(root: Arc[page_layout.Page], id: u32) -> Option[Collecti
         0u64
     }
     let mut hi = page_layout.count(image)
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let at = lo + (hi - lo) / 2
         let (prefix, suffix) = page_inline.leaf_key_parts(image, at)
         let mut number = 0u32
@@ -223,8 +223,8 @@ pub fn log_record(root: Arc[page_layout.Page], first_seq: u64, next_seq: u64,
     Ok(take record)
 }
 
-pub fn put_collection(mut tree: PageTree, key: Bytes, built: Option[Arc[page_layout.Page]], kind: u8,
-    private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
+pub fn put_collection(mut tree: PageTree, key: Bytes, built: Option[Arc[page_layout.Page]],
+    kind: u8, private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
     let root = match built {
         Some(ready) => arc.share(ready),
         None => {
@@ -269,7 +269,8 @@ pub fn one_page_account(roots: PageRoots) -> u64 {
     let mut listed = page_layout.cursor_open(roots.collections.root, None, true, false)
     let leading: Bytes = list.new()
     let mut key: Bytes = list.new()
-    while let Some(slot) = page_layout.cursor_next_key(mut listed, mut key, leading) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(slot) = page_layout.cursor_next_key(mut listed, mut key, leading) forever {
         list.clear(mut key)
         let descriptor = unwrap_collection_descriptor(page_layout.cursor_value(listed, slot))
         let bytes_charge: u64 = if descriptor.residency == ResidentMemory {
@@ -332,8 +333,7 @@ pub fn compare_row_versions(first: page_walk.Walk, second: page_walk.Walk) -> Or
     list.compare_bytes(a, b)
 }
 
-fn count_row_versions(walks: List[page_walk.Walk], mut group: List[u64], key_width: u64) ->
-    u64 {
+fn count_row_versions(walks: List[page_walk.Walk], mut group: List[u64], key_width: u64) -> u64 {
     list.sort(mut group, scoped fn(a: u64, b: u64) -> Order {
         compare_row_versions(walks[a], walks[b])
     })
@@ -368,10 +368,11 @@ fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) -> u
     }
     let mut group: List[u64] = list.new()
     let mut charge = 0u64
-    while let Some((take key, first)) = heap.pop(mut ready) {
+    // Unbounded: works a queue that each pass may refill.
+    while let Some((take key, first)) = heap.pop(mut ready) forever {
         list.clear(mut group)
         list.push(mut group, first)
-        loop {
+        loop limit heap.len(ready) + 1 {
             let same_key = match heap.peek(ready) {
                 Some((following, _)) => following == key,
                 None => false
@@ -439,7 +440,8 @@ fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) -> u
 
 // The collection descriptors live in Memory even when their data is Tiered.
 fn account_collection_key(mut listed: page_walk.Walk) -> Option[Bytes] {
-    while let Some(_) = page_walk.subtree(listed) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(_) = page_walk.subtree(listed) forever {
         page_walk.expand(mut listed)
     }
     let mut key: Bytes = list.new()
@@ -462,7 +464,8 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
         list.push(mut streams, arc.share(participating.streams.root))
         list.push(mut catalog, arc.share(participating.catalog.root))
         let mut listed = page_walk.begin(participating.collections.root)
-        while let Some(take key) = account_collection_key(mut listed) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(take key) = account_collection_key(mut listed) forever {
             let id: u32 = list.word_be(key, 0)
             map.insert(mut descriptors, id, ())
             {
@@ -568,7 +571,8 @@ pub fn put_page_row(mut tree: PageTree, key: Bytes, value: Bytes, private_from: 
     let inline = tree.inline
     let suffix = list.slice(key, 4, list.len(key))
     page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(),
+        page_layout.Error] {
         page_layout.insert(mut root, suffix, value, None, inline, private_from, mut stamps)
     }))
 }
@@ -619,7 +623,8 @@ pub fn put_shared_page_row(mut tree: PageTree, key: Bytes, value: Arc[Bytes], pr
     let inline = tree.inline
     let suffix = list.slice(key, 4, list.len(key))
     page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(),
+        page_layout.Error] {
         page_layout.insert_shared(mut root, suffix, value, inline, private_from, mut stamps)
     }))
 }
@@ -646,8 +651,10 @@ pub fn remove_page_row(mut tree: PageTree, key: Bytes, private_from: u64, mut id
         fail("store: missing empty collection page")
     }
     page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
-        let _ = page_layout.remove_with_empty(mut root, suffix, empty_root, private_from, mut stamps)?
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(),
+        page_layout.Error] {
+        let _ = page_layout.remove_with_empty(mut root, suffix, empty_root, private_from,
+            mut stamps)?
         Ok(())
     }))?
     Ok(true)
@@ -737,8 +744,8 @@ pub fn range_has_cell(rows: PageRange, key: Bytes) -> bool {
     }
 }
 
-pub fn open_page_collection(mut rows: PageRange, key: Bytes, root: Arc[page_layout.Page]) -> Result[(),
-    types.Failure] {
+pub fn open_page_collection(mut rows: PageRange, key: Bytes, root: Arc[page_layout.Page]) -> Result[
+    (), types.Failure] {
     rows.collection = list.word_be(key, 0)
     let start: Option[Bytes] = match rows.start {
         Some(boundary) => if list.len(boundary) >= 4 && list.slice(boundary, 0, 4) == key {
@@ -830,7 +837,7 @@ pub fn op_slot(ops: DataOps, key: Bytes) -> Option[u64] {
         }
         let mut low = 0u64
         let mut high = n
-        while low < high {
+        while low < high limit int.saturating_sub(high, low) {
             let mid = low + (high - low) / 2
             match list.compare_bytes(data_row(ops.rows, mid).key, key) {
                 Less => {

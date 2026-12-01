@@ -48,11 +48,12 @@ fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
     let mut stamp = 1u64
     let a = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(before,
         Unprefixed, 16, mut stamp)))?)
-    let b = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(after, Unprefixed,
-        8, mut stamp)))?)
+    let b = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(after,
+        Unprefixed, 8, mut stamp)))?)
     let mut resume: Option[Bytes] = Some(clone(low))
     let mut seen = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let mut left = read.start_diff(Some(view a), resume)
         let mut right = read.start_diff(Some(view b), resume)
         let mut output = change_output(Some(Limits(rows: 256, byte_limit: 1048576)))
@@ -94,7 +95,8 @@ fn diff_leaves_oracle() -> Result[(), Error] {
 fn budget_tail_rows(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[u64, Error] {
     let mut resume: Option[Bytes] = None
     let mut total = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let Some(Tail(rows: take rows, next: take after)) = read_tail(tx, env.0, env.1, take resume,
             Limits(rows: 256, byte_limit: 1048576))? else {
             fail("step budget fixture has no published projection")

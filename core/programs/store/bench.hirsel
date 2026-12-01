@@ -78,7 +78,8 @@ pub fn main(dir: Dir, clock: Clock, random: Random, tasks: Tasks, out: Stdout, a
     } else if mode == "R2" {
         let handle = result.unwrap(store.reader(db, 0u64))
         let mut rows = result.unwrap(store.scan(handle, held, sh, Unbounded, Unbounded))
-        while let Some((k, a)) = result.unwrap(store.next(handle, mut rows)) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((k, a)) = result.unwrap(store.next(handle, mut rows)) forever {
             if a.id != k || a.balance != int.narrow(k) || a.owner != "owner000" {
                 fail("store R2 wrong row")
             }

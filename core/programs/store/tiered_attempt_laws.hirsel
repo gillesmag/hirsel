@@ -38,7 +38,8 @@ fn l62_stop_sweep() -> Result[(), Error] {
     let mut saw_before = false
     let mut saw_after = false
     let mut steps = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let (cold, cold_done) = l62_bounded_resolve(cold_pins, steps)
         let (warm, warm_done) = l62_bounded_resolve(warm_pins, steps)
         let warm_touched = warm.touched_bytes == 1049
@@ -148,8 +149,8 @@ fn cold_table(take opened: Db, table_id: u32) -> Result[(), Error] waits {
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
-        arc.share(root)), tree.inline, first, mut draw)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
+        Some(arc.share(root)), tree.inline, first, mut draw)))?
     failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
@@ -211,7 +212,8 @@ fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, 
     let mut pins = pager.empty_tiered_pins(root, partition)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let mut attempts = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         attempts += 1
         let attempt = if prefetch {
             pager.call_attempt(pages.tiered_collections(s.roots.collections.root), partition,
@@ -305,7 +307,8 @@ fn test_fetch_many_cold_keys_rerun_once(d: Dir, c: Clock, r: Random, tasks: Task
 fn scan_rows_body(tx: Tx, t: Table[u64, u64]) -> Result[(u64, u64, u64), Error] {
     let mut seen = (0u64, 0u64, 0u64)
     let mut rows = range(tx, t, Included(0u64), Excluded(FETCH_MANY_ROWS))?
-    while let Some((k, v)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, v)) = next_in(tx, mut rows)? forever {
         seen = (seen.0 + 1, seen.1 + v, seen.2 + k)
     }
     Ok(seen)
@@ -348,7 +351,7 @@ fn test_tx_scan_sibling_window(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     let mut reached = 0u64
     let mut window = 8u64
     let mut deliveries = 0u64
-    while reached < leaves {
+    while reached < leaves limit leaves {
         reached += 1 + window
         window *= 2
         deliveries += 1

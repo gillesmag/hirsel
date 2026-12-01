@@ -95,7 +95,8 @@ pub fn stream_encode_leaf(take leaf_rows: List[page_layout.Row], inline: u64, mu
                 pack: 0, offset: 0, body: ordinal)
             hot = int.saturating_add(hot, 8 + width)
             list.push(mut blobs, HotBlob(arc.new(take value)))
-            list.push(mut page_entries, page_layout.Entry(key: take key, cell: BlobValue(reference)))
+            list.push(mut page_entries, page_layout.Entry(key: take key, cell: BlobValue(
+                reference)))
         }
     }
     let id = stream_draw_stamp(mut cursor, high)?
@@ -164,7 +165,8 @@ fn stream_branch_fits(nodes: List[StreamNode], lo: u64, hi: u64) -> Result[bool,
 
 pub fn stream_push_node(mut builder: StreamBuilder, lvl_idx: u64, take node: StreamNode) -> Result[
     (), types.Failure] {
-    while list.len(builder.levels) <= lvl_idx {
+    // Unbounded: adds levels until the tree reaches the level.
+    while list.len(builder.levels) <= lvl_idx forever {
         list.push(mut builder.levels, list.new())
     }
     list.push(mut builder.levels[lvl_idx], take node)
@@ -217,7 +219,7 @@ pub fn stream_temporary_root_multi(tree_levels: List[List[StreamNode]], mut temp
         let (take wrapped, _) = stream_wrap_level(group, mut temp_stamp, max_stamp)?
         carry = take wrapped
     }
-    while list.len(carry) > 1 {
+    while list.len(carry) > 1 limit list.len(carry) {
         let (take wrapped, _) = stream_wrap_level(carry, mut temp_stamp, max_stamp)?
         carry = take wrapped
     }
@@ -234,9 +236,9 @@ fn stream_wrap_level(nodes: List[StreamNode], mut cursor: u64, high: u64) -> Res
     let mut out: List[StreamNode] = list.new()
     let mut hot = 0u64
     let mut lo = 0u64
-    while lo < n {
+    while lo < n limit n {
         let mut hi = lo + 1
-        while hi < n && stream_branch_fits(nodes, lo, hi + 1)? {
+        while hi < n && stream_branch_fits(nodes, lo, hi + 1)? limit n {
             hi += 1
         }
         if hi == n - 1 && hi - lo >= 2 {
@@ -290,7 +292,7 @@ pub fn stream_finish_range(mut builder: StreamBuilder) -> Result[Option[StreamNo
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, added)
         carry = take wrapped
     }
-    while list.len(carry) > 1 {
+    while list.len(carry) > 1 limit list.len(carry) {
         let (take wrapped, added) = stream_wrap_level(carry, mut builder.next_stamp,
             builder.stamp_high)?
         builder.hot_bytes = int.saturating_add(builder.hot_bytes, added)

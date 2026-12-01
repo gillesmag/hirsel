@@ -146,9 +146,11 @@ pub fn has_direct_overlay(tree: PageTree) -> bool {
         return false
     }
     let mut collections = std.omap.range(replay.collections, Unbounded, Unbounded)
-    while let Some((_, overlay)) = std.omap.next(mut collections) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, overlay)) = std.omap.next(mut collections) forever {
         let mut rows = std.omap.range(overlay.entries, Unbounded, Unbounded)
-        while let Some((_, row)) = std.omap.next(mut rows) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((_, row)) = std.omap.next(mut rows) forever {
             if let ReplayDirect(_) = row.now {
                 return true
             }

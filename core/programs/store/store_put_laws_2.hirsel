@@ -68,7 +68,9 @@ fn agg_stored(db: Db, id: u32) -> Result[List[(Bytes, Bytes)], Error] {
     let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
         catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
     let mut out: List[(Bytes, Bytes)] = list.new()
-    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, value)) = failure_result_from_rep(catalog.next_bytes(
+        mut cursor))? forever {
         list.push(mut out, (take key, failure_result_from_rep(types.copied(value))?))
     }
     Ok(take out)
@@ -162,7 +164,8 @@ fn agg_case(c: Clock, seed: u64, initial: u64) -> Result[(), Error] waits {
     agg_check(db, a, model, "L-AG: a demoted aggregate holds no groups")?
     let mut state = seed
     let mut rounds = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let public = match agg_claimed(db, a)? {
             None => true,
             Some(_) => false
@@ -288,7 +291,8 @@ fn agg_scanned(r: Reader, s: Snapshot, a: Aggregate[u64], lo: Bound[u64], hi: Bo
     List[(u64, Totals)], Error] waits {
     let mut rows = group_scan(r, s, a, lo, hi)?
     let mut out: List[(u64, Totals)] = list.new()
-    while let Some(found) = next_group_at(r, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(found) = next_group_at(r, mut rows)? forever {
         list.push(mut out, found)
     }
     Ok(take out)
@@ -325,7 +329,8 @@ fn test_aggregate_range_and_reader_reads(c: Clock) -> Result[(), Error] waits {
         Error] {
         let mut found = group_range(tx, input, Included(2), Excluded(12))?
         let mut out: List[(u64, Totals)] = list.new()
-        while let Some(row) = next_group(mut found)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(row) = next_group(mut found)? forever {
             list.push(mut out, row)
         }
         Ok(take out)
@@ -378,7 +383,8 @@ fn test_aggregate_write_at_cursor(c: Clock) -> Result[(), Error] waits {
     agg_write(mut db, t, 3, Some(23))?
     model[3] = Some(23)
     agg_check(db, a, model, "L-AG: a write at the cursor is claimed, one past it is not")?
-    while let Some(_) = index_build_step(mut db, 3)? {
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 3)? forever {
         agg_check(db, a, model, "L-AG: a building aggregate holds the fold of the rows it claims")?
     }
     agg_check(db, a, model, "L-AG: a Public aggregate equals the fold of every row")?

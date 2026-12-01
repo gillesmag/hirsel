@@ -163,7 +163,7 @@ fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
             let mut slot = 0u64
             while slot < list.len(pages.holder_pins(db.holders)) && manifest.pin_order(
                 pages.holder_pins(db.holders)[slot].name, pages.holder_pins(db.holders)[slot].owner,
-                added.name, added.owner) == Less {
+                added.name, added.owner) == Less limit list.len(pages.holder_pins(db.holders)) {
                 slot += 1
             }
             pages.add_pin(mut db.holders, slot, take added, count_bytes)
@@ -1309,8 +1309,8 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     let (source_rows, _) = page_layout.totals(source_root)
     let mut original = page_layout.cursor_open(source_root, None, true, false)
     let mut new_rows: List[page_layout.Row] = list.new()
-    loop {
-        // Decode each source row from the page in place, with no owned copy.
+    loop forever {
+        // Unbounded: decodes each source row in place, with no owned copy, until rows run out.
         let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
             Result[(K, V, u64), Error] {
             let decoded_key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(from.key,
@@ -1367,7 +1367,9 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     let low = failure_result_from_rep(catalog.index_prefix(from.id))?
     let high = failure_result_from_rep(catalog.index_prefix(from.id + 1))?
     let mut catalog_rows = byte_cursor(roots.catalog, Included(take low), high)?
-    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(mut catalog_rows))? {
+    while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(
+        mut catalog_rows))? forever {
+        // Unbounded: walks a cursor until its rows run out.
         if !retained {
             live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
         }

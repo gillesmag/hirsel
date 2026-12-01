@@ -67,7 +67,8 @@ fn archive_source_bridge(take start: Receiver[ArchiveSourceBridgeInput]) waits {
         return
     }
     let ArchiveSourceBridgeInput(rx: take rx, journal: take journal) = take input
-    while let Ok(take req) = channel.receive(rx) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take req) = channel.receive(rx) forever {
         if let Error(_) = channel.send(journal, ObjectArchiveFetch(take req)) {
             return
         }
@@ -119,7 +120,8 @@ fn archive_wake_timer(take start: Receiver[ArchiveWakeTimerInput]) waits {
     let Ok(take input) = channel.receive(start) else {
         return
     }
-    loop {
+    // Unbounded: the archive ticker task's service loop.
+    loop forever {
         std.clock.sleep_ns(input.clock, input.interval_ns)
         if let Some(journal_tx) = view input.settle {
             if let Error(_) = channel.send(journal_tx, ArchiveSettleTick) {
@@ -281,7 +283,8 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
         last_error: None)
     let mut stopped = false
     let mut allow_next_rebind = allow_rebind
-    while let Ok(take msg) = channel.receive(control) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take msg) = channel.receive(control) forever {
         match take msg {
             ArchiveStop => return,
             ArchiveSinkHeadProbe(take probe_req) => {
@@ -504,7 +507,7 @@ fn archive_step_detailed(mut db: Db) -> Result[history.ArchiveStepResult, Error]
 /// Drains pending archive units up to `max_steps` steps.
 pub fn archive_drain(mut db: Db, max_steps: u64) -> Result[u64, Error] waits {
     let mut done = 0u64
-    while done < max_steps {
+    while done < max_steps limit max_steps {
         if !archive_step(mut db)? {
             break
         }

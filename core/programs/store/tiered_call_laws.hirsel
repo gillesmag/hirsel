@@ -74,7 +74,8 @@ fn l63_retry_until_hit(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) 
     }
     let Committed(_) = run(mut db, Some(100000), copy_env(handles), fn(mut tx: Tx, env: (Table[u64,
         u32], Table[u64, u32])) -> Result[(), Error] {
-        loop {
+        // Unbounded: ends at a break when the law has walked every row or step.
+        loop forever {
             let caught = isolate(fn() -> Result[Option[u32], Error] {
                 fetch(tx, env.0, 3u64)
             })
@@ -531,7 +532,8 @@ fn l63_paged_changes(read_handle: Reader, a: Snapshot, b: Snapshot, limits: Limi
     let mut hi: Bytes = list.new()
     list.push(mut hi, 255u8)
     let mut all: List[Change] = list.new()
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let page = changes_page(read_handle, Some(clone(a)), b, low, hi, limits)?
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("L63 (j): a table diff has no trims or bounds")
@@ -838,7 +840,7 @@ fn l63_schedule(mut db: Db, handles: (Table[u64, u32], Table[u64, u32]), seed: u
             }
         }
     }
-    while list.len(parked) != 0 {
+    while list.len(parked) != 0 limit list.len(parked) {
         let (take p, take stream, take env) = list.remove(mut parked, 0)
         let Ok(Committed(receipt)) = l63_settle(mut db, Ok(Parked(take p)), copy_env(env),
             l63_schedule_body) else {
@@ -1015,7 +1017,8 @@ fn cold_output_case(mut db: Db, tables: (Table[u64, u32], Table[u64, u32])) -> R
     }
     let moved = main_commit_version(db)
     let mut pending = take first
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let ready = poll_parked(mut db)?
         let mut found = false
         for id in ready {

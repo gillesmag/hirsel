@@ -38,13 +38,13 @@ pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
     }
     let target: format.TieredTarget = match value[0u64] {
         0 if list.len(value) == 41 => {
-            let ptr = page_layout.decode_ptr(list.slice(value, 5, 41)) ?=> |_| format.disk_fault(file,
-                at, Malformed)
+            let ptr = page_layout.decode_ptr(list.slice(value, 5, 41)) ?=> |_| format.disk_fault(
+                file, at, Malformed)
             TieredPage(ptr)
         },
         1 if list.len(value) == 47 => {
-            let reference = page_layout.decode_ref(list.slice(value, 5, 47)) ?=> |_| format.disk_fault(
-                file, at, Malformed)
+            let reference = page_layout.decode_ref(list.slice(value, 5,
+                47)) ?=> |_| format.disk_fault(file, at, Malformed)
             TieredBlob(reference)
         },
         _ => return Error(format.disk_fault(file, at, Malformed)),
@@ -126,14 +126,16 @@ pub fn edit_deferred_list(mut root: Arc[page_layout.Page], first: u64, queue: Cu
     let mut edits = ManifestEdits(data: list.new(), offsets: list.new())
     let mut drained = 0u64
     for (seq, row) in queue.rewritten {
-        while drained < list.len(queue.drained) && queue.drained[drained].0 < seq {
+        while drained < list.len(queue.drained) && queue.drained[drained].0 < seq limit list.len(
+            queue.drained) {
             let (at, prior) = queue.drained[drained]
             add_manifest_edit(mut edits, at, None, Some(prior))
             drained += 1
         }
         add_manifest_edit(mut edits, seq, Some(deferred_free_value(row)), None)
     }
-    while drained < list.len(queue.drained) && queue.drained[drained].0 < first {
+    while drained < list.len(queue.drained) && queue.drained[drained].0 < first limit list.len(
+        queue.drained) {
         let (at, prior) = queue.drained[drained]
         add_manifest_edit(mut edits, at, None, Some(prior))
         drained += 1

@@ -44,8 +44,8 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
-        arc.share(root)), tree.inline, first, mut draw)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
+        Some(arc.share(root)), tree.inline, first, mut draw)))?
     failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
@@ -57,7 +57,8 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
 
 // The Cold root's first child, read from its class-3 pack: the leaf a floor
 // past that child's last row detaches, and the floor that does it.
-fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(page_layout.PagePtr, u64), Error] waits {
+fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(page_layout.PagePtr, u64),
+    Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
     let Some((ColdPage(root), _)) = page_layout.collection_slot(pages.holder_heads(
         db.holders)[0u64].roots.collections.root, id) else {
@@ -84,7 +85,8 @@ fn l87_queue(db: Db) -> Result[List[(u64, manifest.DeferredFree)], Error] {
     let lists = manifest.pack_lists(disk_state(db).packs)
     let mut rows: List[(u64, manifest.DeferredFree)] = list.new()
     let mut cursor = page_layout.cursor_open(arc.share(lists.deferred), None, true, false)
-    while let Some(row) = page_layout.cursor_next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(row) = page_layout.cursor_next(mut cursor) forever {
         let seq: u64 = list.word_be(row.key, 0)
         let owner: u32 = list.word_le(row.value, 1)
         let target: format.TieredTarget = if row.value[0u64] == 0 {
@@ -151,7 +153,8 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let before = snapshot(loaded)
     let (held, _) = fork(mut loaded, "retained", before)?
     let _ = checkpoint(mut loaded)?
-    let (lineage_rows, _) = page_layout.totals(manifest.pack_lists(disk_state(loaded).packs).lineage)
+    let (lineage_rows, _) = page_layout.totals(manifest.pack_lists(disk_state(
+        loaded).packs).lineage)
     if lineage_rows == 0 {
         fail("drain fixture did not publish lineage")
     }
@@ -460,7 +463,8 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut blobs: List[(page_layout.PagePtr, page_layout.BlobRef)] = list.new()
     list.push(mut page_ptrs, root)
     let mut walk = 0u64
-    while walk < list.len(page_ptrs) {
+    // Unbounded: works a queue that each pass may refill.
+    while walk < list.len(page_ptrs) forever {
         let ptr = page_ptrs[walk]
         walk += 1
         let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
@@ -514,7 +518,8 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     }
     let mut cuts = 0u64
     let mut allowed = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let _ = checkpoint(mut db)?
         cuts += 1
         if let Some(take at) = replace(mut before_trim, None) {
@@ -662,8 +667,8 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
 }
 
 fn l87_snapshot_root(s: Snapshot, collection: u32) -> Result[page_layout.PagePtr, Error] {
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
-        collection))?) {
+    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
+        catalog.prefix(collection))?) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L87 (e2): a cut leaves every published root Cold"),
     }

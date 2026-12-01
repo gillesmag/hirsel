@@ -272,7 +272,8 @@ pub fn law_reads_ranges(c: Clock) -> bool waits {
         }
         let mut rows = range(tx, sh, Excluded(1), Included(3))?
         let mut sum: u64 = 0
-        while let Some((_, val)) = next_in(tx, mut rows)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((_, val)) = next_in(tx, mut rows)? forever {
             sum += val
         }
         Ok(sum)
@@ -795,7 +796,8 @@ fn typed_value(s: Snapshot, t: Table[u64, u64], k: u64) -> u64 waits {
 fn layered_reads(tx: Tx, sh: Table[u64, String], big: String) -> Result[bool, Error] {
     let mut rows = range(tx, sh, Included(1), Included(200))?
     let mut seen = 0u64
-    while let Some(_) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(_) = next_in(tx, mut rows)? forever {
         seen += 1
     }
     let one = fetch(tx, sh, 1)? == Some(string.from("one"))
@@ -854,7 +856,8 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
         let over = rollback_writes_on_overrun(mut tx, 1000, scoped fn(mut w: Tx) -> Result[(),
             Error] {
             put(mut w, call_env.0, 4, "four")?
-            loop {}
+            // Unbounded: runs until the step bound stops it.
+            loop forever {}
         })
         let kept = rollback_writes_on_error(mut tx, scoped fn(mut w: Tx) -> Result[(), Error] {
             if !layered_reads(w, call_env.2, call_env.1)? {
@@ -945,13 +948,14 @@ fn retention_threshold(c: Clock, retained: bool) -> u64 waits {
     }
     let mut low = 0u64
     let mut high = 1u64
-    while !retention_returned(mut db, t, high) {
+    // Unbounded: checkpoints until the probe holds.
+    while !retention_returned(mut db, t, high) forever {
         if high > 9223372036854775807 {
             fail("retention body never returned")
         }
         high *= 2
     }
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = low + (high - low) / 2
         if retention_returned(mut db, t, mid) {
             high = mid

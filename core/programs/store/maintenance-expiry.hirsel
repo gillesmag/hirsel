@@ -21,7 +21,8 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
     let mut out: List[DueRow] = list.new()
     let mut taken = 0u64
     let mut records = catalog.named_catalog(roots.catalog, IndexPrefix)?
-    while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
         if !catalog.record_public(raw) || catalog.declaration_index_name(key)? != EXPIRY_INDEX {
             continue
         }
@@ -38,7 +39,8 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
         }
         let mut due = read.byte_cursor(roots.collections, Included(catalog.prefix(record.id)?),
             high)?
-        while let Some((take entry_key, _)) = catalog.next_bytes(mut due)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((take entry_key, _)) = catalog.next_bytes(mut due)? forever {
             let primary = types.copied(list.slice(entry_key, 12, list.len(entry_key)))?
             let size = match pages.get_page_row(roots.collections, catalog.logical_key(record.owner,
                 primary)?) {

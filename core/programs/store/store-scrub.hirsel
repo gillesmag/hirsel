@@ -87,7 +87,8 @@ fn scrub_index_frame(mut reading: ScrubInput, at: u64, mut spent: u64) -> Result
         return Error(format.disk_fault(reading.path, at, Order))
     }
     let mut cursor = take initial
-    while let Some(take row) = next_pack_index(reading.path, at, payload, mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take row) = next_pack_index(reading.path, at, payload, mut cursor)? forever {
         if row.kind != row_kind {
             return Error(format.disk_fault(reading.path, at, Malformed))
         }
@@ -105,7 +106,8 @@ pub fn scrub_pack_pointers(known: PageLocations, seq: u64) -> Result[List[page_l
     let mut expected: List[page_layout.PagePtr] = list.new()
     let mut members = std.omap.range(known.members.values, Included((seq, 0u64)), Included((seq,
         18446744073709551615u64)))
-    while let Some(((_, stamp), _)) = std.omap.next(mut members) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(((_, stamp), _)) = std.omap.next(mut members) forever {
         let location = option.unwrap(disk_index_get(known.frames, stamp))
         types.capacity(list.try_reserve(mut expected, 1))?
         list.push(mut expected, location.place)
@@ -228,7 +230,7 @@ fn scrub_payload(mut input: format.JournalInput, path: String, context: format.D
     let begin = offset + 16
     let end = begin + frame.size
     let mut at = begin
-    while at < end {
+    while at < end limit end {
         let start = journal_chunk(mut input, path, at)?
         let part = order.min(end - at, list.len(format.journal_input_chunk(input)) - start)
         std.check.add(mut check, format.journal_input_chunk(input), start, start + part)
@@ -269,7 +271,7 @@ pub fn scrub_leased(scrubs: List[Arc[ScrubLease]], seq: u64) -> bool {
 // A share nobody else holds belongs to a tour that ended.
 pub fn prune_scrubs(mut scrubs: List[Arc[ScrubLease]]) {
     let mut slot = 0u64
-    while slot < list.len(scrubs) {
+    while slot < list.len(scrubs) limit list.len(scrubs) {
         let ended = match arc.with_unique(mut scrubs[slot], fn(mut _held: ScrubLease) {}) {
             Some(_) => true,
             None => false

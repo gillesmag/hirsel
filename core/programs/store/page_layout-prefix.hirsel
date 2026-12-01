@@ -1,0 +1,32 @@
+// Common key prefixes of two byte strings and of two packed slots.
+pub fn common_prefix(a: Bytes, b: Bytes) -> u64 {
+    let end = order.min(list.len(a), list.len(b))
+    let mut n = 0u64
+    while n < end && a[n] == b[n] limit end {
+        n += 1
+    }
+    n
+}
+
+// Byte i of a slot's key: the incoming key, or the leaf prefix followed by the suffix.
+fn slot_key_byte(image: Image, incoming: Bytes, s: PackedSlot, i: u64) -> u8 {
+    if s.at == 0 {
+        return incoming[i]
+    }
+    let p = u16_at(image.raw, 4)
+    if i < p {
+        image.raw[HEADER + i]
+    } else {
+        image.raw[s.key_at + i - p]
+    }
+}
+
+fn slot_common_prefix(image: Image, incoming: Bytes, a: PackedSlot, b: PackedSlot) -> u64 {
+    let end = order.min(a.key_len, b.key_len)
+    let mut n = 0u64
+    while n < end && slot_key_byte(image, incoming, a, n) == slot_key_byte(image, incoming, b,
+        n) limit end {
+        n += 1
+    }
+    n
+}

@@ -147,7 +147,8 @@ fn test_l97_tiered_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
         bool, Error] {
         let mut found = lookup(tx, env.1, Unbounded, Unbounded)?
         let mut k = 0u64
-        while let Some((key, value)) = next_indexed(mut found)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((key, value)) = next_indexed(mut found)? forever {
             if key != k || value != k + 1001u64 {
                 return Ok(false)
             }

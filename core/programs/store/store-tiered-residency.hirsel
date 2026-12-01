@@ -39,9 +39,9 @@ fn release_residency_edge(mut release: ResidencyRelease, take target: format.Tie
 
 // A retained direct chunk keeps its stamp on this branch. Its old leaf
 // loses the page frame, but does not release the BLOB a second time.
-pub fn resident_page_from_tiered(source: TieredPageSource, root: page_layout.Slot, direct_chunks: bool,
-    mut next_stamp: u64, mut release: ResidencyRelease) -> Result[(Arc[page_layout.Page], bool),
-    types.Failure] waits {
+pub fn resident_page_from_tiered(source: TieredPageSource, root: page_layout.Slot,
+    direct_chunks: bool, mut next_stamp: u64, mut release: ResidencyRelease) -> Result[(Arc[
+    page_layout.Page], bool), types.Failure] waits {
     let first_release = list.len(release.queue)
     let mut transferred = false
     let page = match root {
@@ -72,7 +72,8 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: page_layout.Slo
                 let (take child, kept) = resident_page_from_tiered(source, edge, direct_chunks,
                     mut next_stamp, mut release)?
                 transferred = transferred || kept
-                previous.child = page_layout.unlocated(page_layout.stamp(page_layout.image_of(child)))
+                previous.child = page_layout.unlocated(page_layout.stamp(page_layout.image_of(
+                    child)))
                 types.capacity(list.try_reserve(mut children, 1))?
                 list.push(mut children, HotPage(take child))
             },
@@ -106,14 +107,15 @@ pub fn resident_page_from_tiered(source: TieredPageSource, root: page_layout.Slo
             list.push(mut release.replaced, manifest.TieredDrainKill(branch_id: release.branch,
                 frame: manifest.replaced_page(ptr)))
         } else {
-            while list.len(release.queue) > first_release {
+            while list.len(release.queue) > first_release limit list.len(release.queue) {
                 let _ = list.pop(mut release.queue)
             }
             release_residency_edge(mut release, TieredPage(ptr))?
         }
     }
     let stamp = issue_residency_stamp(mut next_stamp)?
-    let loaded = manifest.disk_allocation(scoped fn() -> Result[Arc[page_layout.Page], types.Failure] {
+    let loaded = manifest.disk_allocation(scoped fn() -> Result[Arc[page_layout.Page],
+        types.Failure] {
         let ready = pages.page_result(page_layout.encode(rows, height, stamp, Collection))?
         pages.page_result(page_layout.attach(take ready, clone(children), clone(bodies)))
     })?
@@ -130,8 +132,8 @@ fn restamp_tiered_frames(mut frames: List[TieredEmitFrame], mut next_stamp: u64)
 
 // This plan belongs to one residency-changing holder. Its location map is
 // keyed by the stamps in that holder's untouched Memory images.
-pub fn restamp_tiered_emission(root: page_layout.Slot, collection: u32, mut next_stamp: u64) -> Result[
-    TieredCutFrames, types.Failure] {
+pub fn restamp_tiered_emission(root: page_layout.Slot, collection: u32, mut next_stamp: u64) ->
+    Result[TieredCutFrames, types.Failure] {
     let mut frames = TieredCutFrames(pages: list.new(), blobs: list.new(), seen: map.new())
     tiered_emit_tree(mut frames, collection, root)?
     restamp_tiered_frames(mut frames.blobs, mut next_stamp)?
@@ -175,7 +177,7 @@ pub fn load_memory_residency(pager: Option[View[Sender[TieredPagerMessage]]], mu
     page_descriptor.set_collection_residency(mut descriptor, ResidentMemory)
     let private_from = next_stamp
     let inline = roots[0u64].collections.inline
-    pages.page_result(page_layout.insert(mut roots[0u64].collections.root, take key, take descriptor,
-        Some(take loaded), inline, private_from, mut next_stamp))?
+    pages.page_result(page_layout.insert(mut roots[0u64].collections.root, take key,
+        take descriptor, Some(take loaded), inline, private_from, mut next_stamp))?
     Ok(true)
 }

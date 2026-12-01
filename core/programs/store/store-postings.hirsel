@@ -172,7 +172,7 @@ pub fn posting_keys[J, K](tx: Tx, p: Postings[J, K], take term: J, base: Bytes) 
         take group, point_event))?
     let mut bits = mask
     let mut keys: List[Bytes] = list.with_capacity(members)
-    while bits != 0 {
+    while bits != 0 limit int.widen(int.count_ones(bits)) {
         list.push(mut keys, member_key(base, int.widen(int.trailing_zeros(bits))))
         bits = bits & (bits - 1)
     }

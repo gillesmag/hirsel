@@ -82,8 +82,7 @@ pub fn export_source_map(delta: List[CatalogChange], base_next_table: u32, sourc
 
 // Extracts every collection's (id -> (kind, residency)) from a CollectionMap root.
 fn collect_base_descriptors(root: Arc[page_layout.Page], mut out: Map[u32, (
-    page_descriptor.CollectionKind, page_descriptor.Residency)]) -> Result[(),
-    types.Failure] {
+    page_descriptor.CollectionKind, page_descriptor.Residency)]) -> Result[(), types.Failure] {
     let image = page_layout.image_of(root)
     let height = page_layout.level(image)
     for slot in 0u64 .. page_layout.count(image) {
@@ -103,8 +102,7 @@ fn collect_base_descriptors(root: Arc[page_layout.Page], mut out: Map[u32, (
 
 pub fn base_descriptors_from_tree(tree: pages.PageTree) -> Result[Map[u32, (
     page_descriptor.CollectionKind, page_descriptor.Residency)], types.Failure] {
-    let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] =
-        map.new()
+    let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] = map.new()
     collect_base_descriptors(tree.root, mut out)?
     Ok(take out)
 }
@@ -113,7 +111,8 @@ fn read_disk_file_bounded(mut file: HostFile, name: String, limit: u64) -> Resul
     types.Failure] waits {
     let mut out: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(16384)
-    loop {
+    // Unbounded: reads a file to its end in chunks.
+    loop forever {
         list.clear(mut chunk)
         let n = manifest.disk_io(host.read(mut file, mut chunk))?
         if n == 0 {
@@ -351,7 +350,8 @@ pub fn table_is_tiered(tree: pages.PageTree, table_id: u32) -> Result[bool, type
     if let None = view tree.paging {
         return Ok(false)
     }
-    if let Some((_, descriptor)) = page_layout.collection_slot(tree.root, catalog.prefix(table_id)?) {
+    if let Some((_, descriptor)) = page_layout.collection_slot(tree.root, catalog.prefix(
+        table_id)?) {
         return Ok(pages.collection_descriptor(descriptor).residency != ResidentMemory)
     }
     Ok(false)
@@ -362,8 +362,7 @@ pub fn table_is_tiered(tree: pages.PageTree, table_id: u32) -> Result[bool, type
 // runs without OLD's `Db`. Returns empty map when `d` has no `MANIFEST`.
 pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u32, (
     page_descriptor.CollectionKind, page_descriptor.Residency)], types.Failure] waits {
-    let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] =
-        map.new()
+    let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] = map.new()
     let manifest_raw = match host.open(d, "MANIFEST", Read) {
         Ok(take fd) => {
             let mut file = take fd
@@ -390,8 +389,8 @@ pub fn read_export_base_descriptors(d: Dir, id: types.StoreKey) -> Result[Map[u3
     Ok(take out)
 }
 
-fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: page_layout.PagePtr, mut out: Map[
-    u32, (page_descriptor.CollectionKind, page_descriptor.Residency)]) -> Result[(),
+fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: page_layout.PagePtr,
+    mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)]) -> Result[(),
     types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
@@ -408,8 +407,8 @@ fn read_collection_map_descriptors(d: Dir, id: types.StoreKey, ptr: page_layout.
             width))?, CollectionMap))?
         let lvl = page_layout.level(image)
         let mut kids: List[page_layout.PagePtr] = list.new()
-        let mut descs: List[(u32, page_descriptor.CollectionKind,
-            page_descriptor.Residency)] = list.new()
+        let mut descs: List[(u32, page_descriptor.CollectionKind, page_descriptor.Residency)] =
+            list.new()
         for slot in 0u64 .. page_layout.count(image) {
             if lvl != 0 {
                 if let Some(PageEdge(child)) = page_layout.owning_edge(image, slot) {

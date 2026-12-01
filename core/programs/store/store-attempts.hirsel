@@ -9,7 +9,8 @@ fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
     R, A]) -> Result[Stage[R, A], Error] waits {
     let mut pins = pager.empty_tiered_pins(call_pin_root(db, i), pager.pin_partition(db.pager))
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
-    loop {
+    // Unbounded: reruns the attempt after pinning each missed page.
+    loop forever {
         txn.refresh_call_pins(mut pins, mut pending, call_pin_root(db, i))
         let attempt = pager.call_attempt(call_captures_tiered(db, i), pager.pin_partition(db.pager),
             pager.tiered_window(pins))
@@ -267,7 +268,8 @@ pub fn look[E: inert, R](r: Reader, s: Snapshot, steps: Option[u64], env: E, bod
     let mut pins = pager.empty_tiered_pins(root, partition)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = None
     let witness = look_witness(r, s)
-    loop {
+    // Unbounded: reruns the attempt after pinning each missed page.
+    loop forever {
         let attempt = if tiered {
             Some(pager.reader_attempt(partition, pager.tiered_window(pins)))
         } else {

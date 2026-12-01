@@ -632,7 +632,7 @@ fn fork_tip_steps(c: Clock, depth: u64) -> u64 waits {
     if !fork_tip_fits(c, depth, high) {
         fail("fork depth: no successful probe")
     }
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = low + (high - low) / 2
         if fork_tip_fits(c, depth, mid) {
             high = mid

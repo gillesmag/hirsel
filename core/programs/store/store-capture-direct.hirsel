@@ -161,7 +161,8 @@ fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], archive: 
     std.object.Opener]], op_ms: u64, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64,
     u64), Error]) -> Result[ReadOnly, Error] waits {
     let mut restarted = false
-    loop {
+    // Unbounded: restarts while the MANIFEST changes under capture.
+    loop forever {
         let (take raw, store, take page_record) = failure_result_from_rep(
             capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
@@ -228,7 +229,8 @@ fn direct_segment_frontier(mut file: HostFile, id: StoreId, seq: u64, limits: ty
         u64), path: String, _at: u64, _kind: u16, raw: Bytes) -> Result[(), types.Failure] {
         format.check_journal_deadline(deadline)?
         let mut ops = format.capture_data_ops(path, raw)?
-        while let Some(op) = format.capture_next_op(path, raw, limits.value, mut ops)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(op) = format.capture_next_op(path, raw, limits.value, mut ops)? forever {
             if let CaptureDirect(_, _, _, place) = op {
                 water = (order.max(water.0, place.stamp), order.max(water.1, place.pack))
             }
@@ -242,7 +244,7 @@ fn export_direct_frontier(d: Dir, id: StoreId, first: u64, terminal: u64, limit:
     limits: types.LimitsRep) -> Result[(u64, u64), Error] waits {
     let mut high = (0u64, 0u64)
     let mut seq = first
-    loop {
+    loop limit int.saturating_sub(terminal, seq) + 1 {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let end = if seq == terminal {
             limit
@@ -287,7 +289,8 @@ fn seed_direct_snapshots(disk: manifest.PackDiskState, checkpoint_inventory: Opt
     }
     let mut ids = 0u64
     let mut rows = std.omap.range(direct.rows.values, Unbounded, Unbounded)
-    while let Some((seq, row)) = std.omap.next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, row)) = std.omap.next(mut rows) forever {
         let (take revised, _) = std.omap.insert_owned(mut ids, take packs, seq, clone(row.pack))
         packs = take revised
     }

@@ -214,7 +214,8 @@ fn reclaim_capture(mut client: std.object.Client, fixed: ObjectReclaimCapture,
 fn history_abort_reclaimed_uploads(mut lane: ObjectJournalSession, pass: ReclaimPass,
     deadline: u64) -> Result[(), types.Failure] waits {
     let mut after: Option[std.object.UploadCursor] = None
-    loop {
+    // Unbounded: pending-upload pages until the bucket reports no more.
+    loop forever {
         let mut uploads: List[std.object.PendingUpload] = list.new()
         let page = match std.object.pending_uploads_page(mut lane.client, mut uploads, "p-", after,
             deadline) {
@@ -286,7 +287,8 @@ fn history_reclaim_prefix(mut lane: ObjectJournalSession, pass: ReclaimPass, lea
     take start: String, mut members: List[std.object.Entry], deadline: u64) -> Result[(),
     types.Failure] waits {
     let mut after = take start
-    loop {
+    // Unbounded: object listing pages until the bucket reports no more.
+    loop forever {
         list.clear(mut members)
         let page = std.object.list(mut lane.client, mut members, lead, after, deadline) ?=> Remote
         history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
@@ -327,7 +329,8 @@ fn add_lease_names(mut lane: ObjectJournalSession, read_packs: ReadPackMaps, mut
         match item {
             ReadPacks(packs) => {
                 let mut cursor = std.omap.range(packs, Unbounded, Unbounded)
-                while let Some((_, pack)) = std.omap.next(mut cursor) {
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some((_, pack)) = std.omap.next(mut cursor) forever {
                     if let Some(ref) = pack.object {
                         live_reclaim_name(mut names, "p-", ref)?
                     }

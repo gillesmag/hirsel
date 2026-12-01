@@ -19,7 +19,8 @@ pub fn cut_retirement_with_holds(layout: manifest.PagedCutLayout, holders: List[
     let mut retired: List[u64] = clone(layout.lists.removals)
     if let Some(direct) = introduced {
         let mut cursor = std.omap.range(direct.rows.values, Unbounded, Unbounded)
-        while let Some((seq, row)) = std.omap.next(mut cursor) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((seq, row)) = std.omap.next(mut cursor) forever {
             if row.pack.inventory.foreign != None {
                 continue
             }

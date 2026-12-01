@@ -3,7 +3,8 @@ pub fn copy_export_prefix(mut input: HostFile, to: Dir, name: String, end: Optio
     let mut output = manifest.disk_io(host.open(to, name, Write))?
     let mut offset = 0u64
     let mut chunk: Bytes = list.with_capacity(chunk_bytes)
-    loop {
+    // Unbounded: reads a file to its end in chunks.
+    loop forever {
         list.clear(mut chunk)
         if let Some(total) = end {
             if offset == total {

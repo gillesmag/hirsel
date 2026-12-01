@@ -1,6 +1,6 @@
 fn manifest_law_free(seq: u64) -> manifest.DeferredFree {
-    let ptr = page_layout.PagePtr(pack: 7, offset: 72 + 128 * seq, len: 64, checksum: seq, stamp: seq +
-        1)
+    let ptr = page_layout.PagePtr(pack: 7, offset: 72 + 128 * seq, len: 64, checksum: seq,
+        stamp: seq + 1)
     let target: format.TieredTarget = if seq % 2 == 0 {
         TieredPage(ptr)
     } else {
@@ -157,7 +157,8 @@ fn test_manifest_batch_refusal() -> Result[(), Error] {
     // Find an allocation refusal after at least one bulk leaf drew its ID.
     // Each attempt starts from the installed root, with the preceding watermark.
     let mut room = 256u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let first = cell.get(issued)
         let trial = disk_allocation(scoped fn() -> Result[(), Error] {
             let mut root = arc.share(base.deferred)

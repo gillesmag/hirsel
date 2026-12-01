@@ -79,7 +79,7 @@ pub fn disk_read_page_manifest(path: String, raw: Bytes) -> Result[(types.StoreK
     let mut fence: u32 = 0
     let mut room = 0u64
     let mut at = 72u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let frame = disk_frame_bytes(path, header.context, raw, at)?
         let payload = list.slice(raw, frame.payload, frame.end)
         if frame.kind == 0x0070 {
@@ -248,7 +248,8 @@ pub fn disk_read_paged_file(d: Dir, path: String, limit: u64) -> Result[Bytes,
 pub fn disk_read_file(d: Dir, path: String, limit: u64) -> Result[Bytes, types.Failure] waits {
     let mut file = disk_io(host.open(d, path, Read))?
     let mut out: Bytes = list.new()
-    loop {
+    // Unbounded: reads a file to its end in chunks.
+    loop forever {
         let size = list.len(out)
         if size == limit {
             let mut probe = disk_read_buffer(1)?
@@ -289,7 +290,7 @@ pub fn disk_read_buffer(size: u64) -> Result[Bytes, types.Failure] {
 pub fn read_disk_bytes(mut handle: HostFile, path: String, offset: u64, size: u64) -> Result[Bytes,
     types.Failure] waits {
     let mut raw = disk_read_buffer(size)?
-    while list.len(raw) < size {
+    while list.len(raw) < size limit size {
         let at = offset + list.len(raw)
         if disk_io(host.read_at(mut handle, at, mut raw))? == 0 {
             return Error(format.disk_fault(path, at, Truncated))
@@ -446,7 +447,7 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
     let mut prior_row = 0u64
     let mut indexed = 0u64
     let mut at = 72u64
-    while at < list.len(raw) {
+    while at < list.len(raw) limit list.len(raw) {
         let frame = disk_frame_bytes(path, ctx, raw, at)?
         let size = frame.end - frame.payload
         let stamp_bytes = list.slice(raw, frame.payload, frame.payload + order.min(size,
@@ -539,8 +540,8 @@ fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settl
 pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: page_layout.BlobRef,
     mut graph: PageGraph) -> Result[(), types.Failure] {
     let value = verified_blob_body(path, pack, reference)?
-    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(8 +
-        reference.len), checksum: reference.checksum, stamp: reference.stamp)
+    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(
+        8 + reference.len), checksum: reference.checksum, stamp: reference.stamp)
     if !mark_reached(mut graph.stamps, path, loc)? {
         return Ok(())
     }
@@ -626,9 +627,9 @@ pub fn validate_cold_root(inventory: RecoveryInventory, ptr: page_layout.PagePtr
 }
 
 fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
-    settled: SettledPacks, ptr: page_layout.PagePtr, domain: page_layout.Domain, expected_level: Option[
-    u8], collect_cold: bool, mut cold_roots: List[page_layout.PagePtr], mut pending: List[
-    page_layout.BlobRef], mut graph: PageGraph) -> Result[(), types.Failure] {
+    settled: SettledPacks, ptr: page_layout.PagePtr, domain: page_layout.Domain,
+    expected_level: Option[u8], collect_cold: bool, mut cold_roots: List[page_layout.PagePtr],
+    mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[(), types.Failure] {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -708,8 +709,8 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
 
 pub fn resolve_data_roots(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     settled: SettledPacks, roots: pages.LocatedRoots, collect_cold: bool, mut cold_roots: List[
-    page_layout.PagePtr], mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[(),
-    types.Failure] {
+    page_layout.PagePtr], mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[
+    (), types.Failure] {
     resolve_data_page(packs, inventory, settled, roots.collections, CollectionMap, None,
         collect_cold, mut cold_roots, mut pending, mut graph)?
     resolve_data_page(packs, inventory, settled, roots.streams, Unprefixed, None, false,
@@ -788,18 +789,20 @@ pub fn cleanup_dead_packs_keeping(d: Dir, inventory: Map[u64, pages.PagePack],
     })?
     let mut buf = take buf_init
     let mut batch = take batch_init
-    loop {
+    // Unbounded: batched directory rescans until a pass fits.
+    loop forever {
         list.clear(mut batch)
         let mut listing = disk_io(host.entries(d, None))?
         let mut full = false
-        loop {
+        // Unbounded: directory entry batches until the host reports none.
+        loop forever {
             list.clear(mut buf)
             let read_entries = disk_io(host.next_entries(mut listing, mut buf))?
             if read_entries == 0 {
                 break
             }
             let mut offset = 0u64
-            while offset < list.len(buf) {
+            while offset < list.len(buf) limit list.len(buf) {
                 let kind = buf[offset]
                 let size: u16 = list.word_le(buf, offset + 1)
                 let from = offset + 3
@@ -898,7 +901,7 @@ pub fn journal_header(d: Dir, id: types.StoreKey, seq: u64, flush: Option[(Clock
         disk_io(host.sync(mut file))?
     }
     let mut raw = disk_read_buffer(72)?
-    while list.len(raw) < 72 {
+    while list.len(raw) < 72 limit 72 {
         let mut chunk = disk_read_buffer(72 - list.len(raw))?
         if disk_io(host.read(mut file, mut chunk))? == 0 {
             break

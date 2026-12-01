@@ -18,7 +18,7 @@ pub fn reseal_restore_pack(from: Dir, to: Dir, parent: types.StoreKey, child: ty
     let mut output = disk_io(host.open(to, path, Write))?
     restore_pack_write(mut output, types.capacity(format.disk_header_bytes(fresh, 0, 0))?)?
     let mut at = 72u64
-    while at < size {
+    while at < size limit size {
         let mut raw_head = read_disk_bytes(mut input, path, at, 16)?
         let fh = disk_read_frame_head(path, raw_head, at)?
         disk_check_frame_kind(path, old, fh.kind, fh.flags, at)?
@@ -31,7 +31,7 @@ pub fn reseal_restore_pack(from: Dir, to: Dir, parent: types.StoreKey, child: ty
         restore_pack_write(mut output, raw_head)?
         let end = start + fh.size
         let mut pos = start
-        while pos < end {
+        while pos < end limit end {
             let raw = read_disk_bytes(mut input, path, pos, order.min(65536u64, end - pos))?
             let n = list.len(raw)
             std.check.add(mut source_hash, raw, 0, n)

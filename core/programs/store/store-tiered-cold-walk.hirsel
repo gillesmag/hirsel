@@ -79,8 +79,9 @@ fn cold_record_reached(mut walk: ColdWalk, frame: format.TieredFrameId) -> Resul
     }
 }
 
-fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], reference: page_layout.BlobRef,
-    mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(), types.Failure] waits {
+fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack],
+    reference: page_layout.BlobRef, mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
+    types.Failure] waits {
     let path = manifest.paged_pack_path(reference.pack)?
     if reference.stamp == 0 || reference.stamp >= walk.next_stamp || reference.len >
         manifest.BLOB_LIMIT - 8 {
@@ -237,7 +238,7 @@ fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Page
     let mut rows_seen = 0u64
     let mut matched = 0u64
     let mut problem: Option[types.Failure] = None
-    while at < pack.payload_bytes {
+    while at < pack.payload_bytes limit pack.payload_bytes {
         if pack.payload_bytes - at < 16 {
             problem = Some(format.disk_fault(path, at, Malformed))
             break
@@ -265,7 +266,9 @@ fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Page
             let mut cur_data = start_data
             let mut cur_rows = start_rows
             let mut cur_matched = start_matched
-            while let Some(take row) = manifest.next_pack_index(path, at, payload, mut cursor)? {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(take row) = manifest.next_pack_index(path, at, payload,
+                mut cursor)? forever {
                 let row_len: u64 = int.widen(row.len)
                 if row.kind != expected_row_kind || row.offset != cur_data || row.stamp >=
                     next_stamp || row.offset >= pack.index || 16 + row_len > pack.index -
@@ -377,7 +380,7 @@ pub fn check_index_membership(id: types.StoreKey, path: String, seq: u64, class:
     let mut prev_index = 0u64
     let mut next_data = 72u64
     let mut found = false
-    while at < size {
+    while at < size limit size {
         if size - at < 16 {
             return Error(format.disk_fault(path, at, Malformed))
         }
@@ -394,7 +397,9 @@ pub fn check_index_membership(id: types.StoreKey, path: String, seq: u64, class:
             let mut cursor = take initial
             let mut cur_data = start_data
             let mut hit = false
-            while let Some(take row) = manifest.next_pack_index(path, at, payload, mut cursor)? {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(take row) = manifest.next_pack_index(path, at, payload,
+                mut cursor)? forever {
                 let row_len: u64 = int.widen(row.len)
                 if row.kind != expected_row_kind || row.offset != cur_data || row.stamp >=
                     next_stamp || row.offset >= index_at || 16 + row_len > index_at - row.offset {

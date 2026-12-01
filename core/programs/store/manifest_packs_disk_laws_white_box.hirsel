@@ -39,7 +39,8 @@ fn disk_test_page_emission() -> Result[(), types.Failure] {
 pub fn law_full_frame_selection(known: PageLocations, lists: bool) -> List[u64] {
     let mut expected: List[u64] = list.new()
     let mut frames = std.omap.range(known.frames.values, Unbounded, Unbounded)
-    while let Some((stamp, frame)) = std.omap.next(mut frames) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((stamp, frame)) = std.omap.next(mut frames) forever {
         if let Some(pack) = disk_index_get(known.packs, frame.place.pack) {
             if (pack.class == 2) == lists && pack.frames > 1 && 2 * pack.live < pack.payload_bytes {
                 list.push(mut expected, stamp)

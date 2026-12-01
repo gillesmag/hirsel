@@ -57,7 +57,8 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
         },
     }
     let mut private_cache = pager.new_tiered_cache(shared)
-    loop {
+    // Unbounded: the tiered pager task's service loop.
+    loop forever {
         // The writer slot is looked at before every blocking receive, so a
         // dropped kick loses no demand (§13.3a).
         if let Ok(take command) = channel.try_receive(writer) {
@@ -136,7 +137,8 @@ pub fn tiered_pager_point(mut input: pager.TieredPagerInput, mut private_cache: 
     let mut siblings: List[Result[Arc[format.TieredFrame], types.Failure]] = list.new()
     let mut named: List[format.TieredTarget] = clone(demand.siblings)
     let mut queued: List[format.TieredTarget] = clone(demand.siblings)
-    while list.len(walking) != 0 {
+    // Unbounded: descends one page level per pass.
+    while list.len(walking) != 0 forever {
         // This round's distinct edges, then the siblings queued for it.
         let mut edges: List[format.TieredTarget] = list.new()
         let mut slot_of: Map[format.TieredFrameId, u64] = map.new()
@@ -240,8 +242,8 @@ pub fn tiered_pager_point(mut input: pager.TieredPagerInput, mut private_cache: 
         let Some(page) = pager.tiered_delivered_leaf(found[path][depth - 1]) else {
             continue
         }
-        let (slot, hit) = page_layout.search(page_layout.image_of(page), pager.tiered_demand_key(demand,
-            path))
+        let (slot, hit) = page_layout.search(page_layout.image_of(page), pager.tiered_demand_key(
+            demand, path))
         let read_now = match values {
             ValuesAt => hit,
             _ => slot < page_layout.count(page_layout.image_of(page)),

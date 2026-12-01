@@ -75,7 +75,8 @@ fn member_charge(_member: ()) -> u64 {
 pub fn live_pack_sequences(known: PageLocations) -> List[u64] {
     let mut result: List[u64] = list.new()
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut cursor) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, pack)) = std.omap.next(mut cursor) forever {
         if pack.live != 0 {
             list.push(mut result, seq)
         }
@@ -87,7 +88,8 @@ pub fn published_page_pointer(known: PageLocations, root: pages.PageTree) -> pag
     published_tree_pointer(known, root.root)
 }
 
-pub fn published_tree_pointer(known: PageLocations, root: Arc[page_layout.Page]) -> page_layout.PagePtr {
+pub fn published_tree_pointer(known: PageLocations, root: Arc[page_layout.Page]) ->
+    page_layout.PagePtr {
     let stamp = page_layout.stamp(page_layout.image_of(root))
     if stamp == 0 {
         return page_layout.unlocated(0)
@@ -244,7 +246,8 @@ pub fn remove_page_source(mut known: PageLocations, stamp: u64, source: Incoming
 pub fn relocation_ancestors(known: PageLocations, bodies: List[u64]) -> Map[u64, ()] {
     let mut marked: Map[u64, ()] = map.new()
     let mut pending: List[u64] = clone(bodies)
-    while let Some(stamp) = list.pop(mut pending) {
+    // Unbounded: works a queue that each pass may refill.
+    while let Some(stamp) = list.pop(mut pending) forever {
         if map.contains(marked, stamp) {
             continue
         }
@@ -278,8 +281,8 @@ fn may_own_edges(page: Arc[page_layout.Page]) -> bool {
     true
 }
 
-pub fn record_fresh_tree(mut known: PageLocations, root: Arc[page_layout.Page], class: u8) -> Result[
-    (), types.Failure] {
+pub fn record_fresh_tree(mut known: PageLocations, root: Arc[page_layout.Page], class: u8) ->
+    Result[(), types.Failure] {
     let image = page_layout.image_of(root)
     let stamp = page_layout.stamp(image)
     if stamp == 0 || map_has_location(known, stamp) {

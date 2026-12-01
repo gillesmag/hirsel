@@ -193,14 +193,15 @@ fn restore_work_name(origin: manifest.RestoreOrigin) -> Result[String, DeployErr
 fn restore_pending_origin(d: Dir) -> Result[Option[manifest.RestoreOrigin], Error] waits {
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(d, None)))?
     let mut raw: Bytes = list.with_capacity(4096)
-    loop {
+    // Unbounded: directory entry batches until the host reports none.
+    loop forever {
         list.clear(mut raw)
         if failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut raw)))? ==
             0 {
             return Ok(None)
         }
         let mut pos = 0u64
-        while pos < list.len(raw) {
+        while pos < list.len(raw) limit list.len(raw) {
             let size: u16 = list.word_le(raw, pos + 1)
             let start = pos + 3
             pos = start + int.widen(size)
@@ -221,14 +222,15 @@ fn restore_check_initial_files(to: Dir, work: String) -> Result[(), DeployError]
     let mut listing = scratch_result(failure_result_from_rep(manifest.disk_io(host.entries(to,
         None))))?
     let mut buf: Bytes = list.with_capacity(4096)
-    loop {
+    // Unbounded: directory entry batches until the host reports none.
+    loop forever {
         list.clear(mut buf)
         if scratch_result(failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing,
             mut buf))))? == 0 {
             return Ok(())
         }
         let mut pos = 0u64
-        while pos < list.len(buf) {
+        while pos < list.len(buf) limit list.len(buf) {
             let len: u16 = list.word_le(buf, pos + 1)
             let start = pos + 3
             pos = start + int.widen(len)

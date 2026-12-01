@@ -18,7 +18,7 @@ fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file:
     Error] waits {
     let mut pos = 0u64
     let mut digest = std.check.start()
-    while pos < pack.len {
+    while pos < pack.len limit pack.len {
         let end = pos + order.min(RESTORE_PACK_CHUNK, pack.len - pos)
         let buffer = failure_result_from_rep(manifest.disk_read_buffer(end - pos))?
         let fetched = std.object.read_range_joined(src, lane, std.object.GetRange(key: clone(key),
@@ -104,7 +104,7 @@ fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: St
     let width = order.min(std.object.range_lanes(src), order.min(RESTORE_PACK_WRITE_SLOTS,
         RESTORE_PACK_IN_FLIGHT_BYTES / RESTORE_PACK_CHUNK))
     let mut batch_start = 0u64
-    while batch_start < list.len(packs) {
+    while batch_start < list.len(packs) limit list.len(packs) {
         // A repeated ordinal must never have two writers to the same path.
         let batch_count = restore_pack_batch_count(packs, batch_start, width)
         let mut active: List[Task[Result[(), Error]]] = list.with_capacity(batch_count)
@@ -147,7 +147,7 @@ fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc:
     row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
     let mut seq = row.first_unit
-    loop {
+    loop limit int.saturating_sub(b.unit, seq) + 1 {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let mut output = failure_result_from_rep(manifest.disk_io(host.open(dir, path, Write)))?
         let limit = if seq < b.unit {
@@ -161,12 +161,12 @@ fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc:
                 format.disk_header_bytes(ctx, 0, 0)))?)?
         }
         let mut pos = 0u64
-        while pos < limit {
+        while pos < limit limit limit {
             let key = restore_segment_key(parent, inc, seq, pos)
             let (meta, _) = restore_range_read(src, key, 0, 1, op_ms)?
             let mut offset = 0u64
             let mut digest = std.check.start()
-            while offset < meta.size {
+            while offset < meta.size limit meta.size {
                 let hi = offset + order.min(65536u64, meta.size - offset)
                 let (part, take raw) = restore_range_read(src, key, offset, hi, op_ms)?
                 if part.etag != meta.etag {

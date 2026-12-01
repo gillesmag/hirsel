@@ -82,7 +82,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
         mut sink, due))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, base, EachRequest(DF_OP_MS)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, base, EachRequest(
+        DF_OP_MS)))?
     let floor = expiry_select(restore_base_rows(mut sink, base, idx, DF_OP_MS)?, KeepFromBase(
         m.generation), None)?
     let floor_head = expiry_candidate(base, floor)?
@@ -192,7 +193,8 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
         fail("missing interior version")
     }
     let private_dir = disk_test_directory(d)
-    let copied = match restore_copy_covered(tasks, mut sink, private_dir, interior, head, DF_OP_MS) {
+    let copied = match restore_copy_covered(tasks, mut sink, private_dir, interior, head,
+        DF_OP_MS) {
         Ok(take exact) => take exact,
         Error(Store(take e)) => return Error(take e),
         Error(_) => fail("restore copy refused the interior version"),
@@ -338,8 +340,8 @@ fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
         fail("Bucket follower failed to catch up")
     }
     let after = snapshot_follower(f, branch_id)?
-    if page_layout.stamp(page_layout.image_of(after.roots.streams.root)) == collision || page_layout.stamp(
-        page_layout.image_of(before.roots.streams.root)) != collision {
+    if page_layout.stamp(page_layout.image_of(after.roots.streams.root)) == collision ||
+        page_layout.stamp(page_layout.image_of(before.roots.streams.root)) != collision {
         fail("fixed stamp aliased a replayed page")
     }
     let view_handle = follower_reader(f, 0)?
@@ -386,7 +388,8 @@ fn direct_law_fetcher(take input: (std.sim.s3.Endpoint, Clock, Tasks, Receiver[
     history.ArchiveFetchReq])) -> Result[(), Error] waits {
     let (endpoint, time, tasks, take rx) = take input
     let mut client = df_client_host(endpoint, time, tasks, "spare.test", 406, "", 1)?
-    while let Ok(take req) = channel.receive(rx) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(take req) = channel.receive(rx) forever {
         history.archive_serve_fetch(mut client, take req)
     }
     Ok(())
@@ -399,7 +402,8 @@ fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
     let (id, collection) = blobs_identity(blobs)
     let mut sink = arch_law_sink_client(sim, tasks, 407, "group-archive/")?
     let due = std.object.deadline_after_ms(sink, BUCKET_LAW_OP_MS)
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let advanced = failure_result_from_rep(history.archive_step_objects(r, channel.sender(
             source), start.store, 42, start.pair.epoch, false, mut sink, due))?
         if !advanced.advanced {

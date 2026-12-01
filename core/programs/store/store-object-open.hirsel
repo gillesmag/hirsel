@@ -219,7 +219,8 @@ fn history_open_existing[T](mut read_source: history.ObjectPackRead, c: Clock, r
     let mut opening = disk_allocation(scoped fn() -> Result[BucketChoice, Error] {
         Ok(clone(options))
     })?
-    loop {
+    // Unbounded: retries the open until it succeeds or the deadline passes.
+    loop forever {
         if std.object.deadline_after_ms(read_source.client, 0) >= read_source.deadline {
             return Error(Lost)
         }

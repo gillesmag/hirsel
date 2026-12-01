@@ -485,7 +485,8 @@ pub fn close_worker(take state: ObjectWriterState, take prior: Option[types.Fail
         },
     }
     if let Some(receiver) = remaining {
-        while let Ok(_) = channel.try_receive(receiver) {}
+        // Unbounded: drains the messages already queued, which senders may still add to.
+        while let Ok(_) = channel.try_receive(receiver) forever {}
     }
     let _ = take notices
     let _ = take notice_to

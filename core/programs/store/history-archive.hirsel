@@ -177,7 +177,7 @@ pub fn archive_verify_journal_chunk(key: String, store: types.StoreKey, seq: u64
         let _ = manifest.disk_read_header(key, list.slice(raw, 0, 72), 2, Some(seq), Some(store))?
         pos = 72
     }
-    while pos < total {
+    while pos < total limit total {
         let abs_at = from + pos
         if total - pos < 16 {
             return Error(format.disk_fault(key, abs_at, Truncated))
@@ -275,7 +275,7 @@ pub fn archive_spill_base_index(mut sink: std.object.Client, store: types.StoreK
     let max_packs_cont = (format.ARCHIVE_INDEX_LIMIT - 230u64) / format.ARCHIVE_PACK_REF_BYTES
     let mut at = 0u64
     let mut first_seg = true
-    loop {
+    loop limit total_packs + 1 {
         let cap = if first_seg {
             max_packs_first
         } else {
@@ -331,7 +331,8 @@ pub fn archive_load_latest_base(mut sink: std.object.Client, store: types.StoreK
     let mut cur = Some(tail)
     let mut packs: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut latest_summary: Option[format.ArchiveBaseRowRep] = None
-    while let Some(idx_ref) = cur {
+    // Unbounded: follows segment links back to the first segment.
+    while let Some(idx_ref) = cur forever {
         let key = format.archive_key(store, inc, format.archive_index_rel(idx_ref.ordinal,
             idx_ref.digest))
         let mut raw = manifest.disk_read_buffer(idx_ref.len)?
@@ -411,7 +412,8 @@ pub fn archive_verify_head_closure(mut sink: std.object.Client, store: types.Sto
     }
     let mut cur = Some(tail)
     let mut checked_latest = false
-    while let Some(idx_ref) = cur {
+    // Unbounded: follows segment links back to the first segment.
+    while let Some(idx_ref) = cur forever {
         let key = format.archive_key(store, inc, format.archive_index_rel(idx_ref.ordinal,
             idx_ref.digest))
         let mut raw = manifest.disk_read_buffer(idx_ref.len)?

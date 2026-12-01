@@ -74,7 +74,7 @@ fn stream_tail_apply(domain: core.Cell[u64], mut client: std.object.Client, pref
     let ctx = format.DiskContext(store: store_key_to_rep(store), role: format.ROLE_BATCH, seq)
     let mut at = 0u64
     let mut frames = 0u64
-    while at < list.len(slice) {
+    while at < list.len(slice) limit list.len(slice) {
         let frame = failure_result_from_rep(manifest.disk_frame_bytes(key, ctx, slice, at))?
         if frames >= skip {
             if frame.kind == 0x0040 {
@@ -130,7 +130,8 @@ fn stream_tail_scan(domain: core.Cell[u64], mut client: std.object.Client,
     head_witness: Bytes, tail: format.StreamRef, store: StoreId, epoch: u64,
     mut cursor: host_stream.TailScan, stop_rev: u64, mut replay: pager.JournalReplay,
     deadline: u64) -> Result[host_stream.TailStop, Error] waits {
-    loop {
+    // Unbounded: scans stream batches until the tail stops.
+    loop forever {
         let skip: u64 = if cursor.next == tail.from_seq {
             int.widen(tail.from_frame)
         } else {
@@ -219,7 +220,8 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: std.object.Client,
     place_prefix: String, head_witness: Bytes, tail: format.StreamRef, store: StoreId, epoch: u64,
     authority_kind: u8, mut cursor: host_stream.TailScan, mut replay: pager.JournalReplay,
     deadline: u64) -> Result[bool, Error] waits {
-    loop {
+    // Unbounded: scans and terms a tail until it stops.
+    loop forever {
         match stream_tail_scan(domain, mut client, mut source_lane, mut tail_buffers, place_prefix,
             head_witness, tail, store, epoch, mut cursor, 18446744073709551615u64, mut replay,
             deadline)? {
@@ -278,7 +280,8 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
         Ok(take copied) => take copied,
         Error(take problem) => return (take read_source, Error(take problem)),
     }
-    loop {
+    // Unbounded: retries the claim until it succeeds or the deadline passes.
+    loop forever {
         let deadline = read_source.deadline
         if std.object.deadline_after_ms(read_source.client, 0) >= deadline {
             return (take read_source, Error(Lost))
@@ -383,7 +386,7 @@ fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: std.object.Clien
         return Ok(false)
     }
     let mut seq = st.tail.from_seq
-    while seq <= st.cutoff {
+    while seq <= st.cutoff limit int.saturating_add(st.cutoff, 1) {
         let skip: u64 = if seq == st.tail.from_seq {
             int.widen(st.tail.from_frame)
         } else {

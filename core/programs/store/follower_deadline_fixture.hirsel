@@ -66,7 +66,8 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
     let mut armed = true
     let mut issued = 0u64
     let mut late = 0u64
-    while let Some(take submitted) = provide.next(mut server) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take submitted) = provide.next(mut server) forever {
         let mut call = take submitted
         let reply: DirReply = match provide.dir_op(call) {
             Open(path: width, mode: mode, ..) => {
@@ -489,7 +490,8 @@ fn follower_pause_serve(take fixture: FollowerPausePort) -> bool waits {
     list.push(mut files, None)
     let mut paused = false
     let mut refusing = false
-    while let Some(take submitted) = provide.next(mut server) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(take submitted) = provide.next(mut server) forever {
         let mut call = take submitted
         let reply: DirReply = match provide.dir_op(call) {
             Open(path: width, mode: mode, ..) => {

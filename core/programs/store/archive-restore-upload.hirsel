@@ -15,7 +15,7 @@ fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Uploa
     mut file: HostFile, path: String, size: u64, width: u64, hdr: Bytes, due: u64) -> Result[(),
     Error] waits {
     let mut pos = 0u64
-    while pos < size {
+    while pos < size limit size {
         let part_length = order.min(width, size - pos)
         let raw = restore_pack_part(mut file, path, pos, part_length, hdr)?
         let mut batch: List[Bytes] = list.with_capacity(1)
@@ -40,7 +40,7 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
         store: id, role: 3, seq), 1, 1)))?
     let mut digest = std.check.start()
     let mut pos = 0u64
-    while pos < size {
+    while pos < size limit size {
         let width = order.min(65536u64, size - pos)
         let body = restore_pack_part(mut file, path, pos, width, hdr)?
         std.check.add(mut digest, body, 0, width)
@@ -79,7 +79,7 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
         }
     }
     pos = 0
-    while pos < size {
+    while pos < size limit size {
         let width = order.min(65536u64, size - pos)
         let (meta, take seen) = restore_range_until(std.object.opener(dst), name, pos, pos + width,
             due)?

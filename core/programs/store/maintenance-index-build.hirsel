@@ -22,7 +22,7 @@ pub fn resident_rows_after(roots: pages.Roots, table_id: u32, cursor: Option[Byt
     }
     let mut rows = read.byte_cursor(roots.collections, take start, catalog.prefix(table_id + 1)?)?
     let mut out: List[(Bytes, Bytes)] = list.new()
-    while list.len(out) < limit {
+    while list.len(out) < limit limit limit {
         let Some((take key, raw)) = catalog.next_bytes(mut rows)? else {
             return Ok((take out, true))
         }
@@ -159,7 +159,8 @@ pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: in
     {
         let mut rows = read.byte_cursor(plan.roots.collections, Included(catalog.prefix(
             record.owner)?), catalog.prefix(record.owner + 1)?)?
-        while let Some((take logical, raw)) = catalog.next_bytes(mut rows)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((take logical, raw)) = catalog.next_bytes(mut rows)? forever {
             read_count += 1
             extract_entries(mut extracted, mut workspace, plan.ceiling, extractor, logical, raw)?
         }
@@ -181,8 +182,8 @@ pub fn extract_entries(mut extracted: List[page_layout.Row], mut workspace: u64,
         workspace = int.saturating_add(workspace, charge + 8)
         catalog.over_ceiling(workspace, ceiling)?
         types.capacity(list.try_reserve(mut extracted, 1))?
-        list.push(mut extracted, page_layout.Row(key: types.copied(list.slice(row, 4, list.len(row)))?,
-            value: types.copied(values.payload)?, charge: charge))
+        list.push(mut extracted, page_layout.Row(key: types.copied(list.slice(row, 4, list.len(
+            row)))?, value: types.copied(values.payload)?, charge: charge))
     }
     Ok(())
 }
@@ -262,7 +263,8 @@ fn chunked_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: inde
     let mut read = 0u64
     let mut duplicate: Option[(Bytes, Bytes)] = None
     let mut no_steps: List[transfer.StepOp] = list.new()
-    loop {
+    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+    loop forever {
         let cursor = match indexes.catalog_index(current)?.state {
             Backfilling(Some(final_key)) => Some(types.copied(final_key)?),
             _ => None,
@@ -305,7 +307,8 @@ pub fn copied_record(record: indexes.Catalog) -> Result[indexes.Catalog, types.F
 pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -> Result[Option[(
     Bytes, indexes.Catalog)], types.Failure] {
     let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
-    while let Some((take key, raw)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
         if catalog.record_public(raw) {
             continue
         }
@@ -327,7 +330,8 @@ pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -
 // The name of the first index in `catalog` whose record is not Public.
 pub fn unready_index(catalog_tree: pages.PageTree) -> Result[Option[String], types.Failure] {
     let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
-    while let Some((key, raw)) = catalog.next_bytes(mut records)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = catalog.next_bytes(mut records)? forever {
         if !catalog.record_public(raw) {
             return Ok(Some(catalog.declaration_index_name(key)?))
         }
@@ -395,7 +399,8 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
     for first in 0u64 .. n {
         let mut at = first
         let mut source = positions[at]
-        while source != first {
+        // Unbounded: follows a permutation cycle back to its start.
+        while source != first forever {
             list.swap(mut rows, at, source)
             positions[at] = at
             at = source
@@ -498,8 +503,8 @@ pub fn define_empty_tiered_index(mut tree: pages.PageTree, id: u32, mut final_it
     }
     let first = catalog.stamp_after(final_item)?
     let mut draw = first
-    pages.page_result(page_layout.insert(mut tree.root, catalog.prefix(id)?, record, Some(take root),
-        tree.inline, first, mut draw))?
+    pages.page_result(page_layout.insert(mut tree.root, catalog.prefix(id)?, record, Some(
+        take root), tree.inline, first, mut draw))?
     pages.canonical_tree(mut tree)?
     final_item = draw - 1
     Ok(())

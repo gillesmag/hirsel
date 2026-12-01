@@ -81,7 +81,8 @@ pub fn find_index_name(catalog_tree: pages.PageTree, table_id: u32, index_id: u3
     types.Failure] {
     let mut cursor = pages.open_page_range(catalog_tree, Some(catalog.index_prefix(table_id)?),
         true, false, Some(types.copied(catalog.index_prefix(table_id + 1)?)?))?
-    while let Some((key, raw)) = catalog.next_bytes(mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         if format.read_le(raw, 1, 4) == int.widen(index_id) {
             return catalog.declaration_index_name(key)
         }
@@ -432,7 +433,8 @@ pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Ca
     let mut cursor = pages.open_page_range(catalog_tree, Some(take low), true, false, Some(
         types.copied(high)?))?
     let mut out: List[Catalog] = list.new()
-    while let Some((key, raw)) = catalog.next_bytes(mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         list.push(mut out, decode_catalog_row(key, raw)?)
     }
     Ok(take out)

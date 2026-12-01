@@ -141,7 +141,7 @@ fn object_journal_stream_send(link: host_stream.SlotLink, input: ObjectJournalTa
     let mut group_size = list.len(raw)
     let mut last_sequence = sequence
     let mut taken = 1u64
-    while taken < input.group_commits && list.len(queued) != 0 {
+    while taken < input.group_commits && list.len(queued) != 0 limit input.group_commits {
         let width = list.len(queued[0u64].0)
         if group_size + width > input.group_bytes {
             break
@@ -152,7 +152,7 @@ fn object_journal_stream_send(link: host_stream.SlotLink, input: ObjectJournalTa
         last_sequence = next_seq
         taken += 1
     }
-    while taken < input.group_commits {
+    while taken < input.group_commits limit input.group_commits {
         match channel.try_receive(input.receive) {
             Ok(Frame(take follower_frame, following)) => {
                 let width = list.len(follower_frame)
@@ -213,7 +213,8 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
     if let Some(shared) = input.archive_observed {
         latest.publish(shared, arc.new(archive_observed_now(lane, input.clock)))
     }
-    loop {
+    // Unbounded: the object journal worker's service loop.
+    loop forever {
         if let Some(terminal) = history.register_terminal(lane.register) {
             return match terminal {
                 HistoryFault(problem) => Error(clone(problem)),
@@ -715,7 +716,8 @@ type SlotRelayInput: send {
 
 fn slot_relay(take input: SlotRelayInput) waits {
     let SlotRelayInput(answers: take answers, journal: take journal) = take input
-    loop {
+    // Unbounded: relays slot answers until either side closes.
+    loop forever {
         match conn.receive(answers) {
             Ok(take ack) => {
                 if let Error(_) = channel.send(journal, StreamAnswer(take ack)) {

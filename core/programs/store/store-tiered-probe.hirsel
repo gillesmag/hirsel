@@ -36,7 +36,8 @@ fn probe_tiered_path(cut: TieredPageSource, mut reads: TieredRepairReads, root: 
     let mut edge: page_layout.Slot = clone(root)
     let mut expected_level: Option[u8] = None
     let mut slots: List[u64] = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let (take page, matched): (Arc[page_layout.Page], Option[page_layout.PagePtr]) =
             match take edge {
             ColdPage(ptr) => {

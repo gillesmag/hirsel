@@ -96,7 +96,8 @@ pub fn catalog_changes(base: pages.Roots, target: pages.Roots) -> Result[List[Ca
     types.Failure] {
     let mut edits: List[CatalogChange] = list.new()
     let mut before = pages.open_page_range(base.catalog, None, true, false, None)?
-    while let Some((take key, old_arc)) = catalog.next_page_range(mut before)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, old_arc)) = catalog.next_page_range(mut before)? forever {
         match pages.get_page_row(target.catalog, key) {
             Some(new) => if list.compare_bytes(new, old_arc) != Equal {
                 list.push(mut edits, CatalogChange(key: take key, before: Some(types.copied(
@@ -107,7 +108,8 @@ pub fn catalog_changes(base: pages.Roots, target: pages.Roots) -> Result[List[Ca
         }
     }
     let mut after = pages.open_page_range(target.catalog, None, true, false, None)?
-    while let Some((take key, new)) = catalog.next_page_range(mut after)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, new)) = catalog.next_page_range(mut after)? forever {
         let exists = match pages.get_page_row(base.catalog, key) {
             Some(_) => true,
             None => false
@@ -269,7 +271,8 @@ fn range_inventory(data: pages.PageTree, ranges: List[RangeChange]) -> Result[Li
         let mut cursor = entries_of(data, desc.id)?
         let mut row_total = 0u64
         let mut checksum = std.check.start()
-        while let Some((key, value)) = catalog.next_bytes(mut cursor)? {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((key, value)) = catalog.next_bytes(mut cursor)? forever {
             checksum_row(mut checksum, key, value)?
             row_total += 1
         }

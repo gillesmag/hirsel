@@ -513,7 +513,8 @@ fn l102_packs(d: Dir, db: Db) -> Result[(), Error] waits {
     let mut names: List[String] = list.new()
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, _)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, _)) = std.omap.next(mut inventory) forever {
         list.push(mut names, failure_result_from_rep(manifest.paged_pack_path(seq))?)
     }
     let mut present: List[std.dir.Entry] = list.new()

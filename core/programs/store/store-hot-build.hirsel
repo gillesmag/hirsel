@@ -320,7 +320,7 @@ fn work_rows(db: Db, map: pages.PageTree, low: Bytes, high: Bytes, take previous
     }
     let mut rows = byte_cursor(map, take start, high)?
     let mut out: List[(Bytes, Bytes)] = list.new()
-    while list.len(out) < limit {
+    while list.len(out) < limit limit limit {
         let Some((take key, raw)) = failure_result_from_rep(catalog.next_bytes(mut rows))? else {
             return Ok((take out, true))
         }
@@ -369,7 +369,8 @@ fn hot_merge(mut db: Db, mut map: pages.PageTree, id: u32, name: String, keys: H
         hot_advance(db, map, mut sources[i])?
     }
     let mut held: Option[(Bytes, Bytes)] = None
-    loop {
+    // Unbounded: merges sources row by row until all end.
+    loop forever {
         let mut least: Option[u64] = None
         for i in 0u64 .. list.len(sources) {
             if let Some((key, _)) = sources[i].head {
@@ -433,7 +434,7 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
     // A pass merges every group of F runs into one output run of a fresh
     // scratch builder; the old scratch tree stays in the working map, and
     // pinned, until the pass puts the new one in its place.
-    while list.len(queue) > fan_in {
+    while list.len(queue) > fan_in limit list.len(queue) {
         let mut out = transfer.new_stream_builder(target.scratch_id, 1u8, work.map.inline,
             scratch.dirty_bytes, 1u64, 0u64, string.from(BUILD_PIN))
         let mut rest: List[HotSource] = list.new()
@@ -492,7 +493,8 @@ fn hot_build_migrate(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let low = failure_result_from_rep(catalog.prefix(job.from_id))?
     let high = failure_result_from_rep(catalog.prefix(job.from_id + 1u32))?
     let mut previous: Option[Bytes] = None
-    loop {
+    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+    loop forever {
         let (take rows, done) = if from_work {
             work_rows(db, work.map, low, high, clone(previous), maintenance.INDEX_CHUNK)?
         } else {
@@ -579,7 +581,8 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let mut previous: Option[Bytes] = None
     let mut kept: List[page_layout.Row] = list.new()
     let mut charge = 0u64
-    loop {
+    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+    loop forever {
         let (take rows, done) = if from_work {
             work_rows(db, work.map, low, high, clone(previous), maintenance.INDEX_CHUNK)?
         } else {
@@ -656,7 +659,8 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     let shape = catalog_index(record)?.shape
     let mut cursor: Option[Bytes] = None
     if let Groups(_) = shape {
-        loop {
+        // Unbounded: reads a collection in INDEX_CHUNK rows until the index is public.
+        loop forever {
             let current = catalog_entry_in(plan.schema.roots.catalog, job.catalog_key)?
             if let Public = catalog_index(current)?.state {
                 break
@@ -684,7 +688,8 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     let mut extracted: List[page_layout.Row] = list.new()
     let mut workspace = plan.schema.live
     let mut read = 0u64
-    loop {
+    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
+    loop forever {
         let (take rows, done) = tiered_rows_after(db, record.owner, cursor,
             maintenance.INDEX_CHUNK)?
         for (logical, raw) in rows {
@@ -768,7 +773,8 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
     let staged = arc.share(plan.staged_map.root)
     let mut changed = page_layout.cursor_open(arc.share(plan_root), None, true, false)
     let mut key: Bytes = list.new()
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
         let Some(_) = page_layout.cursor_next_key(mut changed, mut key, no_prefix) else {
             break
@@ -780,7 +786,8 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
         graft_collection(mut h, plan_root, key, private_from, mut draw)?
     }
     let mut before = page_layout.cursor_open(arc.share(staged), None, true, false)
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         list.clear(mut key)
         let Some(_) = page_layout.cursor_next_key(mut before, mut key, no_prefix) else {
             break

@@ -5,7 +5,7 @@ fn restore_direct_prefix(dir: Dir, id: types.StoreKey, first: u64, terminal: u64
     objects: bool, read_pack: scoped fn(format.DirectBlob) -> Result[Bytes, Error] waits) -> Result[
     (), Error] waits {
     let mut seq = first
-    loop {
+    loop limit int.saturating_sub(terminal, seq) + 1 {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let mut file = failure_result_from_rep(manifest.disk_io(host.open(dir, path, ReadWrite)))?
         let limit = if seq == terminal {
@@ -20,7 +20,7 @@ fn restore_direct_prefix(dir: Dir, id: types.StoreKey, first: u64, terminal: u64
         let ctx = format.DiskContext(store: id, role: 2, seq)
         let mut at = 72u64
         let mut translated = false
-        while at < limit {
+        while at < limit limit limit {
             let hdr = failure_result_from_rep(manifest.read_disk_bytes(mut file, path, at, 16))?
             let fh = failure_result_from_rep(manifest.disk_read_frame_head(path, hdr, at))?
             if limit - at < 16 || fh.size > limit - at - 16 {
@@ -35,8 +35,9 @@ fn restore_direct_prefix(dir: Dir, id: types.StoreKey, first: u64, terminal: u64
                 }
                 let mut ops = failure_result_from_rep(format.capture_data_ops(path, body))?
                 let mut changed = false
+                // Unbounded: walks a cursor until its rows run out.
                 while let Some(op) = failure_result_from_rep(format.capture_next_op(path, body,
-                    types.FORMAT_VALUE_MAX, mut ops))? {
+                    types.FORMAT_VALUE_MAX, mut ops))? forever {
                     if let CaptureDirect(_, _, _, place) = op {
                         let pack_path = failure_result_from_rep(manifest.paged_pack_path(
                             place.pack))?

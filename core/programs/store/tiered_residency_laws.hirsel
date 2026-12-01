@@ -79,7 +79,8 @@ fn residency_check_published(d: Dir, db: Db, id: u32, held_stamps: List[u64]) ->
     let mut blobs = false
     let mut inventory = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, listed)) = std.omap.next(mut inventory) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, listed)) = std.omap.next(mut inventory) forever {
         if let Some(_) = map.get(walk.live, seq) {
             if listed.class < 3 {
                 fail("residency: a Tiered frame sits in a Memory pack")
@@ -411,7 +412,8 @@ fn log_range_matches(tx: Tx, events: Log[Bytes], lo: Bound[u64], hi: Bound[u64],
     }
     let mut rows = log_range(tx, events, lo, hi)?
     let mut seq = low
-    while let Some((observed, value)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((observed, value)) = next_in(tx, mut rows)? forever {
         if seq >= high || observed != seq || value != log_entry(seq) {
             return Ok(1)
         }

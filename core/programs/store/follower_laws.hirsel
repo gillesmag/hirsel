@@ -121,7 +121,7 @@ fn object_follower_steps_law(r: Random, tasks: Tasks, sim: BucketSim, plan: Foll
     if !follower_catch_up_fits(take warm, hi, due, target) {
         fail("L85: one GROUP exceeded the search range")
     }
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         target += 1
         let short = follower_steps_open(mut ids, owner, plan, tasks, sim, 903 + target)?
         follower_steps_group(mut source, mut held, mut scratch, declaration, due, target)?
@@ -659,7 +659,8 @@ fn follower_check_room(take job: FollowerRetainedBytesJob) waits {
     let first: Bytes = list.with_capacity(288)
     let second: Bytes = list.with_capacity(160)
     result.unwrap(channel.send(job.keep, (arc.new(take first), arc.new(take second))))
-    while let Ok(expected) = channel.receive(job.check_room) {
+    // Unbounded: serves until its channel closes.
+    while let Ok(expected) = channel.receive(job.check_room) forever {
         let Error(refused) = (bound bytes 8193 {}) else {
             fail("L85: the worker exceeded its limit")
         }

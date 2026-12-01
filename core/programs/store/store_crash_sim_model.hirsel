@@ -313,7 +313,8 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
     let rd = reader(db, VALUE_LIMIT + 1048576) ?=> |e| Unreadable(e)
     let mut found: Map[u64, u8] = map.new()
     let mut scanned = scan(rd, s, rows, Unbounded, Unbounded) ?=> |e| Unreadable(e)
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         match next(rd, mut scanned) {
             Ok(Some((k, v))) => {
                 if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) || k >=
@@ -357,7 +358,8 @@ fn csim_index_entries_match(tx: Tx, input: (Table[u64, Bytes], Index[u64, u64, B
     Result[bool, Error] {
     let mut rows = range(tx, input.0, Unbounded, Unbounded)?
     let mut expected: List[(u64, u64)] = list.new()
-    while let Some((key, value)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((key, value)) = next_in(tx, mut rows)? forever {
         if list.len(value) == 0 {
             return Ok(false)
         }

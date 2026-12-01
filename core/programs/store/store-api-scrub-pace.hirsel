@@ -137,7 +137,7 @@ pub fn scrub_history(db: Db) -> Result[Option[ScrubHistory], Error] waits {
 
 pub fn last_complete_scrub_round(history: ScrubHistory) -> Option[ScrubRound] {
     let mut i = list.len(history.rounds)
-    while i > 0u64 {
+    while i > 0u64 limit i {
         i -= 1u64
         if history.rounds[i].complete {
             return Some(clone(history.rounds[i]))

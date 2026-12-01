@@ -155,7 +155,8 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
     Bytes]) -> Result[Served, ServeError] waits {
     let mut call = take carry
     let mut revoked = false
-    loop {
+    // Unbounded: reruns the call after pinning each missed page.
+    loop forever {
         let ci = call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, at,
             pages.holder_heads(db.holders)[0].at)
         txn.refresh_call_pins(mut call.pins, mut call.pending, call_pin_root(db, 0))

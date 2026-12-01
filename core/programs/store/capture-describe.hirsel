@@ -113,7 +113,8 @@ pub fn describe_commit(mut folded: DescribeFold, path: String, at: u64, _kind: u
         return Error(format.disk_fault(path, at, Gap(head)))
     }
     let mut ops = format.capture_data_ops(path, raw)?
-    while let Some(op) = format.capture_next_op(path, raw, folded.value_limit, mut ops)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(op) = format.capture_next_op(path, raw, folded.value_limit, mut ops)? forever {
         describe_delta(mut folded, path, at + 16 + ops.at, raw, op)?
     }
     folded.head = head
@@ -132,7 +133,7 @@ type DescribeCatalogWalk {
 pub fn describe_owner(names: List[DescribeName], id: u32) -> Result[String, types.Failure] {
     let mut lo = 0u64
     let mut hi = list.len(names)
-    while lo < hi {
+    while lo < hi limit int.saturating_sub(hi, lo) {
         let mid = lo + (hi - lo) / 2
         if names[mid].id < id {
             lo = mid + 1

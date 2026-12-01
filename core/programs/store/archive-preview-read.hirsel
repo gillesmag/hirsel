@@ -90,7 +90,8 @@ pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
     }
     let mut cursor = head.index_tail
     let mut packs: Map[u64, format.ArchivePackRefRep] = map.new()
-    while let Some(ref) = cursor {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(ref) = cursor forever {
         if ref.ordinal < floor.frontier.first_index_ordinal || ref.ordinal == 0 || ref.len < 88 ||
             ref.len > format.ARCHIVE_INDEX_LIMIT {
             return Error(format.disk_fault("archive-index", 0, Order))
@@ -261,7 +262,8 @@ pub fn preview_data_inventory(mut source: PreviewRead, take data: Map[u64, pages
             map.insert(mut stamps, ref.stamp, clone(ref))
         }
         let mut all = std.omap.range(introduced.rows.values, Unbounded, Unbounded)
-        while let Some((seq, row)) = std.omap.next(mut all) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((seq, row)) = std.omap.next(mut all) forever {
             if map.contains(packs, seq) || map.contains(rows, seq) {
                 return Error(format.disk_fault("archive journal", seq, Order))
             }

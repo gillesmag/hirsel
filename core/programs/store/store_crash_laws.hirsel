@@ -132,7 +132,8 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
                 Unbounded)?
             let mut expect = 0u64
             whole = true
-            while let Some((k, v)) = next(law_reader(rows.capture), mut rows)? {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some((k, v)) = next(law_reader(rows.capture), mut rows)? forever {
                 if k != expect || v != k + 1001 {
                     whole = false
                 }
@@ -797,7 +798,9 @@ fn lix_entries(db: Db, id: u32) -> Result[List[Bytes], Error] {
     let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
         catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
     let mut out: List[Bytes] = list.new()
-    while let Some((take key, _)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((take key, _)) = failure_result_from_rep(catalog.next_bytes(
+        mut cursor))? forever {
         list.push(mut out, take key)
     }
     Ok(take out)
@@ -881,7 +884,8 @@ fn lix_case(c: Clock, seed: u64, initial: u64) -> Result[(), Error] waits {
     rebuild_index(mut db, ix)?
     let mut state = seed
     let mut rounds = 0u64
-    while !lix_serves(db, ix, "by_v")? {
+    // Unbounded: steps the index build until it finishes.
+    while !lix_serves(db, ix, "by_v")? forever {
         rounds += 1
         if rounds > 2000 {
             fail("L-IX: the build made no progress")
@@ -971,7 +975,8 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
     if first_chunk != expected_chunk {
         fail("L-IX: attention reports the first chunk's state and cursor")
     }
-    while let Some(_) = index_build_step(mut db, maintenance.INDEX_CHUNK)? {}
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, maintenance.INDEX_CHUNK)? forever {}
     let failed = match lix_state(db, "unique")? {
         Failed(first, second) => {
             let owner: u64 = list.word_be(first, 0)

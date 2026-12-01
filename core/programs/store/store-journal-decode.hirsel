@@ -99,7 +99,7 @@ fn journal_scan[S](mut input: format.JournalInput, path: String, id: StoreId, se
     }
     let mut at = start
     let mut accepted = 0u64
-    while at < stop {
+    while at < stop limit stop {
         let received = failure_result_from_rep(manifest.journal_read_frame(mut input, path,
             header.context, at))
         let frame = match take received {

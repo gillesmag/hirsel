@@ -318,7 +318,7 @@ fn journal_test_empty_commit_skip(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
             ()] {
             result.unwrap(put(mut inner, t, 51u64, 501u64))
             let mut spin = 0u64
-            while spin < 100000u64 {
+            while spin < 100000u64 limit 100000u64 {
                 spin += 1u64
             }
             Ok(())
@@ -423,7 +423,7 @@ fn journal_test_info_commits_and_clock_monotonic(d: Dir, r: Random, tasks: Tasks
             ()] {
             let _ = info(mut inner)
             let mut spin = 0u64
-            while spin < 100000u64 {
+            while spin < 100000u64 limit 100000u64 {
                 spin += 1u64
             }
             Ok(())
@@ -752,7 +752,8 @@ fn genesis_file_count(dir: Dir) -> Result[u64, Error] waits {
     let mut listing = failure_result_from_rep(manifest.disk_io(host.entries(dir, None)))?
     let mut buf: Bytes = list.with_capacity(1024)
     let mut total_files = 0u64
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         list.clear(mut buf)
         let n = failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut buf)))?
         if n == 0 {

@@ -57,7 +57,7 @@ pub fn reader_witness(r: ReaderState, inventory: pages.TieredReadInventory, leas
 // own error and gives no floor.
 pub fn directory_witness(w: DirectoryWitness) -> Result[(), types.Failure] waits {
     let mut restarts = 0u64
-    loop {
+    loop limit WITNESS_RESTARTS {
         let raw = manifest.read_page_manifest_bytes(w.directory)?
         if std.sha256.hash(raw) == w.digest {
             return Ok(())
@@ -148,7 +148,8 @@ pub fn decide_cold[R](evidence: ColdWitness, packs: std.omap.OMap[u64, pages.Tie
 fn missing_pack(d: Dir, packs: std.omap.OMap[u64, pages.TieredPagerPack], file: String, at: u64) ->
     Result[Option[types.Failure], types.Failure] waits {
     let mut listed = std.omap.range(packs, Unbounded, Unbounded)
-    while let Some((seq, _)) = std.omap.next(mut listed) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, _)) = std.omap.next(mut listed) forever {
         let path = manifest.paged_pack_path(seq)?
         if path == file {
             return match host.open(d, path, Read) {

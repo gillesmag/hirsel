@@ -356,7 +356,8 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
     let ran = result.unwrap(run(mut db, Some(65536u64), t, fn(mut tx, call_env) -> Result[(),
         Error] {
         put(mut tx, call_env, 1u64, 91u64)?
-        loop {}
+        // Unbounded: runs until the step bound stops it.
+        loop forever {}
     }))
     match take ran {
         Stopped(e) => if e.steps != 65536 {
@@ -371,7 +372,8 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
     let read = result.unwrap(reader(db, 0u64))
     let stopped = result.unwrap(look(read, source, Some(65536u64), t, fn(tx, handle) -> u64 {
         let _ = fetch(tx, handle, 7u64)
-        loop {}
+        // Unbounded: runs until the step bound stops it.
+        loop forever {}
     }))
     match take stopped {
         Stopped(e, reads) => if e.steps != 65536 || !steps_point(reads) {
@@ -441,7 +443,7 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     // The least n_e that admits the body.
     let mut low = 1u64
     let mut high = 65536u64
-    while low < high {
+    while low < high limit int.saturating_sub(high, low) {
         let mid = (low + high) / 2
         let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64), None,
             no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
@@ -467,7 +469,7 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     // The most steps the body can burn and still return within s_e.
     let mut least = 0u64
     let mut most = s_e
-    while least < most {
+    while least < most limit int.saturating_sub(most, least) {
         let mid = (least + most + 1) / 2
         let drafted = draft_call(db, complete, ci, plan, None, no_pins, scoped fn(mut tx: Tx) ->
             Result[Bytes, Bytes] {
@@ -774,7 +776,7 @@ fn journal_window_prefix(d: Dir, c: Clock) -> Result[(), Error] waits {
         list.push(mut cuts, cut)
     }
     let mut page = 4096 - acked_end % 4096
-    while page < length {
+    while page < length limit length {
         list.push(mut cuts, page)
         page += 4096
     }

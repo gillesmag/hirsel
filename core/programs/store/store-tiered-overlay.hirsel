@@ -68,7 +68,8 @@ pub fn replay_overlay_count(overlay: Arc[pages.ReplayOverlay], low: Bytes, high:
             high)))
         let mut added = 0u64
         let mut removed = 0u64
-        while let Some((_, row)) = std.omap.next(mut walked) {
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((_, row)) = std.omap.next(mut walked) forever {
             if replay_value_prior(row.now) != 0 {
                 added += 1
             }

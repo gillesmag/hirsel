@@ -31,7 +31,7 @@ pub fn archive_kind_limit(kind: u16) -> Option[u64] {
 fn archive_push_hex_u64(mut out: String, value: u64) {
     let digits = string.as_bytes("0123456789abcdef")
     let mut shift = 60u64
-    loop {
+    loop limit 16 {
         let nibble = (value >> shift) & 15
         string.push_char(mut out, option.unwrap(char.from_u32(int.widen(digits[nibble]))))
         if shift == 0 {

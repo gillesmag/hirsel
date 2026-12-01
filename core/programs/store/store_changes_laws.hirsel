@@ -237,12 +237,14 @@ pub fn law_typed_model(c: Clock) -> bool waits {
                 }
                 let mut bucket_rows = range(tx, t, Excluded(4), Included(17))?
                 let mut a: u64 = 0
-                while let Some((_, v)) = next_in(tx, mut bucket_rows)? {
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some((_, v)) = next_in(tx, mut bucket_rows)? forever {
                     a += v
                 }
                 let mut matches = lookup(tx, ix, Included(2), Included(2))?
                 let mut b: u64 = 0
-                while let Some((_, v)) = next_indexed(mut matches)? {
+                // Unbounded: walks a cursor until its rows run out.
+                while let Some((_, v)) = next_indexed(mut matches)? forever {
                     b += v
                 }
                 if action == 3 {
@@ -430,11 +432,13 @@ fn look_query(tx: Tx, sh: Table[u64, u64], ix: Index[u64, u64, u64, ()]) -> Resu
     }
     let mut rows = range(tx, sh, Excluded(1), Included(3))?
     let mut sum = a
-    while let Some((_, v)) = next_in(tx, mut rows)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, v)) = next_in(tx, mut rows)? forever {
         sum += v
     }
     let mut matches = lookup(tx, ix, Included(2), Included(2))?
-    while let Some((_, v)) = next_indexed(mut matches)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((_, v)) = next_indexed(mut matches)? forever {
         sum += v
     }
     Ok(sum)
@@ -916,7 +920,8 @@ fn tail_expected(base: Map[u64, u64], now: Map[u64, u64]) -> TailRows {
 fn tail_pages(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[Option[TailRows], Error] {
     let mut rows: TailRows = list.new()
     let mut resume: Option[Bytes] = None
-    loop {
+    // Unbounded: ends at a break when the law has walked every row or step.
+    loop forever {
         let Some(take page) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 2,
             byte_limit: 4096))? else {
             return Ok(None)
@@ -1030,7 +1035,8 @@ fn follow_image(r: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[List[
     Error] waits {
     let mut image: List[(u64, Bytes)] = list.new()
     let mut cursor = scan(r, s, rows, Unbounded, Unbounded)?
-    while let Some((k, value)) = next(r, mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((k, value)) = next(r, mut cursor)? forever {
         list.push(mut image, (k, take value))
     }
     Ok(take image)
@@ -1069,7 +1075,8 @@ fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) ->
     let mut i: u64 = 0
     let mut j: u64 = 0
     let mut at: u64 = 0
-    while i < list.len(before) || j < list.len(after) {
+    // Unbounded: runs until its data-dependent condition fails.
+    while i < list.len(before) || j < list.len(after) forever {
         let left = i < list.len(before) && (j == list.len(after) || before[i].0 <= after[j].0)
         let right = j < list.len(after) && (i == list.len(before) || after[j].0 <= before[i].0)
         if left && right {

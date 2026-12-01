@@ -1,7 +1,7 @@
 fn keyed_drafted_charge(roots: pages.Roots, edits: List[format.KeyedEdit], tree: u8, key: Bytes) ->
     u64 {
     let mut edit_index = list.len(edits)
-    while edit_index != 0 {
+    while edit_index != 0 limit edit_index {
         edit_index -= 1
         let edit = view edits[edit_index]
         if edit.tree == tree && edit.key == key {
@@ -53,7 +53,7 @@ fn claim_deletion_planned(edits: List[format.KeyedEdit], key: Bytes) -> bool {
 fn claim_count_after(roots: pages.Roots, edits: List[format.KeyedEdit], tree: u8, key: Bytes) ->
     u64 {
     let mut edit_index = list.len(edits)
-    while edit_index != 0 {
+    while edit_index != 0 limit edit_index {
         edit_index -= 1
         let edit = view edits[edit_index]
         if edit.tree == tree && edit.key == key {
@@ -105,7 +105,7 @@ pub const CLAIM_NEVER: u64 = 18446744073709551615
 fn keyed_page_height(ceiling: u64) -> u64 {
     let mut rows = int.saturating_add(ceiling / 70, 1)
     let mut height = 1u64
-    while rows > 1 {
+    while rows > 1 limit rows {
         rows = (rows >> 1) + (rows & 1)
         height += 1
     }
@@ -202,7 +202,8 @@ fn reclaim_claim_scope(roots: pages.Roots, mut edits: List[format.KeyedEdit], tr
     let width = list.len(prefix_bytes)
     let leading: Bytes = list.new()
     let mut indexed: Bytes = list.new()
-    while reclaimed < 2 {
+    // Unbounded: retries a reclaim that a lost race does not count.
+    while reclaimed < 2 forever {
         list.clear(mut indexed)
         let Some(_) = page_layout.cursor_next_key(mut cursor, mut indexed, leading) else {
             break
@@ -435,7 +436,7 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
     let mut deleted_rows = 0u64
     let op_width = list.len(encoded)
     let mut indexed: Bytes = list.new()
-    while examined < 3 {
+    while examined < 3 limit 3 {
         list.clear(mut indexed)
         let Some(_) = page_layout.cursor_next_key(mut expiry_index, mut indexed, no_prefix) else {
             break

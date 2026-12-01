@@ -408,7 +408,7 @@ fn s4_account_key(id: u32) -> Bytes {
 fn test_s4_transfer_budget(c: Clock) -> Result[(), String] waits {
     let mut db = raw_test_db(c, 1073741824)
     let mut start = 0u32
-    while start < 100000u32 {
+    while start < 100000u32 limit 100000u64 {
         let from = start
         let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
             for i in 0u32 .. 10000u32 {

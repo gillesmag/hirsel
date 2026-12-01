@@ -3,7 +3,9 @@
 pub fn commit_direct_blobs(path: String, raw: Bytes, mut refs: List[Arc[format.DirectBlob]]) ->
     Result[(), types.Failure] {
     let mut cursor = format.capture_data_ops(path, raw)?
-    while let Some(op) = format.capture_next_op(path, raw, types.FORMAT_VALUE_MAX, mut cursor)? {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some(op) = format.capture_next_op(path, raw, types.FORMAT_VALUE_MAX,
+        mut cursor)? forever {
         if let CaptureDirect(_, _, _, place) = op {
             types.capacity(list.try_reserve(mut refs, 1))?
             list.push(mut refs, arc.new(place))
@@ -29,7 +31,7 @@ pub fn direct_pack_frame(path: String, ctx: format.DiskContext, d: format.Direct
     let mut data_end = 72u64
     let mut indexed_end = 72u64
     let mut indexed = false
-    while pos < list.len(raw) {
+    while pos < list.len(raw) limit list.len(raw) {
         let current = disk_read_frame(path, ctx, raw, pos)?
         if current.kind == PACK_INDEX_KIND {
             let body = list.slice(raw, current.payload, current.end)
@@ -39,7 +41,8 @@ pub fn direct_pack_frame(path: String, ctx: format.DiskContext, d: format.Direct
             }
             prev = pos
             let mut cursor = take first
-            while let Some(row) = next_pack_index(path, pos, body, mut cursor)? {
+            // Unbounded: walks a cursor until its rows run out.
+            while let Some(row) = next_pack_index(path, pos, body, mut cursor)? forever {
                 last = row.offset
                 let width: u64 = int.widen(row.len)
                 if row.offset != indexed_end || row.kind != 0x22 || width != format.read_le(raw,
@@ -96,7 +99,7 @@ pub fn retained_segment_packs(dir: Dir, id: types.StoreKey, first: u64, end: u64
             return Error(format.disk_fault(path, limit, Truncated))
         }
         let mut at = 72u64
-        while at < limit {
+        while at < limit limit limit {
             let frame = journal_read_frame(mut input, path, header.context, at)?
             if frame.end > limit {
                 return Error(format.disk_fault(path, at, Truncated))
@@ -152,7 +155,8 @@ pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob,
         take expected)?
     let mut at = 72u64
     let mut spent = 0u64
-    loop {
+    // Unbounded: scrubs a pack frame by frame to its end.
+    loop forever {
         if at < reading.checked_pack.index {
             let head = journal_prefix(mut reading.input, path, at, 16)?
             if format.read_le(head, 0, 2) == int.widen(PACK_INDEX_KIND) {
@@ -176,7 +180,7 @@ pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob,
     }
     let mut digest = std.check.start()
     at = 0
-    while at < d.pack_len {
+    while at < d.pack_len limit d.pack_len {
         let start = format.refill_journal_chunk(mut reading.input, path, at)?
         let chunk = format.journal_input_chunk(reading.input)
         let width = order.min(list.len(chunk) - start, d.pack_len - at)

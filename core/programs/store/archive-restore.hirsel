@@ -8,11 +8,10 @@ fn restore_same_base(a: format.ArchiveBaseRowRep, b: format.ArchiveBaseRowRep) -
 }
 
 fn restore_base_rows(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    idx: history.RestoreIndex, op_ms: u64) -> Result[List[format.ArchiveBaseRowRep],
-    Error] waits {
+    idx: history.RestoreIndex, op_ms: u64) -> Result[List[format.ArchiveBaseRowRep], Error] waits {
     let mut rows: List[format.ArchiveBaseRowRep] = list.new()
     let mut p = list.len(idx.pages)
-    while p > 0 {
+    while p > 0 limit p {
         p -= 1
         let page = failure_result_from_rep(history.archive_index_page(mut sink, head.store,
             head.incarnation, head.source_kind, idx.pages[p], EachRequest(op_ms)))?
@@ -132,8 +131,8 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
     target: RestoreTarget, op_ms: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
     RestoreResolution, Error] waits {
     let inc = head.incarnation
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, head,
-        EachRequest(op_ms)))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, head, EachRequest(
+        op_ms)))?
     let rows = restore_base_rows(mut sink, head, idx, op_ms)?
     if list.len(rows) == 0 {
         return Ok(NoData)
@@ -147,14 +146,14 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
     walk.inspect_direct = inspect
     let mut cursor = 0u64
     let mut interval_number = list.len(idx.intervals)
-    while interval_number > 0 {
+    while interval_number > 0 limit interval_number {
         interval_number -= 1
         let iv = view idx.intervals[interval_number]
         if cursor >= list.len(rows) || !restore_same_base(rows[cursor], iv.first_base) {
             return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
         }
         let begin = cursor
-        loop {
+        loop limit list.len(rows) {
             let row = view rows[cursor]
             if cursor != 0 {
                 let token = restore_base_token(parent, kind, row, head.binding_id)
@@ -215,7 +214,8 @@ pub fn plan_archive_restore(mut sink: std.object.Client, parent: StoreId, target
     op_ms: u64) -> Result[RestoreResolution, Error] waits {
     let mut captured = failure_result_from_rep(history.archive_head_fetch(mut sink,
         store_key_to_rep(parent), std.object.deadline_after_ms(sink, op_ms)))?
-    loop {
+    // Unbounded: runs until an exit inside the body.
+    loop forever {
         let Some((take head, _)) = replace(mut captured, None) else {
             return Error(NotFound)
         }

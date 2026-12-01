@@ -1,5 +1,5 @@
-pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout.Page]) -> Result[Map[
-    u64, Arc[page_layout.Page]], types.Failure] {
+pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout.Page]) -> Result[
+    Map[u64, Arc[page_layout.Page]], types.Failure] {
     let mut page_nodes: Map[u64, Arc[page_layout.Page]] = map.new()
     let mut bodies: Map[u64, Arc[Bytes]] = map.new()
     let stamps = replace(mut graph.postorder, list.new())
@@ -106,7 +106,8 @@ pub fn recovered_pack_inventory(locations: PageLocations, locator: Option[View[M
     let mut packs: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     let mut ids = 0u64
     let mut rows = std.omap.range(locations.packs.values, Unbounded, Unbounded)
-    while let Some((seq, inventory)) = std.omap.next(mut rows) {
+    // Unbounded: walks a cursor until its rows run out.
+    while let Some((seq, inventory)) = std.omap.next(mut rows) forever {
         if inventory.class < 3 {
             continue
         }

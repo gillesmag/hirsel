@@ -13,7 +13,8 @@ fn select_directory_prefix(d: Dir, id: StoreId, first: u64, c: Clock, poll_ns: u
     let mut seq = first
     let mut prefix = DirectoryJournalPrefix(first: first, ends: list.new(), introduced: list.new(),
         high_stamp: 0, uncovered: 0)
-    loop {
+    // Unbounded: walks segment files until the last.
+    loop forever {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let mut file = match host.open(d, path, Read) {
             Ok(take handle) => take handle,
@@ -129,7 +130,7 @@ fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
     for i in 0u64 .. segment_count / 2 {
         list.swap(mut segments, i, segment_count - i - 1)
     }
-    while let Some(take segment) = list.pop(mut segments) {
+    while let Some(take segment) = list.pop(mut segments) limit list.len(segments) {
         failure_result_from_rep(format.check_journal_deadline(deadline))?
         let journal.CaptureSegment(file: take opened, seq: seq, boundary: stored_end) = take segment
         let tail = list.len(segments) == 0
