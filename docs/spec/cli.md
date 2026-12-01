@@ -578,14 +578,19 @@ package must be a Place. `--against` refuses `--metrics`, `--profile-front`,
 
 It then prints the plan as `store rehearse --snapshot` prints it. It exits 0
 when the plan has no refusal and as the release does when it has one
-(nonzero); 1 when a build has diagnostics, which are printed; 104 when the
-package is not a Place; and 2 when REV cannot be read, or when no context is
+(nonzero). A Store of another platform (its format word or Describe version is
+not this release's) has no plan: the check prints no report and refuses with
+the release's `new store: ` text, which ends `no upgrade exists; this release
+needs a new Store`, never as a schema difference (nonzero). It exits 1 when
+a build has diagnostics, which are printed; 104 when the package is not a
+Place; and 2 when REV cannot be read, or when no context is
 configured or GROUP contradicts it.
 
 With `--json` and `--against` the document's `result` has `against`, with the
 `revision` as given and the `object` name it resolved to, or, for `live`, the
 `group` and the `incarnation` the host answered for; and `report`, the plan's
 text. `error.code` is `SchemaRefused` when the plan has a refusal,
+`NewStore` when the Store is of another platform,
 `CheckRefused` when the working tree's package has diagnostics,
 `ReferenceRefused` when the package at REV has diagnostics or its release
 writes no snapshot, `NotAPlace` when the package is not a Place, and the

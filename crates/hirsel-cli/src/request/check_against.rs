@@ -266,19 +266,66 @@ fn plan(
         None => (),
     }
     let exit = status.code().unwrap_or(1);
+    let new_store = new_store(&text).filter(|_| !status.success());
     if json {
         let mut env = Envelope::read("check");
         env.result = serde_json::json!({"against": against, "report": text});
         if !status.success() {
-            env.fail(Failure::negative(
-                "SchemaRefused",
-                "the schema cannot be applied to the Store it was planned against",
-            ));
+            env.fail(refusal(new_store));
         }
         return Ok(Outcome::Exit(env.render(true)));
     }
     let mut out = io::stdout().lock();
     writeln!(out, "{line}")?;
+    if new_store.is_some() {
+        // A Store of another platform has no plan to show: the refusal is
+        // the whole answer, never a schema difference.
+        drop(out);
+        let mut env = Envelope::read("check");
+        env.fail(refusal(new_store));
+        return Ok(Outcome::Exit(env.render(false)));
+    }
     out.write_all(text.as_bytes())?;
     Ok(Outcome::Exit(exit))
+}
+
+/// The dry run's report of a snapshot of another platform (STORE-SPEC §15.6
+/// "The dry-run's report"): its one `new store: ` line, whose text ends
+/// "no upgrade exists; this release needs a new Store".
+fn new_store(report: &str) -> Option<&str> {
+    report
+        .lines()
+        .find_map(|line| line.strip_prefix("new store: "))
+}
+
+fn refusal(new_store: Option<&str>) -> Failure {
+    match new_store {
+        Some(text) => Failure::negative("NewStore", text),
+        None => Failure::negative(
+            "SchemaRefused",
+            "the schema cannot be applied to the Store it was planned against",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Oracle: the report line STORE-SPEC §15.6 gives for a snapshot of
+    // another platform. A refusal that misses it shows the platform boundary
+    // as a schema difference.
+    #[test]
+    fn new_store_report_refuses_as_new_store() {
+        let report = "hirsel dry-run\nnew store: the store's format word is 20 and this release's is 21: no upgrade exists; this release needs a new Store\n";
+        let failure = serde_json::to_value(super::refusal(super::new_store(report))).unwrap();
+        assert_eq!(failure["code"], "NewStore");
+        assert!(
+            failure["detail"]
+                .as_str()
+                .unwrap()
+                .ends_with("no upgrade exists; this release needs a new Store")
+        );
+        let refused = "refuse SE301 notes: field stars has no default\n";
+        let failure = serde_json::to_value(super::refusal(super::new_store(refused))).unwrap();
+        assert_eq!(failure["code"], "SchemaRefused");
+    }
 }
