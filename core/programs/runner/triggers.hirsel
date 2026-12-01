@@ -207,7 +207,9 @@ fn path[F](f: StaticFn[F]) -> Bytes {
 fn entry[F, A: codec](f: StaticFn[F], carries_grants: bool) -> Result[Entry[A],
     std.codec.EncodeError] {
     let codec: std.codec.Codec[A] = std.codec.of()
-    Ok(Entry(ref: EntryRef(path: path(f), schema: std.codec.schema(codec)?,
+    let mut schema: Bytes = list.new()
+    std.codec.schema(codec, mut schema)?
+    Ok(Entry(ref: EntryRef(path: path(f), schema: take schema,
         granted: carries_grants), codec: codec))
 }
 
@@ -302,7 +304,8 @@ pub fn destination[A](target: Entry[A]) -> Destination {
 
 pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
     let codec: std.codec.Codec[A] = std.codec.of()
-    let schema = std.codec.schema(codec) ?=> |_| Store(Limit(Value))
+    let mut schema: Bytes = list.new()
+    std.codec.schema(codec, mut schema) ?=> |_| Store(Limit(Value))
     if schema != saved.schema {
         return Error(MissingEntry)
     }

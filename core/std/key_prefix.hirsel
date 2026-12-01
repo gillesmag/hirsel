@@ -1,8 +1,10 @@
 /// Whether the leading codec encodes a sequence of complete leading key components.
 /// Tuple and record grouping adds no bytes. A Desc component must match in full.
 pub fn matches[K, Q](full: codec.Key[K], leading: codec.Key[Q]) -> Result[bool, codec.EncodeError] {
-    let whole = codec.key_schema(full)?
-    let part = codec.key_schema(leading)?
+    let mut whole: Bytes = list.new()
+    codec.key_schema(full, mut whole)?
+    let mut part: Bytes = list.new()
+    codec.key_schema(leading, mut part)?
     Ok(key_schema_prefix(whole, part))
 }
 

@@ -16,8 +16,10 @@ fn event_law_directory() -> EventDirectory {
 
 fn draft_law_directory[H, K, R, P](definition: Feed[H, K, R, P]) -> EventDirectory {
     let mut entries: Map[Bytes, EventDeclaration] = map.new()
+    let mut schema: Bytes = list.new()
+    result.unwrap(std.codec.schema(definition.payload, mut schema))
     map.insert(mut entries, clone(code.identity(definition.admit)), EventDeclaration(number: 0u32,
-        schema: result.unwrap(std.codec.schema(definition.payload))))
+        schema: take schema))
     arc.new(take entries)
 }
 

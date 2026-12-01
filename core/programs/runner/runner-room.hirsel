@@ -82,8 +82,10 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
         LIVE_MAX) {
         return Error(RoomBounds)
     }
-    let state_schema = std.codec.schema(state) ?=> |_| Bounds
-    let message_schema = std.codec.schema(message) ?=> |_| Bounds
+    let mut state_schema: Bytes = list.new()
+    std.codec.schema(state, mut state_schema) ?=> |_| Bounds
+    let mut message_schema: Bytes = list.new()
+    std.codec.schema(message, mut message_schema) ?=> |_| Bounds
     let index: u32 = int.narrow(exported_count(r))
     let make = fn() -> RoomCodecs {
         let check_s = fn(raw: Bytes) -> RoomCodecCheck {

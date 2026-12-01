@@ -826,7 +826,8 @@ fn trigger_scan_image(d: Dir, c: Clock, r: Random, tasks: Tasks, options: store.
     }) {
         fail("L40: wrong number of report rows")
     }
-    let schema = result.unwrap(std.codec.schema(std.codec.of_u64()))
+    let mut schema: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_u64(), mut schema))
     let mut seen = 0u64
     for row in rows {
         let (path, granted_kind, count, expected_class): (String, bool, u64, TriggerScanClass) =

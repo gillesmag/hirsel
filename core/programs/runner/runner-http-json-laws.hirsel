@@ -249,14 +249,20 @@ fn http_law_key_projection(c: Clock) waits {
         b"{\"partition\":9}" {
         fail("L13 lost the partition field name")
     }
-    let ordered_schema = result.unwrap(std.codec.key_schema(first_key))
-    if ordered_schema != result.unwrap(std.codec.key_schema(other_key)) {
+    let mut ordered_schema: Bytes = list.new()
+    result.unwrap(std.codec.key_schema(first_key, mut ordered_schema))
+    let mut other_schema: Bytes = list.new()
+    result.unwrap(std.codec.key_schema(other_key, mut other_schema))
+    if ordered_schema != other_schema {
         fail("L13 ordered schemas differ")
     }
+    let mut first_json: Bytes = list.new()
+    result.unwrap(std.codec.schema(first_codec, mut first_json))
     let mut declared: List[SlotSchema] = list.with_capacity(1u64)
     list.push(mut declared, SlotSchema(name: "key", kind: Table(), key: take ordered_schema,
-        key_json: result.unwrap(std.codec.schema(first_codec)), value: b"\x03\x00\x00\x00\x00\x00"))
-    let value = result.unwrap(std.codec.schema(std.codec.of_unit()))
+        key_json: take first_json, value: b"\x03\x00\x00\x00\x00\x00"))
+    let mut value: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_unit(), mut value))
     let schema = result.unwrap(encode_query_schema(clone(value), clone(declared)))
     let mut exports: List[Exported] = list.with_capacity(1u64)
     list.push(mut exports, Exported(described: Described(kind: Query, identity: b"key-schema",
@@ -266,7 +272,8 @@ fn http_law_key_projection(c: Clock) waits {
         revision: b"11111111111111111111111111111111", exported: take exports, tables: list.new(),
         bindings: list.new(), hooks: list.new())
     let original_digest = result.unwrap(identity_digest(description))
-    declared[0u64].key_json = result.unwrap(std.codec.schema(other_codec))
+    list.clear(mut declared[0u64].key_json)
+    result.unwrap(std.codec.schema(other_codec, mut declared[0u64].key_json))
     let changed = result.unwrap(encode_query_schema(take value, take declared))
     description.exported[0u64].result_fp = std.codec.fingerprint_of(changed)
     description.exported[0u64].described.result = take changed

@@ -88,19 +88,19 @@ pub fn validate[T](c: Codec[T], b: Bytes) -> Result[(), DecodeError] {
 /// describer, 96 bytes. It changes whenever c could encode a value to other bytes or
 /// decode bytes to another value: a default literal, a `via` `to` or `from` body, or any
 /// codec they reach (SEM-10). None when the program was assembled without revisions.
-pub fn revision[T](c: Codec[T]) -> Option[Bytes] {
+pub fn revision[T](c: Codec[T]) -> Option[Inline[u8, 96]] {
     codec_storage.revisions(code.revision(c.encoder), code.revision(c.decoder), code.revision(
         c.describer))
 }
 
 /// A key codec's revision, as `revision` gives a codec's.
-pub fn key_revision[T](k: Key[T]) -> Option[Bytes] {
+pub fn key_revision[T](k: Key[T]) -> Option[Inline[u8, 96]] {
     codec_storage.revisions(code.revision(k.encoder), code.revision(k.decoder), code.revision(
         k.describer))
 }
 
 /// SHA-256 storage identity under SEM-10. Opaque and via parts need code revisions.
-pub fn fingerprint[T](c: Codec[T]) -> Option[Bytes] {
+pub fn fingerprint[T](c: Codec[T]) -> Option[Inline[u8, 32]] {
     if !c.structural {
         return codec_storage.opaque_fingerprint(revision(c), c.smallest, c.empty)
     }
@@ -110,7 +110,7 @@ pub fn fingerprint[T](c: Codec[T]) -> Option[Bytes] {
 }
 
 /// SHA-256 storage identity of a key codec, including its ordering rule.
-pub fn key_fingerprint[T](k: Key[T]) -> Option[Bytes] {
+pub fn key_fingerprint[T](k: Key[T]) -> Option[Inline[u8, 32]] {
     if !k.structural {
         return codec_storage.opaque_key_fingerprint(key_revision(k))
     }
@@ -1056,11 +1056,13 @@ fn storage_leave(mut s: Schema, i: u64, parent: Option[u64], take saved: Bytes) 
     }
 }
 
-fn storage_external(mut s: Schema, take digest: Option[Bytes]) {
-    match take digest {
+fn storage_external(mut s: Schema, digest: Option[Inline[u8, 32]]) {
+    match digest {
         Some(b) => {
             put_byte(mut s.cur, 0)
-            list.append(mut s.cur, b)
+            for i in 0u64 .. 32u64 {
+                put_byte(mut s.cur, b[i])
+            }
         }
         None => {
             if let Some(mut g) = s.storage {
@@ -1488,25 +1490,27 @@ fn built[T](c: Codec[T]) -> Result[Schema, EncodeError] {
     Ok(take s)
 }
 
-fn finish(s: Schema) -> Result[Bytes, EncodeError] {
+fn finish(s: Schema, version: u8, mut out: Bytes) -> Result[(), EncodeError] {
+    let _ = codec_sink.checked_count(list.len(s.defs))?
     let mut size: u64 = 5 + list.len(s.cur)
     for d in s.defs {
         size += list.len(d)
     }
-    let mut out: Bytes = list.with_capacity(size)
-    put_byte(mut out, 3)
-    codec_sink.put_count(list.len(s.defs), mut out)?
+    list.reserve(mut out, size)
+    put_byte(mut out, version)
+    result.unwrap(codec_sink.put_count(list.len(s.defs), mut out))
     for d in s.defs {
         list.append(mut out, d)
     }
     list.append(mut out, s.cur)
-    Ok(take out)
+    Ok(())
 }
 
-/// The schema c writes: what a store keeps beside the bytes. Ex: `codec.schema(rows)?`
-pub fn schema[T](c: Codec[T]) -> Result[Bytes, EncodeError] {
+/// Appends the schema c writes: what a store keeps beside the bytes. An error leaves out at
+/// its entry length. Ex: `codec.schema(rows, mut out)?`
+pub fn schema[T](c: Codec[T], mut out: Bytes) -> Result[(), EncodeError] {
     let s = built(c)?
-    finish(s)
+    finish(s, 3, mut out)
 }
 
 /// Builds a codec description with its reader defaults. The schema views below
@@ -1587,7 +1591,8 @@ pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[
 /// The stable fingerprint of c's schema: CRC-64-AVRO (Rabin) of its bytes, so equal
 /// schemas, tombstones and variant order included, have equal fingerprints.
 pub fn schema_fingerprint[T](c: Codec[T]) -> Result[u64, EncodeError] {
-    let b = schema(c)?
+    let mut b: Bytes = list.new()
+    schema(c, mut b)?
     Ok(fingerprint_of(b))
 }
 
@@ -2381,7 +2386,8 @@ pub fn schema_mismatches(writer: Bytes, reader: Bytes) -> List[Mismatch] {
 /// Ex: `let r = codec.resolve(rows, stored)?`
 pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], List[Mismatch]] {
     let mut s = built(c) ?=> |_| malformed(0)
-    let mine = finish(s) ?=> |_| malformed(0)
+    let mut mine: Bytes = list.new()
+    finish(s, 3, mut mine) ?=> |_| malformed(0)
     if mine == writer {
         return Ok(Reader(c, same: true, ops: list.new(), defaults: list.new()))
     }
@@ -2846,13 +2852,12 @@ pub fn decode_key[T](k: Key[T], b: Bytes) -> Result[T, DecodeError] {
     }
 }
 
-/// The key's schema: version 4, then the definitions and the type as `schema` writes them.
-pub fn key_schema[T](k: Key[T]) -> Result[Bytes, EncodeError] {
+/// Appends the key's schema: version 4, then the definitions and the type as `schema` writes
+/// them. An error leaves out at its entry length.
+pub fn key_schema[T](k: Key[T], mut out: Bytes) -> Result[(), EncodeError] {
     let mut s = builder()
     (code.callable(k.describer))(mut s)?
-    let mut b = finish(s)?
-    let _ = list.set(mut b, 0, 4)
-    Ok(take b)
+    finish(s, 4, mut out)
 }
 
 /// A key component's type in a key schema: a tuple key's schema_tuple, then one per part.

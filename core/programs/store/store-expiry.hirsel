@@ -17,10 +17,12 @@ pub fn expire_rows[K, V](mut d: Declare, mut t: TableDecl[K, V], by: StaticFn[fn
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id,
         maintenance.EXPIRY_INDEX))?
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, std.codec.of_unit())?
+    let mut key_schema: Bytes = list.new()
+    std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Entries(
         ManyEntry), payload_schemas: list.new(), projection: None, state: Backfilling(None))),
-        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: (std.codec.key_schema(
-        key) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(
+        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: take key_schema,
+        schemas: list.new(), next: 0, by: failure_result_from_rep(
         types.copied(code.identity(by)))?, revision: take revision)
     let existing = existing_index_record(d, lookup_key, maintenance.EXPIRY_INDEX)?
     let rebuilt_for = settle_index_record(mut d, lookup_key, maintenance.EXPIRY_INDEX,

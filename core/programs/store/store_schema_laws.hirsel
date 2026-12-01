@@ -267,7 +267,8 @@ pub fn law_schema_numbers(c: Clock) -> bool waits {
     result.unwrap(pin(mut db, "schema_zero", held))
     // An injected equal fingerprint with unequal bytes must not reuse number 0.
     let mut meta = result.unwrap(catalog_entry(db, old.catalog_key))
-    let writer = result.unwrap(std.codec.schema(old_codec()))
+    let mut writer: Bytes = list.new()
+    result.unwrap(std.codec.schema(old_codec(), mut writer))
     let mut schemas: List[catalog.ValueSchema] = list.new()
     list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: result.unwrap(
         std.codec.schema_fingerprint(new_codec())), schema: take writer))

@@ -98,7 +98,9 @@ pub fn merge_generations[V](mut tx: Tx, t: Table[(u32, Bytes), V], inputs: List[
         return Ok(None)
     }
     let canonical: std.codec.Key[(u32, Bytes)] = std.codec.key_of()
-    if t.readers.schemas.key != (std.codec.key_schema(canonical) ?=> |_| Schema(0)) {
+    let mut canonical_schema: Bytes = list.new()
+    std.codec.key_schema(canonical, mut canonical_schema) ?=> |_| Schema(0)
+    if t.readers.schemas.key != canonical_schema {
         return Error(Schema(0))
     }
     let data = if failure_result_from_rep(txn.tx_tiered_descriptor(tx.inner, t.id))? {

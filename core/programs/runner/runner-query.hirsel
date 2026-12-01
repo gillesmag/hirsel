@@ -196,7 +196,8 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
     }
     let (take key, take d) = entry_described(r, mark, scoped fn() -> Result[(Bytes, Exported),
         RegisterError] {
-        let value = std.codec.schema(cr) ?=> |_| Bounds
+        let mut value: Bytes = list.new()
+        std.codec.schema(cr, mut value) ?=> |_| Bounds
         let schemas = slot_descriptions(registered_slots)
         let (kind, take result): (Kind, Bytes) = match ephemeral {
             Some(definition) => (Room, ((definition.hooks)().schema)(value, schemas, definition)?),

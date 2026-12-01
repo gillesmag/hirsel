@@ -76,7 +76,8 @@ pub fn declare_blobs[K](mut d: Declare, name: String, take key: std.codec.Key[K]
     if limits.chunk == 0 || limits.max == 0 {
         return Error(Limit(Value))
     }
-    let schema = std.codec.key_schema(key) ?=> |_| Schema(0)
+    let mut schema: Bytes = list.new()
+    std.codec.key_schema(key, mut schema) ?=> |_| Schema(0)
     let collection = declare_value_collection(mut d, name, CatalogBlobs, schema,
         std.codec.of_bytes())?
     Ok(Blobs(binding: take collection, key: take key, limits: limits))

@@ -181,7 +181,8 @@ fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
     if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, k) {
         return Error(Exists(failure_result_from_rep(catalog.named(name))?))
     }
-    let schema = std.codec.schema(value) ?=> |_| Schema(0)
+    let mut schema: Bytes = list.new()
+    std.codec.schema(value, mut schema) ?=> |_| Schema(0)
     let mut schemas: List[catalog.ValueSchema] = list.new()
     let fp = std.codec.fingerprint_of(schema)
     list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: fp, schema: take schema))
@@ -200,8 +201,10 @@ fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
     } else {
         CatalogTable
     }
+    let mut key_schema: Bytes = list.new()
+    std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let c = indexes.Catalog(record: take form, id: id, owner: 0, epoch: 1,
-        key: (std.codec.key_schema(key) ?=> |_| Schema(0)), schemas: take schemas, next: 1,
+        key: take key_schema, schemas: take schemas, next: 1,
         by: list.new(), revision: list.new())
     let raw = encode_catalog(c)?
     let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, k, raw,

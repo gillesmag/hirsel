@@ -229,7 +229,9 @@ def p19_module(path):
         lines += [f'    place_{n}_{c}(mut r)?' for c in chunks] + ['    Ok(())', '}']
     lines += ['', 'fn described(n: u64, entries: u64) -> Bytes {',
               '    // The caller owns the capture buffer. Place still has its own fixed byte bound.',
-              '    let schema_size = list.len(result.unwrap(std.codec.schema(std.codec.of_u64())))',
+              '    let mut schema: Bytes = list.new()',
+              '    result.unwrap(std.codec.schema(std.codec.of_u64(), mut schema))',
+              '    let schema_size = list.len(schema)',
               f'    let identity_size = list.len(code.identity(code.describe(e{max(SIZES) - 1})))',
               '    let row_bytes = 4u64 + 3u64 * 4u64 + identity_size + 2u64 * schema_size',
               '    let mut b: Bytes = list.with_capacity(4u64 + entries * row_bytes)', '    let made = bound bytes n {',

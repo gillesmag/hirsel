@@ -63,10 +63,12 @@ fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, 
     let lookup_key = failure_result_from_rep(catalog.catalog_index_key(t.handle.id, name))?
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, description,
         std.codec.of_unit())?
+    let mut key_schema: Bytes = list.new()
+    std.codec.key_schema(description, mut key_schema) ?=> |_| Schema(0)
     let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Groups(
         encoding), payload_schemas: list.new(), projection: None, state: Backfilling(None))),
-        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: (std.codec.key_schema(
-        description) ?=> |_| Schema(0)), schemas: list.new(), next: 0, by: failure_result_from_rep(
+        id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: take key_schema,
+        schemas: list.new(), next: 0, by: failure_result_from_rep(
         types.copied(code.identity(by)))?, revision: take revision)
     let existing = existing_index_record(d, lookup_key, name)?
     let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
@@ -217,8 +219,11 @@ pub fn aggregate_identity[G](a: Aggregate[G]) -> (StoreId, u32) {
 /// The group key schema and the `Totals` value schema a publisher describes the groups by.
 pub fn group_schemas[G](a: Aggregate[G]) -> Result[RowSchemas, Error] {
     let totals_codec: std.codec.Codec[Totals] = std.codec.of()
-    Ok(RowSchemas(key: (std.codec.key_schema(a.key) ?=> |_| Schema(0)), value: (std.codec.schema(
-        totals_codec) ?=> |_| Schema(0))))
+    let mut key: Bytes = list.new()
+    std.codec.key_schema(a.key, mut key) ?=> |_| Schema(0)
+    let mut value: Bytes = list.new()
+    std.codec.schema(totals_codec, mut value) ?=> |_| Schema(0)
+    Ok(RowSchemas(key: take key, value: take value))
 }
 
 /// The data-tree span of the groups from `lo` to `hi`.

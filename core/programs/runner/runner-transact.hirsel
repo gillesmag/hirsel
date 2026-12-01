@@ -252,7 +252,9 @@ pub fn transact_via_unrecovered[G: send, H: shareable + inert + send, F, Env: in
 fn describe_transact[A, R](identity: View[Bytes], revision: Option[View[Bytes]], recovery: Recovery,
     ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported),
     std.codec.EncodeError] {
-    described_result(identity, revision, Transact, Some(recovery), ca, std.codec.schema(cr)?)
+    let mut result: Bytes = list.new()
+    std.codec.schema(cr, mut result)?
+    described_result(identity, revision, Transact, Some(recovery), ca, take result)
 }
 
 fn register_transact[G: send, H: shareable + inert + send, F, Env: inert + send, A: codec, R: codec,

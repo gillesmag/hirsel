@@ -10,9 +10,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 2917,
-    "raise_revision": 12,
-    "reason": "schema-evolution-plan-3974"
+    "lines": 2892,
+    "raise_revision": 13,
+    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/programs/store/page_layout.hirsel": {
     "lines": 4411,
@@ -25,9 +25,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
-    "lines": 3113,
-    "raise_revision": 5,
-    "reason": "schema-evolution-plan-3974"
+    "lines": 3118,
+    "raise_revision": 6,
+    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/std/float.hirsel": {
     "lines": 3900,
@@ -50,9 +50,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 2931,
-    "raise_revision": 5,
-    "reason": "schema-evolution-plan-3974"
+    "lines": 2965,
+    "raise_revision": 6,
+    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/std/tests/http_connection.hirsel": {
     "lines": 2076,
@@ -60,9 +60,9 @@
     "reason": "std-sink-cutover-4132"
   },
   "core/tools/runner_tests.py": {
-    "lines": 1445,
-    "raise_revision": 1,
-    "reason": "bucket-backing-t1-2022"
+    "lines": 1329,
+    "raise_revision": 2,
+    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/twins/json/matched_float.rs": {
     "lines": 1263

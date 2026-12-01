@@ -150,8 +150,10 @@ fn derived_inline_fields() -> bool {
         b"\x03\x00\x00\x00\x00\x12\x02\x00\x00\x00\x12\x02\x00\x00\x00\x03\x03\x12\x02\x00\x00\x00\x03\x03"
     let own: codec.Codec[Inline[String, 2]] = codec.of()
     let empty: codec.Codec[Inline[u32, 0]] = codec.of()
+    let mut written: Bytes = list.new()
+    result.unwrap(codec.schema(schema, mut written))
     fixed_round_trip(c, value, wire) && check_size(c, value) && codec.least(c) == 16 &&
-        result.unwrap(codec.schema(schema)) == expected_schema && fixed_round_trip(own,[string.from(
+        written == expected_schema && fixed_round_trip(own,[string.from(
         "a"), string.from("bc")], b"\x01\x00\x00\x00a\x02\x00\x00\x00bc") && fixed_round_trip(empty,
         [], b"") && codec.least(empty) == 0
 }

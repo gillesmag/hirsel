@@ -974,13 +974,16 @@ fn adapt_compute[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.c
 fn described[A, R](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
     ca: std.codec.Codec[A], cr: std.codec.Codec[R]) -> Result[(Bytes, Exported),
     std.codec.EncodeError] {
-    described_result(identity, revision, kind, None, ca, std.codec.schema(cr)?)
+    let mut result: Bytes = list.new()
+    std.codec.schema(cr, mut result)?
+    described_result(identity, revision, kind, None, ca, take result)
 }
 
 fn described_result[A](identity: View[Bytes], revision: Option[View[Bytes]], kind: Kind,
     recovery: Option[Recovery], ca: std.codec.Codec[A], take result: Bytes) -> Result[(Bytes,
     Exported), std.codec.EncodeError] {
-    let args = std.codec.schema(ca)?
+    let mut args: Bytes = list.new()
+    std.codec.schema(ca, mut args)?
     let args_fp = std.codec.fingerprint_of(args)
     let result_fp = std.codec.fingerprint_of(result)
     let key = entry_key(identity, args_fp, result_fp, recovery)

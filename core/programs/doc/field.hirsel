@@ -60,9 +60,11 @@ fn plan_prefix[T](c: std.codec.Codec[T], desc: std.codec.Schema, name: String) -
                 return Error(NotDocument)
             }
             let target = std.codec.schema_word(body, stop + 1)
-            let actual = std.codec.schema(c) ?=> |e| Schema(e)
+            let mut actual: Bytes = list.new()
+            std.codec.schema(c, mut actual) ?=> |e| Schema(e)
             let wanted: std.codec.Codec[Doc] = std.codec.of()
-            let expected = std.codec.schema(wanted) ?=> |e| Schema(e)
+            let mut expected: Bytes = list.new()
+            std.codec.schema(wanted, mut expected) ?=> |e| Schema(e)
             let size = std.codec.schema_word(expected, 5)
             if nominal(desc, actual, target) != list.slice(expected, 9, 9 + size) {
                 return Error(NotDocument)

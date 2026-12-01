@@ -46,11 +46,12 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
         let duplicate: Bytes = clone(string.as_bytes(name))
         return Error(AlreadyRegistered(take duplicate))
     }
-    let key = match ordered {
-        Some(k) => std.codec.key_schema(k) ?=> |_| Bounds,
-        None => list.new(),
+    let mut key: Bytes = list.new()
+    if let Some(k) = ordered {
+        std.codec.key_schema(k, mut key) ?=> |_| Bounds
     }
-    let key_json = std.codec.schema(key_codec) ?=> |_| Bounds
+    let mut key_json: Bytes = list.new()
+    std.codec.schema(key_codec, mut key_json) ?=> |_| Bounds
     let bind_handle = fn(h: H, schema: SlotSchema) -> Result[BoundSlot, RegisterError] {
         let convert: HttpKey = fn(raw: Bytes, mut into: Bytes) -> Result[(), store.Error] {
             if let Some(k) = ordered {
@@ -60,7 +61,8 @@ fn declare_slot[H: send, K, V: codec](mut s: Slots[H], take name: String, kind: 
         }
         bind_selector(h, schema, take convert)
     }
-    let value = std.codec.schema(value_codec) ?=> |_| Bounds
+    let mut value: Bytes = list.new()
+    std.codec.schema(value_codec, mut value) ?=> |_| Bounds
     list.reserve(mut s.declared, 1u64)
     map.insert(mut s.numbers, clone(name), int.truncate(position))
     let description = SlotSchema(name: take name, kind: kind, key: take key,
@@ -422,5 +424,7 @@ fn encode_query_schema(take value: Bytes, take descriptions: List[SlotSchema]) -
 
 pub fn query_result_schema[H: send, R](value: std.codec.Codec[R], s: Slots[H]) -> Result[Bytes,
     std.codec.EncodeError] {
-    encode_query_schema(std.codec.schema(value)?, slot_descriptions(s))
+    let mut schema: Bytes = list.new()
+    std.codec.schema(value, mut schema)?
+    encode_query_schema(take schema, slot_descriptions(s))
 }

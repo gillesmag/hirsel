@@ -577,7 +577,7 @@ come from the described program; the generator does not implement fingerprinting
 
 `@hirsel/client/frame` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
 and BadKind number tables, and `subprotocol = "hirsel.8"`. Frame is a protocol
-type shared by every executable. The schema `std.codec.schema(of[runner.Frame]())`
+type shared by every executable. The schema that `std.codec.schema(of[runner.Frame](), mut out)` appends
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and

@@ -97,7 +97,8 @@ fn fingerprint_old_writer(mut plan: SchemaPlan, primary_table: Table[u64, Finger
     assert(std.hex.decode(mut writer,
         b"03010000001e00000073746f72652e73746f72652e46696e6765727072696e7444656661756c74000000000001000000000100000076061300000000"))
     let mut table_record = catalog_entry_in(plan.schema.roots.catalog, primary_table.catalog_key)?
-    let current = result.unwrap(std.codec.schema(primary_table.readers.codec))
+    let mut current: Bytes = list.new()
+    result.unwrap(std.codec.schema(primary_table.readers.codec, mut current))
     let mut schemas: List[catalog.ValueSchema] = list.new()
     list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: std.codec.fingerprint_of(
         writer), schema: take writer))
@@ -123,9 +124,13 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
     let key = std.codec.key_u64()
     let value: std.codec.Codec[FingerprintDefault] = std.codec.of()
     let payload = std.codec.of_u64()
-    let mut want: Bytes = list.new()
-    assert(std.hex.decode(mut want,
+    let mut digits: Bytes = list.new()
+    assert(std.hex.decode(mut digits,
         b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267"))
+    let mut want: Inline[u8, 32] =[0; 32]
+    for i in 0u64 .. 32u64 {
+        want[i] = digits[i]
+    }
     if std.codec.fingerprint(value) != Some(want) {
         fail("L103(b): the declared default must appear in the row fingerprint")
     }
@@ -192,9 +197,13 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
     let key = std.codec.key_u64()
     let index_key = std.codec.key_string()
     let value = std.codec.of_u64()
-    let mut want: Bytes = list.new()
-    assert(std.hex.decode(mut want,
+    let mut digits: Bytes = list.new()
+    assert(std.hex.decode(mut digits,
         b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c"))
+    let mut want: Inline[u8, 32] =[0; 32]
+    for i in 0u64 .. 32u64 {
+        want[i] = digits[i]
+    }
     if std.codec.key_fingerprint(index_key) != Some(want) {
         fail("L103(d): the declared key rule must appear in the index fingerprint")
     }

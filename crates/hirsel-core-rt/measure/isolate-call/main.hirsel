@@ -91,8 +91,10 @@ fn key_of[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Co
     let id = code.identity(f)
     let mut identity: Bytes = list.with_capacity(list.len(id))
     list.append(mut identity, id)
-    let args_schema = std.codec.schema(ca)?
-    let result_schema = std.codec.schema(cr)?
+    let mut args_schema: Bytes = list.new()
+    std.codec.schema(ca, mut args_schema)?
+    let mut result_schema: Bytes = list.new()
+    std.codec.schema(cr, mut result_schema)?
     let args = std.codec.fingerprint_of(args_schema)
     let result = std.codec.fingerprint_of(result_schema)
     let mut key: Bytes = list.with_capacity(list.len(identity) + 16u64)

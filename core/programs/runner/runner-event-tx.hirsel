@@ -178,7 +178,8 @@ pub fn emit[H, K: codec, R, P](mut tx: EventTx, definition: Feed[H, K, R, P], to
                 definition.admit)) else {
                 return Error(Undeclared)
             }
-            let carried = std.codec.schema(definition.payload) ?=> |_| Encoding
+            let mut carried: Bytes = list.new()
+            std.codec.schema(definition.payload, mut carried) ?=> |_| Encoding
             if declared_feed.schema != carried {
                 return Error(Undeclared)
             }

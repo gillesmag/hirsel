@@ -306,7 +306,12 @@ pub fn abi8_bytes(take data: Bytes) -> Bytes {
 
 pub fn abi9_fingerprint() -> Bytes {
     let c: std.codec.Codec[AbiRow] = std.codec.of()
-    option.unwrap(std.codec.fingerprint(c))
+    let fingerprint = option.unwrap(std.codec.fingerprint(c))
+    let mut out: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, fingerprint[i])
+    }
+    take out
 }
 
 pub fn native_fingerprint(out: Stdout) -> Result[(), Exit] waits {

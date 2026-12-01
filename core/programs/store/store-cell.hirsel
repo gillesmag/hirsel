@@ -41,7 +41,8 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
     refuse_gone(mut d, name)?
     check_declaration_kind(d, name, NamedPrefix)?
     let key = failure_result_from_rep(catalog.table_key(name))?
-    let schema = std.codec.schema(value) ?=> |_| Schema(0)
+    let mut schema: Bytes = list.new()
+    std.codec.schema(value, mut schema) ?=> |_| Schema(0)
     let fp = std.codec.fingerprint_of(schema)
     let recast: Option[u32] = match pages.get_page_row(d.plan.schema.roots.catalog, key) {
         Some(raw) => {

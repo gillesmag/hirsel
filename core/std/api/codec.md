@@ -5,7 +5,8 @@
 `std.codec.Codec[T]` is Hirsel's binary codec: a plain record of an encoder, a decoder, a schema
 writer (each a described function, `StaticFn`), a lower bound on the encoded length, and whether its encoding set is empty.
 `revision(c)` and `key_revision(k)` return the three parts'
-[code revisions](../../../docs/spec/programs.md#prog-9-code-descriptors), 96 bytes,
+[code revisions](../../../docs/spec/programs.md#prog-9-code-descriptors) by value as
+`Option[Inline[u8, 96]]`,
 which change with any default literal or `via` body decoding reads. `same_decoder(a, b)` compares
 the two decoders' static identities, allocates nothing and works with or without revisions.
 `of[T]()` is the only way a program names one. The checker resolves it per instance:
@@ -23,11 +24,14 @@ dictionary. Calling `of` at a type without the `codec` bound is refused at the c
 **Whole values.** `encode(c, x, mut out) -> Result[(), EncodeError]` appends x's
 bytes. A refused allocation raises Capacity and leaves the completed prefix in
 out. `decode` and `decode_at` return `Result[T, DecodeError]`. A decode error or an
-allocation refusal releases all temporary storage. `schema(c)` returns the
-bytes a store keeps beside the data, and `schema_fingerprint(c)` returns its
-CRC-64-AVRO. Both return `EncodeError` for an unrepresentable count. `fingerprint_of(b)` folds the bytes through
+allocation refusal releases all temporary storage. `schema(c, mut out)` appends the
+bytes a store keeps beside the data, and `schema_fingerprint(c)` returns their
+CRC-64-AVRO. Both return `EncodeError` for an unrepresentable count, and `schema` then leaves
+`out` at its entry length. `key_schema(k, mut out)` appends a key codec's schema the same way.
+`schema` and `key_schema` reserve their whole length once, after the description is built. `fingerprint_of(b)` folds the bytes through
 Avro's 256-entry Rabin table and allocates nothing.
-`fingerprint(c)` and `key_fingerprint(k)` return the 32-byte SEM-10 storage identities.
+`fingerprint(c)` and `key_fingerprint(k)` return the SEM-10 storage identities by value as
+`Option[Inline[u8, 32]]`.
 They include structural rule versions and their inputs, or the exact code revisions
 for opaque parts. They return None when a reached revision is unavailable. `resolve(c, writer)` resolves
 an older writer's schema against c (defaulted fields, tombstones and removed variants) into a `Reader[T]`,

@@ -21,10 +21,8 @@ fn dense_posting_key[K](key: std.codec.Key[K]) -> bool {
         std.codec.key_i8()), std.codec.key_fingerprint(std.codec.key_i16()),
         std.codec.key_fingerprint(std.codec.key_i32()), std.codec.key_fingerprint(
         std.codec.key_i64())] {
-        if let Some(fingerprint) = view known {
-            if fingerprint == shape {
-                return true
-            }
+        if known == Some(shape) {
+            return true
         }
     }
     false

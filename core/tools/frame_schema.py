@@ -12,7 +12,8 @@ from store_tests import ROOT, inputs
 
 PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let frame: std.codec.Codec[runner.Frame] = std.codec.of()
-    let schema = result.unwrap(std.codec.schema(frame))
+    let mut schema: Bytes = list.new()
+    result.unwrap(std.codec.schema(frame, mut schema))
     match stdout.write_bytes(out, schema) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),

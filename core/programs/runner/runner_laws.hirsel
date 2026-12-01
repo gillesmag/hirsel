@@ -151,9 +151,12 @@ pub fn law_p09_describe() -> bool {
     if at != list.len(b) || list.len(ds) != 3u64 {
         return false
     }
-    let u32s = result.unwrap(std.codec.schema(std.codec.of_u32()))
-    let bools = result.unwrap(std.codec.schema(std.codec.of_bool()))
-    let u64s = result.unwrap(std.codec.schema(std.codec.of_u64()))
+    let mut u32s: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_u32(), mut u32s))
+    let mut bools: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_bool(), mut bools))
+    let mut u64s: Bytes = list.new()
+    result.unwrap(std.codec.schema(std.codec.of_u64(), mut u64s))
     let d0 = ds[0u64]
     let d1 = ds[1u64]
     let d2 = ds[2u64]

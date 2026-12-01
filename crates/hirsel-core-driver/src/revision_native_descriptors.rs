@@ -240,7 +240,11 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let Some(fingerprint) = std.codec.fingerprint(codec) else {
         return Error(Exit(status: 1))
     }
-    result.unwrap(stdout.write_bytes(out, fingerprint))
+    let mut bytes: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32u64 {
+        list.push(mut bytes, fingerprint[i])
+    }
+    result.unwrap(stdout.write_bytes(out, bytes))
     Ok(())
 }
 "#;

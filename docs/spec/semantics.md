@@ -466,7 +466,8 @@ append use the same emitted words as the ordinary key encoding.
 `codec.make(code.describe(e), code.describe(d), code.describe(w), least)`, a key codec
 `codec.key_make(code.describe(e), code.describe(d), code.describe(w))`, and a generated one
 describes the functions its declaration generates. So `codec.revision(c)` (and
-`codec.key_revision(k)`) returns the three parts' code revisions in that order, 96 bytes, or
+`codec.key_revision(k)`) returns the three parts' code revisions in that order, an
+`Inline[u8, 96]`, or
 None when the program was assembled without revisions. A part's code address
 ([PROG-10](programs.md#prog-10-code-addresses)) covers every default literal, every `via`
 `to` and `from` body and the codec of every field type the part reaches, so a change to any of
@@ -476,7 +477,7 @@ what its parts charge ([MEM-30](budgets.md#mem-30-step-bounds)), changes it alth
 does. Stored data is keyed on the storage fingerprint below instead.
 
 **Storage fingerprint.** `codec.fingerprint(c)` (and `codec.key_fingerprint(k)`) returns 32
-bytes that name what `c` stores: the bytes it encodes each value to, the value it decodes
+bytes, an `Inline[u8, 32]`, that name what `c` stores: the bytes it encodes each value to, the value it decodes
 each accepted byte string to under every writer schema it resolves, which bytes it refuses,
 and, for a key codec, the order of its key bytes. Two codecs with equal fingerprints agree on
 all of that. A codec has one of two forms, and its fingerprint says which:

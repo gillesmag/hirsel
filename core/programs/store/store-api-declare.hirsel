@@ -460,7 +460,8 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
     let (take revision, ends) = index_revision(d.versioned, by, t.handle, key, codec)?
     let mut planned_index = indexes.IndexRecord(shape: index_shape(kind),
         payload_schemas: list.new(), projection: None, state: Backfilling(None))
-    let key_schema = std.codec.key_schema(key) ?=> |_| Schema(0)
+    let mut key_schema: Bytes = list.new()
+    std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
     let extractor_identity = failure_result_from_rep(types.copied(code.identity(by)))?
     let existing = existing_index_record(d, lookup_key, name)?
     let mut extractor_project: Option[catalog.IndexProjection[K, V, P]] = None
@@ -475,8 +476,10 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
         planned_index.projection = Some((failure_result_from_rep(types.copied(code.identity(
             projection_record)))?, failure_result_from_rep(catalog.declaration_revision(d.versioned,
             projection_record))?))
-        let description = std.codec.schema(codec) ?=> |_| Schema(0)
-        let unit = std.codec.schema(std.codec.of_unit()) ?=> |_| Schema(0)
+        let mut description: Bytes = list.new()
+        std.codec.schema(codec, mut description) ?=> |_| Schema(0)
+        let mut unit: Bytes = list.new()
+        std.codec.schema(std.codec.of_unit(), mut unit) ?=> |_| Schema(0)
         let number: Option[u16] = if description == unit {
             None
         } else {

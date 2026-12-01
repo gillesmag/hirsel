@@ -230,7 +230,8 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
         return Error(pages.malformed(17))
     }
     if kind == LogKind || kind == SequenceKind {
-        let expected = std.codec.key_schema(std.codec.key_u64()) ?=> |_| pages.malformed(17)
+        let mut expected: Bytes = list.new()
+        std.codec.key_schema(std.codec.key_u64(), mut expected) ?=> |_| pages.malformed(17)
         if key != expected {
             return Error(pages.malformed(17))
         }

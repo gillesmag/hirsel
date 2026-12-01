@@ -74,12 +74,15 @@ pub fn note_cause(mut out: String, what: String) {
     string.push(mut out, what)
 }
 
-pub fn append_fingerprint(mut out: Bytes, take fingerprint: Option[Bytes]) -> Result[(),
+pub fn append_fingerprint(mut out: Bytes, fingerprint: Option[Inline[u8, 32]]) -> Result[(),
     types.Failure] {
     let Some(part) = fingerprint else {
         return Error(Missing("revision"))
     }
-    list.append(mut out, part)
+    list.reserve(mut out, 32)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, part[i])
+    }
     Ok(())
 }
 
