@@ -209,7 +209,9 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         bytes[12] = tag;
         let message = signed::message(&bytes);
         let alg = key_wrap::SignAlg::Ed25519;
-        bytes.extend(key_wrap::sign(alg, pkcs8, &message, key_wrap::SigningRandom::Host).unwrap());
+        bytes.extend(
+            key_wrap::sign(alg, pkcs8, &message, key_wrap::SigningRandom::Host, None).unwrap(),
+        );
         bytes
     };
     let source = tempfile::tempdir().unwrap();
@@ -612,6 +614,7 @@ fn remote_request_pool_keeps_every_blob_under_its_own_name() {
             &keys[2],
             &message,
             key_wrap::SigningRandom::Host,
+            None,
         )
         .unwrap(),
     );

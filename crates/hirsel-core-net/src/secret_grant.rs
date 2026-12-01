@@ -120,6 +120,12 @@ impl SecretUse {
     /// lines (TLS-5, redaction). A policy that holds it holds its length
     /// class too, the `<max bytes>` of `redact(<max bytes>)`.
     pub const REDACT: Self = Self(1 << 20);
+    pub const SIGN_MLDSA65: Self = Self(1 << 21);
+    /// `secret.sign_key_from_seed` with the secret as the seed of a key
+    /// (TLS-5, signing keys). A seed use stands alone in its policy.
+    pub const SEED_ED25519: Self = Self(1 << 22);
+    pub const SEED_MLDSA65: Self = Self(1 << 23);
+    const SEED: Self = Self(Self::SEED_ED25519.0 | Self::SEED_MLDSA65.0);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
         let open = 1 << (8 + 2 * alg as u32);
@@ -136,7 +142,7 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 17] = [
+    const WORDS: [(&str, Self); 20] = [
         ("tls_serve", Self::TLS_SERVE),
         ("mac", Self::MAC),
         ("verify", Self::VERIFY),
@@ -145,6 +151,9 @@ impl SecretUse {
         ("sign(ed25519)", Self::SIGN_ED25519),
         ("sign(p256)", Self::SIGN_P256),
         ("sign(rs256)", Self::SIGN_RS256),
+        ("sign(mldsa65)", Self::SIGN_MLDSA65),
+        ("seed(ed25519)", Self::SEED_ED25519),
+        ("seed(mldsa65)", Self::SEED_MLDSA65),
         (
             "aead(chacha20-poly1305)",
             Self::aead(AeadAlg::ChaCha20Poly1305, AeadMode::Seal),
@@ -266,6 +275,12 @@ impl SecretPolicy {
             }
         }
         let send: Arc<[Pattern]> = send.map_or_else(|| Arc::from([]), Into::into);
+        // A seed is one key's bytes, never also another use's (TLS-5).
+        if uses.0 & SecretUse::SEED.0 != 0
+            && (!send.is_empty() || uses.0 & !SecretUse::SEED.0 != 0 || uses.0.count_ones() > 1)
+        {
+            return None;
+        }
         (!send.is_empty() || !uses.is_empty()).then_some(Self::Uses { send, uses, redact })
     }
 
@@ -374,8 +389,9 @@ impl SecretPolicy {
         (SecretUse::REDACT.permits(*uses) && covered && sends_within).then_some(child)
     }
 
-    /// `secret.sign_key`'s policy (TLS-8): its uses are exactly `{sign(<alg>)}`,
-    /// or for P-256 also `{sign(p256), tls_serve}`, in any order.
+    /// `secret.sign_key`'s and `sign_key_from_seed`'s policy (TLS-8): its uses
+    /// are exactly `{sign(<alg>)}`, or for Ed25519 and P-256 also
+    /// `{sign(<alg>), tls_serve}`, in any order.
     pub fn sign_generation(alg: crate::key_wrap::SignAlg, text: &[u8]) -> Option<Self> {
         let policy = Self::parse(std::str::from_utf8(text).ok()?)?;
         use crate::key_wrap::SignAlg;

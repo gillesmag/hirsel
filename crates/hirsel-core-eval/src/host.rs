@@ -110,6 +110,7 @@ impl Machine<'_> {
             op if op.is_secret_mac() => return self.secret_mac(t, op, a),
             HostOp::SecretSignKey => return self.secret_sign_key(t, a),
             HostOp::SecretPublicKey => return self.secret_public_key(t, a),
+            HostOp::SecretSignKeyFromSeed => return self.secret_sign_key_from_seed(t, a),
             HostOp::SecretKeyShare => return self.key_share(t, a),
             HostOp::SecretAgree => return self.secret_agree(t, a),
             HostOp::SecretWrap | HostOp::SecretUnwrap | HostOp::SecretSign => {
@@ -206,6 +207,7 @@ impl Machine<'_> {
             | HostOp::SecretSign
             | HostOp::SecretSignKey
             | HostOp::SecretPublicKey
+            | HostOp::SecretSignKeyFromSeed
             | HostOp::SecretKeyShare
             | HostOp::SecretAgree
             | HostOp::ScheduleQuicInitial

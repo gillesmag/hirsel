@@ -81,8 +81,20 @@ unsafe fn operands(r: &Request) -> Args {
             let call = &*r
                 .path
                 .cast::<hirsel_rt_host::secret::sign_generation::Generation>();
-            let mut random = vec![call.alg.case()];
-            put_varint(&mut random, call.random);
+            // Seed mode leads with 0x80, disjoint from every alg case, then
+            // the seed's origin where generation has its Random.
+            let mut random = match &call.seed {
+                Some(seed) => {
+                    let mut head = vec![0x80, call.alg.case()];
+                    seed.origin.put(&mut head);
+                    head
+                }
+                None => {
+                    let mut head = vec![call.alg.case()];
+                    put_varint(&mut head, call.random);
+                    head
+                }
+            };
             put_varint(&mut random, (r.buffer.capacity - r.buffer.len) as u64);
             return Args::of_parts(&[&random, call.policy.as_bytes()]);
         }

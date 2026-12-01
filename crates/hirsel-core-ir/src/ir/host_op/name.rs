@@ -112,6 +112,7 @@ impl HostOp {
             HostOp::SecretSign => "secret_sign",
             HostOp::SecretSignKey => "secret_sign_key",
             HostOp::SecretPublicKey => "secret_public_key",
+            HostOp::SecretSignKeyFromSeed => "secret_sign_key_from_seed",
             HostOp::SecretKeyShare => "secret_key_share",
             HostOp::SecretAgree => "secret_agree",
             HostOp::ScheduleQuicInitial => "schedule_quic_initial",

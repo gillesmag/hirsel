@@ -66,6 +66,7 @@ impl Signer {
                 &self.private(),
                 input.as_bytes(),
                 SigningRandom::Virtual,
+                None,
             )
             .unwrap(),
         );

@@ -704,6 +704,7 @@ tags!(HostOp {
     213 => SecretAgree,
     214 => TlsAcceptVerified,
     215 => TlsVerifiedName,
+    216 => SecretSignKeyFromSeed,
 });
 
 tags!(RaiseCause {

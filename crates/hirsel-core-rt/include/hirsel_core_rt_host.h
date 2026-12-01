@@ -527,6 +527,7 @@ HirselCoreHostOutcome hirsel_core_secret_unwrap(HirselCoreContext *, uint64_t, c
 HirselCoreHostOutcome hirsel_core_secret_sign(HirselCoreContext *, uint64_t, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_public_key(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_sign_key(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_secret_sign_key_from_seed(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_key_share(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_agree(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 void hirsel_core_media_drop(HirselCoreContext *, uint64_t);

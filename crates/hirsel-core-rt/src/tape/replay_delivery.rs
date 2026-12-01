@@ -430,18 +430,26 @@ pub(super) unsafe fn replay_out(
                 .cast::<hirsel_rt_host::secret::sign_generation::Generation>()
         };
         let public = out.payload.as_slice();
-        if !ok
+        // A seed of the wrong length is refused only at delivery.
+        if !ok && r.mode == hirsel_rt_host::secret::sign_generation::SEED_MODE {
+            if out.error != (2, 0) || out.value != 0 || !public.is_empty() {
+                return Err(Fault::Corrupt);
+            }
+        } else if !ok
             || out.value != live.schedule.events
             || Some(public.len()) != hirsel_core_net::sign_key::public_len(call.alg)
             || call.alg == hirsel_core_net::key_wrap::SignAlg::P256 && public[0] != 4
         {
             return Err(Fault::Corrupt);
+        } else {
+            space
+                .ok_or(Fault::Corrupt)?
+                .require([public.len() as u64, 0])?;
+            // SAFETY: the delivery has the algorithm's public size and fits the writable spare.
+            unsafe {
+                hirsel_rt_host::secret::sign_generation::append_public(&mut r.buffer, public)
+            };
         }
-        space
-            .ok_or(Fault::Corrupt)?
-            .require([public.len() as u64, 0])?;
-        // SAFETY: the delivery has the algorithm's public size and fits the writable spare.
-        unsafe { hirsel_rt_host::secret::sign_generation::append_public(&mut r.buffer, public) };
     } else if op == SECRET_KDF {
         if ok {
             if out.value != live.schedule.events {

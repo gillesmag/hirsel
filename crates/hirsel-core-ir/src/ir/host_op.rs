@@ -56,6 +56,7 @@ pub enum HostOp {
     SecretUnwrap = 100,
     SecretSign = 101,
     SecretPublicKey = 199,
+    SecretSignKeyFromSeed = 201,
     SecretAeadSeal = 120,
     SecretAeadOpen = 121,
     SecretDeriveHkdf = 122,
@@ -335,6 +336,7 @@ impl HostOp {
         HostOp::SecretSign,
         HostOp::SecretSignKey,
         HostOp::SecretPublicKey,
+        HostOp::SecretSignKeyFromSeed,
         HostOp::SecretKeyShare,
         HostOp::SecretAgree,
         HostOp::ScheduleQuicInitial,
@@ -700,8 +702,10 @@ impl HostOp {
             | HostOp::SecretWrap
             | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare => (vec![V(u64_), V(u64_), V(p)], outcome),
-            HostOp::SecretSignKey => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
             HostOp::SecretAgree => (vec![V(u64_), V(p), V(p)], outcome),
+            HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => {
+                (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
+            }
             HostOp::ScheduleQuicInitial => (vec![V(u64_), V(p)], outcome),
             HostOp::ScheduleImportTraffic => (vec![V(u64_); 3], outcome),
             HostOp::ScheduleTls13 => (
@@ -933,6 +937,7 @@ impl HostOp {
                     | HostOp::SecretSign
                     | HostOp::SecretSignKey
                     | HostOp::SecretPublicKey
+                    | HostOp::SecretSignKeyFromSeed
                     | HostOp::SecretKeyShare
                     | HostOp::SecretAgree
                     | HostOp::SecretAeadSeal

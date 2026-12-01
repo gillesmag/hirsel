@@ -8,13 +8,6 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 
-/// RFC 9881's seed form exactly: PKCS#8 v1, `id-ml-dsa-65` with no parameters, and the
-/// `[0]` seed choice of 32 bytes (tls.md's signing keys).
-const MLDSA65_SEED_PREFIX: [u8; 22] = [
-    0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
-    0x03, 0x12, 0x04, 0x22, 0x80, 0x20,
-];
-
 pub(crate) enum Key {
     /// A key-store or environment Ed25519 key, which signs the intent bytes raw.
     Ed25519(Ed25519KeyPair),
@@ -22,7 +15,7 @@ pub(crate) enum Key {
     OpenSsh(Ed25519KeyPair),
     MlDsa65 {
         seed: [u8; 32],
-        public: Box<[u8; 1952]>,
+        public: Vec<u8>,
     },
 }
 
@@ -55,9 +48,9 @@ impl Key {
                 SystemRandom::new()
                     .fill(&mut rnd)
                     .map_err(|_| "the host has no randomness for ML-DSA-65 signing")?;
-                let sig = hirsel_core_net::sign_mldsa65(seed, msg, rnd)
+                let sig = hirsel_core_net::mldsa65::sign(seed, msg, rnd)
                     .ok_or("ML-DSA-65 signing gave up")?;
-                Ok(sig.to_vec())
+                Ok(sig)
             }
         }
     }
@@ -89,10 +82,13 @@ fn pem(text: &str, label: &str) -> Option<Vec<u8>> {
 }
 
 fn pkcs8(der: &[u8]) -> Option<Key> {
-    if let Some(seed) = der.strip_prefix(&MLDSA65_SEED_PREFIX[..]) {
-        let seed: [u8; 32] = seed.try_into().ok()?;
-        let public = Box::new(hirsel_core_net::mldsa65_public(&seed));
-        return Some(Key::MlDsa65 { seed, public });
+    // RFC 9881's seed form exactly (tls.md's signing keys).
+    if let Some(seed) = hirsel_core_net::mldsa65::seed(der) {
+        let public = hirsel_core_net::mldsa65::public(seed);
+        return Some(Key::MlDsa65 {
+            seed: *seed,
+            public,
+        });
     }
     Ed25519KeyPair::from_pkcs8_maybe_unchecked(der)
         .ok()

@@ -467,6 +467,7 @@ operations! {
     ("secret", "sign", Lane::Runtime(Kernel::Net(HostOp::SecretSign)), "B", "secret-wrap-sign-1781", false),
     ("secret", "sign_key", Lane::Runtime(Kernel::Net(HostOp::SecretSignKey)), "B", "sign-public-key-9046", false),
     ("secret", "public_key", Lane::Runtime(Kernel::Net(HostOp::SecretPublicKey)), "B", "sign-public-key-9046", false),
+    ("secret", "sign_key_from_seed", Lane::Runtime(Kernel::Net(HostOp::SecretSignKeyFromSeed)), "B", "k2-mldsa65-sign-9069", false),
     ("secret", "key_share", Lane::Runtime(Kernel::Net(HostOp::SecretKeyShare)), "B", "media-w0-crypto-build-2282", false),
     ("secret", "agree", Lane::Runtime(Kernel::Net(HostOp::SecretAgree)), "B", "secret-agree-9061", false),
     ("schedule", "quic_initial", Lane::Runtime(Kernel::Media(HostOp::ScheduleQuicInitial)), "A", "media-w0-crypto-build-2282", false),

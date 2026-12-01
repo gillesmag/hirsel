@@ -294,6 +294,7 @@ impl Remote {
             &signer.pkcs8,
             &signed::message(&bytes),
             hirsel_core_net::key_wrap::SigningRandom::Host,
+            None,
         ) else {
             return;
         };

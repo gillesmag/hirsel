@@ -189,6 +189,48 @@ impl Machine<'_> {
         Ok(vec![key, 0, 0, 0])
     }
 
+    /// `secret.sign_key_from_seed`: Invalid for an algorithm without a seed
+    /// form or an off-policy `uses`, Denied without `seed(<alg>)`, Capacity
+    /// for a short `public` or a refused charge, then Invalid for a seed that
+    /// is not 32 bytes. The key inherits the seed's opacity.
+    pub(super) fn secret_sign_key_from_seed(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
+        use hirsel_core_net::{key_wrap::SignAlg, sign_key};
+        let alg = SignAlg::from_case(a[0]).expect("a SignAlg case");
+        let (Some(seed_use), Some(document_len), Some(public_len)) = (
+            alg.seed_use(),
+            sign_key::document_len(alg),
+            sign_key::public_len(alg),
+        ) else {
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let Some(policy) = SecretPolicy::sign_generation(alg, self.carrier_bytes(a[2])) else {
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let seed = self.secret(a[1]).unwrap().clone();
+        if !seed.policy.uses().permits(seed_use) {
+            return Ok(vec![0, 1, 0, 0]);
+        }
+        let (_, data, len, cap) = self.carrier(a[3]);
+        let spare = cap - len;
+        if spare < public_len as u64 {
+            return Ok(vec![public_len as u64, 4, 0, spare]);
+        }
+        self.take_work(t, alg.work(), &[0])?;
+        let charge = SecretGrant::logical_size(&[], document_len as u64).unwrap();
+        let payer = t.limits.last().unwrap().clone();
+        if let Err(available) = self.admit(&payer, charge) {
+            return Ok(vec![charge, 4, 0, available]);
+        }
+        let Ok(generated) = sign_key::from_seed(alg, &seed.bytes) else {
+            self.refund(payer, charge);
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let key = self.store_sealed(policy, generated.document, payer, charge, seed.opaque);
+        self.put(data + len, &generated.public);
+        self.store(a[3] + 8, 8, len + public_len as u64);
+        Ok(vec![key, 0, 0, 0])
+    }
+
     /// `secret.public_key`: Denied without `sign(<alg>)`, Invalid for bytes
     /// that are not an `alg` key, Capacity for a short `out`.
     pub(super) fn secret_public_key(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
@@ -263,12 +305,27 @@ impl Machine<'_> {
                 } else {
                     SigningRandom::Host
                 };
-                if alg == SignAlg::P256 && source == SigningRandom::Virtual && key.opaque {
+                if matches!(alg, SignAlg::P256 | SignAlg::MlDsa65)
+                    && source == SigningRandom::Virtual
+                    && key.opaque
+                {
                     return Ok(fail(KeyFailure::Denied));
                 }
                 self.take_work(t, alg.work(), &[self.load(a[3] + 8, 8)])?;
+                // ML-DSA-65's `rnd` is one 32-byte draw of a virtual Random (TLS-8).
+                let mut drawn = None;
+                if let (true, Some(cell)) = (alg.hedged(), self.cell(a[2])) {
+                    let VirtualCell::Random(stream) = &mut self.host.world.cells[cell] else {
+                        unreachable!("a Random cell");
+                    };
+                    let mut rnd = [0; 32];
+                    if !stream.fill(&mut rnd) {
+                        return Err(Stop::Cause("Bounds"));
+                    }
+                    drawn = Some(rnd);
+                }
                 (
-                    key_wrap::sign(alg, &key.bytes, self.carrier_bytes(a[3]), source),
+                    key_wrap::sign(alg, &key.bytes, self.carrier_bytes(a[3]), source, drawn),
                     a[4],
                 )
             }

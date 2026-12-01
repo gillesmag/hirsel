@@ -96,3 +96,114 @@ fn ml7_charge() -> bool {
         _ => false,
     }
 }
+
+// ML8. Each sign_seed case from privateSeed, sealed under seed(mldsa65): its
+// key from sign_key_from_seed appends publicKey, public_key gives it again, and
+// secret.sign with the case's rnd on a tape, 32 zero bytes when it has none,
+// gives sig byte for byte. The seeds of tcIds 91 to 93, of 0, 31 and 33 bytes,
+// give Invalid. A nonzero return is the first mismatched tcId.
+// expect: run ml8_sign_seed() = 0
+fn ml8_sign_seed() -> u64 {
+    let groups = sign_seed_groups()
+    let records = sign_seed_cases()
+    let len = list.len(records)
+    let mut at = 0u64
+    while at < len {
+        let id: u64 = list.word_le(records, at)
+        let bad_seed: u64 = list.word_le(records, at + 8)
+        let seed_at: u64 = list.word_le(records, at + 16)
+        let public_at = seed_at + list.word_le(records, at + 24)
+        let public_end = public_at + list.word_le(records, at + 32)
+        let msg_at = at + 64
+        let rnd_at = msg_at + list.word_le(records, at + 40)
+        let sig_at = rnd_at + list.word_le(records, at + 48)
+        let end = sig_at + list.word_le(records, at + 56)
+        let expected = list.slice(groups, public_at, public_end)
+        let mut public: Bytes = list.with_capacity(1952)
+        match mldsa65_key(list.slice(groups, seed_at, public_at), mut public) {
+            Ok(key) => {
+                let mut tape: Bytes = list.with_capacity(32)
+                list.append(mut tape, list.slice(records, rnd_at, sig_at))
+                let mut sig: Bytes = list.with_capacity(3309)
+                let n = result.unwrap(secret.sign(key, MlDsa65, provide.random_tape(take tape),
+                    list.slice(records, msg_at, rnd_at), mut sig))
+                if bad_seed == 1 || public != expected || !public_key_is(key, expected) || n !=
+                    3309 || sig != list.slice(records, sig_at, end) {
+                    return id
+                }
+            },
+            Error(Invalid) => {
+                if bad_seed == 0 {
+                    return id
+                }
+            },
+            _ => return id,
+        }
+        at = end
+    }
+    0
+}
+
+// ML8. ACVP keyGen tgId 2, tcIds 26 to 50: each seed, through
+// sign_key_from_seed and then public_key, gives the case's pk.
+// expect: run ml8_acvp_keygen() = 0
+fn ml8_acvp_keygen() -> u64 {
+    let records = keygen_cases()
+    let len = list.len(records)
+    let mut at = 0u64
+    while at < len {
+        let id: u64 = list.word_le(records, at)
+        let seed_at = at + 24
+        let pk_at = seed_at + list.word_le(records, at + 8)
+        let end = pk_at + list.word_le(records, at + 16)
+        let expected = list.slice(records, pk_at, end)
+        let mut public: Bytes = list.with_capacity(1952)
+        let key = result.unwrap(mldsa65_key(list.slice(records, seed_at, pk_at), mut public))
+        if public != expected || !public_key_is(key, expected) {
+            return id
+        }
+        at = end
+    }
+    0
+}
+
+// ML8. keyGen tcId 26's key signs a message with a 32-byte tape, and
+// mldsa65.verify with its pk accepts the 3309 bytes.
+// expect: run ml8_round_trip() = true
+fn ml8_round_trip() -> bool {
+    let records = keygen_cases()
+    let pk_at = 24 + list.word_le(records, 8)
+    let pk = list.slice(records, pk_at, pk_at + list.word_le(records, 16))
+    let mut public: Bytes = list.with_capacity(1952)
+    let key = result.unwrap(mldsa65_key(list.slice(records, 24, pk_at), mut public))
+    let tape = string.into_bytes(string.from("0123456789abcdef0123456789abcdef"))
+    let msg = string.as_bytes("seed round trip")
+    let mut sig: Bytes = list.with_capacity(3309)
+    let n = result.unwrap(secret.sign(key, MlDsa65, provide.random_tape(take tape), msg, mut sig))
+    let forged = mldsa65.verify(pk, string.as_bytes("seed round trap"), sig)
+    list.word_le(records, 0) == 26 && n == 3309 && mldsa65.verify(pk, msg, sig) && !forged
+}
+
+// ML8. A seed(mldsa65) use stands alone: a policy that mixes it with mac is
+// refused when the seed is sealed.
+// expect: run ml8_seed_stands_alone() = true
+fn ml8_seed_stands_alone() -> bool {
+    let seed = string.into_bytes(string.from("0123456789abcdef0123456789abcdef"))
+    match secret.seal(take seed, "seed(mldsa65) mac") {
+        Error((Invalid, _)) => true,
+        _ => false,
+    }
+}
+
+fn mldsa65_key(seed: Bytes, mut public: Bytes) -> Result[Secret, KeyError] {
+    let mut raw: Bytes = list.with_capacity(list.len(seed))
+    list.append(mut raw, seed)
+    let sealed = result.unwrap(secret.seal(take raw, "seed(mldsa65)"))
+    secret.sign_key_from_seed(MlDsa65, sealed, "sign(mldsa65)", mut public)
+}
+
+fn public_key_is(key: Secret, expected: Bytes) -> bool {
+    let mut out: Bytes = list.with_capacity(1952)
+    let n = result.unwrap(secret.public_key(key, MlDsa65, mut out))
+    n == 1952 && out == expected
+}

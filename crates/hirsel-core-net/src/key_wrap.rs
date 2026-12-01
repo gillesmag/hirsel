@@ -32,12 +32,13 @@ pub enum SignAlg {
     Ed25519,
     P256,
     Rs256,
+    MlDsa65,
 }
 
 impl SignAlg {
     /// The language's `SignAlg` case order.
     pub fn from_case(case: u64) -> Option<Self> {
-        [Self::Ed25519, Self::P256, Self::Rs256]
+        [Self::Ed25519, Self::P256, Self::Rs256, Self::MlDsa65]
             .get(usize::try_from(case).ok()?)
             .copied()
     }
@@ -53,6 +54,23 @@ impl SignAlg {
             Self::Ed25519 => table::ED25519_SIGN,
             Self::P256 => table::P256_SIGN,
             Self::Rs256 => table::RS256_SIGN,
+            Self::MlDsa65 => table::MLDSA65_SIGN,
+        }
+    }
+
+    /// Whether `sign` takes a fresh draw from its `Random`: ML-DSA-65's
+    /// 32-byte `rnd` (FIPS 204 hedged signing).
+    pub fn hedged(self) -> bool {
+        self == Self::MlDsa65
+    }
+
+    /// The use that permits `sign_key_from_seed` with a seed for this
+    /// algorithm: those whose whole key is a function of 32 bytes.
+    pub fn seed_use(self) -> Option<crate::SecretUse> {
+        match self {
+            Self::Ed25519 => Some(crate::SecretUse::SEED_ED25519),
+            Self::MlDsa65 => Some(crate::SecretUse::SEED_MLDSA65),
+            Self::P256 | Self::Rs256 => None,
         }
     }
 
@@ -62,6 +80,7 @@ impl SignAlg {
             Self::Ed25519 => crate::SecretUse::SIGN_ED25519,
             Self::P256 => crate::SecretUse::SIGN_P256,
             Self::Rs256 => crate::SecretUse::SIGN_RS256,
+            Self::MlDsa65 => crate::SecretUse::SIGN_MLDSA65,
         }
     }
 }
@@ -198,16 +217,33 @@ pub enum SigningRandom {
 }
 
 /// Sign `msg` with the PKCS#8 private key `pkcs8`: Ed25519 (RFC 8032),
-/// ECDSA P-256 with SHA-256 as the 64-byte `r ‖ s`, or RSASSA-PKCS1-v1_5
-/// with SHA-256 (RFC 8017 §8.2).
+/// ECDSA P-256 with SHA-256 as the 64-byte `r ‖ s`, RSASSA-PKCS1-v1_5
+/// with SHA-256 (RFC 8017 §8.2), or ML-DSA-65 (FIPS 204) from its seed form.
+/// ML-DSA-65's `rnd` is `drawn`, the virtual Random's draw, or else fresh
+/// host bytes.
 pub fn sign(
     alg: SignAlg,
     pkcs8: &[u8],
     msg: &[u8],
     random: SigningRandom,
+    drawn: Option<[u8; 32]>,
 ) -> Result<Vec<u8>, KeyFailure> {
     let rng = rand::SystemRandom::new();
     match alg {
+        SignAlg::MlDsa65 => {
+            let seed = crate::mldsa65::seed(pkcs8).ok_or(KeyFailure::Invalid)?;
+            let rnd = match drawn {
+                Some(rnd) => rnd,
+                None => rand::generate(&rng)
+                    .map_err(|_| {
+                        KeyFailure::Provider("secret.sign: ML-DSA-65 rnd: ring Unspecified")
+                    })?
+                    .expose(),
+            };
+            crate::mldsa65::sign(seed, msg, rnd).ok_or(KeyFailure::Provider(
+                "secret.sign: ML-DSA-65 rejection sampling limit",
+            ))
+        }
         SignAlg::Ed25519 => {
             let key = signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8)
                 .map_err(|_| KeyFailure::Invalid)?;
@@ -335,7 +371,7 @@ mod tests {
             "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
         ));
         assert_eq!(
-            sign(SignAlg::Ed25519, &pkcs8, b"", SigningRandom::Host),
+            sign(SignAlg::Ed25519, &pkcs8, b"", SigningRandom::Host, None),
             Ok(hex(concat!(
                 "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
                 "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
@@ -390,13 +426,13 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                sign(SignAlg::Rs256, &pkcs8, &hex(msg), SigningRandom::Host),
+                sign(SignAlg::Rs256, &pkcs8, &hex(msg), SigningRandom::Host, None),
                 Ok(hex(sig)),
                 "{msg}"
             );
         }
         assert_eq!(
-            sign(SignAlg::P256, &pkcs8, b"", SigningRandom::Host),
+            sign(SignAlg::P256, &pkcs8, b"", SigningRandom::Host, None),
             Err(KeyFailure::Invalid)
         );
     }
@@ -415,7 +451,7 @@ mod tests {
             "040ef3a7e79b1a04c1a1bdcefb8f7ec7129f73b2b8cd3a9d030efedf7cb5639cdb",
             "ae621895d9512640d18b7666a53ae59d710f91c0b9d34c3a3cf6efb2ae0b6fb4"
         ));
-        let sig = sign(SignAlg::P256, &pkcs8, b"hirsel", SigningRandom::Host).unwrap();
+        let sig = sign(SignAlg::P256, &pkcs8, b"hirsel", SigningRandom::Host, None).unwrap();
         assert_eq!(sig.len(), 64);
         assert!(crate::verify_signature(
             crate::SignatureAlgorithm::P256Fixed,
@@ -430,7 +466,7 @@ mod tests {
             &sig
         ));
         assert_eq!(
-            sign(SignAlg::Ed25519, &pkcs8, b"", SigningRandom::Host),
+            sign(SignAlg::Ed25519, &pkcs8, b"", SigningRandom::Host, None),
             Err(KeyFailure::Invalid)
         );
     }

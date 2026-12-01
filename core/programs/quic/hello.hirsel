@@ -34,6 +34,7 @@ fn signature_code(alg: SignAlg) -> Result[u16, Error] {
         P256 => Ok(ECDSA_P256_CODE),
         Ed25519 => Ok(ED25519_CODE),
         Rs256 => Error(LocalFailure),
+        MlDsa65 => Error(LocalFailure),
     }
 }
 

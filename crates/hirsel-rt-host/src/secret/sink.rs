@@ -55,10 +55,10 @@ pub(crate) unsafe fn drive_key(
         use super::{Made, key::KeyOp};
         use hirsel_core_net::key_wrap::{SignAlg, SigningRandom};
         // A sealed key has bytes on replay, so its public half and its signatures are
-        // computed again; a host P-256 nonce is not.
+        // computed again; a host P-256 nonce or ML-DSA-65 `rnd` is not.
         let recomputed = match _key.op {
             KeyOp::Sign { alg, source, .. } => {
-                !(alg == SignAlg::P256 && source == SigningRandom::Host)
+                !(matches!(alg, SignAlg::P256 | SignAlg::MlDsa65) && source == SigningRandom::Host)
             }
             KeyOp::Public(_) => true,
             _ => false,

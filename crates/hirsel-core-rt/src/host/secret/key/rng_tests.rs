@@ -162,6 +162,7 @@ fn host_p256_key_load_rng_failure_ends_run() {
                 alg: SignAlg::P256,
                 random: 0,
                 source: SigningRandom::Host,
+                drawn: None,
                 msg: b"sample",
             },
         };
@@ -212,6 +213,7 @@ fn host_sign_generation_and_signing_rng_failure_end_run() {
             let mut public = [0; 65];
             let mut call = hirsel_rt_host::secret::sign_generation::Generation {
                 random: 0,
+                seed: None,
                 alg: hirsel_core_net::key_wrap::SignAlg::P256,
                 policy: String::new(),
                 document: None,
@@ -253,6 +255,7 @@ fn host_sign_generation_and_signing_rng_failure_end_run() {
                     alg: SignAlg::P256,
                     random: 0,
                     source: SigningRandom::Host,
+                    drawn: None,
                     msg: b"sample",
                 },
             };

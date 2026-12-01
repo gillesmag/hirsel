@@ -9,6 +9,7 @@ impl HostOp {
                 | Self::SecretSign
                 | Self::SecretSignKey
                 | Self::SecretPublicKey
+                | Self::SecretSignKeyFromSeed
                 | Self::SecretKeyShare
                 | Self::SecretAgree
                 | Self::SecretAeadSeal

@@ -118,6 +118,7 @@ impl HostOp {
             | Self::SecretDeriveHmac
             | Self::SecretWrap
             | Self::SecretPublicKey
+            | Self::SecretSignKeyFromSeed
             | Self::SecretUnwrap
             | Self::SecretAeadSeal
             | Self::SecretAeadOpen

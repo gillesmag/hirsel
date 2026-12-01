@@ -303,6 +303,7 @@ macro_rules! native_imports {
             hirsel_core_secret_narrow Provider,
             hirsel_core_secret_public_key Provider,
             hirsel_core_secret_sign_key Provider,
+            hirsel_core_secret_sign_key_from_seed Provider,
             hirsel_core_secret_redact Provider,
             hirsel_core_secret_redact_finish Provider,
             hirsel_core_secret_redactor Provider,

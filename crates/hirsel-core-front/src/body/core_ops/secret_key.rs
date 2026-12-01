@@ -14,7 +14,9 @@ impl Cx<'_, '_, '_> {
         let u = Ty::Scalar(Scalar::U64);
         let first = vals[0]?;
         let mut operands = match op {
-            HostOp::SecretSignKey => vec![self.runtime_alg(f, 0, vals[0], n)?],
+            HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => {
+                vec![self.runtime_alg(f, 0, vals[0], n)?]
+            }
             HostOp::SecretKeyShare => vec![first],
             // The share is consumed whatever the result (TLS-8).
             HostOp::SecretAgree => {
@@ -32,6 +34,9 @@ impl Cx<'_, '_, '_> {
             HostOp::SecretRedactFinish => operands.push(vals[1]?),
             HostOp::SecretSignKey => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
             HostOp::SecretAgree => operands.extend([vals[1]?, vals[2]?]),
+            HostOp::SecretSignKeyFromSeed => {
+                operands.extend([self.runtime_key(vals[1]?, n), vals[2]?, vals[3]?])
+            }
             HostOp::SecretSign
             | HostOp::SecretPublicKey
             | HostOp::SecretAeadSeal

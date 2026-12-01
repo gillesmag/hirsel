@@ -272,6 +272,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::SecretSign
                     | HostOp::SecretSignKey
                     | HostOp::SecretPublicKey
+                    | HostOp::SecretSignKeyFromSeed
                     | HostOp::SecretKeyShare
                     | HostOp::SecretAgree
                     | HostOp::ScheduleQuicInitial

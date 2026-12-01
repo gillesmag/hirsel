@@ -247,7 +247,14 @@ fn portable_cache_restores_only_signed_compilation_work() {
         let (body, sig) = record.split_at_mut(len - 64);
         let message = [b"hirsel.signed-record.v1\0".as_slice(), body].concat();
         sig.copy_from_slice(
-            &key_wrap::sign(SignAlg::Ed25519, &pkcs8, &message, SigningRandom::Host).unwrap(),
+            &key_wrap::sign(
+                SignAlg::Ed25519,
+                &pkcs8,
+                &message,
+                SigningRandom::Host,
+                None,
+            )
+            .unwrap(),
         );
         refuse(&disallowed, bytes.len(), 65);
     }

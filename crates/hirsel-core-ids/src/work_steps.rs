@@ -196,6 +196,9 @@ pub mod table {
     pub const P384_VERIFY: Work = Work::per(6).with(8192);
     /// ML-DSA-65 verification: units are message bytes (absorbed into μ with SHAKE256).
     pub const MLDSA65_VERIFY: Work = Work::per(5).with(1024);
+    /// ML-DSA-65 hedged signing from the seed, the key expansion included:
+    /// units are message bytes.
+    pub const MLDSA65_SIGN: Work = Work::per(5).with(4096);
     /// RSA (PKCS#1 v1.5 or PSS) with SHA-256 verification, at the largest
     /// modulus admitted: units are message bytes.
     pub const RSA_VERIFY: Work = Work::per(8).with(2048);

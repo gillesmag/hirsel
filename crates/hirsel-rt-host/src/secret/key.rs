@@ -38,6 +38,8 @@ pub enum KeyOp<'a> {
         alg: SignAlg,
         random: u64,
         source: SigningRandom,
+        /// ML-DSA-65's `rnd`, drawn from a virtual Random before issue.
+        drawn: Option<[u8; 32]>,
         msg: &'a [u8],
     },
     Aead {
@@ -95,8 +97,12 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 key_wrap::salt(),
             ),
             KeyOp::Sign {
-                alg, source, msg, ..
-            } => key_wrap::sign(*alg, key, msg, *source),
+                alg,
+                source,
+                drawn,
+                msg,
+                ..
+            } => key_wrap::sign(*alg, key, msg, *source, *drawn),
             KeyOp::Public(alg) => hirsel_core_net::sign_key::public_key(*alg, key),
             KeyOp::Aead { input, len } => {
                 let buffer = &mut request.buffer;
@@ -333,12 +339,27 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
         } else {
             SigningRandom::Host
         };
-        if alg == SignAlg::P256 && source == SigningRandom::Virtual && key.origin.opaque() {
+        if matches!(alg, SignAlg::P256 | SignAlg::MlDsa65)
+            && source == SigningRandom::Virtual
+            && key.origin.opaque()
+        {
             return key_error(KEY_DENIED);
         }
         let msg_len = (*msg).len as u64;
         if !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[msg_len], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
+        }
+        // ML-DSA-65's `rnd` is one 32-byte draw of a virtual Random (TLS-8).
+        let mut drawn = None;
+        if alg.hedged() && source == SigningRandom::Virtual {
+            let handle = crate::entry::hirsel_core_capability_handle(context, random);
+            let mut rnd = [0; 32];
+            if crate::port::fill_virtual(&*provider, handle, &mut rnd).is_err() {
+                use hirsel_rt_kernel::cause::{BOUNDS, Cause};
+                hirsel_rt_kernel::causes::record(&mut *context, Cause::new(BOUNDS, site));
+                return hirsel_rt_kernel::provider::Outcome::CANCELLED;
+            }
+            drawn = Some(rnd);
         }
         #[cfg(feature = "record")]
         let random_id = if hirsel_rt_kernel::recording::owns(&*provider) {
@@ -354,6 +375,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
                 alg,
                 random: random_id,
                 source,
+                drawn,
                 msg: crate::tls::bytes(&*msg),
             },
         };
