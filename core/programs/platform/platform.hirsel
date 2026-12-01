@@ -31,8 +31,8 @@ pub type GroupRow: codec + send {
     recovery: Option[Recovery],
     store_id: Option[(u64, u64)],
     store_claim: Option[(u64, (u64, Bytes))],
-    // The claim fleet@1 moved this group here under (§14.12.2), empty if none: serving launches
-    // carry it as the move envelope until the group's Store is recorded past its expected pair.
+    // The `Permit` fleet@1 moved this group here under (§14.12.2) until a start records the
+    // Store past its pair, else empty; serving launches present it, then `start_claim`'s Continue.
     moved: Bytes,
     incarnation: u64,
     retiring: Option[Disposition],
@@ -487,8 +487,8 @@ fn bind_request(name: String, g: GroupRow) -> launcher.Request {
 fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
     candidate: Option[u64], witness: Option[u64]) -> launcher.Request {
     let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
-        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: clone(
-        g.moved)))
+        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: start_claim(g,
+        gen)))
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)

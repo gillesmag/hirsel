@@ -248,8 +248,9 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
 }
 
 /// Open `place` as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
-/// `Permit` it carries and under nothing else. A launch with an empty envelope, or one
-/// that is not a permit, opens nothing, so this host serves nothing of the Place.
+/// `Permit` or `Continue` claim it carries and under nothing else. A launch with an empty
+/// envelope, or one that carries `Adopt`, opens nothing, so this host serves nothing of
+/// the Place.
 pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
     place: u64, envelope: Bytes) -> Result[(), MoveError] waits {
     let Some(i) = slot(place) else {
@@ -258,7 +259,7 @@ pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock,
     let Some(auth) = envelope_claim(envelope) else {
         return Ok(())
     }
-    if auth.class != Permit {
+    if auth.class == Adopt {
         return Ok(())
     }
     claim_place(mut w, mut hub, clock, random, i, auth)

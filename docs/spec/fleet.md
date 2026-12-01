@@ -135,10 +135,16 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   the `store.ClaimAuth` codec), and the Fleet key's signature over `live.move_message`.
   The host's link endpoint passes it unread to the platform host as `MoveAsk`, and the
   host starts the group with that claim as the launch's move envelope and with no other
-  (RUNNER-SPEC §14.12.2). `live.worker_launch` is the same rule for a `live.Worker`: it
-  opens a Place under the `Permit` in a launch's envelope and opens nothing for an empty
-  one. Law `fleet_move_deposes_previous_holder` moves a deployed Place to a node that
-  runs a platform host and whose worker opens only through `worker_launch`. The controller changes a Place's holder only on a
+  (RUNNER-SPEC §14.12.2). Once a start has recorded the Store's pair past the permit's
+  expected one, the permit is consumed and is never presented again: every later start of
+  the group on that host (process restart, install candidate, recovery) carries
+  `Continue(expect = the recorded pair)`, and the Store copies the permit pair into the
+  new head's `ORIGIN`. `live.worker_launch` is the same rule for a `live.Worker`: it
+  opens a Place under the `Permit` or `Continue` in a launch's envelope and opens nothing
+  for an empty one. Law `fleet_move_deposes_previous_holder` moves a deployed Place to a
+  node that runs a platform host and whose worker opens only through `worker_launch`;
+  law `fleet_moved_place_restarts_under_continue` then restarts the Place there and serves
+  it under the host's `Continue`. The controller changes a Place's holder only on a
   `place_head` read of its own: a destination's word that it opened is a prompt to read,
   never evidence. The previous holder is told nothing. Its next commit is refused by the
   Store, or its own periodic head read names another pair, and it stops serving the

@@ -34,6 +34,8 @@ type MoveCluster {
     // Node 2's platform host, when it runs one. Worker 2 then opens a Place only under the
     // move envelope of a serving launch that host sent.
     host2: Option[platform.Host],
+    // The serving child node 2's host last started.
+    child2: Option[platform.launcher.Child],
     tasks: Tasks,
     port: u16,
     key: Secret,
@@ -178,7 +180,7 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
         20000000))
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, deliveries: take deliveries, orders1: list.new(), answer1: None,
-        w1: take w1, w2: take w2, host2: None, tasks, port: at.port, key: take key,
+        w1: take w1, w2: take w2, host2: None, child2: None, tasks, port: at.port, key: take key,
         bucket: take bucket, replies: list.new(), nonce: 0, pump_moves: true, offline1: false,
         spare_key: take spare_key, initial: take initial)
     let reported = host.mono_ns(clock)
@@ -326,7 +328,9 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                     }
                     for request in launches {
                         if let Start(launch) = request {
-                            if let ServingMode(_, serve) = launch.mode {
+                            if let ServingMode(gen, serve) = launch.mode {
+                                cl.child2 = Some(platform.launcher.Child(group: clone(launch.group),
+                                    role: Serving(gen)))
                                 result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
                                     random, place, serve.move_envelope))
                             }
@@ -589,6 +593,93 @@ fn fleet_move_deposes_previous_holder(network: Net, clock: Clock, random: Random
     check_acked(mut cl, clock, random, 1, acked)
     if head_of(cl, network, clock, random, 1) != head {
         fail("the refused commit changed the head")
+    }
+    move_done(take cl)
+}
+
+// The open a serving child reports to its host: the Store at `pair`, as the Runner reads it.
+fn opened_at(pair: fleet_kernel.move_kernel.HeadPair) -> runner.PlaceReady {
+    let store.Claim(holder: take holder, ..) = live.head_claim(pair)
+    let read = runner.PlaceRead(store_hi: 1u64, store_lo: 2u64, binding: list.new(), n_place: None,
+        prepared: list.new(), witness_present: false, claim: Some(runner.PlaceClaim(
+        epoch: pair.epoch, holder: take holder, attempt: list.new())))
+    let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, read))
+    runner.PlaceReady(version: 1u64, store_hi: 1u64, store_lo: 2u64, release: list.new(),
+        ready_ns: 0u64, read: take raw)
+}
+
+/// bug: After a move's first start consumed its `Permit`, the destination's platform host restarts the group with no claim, or with the consumed `Permit` again, so the moved Place is served by no host once its first process ends.
+/// oracle: FLT-2 and RUNNER-SPEC §14.12.2. Place 1, group `a`, moves to node 2 as in `fleet_move_deposes_previous_holder`, and node 2's host is told that the move's start opened the Store at the moved head. That child then exits 1, so the host starts the group again at once, and worker 2 restarts as a fresh process that opens the Place only under that launch's envelope. The bucket's head is then epoch 3 with an `ORIGIN` of class `Continue` whose permit pair is (2, the move's attempt), worker 2 holds that head, and the four (key, term) pairs acknowledged before the move read back from node 2 at epoch 3.
+@test
+fn fleet_moved_place_restarts_under_continue(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.w1.check_ns = 3600000000000
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let _ = seed_group(mut cl, clock, random, 1, "a")
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
+    }
+    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move did not settle from the head")
+    }
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the moved place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl.child2)
+    let Some(first) = started else {
+        fail("node 2's host started no serving child for the move")
+    }
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
+    // The first process ends, and worker 2 comes back as a fresh process.
+    cl.w2 = result.unwrap(live.open_worker(0, live.PLACES, cl.tasks, place_buckets(network, cl.port,
+        cl.key), 20000000))
+    let again = platform.event(mut h, Ended(clone(first), platform.launcher.End(status: Code(1i32),
+        report: None, readable: false)), now)
+    cl.host2 = Some(take h)
+    let mut restarted = false
+    for request in again {
+        if let Start(launch) = request {
+            if let ServingMode(_, serve) = launch.mode {
+                restarted = true
+                result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1,
+                    serve.move_envelope))
+            }
+        }
+    }
+    if !restarted {
+        fail("node 2's host did not start the group again after its child ended")
+    }
+    let Some(pair) = live.holding(cl.w2, 1) else {
+        fail("the moved Place was served by no host after its restart")
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail("the restarted head has no origin")
+    }
+    if pair.epoch != 3 || head.pair != pair || origin.class != Continue || origin.permit_epoch !=
+        2 || origin.permit_attempt != attempt {
+        fail("the restart did not continue the moved head under the move's permit")
+    }
+    for entry in acked {
+        let (key, term) = entry
+        let Found(take row) = place_ask(mut cl, clock, random, 1, OpRead(key), Some((2, 3)),
+            mut epochs) else {
+            fail("an acknowledged key is missing after the restart")
+        }
+        if row.term != term {
+            fail("an acknowledged key changed across the restart")
+        }
     }
     move_done(take cl)
 }

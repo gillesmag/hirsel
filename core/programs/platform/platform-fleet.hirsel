@@ -248,6 +248,30 @@ fn permit_epoch(claim: Bytes) -> Option[u64] {
     }
 }
 
+// The claim a serving start of `g` at `gen` opens the group's Store under, as its move
+// envelope (fleet.md FLT-2, RUNNER-SPEC §14.6). While the move's `Permit` can still apply
+// it is that `Permit`. Once a start has recorded the Store's pair on this host, the
+// permit is consumed and every later start (restart, install candidate, recovery) is a
+// same-host `Continue` that expects that pair; the Store copies the permit pair into the
+// new head's ORIGIN. Its attempt is the start's recording ID, unique to the start and
+// the same when the host sends that start again. A group with no recorded pair gets an
+// empty envelope.
+fn start_claim(g: GroupRow, gen: u64) -> Bytes {
+    if list.len(g.moved) != 0u64 {
+        return clone(g.moved)
+    }
+    let recorded: Option[(u64, (u64, Bytes))] = clone(g.store_claim)
+    let Some((_, (epoch, take holder))) = take recorded else {
+        return list.new()
+    }
+    let auth = store.ClaimAuth(expect: Some(store.Claim(epoch, holder: take holder)),
+        attempt: recording_id(g.incarnation, gen), class: Continue)
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = std.codec.encode(codec, mut raw, auth)
+    take raw
+}
+
 // A signed move of a group to this node (§14.12.2, fleet.md FLT-2): an assignment that
 // carries the `Permit` claim under which this node opens the group's Store. It is verified,
 // bound and floored as `assign` is, over `move_message`. The claim commits on the group's
