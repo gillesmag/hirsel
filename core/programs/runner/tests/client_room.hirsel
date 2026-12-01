@@ -121,10 +121,10 @@ fn room_status_parts(out: Stdout) waits {
 }
 
 pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
-    out: Stdout) -> Result[(), Exit] waits {
+    out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
     launch_server(args, clock, code.describe(room_sdk_entries), code.describe(empty_schema),
         scoped fn() -> Result[(), Exit] waits {
-        let mut initial = room_law_settings(clock, random, tasks, net, true)
+        let mut initial = room_law_settings(clock, random, tasks, net, true, trace_sink)
         initial.place = code.describe(room_sdk_entries)
         let running = result.unwrap(fixture.start(take initial, 5000u64))
         let dial = client_dial(tasks, net, clock, random, running)
@@ -142,7 +142,7 @@ pub fn room_sdk_main(args: Args, clock: Clock, random: Random, tasks: Tasks, net
         room_exchange(clock, mut membership)
         let _ = room_client.leave(take membership)
         let _ = result.unwrap(fixture.end(take running, 5000u64))
-        room_sdk_renew(clock, random, tasks, net, input, out)
+        room_sdk_renew(clock, random, tasks, net, input, out, trace_sink)
         Ok(())
     })
 }
@@ -252,9 +252,9 @@ fn sdk_source_ends(tasks: Tasks, net: Net, clock: Clock, random: Random, keys: L
     }
 }
 
-fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin,
-    out: Stdout) waits {
-    let mut settings = room_law_settings(clock, random, tasks, net, true)
+fn room_sdk_renew(clock: Clock, random: Random, tasks: Tasks, net: Net, input: Stdin, out: Stdout,
+    trace_sink: Telemetry) waits {
+    let mut settings = room_law_settings(clock, random, tasks, net, true, trace_sink)
     settings.place = code.describe(room_sdk_entries)
     settings.wire = Some(wire(code.describe(sdk_bind), 4096u64, DEFAULT_STEPS))
     settings.grants = Some(ingress_fixture.bind_grants())

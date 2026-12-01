@@ -49,7 +49,7 @@ def main():
         command = [compiler, 'build', *package, '--source-core', '--source-std',
                    '--runtime', runtime, '--store', work / 'store',
                    '--set', 'build.root_limit=1342177280', '-o', executable]
-        for capability in ('Tasks', 'Stdout', 'Stdin', 'Clock', 'Random',
+        for capability in ('Tasks', 'Stdout', 'Stdin', 'Clock', 'Random', 'Telemetry',
                            'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 1-65535'):
             command.extend(['--grant', capability])
         subprocess.run(command, cwd=work, check=True)
