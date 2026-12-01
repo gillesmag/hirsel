@@ -148,9 +148,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 5219,
-    "raise_revision": 16,
-    "reason": "launcher-pack-host-3818"
+    "lines": 5084,
+    "raise_revision": 17,
+    "reason": "telemetry-t1-sink-9026"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
     "lines": 1707,
@@ -166,9 +166,9 @@
     "lines": 1168
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 3216,
-    "raise_revision": 12,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 2892,
+    "raise_revision": 13,
+    "reason": "telemetry-t1-sink-9026"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
     "lines": 2875,
@@ -255,9 +255,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2351,
-    "raise_revision": 15,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 2173,
+    "raise_revision": 16,
+    "reason": "telemetry-t1-sink-9026"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
     "lines": 1842,
@@ -384,9 +384,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 2520,
-    "raise_revision": 8,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 2266,
+    "raise_revision": 9,
+    "reason": "telemetry-t1-sink-9026"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
     "lines": 1148,

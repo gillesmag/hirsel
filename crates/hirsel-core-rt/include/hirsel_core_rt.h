@@ -116,6 +116,14 @@ uint64_t hirsel_core_crc64nvme(uint64_t crc, const uint8_t *data, uint64_t len);
 uint32_t hirsel_core_crc32c_combine(uint32_t a, uint32_t b, uint64_t len_b);
 uint64_t hirsel_core_crc64nvme_combine(uint64_t a, uint64_t b, uint64_t len_b);
 
+/* The telemetry sink of the executing unit (TEL-1). Each returns nothing and
+   never fails; without an attached reader each is one load and a return.
+   data is read for len bytes and may be null when len is 0. */
+void hirsel_core_telemetry_emit(uint32_t name, const uint8_t *data, uint64_t len);
+void hirsel_core_telemetry_open(uint64_t span);
+void hirsel_core_telemetry_close(uint64_t span, uint32_t name, const uint8_t *data, uint64_t len);
+void hirsel_core_telemetry_add(uint32_t cell, uint64_t n);
+
 /* Signature verification. Returns 1 for a valid signature, 0 otherwise.
    Empty ranges are never read. No context or failure status. */
 uint64_t hirsel_core_ed25519_verify(const uint8_t *key, uint64_t key_len,

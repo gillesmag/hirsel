@@ -26,6 +26,7 @@ mod shared_runtime;
 mod startup;
 mod stdin_secret;
 mod target_unsupported;
+mod telemetry;
 mod tls_result;
 mod udp_runtime;
 mod until;

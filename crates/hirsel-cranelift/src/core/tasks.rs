@@ -626,6 +626,22 @@ impl Function<'_, '_, '_> {
                     self.c_call(hirsel_core_crc32c_combine, &[W, W, U], &[W], &args[..3])?[0];
                 1
             }
+            RtOp::TelemetryEmit => {
+                self.c_call(hirsel_core_telemetry_emit, &[W, P, U], &[], &args[..3])?;
+                0
+            }
+            RtOp::TelemetryOpen => {
+                self.c_call(hirsel_core_telemetry_open, &[U], &[], &args[..1])?;
+                0
+            }
+            RtOp::TelemetryClose => {
+                self.c_call(hirsel_core_telemetry_close, &[U, W, P, U], &[], &args[..4])?;
+                0
+            }
+            RtOp::TelemetryAdd => {
+                self.c_call(hirsel_core_telemetry_add, &[W, U], &[], &args[..2])?;
+                0
+            }
             RtOp::Crc64NvmeCombine => {
                 outputs[0] =
                     self.c_call(hirsel_core_crc64nvme_combine, &[U, U, U], &[U], &args[..3])?[0];

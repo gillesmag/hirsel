@@ -1,0 +1,184 @@
+use super::*;
+
+fn config(ring_bytes: u32) -> Config {
+    Config {
+        units: 0,
+        tied: 0,
+        ring_bytes,
+        open_spans: 8,
+        counters: 4,
+        histograms: 4,
+    }
+}
+
+struct Emitted {
+    name: u32,
+    stamp: u64,
+    body: Vec<u8>,
+}
+
+fn failed(name: u32) -> usize {
+    usize::from(name & FAILED != 0)
+}
+
+/// Drain the sink against the emitted sequence. Each admitted record is the next
+/// emitted one, except that a `Loss` names exactly the records skipped before it.
+fn drain(sink: &Sink, emitted: &[Emitted], next: &mut usize) {
+    let mut after_loss = false;
+    sink.drain(|record| match record {
+        Record::Loss(loss) => {
+            assert!(!after_loss, "one Loss precedes the next admitted record");
+            after_loss = true;
+            let count = (loss.dropped[0] + loss.dropped[1]) as usize;
+            assert_ne!(count, 0);
+            let skipped = &emitted[*next..*next + count];
+            let mut dropped = [0; 2];
+            for record in skipped {
+                dropped[failed(record.name)] += 1;
+            }
+            assert_eq!(loss.dropped, dropped);
+            assert_eq!(loss.first, skipped[0].stamp);
+            assert_eq!(loss.last, skipped[count - 1].stamp);
+            *next += count;
+        }
+        Record::Event { name, stamp, body } => {
+            after_loss = false;
+            let expected = &emitted[*next];
+            assert_eq!(
+                (name, stamp, body),
+                (expected.name, expected.stamp, &expected.body[..])
+            );
+            *next += 1;
+        }
+        Record::Span { .. } => panic!("no span was closed"),
+    });
+    assert!(
+        !after_loss,
+        "a Loss is written only before an admitted record"
+    );
+}
+
+/// L7: for any sequence and ring size, admitted records and `Loss` counts sum to
+/// the records emitted, and every counter is the sum of its adds.
+#[test]
+fn ring_accounts_for_every_record_and_cell_add() {
+    for seed in 1..=96u64 {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let sink = Sink::new(config(8 << (seed % 10))).unwrap();
+        let mut emitted = Vec::new();
+        let mut next = 0;
+        let mut sums = [0u64; 4];
+        let mut past = 0;
+        for step in 0..3000 {
+            let r = random();
+            match r % 16 {
+                0..=11 => {
+                    let name = (r >> 8) as u32 & (FAILED | 0xff);
+                    // Some bodies are longer than a record may hold.
+                    let body: Vec<u8> = (0..(r >> 40) % 250)
+                        .map(|i| (r >> (i % 56)) as u8)
+                        .collect();
+                    sink.emit(name, &body, step);
+                    emitted.push(Emitted {
+                        name,
+                        stamp: step,
+                        body,
+                    });
+                }
+                12..=13 => {
+                    let (cell, n) = ((r >> 8) % 6, r >> 16);
+                    sink.add(cell as u32, n);
+                    match sums.get_mut(cell as usize) {
+                        Some(sum) => *sum = sum.wrapping_add(n),
+                        None => past += 1,
+                    }
+                }
+                _ => drain(&sink, &emitted, &mut next),
+            }
+        }
+        drain(&sink, &emitted, &mut next);
+        let mut dropped = [0; 2];
+        for record in &emitted[next..] {
+            dropped[failed(record.name)] += 1;
+        }
+        assert_eq!(sink.unreported().dropped, dropped, "seed {seed}");
+        for (cell, sum) in sums.into_iter().enumerate() {
+            assert_eq!(sink.counter(cell as u32), Some(sum), "seed {seed}");
+        }
+        assert_eq!(sink.cell_lost(), past, "seed {seed}");
+    }
+}
+
+/// A flood of ordinary records leaves the ring's top eighth to a failed one.
+#[test]
+fn failed_record_survives_a_flood_of_ordinary_ones() {
+    // 64 words. Each record takes three, so the lower 56 words hold 18 of them
+    // and the Loss (6 words) with the failed record (3) fits the 10 left.
+    let sink = Sink::new(config(512)).unwrap();
+    for stamp in 0..100 {
+        sink.emit(1, &[0; 8], stamp);
+    }
+    sink.emit(FAILED | 2, &[7; 8], 100);
+    let mut names = Vec::new();
+    let mut lost = 0;
+    sink.drain(|record| match record {
+        Record::Event { name, .. } => names.push(name),
+        Record::Loss(loss) => lost += loss.dropped[0],
+        Record::Span { .. } => unreachable!(),
+    });
+    let mut expected = vec![1; 18];
+    expected.push(FAILED | 2);
+    assert_eq!(names, expected);
+    assert_eq!(lost, 82);
+}
+
+/// `close` reports both stamps and feeds the name's histogram from them. A span
+/// the table had no room for closes without a start and feeds nothing.
+#[test]
+fn close_measures_a_span_from_its_open_stamp() {
+    let sink = Sink::new(config(4096)).unwrap();
+    for span in 1..=9 {
+        sink.open(span, 100 * span);
+    }
+    assert_eq!(sink.open_lost(), 1);
+    // 164 - 100 = 64 ns, in (32, 64]: OTLP index 5, bucket 6.
+    sink.close(1, 3, b"ok", 164);
+    sink.close(9, 3, b"", 5000);
+    // Closing freed a slot, and a reopened span keeps its later start.
+    sink.open(9, 6000);
+    sink.open(9, 6001);
+    sink.close(9, FAILED | 3, b"", 6001);
+    sink.close(77, 9, b"", 7000);
+    let mut spans = Vec::new();
+    sink.drain(|record| match record {
+        Record::Span {
+            name,
+            start,
+            end,
+            body,
+        } => spans.push((name, start, end, body.to_vec())),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(
+        spans,
+        [
+            (3, Some(100), 164, b"ok".to_vec()),
+            (3, None, 5000, vec![]),
+            (FAILED | 3, Some(6001), 6001, vec![]),
+            (9, None, 7000, vec![]),
+        ]
+    );
+    let histogram = sink.histogram(3).unwrap();
+    let mut buckets = [0; BUCKETS];
+    buckets[6] = 1;
+    assert_eq!((histogram.sum, histogram.zero), (64, 1));
+    assert_eq!(histogram.buckets, buckets);
+    assert_eq!(sink.cell_lost(), 0);
+    assert_eq!(sink.open_lost(), 1);
+}

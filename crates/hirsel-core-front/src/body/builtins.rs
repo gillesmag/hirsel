@@ -76,6 +76,10 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("check", "xxh3_stripe" | "xxh3_stripes") => (0, 4),
         ("crc32c" | "crc64nvme", "update") => (0, 2),
         ("crc32c" | "crc64nvme", "combine") => (0, 3),
+        ("telemetry", "emit") => (1, 3),
+        ("telemetry", "open") => (0, 2),
+        ("telemetry", "close") => (1, 4),
+        ("telemetry", "add") => (0, 3),
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),
         ("sha256" | "sha512", "blocks") | ("sha1" | "sha256" | "sha512", "compress") => (0, 4),
         ("argon2", "id") => (0, 7),
@@ -299,6 +303,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 ];
                 return Some(Some(self.runtime_row(op, &args, n)?[0]));
             }
+        }
+        if module == ["telemetry"] {
+            self.telemetry(f, name, types, vals, n)?;
+            return Some(None);
         }
         if module == ["sha1"] && name == "blocks" {
             return Some(self.sha1_blocks(vals[0]?, vals[1]?, n));

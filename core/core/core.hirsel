@@ -113,6 +113,9 @@ pub opaque type Net
 
 pub opaque type Clock
 
+// The telemetry sink of the executing unit (module `telemetry`).
+pub opaque type Telemetry
+
 pub opaque type Random
 
 pub opaque type Stdout

@@ -1,0 +1,35 @@
+// Module `telemetry`: the runtime's telemetry sink (TEL-1..9). Each operation
+// writes to fixed host memory owned by the executing unit and outside every
+// program budget. It returns `()` whatever happened: a full ring, a full span
+// table and an absent sink all look the same to the program. It takes no step,
+// admits nothing, never waits and never fails.
+
+// A registered name. `id` is below 2^31; the top bit marks a record that
+// reports a failed status, which the ring admits into its reserved eighth.
+pub type Name {
+    id: u32
+}
+
+// A span's eight identifying bytes as one word. Zero names no span.
+pub type SpanId {
+    id: u64
+}
+
+// A counter, numbered by its owner in registration order.
+pub type Cell {
+    index: u32
+}
+
+// Append one record named name holding the bytes of e. A record that does not
+// fit is dropped and counted.
+pub fn emit[E: plain](t: Telemetry, name: Name, e: E) noalloc
+
+// Stamp the start of span. A full table counts the loss.
+pub fn open(t: Telemetry, span: SpanId) noalloc
+
+// Finish span: append one record holding both stamps and the bytes of e, and
+// add the duration to the latency histogram of name.
+pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
+
+// Add n to cell, wrapping. An index past the sink's bound is counted.
+pub fn add(t: Telemetry, cell: Cell, n: u64) noalloc

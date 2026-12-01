@@ -4015,6 +4015,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             RtOp::Argon2id => return self.argon2id(t, a),
             RtOp::Crc32cCombine => vec![crc_combine::<32>(a[0], a[1], a[2], 0x82f63b78)],
+            // The evaluator attaches no sink, so every row is the unconfigured return.
+            RtOp::TelemetryEmit
+            | RtOp::TelemetryOpen
+            | RtOp::TelemetryClose
+            | RtOp::TelemetryAdd => vec![],
             RtOp::Crc64NvmeCombine => vec![crc_combine::<64>(a[0], a[1], a[2], 0x9a6c9329ac4bc9b5)],
             RtOp::Ed25519Verify
             | RtOp::P256Verify

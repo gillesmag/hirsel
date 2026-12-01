@@ -138,6 +138,10 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::RunnerQuery { .. }
         | RtOp::RunnerFencedAttempt { .. }
         | RtOp::ServingFields { .. }
+        | RtOp::TelemetryEmit
+        | RtOp::TelemetryOpen
+        | RtOp::TelemetryClose
+        | RtOp::TelemetryAdd
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession

@@ -1,0 +1,33 @@
+//! The four telemetry rows: plain C calls that return nothing.
+
+use super::*;
+use hirsel_core_ids::native_import::*;
+
+impl FunctionEmitter<'_> {
+    pub(in crate::core) fn telemetry(&mut self, op: RtOp, args: &[Value]) -> Option<Vec<Value>> {
+        let name = |v: &Value| arg(Type::I32, v.clone());
+        let p = |v: &Value| ptr(v.clone());
+        let u = |v: &Value| word(v.clone());
+        Some(match op {
+            RtOp::TelemetryEmit => self.native_call(
+                hirsel_core_telemetry_emit,
+                &[],
+                &[name(&args[0]), p(&args[1]), u(&args[2])],
+            ),
+            RtOp::TelemetryOpen => {
+                self.native_call(hirsel_core_telemetry_open, &[], &[u(&args[0])])
+            }
+            RtOp::TelemetryClose => self.native_call(
+                hirsel_core_telemetry_close,
+                &[],
+                &[u(&args[0]), name(&args[1]), p(&args[2]), u(&args[3])],
+            ),
+            RtOp::TelemetryAdd => self.native_call(
+                hirsel_core_telemetry_add,
+                &[],
+                &[name(&args[0]), u(&args[1])],
+            ),
+            _ => return None,
+        })
+    }
+}

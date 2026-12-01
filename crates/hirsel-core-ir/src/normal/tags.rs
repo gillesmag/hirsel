@@ -500,6 +500,10 @@ tags!(RtOp {
     128 => AdoptBindings { output },
     129 => ReleaseBindings,
     130 => TryJoin { r },
+    131 => TelemetryEmit,
+    132 => TelemetryOpen,
+    133 => TelemetryClose,
+    134 => TelemetryAdd,
 });
 
 tags!(Wait {

@@ -1,4 +1,6 @@
 use super::{HostOp, Loan, Param, PlaceTy, Scalar, Signature, Ty, TypeId};
+mod wait;
+pub use wait::Wait;
 
 /// Engine operations a call can name. Rows are in the crate docs;
 /// a `take` argument is passed by address and is the callee's only after the
@@ -245,6 +247,14 @@ pub enum RtOp {
     Crc32cCombine,
     /// Concatenate finalized CRC-64/NVME checksums.
     Crc64NvmeCombine,
+    /// Append one telemetry record to the executing unit's ring (TEL-1).
+    TelemetryEmit,
+    /// Stamp the start of a span in the executing unit's open-span table.
+    TelemetryOpen,
+    /// Finish a span: one record with both stamps, and its latency sample.
+    TelemetryClose,
+    /// Add to one of the executing unit's telemetry counters.
+    TelemetryAdd,
     /// Verify a pure Ed25519 signature over a message.
     Ed25519Verify,
     /// Verify a fixed-width P-256 ECDSA signature over a message with SHA-256.
@@ -479,6 +489,10 @@ impl RtOp {
     /// | `crc64nvme` | `crc: u64`, `data: ptr`, `len: u64` | `u64`: updated CRC-64/NVME |
     /// | `crc32c_combine` | `a: u32`, `b: u32`, `len_b: u64` | `u32`: concatenated CRC-32C |
     /// | `crc64nvme_combine` | `a: u64`, `b: u64`, `len_b: u64` | `u64`: concatenated CRC-64/NVME |
+    /// | `telemetry_emit` | `name: u32`, `data: ptr`, `len: u64` | |
+    /// | `telemetry_open` | `span: u64` | |
+    /// | `telemetry_close` | `span: u64`, `name: u32`, `data: ptr`, `len: u64` | |
+    /// | `telemetry_add` | `cell: u32`, `n: u64` | |
     /// | `ed25519_verify`, `p256_verify`, `p256_verify_der`, `p384_verify`, `p384_verify_der` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
     /// | `rsa_verify_pkcs1_sha256`, `rsa_verify_pss_sha256` | modulus, exponent, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
     /// | `cause_next` | cell `ptr` | `ptr`: the next cell, null after the last |
@@ -606,6 +620,13 @@ impl RtOp {
                 (vec![V(u32_), V(u32_), V(u64_)], vec![u32_])
             }
             RtOp::Crc64NvmeCombine => (vec![V(u64_), V(u64_), V(u64_)], vec![u64_]),
+            RtOp::TelemetryEmit => (vec![V(Ty::Scalar(Scalar::U32)), V(p), V(u64_)], vec![]),
+            RtOp::TelemetryOpen => (vec![V(u64_)], vec![]),
+            RtOp::TelemetryClose => (
+                vec![V(u64_), V(Ty::Scalar(Scalar::U32)), V(p), V(u64_)],
+                vec![],
+            ),
+            RtOp::TelemetryAdd => (vec![V(Ty::Scalar(Scalar::U32)), V(u64_)], vec![]),
             RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer
@@ -887,6 +908,10 @@ impl RtOp {
             | RtOp::Crc64Nvme
             | RtOp::Crc32cCombine
             | RtOp::Crc64NvmeCombine
+            | RtOp::TelemetryEmit
+            | RtOp::TelemetryOpen
+            | RtOp::TelemetryClose
+            | RtOp::TelemetryAdd
             | RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer
@@ -968,45 +993,5 @@ impl RtOp {
                     | RtOp::Flow(_)
             )
             || matches!(self, RtOp::Host(_) | RtOp::Returnable(_))
-    }
-}
-
-/// The waits with a returnable row ([`RtOp::Returnable`]), each the stackful
-/// row [`Wait::row`] with the child word in front.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Wait {
-    /// An owned provider wait (one with [`HostOp::returnable_symbol`]).
-    Host(HostOp),
-    Join {
-        r: TypeId,
-    },
-    ConnSend {
-        item: TypeId,
-    },
-    ConnReceive {
-        item: TypeId,
-    },
-}
-
-impl Wait {
-    /// The stackful row this wait wraps.
-    pub fn row(self) -> RtOp {
-        match self {
-            Wait::Host(op) => RtOp::Host(op),
-            Wait::Join { r } => RtOp::Join { r },
-            Wait::ConnSend { item } => RtOp::ConnSend { item },
-            Wait::ConnReceive { item } => RtOp::ConnReceive { item },
-        }
-    }
-
-    /// The returnable wait of a stackful row, if it has one.
-    pub fn of(row: RtOp) -> Option<Wait> {
-        Some(match row {
-            RtOp::Host(op) if op.returnable_symbol().is_some() => Wait::Host(op),
-            RtOp::Join { r } => Wait::Join { r },
-            RtOp::ConnSend { item } => Wait::ConnSend { item },
-            RtOp::ConnReceive { item } => Wait::ConnReceive { item },
-            _ => return None,
-        })
     }
 }

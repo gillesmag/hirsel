@@ -224,6 +224,10 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                             | RtOp::CompareBytes
                             | RtOp::Crc32c
                             | RtOp::Crc64Nvme
+                            | RtOp::TelemetryEmit
+                            | RtOp::TelemetryOpen
+                            | RtOp::TelemetryClose
+                            | RtOp::TelemetryAdd
                             | RtOp::Sha1Blocks
                             | RtOp::Sha1Compress
                             | RtOp::Sha256Blocks

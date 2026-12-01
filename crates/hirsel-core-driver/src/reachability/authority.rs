@@ -145,6 +145,10 @@ impl Node {
             | RtOp::Crc64Nvme
             | RtOp::Crc32cCombine
             | RtOp::Crc64NvmeCombine
+            | RtOp::TelemetryEmit
+            | RtOp::TelemetryOpen
+            | RtOp::TelemetryClose
+            | RtOp::TelemetryAdd
             | RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer

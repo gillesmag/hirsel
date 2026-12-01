@@ -76,6 +76,7 @@ pub mod stack_guard;
 pub mod steps;
 pub mod task_heap;
 pub mod tasks;
+pub mod telemetry;
 pub mod unit;
 pub mod units;
 pub mod units_lang;

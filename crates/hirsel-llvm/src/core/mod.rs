@@ -62,6 +62,7 @@ mod storage;
 mod target_tests;
 mod task_entry;
 mod tasks;
+mod telemetry;
 mod test_entries;
 pub use test_entries::*;
 #[cfg(all(test, not(hirsel_lazy_core)))]

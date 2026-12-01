@@ -70,6 +70,10 @@ mod functions {
     pub(super) use hirsel_rt_kernel::steps::*;
     pub(super) use hirsel_rt_kernel::tasks::frame::*;
     pub(super) use hirsel_rt_kernel::tasks::*;
+    pub(super) use hirsel_rt_kernel::telemetry::{
+        hirsel_core_telemetry_add, hirsel_core_telemetry_close, hirsel_core_telemetry_emit,
+        hirsel_core_telemetry_open,
+    };
     pub(super) use hirsel_rt_kernel::units_lang::*;
     pub(super) use libc::{memcmp, memcpy, memmove, memset};
 

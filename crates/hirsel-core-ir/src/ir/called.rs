@@ -145,6 +145,10 @@ fn no_callback(op: RtOp) -> bool {
             | Crc64Nvme
             | Crc32cCombine
             | Crc64NvmeCombine
+            | TelemetryEmit
+            | TelemetryOpen
+            | TelemetryClose
+            | TelemetryAdd
             | CauseNext
             | CauseValue
             | IsolateEnter
