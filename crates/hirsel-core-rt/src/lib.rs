@@ -124,6 +124,8 @@ mod unix_join_tests;
 mod unix_race_tests;
 
 #[cfg(test)]
+mod tasks_drop_tests;
+#[cfg(test)]
 mod tasks_tests;
 
 #[cfg(test)]

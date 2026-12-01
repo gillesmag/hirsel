@@ -390,6 +390,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
             },
         },
         failed: 0,
+        spawn_site: 0,
         record: None,
         frame: continuation.frame,
         stackless: false,

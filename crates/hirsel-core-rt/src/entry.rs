@@ -163,6 +163,17 @@ pub use crate::runner_bindings::ServingExecution;
 pub(crate) unsafe fn launch_host<'a>(
     run: *const Config,
 ) -> Option<&'a (std::sync::Arc<ServingStartup>, InstallServing)> {
+    unsafe { os_process(run)?.host.as_ref() }
+}
+
+/// The OS launcher's bound source table, or null for any other run.
+pub(crate) unsafe fn host_sources(
+    run: *const Config,
+) -> *const hirsel_rt_kernel::abi_sites::SourceTable {
+    unsafe { os_process(run) }.map_or(std::ptr::null(), |process| process.sources)
+}
+
+unsafe fn os_process<'a>(run: *const Config) -> Option<&'a OsProcess> {
     let run = unsafe { run.as_ref()? };
     let writer = run.describe_output?;
     if !std::ptr::fn_addr_eq(
@@ -171,7 +182,7 @@ pub(crate) unsafe fn launch_host<'a>(
     ) {
         return None;
     }
-    unsafe { run.state.cast::<OsProcess>().as_ref()?.host.as_ref() }
+    unsafe { run.state.cast::<OsProcess>().as_ref() }
 }
 
 #[repr(C)]

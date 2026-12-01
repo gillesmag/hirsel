@@ -139,6 +139,8 @@ pub struct Task {
     pub storage_layout: Layout,
     pub layout: TaskLayout,
     pub failed: u8,
+    /// The spawn's source site word, which names a dropped failure's task.
+    pub spawn_site: u64,
     pub record: Option<abi::ChildRecord>,
     /// The returnable form's frame record: the owned operation state and the
     /// represented frames, at one address from the first call until the end.
@@ -2740,6 +2742,7 @@ unsafe fn spawn_in(
             storage_layout: storage.layout,
             layout,
             failed: 0,
+            spawn_site: 0,
             record: Some(abi::ChildRecord::new(record)),
             frame: None,
             stackless: false,
@@ -2827,7 +2830,7 @@ unsafe fn spawn_committed(
     input: *mut u8,
     body: Body,
     layout: TaskLayout,
-    _site: u64,
+    site: u64,
     stack: &mut Option<Stack>,
 ) -> Spawn {
     // SAFETY: the caller passes its generated operands through unchanged.
@@ -2844,6 +2847,9 @@ unsafe fn spawn_committed(
         );
         #[cfg(not(feature = "record"))]
         let spawned = spawn_in(stack, context, bytes, input, body, layout);
+        if !spawned.task.is_null() {
+            (*TaskHandle::mounted(spawned.task)).spawn_site = site;
+        }
         Spawn {
             task: spawned.task,
             available: spawned.available,
@@ -3000,110 +3006,9 @@ unsafe fn join<const REC: bool>(
         Some(joined(task, handle, result))
     }
 }
-/// Cancel the task and wait for it to end, under shielding; its result (if it
-/// succeeded) is then this cleanup's alone.
-unsafe fn abandon_begin(
-    context: *mut Context,
-    handle: *mut TaskHandle,
-) -> *mut crate::counted::Holder {
-    // SAFETY: the parent retains task while blocked; cancellation shielding is lexical.
-    unsafe {
-        (*context).cancel_shield += 1;
-        hirsel_core_cancel(context, handle);
-        let task = loop {
-            before_commit();
-            let task = TaskHandle::mounted(handle);
-            if (*task).state == State::Ended {
-                break task;
-            }
-            park(
-                Task::joiners(task),
-                #[cfg(feature = "prof")]
-                (Reason::Join, (*task).running.id),
-            );
-        };
-        event(JOIN, (*task).running.id, 2);
-        let task = TaskHandle::mounted(handle);
-        (*task).cursor = 0;
-        (*task).holder.as_mut_ptr()
-    }
-}
-/// Clean the result, if any, then drop the child's cause chain and retire it.
-unsafe fn abandon_step(
-    context: *mut Context,
-    holder: *mut crate::counted::Holder,
-    list: *mut crate::counted::Worklist,
-) -> bool {
-    // SAFETY: the frame is the ended task's, whose sole handle is being consumed.
-    unsafe {
-        let task = holder
-            .cast::<u8>()
-            .sub(std::mem::offset_of!(Task, holder))
-            .cast::<Task>();
-        if (*task).failed == 0
-            && let Some(clean) = (*task).layout.result.clean
-            && !clean(context, (*task).result, &mut (*task).cursor, list)
-        {
-            return false;
-        }
-        let causes: Causes = std::mem::take(&mut (*(*task).running.context).causes);
-        drop(causes);
-        retire(task);
-        (*context).cancel_shield -= 1;
-        true
-    }
-}
-/// # Safety
-/// Transfer the sole live handle. This cleanup shields cancellation, cancels and
-/// waits, then cleans any result or drops its complete cause chain, without admission.
-pub unsafe fn abandon(context: *mut Context, task: *mut TaskHandle) -> u8 {
-    if crate::units_lang::is_helper(task) {
-        // SAFETY: the caller transfers the helper's handle.
-        return unsafe { crate::units_lang::abandon(context, task) };
-    }
-    // SAFETY: as abandon_begin; the drain runs the cleanup to its end.
-    unsafe {
-        let holder = abandon_begin(context, task);
-        u8::from(crate::counted::drain_holder(
-            context,
-            holder,
-            abandon_step,
-            0,
-        ))
-    }
-}
-/// # Safety
-/// Same ownership contract as abandon.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_task_drop(context: *mut Context, task: *mut TaskHandle) -> u8 {
-    // SAFETY: emitter transfers one unjoined handle for structured cleanup.
-    unsafe { abandon(context, task) }
-}
-/// Abandon the task inside a running drain: wait for it to end, then hand its
-/// cleanup over at `point`. Always stages, so always returns true.
-/// # Safety
-/// As abandon; `list` is the running drain's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_task_release(
-    context: *mut Context,
-    task: *mut TaskHandle,
-    list: *mut crate::counted::Worklist,
-    point: u64,
-) -> bool {
-    if crate::units_lang::is_helper(task) {
-        // SAFETY: as abandon; a helper's result owns no cleanup to stage.
-        unsafe { crate::units_lang::abandon(context, task) };
-        return true;
-    }
-    // SAFETY: as abandon.
-    unsafe {
-        let holder = abandon_begin(context, task);
-        (*list).stage_holder(holder, abandon_step, point);
-        true
-    }
-}
-
 pub mod channel_clock;
+pub mod dropped;
+pub use dropped::{abandon, hirsel_core_task_drop, hirsel_core_task_release};
 mod try_join;
 use try_join::joined;
 pub use try_join::{TryJoin, hirsel_core_try_join};

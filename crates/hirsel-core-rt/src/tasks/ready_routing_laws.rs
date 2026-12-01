@@ -146,6 +146,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                         result: layout,
                     },
                     failed: 0,
+                    spawn_site: 0,
                     record: None,
                     frame: None,
                     stackless: false,

@@ -111,3 +111,33 @@ pub unsafe fn format_cell(
     // SAFETY: `cell` pins its message and `sources` is live for this call.
     unsafe { format_cause(cell.cause(), sources) }
 }
+
+/// The kernel's line for a failed task whose handle is dropped unjoined
+/// (`tasks::dropped`): its spawn site, then each cause, with the run's sources.
+/// # Safety
+/// `run` and `site_owner` are the dropping task's; every cell pins its owner.
+#[cold]
+pub(crate) unsafe fn format_dropped(
+    run: *const hirsel_rt_kernel::process::Config,
+    site_owner: *const hirsel_rt_kernel::cause_data::CauseData,
+    spawn_site: u64,
+    causes: &hirsel_rt_kernel::causes::Causes,
+) -> String {
+    // SAFETY: the run pins its source tables and the site owner its own.
+    unsafe {
+        let host = crate::entry::host_sources(run);
+        let sources = if site_owner.is_null() {
+            host
+        } else {
+            (*site_owner).source_table()
+        };
+        let spawned = format_site(spawn_site, sources).unwrap_or_else(|| spawn_site.to_string());
+        let mut line = format!("dropped task spawned at {spawned} failed:");
+        for cell in causes.iter_cells() {
+            line.push(' ');
+            line.push_str(&format_cell(cell, host));
+        }
+        line.push('\n');
+        line
+    }
+}
