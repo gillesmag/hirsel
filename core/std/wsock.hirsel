@@ -815,15 +815,16 @@ pub type Connected: send {
     timers: Timers
 }
 
-/// Client handshake on a connected stream's halves through `websocket.open`:
-/// GET /hirsel offering hirsel.8 and the revision-neutral hirsel, with a host.random
-/// challenge. The server must select one of them; a server on another revision selects
-/// hirsel and closes 4405, which the first read reports. Plain TCP passes `net.split` of its socket; `wss://` passes the
+/// Client handshake on a connected stream's halves through `websocket.open`: GET
+/// `target` (a Place's `/hirsel`, or `/place/<key>/hirsel` through a Front) offering
+/// hirsel.8 and the revision-neutral hirsel, with a host.random challenge. The server
+/// must select one of them; a server on another revision selects hirsel and closes 4405,
+/// which the first read reports. Plain TCP passes `net.split` of its socket; `wss://` passes the
 /// halves `tls.connect` returns. A bounded response's tail becomes the first frame input.
 /// A 4xx or 5xx answer is `Http` with its status, other failed openings `Http(400)`,
 /// or `Http(431)` for a response head over http1.HEAD_MAX.
-pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes, config: Config,
-    clock: Clock, random: Random) -> Result[Connected, Error] waits {
+pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes, target: String,
+    config: Config, clock: Clock, random: Random) -> Result[Connected, Error] waits {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -836,7 +837,7 @@ pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Byte
     let mut protocols: List[String] = list.with_capacity(2)
     list.push(mut protocols, "hirsel.8")
     list.push(mut protocols, "hirsel")
-    let opening = websocket.offer(authority, "/hirsel", take protocols, list.new(),
+    let opening = websocket.offer(authority, target, take protocols, list.new(),
         nonce) ?=> opening_error
     let opened = websocket.open(take incoming, take outgoing, take opening, clock,
         deadline) ?=> opening_error

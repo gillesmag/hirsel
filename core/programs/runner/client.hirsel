@@ -338,8 +338,8 @@ pub fn client_at(tasks: Tasks, budget: WorkerBudget, net: Net, clock: Clock, ran
     keys: List[Bytes], socket: std.wsock.Config, address: Addr, authority: Bytes,
     take source: credential.Credential, resume: Option[wire_client.Resume], within_ms: u64) ->
     Result[Client, CallError] waits {
-    client_route(tasks, budget, Tcp(net, address, clone(authority)), clock, random, keys, socket,
-        take source, resume, within_ms)
+    client_route(tasks, budget, Tcp(net, address, clone(authority), string.from("/hirsel")), clock,
+        random, keys, socket, take source, resume, within_ms)
 }
 
 /// A client over any route (`wire_client.route` reads one from a `ws://` or `wss://` URL).

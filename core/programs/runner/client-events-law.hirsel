@@ -973,14 +973,16 @@ fn client_calls_over_tls_route(clock: Clock, random: Random, tasks: Tasks, net: 
     let socket = std.wsock.defaults(std.http_origin.native_origin())
     let wrong_roots: Bytes = clone(roots)
     let wrong: wire_client.Route = Tls(wire_client.TlsRoute(net, address, server_name: string.from(
-        "other.test"), trust: Roots(take wrong_roots), authority: b"other.test"))
+        "other.test"), trust: Roots(take wrong_roots), authority: b"other.test",
+        target: string.from("/hirsel")))
     match client_route(tasks, worker_cost(SocketWorkers), take wrong, clock, random, keys, socket,
         Anonymous, None, 5000u64) {
         Error(Tls(Certificate(NameMismatch))) => (),
         _ => fail("a certificate for another name was not refused as a name mismatch"),
     }
     let right: wire_client.Route = Tls(wire_client.TlsRoute(net, address, server_name: string.from(
-        "wire.test"), trust: Roots(take roots), authority: b"wire.test"))
+        "wire.test"), trust: Roots(take roots), authority: b"wire.test", target: string.from(
+        "/hirsel")))
     let mut c = result.unwrap(client_route(tasks, worker_cost(SocketWorkers), take right, clock,
         random, keys, socket, Anonymous, None, 5000u64))
     match call(mut c, entry, 5u8, 5000u32) {

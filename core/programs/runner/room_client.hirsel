@@ -285,9 +285,9 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
 
 fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code: Option[u16],
     take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn, RoomError] waits {
-    let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1"),
-        clock: d.clock, random: d.random, socket: clone(d.socket), within_ms: d.within_ms,
-        idle_ms: d.idle_ms)
+    let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1",
+        string.from("/hirsel")), clock: d.clock, random: d.random, socket: clone(d.socket),
+        within_ms: d.within_ms, idle_ms: d.idle_ms)
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
         d.within_ms, mut inbox, mut close_code, Some(take notes)) {

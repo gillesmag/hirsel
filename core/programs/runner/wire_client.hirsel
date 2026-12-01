@@ -454,13 +454,13 @@ type Greeting {
 fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], within_ms: u64,
     mut greeting: Greeting) -> Result[Opened, ConnectError] waits {
     let (take connected, until) = match d.route {
-        Tcp(n, address, authority) => {
+        Tcp(n, address, authority, target) => {
             let until = within(d.clock, within_ms)
             let socket = host.connect(n, address, until) ?=> |e| Transport(Network(e))
             let (take input, take output) = std.net.split(take socket)
             let mut config: std.wsock.Config = clone(d.socket)
             config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
-            (std.wsock.client(take input, take output, authority, config, d.clock,
+            (std.wsock.client(take input, take output, authority, target, config, d.clock,
                 d.random) ?=> Transport, until)
         },
         Tls(t) => {
@@ -472,7 +472,7 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], withi
                 t.trust, alpn, until) ?=> |e| Transport(Network(e))
             let mut config: std.wsock.Config = clone(d.socket)
             config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
-            (std.wsock.client(take input, take output, t.authority, config, d.clock,
+            (std.wsock.client(take input, take output, t.authority, t.target, config, d.clock,
                 d.random) ?=> Transport, until)
         },
         InProcess(dialer) => (std.wsock.local_client(dialer, d.socket, d.clock,
@@ -484,8 +484,8 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], withi
 pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config, within_ms: u64) -> Result[Opened,
     ConnectError] waits {
-    let dest = Destination(route: Tcp(n, address, clone(authority)), clock: c, random,
-        socket: clone(config), within_ms, idle_ms: config.idle_ms)
+    let dest = Destination(route: Tcp(n, address, clone(authority), string.from("/hirsel")),
+        clock: c, random, socket: clone(config), within_ms, idle_ms: config.idle_ms)
     let mut greeting = Greeting(welcomed: false, close_code: None)
     handshake(dest, keys, take token, within_ms, mut greeting)
 }
@@ -494,7 +494,7 @@ fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, 
     take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
     ConnectError] waits {
     let (take input, take output) = std.net.split(take socket)
-    let connected = std.wsock.client(take input, take output, authority, config, c,
+    let connected = std.wsock.client(take input, take output, authority, "/hirsel", config, c,
         random) ?=> Transport
     let mut greeting = Greeting(welcomed: false, close_code: None)
     greet(take connected, c, random, keys, take token, until, mut greeting)

@@ -1,26 +1,30 @@
-/// How a wire client reaches a Place: plain TCP to an address with the Host authority,
-/// TLS to an address (`TlsRoute`), or an in-process dialer.
-pub type Route = Tcp(Net, Addr, Bytes) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
+/// How a wire client reaches a Place: plain TCP to an address with the Host authority and
+/// the upgrade's request target, TLS to an address (`TlsRoute`), or an in-process dialer.
+pub type Route = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
 
 /// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
-/// (TLS-9), then the hirsel.8 upgrade with `authority` as Host. The `Net` needs Connect
-/// and a Tls rule for the name.
+/// (TLS-9), then the hirsel.8 upgrade of `target` with `authority` as Host. The `Net` needs
+/// Connect and a Tls rule for the name.
 pub type TlsRoute {
     net: Net,
     address: Addr,
     server_name: String,
     trust: Trust,
     authority: Bytes,
+    target: String,
 }
 
 /// The route for a `ws://` or `wss://` URL (RFC 6455 section 3): `ws` is Tcp and `wss`
-/// is Tls under the URL's host name and `trust`. The path is empty, `/` or `/hirsel`, the
-/// only wire path. A host name resolves through the `Net`'s Resolve rule by `until`, and the
-/// route keeps its first address; an IP literal needs no lookup.
+/// is Tls under the URL's host name and `trust`. The path names a Wire: empty, `/` or
+/// `/hirsel` is the Place's own and upgrades `/hirsel`; `/place/<key>/hirsel` is the Wire of
+/// the Place a Front serves under `<key>` (a class child's `Reach.base`) and upgrades that
+/// path, where `<key>` is one segment the Front's place routes accept. Any other path or
+/// a query is `InvalidUrl`. A host name resolves through the `Net`'s Resolve rule by
+/// `until`, and the route keeps its first address; an IP literal needs no lookup.
 pub fn route(n: Net, url: String, trust: Trust, until: Until) -> Result[Route,
     std.websocket.Error] waits {
     let peer = std.websocket.endpoint(url)?
-    if peer.target != "/" && peer.target != "/hirsel" {
+    let Some(target) = wire_target(peer.target) else {
         return Error(InvalidUrl)
     }
     let ip = match std.net.parse_ip(peer.host) {
@@ -40,10 +44,29 @@ pub fn route(n: Net, url: String, trust: Trust, until: Until) -> Result[Route,
         let server_name: String = clone(peer.host)
         let trusted: Trust = clone(trust)
         Ok(Tls(TlsRoute(net: n, address, server_name: take server_name, trust: take trusted,
-            authority: take authority)))
+            authority: take authority, target: take target)))
     } else {
-        Ok(Tcp(n, address, take authority))
+        Ok(Tcp(n, address, take authority, take target))
     }
+}
+
+// The upgrade target of a wire URL's origin-form target, or None for a path that names no
+// Wire. A place key is checked by `runner.place_key`, the Front's own rule.
+fn wire_target(path: String) -> Option[String] {
+    if path == "/" || path == "/hirsel" {
+        return Some(string.from("/hirsel"))
+    }
+    let raw = string.as_bytes(path)
+    let n = list.len(raw)
+    if n <= 14u64 || list.slice(raw, 0u64, 7u64) != b"/place/" || list.slice(raw, n - 7u64, n) !=
+        b"/hirsel" {
+        return None
+    }
+    let key: Bytes = clone(list.slice(raw, 7u64, n - 7u64))
+    if !runner.place_key(key) {
+        return None
+    }
+    Some(string.from(path))
 }
 
 pub type Destination {

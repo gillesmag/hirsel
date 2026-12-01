@@ -725,8 +725,8 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
     let (take input, take output) = net.split(take socket)
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = result.unwrap(wsock.client(take input, take output, b"localhost", cfg, c,
-        provide.random(1)))
+    let mut client = result.unwrap(wsock.client(take input, take output, b"localhost", "/hirsel",
+        cfg, c, provide.random(1)))
     let Ok(Message(reply)) = wsock.read(mut client.reader, until) else {
         return Error(Exit(status: 1))
     }
@@ -755,7 +755,8 @@ fn wss_client(take job: WssClient) -> Result[Bytes, wsock.Error] waits {
         none, until) ?=> Network
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = wsock.client(take input, take output, b"ws.test", cfg, c, provide.random(1))?
+    let mut client = wsock.client(take input, take output, b"ws.test", "/hirsel", cfg, c,
+        provide.random(1))?
     let mut frame: Bytes = list.new()
     wsock.encode(mut client.outgoing, mut frame, true, 2, b"harbour")?
     let _ = wsock.stage(mut client.writer, take frame)

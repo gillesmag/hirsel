@@ -607,3 +607,160 @@ fn front_place_route_asks_the_host_for_a_key_with_no_live_place(n: Net, c: Clock
     let _ = task.join(take serving)
     Ok(())
 }
+
+// A keyed group whose Place is real, as a class child's is: the law relays the group's
+// Front stream byte for byte to that Place's own listener. `route_law_carry` owns the
+// stream's output and sends what the other two hand it.
+fn route_law_carry(take job: (FrontOutput, Receiver[FrontOut])) waits {
+    let (take sink, take outs) = take job
+    let mut output = take sink
+    while let Ok(take message) = channel.receive(outs) {
+        swap_law_send(mut output, take message)
+    }
+}
+
+fn route_law_head_end(head: Bytes) -> Option[u64] {
+    let n = list.len(head)
+    for i in 3u64 .. n {
+        if list.slice(head, i - 3u64, i + 1u64) == b"\r\n\r\n" {
+            return Some(i + 1u64)
+        }
+    }
+    None
+}
+
+fn route_law_frames(outs: Sender[FrontOut], session: u64, data: Bytes) waits {
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (session, list.len(data)))
+    let _ = channel.send(outs, Frames(take spans, clone(data)))
+}
+
+// The Place's bytes go back as Frames, and the exchange is Upgraded after its 101 head.
+fn route_law_back(take job: (ReadHalf, u64, Sender[FrontOut])) waits {
+    let (take source, session, take outs) = take job
+    let mut input = take source
+    let mut head: Bytes = list.new()
+    let mut upgraded = false
+    loop {
+        let mut got: Bytes = list.with_capacity(2048u64)
+        match host.recv_bounded(mut input, mut got, 2048u64, Never) {
+            Ok(count) if count > 0u64 => (),
+            _ => return,
+        }
+        if upgraded {
+            route_law_frames(outs, session, got)
+            continue
+        }
+        list.append(mut head, got)
+        let Some(end) = route_law_head_end(head) else {
+            continue
+        }
+        route_law_frames(outs, session, list.slice(head, 0u64, end))
+        let _ = channel.send(outs, Upgraded(session))
+        if end < list.len(head) {
+            route_law_frames(outs, session, list.slice(head, end, list.len(head)))
+        }
+        upgraded = true
+    }
+}
+
+type RouteLawRelay: send {
+    input: FrontInput,
+    outs: Sender[FrontOut],
+    net: Net,
+    child: Addr,
+    tasks: Tasks,
+}
+
+// Each exchange the group opens dials the Place, and its request bytes go there. Credit
+// fits a link frame and is granted again only once the last grant is spent.
+fn route_law_relay(take job: RouteLawRelay) waits {
+    let RouteLawRelay(input: take source, outs: take outs, net: n, child, tasks) = take job
+    let mut input = take source
+    let mut toward: Option[WriteHalf] = None
+    let mut back: Option[Task[()]] = None
+    let mut credit = 0u64
+    while let Some(data) = next_front_frame(mut input, 4096u64) {
+        match option.unwrap(decode_front_input(data)) {
+            Open(session, ..) => {
+                let (take from, take to) = net.split(result.unwrap(host.connect(n, child, Never)))
+                toward = Some(take to)
+                back = Some(task.spawn(tasks, bytes 262144u64, (take from, session, channel.sender(
+                    outs)), route_law_back))
+                credit = 2048u64
+                let _ = channel.send(outs, Credit(session, credit))
+            },
+            Chunk(spans, take part) => {
+                if let Some(mut to) = toward {
+                    route_law_send(mut to, part)
+                }
+                let (session, _) = spans[0u64]
+                credit -= list.len(part)
+                if credit == 0u64 {
+                    credit = 2048u64
+                    let _ = channel.send(outs, Credit(session, credit))
+                }
+            },
+            Closed(..) => break,
+            _ => (),
+        }
+    }
+    // The Place sees its connection end and closes it, which ends `back`.
+    let _ = take toward
+    if let Some(take returning) = take back {
+        let _ = task.join(take returning)
+    }
+}
+
+/// bug: a wire client cannot reach a Place through a Front by key: `wire_client.route`
+/// refuses `/place/<key>/hirsel` (a class child's `Reach.base`), or upgrades `/hirsel`
+/// on the Front's origin and reaches the origin's own Place.
+/// oracle: RUNNER-SPEC "Routes" and launch.md "Place routes": the route of
+/// `ws://<lobby>/place/child/hirsel` upgrades `/place/child/hirsel` on the lobby's Front,
+/// which hands the exchange to the group registered under `child`; that group's real Place
+/// answers Hello and one compute call returns its own argument 7. A path below the key
+/// other than `hirsel`, and a key of two segments, are `InvalidUrl`.
+@test
+fn wire_route_reaches_a_keyed_place_through_the_front(n: Net, c: Clock, random: Random,
+    tasks: Tasks, trace_sink: Telemetry) -> Result[(), u64] waits {
+    let child = result.unwrap(fixture.start(room_law_settings(c, random, tasks, n, false,
+        trace_sink), 5000u64))
+    let address = option.unwrap(fixture.status(child).addr)
+    let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
+    let lobby = route_law_place(n, c, tasks, directory, 1u64, None, HolderRoute)
+    let keyed = route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"child")), HolderRoute)
+    let RouteLawPlace(input: take keyed_in, output: take keyed_out, group: take keyed_group, ..) =
+        take keyed
+    let (outs, queued): (Sender[FrontOut], Receiver[FrontOut]) = channel.new(16u64)
+    let carry = task.spawn(tasks, bytes 262144u64, (take keyed_out, take queued), route_law_carry)
+    let relay = task.spawn(tasks, bytes 1048576u64, RouteLawRelay(input: take keyed_in,
+        outs: take outs, net: n, child: address, tasks), route_law_relay)
+    let origin = "ws://127.0.0.1:\(lobby.address.port)"
+    for refused in["/place/child/other", "/place/a/b/hirsel"] {
+        match wire_client.route(n, "\(origin)\(refused)", System, Never) {
+            Error(InvalidUrl) => (),
+            _ => return Error(1u64),
+        }
+    }
+    let Ok(take route) = wire_client.route(n, "\(origin)/place/child/hirsel", System, Never) else {
+        return Error(2u64)
+    }
+    let keys = result.unwrap(client.entry_keys(code.describe(room_law_entries)))
+    let mut caller = result.unwrap(client.client_route(tasks, client.worker_cost(SocketWorkers),
+        take route, c, random, keys, std.wsock.defaults(std.http_origin.native_origin()), Anonymous,
+        None, 5000u64))
+    let entry = client.compute_entry(code.describe(room_law_barrier))
+    match client.call(mut caller, entry, 7u32, 5000u32) {
+        Ok(client.Replied(answer: Returned(7u32), ..)) => (),
+        _ => return Error(3u64),
+    }
+    client.close(take caller)
+    let _ = task.join(take relay)
+    let _ = task.join(take carry)
+    let _ = task.join(take keyed_group)
+    route_law_crash(take lobby)
+    let _ = result.unwrap(fixture.end(take child, 5000u64))
+    let _ = take directory
+    let _ = task.join(take serving)
+    Ok(())
+}
