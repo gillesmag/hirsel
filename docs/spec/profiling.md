@@ -443,9 +443,22 @@ producer attempts, `mem_records` counts received records, and
 `mem_records_lost`. Observations take no scheduler turn and add no tape event.
 
 The runtime stream starts with the magic `HIRSOBS3`. Its assigned record
-kinds are 1–12 for task, I/O and mapping observations, 16–23 for memory
-observations, 65 534 for END, and 65 535 for LOSS. Import refuses every
-unassigned kind. A new required record kind needs a new stream version.
+kinds are one table, `Kind` in `hirsel-observation-format`, which both the
+runtime writer and import use:
+
+| Kinds | Records |
+| --- | --- |
+| 1–5 | Task, State, DispatchBegin, DispatchEnd, Wake |
+| 6–7 | HostBegin, HostEnd |
+| 8–11 | IoBegin, IoCallback, IoPending, IoEnd |
+| 12 | Mapping |
+| 13–14 | CpuSample, CodeFrames |
+| 16–23 | Alloc, Peak, BudgetScope, ScopeStack, MemoryMeta, SlackMember, ResidentSnapshot, ResidentMember |
+| 65 534 | END |
+| 65 535 | LOSS |
+
+Import refuses every unassigned kind. A new record kind needs a new stream
+version, because an older reader refuses it.
 
 For a host-stack sample, import pairs the thread ID and monotonic timestamp
 with the calling task and source site in `host_stack_interval`. The launch

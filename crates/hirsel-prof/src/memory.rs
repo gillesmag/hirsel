@@ -1,17 +1,9 @@
 use std::collections::{BTreeMap, HashMap};
 
+use hirsel_observation_format::Kind;
 use rusqlite::Connection;
 
 use crate::profile::{Result, Timestamp, Unsigned};
-
-const ALLOC: u16 = 16;
-const PEAK: u16 = 17;
-const BUDGET: u16 = 18;
-const SCOPE_STACK: u16 = 19;
-const META: u16 = 20;
-const SLACK: u16 = 21;
-const RESIDENT_SNAPSHOT: u16 = 22;
-const RESIDENT_MEMBER: u16 = 23;
 
 const BACKING: &[&str] = &[
     "block",
@@ -108,9 +100,9 @@ pub(crate) enum MemoryEvent {
 }
 
 impl MemoryEvent {
-    pub(crate) fn decode(kind: u16, words: &[u64]) -> Result<Self> {
+    pub(crate) fn decode(kind: Kind, words: &[u64]) -> Result<Self> {
         let event = match (kind, words) {
-            (ALLOC, &[0, id, bytes, backing, probability, epoch]) => {
+            (Kind::Alloc, &[0, id, bytes, backing, probability, epoch]) => {
                 let probability = f64::from_bits(probability);
                 if probability <= 0.0 || probability > 1.0 || !probability.is_finite() {
                     return Err("invalid memory sample inclusion probability".into());
@@ -123,18 +115,18 @@ impl MemoryEvent {
                     epoch,
                 }
             }
-            (ALLOC, &[1, id, _, _, _, epoch]) => Self::Free { id, epoch },
-            (ALLOC, &[2, id, bytes, _, _, epoch]) => Self::Resize { id, bytes, epoch },
-            (PEAK, &[metric, scope, ts, bytes, epoch]) => Self::Peak(Snapshot {
+            (Kind::Alloc, &[1, id, _, _, _, epoch]) => Self::Free { id, epoch },
+            (Kind::Alloc, &[2, id, bytes, _, _, epoch]) => Self::Resize { id, bytes, epoch },
+            (Kind::Peak, &[metric, scope, ts, bytes, epoch]) => Self::Peak(Snapshot {
                 metric: named(METRICS, metric)?,
                 scope: (scope != 0).then(|| i64::try_from(scope)).transpose()?,
                 ts,
                 bytes,
                 epoch,
             }),
-            (SCOPE_STACK, &[id]) => Self::ScopeStack { id },
+            (Kind::ScopeStack, &[id]) => Self::ScopeStack { id },
             (
-                BUDGET,
+                Kind::BudgetScope,
                 &[
                     id,
                     task,
@@ -162,21 +154,21 @@ impl MemoryEvent {
                     refused: refused != 0,
                 }))
             }
-            (META, &[metric_version, state_loss]) => Self::Meta {
+            (Kind::MemoryMeta, &[metric_version, state_loss]) => Self::Meta {
                 metric_version,
                 state_loss,
             },
-            (SLACK, &[epoch, id, bytes]) => Self::Slack { epoch, id, bytes },
-            (RESIDENT_SNAPSHOT, &[index @ 0..=1, rss]) => Self::ResidentSnapshot {
+            (Kind::SlackMember, &[epoch, id, bytes]) => Self::Slack { epoch, id, bytes },
+            (Kind::ResidentSnapshot, &[index @ 0..=1, rss]) => Self::ResidentSnapshot {
                 index: index as usize,
                 rss,
             },
-            (RESIDENT_MEMBER, &[index @ 0..=1, id, bytes]) => Self::ResidentMember {
+            (Kind::ResidentMember, &[index @ 0..=1, id, bytes]) => Self::ResidentMember {
                 index: index as usize,
                 id,
                 bytes,
             },
-            _ => return Err(format!("invalid memory profile record {kind}").into()),
+            _ => return Err(format!("invalid memory profile record {}", kind as u16).into()),
         };
         Ok(event)
     }
@@ -570,16 +562,21 @@ mod tests {
             let event = MemoryEvent::decode(kind, words).unwrap();
             memory.record(ts, &event, site).unwrap();
         };
-        record(1, ALLOC, &[0, 1, 100, 2, p, 1], Some(2));
-        record(2, SLACK, &[1, 1, 92], None);
-        record(3, ALLOC, &[0, 2, 24, 1, p, 2], Some(1));
-        record(4, ALLOC, &[1, 2, 24, 0, 0, 3], None);
-        record(5, ALLOC, &[1, 1, 100, 0, 0, 4], None);
-        record(6, BUDGET, &[3, 1, 0, 0, 400, 0, 6, 0, 3, 1], Some(1));
-        record(7, PEAK, &[0, 0, 4, 212, 3], None);
-        record(7, PEAK, &[1, 0, 3, 124, 2], None);
-        record(7, PEAK, &[2, 0, 2, 92, 1], None);
-        record(7, META, &[2, 0], None);
+        record(1, Kind::Alloc, &[0, 1, 100, 2, p, 1], Some(2));
+        record(2, Kind::SlackMember, &[1, 1, 92], None);
+        record(3, Kind::Alloc, &[0, 2, 24, 1, p, 2], Some(1));
+        record(4, Kind::Alloc, &[1, 2, 24, 0, 0, 3], None);
+        record(5, Kind::Alloc, &[1, 1, 100, 0, 0, 4], None);
+        record(
+            6,
+            Kind::BudgetScope,
+            &[3, 1, 0, 0, 400, 0, 6, 0, 3, 1],
+            Some(1),
+        );
+        record(7, Kind::Peak, &[0, 0, 4, 212, 3], None);
+        record(7, Kind::Peak, &[1, 0, 3, 124, 2], None);
+        record(7, Kind::Peak, &[2, 0, 2, 92, 1], None);
+        record(7, Kind::MemoryMeta, &[2, 0], None);
         memory.finish(&db, "exact", 0, Some(10), 1, false).unwrap();
 
         let peaks = db

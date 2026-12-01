@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
-use hirsel_observation_format::{END, HEADER_BYTES, LOSS, MAGIC, payload_bytes};
+use hirsel_observation_format::{HEADER_BYTES, Kind, MAGIC, payload_bytes};
 use rusqlite::{Connection, params};
 
 use crate::memory::MemoryEvent;
@@ -96,13 +96,15 @@ pub(crate) enum RecordKind {
 }
 
 impl RecordKind {
-    fn decode(kind: u16, words: &[u64], bytes: Vec<u8>) -> Result<Self> {
+    fn decode(wire: u16, words: &[u64], bytes: Vec<u8>) -> Result<Self> {
+        let kind = Kind::from_wire(wire)
+            .ok_or_else(|| format!("unassigned runtime observation kind {wire} in HIRSOBS3"))?;
         let record = match (kind, words, bytes.is_empty()) {
-            (1, &[unit, task, parent_unit, parent_task], true) => Self::Task {
+            (Kind::Task, &[unit, task, parent_unit, parent_task], true) => Self::Task {
                 task: (unit, task),
                 parent: (parent_unit, parent_task),
             },
-            (2, &[unit, task, state, reason, object], true) => {
+            (Kind::State, &[unit, task, state, reason, object], true) => {
                 const STATES: &[&str] = &["ready", "running", "waiting", "provider", "ended"];
                 const REASONS: &[Option<&str>] = &[
                     None,
@@ -124,15 +126,15 @@ impl RecordKind {
                     object,
                 }
             }
-            (3, &[unit, task, worker], true) => Self::DispatchBegin {
+            (Kind::DispatchBegin, &[unit, task, worker], true) => Self::DispatchBegin {
                 task: (unit, task),
                 worker: i64::try_from(worker)?,
             },
-            (4, &[unit, task, worker], true) => Self::DispatchEnd {
+            (Kind::DispatchEnd, &[unit, task, worker], true) => Self::DispatchEnd {
                 task: (unit, task),
                 worker: i64::try_from(worker)?,
             },
-            (5, &[unit, task, source, source_unit, source_task, object], true) => {
+            (Kind::Wake, &[unit, task, source, source_unit, source_task, object], true) => {
                 const SOURCES: &[&str] = &["", "task", "timer", "net", "cancel", "unknown"];
                 Self::Wake {
                     task: (unit, task),
@@ -144,36 +146,40 @@ impl RecordKind {
                     object,
                 }
             }
-            (6, &[unit, task, site], true) => Self::HostBegin {
+            (Kind::HostBegin, &[unit, task, site], true) => Self::HostBegin {
                 task: (unit, task),
                 site,
             },
-            (7, &[unit, task, site], true) => Self::HostEnd {
+            (Kind::HostEnd, &[unit, task, site], true) => Self::HostEnd {
                 task: (unit, task),
                 site,
             },
-            (8, &[token, unit, task, operation, site], true) => Self::IoBegin {
+            (Kind::IoBegin, &[token, unit, task, operation, site], true) => Self::IoBegin {
                 token,
                 task: (unit, task),
                 operation: u8::try_from(operation)?,
                 site,
             },
-            (9, &[token, phase @ 1..=5, elapsed], true) => Self::IoCallback {
+            (Kind::IoCallback, &[token, phase @ 1..=5, elapsed], true) => Self::IoCallback {
                 token,
                 phase: (phase - 1) as usize,
                 elapsed,
             },
-            (9, &[_, _, _], true) => return Err("invalid observed callback phase".into()),
-            (10, &[token, elapsed], true) => Self::IoPending { token, elapsed },
-            (11, &[token, bytes, tag, code, status], true) => Self::IoEnd {
+            (Kind::IoCallback, &[_, _, _], true) => {
+                return Err("invalid observed callback phase".into());
+            }
+            (Kind::IoPending, &[token, elapsed], true) => Self::IoPending { token, elapsed },
+            (Kind::IoEnd, &[token, bytes, tag, code, status], true) => Self::IoEnd {
                 token,
                 bytes,
                 tag: u8::try_from(tag)?,
                 code: u32::try_from(code)?,
                 status: u8::try_from(status)?,
             },
-            (12, [], _) => Self::Mapping(bytes),
-            (13, &[tid, period, flags @ 0..=1, ref pcs @ ..], true) if !pcs.is_empty() => {
+            (Kind::Mapping, [], _) => Self::Mapping(bytes),
+            (Kind::CpuSample, &[tid, period, flags @ 0..=1, ref pcs @ ..], true)
+                if !pcs.is_empty() =>
+            {
                 Self::CpuSample {
                     tid: u32::try_from(tid)?,
                     period,
@@ -181,7 +187,7 @@ impl RecordKind {
                     pcs: pcs.to_vec(),
                 }
             }
-            (14, &[tid, ref frames @ ..], true)
+            (Kind::CodeFrames, &[tid, ref frames @ ..], true)
                 if !frames.is_empty() && frames.len().is_multiple_of(4) =>
             {
                 Self::CodeFrames {
@@ -197,23 +203,49 @@ impl RecordKind {
                         .collect::<Result<_>>()?,
                 }
             }
-            (16..=21, _, _) | (22..=23, _, true) => Self::Memory {
+            (
+                Kind::Alloc
+                | Kind::Peak
+                | Kind::BudgetScope
+                | Kind::ScopeStack
+                | Kind::MemoryMeta
+                | Kind::SlackMember,
+                _,
+                _,
+            )
+            | (Kind::ResidentSnapshot | Kind::ResidentMember, _, true) => Self::Memory {
                 event: MemoryEvent::decode(kind, words)?,
                 stack: bytes,
             },
-            (END, [], true) => Self::End,
-            (LOSS, &[lost, memory_emitted], true) => Self::Loss {
+            (Kind::End, [], true) => Self::End,
+            (Kind::Loss, &[lost, memory_emitted], true) => Self::Loss {
                 lost,
                 memory_emitted,
             },
-            (END | LOSS, _, _) => return Err("invalid runtime observation footer".into()),
-            (1..=14, _, _) => {
-                return Err(format!("invalid runtime observation payload for kind {kind}").into());
+            (Kind::End | Kind::Loss, _, _) => {
+                return Err("invalid runtime observation footer".into());
             }
-            _ => {
-                return Err(
-                    format!("unassigned runtime observation kind {kind} in HIRSOBS3").into(),
-                );
+            (
+                Kind::Task
+                | Kind::State
+                | Kind::DispatchBegin
+                | Kind::DispatchEnd
+                | Kind::Wake
+                | Kind::HostBegin
+                | Kind::HostEnd
+                | Kind::IoBegin
+                | Kind::IoCallback
+                | Kind::IoPending
+                | Kind::IoEnd
+                | Kind::Mapping
+                | Kind::CpuSample
+                | Kind::CodeFrames
+                | Kind::ResidentSnapshot
+                | Kind::ResidentMember,
+                _,
+                _,
+            ) => {
+                return Err(format!("invalid runtime observation payload for kind {wire}").into());
             }
         };
         Ok(record)
@@ -265,9 +297,6 @@ impl Observation {
             let kind = u16::from_le_bytes(header[12..14].try_into()?);
             let words = usize::from(u16::from_le_bytes(header[14..16].try_into()?));
             let bytes = u32::from_le_bytes(header[16..20].try_into()?) as usize;
-            if (0..12).contains(&kind) && bytes != 0 {
-                return Err("invalid runtime observation record length".into());
-            }
             let word_bytes = words * 8;
             let size =
                 payload_bytes(words, bytes).ok_or("invalid runtime observation record length")?;

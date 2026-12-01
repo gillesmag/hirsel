@@ -1,5 +1,5 @@
 //! Tests of the kernel module of the same name that run against the whole runtime.
-use hirsel_rt_kernel::prof::Kind;
+use hirsel_observation_format::Kind;
 use hirsel_rt_kernel::prof::Thread;
 use hirsel_rt_kernel::prof::Writer;
 

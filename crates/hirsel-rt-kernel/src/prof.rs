@@ -1,5 +1,6 @@
 //! Bounded per-thread chunks for passive runtime observation.
-use hirsel_observation_format::{END, HEADER_BYTES, LOSS, MAGIC, RECORD_BYTES, payload_bytes};
+pub(crate) use hirsel_observation_format::Kind;
+use hirsel_observation_format::{HEADER_BYTES, MAGIC, RECORD_BYTES, payload_bytes};
 use std::{
     cell::{RefCell, UnsafeCell},
     fs::File,
@@ -21,38 +22,6 @@ const DEFAULT_CHUNK_BYTES: usize = RECORD_BYTES;
 const LIVE_MEMORY_CHUNK_BYTES: usize = 512 * 1024;
 
 const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy)]
-#[repr(u16)]
-pub enum Kind {
-    Task = 1,
-    State = 2,
-    DispatchBegin = 3,
-    DispatchEnd = 4,
-    Wake = 5,
-    HostBegin = 6,
-    HostEnd = 7,
-    IoBegin = 8,
-    IoCallback = 9,
-    IoPending = 10,
-    IoEnd = 11,
-    Mapping = 12,
-    /// A sampled thread's stack: its thread id, the period in nanoseconds,
-    /// flags (bit 0: truncated), the interrupted PC and each return address.
-    CpuSample = 13,
-    /// The loaded-code frames of the sample before it (PACK-9): its thread id, then
-    /// for each frame an image owns, its index in the sample's addresses, its offset
-    /// in the image's text and the two words of the image's digest prefix.
-    CodeFrames = 14,
-    Alloc = 16,
-    Peak = 17,
-    BudgetScope = 18,
-    ScopeStack = 19,
-    MemoryMeta = 20,
-    SlackMember = 21,
-    ResidentSnapshot = 22,
-    ResidentMember = 23,
-}
 
 thread_local! {
     static WRITER: RefCell<Option<Writer>> = const { RefCell::new(None) };
@@ -517,7 +486,7 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
                 *next ^= 1;
             }
             if dead {
-                output.write_all(&header(now_ns(), worker.tid, LOSS, 2, 0))?;
+                output.write_all(&header(now_ns(), worker.tid, Kind::Loss as u16, 2, 0))?;
                 output.write_all(&worker.lost.load(Ordering::Relaxed).to_le_bytes())?;
                 output.write_all(&worker.memory_emitted.load(Ordering::Relaxed).to_le_bytes())?;
                 threads.swap_remove(index);
@@ -531,7 +500,7 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
                     write_residency(&mut output, label as u64, &snapshot)?;
                 }
             }
-            output.write_all(&header(now_ns(), 0, END, 0, 0))?;
+            output.write_all(&header(now_ns(), 0, Kind::End as u16, 0, 0))?;
             return output.flush();
         }
         if shared.live_memory {
@@ -703,7 +672,7 @@ pub mod testing {
         for chunk in &thread.chunks {
             chunk.drain(&mut stream).unwrap();
         }
-        stream.extend_from_slice(&header(now_ns(), 0, END, 0, 0));
+        stream.extend_from_slice(&header(now_ns(), 0, Kind::End as u16, 0, 0));
         stream
     }
 }
