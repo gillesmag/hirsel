@@ -1,0 +1,74 @@
+fn next(spec: String, after: i64) -> Option[i64] {
+    cron.next_after(result.unwrap(cron.parse(spec)), after)
+}
+
+// UTC timestamps from croniter 6.0.0, MIT, https://pypi.org/project/croniter/6.0.0/
+// expect: run croniter_day_or() = true
+fn croniter_day_or() -> bool {
+    next("0 9 13 * MON", 1739178000) == Some(1739437200) && next("0 9 13 * MON", 1739437200) ==
+        Some(1739782800)
+}
+
+// expect: run croniter_leap_day_and_impossible_date() = true
+fn croniter_leap_day_and_impossible_date() -> bool {
+    next("0 0 29 FEB *", 3981312000) == Some(4233686400) && next("0 0 30 FEB *", 1735689600) == None
+}
+
+// expect: run croniter_year_and_field_rollovers() = true
+fn croniter_year_and_field_rollovers() -> bool {
+    next("0 0 1 JAN *", 1767225599) == Some(1767225600) && next(
+        "1,10-20/5 8-12/2 * jan,Mar Mon-FRI", 1769775600) == Some(1772438460) && next("* * * * *",
+        -61) == Some(-60) && next("30 1,4 * * *", 1738373400) == Some(1738384200) && next(
+        "0 0 * * 7", 1738411200) == Some(1738454400)
+}
+
+// expect: run croniter_aliases() = true
+fn croniter_aliases() -> bool {
+    next("@yearly", 1738411200) == Some(1767225600) && next("@monthly", 1738411200) == Some(
+        1740787200) && next("@weekly", 1738411200) == Some(1738454400) && next("@daily",
+        1738411200) == Some(1738454400) && next("@hourly", 1738411200) == Some(1738414800)
+}
+
+// 2025-02-02 is Sunday and the second day of the month. */2 starts at day 1.
+// The next day, Monday February 3, satisfies both day fields.
+// expect: run cron_vixie_star_step() = true
+fn cron_vixie_star_step() -> bool {
+    let spec = result.unwrap(cron.parse("0 0 */2 * SUN,MON"))
+    let sunday = option.unwrap(time.at(option.unwrap(time.date(2025, 2, 2)), 0, 0, 0, 0))
+    let monday = option.unwrap(time.at(option.unwrap(time.date(2025, 2, 3)), 0, 0, 30, 1))
+    !cron.matches(spec, sunday) && cron.matches(spec, monday) && cron.next_after(spec,
+        1738411200) == Some(1738540800)
+}
+
+// February 30 cannot satisfy DOM, but Monday February 3 satisfies DOW.
+// expect: run cron_day_or_with_impossible_dom() = true
+fn cron_day_or_with_impossible_dom() -> bool {
+    next("0 0 30 FEB MON", 1735689600) == Some(1738540800) && next("@yearly", 253402300799) ==
+        None && next("@yearly", -9223372036854775808) == None
+}
+
+// expect: run cron_refuses_malformed_fields() = true
+fn cron_refuses_malformed_fields() -> bool {
+    let invalid: Inline[String, 11] =["* * * *", "* * * * * *", "@reboot", "*/0 * * * *",
+        "9-1 * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * JUNE *", "* * * * 8",
+        "1, * * * *"]
+    for s in invalid {
+        match cron.parse(s) {
+            Error(CronSyntax(_)) => {},
+            _ => return false,
+        }
+    }
+    true
+}
+
+// expect: run cron_refuses_over_limit() = true
+fn cron_refuses_over_limit() -> bool {
+    let mut s = string.with_capacity(4097)
+    for _ in 0u64 .. 4097 {
+        string.push_char(mut s, '1')
+    }
+    match cron.parse(s) {
+        Error(CronTooLong) => true,
+        _ => false,
+    }
+}
