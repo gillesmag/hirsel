@@ -84,7 +84,8 @@ type Envelope {
 fn read_envelope(s: String, mut cur: std.json.Cursor) -> Result[Envelope, std.json.Error] {
     std.json.record_of(s, mut cur, Envelope(payload: None), fn(key: String, input: String,
         mut v: std.json.Cursor, mut e: Envelope) -> Result[(), std.json.Error] {
-        let value = std.json.read_string(input, mut v)?
+        let mut value = string.new()
+        std.json.read_string(mut value, input, mut v)?
         if key == "payload" {
             e.payload = Some(take value)
         }
@@ -102,7 +103,10 @@ fn payload_of(body: Bytes) -> Option[String] {
     }
     let Envelope(payload: take payload) = take envelope
     let encoded = (take payload)?
-    let raw = std.base64.decode_url(string.as_bytes(encoded), false)?
+    let mut raw: Bytes = list.new()
+    if !std.base64.decode_url(mut raw, string.as_bytes(encoded), false) {
+        return None
+    }
     match string.from_utf8(take raw) {
         Ok(take decoded) => Some(take decoded),
         Error(_) => None,
@@ -414,6 +418,7 @@ fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, cer
                     Ok(Error(InapplicableSetting(take name))) => fail(take name),
                     Ok(Error(Exceeds(_))) => fail("certs law: place exceeds bound"),
                     Ok(Error(Full(_))) => fail("certs law: place capacity"),
+                    Ok(Error(Route(_))) => fail("certs law: place route refused"),
                     Ok(Ok(_)) => fail("certs law: place ended before ready"),
                     Error(_) => fail("certs law: place task failed"),
                 }
