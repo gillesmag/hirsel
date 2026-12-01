@@ -420,8 +420,10 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         tasks: tasks, clock: clock, limit: limit, room_owner_bytes: rooms.owner_bytes,
         bind_owner_bytes: owner_term, proxies: take proxies, publisher: take pub_to,
         inbox: take inbox, to: take to, only: None)
-    let (take sessions, take limiter): (Option[SessionOwners], Option[Task[()]]) = if none(
-        registered.lifecycle) {
+    // The serving task's Registry is a projection without the hooks, which run on the head;
+    // the activation's plan says whether this Place has them.
+    let (take sessions, take limiter): (Option[SessionOwners], Option[Task[()]]) =
+        if !rooms.session_hooks {
         (None, None)
     } else {
         let (limits, take owner) = start_admission_owner(tasks, clock, limit)
