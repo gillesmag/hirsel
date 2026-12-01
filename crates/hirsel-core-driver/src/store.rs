@@ -44,6 +44,8 @@ pub mod remote;
 pub(crate) mod signed;
 #[path = "store_head.rs"]
 mod store_head;
+#[path = "store_io.rs"]
+mod store_io;
 
 /// The most bytes one `write` hands the page cache. The kernel sizes the
 /// folios it allocates for a buffered write to the write's length, so one
@@ -387,7 +389,7 @@ impl Drop for Scratch {
 impl Store {
     pub fn new(root: &Path) -> io::Result<Self> {
         let store = Self::flat(root, None);
-        fs::create_dir_all(root)?;
+        fs::create_dir_all(root).map_err(|e| store.failed(root, e))?;
         store.sweep()?;
         Ok(store)
     }
@@ -416,29 +418,38 @@ impl Store {
         store.image = true;
         Ok(store)
     }
+    /// The `io::Error` for `error` on `path`, a file of this store: it names
+    /// the path and, on a full filesystem, what ran out (`store_io`).
+    pub(crate) fn failed(&self, path: &Path, error: io::Error) -> io::Error {
+        store_io::failed(&self.root, path, error)
+    }
     /// Remove each temporary no live writer holds. `tmp` is normally empty or
     /// absent, so this is one directory read.
     fn sweep(&self) -> io::Result<()> {
-        let entries = match fs::read_dir(self.root.join(TMP)) {
+        let tmp = self.root.join(TMP);
+        let entries = match fs::read_dir(&tmp) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
+            Err(e) => return Err(self.failed(&tmp, e)),
         };
         for entry in entries {
-            let path = entry?.path();
+            let path = entry.map_err(|e| self.failed(&tmp, e))?.path();
             let Ok(file) = File::open(&path) else {
                 continue;
             };
-            if !lock(&file, libc::LOCK_EX | libc::LOCK_NB)? || !still_named(&path, &file)? {
+            let at = |e| self.failed(&path, e);
+            if !lock(&file, libc::LOCK_EX | libc::LOCK_NB).map_err(at)?
+                || !still_named(&path, &file).map_err(at)?
+            {
                 continue;
             }
-            let removed = if file.metadata()?.is_dir() {
+            let removed = if file.metadata().map_err(at)?.is_dir() {
                 fs::remove_dir_all(&path)
             } else {
                 fs::remove_file(&path)
             };
             match removed {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(e)),
                 _ => {}
             }
         }
@@ -461,12 +472,14 @@ impl Store {
     ) -> io::Result<(PathBuf, T, File)> {
         loop {
             let path = self.tmp_name();
+            let at = |e| self.failed(&path, e);
             let made = match make(&path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    fs::create_dir_all(self.root.join(TMP))?;
+                    let tmp = self.root.join(TMP);
+                    fs::create_dir_all(&tmp).map_err(|e| self.failed(&tmp, e))?;
                     continue;
                 }
-                made => made?,
+                made => made.map_err(at)?,
             };
             #[cfg(test)]
             let window = SWEEP_BEFORE_LOCK.take();
@@ -476,14 +489,14 @@ impl Store {
             }
             let file = match open(&path, &made) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                file => file?,
+                file => file.map_err(at)?,
             };
             #[cfg(test)]
             if window == Some(Window::BeforeLock) {
                 self.sweep()?;
             }
-            lock(&file, libc::LOCK_EX)?;
-            if still_named(&path, &file)? {
+            lock(&file, libc::LOCK_EX).map_err(at)?;
+            if still_named(&path, &file).map_err(at)? {
                 return Ok((path, made, file));
             }
         }
@@ -539,19 +552,21 @@ impl Store {
         write: impl FnOnce(&mut File) -> io::Result<(P, T)>,
     ) -> io::Result<T> {
         let mut temporary = self.temporary()?;
-        let written = write(&mut temporary.file);
+        let written = write(&mut temporary.file).map_err(|e| self.failed(&temporary.path, e));
         #[cfg(test)]
         if written.is_ok() && crashed(&self.root) {
             return Err(io::Error::other("the test writer crashed"));
         }
         let result = written.and_then(|(path, value)| {
             let path = path.as_ref();
+            let at = |e| self.failed(path, e);
             match (&self.cas, fs::rename(&temporary.path, path)) {
                 (Some(cas), Err(e)) if e.kind() == io::ErrorKind::NotFound => {
-                    cas.create_dir(path.parent().expect("a content store shard"))?;
-                    fs::rename(&temporary.path, path)?;
+                    let shard = path.parent().expect("a content store shard");
+                    cas.create_dir(shard).map_err(|e| self.failed(shard, e))?;
+                    fs::rename(&temporary.path, path).map_err(at)?;
                 }
-                (_, result) => result?,
+                (_, result) => result.map_err(at)?,
             }
             Ok(value)
         });
@@ -577,8 +592,9 @@ impl Store {
     pub(crate) fn adopt(&self, from: &Store, key: ContentHash) -> io::Result<()> {
         let (record, to) = (from.path(key), self.path(key));
         if record.exists() {
-            fs::create_dir_all(to.parent().unwrap())?;
-            fs::copy(record, to)?;
+            let at = |e| self.failed(&to, e);
+            fs::create_dir_all(to.parent().unwrap()).map_err(at)?;
+            fs::copy(&record, &to).map_err(at)?;
         }
         Ok(())
     }
@@ -692,7 +708,7 @@ impl Store {
         } else if let Err(error) = fs::remove_file(self.path(key))
             && error.kind() != io::ErrorKind::NotFound
         {
-            return Err(error);
+            return Err(self.failed(&self.path(key), error));
         }
         DAMAGED_BODIES.fetch_add(1, Ordering::Release);
         Ok(())
@@ -708,16 +724,17 @@ impl Store {
         if let Some(records) = &self.records {
             return records.read(path, limit);
         }
+        let at = |e| self.failed(path, e);
         let mut file = match File::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e) => return Err(at(e)),
         };
         crate::meter::count(crate::meter::Count::FilesOpened, 1);
         if let Some(image) = image {
             image.opened();
         }
-        let size = file.metadata()?.len();
+        let size = file.metadata().map_err(at)?.len();
         if limit.is_some_and(|limit| size > limit) {
             return Ok(None);
         }
@@ -727,9 +744,10 @@ impl Store {
         if let Some(limit) = limit {
             (&mut file)
                 .take(limit.saturating_add(1))
-                .read_to_end(&mut bytes)?;
+                .read_to_end(&mut bytes)
+                .map_err(at)?;
         } else {
-            file.read_to_end(&mut bytes)?;
+            file.read_to_end(&mut bytes).map_err(at)?;
         }
         if own && self.cas.is_some() && bytes.len() == size {
             collect::touch(&file);
@@ -833,10 +851,10 @@ impl Store {
             };
             bytes
         } else {
-            match fs::read(path) {
+            match fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e),
+                Err(e) => return Err(self.failed(&path, e)),
             }
         };
         crate::meter::count(crate::meter::Count::FilesOpened, 1);

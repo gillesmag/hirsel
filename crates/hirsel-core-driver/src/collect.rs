@@ -110,7 +110,8 @@ impl Store {
             }),
             _pin: None,
         });
-        if !stamped(root)? {
+        let stamp = root.join(LAYOUT);
+        if present(fs::read(&stamp)).map_err(|e| store.failed(&stamp, e))? != Some(layout()) {
             store.stamp()?;
         }
         Ok(store)
@@ -121,12 +122,17 @@ impl Store {
         let cas = self.cas.as_ref().expect("a content store");
         let path = self.named(SIDES, key);
         let shard = path.parent().expect("a side shard");
-        cas.create_dir(shard.parent().expect("the sides directory"))?;
-        cas.create_dir(shard)?;
-        let pin = lock_file(&shard.join(".std-lock"), libc::LOCK_SH)?;
-        cas.create_dir(&path)?;
+        let sides = shard.parent().expect("the sides directory");
+        cas.create_dir(sides).map_err(|e| self.failed(sides, e))?;
+        cas.create_dir(shard).map_err(|e| self.failed(shard, e))?;
+        let lock = shard.join(".std-lock");
+        let pin = lock_file(&lock, libc::LOCK_SH).map_err(|e| self.failed(&lock, e))?;
+        let at = |e| self.failed(&path, e);
+        cas.create_dir(&path).map_err(at)?;
         let mut side = Self::new(&path)?;
-        let _ = File::open(&path)?.set_modified(SystemTime::now());
+        let _ = File::open(&path)
+            .map_err(at)?
+            .set_modified(SystemTime::now());
         side.cas = Some(Cas {
             cache: cas.cache.clone(),
             _pin: Some(Arc::new(pin)),
@@ -137,18 +143,20 @@ impl Store {
     /// Remove `path`, a directory or file, by renaming it into a scratch
     /// directory first, so a crash leaves a temporary, never half of it.
     pub fn retire(&self, path: &Path) -> io::Result<()> {
-        if present(fs::symlink_metadata(path))?.is_none() {
+        let at = |e| self.failed(path, e);
+        if present(fs::symlink_metadata(path)).map_err(at)?.is_none() {
             return Ok(());
         }
         let trash = self.scratch()?;
-        present(fs::rename(path, trash.path().join("retired")))?;
+        present(fs::rename(path, trash.path().join("retired"))).map_err(at)?;
         Ok(())
     }
 
     /// The file `name` in the store's root, held under an exclusive lock
     /// until dropped.
     pub(crate) fn hold(&self, name: &str) -> io::Result<File> {
-        lock_file(&self.root.join(name), libc::LOCK_EX)
+        let path = self.root.join(name);
+        lock_file(&path, libc::LOCK_EX).map_err(|e| self.failed(&path, e))
     }
 
     fn stamp(&self) -> io::Result<()> {
@@ -161,10 +169,6 @@ impl Store {
 
 fn layout() -> Vec<u8> {
     b"hirsel content store 2\n".to_vec()
-}
-
-fn stamped(root: &Path) -> io::Result<bool> {
-    Ok(present(fs::read(root.join(LAYOUT)))? == Some(layout()))
 }
 
 pub(crate) fn touch(file: &File) {

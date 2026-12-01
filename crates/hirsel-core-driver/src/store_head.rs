@@ -17,16 +17,17 @@ impl Store {
             let size = bytes.len() as u64;
             return Self::read_head(key, io::Cursor::new(bytes), size, None);
         }
-        let file = match File::open(self.path(key)) {
+        let path = self.path(key);
+        let file = match File::open(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e) => return Err(self.failed(&path, e)),
         };
         crate::meter::count(crate::meter::Count::FilesOpened, 1);
         if let Some(image) = &image {
             image.opened();
         }
-        let size = file.metadata()?.len();
+        let size = file.metadata().map_err(|e| self.failed(&path, e))?.len();
         Self::read_head(key, file, size, image.as_ref())
     }
 

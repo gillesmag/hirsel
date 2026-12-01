@@ -302,7 +302,7 @@ fn write_pack<B: AsRef<[u8]>>(
         let path = store.blob_path(blob.address);
         Ok((path.clone(), (path, blob, bytes, entries)))
     })?;
-    let stamp = Stamp::of(&fs::metadata(&path)?);
+    let stamp = Stamp::of(&fs::metadata(&path).map_err(|e| store.failed(&path, e))?);
     Ok(Pack {
         name: blob_name(blob),
         sequence,

@@ -150,3 +150,62 @@ fn a_sweep_before_the_lock_leaves_the_writer_a_live_temporary() {
         assert!(file.path.is_file(), "{window:?}: the temporary is live");
     }
 }
+
+/// The bug: a filesystem out of inodes with disk space free was reported
+/// as a bare "No space left on device", sending the user to free space they
+/// already had. A full filesystem's error names the failing path, the store,
+/// and the resource `statvfs(3)` says ran out: `f_bavail` blocks or, on a
+/// filesystem that counts inodes (`f_files > 0`), `f_favail` inodes.
+#[test]
+fn a_full_filesystem_names_the_path_and_the_resource_that_ran_out() {
+    use super::store_io::{Exhausted, Space, exhausted, on};
+    use std::io;
+    use std::path::Path;
+
+    let space = |blocks_free, inodes, inodes_free| Space {
+        fragment: 4096,
+        blocks_free,
+        inodes,
+        inodes_free,
+    };
+    for (stat, expected) in [
+        (
+            space(256, 64, 0),
+            Exhausted::Inodes {
+                inodes: 64,
+                free_bytes: 1 << 20,
+            },
+        ),
+        (space(0, 64, 9), Exhausted::Blocks { free_inodes: 9 }),
+        (space(0, 64, 0), Exhausted::Both),
+        // btrfs keeps no inode table and reports `f_files == f_favail == 0`.
+        (
+            space(256, 0, 0),
+            Exhausted::Neither {
+                free_bytes: 1 << 20,
+                free_inodes: 0,
+            },
+        ),
+        (space(0, 0, 0), Exhausted::Blocks { free_inodes: 0 }),
+    ] {
+        assert_eq!(exhausted(stat), expected, "{stat:?}");
+    }
+
+    let (root, path) = (Path::new("/full/store"), Path::new("/full/store/tmp/7-1"));
+    let full = || io::Error::from(io::ErrorKind::StorageFull);
+    let inodes = on(root, path, full(), Some(space(256, 64, 0)));
+    assert_eq!(inodes.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(
+        inodes.to_string(),
+        "/full/store/tmp/7-1: no space left on device: its filesystem has no free inodes \
+         (0 of 64), though 1.0 MiB of disk space is free. The store directory is /full/store; \
+         remove files there or place the store on another filesystem"
+    );
+    let blocks = on(root, path, full(), Some(space(0, 64, 9)));
+    assert_eq!(
+        blocks.to_string(),
+        "/full/store/tmp/7-1: no space left on device: its filesystem has no free disk space \
+         (9 inodes are free). The store directory is /full/store; remove files there or place \
+         the store on another filesystem"
+    );
+}

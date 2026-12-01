@@ -75,7 +75,7 @@ impl Store {
             match std::fs::symlink_metadata(&path) {
                 Ok(_) => return Ok(true),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+                Err(e) => return Err(self.failed(&path, e)),
             }
         }
         Ok(false)
@@ -107,12 +107,13 @@ impl Store {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e) => return Err(self.failed(path, e)),
         };
         crate::meter::count(crate::meter::Count::FilesOpened, 1);
         crate::meter::count(crate::meter::Count::ObjectsOpened, 1);
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        file.read_to_end(&mut bytes)
+            .map_err(|e| self.failed(path, e))?;
         if checksum(&bytes) != bare.check {
             return Ok(None);
         }

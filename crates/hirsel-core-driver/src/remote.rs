@@ -713,12 +713,17 @@ impl Remote {
 
     fn get_blob(&self, store: &Store, address: ContentHash, len: u64) -> io::Result<bool> {
         if let Some(dir) = portable::directory(&self.url) {
-            let Ok(mut input) = portable::open_file(&dir.join(blob_path(address))) else {
+            let source = dir.join(blob_path(address));
+            let Ok(mut input) = portable::open_file(&source) else {
                 return Ok(false);
             };
+            let at = |error| store.failed(&source, error);
             return publish_blob(store, address, len, |out| {
-                Ok(input.metadata()?.len() == len
-                    && digest_copy(&mut input, out, len).map_err(BlobIo::into_io)? == Some(address))
+                Ok(input.metadata().map_err(at)?.len() == len
+                    && digest_copy(&mut input, out, len).map_err(|error| match error {
+                        BlobIo::Read(error) => at(error),
+                        BlobIo::Write(error) => error,
+                    })? == Some(address))
             });
         }
         let Some(mut response) = self.response(&blob_path(address)) else {
@@ -775,19 +780,28 @@ fn unpack(side: &Store, signed: &Signed) -> io::Result<bool> {
     let [(pack, len)] = signed.blobs[..] else {
         return Ok(false);
     };
-    let mut file = File::open(side.blob_path(pack))?;
-    if file.metadata()?.len() != len
-        || digest_copy(&mut file, &mut io::sink(), len).map_err(BlobIo::into_io)? != Some(pack)
+    let pack_path = side.blob_path(pack);
+    let at = |e| side.failed(&pack_path, e);
+    let mut file = File::open(&pack_path).map_err(at)?;
+    if file.metadata().map_err(at)?.len() != len
+        || digest_copy(&mut file, &mut io::sink(), len)
+            .map_err(BlobIo::into_io)
+            .map_err(at)?
+            != Some(pack)
     {
         return Ok(false);
     }
-    file.rewind()?;
+    file.rewind().map_err(at)?;
     let mut remaining = len;
     let pack_is_blob = index.iter().any(|&(address, _)| address == pack);
     for (address, len) in index {
         if len > remaining
             || !publish_blob(side, address, len, |out| {
-                Ok(digest_copy(&mut file, out, len).map_err(BlobIo::into_io)? == Some(address))
+                let copied = digest_copy(&mut file, out, len).map_err(|error| match error {
+                    BlobIo::Read(error) => at(error),
+                    BlobIo::Write(error) => error,
+                })?;
+                Ok(copied == Some(address))
             })?
         {
             return Ok(false);
@@ -801,7 +815,7 @@ fn unpack(side: &Store, signed: &Signed) -> io::Result<bool> {
         side.put_keyed(key, &payload)?;
     }
     if !pack_is_blob {
-        let _ = fs::remove_file(side.blob_path(pack));
+        let _ = fs::remove_file(&pack_path);
     }
     Ok(true)
 }
