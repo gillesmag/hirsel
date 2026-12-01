@@ -218,6 +218,10 @@ fn same_fault(a: runner.Fault, b: runner.Fault) -> bool {
             Conflict(y) => x == y,
             _ => false
         },
+        ReplyMax(x) => match b {
+            ReplyMax(y) => x.reply_max == y.reply_max && x.size == y.size,
+            _ => false
+        },
     }
 }
 
@@ -305,6 +309,7 @@ pub fn law_p15_types_roundtrip() -> bool {
     let mut ok = trip(c, Returned(take b)) && trip(c, Failed(Raised(9u32)))
     ok = ok && trip(c, Failed(OutOfBytes(runner.Room(requested: 2u64, available: 1u64)))) && trip(c,
         Failed(OutOfTime(77u64)))
+    ok = ok && trip(c, Failed(ReplyMax(runner.ReplyOver(reply_max: 8192u64, size: 8193u64))))
     ok = ok && trip(c, Failed(Gone)) && trip(c, Refused(NoEntry)) && trip(c, Refused(Malformed(
         runner.Bad(kind: 3u32, at: 11u64))))
     ok = ok && trip(c, Refused(Overloaded)) && trip(c, Refused(Deadline)) && trip(c, Refused(Budget(

@@ -4,6 +4,7 @@ fn failed_stop(stop: store.Stop) -> Result[Outcome, store.Error] {
         OutOfSteps(steps) => Ok(Failed(OutOfTime(steps))),
         OutOfBytes(problem) => Ok(Failed(OutOfBytes(capacity_room(problem)))),
         Conflict(name) => Ok(Failed(Conflict(clone(name)))),
+        ReplyMax(problem) => Ok(Failed(ReplyMax(stored_reply_over(problem)))),
     }
 }
 

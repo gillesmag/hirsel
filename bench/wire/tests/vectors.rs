@@ -1,7 +1,7 @@
 use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
     self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Group, LocalDone, LocalItem, Outcome,
-    Part, PartKind, Recovery, Refusal, Room, Row, StreamId, Want, WindowWant,
+    Part, PartKind, Recovery, Refusal, ReplyOver, Room, Row, StreamId, Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
@@ -246,6 +246,10 @@ fn frame(name: &str) -> Frame {
                 "ended_failed_out_of_time" => Outcome::Failed(Fault::OutOfTime(V)),
                 "ended_failed_gone" => Outcome::Failed(Fault::Gone),
                 "ended_failed_conflict" => Outcome::Failed(Fault::Conflict("unique_value".into())),
+                "ended_failed_reply_max" => Outcome::Failed(Fault::ReplyMax(ReplyOver {
+                    reply_max: V,
+                    size: 0x1112131415161718,
+                })),
                 "ended_refused_no_entry" => Outcome::Refused(Refusal::NoEntry),
                 "ended_refused_malformed" => {
                     Outcome::Refused(Refusal::Malformed(Bad { kind: 6, at: V }))

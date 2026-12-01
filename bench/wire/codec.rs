@@ -82,6 +82,11 @@ pub struct Room {
     pub available: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyOver {
+    pub reply_max: u64,
+    pub size: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bad {
     pub kind: u32,
     pub at: u64,
@@ -105,6 +110,7 @@ pub enum Fault {
     OutOfTime(u64),
     Gone,
     Conflict(String),
+    ReplyMax(ReplyOver),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -413,6 +419,7 @@ record!(Room {
     requested,
     available
 });
+record!(ReplyOver { reply_max, size });
 record!(Caller { issuer, subject });
 record!(Bad { kind, at });
 record!(Row { slot, key, value });
@@ -444,7 +451,7 @@ sum!(PartKind { 0 => Complete(you), 1 => Delta, 2 => Waiting(reason) });
 sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
 sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });
-sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index) });
+sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index), 5 => ReplyMax(over) });
 sum!(Outcome { 0 => Returned(bytes), 1 => Failed(fault), 2 => Refused(refusal), 3 => Abandoned, 4 => InDoubt });
 sum!(Frame {
     0 => Hello(credential, wants, demand), 1 => Call(calls, local),

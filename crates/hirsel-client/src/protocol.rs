@@ -1,7 +1,7 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("9074a1d773aba131235d1dc62c7cb71132b9c2c549d68c9c927b5a4cdbc8f40a");
+    Some("39299f25e0c9f276332ecd38515e1ae81c93c7421d7dec995c5198d28b5bb828");
 pub const SUBPROTOCOL: &str = "hirsel.8";
 
 crate::wire! {
@@ -156,6 +156,7 @@ crate::wire! {
         2 => OutOfTime(f0: u64),
         3 => Gone,
         4 => Conflict(f0: String),
+        5 => ReplyMax(f0: ReplyOver),
     }
 }
 
@@ -163,6 +164,13 @@ crate::wire! {
     struct Room {
         requested: u64,
         available: u64,
+    }
+}
+
+crate::wire! {
+    struct ReplyOver {
+        reply_max: u64,
+        size: u64,
     }
 }
 

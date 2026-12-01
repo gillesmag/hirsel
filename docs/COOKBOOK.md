@@ -397,7 +397,7 @@ A store that holds `grants` rows and no `owners` table gets `owners` built from 
 
 A hop or fold reads other collections only through its statement's list: a table or cell declared above it, a `store.former_table`, or a Public `Unique` index, each by point and as the store held it before the release. Anything else on the list (a `Many` index, a seed's target, a table this release creates) refuses the release as SE213 with the rule, and a source row that makes more reads than the list's per-row count refuses it as SE304 with that row's key.
 
-A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(OutOfBytes(Room{requested: reply size, available: reply_max − 32}))`. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
+A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(ReplyMax(ReplyOver{reply_max, size: reply size + 32}))`, which is distinct from `OutOfBytes`, the body's own memory running out. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
 
 ## 5. Task fan-out over channels and isolated units
 

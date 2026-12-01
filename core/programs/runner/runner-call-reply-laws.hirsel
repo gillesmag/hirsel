@@ -43,8 +43,10 @@ fn reply_law_outcome(outcome: Outcome, success: bool) {
             280)) {
             fail("fitting reply changed")
         }
-    } else if let Failed(OutOfBytes(problem)) = outcome {
-        if problem.requested != 289 || problem.available != 288 {
+    } else if let Failed(ReplyMax(over)) = outcome {
+        // reply_max 320 leaves 320 − 24 (Done position) − 8 (outcome prefix) = 288
+        // result bytes; the 289-byte result needs 289 + 32 = 321.
+        if over.reply_max != 320 || over.size != 321 {
             fail("wrong reply boundary")
         }
     } else {

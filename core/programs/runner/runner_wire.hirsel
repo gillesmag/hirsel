@@ -415,6 +415,18 @@ pub fn law_frame_vectors() -> bool {
         "8220070000000403020101000000040000000c000000756e697175655f76616c7565")) {
         return false
     }
+    // ended_failed_reply_max: Ended tag, sub and Outcome
+    let c_ended_failed_reply_max: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_ended_failed_reply_max, Ended(0x01020304u32, Failed(ReplyMax(runner.ReplyOver(
+        reply_max: 0x0102030405060708u64, size: 0x1112131415161718u64)))), b(
+        "0700000004030201010000000500000008070605040302011817161514131211")) {
+        return false
+    }
+    if !wire(out, Ended(0x01020304u32, Failed(ReplyMax(runner.ReplyOver(
+        reply_max: 0x0102030405060708u64, size: 0x1112131415161718u64)))), b(
+        "82200700000004030201010000000500000008070605040302011817161514131211")) {
+        return false
+    }
     // ended_refused_no_entry: Ended tag, sub and Outcome
     let c_ended_refused_no_entry: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_ended_refused_no_entry, Ended(0x01020304u32, Refused(NoEntry)), b(

@@ -1027,6 +1027,7 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | `Returned(Error(e))` | `error_status` with e in JSON |
 | `Failed(Raised(k))`, `Failed(OutOfBytes(_))`, `Failed(OutOfTime(_))`, `Failed(Gone)` | 500 `{"fault":"<variant>", ...}` |
 | `Failed(Conflict(name))` | 500 `{"fault":"conflict","name":<JSON string>}` carrying the conflict name |
+| `Failed(ReplyMax(over))` | 500 `{"fault":"reply_max","reply_max":<u64>,"size":<u64>}`: the reply passed the entry's `reply_max` |
 | `InDoubt` | 502 `{"outcome":"in_doubt"}`. Retry with the same key. |
 
 On a Stream binding, every authoritative commit carries `Idempotent-Outcome: committed`,

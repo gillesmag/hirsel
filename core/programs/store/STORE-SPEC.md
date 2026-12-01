@@ -561,6 +561,7 @@ pub fn clock_key(at_ms: u64) -> Bytes      // FF FF FF FF ++ BE64(at_ms)
 pub fn clock_key_time(key: Bytes) -> Option[u64]
 pub type Plan { n_e: u64, s_e: u64, reply_max: u64 }   // AN1: the body's byte and step allowances, and the longest reply
 pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(String)
+    | ReplyMax(Capacity)   // the reply passed plan.reply_max: requested is its length, available is reply_max; OutOfBytes is the body's own bytes
 pub type Receipt { ticket: Ticket, reply: Bytes }   // AM3: the first delivery, no read-back; AN1
 pub type Served = Committed(Receipt) | Kept(Receipt) | Failed(Pending, Stop) | NoRoom(Pending, StoreCapacity) | Parked(Parked)
 pub type ServeError = Before(Error, Option[Pending]) | After(Error)   // conclude returns Some(p) on refusal before publication

@@ -702,7 +702,8 @@ pub fn law_history_below_latest(tasks: Tasks, clock: Clock, random: Random,
 pub fn law_reply_over_done_max(tasks: Tasks, clock: Clock, random: Random, trace_sink: Telemetry) ->
     bool waits {
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
-    let over = Failed(OutOfBytes(Room(requested: 8161u64, available: 8160u64)))
+    // The default reply_max 8,192 leaves 8,160 result bytes; 8,161 need 8,193.
+    let over = Failed(ReplyMax(ReplyOver(reply_max: 8192u64, size: 8193u64)))
     let large = w3c_send(mut rig, 1u32, 0u64, 1u32, w3c_arg(8153u32))
     let mut ok = w3c_answer(large, 2u64, w3c_stream(rig, 1u32), 0u64, over)
     let big = w3c_send(mut rig, 2u32, 0u64, 2u32, w3c_arg(8157u32))

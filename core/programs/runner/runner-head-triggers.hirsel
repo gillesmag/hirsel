@@ -229,6 +229,7 @@ fn trigger_terminal(take outcome: Outcome) -> triggers.Terminal {
         Failed(OutOfTime(steps)) => OutOfTime(steps),
         Failed(OutOfBytes(cap)) => OutOfBytes(cap.requested, cap.available),
         Refused(Budget(cap)) => OutOfBytes(cap.requested, cap.available),
+        Failed(ReplyMax(over)) => ReplyMax(over.reply_max, over.size),
         _ => Gone,
     }
 }

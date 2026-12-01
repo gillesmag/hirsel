@@ -16,7 +16,14 @@ pub type Refusal: codec + send = NoEntry | Malformed(Bad) | Overloaded | Deadlin
     | NotAllowed | RequestMismatch | HistoryUnavailable | StreamFuture(u64)
 
 pub type Fault: codec + send = Raised(u32) | OutOfBytes(Room) | OutOfTime(u64) | Gone | Conflict(
-    String)
+    String) | ReplyMax(ReplyOver)
+
+// A reply over its entry's reply_max, not a body out of memory (OutOfBytes);
+// size counts the Done position, outcome prefix and result, as reply_max does.
+pub type ReplyOver: codec + send {
+    reply_max: u64,
+    size: u64
+}
 
 pub type Outcome: codec + send = Returned(Bytes) | Failed(Fault) | Refused(Refusal) | Abandoned
     | InDoubt
@@ -1951,30 +1958,6 @@ fn be_word(mut raw: Bytes, value: u64, width: u64) -> Result[(), Capacity] {
         list.push(mut raw, int.truncate(value >> int.truncate(8 * (width - 1 - i))))
     }
     Ok(())
-}
-
-fn encode_entry_reply(mut tx: store.Tx, take result: Ran) -> Result[Bytes, Bytes] {
-    let (keep, take outcome): (bool, Outcome) = match take result {
-        Commit(take raw) => (true, Returned(take raw)),
-        Abort(take raw) => (false, Returned(take raw)),
-        Refuse(take reason) => (false, Refused(take reason)),
-        Exhausted(problem) => {
-            store.body_capacity(mut tx, problem)
-            return Error(list.new())
-        },
-    }
-    match encode_runner_reply(outcome) {
-        Ok(take wire_bytes) => if keep {
-            Ok(take wire_bytes)
-        } else {
-            Error(take wire_bytes)
-        },
-        Error(Full(problem)) => {
-            store.body_capacity(mut tx, store_capacity(problem));
-            Error(list.new())
-        },
-        Error(_) => fail("runner: reply encoding failed"),
-    }
 }
 
 type Effect = OrdinaryDecision(Result[store.Served, store.ServeError]) | Unregistered(store.Pending)

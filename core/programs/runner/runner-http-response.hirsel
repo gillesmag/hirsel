@@ -94,6 +94,12 @@ fn http_fault(detail: Fault, replayed: bool) -> Result[std.http.Response, std.ht
             string.push(mut text, ",\"available\":")
             string.push_u64(mut text, cap.available)
         },
+        ReplyMax(over) => {
+            string.push(mut text, "\"reply_max\",\"reply_max\":")
+            string.push_u64(mut text, over.reply_max)
+            string.push(mut text, ",\"size\":")
+            string.push_u64(mut text, over.size)
+        },
         OutOfTime(steps_used) => {
             string.push(mut text, "\"out_of_time\",\"steps\":")
             string.push_u64(mut text, steps_used)

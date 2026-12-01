@@ -95,6 +95,7 @@ fn wire_done_size(o: Outcome) -> u64 {
     DONE_POSITION_BYTES + match o {
         Returned(b) => RETURNED_OUTCOME_PREFIX_BYTES + list.len(b),
         Failed(OutOfBytes(_)) => 24u64,
+        Failed(ReplyMax(_)) => 24u64,
         Failed(OutOfTime(_)) => 16u64,
         Failed(Raised(_)) => 12u64,
         Failed(Gone) => 8u64,

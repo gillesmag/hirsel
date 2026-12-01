@@ -207,8 +207,12 @@ pub fn finish_body[Event: inert + shareable + send, R, A](take state: TxState[Ev
     if tx.own != 0 {
         fold_own(mut tx)
     }
-    if let Some(c) = tx.refusal {
-        return OutOfRoom(Allocation(c))
+    // A serve draft takes the refusal with its reply (store-reply-draft); only
+    // a body without one reaches here, and either refusal ends it the same way.
+    match tx.refusal {
+        Some(Memory(c)) => return OutOfRoom(Allocation(c)),
+        Some(Reply(c)) => return OutOfRoom(Allocation(c)),
+        None => (),
     }
     // A proven-wrong index fails the call however the body ended (§I.3).
     if let Some((take name, take evidence)) = take_drift(mut tx) {

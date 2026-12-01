@@ -592,7 +592,8 @@ pub type Receipt {
     reply: Bytes
 }
 
-pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(String)
+pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(String) | ReplyMax(
+    Capacity)
 
 pub type Plan {
     n_e: u64,
@@ -927,7 +928,13 @@ fn covered(db: Db, mark: Mark) -> bool {
 }
 
 pub fn body_capacity(mut tx: Tx, problem: Capacity) {
-    txn.set_tx_refusal(mut tx.inner, Some(problem))
+    txn.set_tx_refusal(mut tx.inner, Some(Memory(problem)))
+}
+
+// The body's reply passed the Plan's reply_max: `problem` is the reply's
+// length and that reply_max. The call ends `Failed(ReplyMax(problem))`.
+pub fn body_reply_max(mut tx: Tx, problem: Capacity) {
+    txn.set_tx_refusal(mut tx.inner, Some(Reply(problem)))
 }
 
 // Stream value (section 1.8): position u64 LE, state u8 (1 Admitted,

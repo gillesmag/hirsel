@@ -1,6 +1,6 @@
 fn limited_reply(take b: Bytes, available: u64) -> Outcome {
     if list.len(b) > available {
-        Failed(OutOfBytes(Room(requested: list.len(b), available: available)))
+        Failed(ReplyMax(reply_over(available, list.len(b))))
     } else {
         Returned(take b)
     }

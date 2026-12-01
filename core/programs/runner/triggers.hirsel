@@ -20,7 +20,7 @@ pub type Work: codec + send = Invocation | Obligation(Bytes)
 pub type Observer: codec + send = Run(Work) | NamedAlarm | Queued(Lease)
 
 pub type Terminal: codec + send = BusinessError(Bytes) | Returned(Bytes) | Raised(u32) | OutOfTime(
-    u64) | OutOfBytes(u64, u64) | Gone | Cancelled | Cap
+    u64) | OutOfBytes(u64, u64) | Gone | Cancelled | Cap | ReplyMax(u64, u64)
 
 pub type Error: send = Store(store.Error) | StaleAttempt | MissingEntry | AlreadyTriggerable
     | AttemptLimit | IndexLimit | NotHeld | CancelRequested | NotDue

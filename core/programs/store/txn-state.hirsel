@@ -35,7 +35,7 @@ pub opaque scoped type TxState[Event: inert + shareable + send] {
     // driver owns both, outside the body's isolation and step bound.
     attempt: View[Option[core.Cell[pager.TieredTouchSet]]],
     pins: View[Map[pager.TieredCacheKey, Arc[format.TieredFrame]]],
-    refusal: Option[Capacity],
+    refusal: Option[BodyRefusal],
     // The index error that makes this transaction abort-only.
     index_conflict: Option[IndexStop],
     // (table, index) of each remove whose absent target proved an index
@@ -209,7 +209,7 @@ pub type Drafted[R, E] {
     ids: u64,
     resident: u64,
     frame_tail: u64,
-    refusal: Option[Capacity],
+    refusal: Option[BodyRefusal],
     index_conflict: Option[IndexStop],
     drift: Option[List[(u32, u32)]],
     frame_bytes: Option[u64],
@@ -1001,8 +1001,12 @@ pub fn tx_observed_info[Event: inert + shareable + send](tx: TxState[Event]) -> 
     tx.observed_info
 }
 
+// What a body's driver recorded against the body before the store drafts its
+// reply: its byte bound ran out, or its reply passed the Plan's reply_max.
+pub type BodyRefusal = Memory(Capacity) | Reply(Capacity)
+
 pub fn set_tx_refusal[Event: inert + shareable + send](mut tx: TxState[Event], take value: Option[
-    Capacity]) {
+    BodyRefusal]) {
     tx.refusal = take value
 }
 
@@ -1012,6 +1016,6 @@ pub fn set_tx_keyed[Event: inert + shareable + send](mut tx: TxState[Event], tak
 }
 
 pub fn take_tx_refusal[Event: inert + shareable + send](mut tx: TxState[Event]) -> Option[
-    Capacity] {
+    BodyRefusal] {
     replace(mut tx.refusal, None)
 }

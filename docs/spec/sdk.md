@@ -143,8 +143,9 @@ The transport implements `call(want, argsBytes, resultDecoder)`, returning
 A call's encoded reply must fit its entry's reply bound, 8,192 B unless the Place
 registers the entry inside `runner.with_reply_max(mut r, maximum, register)` (up to
 `runner.REPLY_CEILING`, [RUNNER-SPEC "The reply bound"](../../core/programs/runner/RUNNER-SPEC.md#13-outcomes)).
-A reply over it resolves `Failed(OutOfBytes({requested, available}))` for that call, where
-`requested` is the encoded reply size and `available + 32` is the entry's `reply_max`.
+A reply over it resolves `Failed(ReplyMax({reply_max, size}))` for that
+call, where `reply_max` is the entry's bound and `size` is the encoded `Returned` row, the reply's
+length plus 32. `OutOfBytes` means the body ran out of its own memory, not this bound.
 Register only the calls that need it under the raised bound: a view registered there takes
 the bound into every session that subscribes to it.
 

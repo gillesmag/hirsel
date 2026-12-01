@@ -68,8 +68,10 @@ fn stage_reply(mut draft: BodyDraft, writes: WriteIndexes, complete: Completion,
 fn save_staged_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: Option[
     format.KeyedCredit], streams_max: u64, take returned: Result[Bytes, Bytes]) -> Result[Bytes,
     ServeReply] {
-    if let Some(problem) = txn.take_tx_refusal(mut tx.inner) {
-        return Error(BodyStop(OutOfBytes(problem)))
+    match txn.take_tx_refusal(mut tx.inner) {
+        Some(Memory(problem)) => return Error(BodyStop(OutOfBytes(problem))),
+        Some(Reply(problem)) => return Error(BodyStop(ReplyMax(problem))),
+        None => (),
     }
     let (success, take output) = match take returned {
         Ok(take payload) => {
@@ -83,7 +85,7 @@ fn save_staged_reply(mut tx: Tx, complete: Completion, reply_max: u64, credit: O
         Error(take payload) => (false, take payload),
     }
     if list.len(output) > reply_max {
-        return Error(BodyStop(OutOfBytes(Capacity(requested: list.len(output),
+        return Error(BodyStop(ReplyMax(Capacity(requested: list.len(output),
             available: reply_max))))
     }
     match save_reply(mut tx, complete, output, credit, streams_max) {

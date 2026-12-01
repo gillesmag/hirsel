@@ -363,7 +363,9 @@ schema prefix. Wire serving runs over `runner.serve_wire` / `runner.operate` (be
 Outcome tags are Returned 0, Failed 1, Refused 2, Abandoned 3 and InDoubt 4.
 Refusal appends RequestMismatch 6, HistoryUnavailable 7 and StreamFuture 8 after NotAllowed 5.
 StreamFuture carries the store's keyed time in milliseconds as a u64.
-Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3 and Conflict 4.
+Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3, Conflict 4 and ReplyMax 5.
+ReplyMax carries ReplyOver { reply_max: u64, size: u64 }: the entry's bound and the
+encoded Returned row the reply would have taken.
 An upgrade that omits `hirsel.8` receives HTTP 400.
 
 The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.
@@ -413,7 +415,7 @@ A close flag plus Drained releases publisher state even if the owner closes befo
 the join acknowledgement, or the publisher inbox is full. Unsubscribe drops queued rows locally.
 
 DONE_MAX is 8192, leaving 8172 reply bytes. Transact checks before commit and
-records an oversized reply as Failed(OutOfBytes); compute checks without recording.
+records an oversized reply as Failed(ReplyMax); compute checks without recording.
 At q=4 the owner retains at most 41140 bytes of outcome rows, including five local
 refusals. The sixth unsent refusal closes 1008. Reset preserves every held Done.
 Older stored replies above the bound close 1009, after Welcome, without changing stored bytes.

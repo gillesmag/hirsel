@@ -68,6 +68,19 @@ pub fn returned_room(reply_max: u64) -> u64 {
     reply_max - DONE_POSITION_BYTES - RETURNED_OUTCOME_PREFIX_BYTES
 }
 
+// A `length`-byte result over the returned room `available`, counted against the
+// entry's reply_max (returned_room's inverse).
+fn reply_over(available: u64, length: u64) -> ReplyOver {
+    ReplyOver(reply_max: available + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES,
+        size: length + DONE_POSITION_BYTES + RETURNED_OUTCOME_PREFIX_BYTES)
+}
+
+// The store's ReplyMax counts the encoded outcome against Plan.reply_max,
+// which is the entry's reply_max less the Done position.
+fn stored_reply_over(c: Capacity) -> ReplyOver {
+    ReplyOver(reply_max: c.available + DONE_POSITION_BYTES, size: c.requested + DONE_POSITION_BYTES)
+}
+
 /// Encoded result bytes available to the running transaction handler.
 pub fn reply_room(tx: store.Tx) -> u64 {
     option.unwrap(store.bound_reply_room(tx))

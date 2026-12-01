@@ -1,6 +1,7 @@
 // A transact run, for the head: an effect to commit with its reply, a typed error whose
 // reply is kept alone, a fault after entry, or a refusal that records nothing.
-type Ran: send = Commit(Bytes) | Abort(Bytes) | Exhausted(Capacity) | Refuse(Refusal)
+type Ran: send = Commit(Bytes) | Abort(Bytes) | Exhausted(Capacity) | Oversize(ReplyOver) | Refuse(
+    Refusal)
 
 // The session's check (rule 5): the argument decodes under n, and the value is dropped.
 // Running out of n is not a refusal; the head's run answers it with Failed(OutOfBytes).
@@ -77,7 +78,7 @@ fn ran_result[R, E](res: Result[R, E], reply: std.codec.Codec[R], error: std.cod
         Ok(()) => {
             let length = list.len(out)
             if length > available {
-                Exhausted(Capacity(requested: length, available: available))
+                Oversize(reply_over(available, length))
             } else if kept {
                 Commit(take out)
             } else {
@@ -108,6 +109,7 @@ fn local_outcome(take ran: Result[Ran, Capacity]) -> Result[Outcome, Outcome] {
         Ok(Abort(take payload)) => Error(Returned(take payload)),
         Ok(Refuse(take refusal)) => Error(Refused(take refusal)),
         Ok(Exhausted(cap)) => Error(Failed(OutOfBytes(capacity_room(cap)))),
+        Ok(Oversize(over)) => Error(Failed(ReplyMax(over))),
         Error(cap) => Error(Failed(OutOfBytes(capacity_room(cap)))),
     }
 }
@@ -137,6 +139,7 @@ fn trigger_result(take ran: Result[Ran, Capacity]) -> Result[Bytes, TriggerRollb
         Ok(Commit(take payload)) => Ok(take payload),
         Ok(Abort(take payload)) => Error(BusinessTerminal(take payload)),
         Ok(Exhausted(_)) => Error(NotRun),
+        Ok(Oversize(_)) => Error(NotRun),
         Ok(Refuse(_)) => Error(NotRun),
         Error(_) => Error(NotRun),
     }
@@ -178,6 +181,7 @@ fn run_transact_attempt[H: shareable + inert + send, Env: inert + send, A, R, E]
         Ok(Abort(take payload)) => Error(BodyOutcome(Returned(take payload))),
         Ok(Refuse(take refusal)) => Error(BodyOutcome(Refused(take refusal))),
         Ok(Exhausted(cap)) => Error(BodyOutcome(Failed(OutOfBytes(capacity_room(cap))))),
+        Ok(Oversize(over)) => Error(BodyOutcome(Failed(ReplyMax(over)))),
         Error(cap) => Error(BodyOutcome(Failed(OutOfBytes(capacity_room(cap))))),
     }
 }
@@ -564,5 +568,34 @@ fn check_call_reserve(n_e: u64, s_e: u64, reply_max: u64) -> Result[(), Register
     match store.call_reserves(plan) {
         Some(_) => Ok(()),
         None => Error(Bounds)
+    }
+}
+
+fn encode_entry_reply(mut tx: store.Tx, take result: Ran) -> Result[Bytes, Bytes] {
+    let (keep, take outcome): (bool, Outcome) = match take result {
+        Commit(take raw) => (true, Returned(take raw)),
+        Abort(take raw) => (false, Returned(take raw)),
+        Refuse(take reason) => (false, Refused(take reason)),
+        Exhausted(problem) => {
+            store.body_capacity(mut tx, problem)
+            return Error(list.new())
+        },
+        Oversize(over) => {
+            store.body_reply_max(mut tx, Capacity(requested: over.size - DONE_POSITION_BYTES,
+                available: over.reply_max - DONE_POSITION_BYTES))
+            return Error(list.new())
+        },
+    }
+    match encode_runner_reply(outcome) {
+        Ok(take wire_bytes) => if keep {
+            Ok(take wire_bytes)
+        } else {
+            Error(take wire_bytes)
+        },
+        Error(Full(problem)) => {
+            store.body_capacity(mut tx, store_capacity(problem));
+            Error(list.new())
+        },
+        Error(_) => fail("runner: reply encoding failed"),
     }
 }

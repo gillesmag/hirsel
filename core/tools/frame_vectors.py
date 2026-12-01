@@ -144,7 +144,8 @@ def vectors():
     outcomes = [('returned', 'Returned(b("0000000001"))', returned)]
     faults = [('raised', 'Raised(9u32)', u32(9)), ('out_of_bytes', f'OutOfBytes({HR})', room),
               ('out_of_time', f'OutOfTime({HV})', pack('<Q', V)), ('gone', 'Gone', b''),
-              ('conflict', 'Conflict("unique_value")', blob(b'unique_value'))]
+              ('conflict', 'Conflict("unique_value")', blob(b'unique_value')),
+              ('reply_max', f'ReplyMax(runner.ReplyOver(reply_max: {HV}, size: 0x{OTHER:016x}u64))', room)]
     for tag, (name, value, payload) in enumerate(faults):
         outcomes.append(('failed_' + name, f'Failed({value})', pack('<II', 1, tag) + payload))
     refusals = [('no_entry', 'NoEntry', b''), ('malformed', f'Malformed(runner.Bad(kind: 6u32, at: {HV}))', pack('<IQ', 6, V)),
