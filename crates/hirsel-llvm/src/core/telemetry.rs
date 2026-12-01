@@ -1,4 +1,5 @@
-//! The four telemetry rows: plain C calls that return nothing.
+//! The telemetry rows: plain C calls. The four sink rows return nothing; the
+//! three read rows return one word.
 
 use super::*;
 use hirsel_core_ids::native_import::*;
@@ -26,6 +27,21 @@ impl FunctionEmitter<'_> {
                 hirsel_core_telemetry_add,
                 &[],
                 &[name(&args[0]), u(&args[1])],
+            ),
+            RtOp::TelemetryAttach => self.native_call(
+                hirsel_core_telemetry_attach,
+                &[Ty::Scalar(Scalar::U64)],
+                &args.iter().map(name).collect::<Vec<_>>(),
+            ),
+            RtOp::TelemetryDrain => self.native_call(
+                hirsel_core_telemetry_drain,
+                &[Ty::Scalar(Scalar::U64)],
+                &[u(&args[0]), p(&args[1]), u(&args[2])],
+            ),
+            RtOp::TelemetryCell => self.native_call(
+                hirsel_core_telemetry_cell,
+                &[Ty::Scalar(Scalar::U64)],
+                &[u(&args[0]), u(&args[1])],
             ),
             _ => return None,
         })

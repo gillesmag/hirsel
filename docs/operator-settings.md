@@ -1911,3 +1911,45 @@ Compute binds this `u16` when opening host links. Defaults to 8 disjoint gaps. T
 ## `host.compute.transport.congestion_controller`
 
 Compute binds this `quic.Controller` when opening host links. Defaults to Cubic. NewReno is also supported. Other cases refuse decoding.
+
+<a id="host-telemetry-endpoint"></a>
+
+## `host.telemetry.endpoint`
+
+The Telemetry Unit binds this `String` at startup. Required OTLP/HTTP base URL beginning `http://` or `https://`. The Telemetry Unit posts binary protobuf to `/v1/traces`, `/v1/logs` and `/v1/metrics` beneath it. A host that leaves it unassigned starts no Telemetry Unit and no ring.
+
+<a id="host-telemetry-credential"></a>
+
+## `host.telemetry.credential`
+
+The Telemetry Unit binds this `String` at startup. Defaults to `authorization`. Names the request header whose value is the Telemetry Unit's Secret grant. The value is written as a protected header and appears in no record.
+
+<a id="host-telemetry-ring-bytes"></a>
+
+## `host.telemetry.ring_bytes`
+
+The Telemetry Unit binds this `u32` at startup. Defaults to 65,536 bytes of ring for each unit. Refuses less than 4,096. The host must fund this many bytes for every unit and tied thread, with the batch buffer, or the configuration refuses.
+
+<a id="host-telemetry-open-spans"></a>
+
+## `host.telemetry.open_spans`
+
+The Telemetry Unit binds this `u32` at startup. Defaults to 256 open spans for each unit. Refuses zero. A span opened past this bound is counted in `open_lost`.
+
+<a id="host-telemetry-cells"></a>
+
+## `host.telemetry.cells`
+
+The Telemetry Unit binds this `u32` at startup. Defaults to 64 counters and 64 latency histograms for each unit. Refuses zero. An update past this bound is counted in `cell_lost`.
+
+<a id="host-telemetry-batch-bytes"></a>
+
+## `host.telemetry.batch_bytes`
+
+The Telemetry Unit binds this `u64` at startup. Defaults to 1,048,576 bytes. Refuses less than 65,536. This is all the memory the Telemetry Unit holds for records: while a request waits, the rings fill and drop.
+
+<a id="host-telemetry-interval-ms"></a>
+
+## `host.telemetry.interval_ms`
+
+The Telemetry Unit binds this `u64` at startup. Defaults to 10,000 milliseconds between metric requests. Refuses zero.

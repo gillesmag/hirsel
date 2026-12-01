@@ -386,6 +386,9 @@ unsafe extern "C" fn invoke(
             if req.kind == entry::COMPILER {
                 return stopped(run, "Compiler grant recording and replay are unavailable");
             }
+            if req.kind == entry::TELEMETRY_SOURCE {
+                return stopped(run, "the Telemetry Unit is outside every tape");
+            }
             if req.kind == entry::PLACES || req.kind == entry::SEED {
                 return stopped(
                     run,

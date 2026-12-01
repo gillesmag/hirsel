@@ -38,6 +38,10 @@ const START_LOST: u64 = 1;
 const PROBE: usize = 8;
 /// Sum, zero count, then the buckets.
 const HISTOGRAM: usize = BUCKETS + 2;
+/// The words before the counters in [`Sink::cell`]: spans lost at `open`,
+/// updates past the cell bounds, unreported drops by class, ring bytes in use,
+/// ring bytes, counters, histograms.
+pub const STATS: usize = 8;
 
 /// The per-unit bounds a reader fixes when it attaches.
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +57,26 @@ pub struct Config {
     pub counters: u32,
     /// Latency histograms, indexed by name.
     pub histograms: u32,
+}
+
+impl Config {
+    /// The host memory an attach takes: every sink's ring, span table and cells.
+    /// `None` when the sum does not fit.
+    pub fn bytes(&self) -> Option<u64> {
+        let ring = u64::from(self.ring_bytes)
+            .div_ceil(8)
+            .checked_next_power_of_two()?;
+        let spans = match u64::from(self.open_spans) {
+            0 => 0,
+            n => n.checked_next_power_of_two()?,
+        };
+        let cells = u64::from(self.counters) + u64::from(self.histograms) * HISTOGRAM as u64;
+        let sink = ring
+            .checked_add(spans.checked_mul(2)?)?
+            .checked_add(cells)?;
+        sink.checked_mul(8)?
+            .checked_mul(u64::from(self.units) + u64::from(self.tied))
+    }
 }
 
 /// One drained record. A name keeps its [`FAILED`] bit.
@@ -301,6 +325,55 @@ impl Sink {
         }
     }
 
+    /// Copy whole records, oldest first, into `out` as their ring words in
+    /// little-endian order, free their ring space, and return the bytes
+    /// written. A record that does not fit whole stays in the ring.
+    pub fn drain_into(&self, out: &mut [u8]) -> usize {
+        let head = self.head.load(Ordering::Acquire);
+        let mut at = self.tail.load(RELAXED);
+        let mut wrote = 0;
+        while at != head {
+            let len = u64::from((self.word(at) >> 16) as u16);
+            let words = HEADER + len.div_ceil(8);
+            let Some(into) = out.get_mut(wrote..wrote + words as usize * 8) else {
+                break;
+            };
+            for (i, chunk) in into.chunks_exact_mut(8).enumerate() {
+                chunk.copy_from_slice(&self.word(at + i as u64).to_le_bytes());
+            }
+            wrote += into.len();
+            at += words;
+            self.tail.store(at, Ordering::Release);
+        }
+        wrote
+    }
+
+    /// The sink's cells as one array of words: [`STATS`] counts, then the
+    /// counters, then each histogram's sum, zero count and buckets. `None`
+    /// past the end.
+    pub fn cell(&self, at: u64) -> Option<u64> {
+        let at = usize::try_from(at).ok()?;
+        let stats = [
+            self.open_lost(),
+            self.cell_lost(),
+            self.dropped[0].load(RELAXED),
+            self.dropped[1].load(RELAXED),
+            (self.head.load(RELAXED) - self.tail.load(RELAXED)) * 8,
+            self.ring.len() as u64 * 8,
+            self.counters.len() as u64,
+            (self.histograms.len() / HISTOGRAM) as u64,
+        ];
+        if let Some(&stat) = stats.get(at) {
+            return Some(stat);
+        }
+        let at = at - STATS;
+        let cell = match at.checked_sub(self.counters.len()) {
+            None => &self.counters[at],
+            Some(at) => self.histograms.get(at)?,
+        };
+        Some(cell.load(RELAXED))
+    }
+
     /// The drops no `Loss` record reports yet. Exact once the writer is quiet.
     pub fn unreported(&self) -> Loss {
         Loss {
@@ -476,6 +549,76 @@ pub extern "C" fn hirsel_core_telemetry_add(cell: u32, n: u64) {
     if let Some(sink) = sink() {
         sink.add(cell, n);
     }
+}
+
+/// The reader's sink `at`: the unit sinks by directory slot, then the tied ones.
+fn source(at: u64) -> Option<&'static Sink> {
+    let sinks = SINKS.get()?;
+    let at = usize::try_from(at).ok()?;
+    match at.checked_sub(sinks.units.len()) {
+        None => sinks.units.get(at),
+        Some(at) => sinks.tied.get(at),
+    }
+}
+
+/// Allocate the process's sinks: 0 done, 1 already attached, 2 refused memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_telemetry_attach(
+    units: u32,
+    tied: u32,
+    ring_bytes: u32,
+    open_spans: u32,
+    counters: u32,
+    histograms: u32,
+) -> u64 {
+    let config = Config {
+        units,
+        tied,
+        ring_bytes,
+        open_spans,
+        counters,
+        histograms,
+    };
+    match attach(config) {
+        Ok(_) => 0,
+        Err(AttachError::Attached) => 1,
+        Err(AttachError::Memory) => 2,
+    }
+}
+
+/// Drain sink `at` into `data` ([`Sink::drain_into`]). No sink drains nothing.
+///
+/// # Safety
+/// `data` is writable for `cap` bytes, or `cap` is zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_telemetry_drain(at: u64, data: *mut u8, cap: u64) -> u64 {
+    let Some(sink) = source(at) else { return 0 };
+    if cap == 0 {
+        return 0;
+    }
+    // SAFETY: the caller passes a live buffer of `cap` bytes.
+    sink.drain_into(unsafe { std::slice::from_raw_parts_mut(data, cap as usize) }) as u64
+}
+
+/// Word `cell` of sink `at` ([`Sink::cell`]), or of the process when `at` is
+/// `u64::MAX`: its unit sinks, its tied sinks, the operations that found no
+/// sink, and the clock every stamp is read from, now. An absent word reads as
+/// zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_telemetry_cell(at: u64, cell: u64) -> u64 {
+    if at == u64::MAX {
+        if cell == 3 {
+            return now();
+        }
+        let Some(sinks) = SINKS.get() else { return 0 };
+        return match cell {
+            0 => sinks.units.len() as u64,
+            1 => sinks.tied.len() as u64,
+            2 => sinks.unit_lost(),
+            _ => 0,
+        };
+    }
+    source(at).and_then(|sink| sink.cell(cell)).unwrap_or(0)
 }
 
 #[cfg(test)]

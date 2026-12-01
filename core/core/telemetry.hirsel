@@ -30,8 +30,8 @@ pub fn open(t: Telemetry, span: SpanId) noalloc
 // add the duration to the latency histogram of name.
 pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
 
-// Add n to cell, wrapping. An index past the sink's bound is counted.
-pub fn add(t: Telemetry, cell: Cell, n: u64) noalloc
+// Add n to counter c, wrapping. An index past the sink's bound is counted.
+pub fn add(t: Telemetry, c: Cell, n: u64) noalloc
 
 // A counter keyed by D: one cell for each variant of D, numbered from first.
 pub type Counter[D: key] {
@@ -46,3 +46,24 @@ pub fn dims[D: key](c: Counter[D]) -> u64 noalloc
 // The cell of d within its counter: the ordinal of d's outermost variant in
 // declaration order, below the dims of a Counter[D]; 0 for a type with no variants.
 pub fn dim[D: key](d: D) -> u64 noalloc
+
+// The read side (CAP-11). A sink is numbered: the units of the process from 0, then its
+// tied threads. Only the Telemetry Unit holds a TelemetrySource.
+// Give every unit of this process a sink with these bounds: units and tied sinks, a
+// ring of ring_bytes, open_spans table slots, and counters and histograms cells.
+// Returns 0 when the sinks now exist, 1 when the process already has sinks and 2 when
+// the host refuses their memory. Until a 0, every write is one load and a return.
+pub fn attach(s: TelemetrySource, units: u32, tied: u32, ring_bytes: u32, open_spans: u32,
+    counters: u32, histograms: u32) -> u64 noalloc
+
+// Move whole records from sink into `into` and free their ring space. A record is its
+// two header words, then its body, each word little-endian. Returns the bytes written,
+// 0 for an empty or absent sink; a record that does not fit stays in the ring.
+pub fn drain[B: plain](s: TelemetrySource, sink: u64, mut into: B) -> u64 noalloc
+
+// Word `at` of sink's cells, 0 past their end or for an absent sink: eight state words
+// (open_lost, cell_lost, ordinary drops, failed drops, ring bytes in use, ring bytes,
+// counters, histograms), then the counters, then 67 words for each histogram (sum,
+// zero count, 65 buckets). Sink 2^64-1 reads the process: 0 its unit sinks, 1 its tied
+// sinks, 2 the records that had no sink, 3 the clock every stamp is read from, now.
+pub fn cell(s: TelemetrySource, sink: u64, at: u64) -> u64 noalloc

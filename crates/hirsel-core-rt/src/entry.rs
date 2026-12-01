@@ -7,7 +7,7 @@ mod config;
 pub use config::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
     PLACES, PROCESS, RANDOM, SECRET, SEED, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
-    TELEMETRY, hirsel_core_entry_grant, hirsel_core_entry_grants_present,
+    TELEMETRY, TELEMETRY_SOURCE, hirsel_core_entry_grant, hirsel_core_entry_grants_present,
 };
 #[path = "entry_grants.rs"]
 mod grants;
@@ -414,6 +414,16 @@ impl OsProcess {
                             },
                         });
                     }
+                }
+                // CAP-11: the read side goes to the entry that declares it, which the
+                // compiler admits only in the Telemetry Unit. No configuration names it.
+                if requirements.iter().any(|r| r.kind == TELEMETRY_SOURCE) {
+                    metadata.push(Grant {
+                        kind: TELEMETRY_SOURCE,
+                        provider: provider_pointer,
+                        handle: 0,
+                        terminal: false,
+                    });
                 }
                 if let Some(places) = &places {
                     // Each Places grant names its own root designation, in parameter

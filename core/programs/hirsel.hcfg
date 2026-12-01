@@ -47,6 +47,7 @@ pkg_v1.Workspace(
         "store-archive-tool",
         "store-crash",
         "stun_ice",
+        "telemetry",
         "tenants",
         "tlog",
         "toml",

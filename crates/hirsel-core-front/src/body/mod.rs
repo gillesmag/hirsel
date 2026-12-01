@@ -927,11 +927,11 @@ impl Program<'_> {
             }
             _ => None,
         };
+        let grants = crate::test_functions::entry_grants(self, fd);
         for param in &fd.params {
             if param.ty != ERROR
                 && (param.mode != Mode::View
-                    || (core(param.ty, &["Args"]).is_none()
-                        && core(param.ty, &crate::test_functions::GRANTS).is_none()))
+                    || (core(param.ty, &["Args"]).is_none() && core(param.ty, grants).is_none()))
             {
                 refusals.push(refusal(
                     "PROG-3",

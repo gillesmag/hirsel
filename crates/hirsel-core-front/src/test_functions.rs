@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 /// The capability types the host grants (CAP-4). A test takes any of them; an entry
 /// takes these and `Args`.
-pub(crate) const GRANTS: [&str; 19] = [
+pub(crate) const GRANTS: [&str; 20] = [
     "Dir",
     "Net",
     "Clock",
@@ -27,7 +27,22 @@ pub(crate) const GRANTS: [&str; 19] = [
     "Places",
     "Seed",
     "Telemetry",
+    "TelemetrySource",
 ];
+
+/// The grants but the last, `TelemetrySource`: the sink's read side is the toolchain
+/// Telemetry Unit's alone (CAP-11), and no test takes it.
+const ORDINARY: &[&str] = GRANTS.split_last().unwrap().1;
+
+/// The grant types `fd`, an entry, may take besides `Args`.
+pub(crate) fn entry_grants(p: &Program<'_>, fd: &crate::FnDecl) -> &'static [&'static str] {
+    let package = &fd.path.0.package;
+    if package.is_toolchain_telemetry(p.index.supplied_by_toolchain(package)) {
+        &GRANTS
+    } else {
+        ORDINARY
+    }
+}
 
 pub(crate) fn check(p: &mut Program<'_>) {
     let tests: HashSet<ItemRef> = (p.fns.base_len()..p.fns.len())
@@ -66,7 +81,7 @@ pub(crate) fn check(p: &mut Program<'_>) {
             ));
         }
         for param in &fd.params {
-            if param.ty != ERROR && (param.mode != Mode::View || core(param.ty, &GRANTS).is_none())
+            if param.ty != ERROR && (param.mode != Mode::View || core(param.ty, ORDINARY).is_none())
             {
                 p.refusals.push(refusal(
                     "PROG-4",

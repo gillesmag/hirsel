@@ -343,6 +343,12 @@ source = "member:stun_ice"
 edges = ["std@1"]
 
 [[package]]
+id = "telemetry@1"
+version = "1.0.0"
+source = "member:telemetry"
+edges = ["std@1"]
+
+[[package]]
 id = "tenants@1"
 version = "1.0.0"
 source = "member:tenants"

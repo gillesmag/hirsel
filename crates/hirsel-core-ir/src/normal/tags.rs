@@ -504,6 +504,9 @@ tags!(RtOp {
     132 => TelemetryOpen,
     133 => TelemetryClose,
     134 => TelemetryAdd,
+    135 => TelemetryAttach,
+    136 => TelemetryDrain,
+    137 => TelemetryCell,
 });
 
 tags!(Wait {

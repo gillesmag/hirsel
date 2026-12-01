@@ -82,10 +82,13 @@ pub enum GrantKind {
     Places = 17,
     Seed = 18,
     Telemetry = 19,
+    /// The read side of every sink. No configuration names it: the host supplies it to
+    /// the Telemetry Unit, the only entry that may declare it (CAP-11).
+    TelemetrySource = 20,
 }
 
 impl GrantKind {
-    const KINDS: [Self; 20] = [
+    const KINDS: [Self; 21] = [
         Self::Dir,
         Self::Net,
         Self::Clock,
@@ -106,6 +109,7 @@ impl GrantKind {
         Self::Places,
         Self::Seed,
         Self::Telemetry,
+        Self::TelemetrySource,
     ];
 
     pub fn from_tag(tag: u8) -> Option<Self> {

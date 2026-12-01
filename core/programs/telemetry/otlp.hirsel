@@ -1,0 +1,454 @@
+// The OTLP request bodies the Telemetry Unit posts, in binary protobuf. This writer only
+// writes, and only the fields the unit sends: it is private to this package and is no
+// protobuf library. It appends to one fixed buffer and never grows it. A write that does
+// not fit sets `full`, and the caller drops what it was writing.
+//
+// Field numbers are those of opentelemetry-proto's common, resource, trace, logs and
+// metrics messages and of the three collector services.
+pub type Writer {
+    out: Bytes,
+    // Items stop SLACK bytes short of the buffer's end, which the lengths of the
+    // request's two outer messages may need when they close.
+    limit: u64,
+    full: bool
+}
+
+const SLACK: u64 = 32
+
+/// A writer over `size` bytes of fixed memory.
+pub fn writer(size: u64) -> Writer {
+    Writer(out: list.with_capacity(size), limit: size - SLACK, full: false)
+}
+
+fn put(mut w: Writer, b: u8) {
+    if list.len(w.out) >= w.limit || !list.push_within(mut w.out, b) {
+        w.full = true
+    }
+}
+
+/// Where the next item starts, for `undo`.
+pub fn position(w: Writer) -> u64 {
+    list.len(w.out)
+}
+
+/// Removes everything written since `at` and clears a failure.
+pub fn undo(mut w: Writer, at: u64) {
+    list.truncate(mut w.out, at)
+    w.full = false
+}
+
+pub fn varint(mut w: Writer, x: u64) {
+    let mut v = x
+    while v >= 128 {
+        let low: u8 = int.narrow((v & 127) | 128)
+        put(mut w, low)
+        v = v >> 7
+    }
+    let last: u8 = int.narrow(v)
+    put(mut w, last)
+}
+
+fn tag(mut w: Writer, field: u64, wire: u64) {
+    varint(mut w, (field << 3) | wire)
+}
+
+/// A varint field.
+pub fn uint(mut w: Writer, field: u64, x: u64) {
+    tag(mut w, field, 0)
+    varint(mut w, x)
+}
+
+fn le(mut w: Writer, x: u64, size: u64) {
+    for i in 0u64 .. size {
+        let b: u8 = int.narrow((x >> (i * 8)) & 255)
+        put(mut w, b)
+    }
+}
+
+/// A fixed64, sfixed64 or double field: eight bytes, least significant first.
+pub fn fixed64(mut w: Writer, field: u64, x: u64) {
+    tag(mut w, field, 1)
+    le(mut w, x, 8)
+}
+
+/// A fixed32 field.
+pub fn fixed32(mut w: Writer, field: u64, x: u64) {
+    tag(mut w, field, 5)
+    le(mut w, x, 4)
+}
+
+/// A bytes or string field holding data[from .. to].
+pub fn blob(mut w: Writer, field: u64, data: Bytes, from: u64, to: u64) {
+    tag(mut w, field, 2)
+    varint(mut w, to - from)
+    for i in from .. to {
+        put(mut w, data[i])
+    }
+}
+
+pub fn text(mut w: Writer, field: u64, s: String) {
+    let b = string.as_bytes(s)
+    blob(mut w, field, b, 0, list.len(b))
+}
+
+// A trace or span id: the words in network order.
+fn id(mut w: Writer, field: u64, hi: u64, lo: u64, words: u64) {
+    tag(mut w, field, 2)
+    varint(mut w, words * 8)
+    if words == 2 {
+        for i in 0u64 .. 8 {
+            let b: u8 = int.narrow((hi >> (56 - i * 8)) & 255)
+            put(mut w, b)
+        }
+    }
+    for i in 0u64 .. 8 {
+        let b: u8 = int.narrow((lo >> (56 - i * 8)) & 255)
+        put(mut w, b)
+    }
+}
+
+/// Starts an embedded message in `field` and returns its mark for `close`. The length
+/// is one byte until `close` knows it.
+pub fn open(mut w: Writer, field: u64) -> u64 {
+    tag(mut w, field, 2)
+    put(mut w, 0)
+    list.len(w.out)
+}
+
+/// Ends the message opened at `mark`: writes its length, moving the body up when the
+/// length needs more than one byte. Messages close innermost first.
+pub fn close(mut w: Writer, mark: u64) {
+    if w.full {
+        return
+    }
+    let n = list.len(w.out) - mark
+    let mut extra = 0u64
+    let mut rest = n >> 7
+    while rest > 0 {
+        extra += 1
+        rest = rest >> 7
+    }
+    if extra > 0 {
+        if !list.fill_within(mut w.out, extra, 0u8) {
+            w.full = true
+            return
+        }
+        list.copy_within(mut w.out, mark, mark + extra, n)
+    }
+    let mut v = n
+    let mut at = mark - 1
+    while v >= 128 {
+        let low: u8 = int.narrow((v & 127) | 128)
+        w.out[at] = low
+        v = v >> 7
+        at += 1
+    }
+    let last: u8 = int.narrow(v)
+    w.out[at] = last
+}
+
+// ---- common.v1 ----
+// KeyValue{key = 1, value = 2}; AnyValue{string = 1, bool = 2, int = 3, double = 4,
+// bytes = 7}.
+fn key_value(mut w: Writer, field: u64, key: String) -> (u64, u64) {
+    let pair = open(mut w, field)
+    text(mut w, 1, key)
+    let value = open(mut w, 2)
+    (pair, value)
+}
+
+fn end_pair(mut w: Writer, marks: (u64, u64)) {
+    let (pair, value) = marks
+    close(mut w, value)
+    close(mut w, pair)
+}
+
+pub fn attr_text(mut w: Writer, field: u64, key: String, data: Bytes, from: u64, to: u64) {
+    let marks = key_value(mut w, field, key)
+    blob(mut w, 1, data, from, to)
+    end_pair(mut w, marks)
+}
+
+pub fn attr_bool(mut w: Writer, field: u64, key: String, x: bool) {
+    let marks = key_value(mut w, field, key)
+    uint(mut w, 2, if x {
+        1
+    } else {
+        0
+    })
+    end_pair(mut w, marks)
+}
+
+/// An int64 attribute: x's bits, so a value past 2^63 reads as negative.
+pub fn attr_int(mut w: Writer, field: u64, key: String, x: u64) {
+    let marks = key_value(mut w, field, key)
+    uint(mut w, 3, x)
+    end_pair(mut w, marks)
+}
+
+/// A double attribute from its IEEE 754 bits.
+pub fn attr_double(mut w: Writer, field: u64, key: String, bits: u64) {
+    let marks = key_value(mut w, field, key)
+    fixed64(mut w, 4, bits)
+    end_pair(mut w, marks)
+}
+
+pub fn attr_bytes(mut w: Writer, field: u64, key: String, data: Bytes, from: u64, to: u64) {
+    let marks = key_value(mut w, field, key)
+    blob(mut w, 7, data, from, to)
+    end_pair(mut w, marks)
+}
+
+// ---- the request around its items ----
+/// The open messages of one request: its Resource* (`top`) and its Scope*.
+pub type Frame {
+    top: u64,
+    scope: u64
+}
+
+/// Starts a request: ResourceSpans, ResourceLogs or ResourceMetrics (field 1 of each
+/// Export*ServiceRequest) with the resource's `service.name`, then its ScopeSpans,
+/// ScopeLogs or ScopeMetrics (field 2) with the scope named `hirsel`. The items that
+/// follow are field 2 of that scope message.
+pub fn begin(mut w: Writer, service: String) -> Frame {
+    list.clear(mut w.out)
+    w.full = false
+    let top = open(mut w, 1)
+    let about = open(mut w, 1)
+    let name = string.as_bytes(service)
+    attr_text(mut w, 1, "service.name", name, 0, list.len(name))
+    close(mut w, about)
+    let scope = open(mut w, 2)
+    let by = open(mut w, 1)
+    text(mut w, 1, "hirsel")
+    close(mut w, by)
+    Frame(top, scope)
+}
+
+pub fn finish(mut w: Writer, f: Frame) {
+    close(mut w, f.scope)
+    close(mut w, f.top)
+}
+
+// ---- trace.v1 ----
+/// One finished span. The ids are words in network order; `parent` 0 is a root.
+/// `kind` is OTLP's SpanKind number. Times are Unix nanoseconds.
+pub type Span {
+    trace_hi: u64,
+    trace_lo: u64,
+    id: u64,
+    parent: u64,
+    kind: u64,
+    start_ns: u64,
+    end_ns: u64,
+    failed: bool
+}
+
+/// Span{trace_id = 1, span_id = 2, parent_span_id = 4, name = 5, kind = 6,
+/// start_time_unix_nano = 7, end_time_unix_nano = 8, attributes = 9, status = 15}, with
+/// data[from .. to] as the bytes attribute `hirsel.record` when it is not empty and
+/// Status{code = 3} STATUS_CODE_ERROR (2) for a failed span.
+pub fn span(mut w: Writer, s: Span, name: String, data: Bytes, from: u64, to: u64) {
+    let m = open(mut w, 2)
+    id(mut w, 1, s.trace_hi, s.trace_lo, 2)
+    id(mut w, 2, 0, s.id, 1)
+    if s.parent != 0 {
+        id(mut w, 4, 0, s.parent, 1)
+    }
+    text(mut w, 5, name)
+    uint(mut w, 6, s.kind)
+    fixed64(mut w, 7, s.start_ns)
+    fixed64(mut w, 8, s.end_ns)
+    if to > from {
+        attr_bytes(mut w, 9, "hirsel.record", data, from, to)
+    }
+    if s.failed {
+        let status = open(mut w, 15)
+        uint(mut w, 3, 2)
+        close(mut w, status)
+    }
+    close(mut w, m)
+}
+
+// ---- logs.v1 ----
+/// One event. `severity` is OTLP's SeverityNumber. A trace of two zero words is none.
+pub type Log {
+    time_ns: u64,
+    severity: u64,
+    trace_hi: u64,
+    trace_lo: u64,
+    span: u64,
+    dropped: u64
+}
+
+/// Starts LogRecord{time_unix_nano = 1, severity_number = 2, body = 5 (the name as a
+/// string), dropped_attributes_count = 7, trace_id = 9, span_id = 10} and returns its
+/// mark. The caller adds attributes as field 6, then closes the mark.
+pub fn log(mut w: Writer, l: Log, name: String) -> u64 {
+    let m = open(mut w, 2)
+    fixed64(mut w, 1, l.time_ns)
+    uint(mut w, 2, l.severity)
+    let body = open(mut w, 5)
+    text(mut w, 1, name)
+    close(mut w, body)
+    if l.dropped != 0 {
+        uint(mut w, 7, l.dropped)
+    }
+    if l.trace_hi != 0 || l.trace_lo != 0 {
+        id(mut w, 9, l.trace_hi, l.trace_lo, 2)
+        id(mut w, 10, 0, l.span, 1)
+    }
+    m
+}
+
+// ---- metrics.v1 ----
+/// Where and when a point was read: the sink it came from and Unix nanoseconds. Sink
+/// UNIT is the Telemetry Unit's own cell and carries no `sink` attribute.
+pub const UNIT: u64 = 18446744073709551615
+
+pub type Point {
+    start_ns: u64,
+    time_ns: u64,
+    sink: u64
+}
+
+fn point_head(mut w: Writer, p: Point) {
+    fixed64(mut w, 2, p.start_ns)
+    fixed64(mut w, 3, p.time_ns)
+}
+
+/// Metric{name = 1} holding one NumberDataPoint{start_time_unix_nano = 2,
+/// time_unix_nano = 3, as_int = 6, attributes = 7} with the attribute `sink`, and
+/// `class` when it is not "". A counter is Sum{data_points = 1,
+/// aggregation_temporality = 2 CUMULATIVE (2), is_monotonic = 3} in Metric field 7;
+/// a gauge is Gauge{data_points = 1} in field 5.
+pub fn number(mut w: Writer, name: String, p: Point, value: u64, class: String, gauge: bool) {
+    let m = open(mut w, 2)
+    text(mut w, 1, name)
+    let data = open(mut w, if gauge {
+        5
+    } else {
+        7
+    })
+    let point = open(mut w, 1)
+    point_head(mut w, p)
+    fixed64(mut w, 6, value)
+    if p.sink != UNIT {
+        attr_int(mut w, 7, "sink", p.sink)
+    }
+    if class != "" {
+        let c = string.as_bytes(class)
+        attr_text(mut w, 7, "class", c, 0, list.len(c))
+    }
+    close(mut w, point)
+    if !gauge {
+        uint(mut w, 2, 2)
+        uint(mut w, 3, 1)
+    }
+    close(mut w, data)
+    close(mut w, m)
+}
+
+/// Metric{name = 1, unit = 3 "ns", exponential_histogram = 10} holding one
+/// ExponentialHistogramDataPoint{attributes = 1, start_time_unix_nano = 2,
+/// time_unix_nano = 3, count = 4, sum = 5, zero_count = 7, positive = 8} at scale 0,
+/// which is left out as the default, with Buckets{offset = 1, bucket_counts = 2} and
+/// temporality CUMULATIVE. `cells` is the sink's histogram: the sum in nanoseconds, the
+/// zero count, then bucket i counting (2^(i-1), 2^i] nanoseconds. OTLP's bucket of index
+/// k at scale 0 is (2^k, 2^(k+1)], so the offset is -1, sint32 zigzag 1. Trailing empty
+/// buckets are left out.
+pub fn histogram(mut w: Writer, name: String, p: Point, cells: List[u64]) {
+    let mut count = cells[1]
+    let mut used = 0u64
+    for i in 2u64 .. list.len(cells) {
+        count += cells[i]
+        if cells[i] != 0 {
+            used = i - 1
+        }
+    }
+    let m = open(mut w, 2)
+    text(mut w, 1, name)
+    text(mut w, 3, "ns")
+    let data = open(mut w, 10)
+    let point = open(mut w, 1)
+    attr_int(mut w, 1, "sink", p.sink)
+    point_head(mut w, p)
+    fixed64(mut w, 4, count)
+    let sum: f64 = float.from_int(cells[0])
+    fixed64(mut w, 5, float.to_bits64(sum))
+    fixed64(mut w, 7, cells[1])
+    let positive = open(mut w, 8)
+    uint(mut w, 1, 1)
+    let packed = open(mut w, 2)
+    for i in 0u64 .. used {
+        varint(mut w, cells[2 + i])
+    }
+    close(mut w, packed)
+    close(mut w, positive)
+    close(mut w, point)
+    uint(mut w, 2, 2)
+    close(mut w, data)
+    close(mut w, m)
+}
+
+// ---- the collector's reply ----
+fn read_varint(b: Bytes, mut at: u64, end: u64) -> Option[u64] {
+    let mut x = 0u64
+    let mut shift = 0u64
+    while at < end && shift < 64 {
+        let byte: u64 = int.widen(b[at])
+        at += 1
+        x = x | ((byte & 127) << shift)
+        if byte < 128 {
+            return Some(x)
+        }
+        shift += 7
+    }
+    None
+}
+
+// The first varint field 1 of the message b[at .. end], or the first length-delimited
+// field 1 as (start, end) when `nested`. An unreadable message has neither.
+fn field_one(b: Bytes, from: u64, end: u64, nested: bool) -> Option[(u64, u64)] {
+    let mut at = from
+    while at < end {
+        let key = read_varint(b, mut at, end)?
+        let wire = key & 7
+        if wire == 0 {
+            let x = read_varint(b, mut at, end)?
+            if key >> 3 == 1 && !nested {
+                return Some((x, 0))
+            }
+        } else if wire == 2 {
+            let n = read_varint(b, mut at, end)?
+            if n > end - at {
+                return None
+            }
+            if key >> 3 == 1 && nested {
+                return Some((at, at + n))
+            }
+            at += n
+        } else if wire == 1 && end - at >= 8 {
+            at += 8
+        } else if wire == 5 && end - at >= 4 {
+            at += 4
+        } else {
+            return None
+        }
+    }
+    None
+}
+
+/// The items a 2xx reply says the collector refused: `rejected_spans`,
+/// `rejected_log_records` or `rejected_data_points`, field 1 of the `partial_success`
+/// message that is field 1 of each Export*ServiceResponse. 0 for an empty or unreadable
+/// reply.
+pub fn rejected(reply: Bytes) -> u64 {
+    let Some((from, to)) = field_one(reply, 0, list.len(reply), true) else {
+        return 0
+    }
+    match field_one(reply, from, to, false) {
+        Some((count, _)) => count,
+        None => 0,
+    }
+}

@@ -96,7 +96,8 @@ Both grants need the launcher's `places` service
 
 A `Telemetry` parameter is granted like a `Clock`: the configuration names it and the host
 gives the run its unit's sink ([CAP-11](#cap-11-the-telemetry-sink)). No configuration
-grants a `TelemetrySource`, and an entry that declares one is refused (PROG-3).
+grants a `TelemetrySource`. The host supplies one to the entry of the toolchain's
+Telemetry Unit, and any other entry that declares one is refused (PROG-3).
 
 A `Dir` parameter is granted a writable path (`Dir`), a read-only path
 (`ReadOnlyDir`), or a writable directory relative to an XDG base (`ScopedDir`).
@@ -440,7 +441,7 @@ it has no `provide` constructor and no attenuation. The four sink operations of 
 pub fn emit[E: plain](t: Telemetry, name: Name, e: E) noalloc
 pub fn open(t: Telemetry, span: SpanId) noalloc
 pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
-pub fn add(t: Telemetry, cell: Cell, n: u64) noalloc
+pub fn add(t: Telemetry, c: Cell, n: u64) noalloc
 ```
 
 **Write-only.** Each operation returns `()` whatever the sink did. No operation reports
@@ -480,7 +481,34 @@ pub fn dim[D: key](d: D) -> u64 noalloc
 ```
 
 **The read side.** `TelemetrySource` is the capability to read every unit's sink. It is a
-separate type, no entry grant makes one, and an entry that declares one is refused
-(PROG-3), so no run started from a configuration holds it; only the host gives it, to the
-unit that exports telemetry.
+separate type and no configuration grants one. The host supplies it to the entry of the
+toolchain's Telemetry Unit, the `telemetry` package the toolchain ships; any other entry
+that declares one is refused (PROG-3), and so is a test (PROG-4). No run started from a
+person's configuration holds it.
+
+A process has no sink until the Telemetry Unit attaches. `attach` gives every unit of the
+process, and every tied thread, a sink with the stated bounds, and returns 0. It returns
+1 when the process already has sinks and 2 when the host refuses their memory; either
+way nothing changed. A sink is numbered: the units from 0, then the tied threads.
+
+`drain` moves whole records out of one sink, oldest first, into the bytes of `into`, and
+frees their ring space. A record is its two header words and then its body, each word
+little-endian. A record that does not fit whole stays in the ring. The result is the
+number of bytes written, 0 for an empty or absent sink.
+
+`cell` reads one word of a sink's cells and is 0 past their end. Eight state words come
+first: `open_lost`, `cell_lost`, the ordinary and the failed records dropped and not yet
+reported by a `Loss` record, the ring bytes in use, the ring bytes, and the counter and
+histogram bounds. The counters follow, then 67 words for each histogram: its sum, its
+zero count and 65 base-2 buckets. Sink 2^64-1 reads the process: word 0 is the number
+of unit sinks, word 1 the tied sinks, word 2 the records written with no sink and word 3
+the present reading of the clock every record's stamp comes from, so a reader can place
+a stamp in wall time.
+
+```hirsel signatures core/telemetry
+pub fn attach(s: TelemetrySource, units: u32, tied: u32, ring_bytes: u32, open_spans: u32,
+    counters: u32, histograms: u32) -> u64 noalloc
+pub fn drain[B: plain](s: TelemetrySource, sink: u64, mut into: B) -> u64 noalloc
+pub fn cell(s: TelemetrySource, sink: u64, at: u64) -> u64 noalloc
+```
 

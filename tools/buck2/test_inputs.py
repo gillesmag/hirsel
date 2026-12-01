@@ -134,7 +134,7 @@ TEST_DATA = {
         *[f"core/programs/{package}/{pattern}"
           for package in ("acme", "auth", "dns_cloudflare", "dns_route53", "dtls", "effect", "lease_directory",
                           "media_bits", "moq", "platform", "quic", "replay", "rtp", "rtp_jitter", "runner", "search",
-                          "sframe", "sqlite", "srtp", "store", "stun_ice", "tenants", "toml", "turn", "webrtc_sfu",
+                          "sframe", "sqlite", "srtp", "store", "stun_ice", "telemetry", "tenants", "toml", "turn", "webrtc_sfu",
                           "webtransport", "yaml")
           for pattern in ("*.hirsel", "hirsel.hcfg")],
         "core/programs/webrtc_sfu/cascade/*.hirsel",

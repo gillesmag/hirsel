@@ -126,6 +126,15 @@ void hirsel_core_telemetry_emit(uint32_t name, const uint8_t *data, uint64_t len
 void hirsel_core_telemetry_open(uint64_t span);
 void hirsel_core_telemetry_close(uint64_t span, uint32_t name, const uint8_t *data, uint64_t len);
 void hirsel_core_telemetry_add(uint32_t cell, uint64_t n);
+/* The read side. attach allocates the process's sinks: 0 done, 1 already
+   attached, 2 refused memory. A sink is numbered through the unit sinks and then
+   the tied ones. drain moves whole records, as their ring words in little-endian
+   order, into data and returns the bytes written. cell reads one word of a
+   sink's cells, or of the process when sink is UINT64_MAX; absent reads 0. */
+uint64_t hirsel_core_telemetry_attach(uint32_t units, uint32_t tied, uint32_t ring_bytes,
+                                      uint32_t open_spans, uint32_t counters, uint32_t histograms);
+uint64_t hirsel_core_telemetry_drain(uint64_t sink, uint8_t *data, uint64_t cap);
+uint64_t hirsel_core_telemetry_cell(uint64_t sink, uint64_t cell);
 
 /* Signature verification. Returns 1 for a valid signature, 0 otherwise.
    Empty ranges are never read. No context or failure status. */

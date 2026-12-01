@@ -38,5 +38,6 @@ toolchain_v1.Packages(
         "tenants",
         "vector",
         "blob",
+        "telemetry",
     ],
 )

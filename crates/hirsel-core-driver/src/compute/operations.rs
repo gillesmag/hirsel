@@ -142,6 +142,9 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::TelemetryOpen
         | RtOp::TelemetryClose
         | RtOp::TelemetryAdd
+        | RtOp::TelemetryAttach
+        | RtOp::TelemetryDrain
+        | RtOp::TelemetryCell
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession

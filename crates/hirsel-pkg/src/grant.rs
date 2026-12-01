@@ -1,4 +1,4 @@
-pub const GRANT_NAMES: [&str; 20] = [
+pub const GRANT_NAMES: [&str; 21] = [
     "Dir",
     "Net",
     "Clock",
@@ -19,9 +19,11 @@ pub const GRANT_NAMES: [&str; 20] = [
     "Places",
     "Seed",
     "Telemetry",
+    "TelemetrySource",
 ];
 
-/// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor.
+/// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor, and
+/// so is TelemetrySource, which only the Telemetry Unit's entry may declare (CAP-11).
 pub fn kind(name: &str) -> Option<u8> {
     GRANT_NAMES
         .iter()

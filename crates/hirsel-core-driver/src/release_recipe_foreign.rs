@@ -408,7 +408,8 @@ fn bindings(
                 .map_or_else(Vec::new, |grant| {
                     vec![grant.source.clone(), grant.policy.clone()]
                 }),
-            GrantKind::Args => vec![grant_name(kind).to_owned()],
+            // The host supplies both to every entry that may declare them.
+            GrantKind::Args | GrantKind::TelemetrySource => vec![grant_name(kind).to_owned()],
             _ if index == 0 && options.grant_mask & (1 << tag) != 0 => {
                 vec![grant_name(kind).to_owned()]
             }

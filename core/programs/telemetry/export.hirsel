@@ -1,0 +1,98 @@
+// One request's delivery to the collector, as a pure step function: it sends nothing and
+// reads no clock, and the caller carries each attempt (OTLP/HTTP "Retryable Response
+// Codes" and "Throttling"). Only 429, 502, 503 and 504 are retried, after the reply's
+// Retry-After or an exponential backoff, and at most ATTEMPTS times in all. A 400, any
+// other status and silence drop the request. A 2xx that reports partial success counts
+// the rejected items and is not retried.
+/// What came back for one attempt: the status, the Retry-After seconds when the reply
+/// has a delta-seconds value, and the items a 2xx reply's partial success rejected.
+/// Silent is no reply before the deadline, or a connection that failed.
+pub type Answer: key = Answered(u16, Option[u64], u64) | Silent
+
+/// How a request ended. Partial carries the rejected items. Dropped is a request the
+/// collector refused or never answered; its items count in `failed`.
+pub type Outcome: key = Delivered | Partial(u64) | Dropped
+
+pub type Delivery {
+    tries: u64,
+    not_before_ns: u64,
+    outcome: Option[Outcome]
+}
+
+/// What the caller does next.
+pub type Next: key = Send | Wait(u64) | Done(Outcome)
+
+pub const ATTEMPTS: u64 = 5
+
+const FIRST_NS: u64 = 1000000000
+
+const MAX_WAIT_NS: u64 = 60000000000
+
+pub fn delivery() -> Delivery {
+    Delivery(tries: 0, not_before_ns: 0, outcome: None)
+}
+
+pub fn next(d: Delivery, now_ns: u64) -> Next {
+    match d.outcome {
+        Some(o) => Done(o),
+        None if now_ns < d.not_before_ns => Wait(d.not_before_ns),
+        None => Send,
+    }
+}
+
+/// The statuses OTLP/HTTP calls retryable.
+pub fn retryable(status: u16) -> bool {
+    status == 429 || status == 502 || status == 503 || status == 504
+}
+
+/// Records the answer to the attempt `next` asked for at now_ns.
+pub fn step(mut d: Delivery, a: Answer, now_ns: u64) {
+    d.tries += 1
+    let (status, after, rejected) = match a {
+        Silent => {
+            d.outcome = Some(Dropped)
+            return
+        },
+        Answered(s, r, n) => (s, r, n),
+    }
+    if status >= 200 && status <= 299 {
+        d.outcome = Some(if rejected == 0 {
+            Delivered
+        } else {
+            Partial(rejected)
+        })
+        return
+    }
+    if !retryable(status) || d.tries >= ATTEMPTS {
+        d.outcome = Some(Dropped)
+        return
+    }
+    let backoff = int.saturating_mul(FIRST_NS, 1u64 << (d.tries - 1))
+    let wait = match after {
+        Some(seconds) => int.saturating_mul(seconds, 1000000000),
+        None => backoff,
+    }
+    let bounded = if wait > MAX_WAIT_NS {
+        MAX_WAIT_NS
+    } else {
+        wait
+    }
+    d.not_before_ns = int.saturating_add(now_ns, bounded)
+}
+
+/// A Retry-After value of delta-seconds. An HTTP-date or anything else is None, and the
+/// backoff applies.
+pub fn retry_after(value: View[Bytes]) -> Option[u64] {
+    if list.len(value) == 0 || list.len(value) > 10 {
+        return None
+    }
+    let mut x = 0u64
+    for b in value {
+        if b < 48 || b > 57 {
+            return None
+        }
+        let digit: u64 = int.widen(b - 48)
+        x = x * 10 + digit
+    }
+    Some(x)
+}

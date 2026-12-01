@@ -34,7 +34,8 @@ DECLARATIONS = (
     "core/programs/search/search.hirsel", "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
     "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
     "core/programs/store/store-settings.hirsel", "core/programs/store/store-stream-slot.hirsel",
-    "core/programs/store/store-types.hirsel", "core/programs/turn/client.hirsel", "core/programs/turn/relay.hirsel",
+    "core/programs/store/store-types.hirsel", "core/programs/telemetry/settings.hirsel",
+    "core/programs/turn/client.hirsel", "core/programs/turn/relay.hirsel",
     "core/programs/webrtc_sfu/cascade/settings.hirsel", "core/programs/webrtc_sfu/peer_profile.hirsel",
     "core/programs/webrtc_sfu/peer_repair.hirsel", "core/programs/webrtc_sfu/router_profile.hirsel",
     "core/programs/webrtc_sfu/signal_funding.hirsel", "core/programs/webrtc_sfu/signal_timing.hirsel",
@@ -406,6 +407,8 @@ def transport_references():
          "when opening host links"),
         ("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
          "host.compute.transport", "Compute", "when opening host links"),
+        ("core/programs/telemetry/settings.hirsel", "Settings", "host.telemetry",
+         "The Telemetry Unit", "at startup"),
     ))
 
 

@@ -235,6 +235,13 @@ impl PackageId {
     pub fn is_toolchain_runner(&self, supplied_by_toolchain: bool) -> bool {
         supplied_by_toolchain && self.package_is("runner", "1")
     }
+
+    /// The toolchain's Telemetry Unit, whose entry alone may declare a
+    /// `TelemetrySource` (CAP-11). A package a manifest or archive names
+    /// `telemetry@1` is not the unit.
+    pub fn is_toolchain_telemetry(&self, supplied_by_toolchain: bool) -> bool {
+        supplied_by_toolchain && self.package_is("telemetry", "1")
+    }
 }
 /// Canonical name; module components come from the definition manifest, not files (PROG-1).
 #[derive(

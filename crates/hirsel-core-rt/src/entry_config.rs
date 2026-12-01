@@ -44,6 +44,9 @@ pub const LOADER: u8 = 16;
 pub const PLACES: u8 = 17;
 pub const SEED: u8 = 18;
 pub const TELEMETRY: u8 = 19;
+/// The read side of every sink: supplied to each entry that declares it, which the
+/// compiler admits only in the Telemetry Unit (CAP-11).
+pub const TELEMETRY_SOURCE: u8 = 20;
 
 /// The launcher's pool designations, in Loader parameter order.
 #[repr(C)]

@@ -145,6 +145,19 @@ pub(super) fn step(name: &str) -> Option<RtOp> {
     })
 }
 
+pub(super) fn telemetry(name: &str) -> Option<RtOp> {
+    Some(match name {
+        "telemetry_emit" => RtOp::TelemetryEmit,
+        "telemetry_open" => RtOp::TelemetryOpen,
+        "telemetry_close" => RtOp::TelemetryClose,
+        "telemetry_add" => RtOp::TelemetryAdd,
+        "telemetry_attach" => RtOp::TelemetryAttach,
+        "telemetry_drain" => RtOp::TelemetryDrain,
+        "telemetry_cell" => RtOp::TelemetryCell,
+        _ => return None,
+    })
+}
+
 pub(super) fn sha(name: &str) -> Option<RtOp> {
     Some(match name {
         "sha1_blocks" => RtOp::Sha1Blocks,
@@ -231,6 +244,9 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::TelemetryOpen => "rt.telemetry_open".into(),
         RtOp::TelemetryClose => "rt.telemetry_close".into(),
         RtOp::TelemetryAdd => "rt.telemetry_add".into(),
+        RtOp::TelemetryAttach => "rt.telemetry_attach".into(),
+        RtOp::TelemetryDrain => "rt.telemetry_drain".into(),
+        RtOp::TelemetryCell => "rt.telemetry_cell".into(),
         RtOp::Ed25519Verify => "rt.ed25519_verify".into(),
         RtOp::P256Verify => "rt.p256_verify".into(),
         RtOp::P256VerifyDer => "rt.p256_verify_der".into(),

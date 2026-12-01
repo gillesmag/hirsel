@@ -1,5 +1,5 @@
-//! The four `telemetry` sink rows (TEL-1). The capability selects nothing at the
-//! row: the runtime writes to the executing unit's sink.
+//! The `telemetry` sink rows (TEL-1). The capability selects nothing at the row: a
+//! write goes to the executing unit's sink, and a read names the sink it reads.
 use super::*;
 
 /// The most bytes a record's body holds (CAP-11); the runtime drops a longer one.
@@ -13,7 +13,7 @@ impl Cx<'_, '_, '_> {
         types: &[TyId],
         vals: &[Option<ValueId>],
         n: NodeId,
-    ) -> Option<()> {
+    ) -> Option<Option<ValueId>> {
         if matches!(name, "emit" | "close") {
             self.telemetry_bound(types[0], n);
         }
@@ -38,11 +38,24 @@ impl Cx<'_, '_, '_> {
                 (RtOp::TelemetryClose, vec![span, name, data, len])
             }
             "add" => (RtOp::TelemetryAdd, vec![word(self, 1)?, vals[2]?]),
+            "attach" => {
+                let mut bounds = Vec::with_capacity(6);
+                for value in &vals[1..7] {
+                    bounds.push((*value)?);
+                }
+                (RtOp::TelemetryAttach, bounds)
+            }
+            // The reader's buffer is a `mut` plain value: its address and held size.
+            "drain" => {
+                let len = self.layout_size(types[0], false, n)?;
+                (RtOp::TelemetryDrain, vec![vals[1]?, vals[2]?, len])
+            }
+            "cell" => (RtOp::TelemetryCell, vec![vals[1]?, vals[2]?]),
             _ => unreachable!("the builtin arity table names the telemetry rows"),
         };
         let args: Vec<_> = args.into_iter().map(Arg::Value).collect();
-        self.runtime_row(op, &args, n)?;
-        Some(())
+        let results = self.runtime_row(op, &args, n)?;
+        Some(matches!(name, "attach" | "drain" | "cell").then(|| results[0]))
     }
 
     /// CAP-11: a record's type is closed and holds at most [`RECORD_BYTES`].
