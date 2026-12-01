@@ -120,6 +120,22 @@ fn read_dir_manifest_candidate(d: Dir, store: types.StoreKey, gen_opt: Option[u6
     Ok((take raw, take parsed, take path))
 }
 
+// The MANIFEST of generation `want_gen`, one past the cursor's base: the
+// current MANIFEST or its saved receipt `m-<want_gen>`. `None` when the hold
+// budget released that receipt.
+fn dir_next_base(d: Dir, store: types.StoreKey, want_gen: u64, cur_raw: Bytes,
+    cur_manifest: manifest.PageManifest, cur_path: String) -> Result[Option[(Bytes,
+    manifest.PageManifest, String)], types.Failure] waits {
+    if want_gen == cur_manifest.generation {
+        return Ok(Some((clone(cur_raw), clone(cur_manifest), string.from(cur_path))))
+    }
+    match read_dir_manifest_candidate(d, store, Some(want_gen)) {
+        Ok(take found) => Ok(Some(take found)),
+        Error(Io(NotFound)) => Ok(None),
+        Error(take problem) => Error(take problem),
+    }
+}
+
 fn dir_segment_header_bound(d: Dir, store: types.StoreKey, seq: u64) -> Result[Option[u64],
     types.Failure] waits {
     let next_path = manifest.journal_path(seq + 1, "")?
@@ -435,6 +451,23 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
             take cur_raw, take cur_manifest, take cur_path, false, deadline, take trace)
     }
     let cur = option.unwrap(prev_head.through)
+    let next_base: Option[(Bytes, manifest.PageManifest, String)] = if cur_manifest.generation >
+        cur.gen {
+        dir_next_base(d, store, cur.gen + 1, cur_raw, cur_manifest, cur_path)?
+    } else {
+        None
+    }
+    // A cut creates its first segment before it publishes its MANIFEST. A step
+    // that ran in between reached that segment under the preceding base, so
+    // the cut's base is still owed: publish it before any later unit. The
+    // cursor restarts at the base's first segment, whose stored chunks the
+    // next steps adopt.
+    if let Some((nb_raw, nb_rec, nb_path)) = view next_base {
+        if nb_rec.first_live <= cur.ordinal {
+            return archive_publish_dir_base(d, store, binding_id, mut sink, (take prev_head, tag),
+                nb_raw, nb_rec, nb_path, true, deadline, take trace)
+        }
+    }
     // Check if current segment `cur.ordinal` is available on source or staged on sink.
     let seg_present = dir_segment_exists(d, cur.ordinal)?
     if !seg_present {
@@ -544,17 +577,6 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
         let next_seg = cur.ordinal + 1
         archive_stage_successor(d, mut sink, store, inc, next_seg, cur.sub, deadline)?
         if cur_manifest.generation > cur.gen {
-            let want_gen = cur.gen + 1
-            let next_base: Option[(Bytes, manifest.PageManifest, String)] = if want_gen ==
-                cur_manifest.generation {
-                Some((clone(cur_raw), clone(cur_manifest), string.from(cur_path)))
-            } else {
-                match read_dir_manifest_candidate(d, store, Some(want_gen)) {
-                    Ok(take found) => Some(take found),
-                    Error(Io(NotFound)) => None,
-                    Error(take problem) => return Error(take problem),
-                }
-            }
             match take next_base {
                 Some((take nb_raw, take nb_rec, take nb_path)) => {
                     if nb_rec.first_live == next_seg {
@@ -571,7 +593,8 @@ pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_
                 },
             }
         }
-        // No cut at `next_seg`: reopened segment rotation under same base.
+        // No published cut at `next_seg`: a reopen rotated the segment under the
+        // same base, or a cut that created it has not published its MANIFEST.
         let next_cur = format.ArchiveCursorRep(source_kind: format.ARCHIVE_SOURCE_LOG,
             ordinal: next_seg, sub: 0, gen: cur.gen, digest: cur.digest, len: cur.len,
             main_version: cur.main_version, main_at: cur.main_at)

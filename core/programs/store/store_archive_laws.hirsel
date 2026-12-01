@@ -2,6 +2,7 @@
 //   L-A1 (named-after-stored, A1 exact-GET/Q5, A2 no-relisting, A3 zero foreground I/O, j- chunk rules)
 //   L-A3 (mandatory typed Gap after budget release, Attention.archive, sink damage != Gap, Bucket reclaim hold)
 //   L-A6 (stale archiver fenced on holder/binding change, no overwrite/splice/receipt unlink)
+//   L-A1 unit order (a step inside a cut still publishes that cut's base)
 //   Real TLA+ archive/gap trace emitter for proofs/store/check_proofs.py --trace-only.
 fn arch_law_sink_client(s: BucketSim, tasks: Tasks, seed: u64, prefix: String) -> Result[
     std.object.Client, Error] waits {
@@ -753,4 +754,95 @@ fn archive_trace_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random, 
     close(take db_rec)?
     let _ = stdout.write(out, trace_out)
     Ok(())
+}
+
+// L-A1 unit order (§15.7 A1): the archiver steps while a cut is between its
+// first segment and its MANIFEST, so it reaches that segment under the
+// preceding base. The cut is a schema commit: its version is in no journal
+// frame, only in the cut's base. The archive must still publish that base.
+@test
+fn test_la1_step_inside_cut_publishes_base(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 30018)
+    let outcome = la1_inside_cut_run(d, sim, tasks, r)
+    let _ = bucket_law_report(take sim)
+    outcome
+}
+
+fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: std.object.Client) -> Result[
+    (), Error] waits {
+    let mut steps = 0u64
+    while steps < 16 limit 16 {
+        let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+        let step = failure_result_from_rep(history.archive_step_directory(r, src, store_key_to_rep(
+            id), 42, false, mut sink, due))?
+        if !step.advanced {
+            return Ok(())
+        }
+        steps += 1
+    }
+    fail("L-A1 unit order: the archive did not settle")
+}
+
+fn la1_inside_cut_run(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let src = disk_test_directory(d)
+    let mut db = open_funded(tasks, src, sim.time, r, archive_hold_options(true))?
+    let rows = archive_hold_table(mut db)?
+    let _ = archive_hold_put(mut db, rows, 1, 0x11, 64)?
+    let bind_at = bind_archive_hold(mut db, 42u64, Some(1048576u64))?
+    durable(mut db, bind_at)?
+    let id = db.store
+    let mut sink = arch_law_sink_client(sim, tasks, 30019, "inside-cut/")?
+    la1_inside_cut_settle(r, src, id, mut sink)?
+    let before_cut = failure_result_from_rep(manifest.read_page_manifest_bytes(src))?
+    let before_version = version(snapshot(db))
+    let _ = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "added",
+        std.codec.key_u64(), std.codec.of_bytes())?
+    let cut_version = version(snapshot(db))
+    if cut_version == before_version {
+        fail("L-A1 unit order: the schema cut published no version")
+    }
+    // The Directory as a step inside that cut reads it: the cut's first
+    // segment exists and MANIFEST is still the preceding generation.
+    let inside = disk_test_directory(d)
+    archive_hold_copy_dir(src, inside)?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(inside, "MANIFEST"))?
+    failure_result_from_rep(manifest.disk_write_synced(inside, "MANIFEST", before_cut))?
+    la1_inside_cut_settle(r, inside, id, mut sink)?
+    // The cut has published. The drain owes its base.
+    la1_inside_cut_settle(r, src, id, mut sink)?
+    let Some(head) = archive_read_head(mut sink, id, DF_OP_MS)? else {
+        fail("L-A1 unit order: archive-head missing")
+    }
+    let Some(through) = head.through else {
+        fail("L-A1 unit order: archive-head has no through")
+    }
+    if head.open_gap || through.main_version != cut_version {
+        fail("L-A1 unit order: the settled archive is behind the Store version")
+    }
+    let RestorePresent(point) = plan_archive_restore(mut sink, id, Version(0, cut_version),
+        DF_OP_MS)? else {
+        fail("L-A1 unit order: the cut's version is not restorable")
+    }
+    close(take db)?
+    let dest = disk_test_directory(d)
+    let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 30020, "inside-cut/",
+        8)?
+    let opts = archive_hold_options(false)
+    let Ok(restored) = restore_from_archive_funded(tasks, take client, id, dest, sim.time, r, opts,
+        Boundary(point.token),[30; 16], DF_OP_MS) else {
+        fail("L-A1 unit order: restore to the cut's version failed")
+    }
+    let mut child = open_funded(tasks, dest, sim.time, r, opts)?
+    if child.store != restored.child || version(snapshot(child)) != cut_version {
+        fail("L-A1 unit order: the restored Store is at another version")
+    }
+    let copied = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let read = reader(child, 1048576)?
+    let mut expected: Bytes = list.with_capacity(64)
+    list.fill(mut expected, 64, 0x11)
+    if get(read, snapshot(child), copied, 1u64)? != Some(take expected) {
+        fail("L-A1 unit order: the restored row differs")
+    }
+    close(take child)
 }
