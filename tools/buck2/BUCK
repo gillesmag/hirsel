@@ -298,6 +298,8 @@ export_file(name = "defs.bzl", mode = "reference", visibility = ["PUBLIC"])
     "generated.py",
     "merging.py",
     "fmt.py",
+    "project_config.py",
+    "remote_prepare.py",
     "rust_environment.py",
     "supply_chain.py",
     "pool_usage.py",

@@ -14,7 +14,9 @@ def python_gates(out, call, Raw, reads, root):
         "action_sizes_from_log.py", "test_sizes_from_usage.py", "supply_chain.py", "bootstrap_store.py",
         "bootstrap_llvm.py", "runner_gates.py", "test_inputs.py", "core_gates.py", "distribution_gates.py",
         "python_gates.py", "apple_records.py", "build_script_inputs.py", "compiler_source.py",
-    )] + product + ["tools/native-toolchain/llvm_lock.py"]
+        "bootstrap.py", "bootstrap_config_exporter.py", "merging.py", "project_config.py", "remote_prepare.py",
+        "pins.json",
+    )] + product + ["tools/native-toolchain/llvm_lock.py", "tools/check_boundaries.py", "tools/check_file_lengths.py"]
     out.append("\n" + call("hirsel_script_test", name="test-native-scratch-tools", script="tools/tests/buck2_sync.py",
                             args=["AtomicScratch", "ProductionFeatures", "CargoUnits", "ExecutorConfiguration", "AppleTargetRecords"],
                             data=sync_test_sources + ["tools/native-toolchain/apple-targets.json"], files_env=exporter))
