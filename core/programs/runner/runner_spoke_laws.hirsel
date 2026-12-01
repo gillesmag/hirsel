@@ -128,15 +128,17 @@ fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
 // 300 sessions fill a room on exactly the bytes room_relay_bytes gives, as 300
 // public seats or as one Join and 299 Spoke seats.
 @test
-fn room_admits_300_funded_peers(random: Random, tasks: Tasks) -> Result[(), u64] waits {
-    room_law_funded(random, tasks, 300u32, 0u32)?
-    room_law_funded(random, tasks, 1u32, 299u32) ?=> |why| {
+fn room_admits_300_funded_peers(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    u64] waits {
+    room_law_funded(clock, random, tasks, net, 300u32, 0u32)?
+    room_law_funded(clock, random, tasks, net, 1u32, 299u32) ?=> |why| {
         10u64 + why
     }
     Ok(())
 }
 
-fn room_law_funded(random: Random, tasks: Tasks, peers: u32, spokes: u32) -> Result[(), u64] waits {
+fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: u32, spokes: u32) ->
+    Result[(), u64] waits {
     let public: u64 = int.widen(peers)
     let private: u64 = int.widen(spokes)
     let sessions = public + private
@@ -147,8 +149,9 @@ fn room_law_funded(random: Random, tasks: Tasks, peers: u32, spokes: u32) -> Res
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_relay = 1u64
     let short = plan_rooms(reg, config)
-    let exact = option.unwrap(room_relay_bytes(config.room_policy, sessions, 1u64, peers, spokes,
-        ROOM_ARGS_MAX))
+    let mut place = budget_config(memory_backing(), clock, random, tasks, net)
+    place.max_sessions = sessions
+    let exact = option.unwrap(room_relay_bytes(place, 1u64, peers, spokes, ROOM_ARGS_MAX))
     config.n_relay = exact - 1u64
     let one_short = plan_rooms(reg, config)
     if let Error(cap) = room_serving_bytes(config, sessions, one_short, 0u64, true) {
@@ -193,6 +196,34 @@ fn room_law_funded(random: Random, tasks: Tasks, peers: u32, spokes: u32) -> Res
             }
         }
         list.push(mut members, take owner)
+    }
+    Ok(())
+}
+
+// Fleet's probe: a Place admitting 39 sessions with 15 two-peer Rooms of 128-byte arguments.
+// Every Room opens on the relay sized by room_relay_bytes for that Place, as spawn_room_relay
+// funds the relay task from it. Wrong implementation: sizing from a session count below the
+// Place's max_sessions leaves the running relay, which keeps per-session state for all 39,
+// too few roster bytes, and a later Room is refused (32 sessions: the 7th).
+@test
+fn room_relay_sized_from_admitted_sessions(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), u64] waits {
+    let mut place = budget_config(memory_backing(), clock, random, tasks, net)
+    place.max_sessions = 39u64
+    place.session.n_relay = option.unwrap(room_relay_bytes(place, 15u64, 2u32, 0u32, 128u64))
+    let room_bytes = place.session.n_relay - room_relay_fixed_bytes(place.max_sessions,
+        place.session.room_policy)
+    let mut relay = room_relay_state(random, room_bytes, place.max_sessions)
+    for i in 0u64 .. 15u64 {
+        let mut arg: Bytes = list.with_capacity(128u64)
+        list.push(mut arg, int.narrow(i))
+        while list.len(arg) < 128u64 {
+            list.push(mut arg, 0u8)
+        }
+        let Some(_) = make_room_roster(mut relay, RoomKey(entry: 0u32, arg: take arg), 2u64,
+            0u64) else {
+            return Error(i + 1u64)
+        }
     }
     Ok(())
 }

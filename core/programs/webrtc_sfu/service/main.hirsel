@@ -125,16 +125,15 @@ fn run_place(take o: Operated) -> Result[runner.Ended, runner.StartError] waits 
 }
 
 fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64,
-    relay_bytes: u64, take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[
-    runner.RoomHandle]) -> runner.PlaceConfig[Knock, (), Door] {
+    take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[runner.RoomHandle]) ->
+    runner.PlaceConfig[Knock, (), Door] {
     let mut session = runner.wire_defaults(262144u64, take origin)
     session.n_pool = 33554432u64
-    session.n_relay = relay_bytes
     session.local_members = rooms
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: false))
     let minting = runner.Mint(seed: Door(random: random), mint: knock, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
+    let mut place = runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(room),
         n_place: 1048576u64, schema: code.describe(schema), session: session, max_sessions: owners,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(listen), net: n,
@@ -143,6 +142,11 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
         runner.Grants(attempt: None, call: None, claim: None, bind: Some(take minting))),
         triggers: None, idle: None, http: None, members: Some(runner.local_members(store.Caller(
         issuer: SERVICE_ISSUER, subject: list.new()), take seats)))
+    // config.plan refused an owner count above the Wire limit, and the argument bound is
+    // ROOM_ARG_BYTES, so the relay is always sized.
+    place.session.n_relay = option.unwrap(runner.room_relay_bytes(place, rooms,
+        config.SERVICE_SEATS, config.WIRE_PEERS, config.ROOM_ARG_BYTES))
+    take place
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.
@@ -192,8 +196,8 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     // The room place, and the room handles it grants the SFU: one per pool room.
     let (seats_to, seats): (Sender[runner.RoomHandle], Receiver[runner.RoomHandle]) = channel.new(
         int.widen(c.pool.rooms))
-    let room_config = place_config(n, web, clock, random, tasks, c.listen, c.owners, c.relay_bytes,
-        clone(c.origin), int.widen(c.pool.rooms), take seats_to)
+    let room_config = place_config(n, web, clock, random, tasks, c.listen, c.owners, clone(
+        c.origin), int.widen(c.pool.rooms), take seats_to)
     let Ok(need) = runner.operate_task_bytes(room_config) else {
         say(out, "the signaling room plan does not fit")
         return Error(Exit(status: 3u8))

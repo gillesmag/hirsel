@@ -17,7 +17,6 @@ pub type Config {
     turn: Addr,
     seconds: u64,
     owners: u64,
-    relay_bytes: u64,
     limits: webrtc_sfu.router.RoomLimits,
     session: webrtc_sfu.peer.PeerLimits,
     pool: webrtc_sfu.signal.PoolLimits,
@@ -144,9 +143,7 @@ fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config
     let rooms: u64 = int.widen(s.rooms)
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
-    let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64,
-        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), SERVICE_SEATS,
-        WIRE_PEERS, ROOM_ARG_BYTES) else {
+    if owners > runner.WIRE_OWNER_LIMIT {
         return Error(OwnerLimit)
     }
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {
@@ -172,7 +169,7 @@ fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config
     }
     check_media_budget(s, limits, session, pool_limits, queues)?
     Ok(Config(listen: s.listen, origin: take origin, media_ip, media_lo: s.media.port,
-        media_hi: last, turn: s.turn, seconds: s.seconds, owners, relay_bytes, limits, session,
+        media_hi: last, turn: s.turn, seconds: s.seconds, owners, limits, session,
         pool: pool_limits, queues, relay_sockets))
 }
 
