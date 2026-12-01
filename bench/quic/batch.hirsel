@@ -68,7 +68,7 @@ fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
 fn poll_all(mut from: quic.Endpoint, now: u64, mut wire: Bytes, mut tx: List[quic.Output]) -> u64 {
     list.clear(mut wire)
     list.clear(mut tx)
-    let _ = quic.poll(mut from, now, mut wire, mut tx)
+    let _ = quic.poll(mut from, mut wire, mut tx, now)
     let mut count = 0u64
     for o in tx {
         if let Transmit(..) = o {
@@ -85,7 +85,7 @@ fn flush(mut from: quic.Endpoint, mut to: quic.Endpoint, addr: Addr, now: u64, m
     let count = poll_all(mut from, now, mut wire, mut tx)
     for o in tx {
         if let Transmit(at: at, len: len, ..) = o {
-            quic.receive_datagram(mut to, now, addr, 0, mut wire, at, len, mut events)
+            quic.receive_datagram(mut to, mut events, now, addr, 0, mut wire, at, len)
         }
     }
     count
