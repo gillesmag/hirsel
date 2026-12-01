@@ -106,6 +106,8 @@ impl<T: TyRead> Shapes<'_, T> {
                     Some(Role::List) => Hint::element(self.hint(args[0])),
                     Some(Role::Box) => Hint::Layout,
                     Some(Role::Secret) => Hint::Fixed("[secret]".into()),
+                    // Its locator reads the bytes it names.
+                    Some(Role::Text) => Hint::Layout,
                     Some(Role::Capability) if decl.path.is_core("core.Cred") => {
                         Hint::Fixed("[secret]".into())
                     }

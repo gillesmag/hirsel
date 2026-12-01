@@ -225,6 +225,7 @@ macro_rules! native_imports {
             hirsel_core_provide_stderr Provider,
             hirsel_core_provide_stdout Provider,
             hirsel_core_raise Metered,
+            hirsel_core_raise_assert Metered,
             hirsel_core_raise_capacity Metered,
             hirsel_core_raise_string Metered,
             hirsel_core_raise_unwrap Metered,

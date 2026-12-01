@@ -76,7 +76,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 kind: "Stack",
                 message: [0, 0, 0],
                 site,
-                unwrap_detail: Default::default(),
+                detail: Default::default(),
             },
         );
         Err(Stop::Chained)
@@ -300,7 +300,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 kind: c,
                 message: [0; 3],
                 site,
-                unwrap_detail: Default::default(),
+                detail: Default::default(),
             };
             self.record(t, cause);
         }
@@ -320,12 +320,42 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         c: &RaiseCause,
         cleanup: Option<BlockId>,
     ) -> X<BlockId> {
+        struct Memory<'a, 'm, H>(&'a Machine<'m, H>);
+        impl<'m, H: Host<'m>> hirsel_core_layout::show::Memory for Memory<'_, 'm, H> {
+            fn read(&self, at: u64, out: &mut [u8]) {
+                out.copy_from_slice(self.0.get(at, out.len()));
+            }
+        }
         let mut message = [0; 3];
-        let mut unwrap_detail = hirsel_core_layout::show::AbortDetail::default();
+        let mut detail = hirsel_core_layout::show::AbortDetail::default();
         match c {
             RaiseCause::Fail(a) => {
                 let (p, _) = self.address(b, slots, vals, places, *a)?;
                 message = [0, 8, 16].map(|o| self.load(p + o, 8));
+            }
+            RaiseCause::Assert {
+                text,
+                left,
+                right,
+                op,
+            } => {
+                let (p, _) = self.address(b, slots, vals, places, *text)?;
+                message = [0, 8, 16].map(|o| self.load(p + o, 8));
+                let ty = b.addresses[left.index()].ty;
+                let operands = [
+                    self.address(b, slots, vals, places, *left)?.0,
+                    self.address(b, slots, vals, places, *right)?.0,
+                ];
+                // SAFETY: the machine prepared the program for both typed operands.
+                unsafe {
+                    hirsel_core_layout::show::render_assert(
+                        &mut detail,
+                        &self.show_programs[&Shown::Operand(ty)],
+                        operands,
+                        assert_op(*op),
+                        &Memory(self),
+                    );
+                }
             }
             // `Capacity(c)`'s payload sits where `Fail`'s carrier does.
             RaiseCause::Capacity {
@@ -333,12 +363,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 available,
             } => message = [vals[requested.index()], vals[available.index()], 0],
             RaiseCause::Unwrap(address) => {
-                struct Memory<'a, 'm, H>(&'a Machine<'m, H>);
-                impl<'m, H: Host<'m>> hirsel_core_layout::show::Memory for Memory<'_, 'm, H> {
-                    fn read(&self, at: u64, out: &mut [u8]) {
-                        out.copy_from_slice(self.0.get(at, out.len()));
-                    }
-                }
                 let ty = address.map(|a| unwrap_result_type(b, a));
                 let value = match address {
                     Some(a) => self.address(b, slots, vals, places, *a)?.0,
@@ -347,8 +371,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 // SAFETY: the machine prepared the program for this typed operand.
                 unsafe {
                     hirsel_core_layout::show::render_abort(
-                        &mut unwrap_detail,
-                        &self.unwrap_programs[&ty],
+                        &mut detail,
+                        &self.show_programs[&Shown::Unwrap(ty)],
                         value,
                         &Memory(self),
                     );
@@ -362,7 +386,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             kind: cause(*c),
             message,
             site,
-            unwrap_detail,
+            detail,
         };
         self.record(t, cause);
         cleanup.ok_or(Stop::Chained)

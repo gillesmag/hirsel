@@ -12,6 +12,21 @@ impl Ctx<'_> {
             RaiseCause::Fail(a) => {
                 self.place(*a).map_err(Error::Invalid)?;
             }
+            RaiseCause::Assert {
+                text, left, right, ..
+            } => {
+                self.place(*text).map_err(Error::Invalid)?;
+                let left = self.place(*left).map_err(Error::Invalid)?;
+                let right = self.place(*right).map_err(Error::Invalid)?;
+                let shown = match left {
+                    PlaceTy::Declared(ty) => self.m.types.get(ty.index()).is_some(),
+                    PlaceTy::Value(ty) => matches!(ty, Ty::Scalar(_)),
+                };
+                need(shown && left == right, || {
+                    format!("b{bi}: assert operands need one scalar or declared type")
+                })
+                .map_err(Error::Invalid)?;
+            }
             RaiseCause::Unwrap(Some(a)) => {
                 let PlaceTy::Declared(ty) = self.place(*a).map_err(Error::Invalid)? else {
                     return Err(Error::Invalid(format!(

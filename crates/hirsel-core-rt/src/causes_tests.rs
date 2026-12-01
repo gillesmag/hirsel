@@ -660,7 +660,7 @@ fn prepaid_unwrap_displays_survive_exhaustion_and_sibling_reuse() {
         }
         assert_eq!(ctx.current.attempts(), attempts);
         let cell = ctx.causes.take_first().unwrap();
-        assert_eq!(cell.unwrap_detail().as_str(), text);
+        assert_eq!(cell.detail().as_str(), text);
         let hot = cell.as_ptr().addr();
         let diagnostic = cell.cause().message.data.addr();
         assert!(
@@ -678,7 +678,7 @@ fn prepaid_unwrap_displays_survive_exhaustion_and_sibling_reuse() {
         if i % 2 == 0 {
             drop(capture("reused sibling"));
         }
-        assert_eq!(cell.unwrap_detail().as_str(), text);
+        assert_eq!(cell.detail().as_str(), text);
     }
     // The observed runtime adds a data pointer and vtable to the service cell.
     assert_eq!(size_of::<causes::Cell>(), 80 + 2 * size_of::<usize>());

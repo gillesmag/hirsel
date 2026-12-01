@@ -18,7 +18,7 @@ pub struct CrossedCause {
     pub(super) message_charge: u64,
     site_owner: Option<CauseDataRef>,
     literal_owner: Option<CauseDataRef>,
-    unwrap_detail: AbortDetail,
+    detail: AbortDetail,
 }
 
 // SAFETY: owned bytes are copied into the Vec, `CauseDataRef` is Send + Sync
@@ -74,7 +74,7 @@ impl CrossedCause {
             message_charge,
             site_owner,
             literal_owner,
-            unwrap_detail: cell.unwrap_detail(),
+            detail: cell.detail(),
         }
     }
 
@@ -119,7 +119,7 @@ impl CrossedCause {
             message_charge,
             site_owner: None,
             literal_owner: None,
-            unwrap_detail: AbortDetail::default(),
+            detail: AbortDetail::default(),
         }
     }
 
@@ -151,7 +151,7 @@ impl CrossedCause {
         // SAFETY: `cell` is fresh and exclusively owned; ownership of both counts transfers.
         unsafe {
             (*cell).set_cause(cause);
-            Cell::set_unwrap_detail(cell, self.unwrap_detail);
+            Cell::set_detail(cell, self.detail);
             Cell::install_owners(cell, site_owner, literal_owner, true, true);
         }
     }

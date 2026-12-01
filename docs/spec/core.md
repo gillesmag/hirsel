@@ -190,7 +190,11 @@ operations it names; nothing else about them may be inferred from an implementat
   true. It takes no step beyond the call's. The text is fixed: no message
   and no expression text, since the site names the assertion. A computed message is
   `fail(text)`, and a check on constants is `const _` ([LANG-20](language.md#lang-20-constants)).
-  Here `main`'s assertion holds and the one in `half` fails at its own call, not inside core:
+  When `cond` is one comparison `l OP r`, each operand is evaluated once and the failure's
+  line also shows both of them, or the first place they differ
+  ([PROG-3](programs.md#prog-3-entry)). That display is outside the cause, which stays
+  `Fail("assert")`. Here `main`'s assertion holds and the one in `half` fails at its own
+  call, not inside core, and its line ends `: differ: 1 vs 0`:
 
 ```hirsel run
 fn half(n: u64) -> u64 {

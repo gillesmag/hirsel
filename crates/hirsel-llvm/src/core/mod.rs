@@ -514,8 +514,7 @@ fn emit_prepared(
             items: vec![],
         },
     );
-    // A partition defines the statics its bodies read once they are lowered
-    // (`define_static`).
+    // A partition defines the statics its bodies read once they are lowered (`define_static`).
     if members.is_none() {
         for i in 0..module.statics.len() {
             define_static(module, recipes, i, sink);
@@ -2212,6 +2211,7 @@ impl FunctionEmitter<'_> {
             Terminator::Raise { cause, cleanup } => {
                 match cause {
                     RaiseCause::Unwrap(address) => self.record_unwrap(address),
+                    assert @ RaiseCause::Assert { .. } => self.record_assert(assert),
                     RaiseCause::Bounds => self.raise(1),
                     RaiseCause::Fail(address) => {
                         let at = self.address(address);

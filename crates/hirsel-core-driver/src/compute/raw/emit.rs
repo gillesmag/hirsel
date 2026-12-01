@@ -284,7 +284,9 @@ impl Code<'_> {
                             self.registers.value(available)
                         )
                         .unwrap(),
-                        RaiseCause::Fail(address) => {
+                        // A compute cause has no PROG-3 line, so a failed
+                        // `assert` records its message alone.
+                        RaiseCause::Fail(address) | RaiseCause::Assert { text: address, .. } => {
                             let msg = self.registers.address(address);
                             writeln!(
                                 self.out,

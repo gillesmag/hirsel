@@ -190,6 +190,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             return self.call_value(n, slot, arguments, true, scratch);
         }
+        self.mark_assert(f, args);
         let g = &p.fns[f];
         self.diagnostic_callee = Some(DiagnosticCallee::Named(f));
         if !self.admit_type(g.callable, n) {
@@ -604,10 +605,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None => {}
             }
         }
-        // Region generics are erased from the instance identity and may remain
-        // unconstrained when they occur in neither a parameter nor the result.
-        // Preserve their generic roots for the signature while refusing only open
-        // type generics (LANG-12).
+        // Region generics are erased from the instance identity and may remain unconstrained when
+        // they occur in neither a parameter nor the result. Preserve their generic roots for the
+        // signature while refusing only open type generics (LANG-12).
         tys.extend(found.iter().enumerate().map(|(i, s)| {
             s.or_else(|| g.generics[i].region.then(|| self.t.mk(generic_arg(g, i))))
                 .unwrap_or(ERROR)

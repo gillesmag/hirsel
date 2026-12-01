@@ -275,6 +275,10 @@ void hirsel_core_raise_string(HirselCoreContext *, uint64_t site,
     uint8_t *data, uint64_t len, uint64_t capacity);
 void hirsel_core_raise_unwrap(HirselCoreContext *, uint64_t site,
     const uint8_t *value, const uint8_t *program, size_t program_len);
+/* Fail("assert") whose report adds both operands; op numbers == != < <= > >= from 0. */
+void hirsel_core_raise_assert(HirselCoreContext *, uint64_t site,
+    const uint8_t *left, const uint8_t *right, const uint8_t *program,
+    size_t program_len, uint64_t op);
 /* Capacity(c) for a refused admission: requested and available at 0 and 8. */
 void hirsel_core_raise_capacity(HirselCoreContext *, uint64_t site,
     uint64_t requested, uint64_t available);

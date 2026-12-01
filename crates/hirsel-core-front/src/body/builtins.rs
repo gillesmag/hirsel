@@ -2,6 +2,15 @@
 use super::*;
 use hirsel_core_ir::RtOp;
 
+/// The operands a failed `assert(l OP r)` shows (TESTING-2).
+#[derive(Default)]
+pub(super) struct AssertCapture {
+    /// Comparisons that are the whole argument of a `core.assert` call, not yet lowered.
+    pub(super) pending: Vec<NodeId>,
+    /// Lowered such comparisons: each one's node, operands' places and operator.
+    pub(super) shown: Vec<(NodeId, [AddressId; 2], CompareOp)>,
+}
+
 // Arity of the compiler kernels below, including the delegated collection kernels.
 // The selected core sources declare the call's signature, so they can disagree
 // with these operand layouts even after the call has passed type checking.
@@ -744,10 +753,89 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
+    /// Marks the comparison that is the whole argument of a call `f(args)` to
+    /// `core.assert`, before the argument is lowered.
+    pub(super) fn mark_assert(&mut self, f: usize, args: &[NodeId]) {
+        if self.p.fns[f].path.is_core("core.assert")
+            && let [argument] = args
+            && let Some(comparison) = self.assert_comparison(*argument)
+        {
+            self.asserts.pending.push(comparison);
+        }
+    }
+
+    /// The comparison `l OP r` that is the whole of an `assert` argument, inside any
+    /// parentheses (TESTING-2).
+    pub(super) fn assert_comparison(&self, argument: NodeId) -> Option<NodeId> {
+        let mut at = argument;
+        while self.kind(at) == NodeKind::Group {
+            at = self.kids(at)[0];
+        }
+        (self.kind(at) == NodeKind::Binary
+            && matches!(self.token_text(at), "==" | "!=" | "<" | "<=" | ">" | ">="))
+        .then_some(at)
+    }
+
+    /// The places a failed `assert(l OP r)` shows its operands of type `t` from,
+    /// evaluated once each: a scalar spilled to a slot, a place named where it is.
+    /// A type the shared renderer has no program for (a generic or numeric-family
+    /// parameter, a word carried as an identity) shows none.
+    pub(super) fn assert_places(
+        &mut self,
+        t: TyId,
+        l: Option<ValueId>,
+        r: Option<ValueId>,
+        n: NodeId,
+    ) -> Option<[AddressId; 2]> {
+        let (l, r) = (l?, r?);
+        if !self.live()
+            || has_param(&self.t, t)
+            || self.numeric_family(t).is_some()
+            || self.word_like(t)
+        {
+            return None;
+        }
+        let t = match self.t.kind(t) {
+            TyKind::View(x) => *x,
+            _ => t,
+        };
+        match self.rep(t).ok()? {
+            Rep::Scalar(ty @ Ty::Scalar(_)) => Some([l, r].map(|value| {
+                let slot = self.new_slot(PlaceTy::Value(ty), n);
+                self.inst(
+                    Inst::Store {
+                        address: slot,
+                        value,
+                    },
+                    n,
+                );
+                slot
+            })),
+            Rep::Place(id) => Some(
+                [l, r].map(|v| self.address(AddressBase::Value(v), &[], PlaceTy::Declared(id), n)),
+            ),
+            Rep::Scalar(_) | Rep::None => None,
+        }
+    }
+
     /// `assert(cond)`: a compare and a cold edge to `Fail("assert")`, raised at the
-    /// call, which FAIL-2 makes the nearest non-core caller's site.
+    /// call, which FAIL-2 makes the nearest non-core caller's site. When `cond` is
+    /// the comparison `l OP r`, the cause also shows both operands (PROG-3).
     fn assert_value(&mut self, cond: Option<ValueId>, n: NodeId) -> Option<ValueId> {
         let cond = cond?;
+        let operands = self
+            .kids(n)
+            .get(1)
+            .and_then(|&argument| self.assert_comparison(argument))
+            .and_then(|comparison| {
+                let i = self
+                    .asserts
+                    .shown
+                    .iter()
+                    .position(|&(c, ..)| c == comparison)?;
+                let (_, places, op) = self.asserts.shown.swap_remove(i);
+                Some((places, op))
+            });
         if !self.live() {
             return None;
         }
@@ -773,14 +861,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let id = self.place_row(string, "assert's text without a place is not built", n)?;
         let text = self.static_string(b"assert", string, true, n)?;
         let address = self.address(AddressBase::Value(text), &[], PlaceTy::Declared(id), n);
-        let cleanup = self.fail_to(n);
-        self.end(
-            Terminator::Raise {
-                cause: hirsel_core_ir::RaiseCause::Fail(address),
-                cleanup,
+        let cause = match operands {
+            Some(([left, right], op)) => hirsel_core_ir::RaiseCause::Assert {
+                text: address,
+                left,
+                right,
+                op,
             },
-            Some(n),
-        );
+            None => hirsel_core_ir::RaiseCause::Fail(address),
+        };
+        let cleanup = self.fail_to(n);
+        self.end(Terminator::Raise { cause, cleanup }, Some(n));
         self.start(yes);
         None
     }

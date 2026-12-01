@@ -79,8 +79,8 @@ pub struct PureRun {
     pub steps: u64,
     /// Executed IR instructions.
     pub instructions: u64,
-    /// The failure's chain, primary first: each cause's kind, message words and
-    /// site.
+    /// The failure's chain, primary first: each cause's kind, message words,
+    /// site and PROG-3 detail.
     pub chain: Vec<String>,
     /// The closed-list function ([`hirsel_core_ir::CLOSED`]) whose reach stopped
     /// the run (`Outcome::Stopped(PureStop::Closed)`).
@@ -419,7 +419,15 @@ fn pure_root<'m>(
         chain: t
             .chain
             .iter()
-            .map(|c| format!("{} {:?} {:?}", c.kind, c.message, c.site))
+            .map(|c| {
+                format!(
+                    "{} {:?} {:?} {:?}",
+                    c.kind,
+                    c.message,
+                    c.site,
+                    c.detail.as_str()
+                )
+            })
             .collect(),
         reached: mach
             .host

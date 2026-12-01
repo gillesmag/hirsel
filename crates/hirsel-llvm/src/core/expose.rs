@@ -433,6 +433,17 @@ fn expand(
             Terminator::Raise { cause, cleanup } => Terminator::Raise {
                 cause: match cause {
                     RaiseCause::Fail(a) => RaiseCause::Fail(rename.a(a)),
+                    RaiseCause::Assert {
+                        text,
+                        left,
+                        right,
+                        op,
+                    } => RaiseCause::Assert {
+                        text: rename.a(text),
+                        left: rename.a(left),
+                        right: rename.a(right),
+                        op,
+                    },
                     RaiseCause::Capacity {
                         requested,
                         available,

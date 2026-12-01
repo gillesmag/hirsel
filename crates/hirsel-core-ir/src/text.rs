@@ -24,6 +24,7 @@
 
 mod allocation;
 mod descriptor_text;
+mod raise_text;
 mod runtime;
 mod simd_text;
 mod value_text;
@@ -680,16 +681,7 @@ impl Printer {
                     }
                 }
                 Terminator::Raise { cause, cleanup } => {
-                    let cause = match cause {
-                        RaiseCause::Unwrap(None) => "unwrap".into(),
-                        RaiseCause::Unwrap(Some(a)) => format!("unwrap a{}", a.0),
-                        RaiseCause::Bounds => "bounds".into(),
-                        RaiseCause::Fail(a) => format!("fail a{}", a.0),
-                        RaiseCause::Capacity {
-                            requested,
-                            available,
-                        } => format!("capacity v{}, v{}", requested.0, available.0),
-                    };
+                    let cause = raise_text::print(cause);
                     let cleanup = cleanup
                         .map(|c| format!(" cleanup b{}", c.0))
                         .unwrap_or_default();
@@ -1771,23 +1763,7 @@ impl BodyParser {
             }
             Some("raise") => {
                 l.next()?;
-                let cause = match l.next()? {
-                    "unwrap" if l.peek().is_some_and(|t| t.starts_with('a') && t != "at") => {
-                        RaiseCause::Unwrap(Some(AddressId(l.id('a')?)))
-                    }
-                    "unwrap" => RaiseCause::Unwrap(None),
-                    "bounds" => RaiseCause::Bounds,
-                    "fail" => RaiseCause::Fail(AddressId(l.id('a')?)),
-                    "capacity" => {
-                        let requested = l.value()?;
-                        l.expect(",")?;
-                        RaiseCause::Capacity {
-                            requested,
-                            available: l.value()?,
-                        }
-                    }
-                    c => return Err(format!("unknown cause `{c}`")),
-                };
+                let cause = raise_text::parse(l)?;
                 let cleanup = if l.eat("cleanup") {
                     Some(BlockId(l.id('b')?))
                 } else {

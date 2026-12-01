@@ -692,8 +692,7 @@ impl Emitter {
             LRepr::Resource | LRepr::Region
         )
     }
-    /// The admission of a resource of row `id`: its storage, cause cell and grant
-    /// (MEM-24, MEM-27).
+    /// The admission of a resource of row `id`: its storage, cause cell and grant (MEM-24, MEM-27).
     fn resource_charge(&self, id: TypeId) -> Option<u64> {
         let storage = self.recipes[id.index()].logical_size?;
         hirsel_core_layout::charge::resource(storage, self.module.types[id.index()].grant)
@@ -766,9 +765,8 @@ impl Emitter {
             Layout::Compact(_) => unreachable!("only fixed layouts are carried"),
         }
     }
-    /// The CoreIR signature of the program's function `f`, or the gap that keeps it
-    /// from having one: scalars by value, declared types by address, a declared result
-    /// through `dest`.
+    /// The CoreIR signature of the program's function `f`, or the gap that keeps it from having
+    /// one: scalars by value, declared types by address, a declared result through `dest`.
     pub fn signature(&mut self, p: &Program, f: usize) -> Result<Signature, &'static str> {
         let mut t = Local::with_program(p);
         self.signature_inst(p, &mut t, f, &[]).map(|(sig, _)| sig)
@@ -1218,8 +1216,7 @@ struct Cx<'c, 'a, 'e> {
     returned_local: Option<(u32, AddressId)>,
     /// The uninitialized destination offered to this particular expression.
     destination: Option<(NodeId, AddressId, bool)>,
-    /// A clone body's `to` (MEM-17): its result is built in a local `dest` and moved
-    /// here on `Ok`.
+    /// A clone body's `to` (MEM-17): its result is built in a local `dest` and moved here on `Ok`.
     clone_to: Option<ValueId>,
     /// How each type this body names is carried, found once per body.
     reps: HashMap<TyId, Result<Rep, &'static str>>,
@@ -1259,6 +1256,8 @@ struct Cx<'c, 'a, 'e> {
     frame_slots: HashMap<SlotId, frame_lists::FrameList>,
     /// Literal copies in an immutable let whose binding is only viewed.
     frame_string_copies: Vec<(NodeId, u64)>,
+    /// The operands a failed `assert(l OP r)` shows (TESTING-2).
+    asserts: builtins::AssertCapture,
 }
 
 pub(crate) const SILENT_HALT: &str = "emission halted without a reported reason";
@@ -1418,6 +1417,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             frame_binders: None,
             frame_slots: HashMap::default(),
             frame_string_copies: Vec::new(),
+            asserts: Default::default(),
         }
     }
 

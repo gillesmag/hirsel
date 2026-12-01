@@ -707,6 +707,7 @@ tags!(RaiseCause {
     1 => Bounds,
     2 => Fail(part0),
     3 => Capacity { requested, available },
+    4 => Assert { text, left, right, op },
 });
 
 tags!(Callee {

@@ -532,6 +532,46 @@ pub unsafe extern "C" fn hirsel_core_raise_unwrap(
     }
 }
 
+/// Capture a failed `assert(l OP r)`'s operands before its failure cleanup
+/// (PROG-3); `op` numbers `== != < <= > >=` from 0.
+/// # Safety
+/// The emitter pins both initialized operands matching the trusted static Show
+/// program, and the context has its unused obligation cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_raise_assert(
+    context: *mut Context,
+    site: u64,
+    left: *const u8,
+    right: *const u8,
+    program: *const u8,
+    len: usize,
+    op: u64,
+) {
+    use hirsel_core_layout::show::{Memory, render_assert_into};
+    struct Native;
+    impl Memory for Native {
+        fn read(&self, at: u64, out: &mut [u8]) {
+            // SAFETY: the compiler pairs the renderer with the live typed operands.
+            unsafe { std::ptr::copy_nonoverlapping(at as *const u8, out.as_mut_ptr(), out.len()) };
+        }
+    }
+    // SAFETY: the inputs remain valid for the synchronous render.
+    unsafe {
+        causes::record_assert(&mut *context, site, |bytes| {
+            render_assert_into(
+                bytes,
+                std::slice::from_raw_parts(program, len),
+                [
+                    left.expose_provenance() as u64,
+                    right.expose_provenance() as u64,
+                ],
+                op as u8,
+                &Native,
+            )
+        });
+    }
+}
+
 /// Free a wholly destructured own value or resource.
 /// # Safety
 /// The block is exclusively owned, all fields have moved or been cleaned, and a

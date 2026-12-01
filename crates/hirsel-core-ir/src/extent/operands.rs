@@ -307,9 +307,12 @@ pub(crate) fn visit_terminator_uses(b: &Body, bi: usize, mut visit: impl FnMut(u
                 .for_each(visit);
         }
         Terminator::Raise {
-            cause: RaiseCause::Fail(a) | RaiseCause::Unwrap(Some(a)),
+            cause:
+                cause @ (RaiseCause::Fail(_) | RaiseCause::Unwrap(Some(_)) | RaiseCause::Assert { .. }),
             ..
-        } => visit(b.values.len() + a.index()),
+        } => cause
+            .addresses()
+            .for_each(|a| visit(b.values.len() + a.index())),
         Terminator::Raise {
             cause:
                 RaiseCause::Capacity {

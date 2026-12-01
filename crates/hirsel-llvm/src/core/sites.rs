@@ -537,17 +537,11 @@ impl ReleaseDebug {
 }
 
 impl FunctionEmitter<'_> {
-    pub(super) fn record_unwrap(&mut self, address: Option<AddressId>) {
-        let bytes = unwrap_program(
-            address,
-            self.body,
-            &self.module.types,
-            self.recipes,
-            hirsel_core_layout::PhysicalLayout::Native64,
-        );
+    /// A private constant holding a text program, named by its content.
+    fn show_program(&mut self, what: &str, bytes: Vec<u8>) -> (String, u64) {
         let len = bytes.len() as u64;
         let name = format!(
-            "hirsel.core.unwrap.{}",
+            "hirsel.core.{what}.{}",
             hirsel_core_ids::ContentHash::of_bytes(&bytes)
         );
         self.items.global(Global {
@@ -561,6 +555,18 @@ impl FunctionEmitter<'_> {
             absolute_symbol: false,
             section: None,
         });
+        (name, len)
+    }
+
+    pub(super) fn record_unwrap(&mut self, address: Option<AddressId>) {
+        let bytes = unwrap_program(
+            address,
+            self.body,
+            &self.module.types,
+            self.recipes,
+            hirsel_core_layout::PhysicalLayout::Native64,
+        );
+        let (name, len) = self.show_program("unwrap", bytes);
         let site = self.site_word();
         let value = address.map_or(Value::Null, |address| self.address(address));
         self.intrinsic(
@@ -572,6 +578,39 @@ impl FunctionEmitter<'_> {
                 ptr(value),
                 ptr(Value::global(name)),
                 word(int(len)),
+            ],
+        );
+    }
+
+    /// A failed `assert(l OP r)`: `Fail("assert")` with both operands rendered.
+    pub(super) fn record_assert(&mut self, cause: RaiseCause) {
+        let RaiseCause::Assert {
+            left, right, op, ..
+        } = cause
+        else {
+            unreachable!("an assert's raise")
+        };
+        let bytes = assert_program(
+            left,
+            self.body,
+            &self.module.types,
+            self.recipes,
+            hirsel_core_layout::PhysicalLayout::Native64,
+        );
+        let (name, len) = self.show_program("assert", bytes);
+        let site = self.site_word();
+        let (left, right) = (self.address(left), self.address(right));
+        self.intrinsic(
+            hirsel_core_raise_assert.name(),
+            Type::Void,
+            &[
+                ptr(CONTEXT),
+                word(site),
+                ptr(left),
+                ptr(right),
+                ptr(Value::global(name)),
+                word(int(len)),
+                word(int(u64::from(assert_op(op)))),
             ],
         );
     }

@@ -508,12 +508,8 @@ pub(super) fn compact(
         }
     }
     for term in &body.terminators {
-        if let Terminator::Raise {
-            cause: hirsel_core_ir::RaiseCause::Fail(a) | hirsel_core_ir::RaiseCause::Unwrap(Some(a)),
-            ..
-        } = term
-        {
-            root(*a)
+        if let Terminator::Raise { cause, .. } = term {
+            cause.addresses().for_each(&mut root)
         }
     }
     while let Some(a) = work.pop() {
@@ -554,12 +550,8 @@ pub(super) fn compact(
         }
     }
     for term in &mut body.terminators {
-        if let Terminator::Raise {
-            cause: hirsel_core_ir::RaiseCause::Fail(a) | hirsel_core_ir::RaiseCause::Unwrap(Some(a)),
-            ..
-        } = term
-        {
-            *a = address_map[a.index()]
+        if let Terminator::Raise { cause, .. } = term {
+            cause.addresses_mut(|a| *a = address_map[a.index()])
         }
     }
     used.fill(false);

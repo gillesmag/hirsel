@@ -113,13 +113,48 @@ can report the variant name by itself. Secret and credential handles appear as `
 and opaque values appear as `<Name>`. Float details show the exact finite bit pattern in
 hexadecimal. Wasm32 compute returns the same detail in its `Unwrap` cause's message fields.
 
+A failed core `assert` whose whole argument is a comparison `l OP r`, with `OP` one of
+`==`, `!=`, `<`, `<=`, `>` and `>=`, writes `Fail("assert") at SITE: DETAIL`. `l` and `r`
+are each evaluated once, and the detail shows them as they were compared:
+
+- For `==`, the detail is the first difference found by walking both values in parallel:
+  `differ at PATH: L vs R`, or `differ: L vs R` when the values differ at the top. `PATH`
+  names the place by `.field` for a labelled field, `.N` for a positional one, `[i]` for a
+  list or array element and `.Case` for the payload of a variant case. A payload that is a
+  case's one unlabelled field adds no step after the case. A variant whose two cases differ
+  shows both values in full.
+- Two strings, `Text` values or byte sequences (`Bytes`, `List[u8]`) that differ show the
+  first differing byte index and up to 32 bytes either side of it, as
+  `differ at PATH byte I: W1 vs W2`, or `differ at byte I: W1 vs W2` at the top. A
+  string's window starts and ends on character boundaries and is a string literal. A
+  byte window is `b"..."` with `\xHH` for each byte outside printable ASCII, `\\` and
+  `\"`. `...` before or after a window marks the bytes it leaves out.
+- A sequence that is a proper prefix of the other shows the first element only one side
+  has, and `(missing)` for the other side.
+- When two sequences on the path to the difference have different lengths, the
+  innermost such pair adds `; lengths at PATH: A vs B`, or `; lengths: A vs B` at the
+  top.
+- For `!=`, an ordering operator, and an `==` whose operands show no difference (opaque,
+  secret or function parts), the detail is `left = L, right = R`.
+
+The whole detail is at most 255 UTF-8 bytes. Each shown value or window takes an equal
+part of what remains after the prefix, visits at most five nested values, and ends in `...`
+where it is cut. The detail is identical in every build and from every engine. Wasm32
+compute writes no assert detail. A comparison of a generic or numeric-family parameter
+type, or of a `Unique`, `Site` or static function word, writes no detail, nor does an
+`assert` whose argument is anything other than one comparison, possibly parenthesized,
+such as `a == b && c`, or an `assert` called through a function value. The cause is still `Fail("assert")`
+([FAIL-2](failure.md#fail-2-causes)): the detail is outside it, so `isolate` and `Causes`
+never carry it, and only this line and the test runner's report show it.
+
 The text of an error value is the value written as Hirsel source, from `E`'s declarations:
 
 - A record is `Name(field: v, ..)`, a tuple `(v, ..)` and the unit `()`.
 - A variant case is its name, with its payload in parentheses when it has one, labelled
   (`Bind(port: 80)`) when the case's fields are.
 - A list or array is `[v, ..]`. A `Box[T]` is its `T`.
-- A string is a string literal and a `char` a character literal. Each uses only the escapes
+- A string, and the bytes a `Text` names, is a string literal and a `char` a character
+  literal. Each uses only the escapes
   `\\`, `\n`, `\r`, `\t`, `\0`, its own delimiter's, and `\u{..}` for any other control
   character.
 - An integer is in decimal. A float is the shortest decimal that reads back as the same

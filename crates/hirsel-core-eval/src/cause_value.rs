@@ -7,7 +7,9 @@ pub(super) struct Cause {
     pub(super) kind: &'static str,
     pub(super) message: [u64; 3],
     pub(super) site: Option<Anchor>,
-    pub(super) unwrap_detail: hirsel_core_layout::show::AbortDetail,
+    /// PROG-3 detail kept out of band: an unwrap's error or a failed `assert`'s
+    /// operands. Only an unwrap's reaches its delivered cell.
+    pub(super) detail: hirsel_core_layout::show::AbortDetail,
 }
 /// `CauseKind` in declaration order, its case ordinals.
 pub(super) const CAUSE_KINDS: [&str; 9] = [
@@ -30,42 +32,53 @@ pub(super) const CAUSE_SITE: u64 = 24;
 
 pub(super) const CAUSE_KIND_START: u64 = 1 << 63;
 
-pub(super) fn unwrap_details(chain: &[Cause]) -> Vec<Option<String>> {
+pub(super) fn details(chain: &[Cause]) -> Vec<Option<String>> {
     chain
         .iter()
         .map(|cause| {
-            let detail = cause.unwrap_detail.as_str();
+            let detail = cause.detail.as_str();
             (!detail.is_empty()).then(|| detail.to_owned())
         })
         .collect()
 }
 
-pub(super) fn unwrap_programs(
-    m: &Module,
-    recipes: &[RecipeRow],
-) -> HashMap<Option<TypeId>, Vec<u8>> {
-    let mut unwrap_programs = HashMap::new();
+/// What a raise's text program shows: an unwrap's error, or an `assert`
+/// operand's type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(super) enum Shown {
+    Unwrap(Option<TypeId>),
+    Operand(PlaceTy),
+}
+
+pub(super) fn show_programs(m: &Module, recipes: &[RecipeRow]) -> HashMap<Shown, Vec<u8>> {
+    let physical = hirsel_core_layout::PhysicalLayout::Native64;
+    let mut programs = HashMap::new();
     for body in m.functions.iter().filter_map(|f| f.body.as_ref()) {
         for terminator in &body.terminators {
-            if let Terminator::Raise {
-                cause: RaiseCause::Unwrap(address),
-                ..
-            } = terminator
-            {
-                let ty = address.map(|address| unwrap_result_type(body, address));
-                unwrap_programs.entry(ty).or_insert_with(|| {
-                    unwrap_program(
-                        *address,
-                        body,
-                        &m.types,
-                        recipes,
-                        hirsel_core_layout::PhysicalLayout::Native64,
-                    )
-                });
+            match *terminator {
+                Terminator::Raise {
+                    cause: RaiseCause::Unwrap(address),
+                    ..
+                } => {
+                    let ty = address.map(|address| unwrap_result_type(body, address));
+                    programs.entry(Shown::Unwrap(ty)).or_insert_with(|| {
+                        unwrap_program(address, body, &m.types, recipes, physical)
+                    });
+                }
+                Terminator::Raise {
+                    cause: RaiseCause::Assert { left, .. },
+                    ..
+                } => {
+                    let ty = body.addresses[left.index()].ty;
+                    programs
+                        .entry(Shown::Operand(ty))
+                        .or_insert_with(|| assert_program(left, body, &m.types, recipes, physical));
+                }
+                _ => {}
             }
         }
     }
-    unwrap_programs
+    programs
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
@@ -75,7 +88,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn deliver(&mut self, chain: Vec<Cause>, cells: Vec<(Limit, u64)>) -> u64 {
         let mut head = 0;
         for c in chain.iter().rev() {
-            let detail = c.unwrap_detail.as_str().as_bytes();
+            let detail = c.detail.as_str().as_bytes();
             let payload = CELL_NEXT + 8;
             let cell = self.block(payload + detail.len() as u64, None, 0, None);
             let tag = CAUSE_KINDS.iter().position(|k| *k == c.kind).unwrap();

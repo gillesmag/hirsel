@@ -313,6 +313,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     ">" => CompareOp::Gt,
                     _ => CompareOp::Ge,
                 };
+                if let Some(i) = self.asserts.pending.iter().position(|&c| c == n) {
+                    self.asserts.pending.swap_remove(i);
+                    if let Some(operands) = self.assert_places(t, lv, rv, n) {
+                        self.asserts.shown.push((n, operands, cop));
+                    }
+                }
                 if self.numeric_family(t).is_some() {
                     return (
                         BOOL,

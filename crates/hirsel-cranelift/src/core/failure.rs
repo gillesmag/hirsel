@@ -137,6 +137,42 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
 
+    /// A failed `assert(l OP r)`: `Fail("assert")` with both operands rendered.
+    pub fn record_assert(
+        &mut self,
+        [left, right]: [AddressId; 2],
+        op: hirsel_core_ir::CompareOp,
+    ) -> Result<()> {
+        let program = c::assert_program(
+            left,
+            self.body,
+            &self.input.types,
+            self.layouts,
+            hirsel_core_layout::PhysicalLayout::Native64,
+        );
+        let len = self.b.ins().iconst(types::I64, program.len() as i64);
+        let id = self
+            .object
+            .declare_anonymous_data(false, false)
+            .map_err(error)?;
+        let mut data = DataDescription::new();
+        data.define(program.into_boxed_slice());
+        self.object.define_data(id, &data).map_err(error)?;
+        let global = self.object.declare_data_in_func(id, self.b.func);
+        let program = self.b.ins().symbol_value(types::I64, global);
+        let site = self.site()?;
+        let (left, right) = (self.addr(left), self.addr(right));
+        let op = self.b.ins().iconst(types::I64, i64::from(c::assert_op(op)));
+        let u = Ty::Scalar(Scalar::U64);
+        self.c_call(
+            hirsel_core_raise_assert,
+            &[Ty::Ptr, u, Ty::Ptr, Ty::Ptr, Ty::Ptr, u, u],
+            &[],
+            &[self.context, site, left, right, program, len, op],
+        )?;
+        Ok(())
+    }
+
     pub fn record_string(&mut self, address: AddressId) -> Result<()> {
         let carrier = self.addr(address);
         let data = self

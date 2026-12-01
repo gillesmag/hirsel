@@ -181,12 +181,8 @@ pub(super) fn emit(
                 _ => {}
             }
         }
-        if let Terminator::Raise {
-            cause: RaiseCause::Fail(address) | RaiseCause::Unwrap(Some(address)),
-            ..
-        } = body.terminators[block]
-        {
-            used(address);
+        if let Terminator::Raise { cause, .. } = body.terminators[block] {
+            cause.addresses().for_each(&mut used);
         }
     }
     // A fused loop publishes its last evaluated address, which may be read
@@ -506,6 +502,9 @@ pub(super) fn emit(
                     RaiseCause::Unwrap(address) => f.record_unwrap(*address)?,
                     RaiseCause::Bounds => f.record_failure(1)?,
                     RaiseCause::Fail(address) => f.record_string(*address)?,
+                    RaiseCause::Assert {
+                        left, right, op, ..
+                    } => f.record_assert([*left, *right], *op)?,
                     RaiseCause::Capacity {
                         requested,
                         available,

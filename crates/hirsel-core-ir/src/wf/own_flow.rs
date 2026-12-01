@@ -215,13 +215,11 @@ impl Own<'_> {
                     send(start, queued, work, edge(no), &now)?;
                 }
             } else {
-                if let Terminator::Raise {
-                    cause: RaiseCause::Fail(a) | RaiseCause::Unwrap(Some(a)),
-                    ..
-                } = b.terminators[bi]
-                {
-                    self.apply(m, &mut now, &Act::Use(a), check, &mut seen)
-                        .map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
+                if let Terminator::Raise { cause, .. } = b.terminators[bi] {
+                    for a in cause.addresses() {
+                        self.apply(m, &mut now, &Act::Use(a), check, &mut seen)
+                            .map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
+                    }
                 }
                 if check && let Terminator::Return(r) = b.terminators[bi] {
                     for v in r.get(&b.pools.values).unwrap_or_default() {

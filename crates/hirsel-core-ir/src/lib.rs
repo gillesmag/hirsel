@@ -910,7 +910,7 @@
 //! address evaluated on each arm before a join counts as defined at the join.
 //! A slot's contents are read only where they were written: every reachable read
 //! of a place in a slot (a `read`, `case`, `drop`, copy source, `grow` carrier,
-//! `view` or `take` argument, `deref`, `raise fail` cause) follows, on every path
+//! `view` or `take` argument, `deref`, a `raise` cause's place) follows, on every path
 //! from the entry, a write overlapping it (a store, copy, `set_case`, `grow`, a
 //! call's destination or `mut` argument, or a `pointer` to the slot, after which
 //! writes are out of sight). A place with no bytes is never read. A drop flag is the

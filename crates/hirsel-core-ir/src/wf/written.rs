@@ -427,15 +427,13 @@ pub(super) fn check(m: &Module, b: &Body, budget: &Debit<'_>) -> Result<(), Erro
             }
             apply(&mut now, t);
         }
-        if let Terminator::Raise {
-            cause: RaiseCause::Fail(a) | RaiseCause::Unwrap(Some(a)),
-            ..
-        } = b.terminators[bi]
-        {
-            let mut r = vec![];
-            let p = place_of(b, a, &mut r);
-            for p in r.iter().chain(&p) {
-                check_read(&now, p)?;
+        if let Terminator::Raise { cause, .. } = b.terminators[bi] {
+            for a in cause.addresses() {
+                let mut r = vec![];
+                let p = place_of(b, a, &mut r);
+                for p in r.iter().chain(&p) {
+                    check_read(&now, p)?;
+                }
             }
         }
     }

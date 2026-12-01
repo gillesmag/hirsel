@@ -66,7 +66,8 @@ pub(crate) unsafe fn format_cause(cause: &cause::Cause) -> String {
 }
 
 /// # Safety
-/// Same pinned Cause/message contract as format_cause.
+/// Same pinned Cause/message contract as format_cause; an `assert` cause is a
+/// live cell's (`causes::assert_detail`).
 #[cold]
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
 pub(crate) unsafe fn format_cause_at(
@@ -92,11 +93,14 @@ pub(crate) unsafe fn format_cause_at(
             } else {
                 std::slice::from_raw_parts(message.data, message.len as usize)
             };
-            format!(
-                "{name}({:?}) at {}",
-                std::str::from_utf8_unchecked(data),
-                site
-            )
+            // A failed `assert(l OP r)` adds its operands, which its cell holds.
+            let detail = hirsel_rt_kernel::causes::assert_detail(cause);
+            let message = std::str::from_utf8_unchecked(data);
+            if detail.is_empty() {
+                format!("{name}({message:?}) at {site}")
+            } else {
+                format!("{name}({message:?}) at {site}: {detail}")
+            }
         } else if cause.kind() == cause::UNWRAP && cause.message.len != 0 {
             let bytes = std::slice::from_raw_parts(cause.message.data, cause.message.len as usize);
             let detail = std::str::from_utf8_unchecked(bytes);

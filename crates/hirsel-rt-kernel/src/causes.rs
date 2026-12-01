@@ -98,7 +98,7 @@ const _: () = {
 #[path = "causes_storage.rs"]
 mod storage;
 use storage::DisplayBytes;
-pub use storage::{OwnedCell, ReservedStorage};
+pub use storage::{OwnedCell, ReservedStorage, assert_detail};
 
 impl Cell {
     /// # Safety
@@ -539,6 +539,10 @@ pub unsafe fn record(context: &mut Context, mut cause: Cause) {
     unsafe {
         take_message_storage(&cause);
         (*raw).cause = cause;
+        if (*raw).cause.is_assert() {
+            // A program raising a delivered `assert` message has no operands.
+            Cell::write_assert_detail(raw, |_| 0);
+        }
         Cell::install_owners(raw, site_owner, literal_owner, false, literal_retained);
     }
     context.causes.append(cell);
@@ -575,6 +579,9 @@ pub unsafe fn record_with_owners(
     unsafe {
         take_message_storage(&cause);
         (*raw).cause = cause;
+        if (*raw).cause.is_assert() {
+            Cell::write_assert_detail(raw, |_| 0);
+        }
         Cell::install_owners(raw, site_owner, literal_owner, false, false);
     }
     context.causes.append(cell);
@@ -642,6 +649,39 @@ pub unsafe fn record_unwrap(
     unsafe {
         (*raw).cause = Cause::new(crate::cause::UNWRAP, site);
         Cell::write_unwrap_detail(raw, render);
+        Cell::install_owners(raw, site_owner, ptr::null(), false, false);
+    }
+    context.causes.append(cell);
+}
+
+/// Render a failed `assert(l OP r)`'s operands into the current unused obligation
+/// cell and record `Fail("assert")` (PROG-3).
+/// # Safety
+/// As for [`record_unwrap`]; `render` writes at most `ASSERT_DETAIL_BYTES` bytes.
+pub unsafe fn record_assert(
+    context: &mut Context,
+    site: u64,
+    render: impl FnOnce(*mut u8) -> usize,
+) {
+    let site_owner = if site == 0 {
+        ptr::null()
+    } else {
+        context.site_owner
+    };
+    let cell = take_cell(context);
+    let raw = cell.as_ptr();
+    // SAFETY: the freshly taken cell is pinned and `site_owner` is live; the
+    // message is process-lived static text.
+    unsafe {
+        (*raw).cause = Cause::fail(
+            StringMessage {
+                data: crate::cause::ASSERT.as_ptr().cast_mut(),
+                len: crate::cause::ASSERT.len() as u64,
+                capacity: 0,
+            },
+            site,
+        );
+        Cell::write_assert_detail(raw, render);
         Cell::install_owners(raw, site_owner, ptr::null(), false, false);
     }
     context.causes.append(cell);

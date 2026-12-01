@@ -482,7 +482,7 @@ pub fn reach(module: &Module, body: &Body, block: usize) -> Option<Reach> {
         || !matches!(
             body.terminators[failure],
             Terminator::Raise {
-                cause: crate::RaiseCause::Fail(_),
+                cause: crate::RaiseCause::Fail(_) | crate::RaiseCause::Assert { .. },
                 ..
             }
         )

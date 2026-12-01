@@ -9,6 +9,8 @@ use std::ffi::c_void;
 pub const PORTABLE_RENDERER: &str = include_str!("abort.c");
 
 pub const DETAIL_BYTES: usize = 256;
+/// A failed `assert`'s detail: its cell's payload keeps one byte for the length.
+pub const ASSERT_DETAIL_BYTES: usize = DETAIL_BYTES - 1;
 
 /// Text captured before cleaning the failed operand. The cause owns these
 /// bytes in its prepaid cell.
@@ -53,6 +55,22 @@ unsafe extern "C" {
         context: *const c_void,
         read: unsafe extern "C" fn(*const c_void, u64, *mut u8, u32),
     ) -> u32;
+    fn hirsel_assert_render(
+        bytes: *mut u8,
+        limit: u32,
+        program: *const u8,
+        left: u64,
+        right: u64,
+        op: u32,
+        context: *const c_void,
+        read: unsafe extern "C" fn(*const c_void, u64, *mut u8, u32),
+    ) -> u32;
+}
+
+#[cfg(feature = "abort-renderer")]
+unsafe extern "C" fn read<M: Memory>(ctx: *const c_void, at: u64, into: *mut u8, len: u32) {
+    // SAFETY: the call pins M, and the renderer passes a writable slice of len bytes.
+    unsafe { (&*ctx.cast::<M>()).read(at, std::slice::from_raw_parts_mut(into, len as usize)) };
 }
 
 /// Render an encoded [`Show::abort_program`] into prepaid storage.
@@ -85,10 +103,6 @@ pub unsafe fn render_abort_into<M: Memory>(
     value: u64,
     memory: &M,
 ) -> usize {
-    unsafe extern "C" fn read<M: Memory>(ctx: *const c_void, at: u64, into: *mut u8, len: u32) {
-        // SAFETY: the call pins M, and the renderer passes a writable slice of len bytes.
-        unsafe { (&*ctx.cast::<M>()).read(at, std::slice::from_raw_parts_mut(into, len as usize)) };
-    }
     // SAFETY: the caller supplies the output array, live value and matching program.
     unsafe {
         hirsel_abort_render(
@@ -99,6 +113,54 @@ pub unsafe fn render_abort_into<M: Memory>(
             read::<M>,
         ) as usize
     }
+}
+
+/// Render a failed `assert(l OP r)`'s detail (PROG-3) from both operands of one
+/// [`Show::operand`] program into `ASSERT_DETAIL_BYTES` of `bytes`. `op` numbers
+/// `== != < <= > >=` from 0. Returns the length of the initialized UTF-8 prefix.
+///
+/// # Safety
+/// The caller owns at least `ASSERT_DETAIL_BYTES` writable bytes at `bytes`, and
+/// both operands meet the requirements of [`render_abort`] for `program`.
+#[cfg(feature = "abort-renderer")]
+pub unsafe fn render_assert_into<M: Memory>(
+    bytes: *mut u8,
+    program: &[u8],
+    [left, right]: [u64; 2],
+    op: u8,
+    memory: &M,
+) -> usize {
+    // SAFETY: the caller supplies the output bytes, live operands and matching program.
+    unsafe {
+        hirsel_assert_render(
+            bytes,
+            ASSERT_DETAIL_BYTES as u32,
+            program.as_ptr(),
+            left,
+            right,
+            u32::from(op),
+            std::ptr::from_ref(memory).cast(),
+            read::<M>,
+        ) as usize
+    }
+}
+
+/// [`render_assert_into`] into a detail.
+///
+/// # Safety
+/// As for [`render_assert_into`].
+#[cfg(feature = "abort-renderer")]
+pub unsafe fn render_assert<M: Memory>(
+    detail: &mut AbortDetail,
+    program: &[u8],
+    operands: [u64; 2],
+    op: u8,
+    memory: &M,
+) {
+    // SAFETY: detail owns the output array, and the caller supplies the live operands.
+    detail.len =
+        unsafe { render_assert_into(detail.bytes.as_mut_ptr(), program, operands, op, memory) }
+            as u16;
 }
 
 impl Show {
@@ -147,6 +209,7 @@ impl Show {
                     out.push(5);
                     word(&mut out, *inner);
                 }
+                Node::Located => out.push(8),
                 Node::Record { name, parts } => {
                     out.push(6);
                     text(&mut out, name);

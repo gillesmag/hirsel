@@ -14,6 +14,28 @@ impl Show {
         }
     }
 
+    /// A failed `assert(l OP r)`'s operand of type `ty`, at the address the run passes.
+    pub fn operand(
+        shapes: &[Row],
+        recipes: &[RecipeRow],
+        ty: &FieldTy,
+        physical: PhysicalLayout,
+    ) -> Self {
+        let mut placed = Placed {
+            shapes,
+            recipes,
+            physical,
+            nodes: Vec::new(),
+            rows: HashMap::new(),
+        };
+        let root = placed.field(ty, &Hint::Layout);
+        Self {
+            nodes: placed.nodes,
+            root,
+            offset: 0,
+        }
+    }
+
     /// A layout-specific description of the error inside an unwrap operand.
     pub fn unwrap_error(
         shapes: &[Row],
@@ -117,6 +139,7 @@ impl Placed<'_> {
                     count: *count,
                 }
             }
+            FieldTy::Locator(inner) if **inner == FieldTy::Text => Node::Located,
             FieldTy::Handle(Handle::Secret) => Node::Text("[secret]".into()),
             FieldTy::Fn | FieldTy::OwnFn => Node::Text("<fn>".into()),
             _ => Node::Text("<value>".into()),

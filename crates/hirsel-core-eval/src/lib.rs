@@ -142,7 +142,7 @@ pub struct Report {
     /// that operation is core's or unanchored; `None` when no such anchor exists.
     pub sites: Vec<Option<Anchor>>,
     /// Captured diagnostic text, parallel to the causes of a failed run.
-    pub unwrap_details: Vec<Option<String>>,
+    pub details: Vec<Option<String>>,
     /// The run's CONC-10 event list, in the native recorder's kinds and ids. Empty
     /// unless the run asked for events: a long run makes millions of them.
     pub events: Vec<Event>,
@@ -780,7 +780,7 @@ struct Machine<'m, H = WorldHost<'m>> {
     m: &'m Module,
     /// The module's layouts; a pure run borrows its [`PureModule`]'s.
     recipes: std::borrow::Cow<'m, [RecipeRow]>,
-    unwrap_programs: HashMap<Option<TypeId>, Vec<u8>>,
+    show_programs: HashMap<cause_value::Shown, Vec<u8>>,
     mem: Blocks,
     root: Option<Limit>,
     step_book: step_accounts::StepBook,
@@ -1467,7 +1467,7 @@ fn run_world(
         stdout: mach.host.world.stdout,
         stderr: mach.host.world.stderr,
         sites,
-        unwrap_details: unwrap_details(&chain),
+        details: details(&chain),
         events: mach.host.sched.events.take().unwrap_or_default(),
     };
     (report, checked)
@@ -1646,7 +1646,7 @@ fn cause(r: RaiseCause) -> &'static str {
     match r {
         RaiseCause::Unwrap(_) => "Unwrap",
         RaiseCause::Bounds => "Bounds",
-        RaiseCause::Fail(_) => "Fail",
+        RaiseCause::Fail(_) | RaiseCause::Assert { .. } => "Fail",
         RaiseCause::Capacity { .. } => "Capacity",
     }
 }
@@ -1667,7 +1667,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         Self {
             step_book: step_accounts::StepBook::default(),
             m,
-            unwrap_programs: unwrap_programs(m, &recipes),
+            show_programs: show_programs(m, &recipes),
             recipes,
             mem: Blocks::default(),
             peak_reserved: 0,
@@ -1805,7 +1805,7 @@ impl<'m> Machine<'m> {
             step_book: step_accounts::StepBook::default(),
             m: self.m,
             recipes: std::borrow::Cow::Borrowed(&[]),
-            unwrap_programs: HashMap::new(),
+            show_programs: HashMap::new(),
             mem: Blocks::default(),
             root: None,
             peak_reserved: 0,

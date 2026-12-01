@@ -241,7 +241,7 @@ fn cancelled(tasks: Tasks) -> u64 waits {
             stdout: Vec::new(),
             stderr: Vec::new(),
             sites: Vec::new(),
-            unwrap_details: Vec::new(),
+            details: Vec::new(),
             events: Vec::new(),
         };
         execute_reports(

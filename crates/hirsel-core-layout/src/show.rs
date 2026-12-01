@@ -6,7 +6,7 @@
 //! The text is the value as source would build it: a record `Name(field: v, ..)`,
 //! a variant case `Case` or `Case(v, ..)` (`Case(field: v, ..)` when labelled), a
 //! tuple `(v, ..)`, unit `()`, a list or array `[v, ..]`, a `Box[T]` as its `T`, a
-//! string or char as a quoted literal with `\\ \" \' \n \r \t \0` and `\u{..}`
+//! string, char or `Text` as a quoted literal with `\\ \" \' \n \r \t \0` and `\u{..}`
 //! escapes, a bool, an integer in decimal, a float in its shortest round-trip
 //! decimal. A value that has no plain text is a fixed [`Node::Text`]: a `Secret`
 //! is `[secret]` (TLS-5), any other capability, handle, function, map, `Rc`,
@@ -16,9 +16,9 @@ use crate::{Scalar, Tag, case_of};
 
 mod abort;
 mod placed;
-pub use abort::{AbortDetail, DETAIL_BYTES, PORTABLE_RENDERER};
+pub use abort::{ASSERT_DETAIL_BYTES, AbortDetail, DETAIL_BYTES, PORTABLE_RENDERER};
 #[cfg(feature = "abort-renderer")]
-pub use abort::{render_abort, render_abort_into};
+pub use abort::{render_abort, render_abort_into, render_assert, render_assert_into};
 
 /// Presentation facts erased by the physical layout, such as whether a byte
 /// sequence is a String and which capabilities are secret.
@@ -81,6 +81,9 @@ pub enum Node {
     Scalar(Scalar),
     /// A `String` carrier: data pointer, then length.
     Str,
+    /// A `Text` locator: its blob pointer, then its offset in the blob, where a
+    /// length of the blob's width `W` (the blob's second word) precedes the bytes.
+    Located,
     /// A `List[T]` carrier: data pointer, then length; elements `stride` apart.
     List {
         element: u32,
@@ -162,6 +165,17 @@ impl Show {
                     }
                     quote(&String::from_utf8_lossy(&bytes), '"', &mut out);
                 }
+                Node::Located => {
+                    let blob = word(at);
+                    let start = blob + word(at + 8);
+                    let width = word(blob + 8) as usize;
+                    let mut len = [0; 8];
+                    memory.read(start, &mut len[..width]);
+                    let len = u64::from_le_bytes(len);
+                    let mut bytes = vec![0; len as usize];
+                    memory.read(start + width as u64, &mut bytes);
+                    quote(&String::from_utf8_lossy(&bytes), '"', &mut out);
+                }
                 Node::List { element, stride } => {
                     let (data, len) = (word(at), word(at + 8));
                     sequence(&mut steps, *element, data, *stride, len);
@@ -227,6 +241,7 @@ impl Show {
                     w.push(5);
                     put(&mut w, u64::from(*inner));
                 }
+                Node::Located => w.push(8),
                 Node::Record { name, parts } => {
                     w.push(6);
                     text_put(&mut w, name);
@@ -291,6 +306,7 @@ impl Show {
                     count: r.word()?,
                 },
                 5 => Node::Boxed(r.index()?),
+                8 => Node::Located,
                 6 => Node::Record {
                     name: r.text()?,
                     parts: r.parts()?,
