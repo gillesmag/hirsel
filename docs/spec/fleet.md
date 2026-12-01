@@ -194,7 +194,7 @@ decision.
 
 ### Own-claim recovery (the claim window)
 
-Specified, not built. A start claims the head before the host records its `PlaceOpened`. If
+A start claims the head before the host records its `PlaceOpened`. If
 the child, the host or the machine is lost in between, the head is at `(e + 1, h')` while the
 host's row still names `(e, h)`. The next start is refused `Superseded`. The pair alone cannot
 tell the host's own lost claim from a successor's on another host, so the host decides from
@@ -320,7 +320,7 @@ nothing, so the head moves at most one of the host's own claims past the recorde
   is correct. Past it, the head names a later attempt the copy does not hold, and the group
   parks.
 
-**Laws the implementation adds**, as cases in `core/programs/fleet/move_laws.hirsel` beside
+**Laws**, as cases in `core/programs/fleet/move_laws.hirsel` beside
 `fleet_moved_place_restarts_under_continue`, with the Store half in L101
 (`bucket_claim_auth_laws.hirsel`):
 
@@ -341,6 +341,58 @@ nothing, so the head moves at most one of the host's own claims past the recorde
   host has no janitor attempt over the epoch 3 pair. The group's next start is refused,
   the host adopts `(3, h_j)`, and the start after it serves epoch 4 with every acknowledged
   key.
+
+### Takeover recovery (a head that names a host serving nothing)
+
+A destination's claim is the head CAS followed by the workload's takeover transaction (for a
+`Directory[K]` Place, the directory epoch bump that starts the D4 quarantine) and the start
+of serving. If the transaction fails, or the destination's process ends at any point after
+the CAS, the head names the destination's pair and no host serves the Place. The permit
+settles `HeadWon`, so its claim is never sent again, and the head belongs to the destination,
+so no other host may continue it.
+
+**The rule.** The host the head names continues the head its own claim installed, and serves
+one epoch later. Nothing is reverted and nothing is recorded: the head's `ORIGIN` is the
+record of whose claim it is.
+
+- **A group Place** is restarted by its platform host. The child's end starts the group
+  again, and "Own-claim recovery" above turns the refused repeat of the claim into a
+  `Continue` over the head it installed.
+- **A Place a `live.Worker` opened from the controller's `MoveClaim`** has no host, so the
+  controller prompts it. While a bound Place has no open permit and its last-read head
+  carries an `ORIGIN`, the controller repeats to the incumbent node, at the incarnation the
+  roster holds for it, `MoveClaim(place, Continue { expect: the last-read pair, attempt: the
+  last-read ORIGIN.attempt }, incarnation)`. The datagram is derived from the committed row
+  on each pump and stored nowhere, so a restarted controller sends the same one.
+- **The worker's answer.** A worker that serves the Place does nothing, or answers
+  `MoveOpened` when it serves at a pair other than `expect`, so that the controller reads
+  the head. A worker that serves nothing reads the head once and continues only when
+  `ORIGIN.attempt` equals the claim's attempt. It then opens the Store under
+  `Continue(expect = the pair it read, attempt = that same attempt)`, runs the takeover
+  transaction and serves. `expect` in the datagram is only what the controller last read:
+  the head the worker reads decides.
+- **The epoch.** The Place is served at the pair that `Continue` installs, one epoch past
+  the pair the worker read (`e + 2` after a move that won `e + 1`). Its `ORIGIN` has class
+  `Continue`, the permit's attempt, and the permit pair `(e + 1, the permit's attempt)`.
+  The controller reads the head on the incumbent's `MoveOpened` and routes at that epoch.
+- **A takeover that partly committed.** The takeover transaction is one Store transaction
+  and runs again in full, whether or not the lost one committed. A second directory epoch
+  bump restarts the quarantine and only delays grants. Because the `Continue` keeps the
+  attempt, the head it installs names the same attempt, so a failure after that CAS is
+  continued by the next prompt in the same way.
+
+**Why it is safe.** By I1 a head whose `ORIGIN` names attempt `x` was installed by a claim
+that carried `x`, and no claim has applied since. A permit's attempt is handed to one node,
+and only that node continues under it, so the worker replaces only a pair its own node
+installed (I3). A `Permit` that Fleet authorizes in the window shares the worker's `expect`
+and the head CAS admits one; if the `Permit` wins, the head names it and the worker does
+nothing. A claim whose attempt the head does not name changes nothing, and neither does one
+a peer other than the controller sent. A genesis head has no `ORIGIN`, so no claim names it
+and the controller sends none.
+
+Law `fleet_failed_takeover_is_continued` moves a Place by the controller's claim, ends the
+destination's process once it holds the moved head, and requires the destination to serve at
+epoch 3 with the acknowledged keys, on the controller's route.
 
 ### The three stale-open races
 

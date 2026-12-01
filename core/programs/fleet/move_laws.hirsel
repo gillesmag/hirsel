@@ -1096,6 +1096,50 @@ fn fleet_janitor_claim_is_the_groups_own(network: Net, clock: Clock, random: Ran
     move_done(take cl)
 }
 
+/// bug: A destination's claim installs the moved head and its process ends before it serves, because its takeover transaction failed or it died, so the head names a host that serves nothing: the controller has settled the move and sends no further claim, and the Place's keys answer from no host.
+/// oracle: FLT-2 "Takeover recovery". Place 1 moves from node 1 to node 2 by the controller's claim alone. As soon as worker 2 holds the moved head (epoch 2) it is replaced by a fresh process that holds nothing. Worker 2 then serves the Place at epoch 3, the bucket's head is that pair with an `ORIGIN` of class `Continue` under the move's attempt and the permit pair (2, the move's attempt), the controller routes the Place to (2, 3), node 1 holds nothing, the four (key, term) pairs acknowledged before the move read back along the controller's route, and a new key is granted there at term 1.
+@test
+fn fleet_failed_takeover_is_continued(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
+    }
+    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let start = host.mono_ns(clock)
+    while live.holding(cl.w2, 1) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "fixture: worker 2 never claimed the moved head")
+    }
+    // The destination's process ends after its claim installed the head.
+    fresh_worker2(mut cl, network)
+    let lost = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 3) || live.holding(cl.w2, 1) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, lost, "the head names node 2 and no host serves the Place")
+    }
+    await_vacated(mut cl, clock, random, 1)
+    let Some(pair) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the continued place")
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail("the continued head has no origin")
+    }
+    if pair.epoch != 3 || head.pair != pair || origin.class != Continue || origin.attempt !=
+        attempt || origin.permit_epoch != 2 || origin.permit_attempt != attempt {
+        fail("the destination did not continue the head its own claim installed")
+    }
+    check_acked(mut cl, clock, random, 1, acked)
+    if claim_key(mut cl, clock, random, 1, 9, 0, mut epochs) != 1 {
+        fail("the continued holder did not grant a new key")
+    }
+    move_done(take cl)
+}
+
 fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
     let row: live.PlaceRow = option.unwrap(clone(cl.control.rows[place - 1]))
     let permit = row.kernel.open_permits[0]

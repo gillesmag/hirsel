@@ -8,6 +8,11 @@
 // and the controller settles from a read of the head. The previous holder is told
 // nothing. Its next commit fails at the head, and it stops serving.
 //
+// A destination whose claim installed the head and which then serves nothing (its
+// takeover transaction failed, or its process ended) continues that head when the
+// controller's `Continue` claim names the attempt in the head's `ORIGIN` (FLT-2
+// "Takeover recovery").
+//
 // Every verb is one authenticated roster datagram. Datagrams may be lost, repeated
 // or reordered, so each handler is idempotent by `(place, attempt)`.
 pub const PLACES: u64 = 2
@@ -270,9 +275,35 @@ pub fn worker_genesis(mut w: Worker, clock: Clock, random: Random, place: u64,
     hold(mut w, i, take db, take part, done.value, None, clock, random)
 }
 
-// The destination becomes holder. The open is the conditioned claim: Store installs
-// epoch + 1 only over the permit's expected pair. One transaction then bumps the
-// directory epoch, which starts the D4 quarantine.
+// What one writer open under a claim came to.
+type Takeover = Serving | Unopened | Refused(store.Claim, Option[store.Origin])
+
+// Open the Place's Store under `auth` and take it over. The open is the conditioned
+// claim: Store installs epoch + 1 only over the claim's expected pair. One transaction
+// then bumps the directory epoch, which starts the D4 quarantine.
+fn take_over(mut w: Worker, clock: Clock, random: Random, i: u64,
+    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Takeover, MoveError] waits {
+    let mut db = match open_place(w, i, clock, random, false, Some(head_auth(auth))) {
+        Ok(take opened) => take opened,
+        Error(Superseded(take actual, take origin)) => return Ok(Refused(take actual,
+            take origin)),
+        Error(_) => return Ok(Unopened),
+    }
+    let part = place_schema(mut db)?
+    let now = std.clock.boot_ns(clock)
+    let ran = store.run(mut db, None, (store.copy_env(part), now), fn(mut tx, input) -> Result[
+        lease_directory.DirSession, lease_directory.DirError] {
+        lease_directory.start_takeover_session(mut tx, input.0, input.1)
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
+    Ok(Serving)
+}
+
+// The destination becomes holder under the claim it was handed.
 fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random, i: u64,
     auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Option[(store.Claim, Option[store.Origin])],
     MoveError] waits {
@@ -292,27 +323,51 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
     }
     // A recovery permit names this host's own pair: it reopens under the permit.
     drop_place(mut w, i)
-    let mut db = match open_place(w, i, clock, random, false, Some(head_auth(auth))) {
-        Ok(take opened) => take opened,
-        Error(Superseded(take actual, take origin)) => {
+    match take_over(mut w, clock, random, i, auth)? {
+        Serving => send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt)),
+        Unopened => (),
+        Refused(take actual, take origin) => {
             w.refused[i] = Some(auth.attempt)
             return Ok(Some((take actual, take origin)))
         },
-        Error(_) => return Ok(None),
     }
-    let part = place_schema(mut db)?
-    let now = std.clock.boot_ns(clock)
-    let ran = store.run(mut db, None, (store.copy_env(part), now), fn(mut tx, input) -> Result[
-        lease_directory.DirSession, lease_directory.DirError] {
-        lease_directory.start_takeover_session(mut tx, input.0, input.1)
-    }) ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
-    }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
-    send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
     Ok(None)
+}
+
+// The controller's `Continue` claim says the head is this node's own, installed under
+// `auth.attempt`. A worker that serves nothing reads the head and, when its `ORIGIN`
+// names that attempt, continues the pair it read under the same attempt (FLT-2
+// "Takeover recovery"). `auth.expect` is only what the controller last read.
+fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
+    i: u64, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
+    if let Some(h) = w.held[i] {
+        if Some(h.pair) != auth.expect {
+            send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+        }
+        return Ok(())
+    }
+    if held_count(w) >= w.slots {
+        return Ok(())
+    }
+    let Ok(take reader) = place_client(w.buckets[i], w.tasks, clock, random) else {
+        return Ok(())
+    }
+    let mut client = take reader
+    let Ok((_, seen)) = place_head(mut client, None, w.buckets[i].op_ms) else {
+        return Ok(())
+    }
+    let Some(origin) = seen.origin else {
+        return Ok(())
+    }
+    if origin.attempt != auth.attempt {
+        return Ok(())
+    }
+    let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(seen.pair), attempt: auth.attempt,
+        class: Continue)
+    if let Serving = take_over(mut w, clock, random, i, own)? {
+        send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+    }
+    Ok(())
 }
 
 /// Open `place` as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
@@ -373,11 +428,16 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
         let Some(i) = slot(place) else {
             return Ok(())
         }
-        if from != w.controller || incarnation != host_links.local_incarnation(hub) || auth.class !=
-            Permit {
+        if from != w.controller || incarnation != host_links.local_incarnation(hub) {
             return Ok(())
         }
-        let _ = claim_place(mut w, mut hub, clock, random, i, auth)?
+        match auth.class {
+            Permit => {
+                let _ = claim_place(mut w, mut hub, clock, random, i, auth)?
+            },
+            Continue => continue_place(mut w, mut hub, clock, random, i, auth)?,
+            Adopt => (),
+        }
     }
     Ok(())
 }
