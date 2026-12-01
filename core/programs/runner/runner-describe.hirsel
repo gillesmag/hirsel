@@ -286,6 +286,11 @@ fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, plac
                 let UnservableBound(entry: take entry, requested, available) = take u
                 UnservableView(take entry, Room(requested, available))
             },
+            // Registration alone never raises it; the publisher does at open.
+            Unfunded(take u) => {
+                let UnservableBound(entry: take entry, requested, available) = take u
+                UnservableView(take entry, Room(requested, available))
+            },
         },
     }
     let codec: std.codec.Codec[DescribeError] = std.codec.of()

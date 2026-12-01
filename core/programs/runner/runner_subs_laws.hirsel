@@ -243,3 +243,42 @@ fn test_range_reruns(c: Clock, r: Random) -> Result[(), ()] waits {
         Error(())
     }
 }
+
+// RUNNER-SPEC §1.1 "Unfunded views". funded_place declares qf at 65,536 B and then q1 at
+// 2,097,152 B. A view runs inside the publisher's staging bound, publisher_bytes / 2, so
+// publisher_bytes 4,194,304 opens (staging 2,097,152, q1's allowance exactly) and 4,194,303
+// refuses q1, the largest, with 2,097,151 B available.
+fn funded_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(qf), law_query_slots()?, 65536u64, DEFAULT_STEPS)?
+    query(mut r, code.describe(q1), law_query_slots()?, 2097152u64, DEFAULT_STEPS)
+}
+
+fn open_funded(db: store.Db, h: Qh, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
+    let (take out, take publishing) = start_publisher(db, true, result.unwrap(placed(code.describe(
+        funded_place), 1048576u64)), arc.new(clone(h)), result.unwrap(mailbox(8u64, RowsOnly)),
+        tasks, n_publisher, None, None)?
+    let _ = send_input(out, Halt)
+    result.unwrap(task.join(take publishing))
+    Ok(())
+}
+
+@test
+fn view_allowance_funded_at_open(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
+    let h = result.unwrap(install_subs_data(mut db))
+    if let Error(_) = open_funded(db, h, tasks, 4194304u64) {
+        return Error("a view at the staging bound was refused")
+    }
+    let refused = match open_funded(db, h, tasks, 4194303u64) {
+        Error(Place(Unfunded(u))) => if u.requested != 2097152u64 || u.available != 2097151u64 ||
+            u.entry != code.identity(code.describe(q1)) {
+            Error("the refusal named the wrong view or sizes")
+        } else {
+            Ok(())
+        },
+        _ => Error("a view over the staging bound opened"),
+    }
+    result.unwrap(store.close(take db))
+    refused
+}

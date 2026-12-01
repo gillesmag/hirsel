@@ -242,7 +242,10 @@ install and prepare, and in `Open` mode otherwise.
 index and returns H, which is `shareable + send`, so the head and the publisher share
 it.
 The publisher runs `place` itself under its task allowance, `bytes n_publisher`.
-Open waits for it and returns `Place` if registration fails. The session
+Open waits for it and returns `Place` if registration fails, and
+`Place(Unfunded(UnservableBound{entry, requested, available}))` when the largest view
+allowance exceeds the staging bound `n_publisher / 2` its queries run in (RUNNER-SPEC §1.1
+"Unfunded views"). The session
 computes each request's digest at ingress
 (`store.request_digest` over the key and the exact argument bytes). The head admits
 each request with `store.admit` (one position per stream), answers another

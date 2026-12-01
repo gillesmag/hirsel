@@ -1,6 +1,6 @@
 pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
     | AlreadyRegistered(Bytes) | Bounds | EventLimit(EventLimitRange) | RoomBounds | InvalidBinding(
-    BindError) | Unservable(UnservableBound)
+    BindError) | Unservable(UnservableBound) | Unfunded(UnservableBound)
 
 /// A declared bound no session could serve (RUNNER-SPEC §1.1 "Unservable bounds"): `entry` is
 /// the view's code identity, `requested` the bytes it needs and `available` the room the
@@ -167,6 +167,7 @@ fn refusal_code(e: RegisterError) -> u64 {
         RoomBounds => 4u64,
         InvalidBinding(_) => 5u64,
         Unservable(_) => 6u64,
+        Unfunded(_) => 6u64,
     }
 }
 
@@ -478,6 +479,30 @@ fn insert[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key:
         fail("runner: closed registration")
     }
     Ok(())
+}
+
+// RUNNER-SPEC §1.1 "Unfunded views": every view query runs under its declared `bytes`
+// allowance nested in the publisher's staging bound, `place.publisher_bytes / 2`. The view with
+// the largest allowance (the first registered among equals) is refused when it exceeds that.
+fn unfunded_view[G: send, H: shareable + inert + send](r: Registry[G, H], staging: u64) -> Option[
+    RegisterError] {
+    let mut largest = 0u64
+    let mut entry: Option[Bytes] = None
+    for row in r.t.rows {
+        if let Some(Query(allowance, _, _)) = registered_adapter(r, row.key) {
+            if allowance > largest || none(entry) {
+                largest = allowance
+                entry = Some(clone(row.mark))
+            }
+        }
+    }
+    let Some(take mark) = take entry else {
+        return None
+    }
+    if largest <= staging {
+        return None
+    }
+    Some(Unfunded(UnservableBound(entry: take mark, requested: largest, available: staging)))
 }
 
 fn is_view[G: send, H: shareable + inert + send](s: Slot[G, H]) -> bool {

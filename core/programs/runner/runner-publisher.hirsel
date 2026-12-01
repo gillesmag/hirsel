@@ -17,6 +17,10 @@ fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () wa
         read_handle: take read_handle, base: take base, from: take from, rounds: take rounds,
         ready: take ready, generations: take generations, waker: take waker) = take p
     let mut r = take source
+    if let Some(take e) = unfunded_view(r, staging) {
+        let _ = channel.send(ready, Some(take e))
+        return
+    }
     if let Error(take e) = bind_query_slots(mut r, h) {
         let _ = channel.send(ready, Some(take e))
         return

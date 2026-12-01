@@ -1000,6 +1000,8 @@ by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 
 A registration that declares a view no session could serve fails the edit before it serves (RUNNER-SPEC §1.1 "Unservable bounds"). Describe reports `UnservableView(D, Room { requested: 16, available: A })`, where `D` is the view's definition identity, and `hirsel serve` prints `Place registration: view D cannot be served: its reply_max leaves A B for a 16 B Complete in the largest frame`.
 
+A view whose declared `bytes` allowance A exceeds half of [`place.publisher_bytes`](../operator-settings.md#place-publisher-bytes) fails the start when the Place opens (RUNNER-SPEC §1.1 "Unfunded views"): its query runs inside the publisher's staging bound S = ⌊publisher_bytes / 2⌋. `hirsel serve` prints `Place publisher grant: view D declares a A B allowance but place.publisher_bytes leaves its queries S B of staging (half the grant); raise place.publisher_bytes to 2A B or lower the view's bytes`.
+
 The [`place.n_place`](../launch-settings.md#place-n-place) setting binds at session start. The session uses this allowance for describe, install and
 serve. `--fresh` starts a new dev-owned store generation. A user-supplied `--store DIR`
 persists across sessions. The build options remain fixed for each session. Dev reads its timing settings from
