@@ -239,8 +239,8 @@ pub fn seal_follower(f: Follower, take d: Declare) -> Result[(), Error]  // chec
 
 pub fn former(mut d: Declare, name: String) -> Result[(), Error]                 // "Former and renamed collections"
 pub fn renamed(mut d: Declare, from: String, to: String) -> Result[(), Error]
-pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String,               // "Evolving rows"
-        hop: StaticFn[fn(take O) -> Result[N, A]]) -> Result[(), Error]
+pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: String, // "Evolving rows"
+        reads: ReadList, env: E, hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]]) -> Result[(), Error]
 pub fn compact(mut d: Declare, name: String) -> Result[(), Error]
 pub opaque type FormerTable[K, V]: send                                       // "Seeding tables"
 pub opaque type Target[K, V]: shareable + send
@@ -252,10 +252,25 @@ pub fn seed_target[K, V](mut d: Declare, name: String, take key: std.codec.Key[K
         take value: std.codec.Codec[V]) -> Result[Target[K, V], Error]
 pub fn owns[K, V](t: Target[K, V]) -> Owned
 pub fn seed_from[K, V, E: inert, A](mut d: Declare, name: String, source: Table[K, V], filled: List[Owned],
-        env: E, fold: StaticFn[fn(mut Seed, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
+        reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
 pub fn seed_from_former[K, V, E: inert, A](mut d: Declare, name: String, source: FormerTable[K, V],
-        filled: List[Owned], env: E, fold: StaticFn[fn(mut Seed, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
+        filled: List[Owned], reads: ReadList, env: E,
+        fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error]
 pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[(), Error]
+pub opaque type ReadHandle: shareable + send                                  // "Reads in a hop or seed"
+pub opaque type ReadList: shareable + send
+pub opaque type Lookup
+pub fn reads_table[K, V](t: Table[K, V]) -> ReadHandle
+pub fn reads_seq[V](t: SeqTable[V]) -> ReadHandle
+pub fn reads_former[K, V](f: FormerTable[K, V]) -> ReadHandle
+pub fn reads_cell[V](c: Cell[V]) -> ReadHandle
+pub fn reads_index[J, K, V, P](ix: Index[J, K, V, P]) -> ReadHandle
+pub fn read_list(per_row: u64, handles: List[ReadHandle]) -> ReadList
+pub fn look_table[K, V](mut l: Lookup, t: Table[K, V], key: K) -> Result[Option[V], Error]
+pub fn look_seq[V](mut l: Lookup, t: SeqTable[V], id: u64) -> Result[Option[V], Error]
+pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[Option[V], Error]
+pub fn look_cell[V](mut l: Lookup, c: Cell[V]) -> Result[Option[V], Error]
+pub fn look_unique[J, K, V, P](mut l: Lookup, ix: Index[J, K, V, P], j: J) -> Result[Option[(K, V)], Error]
 
 pub opaque type Migration                        // not send: made by `declare_migration` only, in Migrate mode (AL4); no Place reaches it
 pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
@@ -425,7 +440,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
 - A statement that finds nothing plans nothing: a plan whose statements all find nothing has no `Drops` and no `Renames` step, and its install publishes only what the declarations below it stage (law EV-4).
 
 **Evolving rows (SE-R4).** A table whose value type changed in a way SEM-10 cannot resolve keeps its name and its rows through a line of hops. Like `renamed`, each statement is written above the declaration of its table and is keyed by the stored shape, so one release text installs on a fresh store, on a store at any earlier shape the line reads, and again on a store it already rewrote.
-- `evolve(mut d, name, hop)` states one hop, a static function from the stored type `O` to the next type `N`. Earlier types stay in the source as kept types, `type Old: codec was PATH { ... }`, each naming the paths its rows were stored under.
+- `evolve(mut d, name, reads, env, hop)` states one hop, a static function from the stored type `O` to the next type `N`, called as `hop(mut lookup, env, old)`; a hop that reads nothing lists `read_list(0, list.new())` ("Reads in a hop or seed", below). Earlier types stay in the source as kept types, `type Old: codec was PATH { ... }`, each naming the paths its rows were stored under.
 - **Which hop runs.** In `Migrate`, when the newest stored schema of `name` is not the declared one, the entry hop is the one whose `O` resolves every stored number of the table (SEM-10, as a reader of each). Each row is decoded at its own number through `O`'s readers and carried through the entry hop, then through the hop whose input schema is the previous hop's output schema, until the declared type. It is written once as `name`'s new incarnation: a new table id, one value schema number, the stored key, and every declared index built over the new rows (I3). Schema bytes hold no `was` paths (SEM-10), so a kept type's bytes are its own and the hop is chosen by resolution, not by byte equality with the stored schema. A store whose newest schema is the declared one, a fresh store and a store no hop reads are left to the declaration (D1).
 - `compact(mut d, name)` states that a table holding more than one stored schema number is rewritten the same way with no hop: every row is read at the declared type and written as one number. With one number or none, it plans nothing.
 - The rewrite is a `Builds` step with cause `evolve` or `compact` and the counts read and written; it shows no `Drops` or `Creates`. A Memory or Directory store builds the new incarnation in the declaration's schema commit (AP13); a hot Tiered store builds it under the build pin (§13.10a). Either is one commit, so a declaration stopped before it commits leaves the table at its stored shape and the next run starts over.
@@ -438,7 +453,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
 
 **Seeding tables (SE-R4).** A seed fills new tables from the rows of another table once, in the declaration that creates them: a second table derived from a first, or a table under a new key. Like `evolve`, each statement is written above the declarations of the tables it fills and is keyed by the stored catalog, so one release text installs on a fresh store, on a store that holds the source, and again on a store it already seeded.
 - `seed_target(mut d, name, key, value)` states that the table `name`, declared below with this key and value, is a seed's target. `owns(t)` names it in one seed's `filled` list; a target in two lists is `Exists(name)`, and one in none is SE212.
-- `seed_from(mut d, name, source, filled, env, fold)` calls `fold(mut out, env, k, v)` once for each row of the declared table `source`, read at its declared type; `emit(mut out, t, key, value)` writes one row into a target in `filled`, and is `Foreign` for any other. `seed_from_former` reads a `former_table` instead, and drops it in the same commit.
+- `seed_from(mut d, name, source, filled, reads, env, fold)` calls `fold(mut out, mut lookup, env, k, v)` once for each row of the declared table `source`, read at its declared type; `emit(mut out, t, key, value)` writes one row into a target in `filled`, and is `Foreign` for any other. `seed_from_former` reads a `former_table` instead, and drops it in the same commit.
 - `former_table(mut d, name, key, value)` is the old shape of a table this release drops or rekeys. In `Migrate`, a store that holds `name` with this key schema gives it the stored rows, each read at `value` from its own number (SEM-10); a value that does not resolve is refused as a declared table's is. A store without `name`, or with another key schema (one the seed already rekeyed), gives a former table with no rows. A target may have the former table's name: that is a rekey.
 - **When it runs.** In `Migrate`, a seed whose targets the store holds none of, and whose source holds rows, builds every target as a new table: one value schema number, the emitted rows, and the declared indexes built over them when the declaration below binds it (I3). A store that holds all of its targets is left alone, and a source with no rows builds nothing (the declarations create the targets). A former table found beside its targets counts its own name as absent.
 - **Co-writers.** Two source rows may emit one target key only with equal encoded values; the key holds one row. Different values are SE303, which names the two source keys and the target key, and is returned as `Conflict(target)`.
@@ -448,6 +463,14 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   - SE211 `SeedStored`: the store holds some of a seed's targets and not the others, or a former table beside all of them. Recorded on the seed and returned as `Exists(seed)`.
   - SE212 `TargetUnowned`: no seed's `filled` list names a target. Reported by `seal` as `Undeclared(name)`.
   - SE303 `SeedConflict(keys)`: two source rows emit one target key with different values. Recorded on the target.
+
+**Reads in a hop or seed (SE-R4).** A hop or seed fold may read other collections by point, so a backfill that joins tables is one function. Its statement lists what it reads, `read_list(per_row, handles)`, and each run gets a fresh `Lookup`.
+- **What a read sees.** The row the store held before this declaration (DESIGN §6.5 rule 3). A table, cell or index is read in the staged roots as they stand at the statement, which hold every collection declared above it: a table this plan evolved is read at its declared type, carried through its hops, and any other is its stored rows. A former table is read in the roots the declaration started from. Builds therefore need no order among themselves.
+- **The kinds**, checked where the statement lists them (rule 2): a table or sequence table by primary key, a `former_table`, a cell, and a `Unique` index that is Public and that this plan does not rebuild. Each table, cell and index must be declared above the statement. Refused, SE213 with the rule: a `Many` index (`a Many index`), a Unique index that is not Public, a handle of another store, a platform collection (`hirsel.*`, `store.*`), a handle not declared above the statement, a seed's target (`a seed target`), and a collection absent from the stored catalog (`a collection this plan creates`). Ranges, `count`, a Log and an Edge have no `reads_*` function. A Tiered collection is `Tiered(Memory)`.
+- **No cycles** (rule 4). A hop is stated above its table's declaration and reads only what is declared above it, so it cannot read its own table at the current type, and two statements cannot each read what the other builds. Read the old shape through `former_table` instead.
+- **Point reads only** (rule 1). `look_table`, `look_seq`, `look_former`, `look_cell` and `look_unique` return the row or `None`; a miss is a read. A look on a handle the statement does not list is `Foreign`, which fails the run as a fold error does.
+- **The cap** (rule 9). A run makes at most `per_row` reads. The next one is refused as SE304 `ReadsOver(key)` on the seed or table, naming the source row's encoded key, and the declaration ends with `MigrationFault`.
+- On the standalone install a read set is not kept; the hosted path's round rule (rules 6 to 8) is not built.
 
 **The evolution plan (SE-R1).** `plan_evolution(db, tasks, configure, schema)` classifies a candidate declaration against the stored catalog and row counts (or a catalog snapshot's, below) and returns an `EvolutionPlan`. It takes a non-`mut` `Db`, stages what a `Migrate` declaration would stage, and publishes nothing. The plan is the verdict: a plan with no refusal and no `failure` is a declaration that activates, and a plan with a refusal is one that a `Migrate` declaration refuses with that refusal first.
 - **Steps**, in catalog order of the result: `Resolves(collection, n, rows)` (the declared value schema is appended as number n, and the collection's `rows` rows keep the numbers they were written in, read through SEM-10), `Creates(collection)`, `Builds(build)` (an index build with its `cause`, `read` and `written` counts and, for a hot Tiered build the plan does not run, `deferred: Some(rows)`; §13.10a), `Drops(collection, rows)` and `Renames(collection, to)`. A collection with a schema refusal has no `Resolves` step.
@@ -475,11 +498,13 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   | SE211 | `SeedStored` | the store holds some of the seed's targets and not the others | write `store.former(mut d, NAME)` for each stored target, or remove the seed |
   | SE212 | `TargetUnowned` | no seed owns the `store.seed_target` | name the target in one seed's `filled` list, or remove the line |
   | SE301 | `UniqueConflict(keys)` | two rows give one Unique key | change one of the two rows, or declare the index `Many` |
+  | SE213 | `ReadRefused(rule)` | a hop or seed lists a collection its reads cannot name | read what the collection is built from: a table declared above the statement, its `store.former_table`, a cell or a Public Unique index |
   | SE303 | `SeedConflict(keys)` | two source rows emit one target key with different values | make the fold emit one value for the key, or key the target apart |
+  | SE304 | `ReadsOver(key)` | a source row makes more reads than its statement allows | raise the statement's reads per row, or read fewer rows for each source row |
 
   A code is never reused for another reason. Each remedy is a change that makes the same store accept the declaration (law EV-3).
-- **The line.** `refusal_line` renders one refusal: `CODE COLLECTION[.INDEX] [PATH]: CAUSE ([stored schema N, ]R rows[, stored T][, declared U][, keys HEX and HEX][, source keys HEX and HEX, target key HEX]); remedy: REMEDY`. For example `SE102 accounts Account.bonus: a declared field is not stored and has no default (stored schema 0, 2 rows, declared u64); remedy: give the field a literal default, `NAME: TYPE = LITERAL``. `refusal_headline` is the part before the colon. An SE301 line gives the first two encoded primary keys of the first duplicate index key. An SE303 line gives the two encoded source keys and the encoded target key of the first conflict.
-- **All of them.** A plan lists every refusal it can reach: every part of every stored schema that does not resolve, every undeclared collection and every Unique conflict. `KeyChanged`, `KindChanged` and the statement refusals SE203 to SE208, SE210, SE211 and SE303 end the declaration where they occur, because the callback has no handle to continue with; the plan is then `partial`, and collections declared after that point are not classified.
+- **The line.** `refusal_line` renders one refusal: `CODE COLLECTION[.INDEX] [PATH]: CAUSE ([stored schema N, ]R rows[, stored T][, declared U][, keys HEX and HEX][, source keys HEX and HEX, target key HEX][, RULE][, source key HEX]); remedy: REMEDY`. For example `SE102 accounts Account.bonus: a declared field is not stored and has no default (stored schema 0, 2 rows, declared u64); remedy: give the field a literal default, `NAME: TYPE = LITERAL``. `refusal_headline` is the part before the colon. An SE301 line gives the first two encoded primary keys of the first duplicate index key. An SE303 line gives the two encoded source keys and the encoded target key of the first conflict. An SE213 line gives the rule, and an SE304 line the source row's encoded key.
+- **All of them.** A plan lists every refusal it can reach: every part of every stored schema that does not resolve, every undeclared collection and every Unique conflict. `KeyChanged`, `KindChanged` and the statement refusals SE203 to SE208, SE210, SE211, SE213, SE303 and SE304 end the declaration where they occur, because the callback has no handle to continue with; the plan is then `partial`, and collections declared after that point are not classified.
 - **A real declaration.** A `Migrate` declaration records the same refusals as it meets them and stops at the first. `declaration_refusals(d)` returns them, and `refuse_undeclared(mut d)` makes step 5's check and records each undeclared collection. A refused declaration commits nothing, so the release that was serving still opens the store and reads every row (law EV-7).
 - **`failure`.** An error that is not a refusal (a callback's own error, `Full`, an I/O fault) is the plan's `failure`. It is `None` when the plan has a refusal.
 - **No conversion.** A value schema that resolves is appended and old rows are read through their stored numbers for as long as they live. Nothing converts a row on read or in the background. A row is rewritten only by an `evolve` or `compact` line, in the declaration's commit ("Evolving rows", above); `migrate_table` stays only behind Store's own `declare_migration` until SE-R4 deletes it.

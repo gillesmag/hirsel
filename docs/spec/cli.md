@@ -1175,9 +1175,10 @@ renamed collection are both stored), SE205 (a collection is declared above the
 (a hop's output is neither the declared type nor another hop's input), SE209 (a `store.evolve`
 or `store.compact` line names a table that is not declared), SE210 (a table is declared above the
 `store.former_table` or `store.seed_target` line that names it), SE211 (the store holds some of a
-seed's targets and not the others), SE212 (no seed owns a `store.seed_target`), SE301 (two rows
-give one Unique key) and SE303 (two source rows of a seed emit one target key with different
-values). A `drop
+seed's targets and not the others), SE212 (no seed owns a `store.seed_target`), SE213 (a hop
+or seed lists a collection its reads cannot name, with the rule), SE301 (two rows give one Unique
+key), SE303 (two source rows of a seed emit one target key with different values) and SE304 (a
+source row makes more reads than its statement allows, with the row's key). A `drop
 table` or `rename table` line comes only from a `store.former` or `store.renamed` line in
 `schema` that found its collection in this store; one that finds nothing prints nothing. The last line is the rollback verdict: `rollback: the previous release
 opens this store after activation`, the same with `only if it declares a default for

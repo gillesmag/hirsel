@@ -125,25 +125,25 @@ pub fn owns[K, V](t: Target[K, V]) -> Owned {
 /// Two rows that emit one target key with different values are refused
 /// (SE303). A fold that returns an error fails the declaration.
 pub fn seed_from[K, V, E: inert, A](mut d: Declare, name: String, source: Table[K, V], filled: List[
-    Owned], env: E, fold: StaticFn[fn(mut Seed, E, K, take V) -> Result[(), A]]) -> Result[(),
-    Error] {
+    Owned], reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) ->
+    Result[(), A]]) -> Result[(), Error] {
     if !types.same(d.plan.store.hi, d.plan.store.lo, source.store.hi, source.store.lo) ||
         !map.contains(d.tables, source.id) {
         return Error(Foreign)
     }
-    run_seed(mut d, name, Some(clone(source)), None, filled, env, fold)
+    run_seed(mut d, name, Some(clone(source)), None, filled, reads, env, fold)
 }
 
 /// `seed_from` the rows of a former table, which the seed then drops. A
 /// target may have the former table's name: the seed rekeys it.
 pub fn seed_from_former[K, V, E: inert, A](mut d: Declare, name: String, source: FormerTable[K, V],
-    filled: List[Owned], env: E, fold: StaticFn[fn(mut Seed, E, K, take V) -> Result[(), A]]) ->
-    Result[(), Error] {
+    filled: List[Owned], reads: ReadList, env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K,
+    take V) -> Result[(), A]]) -> Result[(), Error] {
     let dropped: Option[String] = match source.table {
         Some(_) => Some(clone(source.name)),
         None => None,
     }
-    run_seed(mut d, name, clone(source.table), dropped, filled, env, fold)
+    run_seed(mut d, name, clone(source.table), dropped, filled, reads, env, fold)
 }
 
 /// Emits the row `key`, `value` into the target `t`, which the seed owns.
@@ -188,12 +188,13 @@ pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[()
 }
 
 fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option[Table[K, V]],
-    dropped: Option[String], filled: List[Owned], env: E, fold: StaticFn[fn(mut Seed, E, K,
-    take V) -> Result[(), A]]) -> Result[(), Error] {
+    dropped: Option[String], filled: List[Owned], reads: ReadList, env: E, fold: StaticFn[fn(
+    mut Seed, mut Lookup, E, K, take V) -> Result[(), A]]) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     if d.failed {
         return Error(MigrationFault)
     }
+    check_reads(mut d, name, reads)?
     let mut slots: List[u64] = list.new()
     for owned in filled {
         if owned.slot >= list.len(d.targets) {
@@ -268,7 +269,19 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
         sources: take sources, keys: take keys, source: list.new(),
         limit: d.plan.schema.value_limit, workspace: d.plan.schema.live,
         ceiling: d.plan.schema.ceiling, conflict: None)
-    let read = fold_rows(d.plan, t, mut out, env, fold)?
+    let scope = lookup_scope(d, reads)
+    let read = match fold_rows(d.plan, t, mut out, scope, env, fold) {
+        Ok(rows_read) => rows_read,
+        Error(Changed(take key)) => {
+            let rows = stored_rows(d.plan, t.id)
+            list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: ReadsOver(take key),
+                collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
+                stored: string.new(), declared: string.new()))
+            d.plan.evolution.stopped = true
+            return Error(MigrationFault)
+        },
+        Error(take problem) => return Error(take problem),
+    }
     if let Some((take target_name, take conflict)) = replace(mut out.conflict, None) {
         let rows = stored_rows(d.plan, t.id)
         list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: SeedConflict(
@@ -288,9 +301,12 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
     Ok(())
 }
 
-// Call `fold` on every row of the source table, and return how many it read.
-fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed, env: E,
-    fold: StaticFn[fn(mut Seed, E, K, take V) -> Result[(), A]]) -> Result[u64, Error] {
+// Call `fold` on every row of the source table, each with a fresh lookup on
+// `scope`, and return how many it read. A row over its reads is
+// `Changed(hex of the row's key)`.
+fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed, scope: Arc[
+    LookupScope], env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(),
+    A]]) -> Result[u64, Error] {
     let Some(source_root) = page_layout.collection_child(plan.schema.roots.collections.root,
         failure_result_from_rep(catalog.prefix(t.id))?) else {
         return Error(Stale(t.id))
@@ -310,9 +326,15 @@ fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed,
         let decoded = failure_result_from_rep(catalog.decoded(std.codec.decode_key(t.key, key)))?
         let value = row_value(t.readers, t.id, raw)?
         out.source = take key
-        if let Error(_) = (code.callable(fold))(mut out, env, decoded, take value) {
+        let mut l = run_lookup(arc.share(scope))
+        if let Error(_) = (code.callable(fold))(mut out, mut l, env, decoded, take value) {
             if let Some(_) = out.conflict {
                 return Ok(read)
+            }
+            if lookup_over(l) {
+                let mut shown = string.new()
+                std.hex.encode(mut shown, out.source)
+                return Error(Changed(take shown))
             }
             return Error(MigrationFault)
         }

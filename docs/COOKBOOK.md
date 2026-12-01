@@ -358,33 +358,44 @@ A change old rows cannot be read through, such as a field that is now computed f
 type AccountV1: codec was app.Account { owner: String, cents: u64 }
 type Account: codec { owner: String, cents: u64, dollars: u64 }
 
-fn account_v1(take old: AccountV1) -> Result[Account, Capacity] {
+fn account_v1(mut _reads: store.Lookup, _env: (), take old: AccountV1) -> Result[Account, Capacity] {
     Ok(Account(owner: old.owner, cents: old.cents, dollars: old.cents / 100))
 }
 
 // in the schema callback, above declare_table of "accounts":
-store.evolve(mut d, "accounts", account_v1)?
+store.evolve(mut d, "accounts", store.read_list(0, list.new()), (), code.describe(account_v1))?
 ```
 
-A store whose `accounts` rows are `AccountV1` has every row carried through the hop and written once, in the release's schema commit, as one schema number. A store already at `Account`, or a fresh one, is left alone, so the line stays for as long as any store may still hold the old shape. Hops chain: a third release adds `store.evolve(mut d, "accounts", account_v2)?` from `AccountV2 was app.Account`, and a store at either earlier shape reaches the newest. `store.compact(mut d, "accounts")?` rewrites a table that holds several schema numbers into one with no hop. The rehearsal prints `backfill accounts (evolve): read 41, wrote 41`. Two hops that read the stored shape are SE207, and a line that never reaches the declared type is SE208.
+A hop that reads nothing lists no reads. A store whose `accounts` rows are `AccountV1` has every row carried through the hop and written once, in the release's schema commit, as one schema number. A store already at `Account`, or a fresh one, is left alone, so the line stays for as long as any store may still hold the old shape. Hops chain: a third release adds a `store.evolve` line for `account_v2` from `AccountV2 was app.Account`, and a store at either earlier shape reaches the newest. `store.compact(mut d, "accounts")?` rewrites a table that holds several schema numbers into one with no hop. The rehearsal prints `backfill accounts (evolve): read 41, wrote 41`. Two hops that read the stored shape are SE207, and a line that never reaches the declared type is SE208.
 
 A table filled from another one, or a table under a new key, is a seed. State each table it fills with `store.seed_target` and the seed with `store.seed_from`, above their declarations; the fold runs once for each source row and emits target rows:
 
 ```hirsel
-fn owner_of(mut out: store.Seed, owners: store.Target[String, u64], grant: u64, take g: Grant) ->
+type Owners: inert + send { owners: store.Target[String, u64], orgs: store.Table[u64, Org] }
+
+fn owner_of(mut out: store.Seed, mut reads: store.Lookup, env: Owners, grant: u64, take g: Grant) ->
     Result[(), store.Error] {
-    store.emit(mut out, owners, clone(g.user), grant)
+    // one point read of the grant's org, as the store held it before this release
+    let Some(org) = store.look_table(mut reads, env.orgs, g.org)? else {
+        return Ok(())
+    }
+    store.emit(mut out, env.owners, clone(org.owner), grant)
 }
 
-// in the schema callback, below the declaration of "grants" (its handle `grants`)
-// and above the declaration of "owners":
+// in the schema callback, below the declarations of "grants" and "orgs" (handles
+// `grants` and `orgs`) and above the declaration of "owners":
 let owners = store.seed_target(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
 let mut filled: List[store.Owned] = list.new()
 list.push(mut filled, store.owns(owners))
-store.seed_from(mut d, "owners-from-grants", grants, filled, owners, code.describe(owner_of))?
+let mut read: List[store.ReadHandle] = list.new()
+list.push(mut read, store.reads_table(orgs))
+store.seed_from(mut d, "owners-from-grants", grants, filled, store.read_list(1, read),
+    Owners(owners: owners, orgs: orgs), code.describe(owner_of))?
 ```
 
 A store that holds `grants` rows and no `owners` table gets `owners` built from them in the release's schema commit; a store that already holds `owners`, or no grants, is left alone. Two grants may write one owner only with equal values: different values refuse the release as SE303 with both grant keys and the owner key. To change a table's key, state the old shape with `store.former_table(mut d, "pairs", old_key, old_value)` and seed the new `pairs` from it with `store.seed_from_former`; the seed drops the old table in the same commit. The rehearsal prints `backfill owners (seed owners-from-grants): read 41, wrote 40`.
+
+A hop or fold reads other collections only through its statement's list: a table or cell declared above it, a `store.former_table`, or a Public `Unique` index, each by point and as the store held it before the release. Anything else on the list (a `Many` index, a seed's target, a table this release creates) refuses the release as SE213 with the rule, and a source row that makes more reads than the list's per-row count refuses it as SE304 with that row's key.
 
 A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(OutOfBytes(Room{requested: reply size, available: reply_max − 32}))`. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
 

@@ -207,7 +207,7 @@ pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotS
     | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
     | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
     | RenamedLate | AmbiguousRename | HopLate | HopFork | HopLine | HopUndeclared | SeedLate
-    | SeedStored | TargetUnowned | SeedConflict(SeedKeys)
+    | SeedStored | TargetUnowned | SeedConflict(SeedKeys) | ReadRefused(String) | ReadsOver(String)
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -248,6 +248,8 @@ pub fn refusal_code(reason: RefusalReason) -> String {
         SeedStored => "SE211",
         TargetUnowned => "SE212",
         SeedConflict(_) => "SE303",
+        ReadRefused(_) => "SE213",
+        ReadsOver(_) => "SE304",
     }
 }
 
@@ -279,6 +281,8 @@ pub fn refusal_cause(reason: RefusalReason) -> String {
         SeedStored => "the store holds some of the seed's targets and not the others",
         TargetUnowned => "no seed owns the `store.seed_target`",
         SeedConflict(_) => "two source rows emit one target key with different values",
+        ReadRefused(_) => "a hop or seed lists a collection its reads cannot name",
+        ReadsOver(_) => "a source row makes more reads than its statement allows",
     }
 }
 
@@ -318,6 +322,10 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
             "write `store.former(mut d, NAME)` for each stored target, or remove the seed",
         TargetUnowned => "name the target in one seed's `filled` list, or remove the line",
         SeedConflict(_) => "make the fold emit one value for the key, or key the target apart",
+        ReadRefused(_) =>
+            "read what the collection is built from: a table declared above the statement, its `store.former_table`, a cell or a Public Unique index",
+        ReadsOver(_) =>
+            "raise the statement's reads per row, or read fewer rows for each source row",
     }
 }
 
@@ -373,6 +381,14 @@ pub fn refusal_line(r: EvolutionRefusal) -> String {
         std.hex.encode(mut text, keys.second)
         string.push(mut text, ", target key ")
         std.hex.encode(mut text, keys.target)
+    }
+    if let ReadRefused(rule) = r.reason {
+        string.push(mut text, ", ")
+        string.push(mut text, rule)
+    }
+    if let ReadsOver(key) = r.reason {
+        string.push(mut text, ", source key ")
+        string.push(mut text, key)
     }
     string.push(mut text, "); remedy: ")
     string.push(mut text, refusal_remedy(r.reason))

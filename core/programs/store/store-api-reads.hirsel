@@ -1,0 +1,277 @@
+// Lookups (§1.2 "Reads in a hop or seed"): an `evolve` hop or a seed fold
+// reads other collections by point, through the handles its statement lists,
+// and sees the rows the store held before this declaration.
+/// A handle a hop or seed may read, for its statement's `ReadList`.
+pub opaque type ReadHandle: shareable + send {
+    store: StoreId,
+    id: u32,
+    // The table a Unique index reads rows from; the id itself otherwise.
+    table: u32,
+    catalog_key: Arc[Bytes],
+    kind: ReadKind
+}
+
+// What a `ReadHandle` names. `FormerRead` with id 0 is a former table the
+// store does not hold, which reads nothing.
+type ReadKind: key + shareable + send = TableRead | FormerRead | CellRead | UniqueRead | HiddenRead
+    | ManyRead
+
+/// The handles a hop or seed reads, and how many reads one source row may
+/// make.
+pub opaque type ReadList: shareable + send {
+    handles: List[ReadHandle],
+    per_row: u64
+}
+
+// What one statement's runs read: the listed handles, the staged roots of
+// the collections declared above it, and the base roots for former tables.
+type LookupScope: shareable + send {
+    store: StoreId,
+    handles: List[ReadHandle],
+    staged: pages.Roots,
+    base: pages.Roots,
+    per_row: u64
+}
+
+/// The point reads of one run of a hop or seed fold, on the handles its
+/// statement lists.
+pub opaque type Lookup {
+    scope: Arc[LookupScope],
+    used: u64,
+    over: bool
+}
+
+/// The table `t`, read by primary key.
+pub fn reads_table[K, V](t: Table[K, V]) -> ReadHandle {
+    ReadHandle(store: t.store, id: t.id, table: t.id, catalog_key: arc.share(t.catalog_key),
+        kind: TableRead)
+}
+
+/// The rows of the sequence table `t`, read by id.
+pub fn reads_seq[V](t: SeqTable[V]) -> ReadHandle {
+    reads_table(t.rows)
+}
+
+/// The stored rows of the former table `f`.
+pub fn reads_former[K, V](f: FormerTable[K, V]) -> ReadHandle {
+    match f.table {
+        Some(t) => ReadHandle(store: t.store, id: t.id, table: t.id, catalog_key: arc.share(
+            t.catalog_key), kind: FormerRead),
+        None => ReadHandle(store: StoreId(hi: 0, lo: 0), id: 0, table: 0, catalog_key: arc.new(
+            list.new()), kind: FormerRead),
+    }
+}
+
+/// The one row of the cell `c`.
+pub fn reads_cell[V](c: Cell[V]) -> ReadHandle {
+    ReadHandle(store: c.binding.store, id: c.binding.id, table: c.binding.id,
+        catalog_key: arc.share(c.binding.catalog_key), kind: CellRead)
+}
+
+/// The index `ix`, read by its key. Only a `Unique` index may be listed.
+pub fn reads_index[J, K, V, P](ix: Index[J, K, V, P]) -> ReadHandle {
+    let kind = if ix.kind != Unique {
+        ManyRead
+    } else if ix.public {
+        UniqueRead
+    } else {
+        HiddenRead
+    }
+    ReadHandle(store: ix.store, id: ix.id, table: ix.table, catalog_key: arc.share(ix.catalog_key),
+        kind: kind)
+}
+
+/// The handles a hop or seed reads, with at most `per_row` reads for each
+/// source row.
+pub fn read_list(per_row: u64, handles: List[ReadHandle]) -> ReadList {
+    ReadList(handles: clone(handles), per_row: per_row)
+}
+
+/// The row of `t` at `key`, as the store held it before this declaration.
+/// `t` must be listed in the statement's reads.
+pub fn look_table[K, V](mut l: Lookup, t: Table[K, V], key: K) -> Result[Option[V], Error] {
+    charge_read(mut l, t.store, t.id, TableRead)?
+    let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
+    std.codec.encode_key(t.key, mut logical, key)
+    match pages.get_page_row(l.scope.staged.collections, logical) {
+        Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
+        None => Ok(None),
+    }
+}
+
+/// The row of the sequence table `t` at `id`.
+pub fn look_seq[V](mut l: Lookup, t: SeqTable[V], id: u64) -> Result[Option[V], Error] {
+    look_table(mut l, t.rows, id)
+}
+
+/// The stored row of the former table `f` at `key`.
+pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[Option[V], Error] {
+    let Some(t) = view f.table else {
+        charge_read(mut l, StoreId(hi: 0, lo: 0), 0, FormerRead)?
+        return Ok(None)
+    }
+    charge_read(mut l, t.store, t.id, FormerRead)?
+    let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
+    std.codec.encode_key(t.key, mut logical, key)
+    match pages.get_page_row(l.scope.base.collections, logical) {
+        Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
+        None => Ok(None),
+    }
+}
+
+/// The value of the cell `c`.
+pub fn look_cell[V](mut l: Lookup, c: Cell[V]) -> Result[Option[V], Error] {
+    charge_read(mut l, c.binding.store, c.binding.id, CellRead)?
+    match txn.cell_page_row(l.scope.staged.collections, c.key) {
+        Some(raw) => Ok(Some(row_value(c.binding.readers, c.binding.id, raw)?)),
+        None => Ok(None),
+    }
+}
+
+/// The row the Unique index `ix` holds at `j`, with its primary key.
+pub fn look_unique[J, K, V, P](mut l: Lookup, ix: Index[J, K, V, P], j: J) -> Result[Option[(K, V)],
+    Error] {
+    charge_read(mut l, ix.store, ix.id, UniqueRead)?
+    let entry = failure_result_from_rep(catalog.logical_key(ix.id, failure_result_from_rep(
+        catalog.encode_key(ix.key, j))?))?
+    let Some(raw) = pages.get_page_row(l.scope.staged.collections, entry) else {
+        return Ok(None)
+    }
+    let owner = list.slice(raw, 4, failure_result_from_rep(indexes.unique_owner_end(raw))?)
+    let primary = failure_result_from_rep(catalog.logical_key(ix.table, owner))?
+    let Some(row) = pages.get_page_row(l.scope.staged.collections, primary) else {
+        return Error(Stale(ix.table))
+    }
+    let k = failure_result_from_rep(catalog.decoded(std.codec.decode_key(ix.primary, owner)))?
+    Ok(Some((take k, row_value(ix.readers, ix.table, row)?)))
+}
+
+// One read on a listed handle, within the row's cap. A handle the statement
+// does not list is Foreign; a read over the cap marks the run.
+fn charge_read(mut l: Lookup, store: StoreId, id: u32, kind: ReadKind) -> Result[(), Error] {
+    let mut listed = false
+    for held in l.scope.handles {
+        if held.id == id && held.kind == kind && types.same(held.store.hi, held.store.lo, store.hi,
+            store.lo) {
+            listed = true
+        }
+    }
+    if !listed {
+        return Error(Foreign)
+    }
+    if l.used >= l.scope.per_row {
+        l.over = true
+        return Error(Limit(Transaction))
+    }
+    l.used += 1
+    Ok(())
+}
+
+// The scope of one statement's lookups: the staged roots now, which hold every
+// collection declared above it, and the base for former tables.
+fn lookup_scope(d: Declare, reads: ReadList) -> Arc[LookupScope] {
+    arc.new(LookupScope(store: d.plan.store, handles: clone(reads.handles),
+        staged: pages.share_roots(d.plan.schema.roots), base: pages.share_roots(d.base),
+        per_row: reads.per_row))
+}
+
+// A fresh run's lookup on `scope`.
+fn run_lookup(scope: Arc[LookupScope]) -> Lookup {
+    Lookup(scope: arc.share(scope), used: 0, over: false)
+}
+
+fn lookup_over(l: Lookup) -> bool {
+    l.over
+}
+
+// The kinds table (§6.5 rule 2), checked where the statement `name` lists
+// its reads. A refused handle is SE213 with the rule, and ends the
+// declaration. Each table, cell and index must be declared above the
+// statement, which is why a hop never reads its own table at the current
+// type and the reads of hops and folds form no cycle (rule 4).
+fn check_reads(mut d: Declare, name: String, reads: ReadList) -> Result[(), Error] {
+    for held in reads.handles {
+        if let Some(why) = refused_read(d, held)? {
+            let shown = read_name(held)
+            d.failed = true
+            refuse_statement(mut d.plan, ReadRefused(clone(why)), shown, None)
+            return Error(Foreign)
+        }
+    }
+    Ok(())
+}
+
+// The rule a listed handle breaks, or None.
+fn refused_read(d: Declare, held: ReadHandle) -> Result[Option[String], Error] {
+    if let FormerRead = held.kind {
+        if held.id == 0 {
+            return Ok(None)
+        }
+    }
+    if !types.same(held.store.hi, held.store.lo, d.plan.store.hi, d.plan.store.lo) {
+        return Ok(Some(string.from("another store")))
+    }
+    if let ManyRead = held.kind {
+        return Ok(Some(string.from("a Many index")))
+    }
+    if let HiddenRead = held.kind {
+        return Ok(Some(string.from("an index that is not Public")))
+    }
+    let shown = read_name(held)
+    if string.starts_with(shown, "hirsel.") || string.starts_with(shown, "store.") {
+        return Ok(Some(string.from("a platform collection")))
+    }
+    if let FormerRead = held.kind {
+        if failure_result_from_rep(transfer.table_is_tiered(d.base.collections, held.id))? {
+            return Error(Tiered(Memory))
+        }
+        return Ok(None)
+    }
+    let declared = match held.kind {
+        UniqueRead => map.contains(d.indexes, held.id),
+        _ => map.contains(d.tables, held.id),
+    }
+    if !declared {
+        return Ok(Some(string.from("not declared above the statement")))
+    }
+    for target in d.targets {
+        if target.name == shown {
+            return Ok(Some(string.from("a seed target")))
+        }
+    }
+    let Some(stored) = pages.get_page_row(d.base.catalog, held.catalog_key) else {
+        return Ok(Some(string.from("a collection this plan creates")))
+    }
+    if let UniqueRead = held.kind {
+        let c = failure_result_from_rep(indexes.decode_catalog_row(held.catalog_key, stored))?
+        if c.id != held.id {
+            return Ok(Some(string.from("an index this plan builds")))
+        }
+    }
+    if failure_result_from_rep(transfer.table_is_tiered(d.plan.schema.roots.collections,
+        held.table))? {
+        return Error(Tiered(Memory))
+    }
+    Ok(None)
+}
+
+// The collection a handle names, from its catalog key: the name after the
+// prefix byte, or after an index key's table id.
+fn read_name(held: ReadHandle) -> String {
+    let skip: u64 = if held.table != held.id {
+        5
+    } else {
+        1
+    }
+    if list.len(held.catalog_key) < skip {
+        return string.new()
+    }
+    let Ok(take raw) = types.copied(list.slice(held.catalog_key, skip, list.len(
+        held.catalog_key))) else {
+        return string.new()
+    }
+    match string.from_utf8(take raw) {
+        Ok(take text) => take text,
+        Error(_) => string.new(),
+    }
+}

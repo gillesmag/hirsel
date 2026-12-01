@@ -24,7 +24,9 @@ pub opaque type Declare {
     // The tables `compact` named, each until its declaration takes it.
     compacts: List[String],
     // The tables `seed_target` stated, in order; a seed's `owns` points into it.
-    targets: List[SeedTarget]
+    targets: List[SeedTarget],
+    // The roots the declaration started from, which a former table's reads see.
+    base: pages.Roots
 }
 
 // One `evolve` hop (§1.2 "Evolving rows"), type-erased: `input` and `output`
@@ -64,10 +66,11 @@ fn declaration_base(db: Db) -> catalog.DeclarationBase {
 
 fn new_declaration(mode: Mode, base: catalog.DeclarationBase, take plan: SchemaPlan,
     versioned: bool) -> Declare {
+    let start = pages.share_roots(plan.schema.roots)
     Declare(mode: mode, inner: catalog.declaration_state(base), plan: take plan, tables: map.new(),
         indexes: map.new(), failed: false, conflict: None, versioned: versioned, verifying: None,
         projector_names: map.new(), projectors: list.new(), gone: list.new(), hops: list.new(),
-        compacts: list.new(), targets: list.new())
+        compacts: list.new(), targets: list.new(), base: take start)
 }
 
 fn declare_projector_name(mut d: Declare, name: String) -> Result[(), Error] {
@@ -1006,14 +1009,17 @@ fn stage_rename(mut plan: SchemaPlan, old_key: Bytes, to: String) -> Result[(), 
 /// store at any other shape is left to the declaration. Two hops of one table
 /// with one input type are refused (SE207), as is a hop stated below the
 /// declaration of its table (SE206) and a line that does not reach the
-/// declared type (SE208). A hop that returns an error fails the declaration.
-pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String, hop: StaticFn[fn(take O) ->
-    Result[N, A]]) -> Result[(), Error] {
+/// declared type (SE208). The hop reads through its `Lookup` the handles
+/// `reads` lists (SE213 for one it may not name), at most its reads per row
+/// for each row (SE304). A hop that returns an error fails the declaration.
+pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: String, reads: ReadList,
+    env: E, hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]]) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(name))?
     if d.failed {
         return Error(MigrationFault)
     }
     stated_early(mut d, name, HopLate)?
+    check_reads(mut d, name, reads)?
     let input_codec: std.codec.Codec[O] = std.codec.of()
     let output_codec: std.codec.Codec[N] = std.codec.of()
     let mut input: Bytes = list.new()
@@ -1027,13 +1033,17 @@ pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String, hop: StaticFn
             return Error(Exists(failure_result_from_rep(catalog.named(name))?))
         }
     }
+    let scope = lookup_scope(d, reads)
+    let stepping = arc.share(scope)
+    let carried: E = copy_env(env)
     let step: own[send] fn(Bytes) -> Result[Bytes, types.Failure] = fn(raw: Bytes) -> Result[Bytes,
         types.Failure] {
         let old = std.codec.decode(input_codec, raw) ?=> |_| MigrationFault
-        hop_value(hop, output_codec, take old)
+        hop_value(hop, stepping, carried, output_codec, take old)
     }
     let schema: Bytes = clone(input)
     let owner: String = clone(name)
+    let entering: E = copy_env(env)
     let entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
         types.Failure]] = fn(c: indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
         types.Failure]] {
@@ -1042,9 +1052,11 @@ pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String, hop: StaticFn
             return None
         }
         let id = c.id
+        let reading = arc.share(scope)
+        let held: E = copy_env(entering)
         Some(fn(stored: Bytes) -> Result[Bytes, types.Failure] {
             let old = read_row_value(resolved, id, stored)?
-            hop_value(hop, output_codec, take old)
+            hop_value(hop, reading, held, output_codec, take old)
         })
     }
     list.push(mut d.hops, DeclaredHop(table: clone(name), input: take input, output: take output,
@@ -1086,11 +1098,19 @@ fn stated_early(mut d: Declare, name: String, take reason: RefusalReason) -> Res
     Error(Exists(failure_result_from_rep(catalog.named(name))?))
 }
 
-fn hop_value[O, N, A](hop: StaticFn[fn(take O) -> Result[N, A]], output: std.codec.Codec[N],
-    take old: O) -> Result[Bytes, types.Failure] {
-    let new = match (code.callable(hop))(take old) {
+// One run of a hop on `old` with a fresh lookup. A run over its reads per
+// row is `Changed("")`, which the converter names with the row's key.
+fn hop_value[O, N, E, A](hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]], scope: Arc[
+    LookupScope], env: E, output: std.codec.Codec[N], take old: O) -> Result[Bytes, types.Failure] {
+    let mut l = run_lookup(scope)
+    let new = match (code.callable(hop))(mut l, env, take old) {
         Ok(take value) => take value,
-        Error(_) => return Error(MigrationFault),
+        Error(_) => {
+            if lookup_over(l) {
+                return Error(Changed(string.new()))
+            }
+            return Error(MigrationFault)
+        },
     }
     let mut out: Bytes = list.new()
     std.codec.encode(output, mut out, new) ?=> |_| Limit(Value)
@@ -1222,9 +1242,9 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
             }
             convert = Some(fn(key: Bytes, stored: Bytes) -> Result[Option[(Bytes, Bytes)],
                 types.Failure] {
-                let mut carried = first(stored)?
+                let mut carried = keyed_run(key, first(stored))?
                 for step in steps {
-                    carried = step(carried)?
+                    carried = keyed_run(key, step(carried))?
                 }
                 Ok(Some((types.copied(key)?, tag_value(number, carried, value_limit)?)))
             })
@@ -1252,11 +1272,34 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
     let Some(take rewrite) = take convert else {
         return Ok(())
     }
-    stage_incarnation(mut d.plan, Rewrite(from: c.id, from_key: failure_result_from_rep(
-        catalog.catalog_key_handle(failure_result_from_rep(types.copied(lookup_key))?))?,
-        number: number, to_name: clone(name), target: failure_result_from_rep(types.copied(
-        lookup_key))?, key_schema: failure_result_from_rep(types.copied(c.key))?, schema: clone(
-        declared), cause: Some(cause)), take rewrite)
+    let staged = stage_incarnation(mut d.plan, Rewrite(from: c.id,
+        from_key: failure_result_from_rep(catalog.catalog_key_handle(failure_result_from_rep(
+        types.copied(lookup_key))?))?, number: number, to_name: clone(name),
+        target: failure_result_from_rep(types.copied(lookup_key))?,
+        key_schema: failure_result_from_rep(types.copied(c.key))?, schema: clone(declared),
+        cause: Some(cause)), take rewrite)
+    match staged {
+        Error(Changed(take key)) => {
+            let rows = stored_rows(d.plan, c.id)
+            list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: ReadsOver(take key),
+                collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
+                stored: string.new(), declared: string.new()))
+            d.plan.evolution.stopped = true
+            Error(MigrationFault)
+        },
+        Error(take problem) => Error(take problem),
+        Ok(()) => Ok(()),
+    }
+}
+
+// A hop's result, with a run over its reads per row named by the row's key.
+fn keyed_run(key: Bytes, take ran: Result[Bytes, types.Failure]) -> Result[Bytes, types.Failure] {
+    if let Error(Changed(_)) = ran {
+        let mut shown = string.new()
+        std.hex.encode(mut shown, key)
+        return Error(Changed(take shown))
+    }
+    take ran
 }
 
 // A value encoded at the declared type, tagged with its schema number.

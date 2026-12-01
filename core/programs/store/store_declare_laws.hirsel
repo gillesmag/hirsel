@@ -1131,11 +1131,11 @@ type EvWide: codec was store.EvTwo {
     c: u64 = 9
 }
 
-fn ev_one_to_two(take o: EvKeptOne) -> Result[EvKeptTwo, ()] {
+fn ev_one_to_two(mut _look: Lookup, _env: (), take o: EvKeptOne) -> Result[EvKeptTwo, ()] {
     Ok(EvKeptTwo(a: o.a, b: o.a * 2))
 }
 
-fn ev_two_to_row(take o: EvKeptTwo) -> Result[EvRow, ()] {
+fn ev_two_to_row(mut _look: Lookup, _env: (), take o: EvKeptTwo) -> Result[EvRow, ()] {
     Ok(EvRow(a: o.a, b: o.b, c: o.a + o.b))
 }
 
@@ -1159,14 +1159,14 @@ fn ev_write_wide(mut d: Declare) -> Result[Table[u64, EvWide], Error] {
 
 // The release under test: the line 1 to 2 to 3 above the declaration.
 fn ev_release(mut d: Declare) -> Result[Table[u64, EvRow], Error] {
-    evolve(mut d, "rows", code.describe(ev_one_to_two))?
-    evolve(mut d, "rows", code.describe(ev_two_to_row))?
+    evolve(mut d, "rows", read_list(0, list.new()), (), code.describe(ev_one_to_two))?
+    evolve(mut d, "rows", read_list(0, list.new()), (), code.describe(ev_two_to_row))?
     ev_declared(mut d, "rows")
 }
 
 // A line whose last hop returns EvKeptTwo, not the declared EvRow.
 fn ev_short(mut d: Declare) -> Result[Table[u64, EvRow], Error] {
-    evolve(mut d, "rows", code.describe(ev_one_to_two))?
+    evolve(mut d, "rows", read_list(0, list.new()), (), code.describe(ev_one_to_two))?
     ev_declared(mut d, "rows")
 }
 
@@ -1361,14 +1361,14 @@ fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] wai
 
 // EV-4 and EV-5 for seeds. `grants` maps a grant to its user; a seed fills
 // `owners`, one row per user, from it.
-fn sd_owner(mut out: Seed, owners: Target[u64, u64], _grant: u64, take user: u64) -> Result[(),
-    Error] {
+fn sd_owner(mut out: Seed, mut _look: Lookup, owners: Target[u64, u64], _grant: u64,
+    take user: u64) -> Result[(), Error] {
     emit(mut out, owners, user, user * 10)
 }
 
 // Emits the grant as the owner's value, so two grants of one user disagree.
-fn sd_clash(mut out: Seed, owners: Target[u64, u64], grant: u64, take user: u64) -> Result[(),
-    Error] {
+fn sd_clash(mut out: Seed, mut _look: Lookup, owners: Target[u64, u64], grant: u64,
+    take user: u64) -> Result[(), Error] {
     emit(mut out, owners, user, grant)
 }
 
@@ -1376,13 +1376,13 @@ fn sd_grants(mut d: Declare) -> Result[Table[u64, u64], Error] {
     ev4_named(mut d, "grants")
 }
 
-fn sd_seeded(mut d: Declare, fold: StaticFn[fn(mut Seed, Target[u64, u64], u64, take u64) -> Result[
-    (), Error]]) -> Result[Table[u64, u64], Error] {
+fn sd_seeded(mut d: Declare, fold: StaticFn[fn(mut Seed, mut Lookup, Target[u64, u64], u64,
+    take u64) -> Result[(), Error]]) -> Result[Table[u64, u64], Error] {
     let grants = ev4_named(mut d, "grants")?
     let owners = seed_target(mut d, "owners", std.codec.key_u64(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(owners))
-    seed_from(mut d, "owners-from-grants", grants, filled, owners, fold)?
+    seed_from(mut d, "owners-from-grants", grants, filled, read_list(0, list.new()), owners, fold)?
     ev4_named(mut d, "owners")
 }
 
@@ -1399,8 +1399,8 @@ fn sd_owners_only(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, u64]), 
     Ok((ev4_named(mut d, "grants")?, ev4_named(mut d, "owners")?))
 }
 
-fn sd_both(mut out: Seed, targets: (Target[u64, u64], Target[u64, u64]), _grant: u64,
-    take user: u64) -> Result[(), Error] {
+fn sd_both(mut out: Seed, mut _look: Lookup, targets: (Target[u64, u64], Target[u64, u64]),
+    _grant: u64, take user: u64) -> Result[(), Error] {
     emit(mut out, targets.0, user, user * 10)?
     emit(mut out, targets.1, user, 1)
 }
@@ -1412,14 +1412,15 @@ fn sd_two_targets(mut d: Declare) -> Result[Table[u64, u64], Error] {
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(owners))
     list.push(mut filled, owns(users))
-    seed_from(mut d, "owners-from-grants", grants, filled, (owners, users), code.describe(sd_both))?
+    seed_from(mut d, "owners-from-grants", grants, filled, read_list(0, list.new()), (owners,
+        users), code.describe(sd_both))?
     let _ = ev4_named(mut d, "users")?
     ev4_named(mut d, "owners")
 }
 
 // `pairs` rekeyed from u64 to u32 through a former table.
-fn sd_rekey_row(mut out: Seed, pairs: Target[u32, u64], key: u64, take value: u64) -> Result[(),
-    Error] {
+fn sd_rekey_row(mut out: Seed, mut _look: Lookup, pairs: Target[u32, u64], key: u64,
+    take value: u64) -> Result[(), Error] {
     emit(mut out, pairs, int.truncate(key), value * 2)
 }
 
@@ -1428,7 +1429,8 @@ fn sd_rekeyed(mut d: Declare) -> Result[Table[u32, u64], Error] {
     let pairs = seed_target(mut d, "pairs", std.codec.key_u32(), std.codec.of_u64())?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(pairs))
-    seed_from_former(mut d, "pairs-by-u32", old, filled, pairs, code.describe(sd_rekey_row))?
+    seed_from_former(mut d, "pairs-by-u32", old, filled, read_list(0, list.new()), pairs,
+        code.describe(sd_rekey_row))?
     let declared = declare_table(mut d, "pairs", std.codec.key_u32(), std.codec.of_u64())?
     finish(mut d, take declared)
 }
@@ -1557,8 +1559,8 @@ fn ev4_named_pairs(mut d: Declare) -> Result[Table[u64, u64], Error] {
     ev4_named(mut d, "pairs")
 }
 
-fn sd_halves(mut out: Seed, targets: (Target[u64, u64], Target[u64, u64]), key: u64,
-    take value: u64) -> Result[(), Error] {
+fn sd_halves(mut out: Seed, mut _look: Lookup, targets: (Target[u64, u64], Target[u64, u64]),
+    key: u64, take value: u64) -> Result[(), Error] {
     emit(mut out, targets.0, key / 2, key / 2 * 3)?
     emit(mut out, targets.1, key, value + 1)
 }
@@ -1570,7 +1572,8 @@ fn sd_halved(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, u64]), Error
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(halves))
     list.push(mut filled, owns(copies))
-    seed_from(mut d, "split", source, filled, (halves, copies), code.describe(sd_halves))?
+    seed_from(mut d, "split", source, filled, read_list(0, list.new()), (halves, copies),
+        code.describe(sd_halves))?
     Ok((ev4_named(mut d, "halves")?, ev4_named(mut d, "copies")?))
 }
 
@@ -1619,6 +1622,315 @@ fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits
         if get(r, s, copies, n)? != None || get(r, s, halves, half)? != None {
             fail("EV-5: a row was added")
         }
+    }
+    Ok(())
+}
+
+// EV-1 for `reads`, the kinds table and the read cap. `orgs` maps an org to
+// its tier, with a Unique index on the tier and a Many index on the tier's
+// band; `users` maps a user to its org; the cell `tier` holds 5. A seed
+// fills `tiers` with one row per user, from one read.
+type RdBase {
+    orgs: Table[u64, u64],
+    by_tier: Index[u64, u64, u64, ()],
+    by_band: Index[u64, u64, u64, ()],
+    users: Table[u64, u64],
+    tier: Cell[u64]
+}
+
+fn rd_tier(_org: u64, tier: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, tier)
+    Ok(take keys)
+}
+
+fn rd_band(_org: u64, tier: u64) -> Result[List[u64], Capacity] {
+    let mut keys: List[u64] = list.new()
+    list.push(mut keys, tier / 1000)
+    Ok(take keys)
+}
+
+fn rd_base(mut d: Declare) -> Result[RdBase, Error] {
+    let mut declared = declare_table(mut d, "orgs", std.codec.key_u64(), std.codec.of_u64())?
+    let by_tier = index(mut d, mut declared, "by_tier", Unique, code.describe(rd_tier),
+        std.codec.key_u64())?
+    let by_band = index(mut d, mut declared, "by_band", Many, code.describe(rd_band),
+        std.codec.key_u64())?
+    let orgs = finish(mut d, take declared)?
+    let users = ev4_named(mut d, "users")?
+    let tier = declare_cell(mut d, "tier", std.codec.of_u64())?
+    Ok(RdBase(orgs: orgs, by_tier: by_tier, by_band: by_band, users: users, tier: tier))
+}
+
+// The user's org's tier, or 0 for an org `orgs` does not hold.
+fn rd_by_org(mut out: Seed, mut reading: Lookup, env: (Table[u64, u64], Target[u64, u64]),
+    user: u64, take org: u64) -> Result[(), Error] {
+    let found = match look_table(mut reading, env.0, org)? {
+        Some(tier) => tier,
+        None => 0,
+    }
+    emit(mut out, env.1, user, found)
+}
+
+// The org whose tier is 100 times the user's org, or 0.
+fn rd_by_index(mut out: Seed, mut reading: Lookup, env: (Index[u64, u64, u64, ()], Target[u64,
+    u64]), user: u64, take org: u64) -> Result[(), Error] {
+    let found = match look_unique(mut reading, env.0, org * 100)? {
+        Some((held, _)) => held,
+        None => 0,
+    }
+    emit(mut out, env.1, user, found)
+}
+
+fn rd_by_cell(mut out: Seed, mut reading: Lookup, env: (Cell[u64], Target[u64, u64]), user: u64,
+    take _org: u64) -> Result[(), Error] {
+    let found = match look_cell(mut reading, env.0)? {
+        Some(value) => value,
+        None => 0,
+    }
+    emit(mut out, env.1, user, found + user)
+}
+
+// The release: `rd_base`, then `tiers` seeded from `users` reading `listed`.
+fn rd_seeded[E: inert](mut d: Declare, b: RdBase, per_row: u64, listed: List[ReadHandle], env: E,
+    fold: StaticFn[fn(mut Seed, mut Lookup, (E, Target[u64, u64]), u64, take u64) -> Result[(),
+    Error]]) -> Result[Table[u64, u64], Error] {
+    let tiers = seed_target(mut d, "tiers", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(tiers))
+    seed_from(mut d, "tiers-from-users", b.users, filled, read_list(per_row, listed), (copy_env(
+        env), tiers), fold)?
+    ev4_named(mut d, "tiers")
+}
+
+fn rd_one(held: ReadHandle) -> List[ReadHandle] {
+    let mut listed: List[ReadHandle] = list.new()
+    list.push(mut listed, clone(held))
+    take listed
+}
+
+fn rd_table(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    rd_seeded(mut d, b, 1, rd_one(reads_table(b.orgs)), b.orgs, code.describe(rd_by_org))
+}
+
+fn rd_unique(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    rd_seeded(mut d, b, 1, rd_one(reads_index(b.by_tier)), b.by_tier, code.describe(rd_by_index))
+}
+
+fn rd_cell(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    rd_seeded(mut d, b, 1, rd_one(reads_cell(b.tier)), b.tier, code.describe(rd_by_cell))
+}
+
+fn rd_many(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    rd_seeded(mut d, b, 1, rd_one(reads_index(b.by_band)), b.by_tier, code.describe(rd_by_index))
+}
+
+fn rd_created(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    let regions = ev4_named(mut d, "regions")?
+    rd_seeded(mut d, b, 1, rd_one(reads_table(regions)), regions, code.describe(rd_by_org))
+}
+
+// A second seed reads `tiers`, which the first one fills.
+fn rd_target(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    let tiers = rd_seeded(mut d, b, 1, rd_one(reads_table(b.orgs)), b.orgs, code.describe(
+        rd_by_org))?
+    let bands = seed_target(mut d, "bands", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(bands))
+    seed_from(mut d, "bands-from-users", b.users, filled, read_list(1, rd_one(reads_table(tiers))),
+        (tiers, bands), code.describe(rd_by_org))?
+    ev4_named(mut d, "bands")
+}
+
+fn rd_capped(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let b = rd_base(mut d)?
+    rd_seeded(mut d, b, 0, rd_one(reads_table(b.orgs)), b.orgs, code.describe(rd_by_org))
+}
+
+// `rows` at EvOne, evolved to EvTwo with `b` read from `orgs`.
+fn rd_hop(mut reading: Lookup, orgs: Table[u64, u64], take o: EvKeptOne) -> Result[EvTwo, Error] {
+    let found = match look_table(mut reading, orgs, o.a)? {
+        Some(tier) => tier,
+        None => 0,
+    }
+    Ok(EvTwo(a: o.a, b: found))
+}
+
+fn rd_rows_before(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, EvOne]), Error] {
+    let orgs = ev4_named(mut d, "orgs")?
+    Ok((orgs, ev_declared(mut d, "rows")?))
+}
+
+fn rd_evolved_at(mut d: Declare, per_row: u64) -> Result[Table[u64, EvTwo], Error] {
+    let orgs = ev4_named(mut d, "orgs")?
+    evolve(mut d, "rows", read_list(per_row, rd_one(reads_table(orgs))), orgs, code.describe(
+        rd_hop))?
+    ev_declared(mut d, "rows")
+}
+
+fn rd_evolved(mut d: Declare) -> Result[Table[u64, EvTwo], Error] {
+    rd_evolved_at(mut d, 1)
+}
+
+fn rd_evolved_capped(mut d: Declare) -> Result[Table[u64, EvTwo], Error] {
+    rd_evolved_at(mut d, 0)
+}
+
+// One side of an EV-1 pair that refuses: the plan holds the one refusal
+// `wanted` (with `rule` for SE213, or the hex source key for SE304), and a
+// Migrate declaration fails and commits nothing.
+fn rd_refused[H](db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+    wanted: String, detail: String) -> Result[bool, Error] waits {
+    let head = version(snapshot(db))
+    let plan = plan_evolution(db, tasks, None, schema)?
+    if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != wanted {
+        return Ok(false)
+    }
+    let shown = match plan.refusals[0].reason {
+        ReadRefused(rule) => clone(rule),
+        ReadsOver(key) => clone(key),
+        _ => string.new(),
+    }
+    if shown != detail {
+        return Ok(false)
+    }
+    let mut d = declare(db, Migrate)?
+    let Error(_) = (code.callable(schema))(mut d) else {
+        return Ok(false)
+    }
+    Ok(version(snapshot(db)) == head)
+}
+
+// The other side: the plan holds no refusal, Migrate succeeds, and Open
+// then succeeds.
+fn rd_allowed[H](mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) ->
+    Result[Option[H], Error] waits {
+    let plan = plan_evolution(db, tasks, None, schema)?
+    if list.len(plan.refusals) != 0 {
+        return Ok(None)
+    }
+    let _ = bind_declaration(mut db, Migrate, code.callable(schema))?
+    Ok(Some(bind_declaration(mut db, Open, code.callable(schema))?))
+}
+
+fn rd_store(c: Clock) -> Result[Db, Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let b = bind_declaration(mut db, Migrate, rd_base)?
+    ev_put(mut db, b.orgs, 1, 100)?
+    ev_put(mut db, b.orgs, 2, 2000)?
+    ev_put(mut db, b.users, 10, 1)?
+    ev_put(mut db, b.users, 11, 2)?
+    ev_put(mut db, b.users, 12, 3)?
+    let set = run(mut db, None, copy_env(b.tier), fn(mut tx, held) -> Result[(), Error] {
+        cell_set(mut tx, held, 5)
+    })?
+    let Committed(_) = set else {
+        fail("EV-1: the cell was not written")
+    }
+    Ok(take db)
+}
+
+fn rd_holds(db: Db, t: Table[u64, u64], rows: List[(u64, Option[u64])]) -> Result[bool,
+    Error] waits {
+    for (k, v) in rows {
+        if ev_get(db, t, k)? != v {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+// EV-1 pairs for `reads` (§6.5 rules 1, 2, 4 and 9): for each declaration
+// below, the plan holds a refusal exactly when Migrate fails and commits
+// nothing, and with none Migrate builds the literal rows and Open succeeds.
+// Allowed: `orgs` by primary key (a miss reads None), its Unique index, the
+// cell, and in an `evolve` hop. Refused SE213 with the rule: the Many index,
+// a table this plan creates, a seed's target. SE304 with the source key: a
+// row over its reads per row, in a seed and in a hop. A hop reads only
+// handles declared above it, so a cycle cannot be stated (rule 4). Mutants,
+// each red here: no kinds check (the Many index is read); no cap (the capped
+// seed builds).
+@test
+fn test_reads_kinds_pairs(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut by_table = rd_store(c)?
+    let Some(tiers) = rd_allowed(mut by_table, tasks, code.describe(rd_table))? else {
+        fail("EV-1: reading `orgs` by key is refused")
+    }
+    let mut table_rows: List[(u64, Option[u64])] = list.new()
+    list.push(mut table_rows, (10, Some(100)))
+    list.push(mut table_rows, (11, Some(2000)))
+    list.push(mut table_rows, (12, Some(0)))
+    if !rd_holds(by_table, tiers, table_rows)? {
+        fail("EV-1: `tiers` read through `orgs` is not 10 -> 100, 11 -> 2000, 12 -> 0")
+    }
+    let mut by_unique = rd_store(c)?
+    let Some(owners) = rd_allowed(mut by_unique, tasks, code.describe(rd_unique))? else {
+        fail("EV-1: reading the Unique index is refused")
+    }
+    let mut unique_rows: List[(u64, Option[u64])] = list.new()
+    list.push(mut unique_rows, (10, Some(1)))
+    list.push(mut unique_rows, (11, Some(0)))
+    list.push(mut unique_rows, (12, Some(0)))
+    if !rd_holds(by_unique, owners, unique_rows)? {
+        fail("EV-1: `tiers` read through the Unique index is not 10 -> 1, 11 -> 0, 12 -> 0")
+    }
+    let mut by_cell = rd_store(c)?
+    let Some(celled) = rd_allowed(mut by_cell, tasks, code.describe(rd_cell))? else {
+        fail("EV-1: reading the cell is refused")
+    }
+    let mut cell_rows: List[(u64, Option[u64])] = list.new()
+    list.push(mut cell_rows, (10, Some(15)))
+    list.push(mut cell_rows, (12, Some(17)))
+    if !rd_holds(by_cell, celled, cell_rows)? {
+        fail("EV-1: `tiers` read through the cell is not 10 -> 15, 12 -> 17")
+    }
+    let refused = rd_store(c)?
+    if !rd_refused(refused, tasks, code.describe(rd_many), "SE213", "a Many index")? {
+        fail("EV-1: reading a Many index is not a refused pair")
+    }
+    if !rd_refused(refused, tasks, code.describe(rd_created), "SE213",
+        "a collection this plan creates")? {
+        fail("EV-1: reading a table this plan creates is not a refused pair")
+    }
+    if !rd_refused(refused, tasks, code.describe(rd_target), "SE213", "a seed target")? {
+        fail("EV-1: reading a seed's target is not a refused pair")
+    }
+    let mut user_ten = string.new()
+    let mut ten: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_u64(), mut ten, 10)
+    std.hex.encode(mut user_ten, ten)
+    if !rd_refused(refused, tasks, code.describe(rd_capped), "SE304", user_ten)? {
+        fail("EV-1: a seed row over its reads is not a refused pair naming user 10")
+    }
+    let mut hopped = test_db(c, 1073741824)
+    let (orgs, rows) = bind_declaration(mut hopped, Migrate, rd_rows_before)?
+    ev_put(mut hopped, orgs, 1, 100)?
+    ev_put(mut hopped, rows, 1, EvOne(a: 1))?
+    ev_put(mut hopped, rows, 2, EvOne(a: 3))?
+    let mut row_one = string.new()
+    let mut one: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_u64(), mut one, 1)
+    std.hex.encode(mut row_one, one)
+    if !rd_refused(hopped, tasks, code.describe(rd_evolved_capped), "SE304", row_one)? {
+        fail("EV-1: a hop row over its reads is not a refused pair naming row 1")
+    }
+    let Some(evolved) = rd_allowed(mut hopped, tasks, code.describe(rd_evolved))? else {
+        fail("EV-1: a hop reading `orgs` is refused")
+    }
+    let Some(first) = ev_get(hopped, evolved, 1)? else {
+        fail("EV-1: the evolved row 1 is missing")
+    }
+    let Some(second) = ev_get(hopped, evolved, 2)? else {
+        fail("EV-1: the evolved row 2 is missing")
+    }
+    if first.a != 1 || first.b != 100 || second.a != 3 || second.b != 0 {
+        fail("EV-1: the hop did not read `orgs`: rows are not 1 -> (1, 100) and 2 -> (3, 0)")
     }
     Ok(())
 }
