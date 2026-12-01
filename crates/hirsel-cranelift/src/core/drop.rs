@@ -10,6 +10,7 @@ use resume::plan_type;
 
 pub(super) struct Glues {
     pub plan: std::cell::RefCell<cleanup_plan::Graph>,
+    pub linkage: Linkage,
     pub drops: Vec<Option<cranelift_module::FuncId>>,
     /// The resumable in-place cleanup of a value a runtime holder keeps: a
     /// channel's item, a task's result, a Latest's root (counted::Recipe).
@@ -35,6 +36,7 @@ impl Glues {
         input: &c::Module,
         layouts: &[RecipeRow],
         c_abi: CAbi,
+        linkage: Linkage,
     ) -> Result<Self> {
         let mut roots = BTreeSet::new();
         fn counted(ty: &FieldTy, roots: &mut BTreeSet<usize>) {
@@ -261,7 +263,7 @@ impl Glues {
         let resume_sig = abi::Signature::c(object, c_abi, &[P, P, P, P], &[B]).clif;
         let mut declare = |name: String, signature: &ir::Signature| {
             object
-                .declare_function(&name, Linkage::Local, signature)
+                .declare_function(&name, linkage, signature)
                 .map_err(error)
         };
         for (i, recipe) in layouts.iter().enumerate() {
@@ -311,7 +313,7 @@ impl Glues {
                     let id = object
                         .declare_data(
                             &format!("hirsel.core.fixed.{owner}.{i}"),
-                            Linkage::Local,
+                            linkage,
                             false,
                             false,
                         )
@@ -392,16 +394,13 @@ impl Glues {
         // Inline types are already in the descendant closure.
         for (i, t) in types.into_iter().enumerate() {
             let function = object
-                .declare_function(
-                    &format!("hirsel.core.buffer.{i}"),
-                    Linkage::Local,
-                    &resume_sig,
-                )
+                .declare_function(&format!("hirsel.core.buffer.{i}"), linkage, &resume_sig)
                 .map_err(error)?;
             buffers.push((t, function));
         }
         Ok(Self {
             plan: plan.into(),
+            linkage,
             drops,
             values: cleans,
             resumes,
@@ -675,10 +674,7 @@ impl Glue<'_, '_, '_> {
             );
             if !paths.is_empty() {
                 let count = self.icon(paths.len() as u64);
-                let id = self
-                    .object
-                    .declare_anonymous_data(false, false)
-                    .map_err(error)?;
+                let id = self.glues.declare_paths(self.object, index)?;
                 self.glues.plan.borrow_mut().image(
                     id,
                     "foreign-paths",

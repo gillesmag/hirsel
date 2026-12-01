@@ -206,7 +206,7 @@ impl SourceProgram {
         combine(&objects, Target::from_triple(target).unwrap())
     }
     pub fn verified_cranelift_object(&self, target: Target, support: Option<Vec<u8>>) -> Vec<u8> {
-        use cranelift_module::{FuncId, Module as _, ModuleResult};
+        use cranelift_module::FuncId;
         use hirsel_cranelift::core::{Options, emit_object_profiled, profile::Observer};
 
         struct Verify;
@@ -215,15 +215,16 @@ impl SourceProgram {
 
             fn enter(&self, _: &'static str) {}
 
-            fn define(
+            fn compile(
                 &self,
-                object: &mut cranelift_object::ObjectModule,
+                object: &cranelift_object::ObjectModule,
                 function: FuncId,
+                isa: &dyn cranelift_codegen::isa::TargetIsa,
                 context: &mut cranelift_codegen::Context,
-            ) -> ModuleResult<()> {
-                cranelift_codegen::verify_function(&context.func, object.isa())
+            ) -> cranelift_codegen::CodegenResult<()> {
+                cranelift_codegen::verify_function(&context.func, isa)
                     .unwrap_or_else(|errors| panic!("{errors}\n{}", context.func.display()));
-                object.define_function(function, context)
+                ().compile(object, function, isa, context)
             }
         }
 

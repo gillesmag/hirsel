@@ -149,54 +149,39 @@ impl Graph {
         }
         ContentHash::of_parts("hirsel.native-cleanup-plan.v1", [target.as_bytes(), &bytes])
     }
+    /// Define or require every node, and name each placeholder declaration
+    /// of `object` by its identity. Without a cache, the first node of each
+    /// identity is defined here, preemptible; with one, each identity is a
+    /// keyed cleanup object and every node is an import.
     #[allow(clippy::too_many_arguments)]
     pub fn place(
         self,
-        source: &ObjectModule,
         object: &mut ObjectModule,
         isa: &cranelift_codegen::isa::OwnedTargetIsa,
+        fallback: Option<&dyn cranelift_codegen::isa::TargetIsa>,
         target: Target,
-        glues: &mut drop::Glues,
         cache: Option<&mut dyn CleanupObjects>,
         observer: &impl profile::Observer,
         scratch: &mut Compilation,
         unwind: &mut crate::unwind::Unwind,
-    ) -> Result<()> {
+    ) -> Result<Names> {
         let mut cache = cache;
         let mut names = BTreeMap::new();
         let mut keys = BTreeMap::new();
-        let mut imports = BTreeMap::new();
         for (&id, node) in &self.0 {
-            let key = self.identity(id, target.triple(), source);
-            let symbol = Symbol {
-                name: format!("hirsel.core.{}.{key}", node.family),
-                signature: match &node.body {
-                    Body::Code(f) => Some(f.signature.clone()),
-                    _ => None,
-                },
+            let key = self.identity(id, target.triple(), object);
+            let signature = match &node.body {
+                Body::Code(f) => Some(f.signature.clone()),
+                _ => None,
             };
-            imports.insert(
-                id,
-                symbol.declare(
-                    object,
-                    if cache.is_some() {
-                        Linkage::Import
-                    } else {
-                        Linkage::Preemptible
-                    },
-                )?,
-            );
-            names.insert(id, symbol);
+            let name = format!("hirsel.core.{}.{key}", node.family);
+            names.insert(id, Symbol { name, signature });
             keys.insert(id, key);
         }
-        glues.rebind(
-            |f| FuncId::from_u32(imports[&func(f)].1),
-            |d| DataId::from_u32(imports[&data(d)].1),
-        );
         for node in self.0.values() {
             for &edge in &node.edges {
                 names.entry(edge).or_insert_with(|| {
-                    let decl = source
+                    let decl = object
                         .declarations()
                         .get_function_decl(FuncId::from_u32(edge.1));
                     Symbol {
@@ -206,19 +191,24 @@ impl Graph {
                 });
             }
         }
+        let placed = Names(
+            self.0
+                .keys()
+                .map(|id| (*id, names[id].name.clone()))
+                .collect(),
+        );
         let mut defined = BTreeSet::new();
-        for (id, node) in self.0 {
-            let key = keys[&id];
+        for (id, node) in &self.0 {
+            let key = keys[id];
             if !defined.insert(key) {
                 continue;
             }
             let Some(cache) = cache.as_deref_mut() else {
                 node.define(
-                    id,
-                    &names,
+                    *id,
+                    &node.edges,
                     object,
-                    Linkage::Preemptible,
-                    observer,
+                    (observer, fallback),
                     scratch,
                     unwind,
                 )?;
@@ -229,12 +219,17 @@ impl Graph {
                     (|| {
                         let mut module = object_module(isa.clone(), "hirsel-cleanup")?;
                         let mut cfi = crate::unwind::Unwind::new(module.isa())?;
+                        let own = names[id].declare(&mut module, Linkage::Export)?;
+                        let edges = node
+                            .edges
+                            .iter()
+                            .map(|edge| names[edge].declare(&mut module, Linkage::Import))
+                            .collect::<Result<Vec<_>>>()?;
                         node.define(
-                            id,
-                            &names,
+                            own,
+                            &edges,
                             &mut module,
-                            Linkage::Export,
-                            observer,
+                            (observer, fallback),
                             scratch,
                             &mut cfi,
                         )?;
@@ -246,27 +241,41 @@ impl Graph {
                 })
                 .map_err(error)?;
         }
-        Ok(())
+        Ok(placed)
+    }
+}
+
+/// Each placed node's final symbol name, `hirsel.core.{family}.{identity}`.
+/// Nodes of one identity share it, so the linker binds them to one
+/// definition.
+pub(super) struct Names(Vec<(Slot, String)>);
+impl Names {
+    pub fn apply(self, product: &mut cranelift_object::ObjectProduct) {
+        for ((namespace, index), name) in self.0 {
+            let symbol = if namespace == 0 {
+                product.function_symbol(FuncId::from_u32(index))
+            } else {
+                product.data_symbol(DataId::from_u32(index))
+            };
+            product.object.symbol_mut(symbol).name = name.into_bytes();
+        }
     }
 }
 impl Node {
-    #[allow(clippy::too_many_arguments)]
+    /// Define this node as `own` in `object`, its references bound to
+    /// `edges` in order.
     fn define(
         &self,
-        id: Slot,
-        names: &BTreeMap<Slot, Symbol>,
+        own: Slot,
+        edges: &[Slot],
         object: &mut ObjectModule,
-        linkage: Linkage,
-        observer: &impl profile::Observer,
+        (observer, fallback): (
+            &impl profile::Observer,
+            Option<&dyn cranelift_codegen::isa::TargetIsa>,
+        ),
         scratch: &mut Compilation,
         unwind: &mut crate::unwind::Unwind,
     ) -> Result<()> {
-        let own = names[&id].declare(object, linkage)?;
-        let edges = self
-            .edges
-            .iter()
-            .map(|edge| names[edge].declare(object, Linkage::Import))
-            .collect::<Result<Vec<_>>>()?;
         match &self.body {
             Body::Code(code) => {
                 let ctx = &mut scratch.codegen;
@@ -289,7 +298,7 @@ impl Node {
                     );
                 }
                 let function = FuncId::from_u32(own.1);
-                observer.define(object, function, ctx).map_err(error)?;
+                define(observer, object, fallback, function, ctx)?;
                 unwind.record(object.isa(), function, ctx)
             }
             Body::Data(bytes, offset) => {
@@ -309,34 +318,17 @@ impl Node {
     }
 }
 
+/// A unit's cleanup glue is declared in its own object under a per-unit
+/// placeholder name and the linkage of its final symbol (`Glues::linkage`):
+/// an import of its keyed cleanup object, or a preemptible definition in the
+/// unit. [`Graph::place`] names it `hirsel.core.{family}.{identity}`.
 impl drop::Glues {
-    pub fn rebind(
-        &mut self,
-        function: impl Fn(cranelift_module::FuncId) -> cranelift_module::FuncId,
-        data: impl Fn(cranelift_module::DataId) -> cranelift_module::DataId,
-    ) {
-        for f in self
-            .drops
-            .iter_mut()
-            .chain(&mut self.values)
-            .chain(&mut self.resumes)
-            .chain(&mut self.resources)
-            .flatten()
-        {
-            *f = function(*f);
-        }
-        for (_, f) in &mut self.buffers {
-            *f = function(*f);
-        }
-        for d in self
-            .fixed
-            .iter_mut()
-            .flatten()
-            .flatten()
-            .chain(self.environments.iter_mut().flatten())
-        {
-            *d = data(*d);
-        }
+    /// The foreign-path table of resource row `index`.
+    pub(super) fn declare_paths(&self, object: &mut ObjectModule, index: usize) -> Result<DataId> {
+        let name = format!("hirsel.core.foreign-paths.{index}");
+        object
+            .declare_data(&name, self.linkage, false, false)
+            .map_err(error)
     }
     pub(super) fn capture_row(
         &self,

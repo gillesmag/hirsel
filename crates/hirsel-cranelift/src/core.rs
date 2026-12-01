@@ -138,6 +138,8 @@ pub(super) struct Tables<'a> {
     observe_charge: bool,
     debug: bool,
     c_abi: CAbi,
+    /// The backtracking ISA a dev body past FAIL-17's ceiling recompiles with.
+    fallback: Option<&'a dyn cranelift_codegen::isa::TargetIsa>,
     unwind: std::cell::RefCell<crate::unwind::Unwind>,
     site_symbols: std::cell::RefCell<std::collections::HashMap<ItemId, cranelift_module::DataId>>,
     site_constants: std::cell::RefCell<sites::Constants>,
@@ -152,34 +154,100 @@ impl Tables<'_> {
         function: cranelift_module::FuncId,
         context: &mut cranelift_codegen::Context,
     ) -> Result<()> {
-        observer.define(object, function, context).map_err(error)?;
-        // Both supported C ABIs use at most two linkage words above FP
-        // (saved FP and return address). Cranelift includes outgoing arguments,
-        // saves, explicit slots and register spills in its final SP-to-FP span.
-        let layout = context
-            .compiled_code()
-            .expect("defined function")
-            .buffer
-            .frame_layout()
-            .expect("Cranelift emits frame layout");
-        let frame = u64::from(layout.frame_to_fp_offset) + 16;
-        let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
-        if frame > ceiling {
-            let name = object
-                .declarations()
-                .get_function_decl(function)
-                .linkage_name(function);
-            return Err(error(format!(
-                "FAIL-17: {name} needs a native frame of {frame} bytes, past the {ceiling}-byte ceiling"
-            )));
-        }
+        define(observer, object, self.fallback, function, context)?;
         self.unwind
             .borrow_mut()
             .record(object.isa(), function, context)
     }
 }
 
-fn isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
+/// Functions compiled with the single-pass allocator in this process, and
+/// those of them recompiled with backtracking (`hirsel-build-work`).
+static SINGLE_PASS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `[single-pass compilations, backtracking fallbacks]` so far in this process.
+pub fn allocator_counts() -> [u64; 2] {
+    use std::sync::atomic::Ordering::Relaxed;
+    [SINGLE_PASS.load(Relaxed), FALLBACKS.load(Relaxed)]
+}
+
+/// Compile `context` as `object`'s `function` and define it. Dev objects
+/// compile with the single-pass allocator, which gives each spilled value
+/// its own stack home; a body whose frame then passes FAIL-17's ceiling is
+/// compiled again with `fallback`, the backtracking allocator, which reuses
+/// homes across disjoint ranges. The choice is a function of the body alone,
+/// so an object is the same bytes in every build.
+fn define(
+    observer: &impl profile::Observer,
+    object: &mut ObjectModule,
+    fallback: Option<&dyn cranelift_codegen::isa::TargetIsa>,
+    function: cranelift_module::FuncId,
+    context: &mut cranelift_codegen::Context,
+) -> Result<()> {
+    use std::sync::atomic::Ordering::Relaxed;
+    // Both supported C ABIs use at most two linkage words above FP
+    // (saved FP and return address). Cranelift includes outgoing arguments,
+    // saves, explicit slots and register spills in its final SP-to-FP span.
+    let frame = |context: &cranelift_codegen::Context| {
+        let layout = context
+            .compiled_code()
+            .expect("compiled function")
+            .buffer
+            .frame_layout()
+            .expect("Cranelift emits frame layout");
+        u64::from(layout.frame_to_fp_offset) + 16
+    };
+    let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
+    observer
+        .compile(object, function, object.isa(), context)
+        .map_err(error)?;
+    let mut size = frame(context);
+    if let Some(fallback) = fallback {
+        SINGLE_PASS.fetch_add(1, Relaxed);
+        if size > ceiling {
+            FALLBACKS.fetch_add(1, Relaxed);
+            // At opt_level none the passes before lowering are idempotent,
+            // so this is the backtracking compilation of the same body.
+            observer
+                .compile(object, function, fallback, context)
+                .map_err(error)?;
+            size = frame(context);
+        }
+    }
+    if size > ceiling {
+        let name = object
+            .declarations()
+            .get_function_decl(function)
+            .linkage_name(function);
+        return Err(error(format!(
+            "FAIL-17: {name} needs a native frame of {size} bytes, past the {ceiling}-byte ceiling"
+        )));
+    }
+    let code = context.compiled_code().expect("compiled function");
+    let relocs = code
+        .buffer
+        .relocs()
+        .iter()
+        .map(|reloc| cranelift_module::ModuleReloc::from_mach_reloc(reloc, &context.func, function))
+        .collect::<Vec<_>>();
+    object
+        .define_function_bytes(
+            function,
+            u64::from(code.buffer.alignment),
+            code.buffer.data(),
+            &relocs,
+        )
+        .map_err(error)
+}
+
+/// The ISA for `target`: optimizing or not, with the single-pass or the
+/// backtracking register allocator.
+fn isa(
+    target: Target,
+    optimize: bool,
+    single_pass: bool,
+) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
     let refuse = |message: String| Error::Target(format!("{}: {message}", target.triple()));
     // Inline probes touch every page of a large frame; the stride is the page.
     let probe = target.page_log2().to_string();
@@ -191,10 +259,14 @@ fn isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTa
         // A scalar pair and the internal failure status can occupy three GPRs.
         ("enable_llvm_abi_extensions", "true"),
         ("opt_level", if optimize { "speed" } else { "none" }),
-        // Step slow paths split otherwise sequential live ranges. The single-
-        // pass allocator gives each spilled value its own permanent stack home;
-        // backtracking reuses those homes across disjoint ranges in dev too.
-        ("regalloc_algorithm", "backtracking"),
+        (
+            "regalloc_algorithm",
+            if single_pass {
+                "single_pass"
+            } else {
+                "backtracking"
+            },
+        ),
     ]
     .into_iter()
     .chain([
@@ -224,6 +296,15 @@ fn isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTa
         .map_err(|e| refuse(e.to_string()))
 }
 
+/// The ISAs one object compiles with: its module's, and for dev code the
+/// backtracking fallback of [`define`]. Optimized code uses backtracking
+/// alone.
+#[derive(Clone)]
+struct Isas {
+    module: cranelift_codegen::isa::OwnedTargetIsa,
+    fallback: Option<cranelift_codegen::isa::OwnedTargetIsa>,
+}
+
 thread_local! {
     /// This thread's ISAs and function scratch, kept across the objects it
     /// emits. An ISA is a function of its target and optimization alone, and
@@ -234,25 +315,32 @@ thread_local! {
 
 #[derive(Default)]
 struct Reused {
-    isas: Vec<((Target, bool), cranelift_codegen::isa::OwnedTargetIsa)>,
+    isas: Vec<((Target, bool), Isas)>,
     scratch: Option<Compilation>,
 }
 
-fn reused_isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
+fn reused_isas(target: Target, optimize: bool) -> Result<Isas> {
     let key = (target, optimize);
     let held = REUSED.with_borrow(|reused| {
         reused
             .isas
             .iter()
             .find(|(held, _)| *held == key)
-            .map(|(_, isa)| isa.clone())
+            .map(|(_, isas)| isas.clone())
     });
-    if let Some(isa) = held {
-        return Ok(isa);
+    if let Some(isas) = held {
+        return Ok(isas);
     }
-    let isa = isa(target, optimize)?;
-    REUSED.with_borrow_mut(|reused| reused.isas.push((key, isa.clone())));
-    Ok(isa)
+    let isas = Isas {
+        module: isa(target, optimize, !optimize)?,
+        fallback: if optimize {
+            None
+        } else {
+            Some(isa(target, false, false)?)
+        },
+    };
+    REUSED.with_borrow_mut(|reused| reused.isas.push((key, isas.clone())));
+    Ok(isas)
 }
 
 /// Emit scalar-only CoreIR directly to a Linux x86-64 or AArch64 C-ABI object. Modules with
@@ -599,10 +687,12 @@ fn emit(
     let target = Target::from_triple(options.target)
         .ok_or_else(|| Error::Target(format!("{}: not a Hirsel target", options.target)))?;
     let c_abi = target.c_abi();
-    let isa = {
+    let isas = {
         let _span = observer.enter("isa_setup");
-        reused_isa(target, options.optimize)?
+        reused_isas(target, options.optimize)?
     };
+    let isa = isas.module.clone();
+    let fallback = isas.fallback.as_deref();
     let object_setup = observer.enter("object_setup");
     let mut object = object_module(isa.clone(), "hirsel-core")?;
     drop(object_setup);
@@ -724,21 +814,12 @@ fn emit(
     }
     let (descriptors, descriptor_images) = descriptors(&mut object, input, symbols, &functions)?;
     drop(static_setup);
-    let mut planner = object_module(isa.clone(), "cleanup-plan")?;
-    let mut glues = drop::Glues::declare(&mut planner, input, layouts, c_abi)?;
-    let plan_functions = functions
-        .iter()
-        .zip(symbols)
-        .map(|(&id, name)| {
-            planner
-                .declare_function(
-                    name,
-                    Linkage::Import,
-                    &object.declarations().get_function_decl(id).signature,
-                )
-                .map_err(error)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let glue_linkage = if cache.is_some() {
+        Linkage::Import
+    } else {
+        Linkage::Preemptible
+    };
+    let glues = drop::Glues::declare(&mut object, input, layouts, c_abi, glue_linkage)?;
     let mut task_entries = task_entry::Glues::declare(&mut object, input, c_abi)?;
     let mut scratch = REUSED
         .with_borrow_mut(|reused| reused.scratch.take())
@@ -765,6 +846,7 @@ fn emit(
                 test_admissions: !matches!(test_hooks, TestHooks::None),
                 observe_charge,
                 c_abi,
+                fallback,
                 debug: options.debug_lines,
                 unwind: std::cell::RefCell::new($unwind),
                 site_symbols: Default::default(),
@@ -774,16 +856,14 @@ fn emit(
         };
     }
     {
-        let planning = tables!(&plan_functions, crate::unwind::Unwind::new(planner.isa())?);
-        glues.emit(&mut planner, &planning, observer, &mut scratch)?;
+        let planning = tables!(&functions, crate::unwind::Unwind::new(object.isa())?);
+        glues.emit(&mut object, &planning, observer, &mut scratch)?;
     }
-    let graph = glues.plan.take();
-    graph.place(
-        &planner,
+    let glue_names = glues.plan.take().place(
         &mut object,
         &isa,
+        fallback,
         target,
-        &mut glues,
         cache,
         observer,
         &mut scratch,
@@ -841,6 +921,7 @@ fn emit(
     let _write = observer.enter("object_write");
     let origin = tables.site_constants.borrow().define(&mut object, format)?;
     let mut product = object.finish();
+    glue_names.apply(&mut product);
     if let Some(origin) = origin {
         tables
             .site_constants

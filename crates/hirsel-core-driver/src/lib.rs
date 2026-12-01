@@ -2,6 +2,8 @@
 pub mod checked;
 pub use checked::Driver;
 pub use hirsel_core_ids::module_build::ExportSelection;
+/// Dev Cranelift allocator totals of this process (`hirsel-build-work`).
+pub use hirsel_cranelift::core::allocator_counts as cranelift_allocator_counts;
 pub mod code_admission;
 pub mod code_store;
 #[cfg(any(test, feature = "native-test-fixtures"))]

@@ -17,13 +17,14 @@ struct Code(RefCell<Vec<u8>>);
 impl profile::Observer for Code {
     type Span = ();
     fn enter(&self, _: &'static str) {}
-    fn define(
+    fn compile(
         &self,
-        object: &mut ObjectModule,
+        object: &ObjectModule,
         function: cranelift_module::FuncId,
+        isa: &dyn cranelift_codegen::isa::TargetIsa,
         context: &mut cranelift_codegen::Context,
-    ) -> cranelift_module::ModuleResult<()> {
-        object.define_function(function, context)?;
+    ) -> cranelift_codegen::CodegenResult<()> {
+        profile::Observer::compile(&(), object, function, isa, context)?;
         if fixture_body(object, function) {
             *self.0.borrow_mut() = context.compiled_code().unwrap().code_buffer().to_vec();
         }
@@ -39,12 +40,13 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
     impl profile::Observer for CheckStep {
         type Span = ();
         fn enter(&self, _: &'static str) {}
-        fn define(
+        fn compile(
             &self,
-            object: &mut ObjectModule,
+            object: &ObjectModule,
             function: cranelift_module::FuncId,
+            isa: &dyn cranelift_codegen::isa::TargetIsa,
             context: &mut cranelift_codegen::Context,
-        ) -> cranelift_module::ModuleResult<()> {
+        ) -> cranelift_codegen::CodegenResult<()> {
             if fixture_body(object, function) {
                 let step = context
                     .func
@@ -57,7 +59,7 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
                 assert_eq!(step.returns[0].extension, ArgumentExtension::Uext);
                 self.0.set(true);
             }
-            object.define_function(function, context)
+            profile::Observer::compile(&(), object, function, isa, context)
         }
     }
 
@@ -88,70 +90,119 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
     }
 }
 
-#[test]
-fn sequential_step_checks_reuse_the_native_frame() {
-    struct Frame(RefCell<Option<u32>>);
-    impl profile::Observer for Frame {
-        type Span = ();
-        fn enter(&self, _: &'static str) {}
-        fn define(
-            &self,
-            object: &mut ObjectModule,
-            function: cranelift_module::FuncId,
-            context: &mut cranelift_codegen::Context,
-        ) -> cranelift_module::ModuleResult<()> {
-            object.define_function(function, context)?;
-            if fixture_body(object, function) {
-                *self.0.borrow_mut() = Some(
-                    context
-                        .compiled_code()
-                        .unwrap()
-                        .buffer
-                        .frame_layout()
-                        .unwrap()
-                        .frame_to_fp_offset
-                        + 16,
-                );
-            }
-            Ok(())
+/// The machine frame of each compilation of a fixture body, in order.
+struct Frames(RefCell<Vec<u64>>);
+impl profile::Observer for Frames {
+    type Span = ();
+    fn enter(&self, _: &'static str) {}
+    fn compile(
+        &self,
+        object: &ObjectModule,
+        function: cranelift_module::FuncId,
+        isa: &dyn cranelift_codegen::isa::TargetIsa,
+        context: &mut cranelift_codegen::Context,
+    ) -> cranelift_codegen::CodegenResult<()> {
+        profile::Observer::compile(&(), object, function, isa, context)?;
+        if fixture_body(object, function) {
+            let layout = context.compiled_code().unwrap().buffer.frame_layout();
+            let frame = u64::from(layout.unwrap().frame_to_fp_offset) + 16;
+            self.0.borrow_mut().push(frame);
         }
+        Ok(())
     }
+}
+
+/// The frames of an x86-64 body that runs `steps` Step checks, each
+/// followed by doubling each of `chains` accumulators of type `ty` (`u64`
+/// or `f64`), and returns their sum. A doubling uses its operand twice, so
+/// instruction selection cannot fold it into a later use: every accumulator
+/// is a register value.
+fn step_chain_frames(ty: &str, chains: usize, steps: usize, optimize: bool) -> Vec<u64> {
     use std::fmt::Write as _;
     let mut source = String::from(
         "core v1\nsig g0 = (u64) -> (u64)\n\
-         inst n0 = test@0/steps/serial [] []\nfn f0 = n0 g0 {\n\
-         b0(v0: u64):\n  v1: u64 = const 1\n",
+         inst n0 = test@0/steps/serial [] []\nfn f0 = n0 g0 {\nb0(v0: u64):\n",
     );
-    let mut previous = 0;
-    for next in 2..514 {
-        writeln!(
-            source,
-            "  step\n  v{next}: u64 = wrapping_add v{previous}, v1"
-        )
-        .unwrap();
-        previous = next;
+    let mut next = 1;
+    if ty != "u64" {
+        writeln!(source, "  v1: {ty} = reinterpret v0").unwrap();
+        next = 2;
     }
-    writeln!(source, "  return v{previous}\n}}").unwrap();
+    let add = if ty == "u64" { "wrapping_add" } else { "add" };
+    let mut chain = vec![next - 1; chains];
+    for _ in 0..steps {
+        source.push_str("  step\n");
+        for value in &mut chain {
+            writeln!(source, "  v{next}: {ty} = {add} v{value}, v{value}").unwrap();
+            *value = next;
+            next += 1;
+        }
+    }
+    let mut sum = chain[0];
+    for value in &chain[1..] {
+        writeln!(source, "  v{next}: {ty} = {add} v{sum}, v{value}").unwrap();
+        sum = next;
+        next += 1;
+    }
+    if ty != "u64" {
+        writeln!(source, "  v{next}: u64 = reinterpret v{sum}").unwrap();
+        sum = next;
+    }
+    writeln!(source, "  return v{sum}\n}}").unwrap();
     let input = text::parse(&source).unwrap();
-    let frame = Frame(RefCell::new(None));
+    let frames = Frames(RefCell::new(Vec::new()));
     emit_object_profiled(
         &input,
         &[],
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            optimize,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
-        &frame,
+        &frames,
     )
     .unwrap();
-    // Only the accumulator, increment, Context, site and step word survive a
-    // check. Eight 8-byte spill homes, six saved registers, frame/return words
+    frames.0.into_inner()
+}
+
+#[test]
+fn sequential_step_checks_reuse_the_native_frame() {
+    // Only the accumulator, Context, site and step word survive a check.
+    // Eight 8-byte spill homes, six saved registers, frame/return words
     // and 16-byte call alignment fit in 144 bytes. Allow 256 for ABI scratch;
-    // the number of sequential checks must not multiply that storage.
-    let frame = frame.0.into_inner().expect("missing sequential Step body");
+    // the number of sequential checks must not multiply that storage in
+    // optimized code, whose allocator reuses homes across disjoint ranges.
+    let frames = step_chain_frames("u64", 1, 512, true);
+    let frame = *frames.last().expect("missing sequential Step body");
     assert!(frame <= 256, "sequential Steps reserved {frame} bytes");
+}
+
+/// Bug: a dev body whose single-pass frame passes FAIL-17's ceiling is
+/// refused, or defined past the ceiling, instead of being recompiled with
+/// the backtracking allocator.
+#[test]
+fn a_single_pass_frame_past_the_ceiling_falls_back_to_backtracking() {
+    let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
+    // The single-pass allocator homes every register value live into a block
+    // in its own slot, 16 bytes for an x86-64 float register, and each check
+    // branches. The 64 values each step but the last defines are live across
+    // the next check: steps - 1 = ceiling / 1024 + 1 steps give
+    // 64 * 16 * (ceiling / 1024 + 1) bytes of homes, past the ceiling.
+    let chains = 64;
+    let steps = (ceiling / 1024 + 2) as usize;
+    let frames = step_chain_frames("f64", chains, steps, false);
+    let (first, last) = (frames[0], *frames.last().unwrap());
+    assert!(
+        first > ceiling,
+        "the single-pass frame of {first} bytes is within the {ceiling}-byte ceiling"
+    );
+    // Backtracking reuses homes across checks. At most the 64 accumulators
+    // (16 bytes each; a call saves no float register) and the Context, site
+    // and step word (8 bytes each) are live across one: 1,048 bytes, plus six
+    // saved registers, frame/return words and 16-byte alignment, 1,128.
+    // Allow 2048 for ABI scratch.
+    assert!(last <= 2048, "the backtracking frame is {last} bytes");
 }
 
 #[test]
@@ -160,13 +211,14 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
     impl profile::Observer for Calls {
         type Span = ();
         fn enter(&self, _: &'static str) {}
-        fn define(
+        fn compile(
             &self,
-            object: &mut ObjectModule,
+            object: &ObjectModule,
             function: cranelift_module::FuncId,
+            isa: &dyn cranelift_codegen::isa::TargetIsa,
             context: &mut cranelift_codegen::Context,
-        ) -> cranelift_module::ModuleResult<()> {
-            object.define_function(function, context)?;
+        ) -> cranelift_codegen::CodegenResult<()> {
+            profile::Observer::compile(&(), object, function, isa, context)?;
             if fixture_body(object, function) {
                 *self.0.borrow_mut() = Some(
                     context

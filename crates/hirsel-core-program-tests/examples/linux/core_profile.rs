@@ -4,7 +4,6 @@
 hirsel_guard::install!();
 
 use cranelift_codegen::timing::{self, Pass, Profiler};
-use cranelift_module::{Module as _, ModuleReloc};
 use hirsel_cranelift::core::{self, Options, profile::Observer};
 use hirsel_intern::instructions::InstructionCounter;
 use std::{
@@ -114,12 +113,13 @@ impl Observer for Measure {
     fn enter(&self, name: &'static str) -> Span {
         self.scope(name)
     }
-    fn define(
+    fn compile(
         &self,
-        object: &mut cranelift_object::ObjectModule,
+        _object: &cranelift_object::ObjectModule,
         function: cranelift_module::FuncId,
+        isa: &dyn cranelift_codegen::isa::TargetIsa,
         ctx: &mut cranelift_codegen::Context,
-    ) -> cranelift_module::ModuleResult<()> {
+    ) -> cranelift_codegen::CodegenResult<()> {
         {
             let _span = self.scope("profile_counts");
             eprintln!(
@@ -146,7 +146,8 @@ impl Observer for Measure {
         }
         {
             let _span = self.scope("codegen");
-            ctx.compile(object.isa(), &mut Default::default())?;
+            ctx.compile(isa, &mut Default::default())
+                .map_err(|e| e.inner)?;
         }
         if let Some(prefix) = &self.2 {
             let _span = self.scope("profile_counts");
@@ -161,20 +162,7 @@ impl Observer for Measure {
             )
             .unwrap();
         }
-        let _span = self.scope("object_function");
-        let code = ctx.compiled_code().unwrap();
-        let relocs: Vec<_> = code
-            .buffer
-            .relocs()
-            .iter()
-            .map(|r| ModuleReloc::from_mach_reloc(r, &ctx.func, function))
-            .collect();
-        object.define_function_bytes(
-            function,
-            code.buffer.alignment as u64,
-            code.buffer.data(),
-            &relocs,
-        )
+        Ok(())
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
