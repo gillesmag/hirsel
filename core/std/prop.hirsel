@@ -670,9 +670,9 @@ fn bad_token() -> Never {
 }
 
 fn parse_token(text: String, max_choices: u64) -> Replay {
-    let data = match base64.decode(string.as_bytes(text)) {
-        Some(take value) => take value,
-        None => bad_token(),
+    let mut data: Bytes = list.new()
+    if !base64.decode(mut data, string.as_bytes(text)) {
+        bad_token()
     }
     if list.len(data) == 0 || data[0] != 1 {
         bad_token()
@@ -710,7 +710,7 @@ pub fn token(f: Found, mut out: String) {
     for choice in f.tape {
         put_uleb(mut data, choice.value)
     }
-    string.push(mut out, base64.encode_string(data))
+    base64.encode(mut out, data)
 }
 
 fn push_excerpt(mut out: String, text: String) {
@@ -1670,7 +1670,9 @@ fn choice_bounds(tape: List[Choice]) -> String {
     }
     // A zero-choice tape needs a nonempty field.
     list.push(mut data, 0u8)
-    base64.encode_string(data)
+    let mut text = string.new()
+    base64.encode(mut text, data)
+    text
 }
 
 fn corpus_number(mut out: String, n: u64) {

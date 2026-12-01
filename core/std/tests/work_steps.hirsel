@@ -386,17 +386,21 @@ fn from_utf8_split_steps() -> bool {
     }
 }
 
-// string.encode_base64 of 58,368 bytes: the base64 row, quantum 8, over its input
+// string.push_base64 of 58,368 bytes: the base64 row, quantum 8, over its input
 // (7,296), and the copy row over the 77,824 bytes it appends (ceil(77,824 / 4,096) = 19):
 // 1 + 7,296 + 19 steps.
 // expect: run base64_steps() = true
 fn base64_steps() -> bool {
     let b = input(58368)
     let done = bound steps 7316 {
-        string.encode_base64(b)
+        let mut coded = string.new()
+        string.push_base64(mut coded, b)
+        coded
     }
     let short = bound steps 7315 {
-        string.encode_base64(b)
+        let mut coded = string.new()
+        string.push_base64(mut coded, b)
+        coded
     }
     match (done, short) {
         (Ok(_), Error(OutOfTime(steps: 7315))) => base64_phase_steps() &&

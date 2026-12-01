@@ -18,7 +18,9 @@ fn invalidation_key(value: Invalidation) -> String {
     std.codec.put_u64(value.origin.hi, mut raw)
     std.codec.put_u64(value.origin.lo, mut raw)
     list.append(mut raw, string.as_bytes(value.id))
-    std.base64.encode_url(raw, false)
+    let mut text = string.new()
+    std.base64.encode_url(mut text, raw, false)
+    text
 }
 
 /// The caller authenticates the sending Place and pins its StoreId in its inbox.

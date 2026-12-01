@@ -1,16 +1,12 @@
 // RFC 3174 SHA-1 for protocols that require it.
 const INITIAL: Inline[u32, 5] =[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
 
-/// RFC 3174 SHA-1 digest, twenty bytes in network order. O(n), only the
-/// result allocates. Ex: `sha1.hash(string.as_bytes("abc"))`.
-pub fn hash(b: Bytes) -> Bytes {
-    let mut h = INITIAL
-    sha1.blocks(mut h, b)
-    let mut out: Bytes = list.with_capacity(20)
-    for word in h {
-        list.put_word_be(mut out, word)
-    }
-    take out
+/// RFC 3174 SHA-1 digest, twenty bytes in network order. O(n). Allocates nothing.
+/// Ex: `sha1.hash(string.as_bytes("abc"))`.
+pub fn hash(b: Bytes) -> Inline[u8, 20] noalloc {
+    let mut s = start()
+    add(mut s, b, 0, list.len(b))
+    finish(s)
 }
 
 pub opaque type Sha1 {

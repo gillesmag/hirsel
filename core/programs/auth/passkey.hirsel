@@ -104,7 +104,7 @@ fn credential_id(rp_id: String, raw: Bytes) -> Result[String, Error] {
     }
     let mut text = string.from(rp_id)
     string.push(mut text, ":")
-    string.push(mut text, std.base64.encode_url(raw, false))
+    std.base64.encode_url(mut text, raw, false)
     Ok(take text)
 }
 

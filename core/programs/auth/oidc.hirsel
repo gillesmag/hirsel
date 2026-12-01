@@ -57,8 +57,9 @@ pub fn begin_oidc(mut tx: store.Tx, t: Tables, issuer: String, seed: ChallengeSe
     }
     let prompt = open_challenge(mut tx, t, seed, Oidc(clone(issuer), clone(p.config.client_id)),
         ttl_ms)?
-    Ok(OidcRequest(challenge: take prompt, code_challenge: std.base64.encode_url(
-        seed.browser_digest, false)))
+    let mut code_challenge = string.new()
+    std.base64.encode_url(mut code_challenge, seed.browser_digest, false)
+    Ok(OidcRequest(challenge: take prompt, code_challenge: take code_challenge))
 }
 
 type Extra {

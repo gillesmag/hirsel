@@ -11,21 +11,22 @@ fn tag(password: Bytes, salt: Bytes, cost: Argon2Cost, len: u64) -> Result[Bytes
     Ok(take out)
 }
 
+// PHC's B64: the standard alphabet without padding.
 fn push_base64(mut out: String, input: Bytes) {
-    let encoded = base64.encode_string(input)
+    base64.encode(mut out, input)
     let padding = (3 - list.len(input) % 3) % 3
-    string.push(mut out, string.slice(encoded, 0, string.byte_len(encoded) - padding))
+    string.truncate(mut out, string.byte_len(out) - padding)
 }
 
-/// Hash with a caller-supplied salt and encode the 32-byte tag as Argon2id PHC.
-pub fn hash(password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[String, PhcError] {
+/// Appends the Argon2id PHC string of a 32-byte tag over password and a caller-supplied salt.
+/// An error leaves out unchanged: the tag is computed before the first write.
+pub fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[(), PhcError] {
     let digest = tag(password, salt, cost, 32)?
-    let mut phc = "$argon2id$v=19$m="
-    string.push(mut phc, "\(cost.memory_kib),t=\(cost.passes),p=\(cost.lanes)$")
-    push_base64(mut phc, salt)
-    string.push(mut phc, "$")
-    push_base64(mut phc, digest)
-    Ok(take phc)
+    string.push(mut out, "$argon2id$v=19$m=\(cost.memory_kib),t=\(cost.passes),p=\(cost.lanes)$")
+    push_base64(mut out, salt)
+    string.push(mut out, "$")
+    push_base64(mut out, digest)
+    Ok(())
 }
 
 fn decimal(input: Bytes, lo: u64, hi: u64) -> Result[u64, PhcError] {
@@ -70,13 +71,19 @@ fn decode_unpadded(input: Bytes) -> Result[Bytes, PhcError] {
         return Error(Malformed)
     }
     let pad = (4 - n % 4) % 4
-    if pad == 0 {
-        return require(base64.decode(input))
+    let mut out: Bytes = list.new()
+    let ok = if pad == 0 {
+        base64.decode(mut out, input)
+    } else {
+        let mut padded: Bytes = list.with_capacity(n + pad)
+        list.append(mut padded, input)
+        list.fill(mut padded, pad, b'=')
+        base64.decode(mut out, padded)
     }
-    let mut padded: Bytes = list.with_capacity(n + pad)
-    list.append(mut padded, input)
-    list.fill(mut padded, pad, b'=')
-    require(base64.decode(padded))
+    if !ok {
+        return Error(Malformed)
+    }
+    Ok(take out)
 }
 
 /// Verify canonical Argon2id v19 PHC and compare the decoded tag in constant

@@ -239,7 +239,7 @@ fn push_value(mut out: String, v: Value) {
         },
         Blob(b) => {
             string.push(mut out, "{\"bytesValue\":\"")
-            string.push(mut out, base64.encode_string(b))
+            base64.encode(mut out, b)
             string.push(mut out, "\"")
         },
     }
@@ -452,7 +452,7 @@ fn push_log_value(mut out: Bytes, value: Value) {
         },
         Blob(b) => {
             list.push(mut out, b'"')
-            base64.encode(b, mut out)
+            base64.encode_bytes(mut out, b)
             list.push(mut out, b'"')
         },
     }

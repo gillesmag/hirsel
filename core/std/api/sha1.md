@@ -2,9 +2,10 @@
 
 [API overview](../API.md). [Operations and contracts](../sha1.hirsel).
 
-`hash` returns RFC 3174's twenty network-order digest bytes. It borrows the
-complete input blocks, copies the remaining bytes into at most two inline
-padding blocks, and allocates only the result. Capacity is explicit. SHA-1
+`hash` returns RFC 3174's twenty network-order digest bytes as an
+`Inline[u8, 20]`, the fixed-size result of the [output-buffer rule](../API.md#output-buffers).
+It borrows the complete input blocks, copies the remaining bytes into at most
+two inline padding blocks, and allocates nothing. SHA-1
 exists for RFC 6455 accept keys and for protocols that require HMAC-SHA1.
 Use [SHA-256](sha256.md) for new protocols.
 

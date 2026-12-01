@@ -96,7 +96,7 @@ pub fn accept(mut out: Bytes, key: Bytes) {
     for x in digest {
         let _ = list.push(mut d, x)
     }
-    base64.encode(d, mut out)
+    base64.encode_bytes(mut out, d)
 }
 
 fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
@@ -115,11 +115,9 @@ fn server_key(b: Bytes, h: http1.Head) -> Result[http1.Span, u16] {
     let Some(key) = field(b, h, "sec-websocket-key")? else {
         return Error(400)
     }
-    match base64.decode(part(b, key)) {
-        Some(decoded) => if list.len(decoded) != 16 {
-            return Error(400)
-        },
-        None => return Error(400)
+    let mut decoded: Bytes = list.new()
+    if !base64.decode(mut decoded, part(b, key)) || list.len(decoded) != 16 {
+        return Error(400)
     }
     Ok(key)
 }
@@ -271,7 +269,7 @@ pub fn request(mut out: Bytes, host: Bytes, nonce: Bytes, offer_protocol: bool) 
     list.append(mut out, string.as_bytes(REQUEST_LINE))
     list.append(mut out, host)
     list.append(mut out, string.as_bytes(REQUEST_FIELDS))
-    base64.encode(nonce, mut out)
+    base64.encode_bytes(mut out, nonce)
     list.append(mut out, string.as_bytes("\r\n"))
     if offer_protocol {
         list.append(mut out, string.as_bytes(REQUEST_PROTOCOL))

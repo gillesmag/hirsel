@@ -167,8 +167,9 @@ fn read_protected(s: String, mut cur: std.json.Cursor) -> Result[Protected, std.
 }
 
 fn text_of(encoded: String) -> String {
-    result.unwrap(string.from_utf8(option.unwrap(std.base64.decode_url(string.as_bytes(encoded),
-        false))))
+    let mut raw: Bytes = list.new()
+    assert(std.base64.decode_url(mut raw, string.as_bytes(encoded), false))
+    result.unwrap(string.from_utf8(take raw))
 }
 
 fn same(a: Option[String], b: String) -> bool {
@@ -450,7 +451,7 @@ fn serve(mut c: Ca, req: acme.Request) -> acme.Response {
             return violate(mut c, "finalize for an order that is not ready")
         }
         let mut want = string.from("{\"csr\":\"")
-        string.push(mut want, std.base64.encode_url(request_der(), false))
+        std.base64.encode_url(mut want, request_der(), false)
         string.push(mut want, "\"}")
         if s.payload != want {
             return violate(mut c, "the finalize payload is not the order's request_der()")

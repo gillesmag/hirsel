@@ -1,9 +1,39 @@
 // test-env: HIRSEL_ISA_CAP=2
+// The decoded bytes from a fresh buffer, or None when decode returns false.
+fn decoded(coded: Bytes) -> Option[Bytes] {
+    let mut out: Bytes = list.new()
+    if base64.decode(mut out, coded) {
+        Some(take out)
+    } else {
+        None
+    }
+}
+
+fn decoded_url(coded: Bytes, padded: bool) -> Option[Bytes] {
+    let mut out: Bytes = list.new()
+    if base64.decode_url(mut out, coded, padded) {
+        Some(take out)
+    } else {
+        None
+    }
+}
+
+fn text(raw: Bytes) -> String {
+    let mut out = string.new()
+    base64.encode(mut out, raw)
+    out
+}
+
+fn url(raw: Bytes, padded: bool) -> String {
+    let mut out = string.new()
+    base64.encode_url(mut out, raw, padded)
+    out
+}
+
 fn vector(raw: Bytes, coded: Bytes) -> bool {
     let mut out: Bytes = list.new()
-    base64.encode(raw, mut out)
-    let encoded: String = base64.encode_string(raw)
-    out == coded && string.as_bytes(encoded) == coded && match base64.decode(coded) {
+    base64.encode_bytes(mut out, raw)
+    out == coded && string.as_bytes(text(raw)) == coded && match decoded(coded) {
         Some(b) => b == raw,
         None => false
     }
@@ -20,8 +50,8 @@ fn rfc4648() -> bool {
 // RFC 4648 sections 3.2, 3.3 and 3.5. Mutant: skip pad-bit validation.
 // expect: run canonical() = true
 fn canonical() -> bool {
-    base64.decode(b"Zh==") == None && base64.decode(b"Zm9=") == None && base64.decode(b"Zg") ==
-        None && base64.decode(b"Z g=") == None && base64.decode(b"====") == None && base64.decode(
+    decoded(b"Zh==") == None && decoded(b"Zm9=") == None && decoded(b"Zg") ==
+        None && decoded(b"Z g=") == None && decoded(b"====") == None && decoded(
         b"Zg==AAAA") == None
 }
 
@@ -32,9 +62,9 @@ fn word_boundaries() -> bool {
     let raw = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ>??>>>!"
     let coded = b"MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ=="
     let mut out = b"prefix:"
-    base64.encode(raw, mut out)
-    out == b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==" && base64.decode(
-        coded) == Some(raw) && base64.decode(
+    base64.encode_bytes(mut out, raw)
+    out == b"prefix:MDEyMzQ1Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==" && decoded(
+        coded) == Some(raw) && decoded(
         b"/DEyMzQ@Njc4OUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaPj8/Pj4+IQ==") == None
 }
 
@@ -116,7 +146,7 @@ fn vector_blocks_match_rfc4648() -> bool {
             } else {
                 b'%'
             }
-            if base64.decode(coded) != None {
+            if decoded(coded) != None {
                 return false
             }
         }
@@ -126,7 +156,7 @@ fn vector_blocks_match_rfc4648() -> bool {
     // A single invalid byte anywhere in the middle packet rejects the whole input.
     for lane in 0u64 .. 32u64 {
         coded[32 + lane] = b'%'
-        if base64.decode(coded) != None {
+        if decoded(coded) != None {
             return false
         }
         coded[32 + lane] = b'A'
@@ -145,14 +175,14 @@ fn vector_blocks_match_rfc4648() -> bool {
             let input = block * 63
             let output = block * 47
             coded[input] = byte
-            match (value, base64.decode(coded)) {
-                (Some(digit), Some(decoded)) => {
+            match (value, decoded(coded)) {
+                (Some(digit), Some(got)) => {
                     raw[output] = if block == 0 {
                         digit << 2
                     } else {
                         digit
                     }
-                    if decoded != raw {
+                    if got != raw {
                         return false
                     }
                     raw[output] = 0
@@ -181,7 +211,7 @@ fn rust_base64_rejects_bad_quanta() -> bool {
         "AAAAAAAAAAAAAAAAAAAAAAAAAAA=====",
     ]
     for input in cases {
-        if base64.decode(string.as_bytes(input)) != None {
+        if decoded(string.as_bytes(input)) != None {
             return false
         }
     }
@@ -199,7 +229,7 @@ fn encode_capacity_and_steps() -> bool {
     let cap_refused = isolate(fn() -> Result[u64, Capacity] {
         bound bytes 0 {
             let mut out: Bytes = list.new()
-            base64.encode(raw, mut out)
+            base64.encode_bytes(mut out, raw)
             list.len(out)
         }
     })
@@ -208,7 +238,7 @@ fn encode_capacity_and_steps() -> bool {
         None => false,
     }
     let tight = bound steps 1 {
-        base64.encode_string(raw)
+        text(raw)
     }
     let ok_steps = match tight {
         Error(_) => true,
@@ -234,14 +264,14 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 }
 
 fn url_vector(raw: Bytes, padded: String, unpadded: String) -> bool {
-    let Some(with_pad) = base64.decode_url(string.as_bytes(padded), true) else {
+    let Some(with_pad) = decoded_url(string.as_bytes(padded), true) else {
         return false
     }
-    let Some(without_pad) = base64.decode_url(string.as_bytes(unpadded), false) else {
+    let Some(without_pad) = decoded_url(string.as_bytes(unpadded), false) else {
         return false
     }
-    with_pad == raw && without_pad == raw && base64.encode_url(raw, true) == padded &&
-        base64.encode_url(raw, false) == unpadded
+    with_pad == raw && without_pad == raw && url(raw, true) == padded &&
+        url(raw, false) == unpadded
 }
 
 // Section 10 inputs, plus 0xfb 0xff (sextets 62, 63, 60).
@@ -250,7 +280,64 @@ fn micro_base64url() -> bool {
     url_vector(b"", "", "") && url_vector(b"f", "Zg==", "Zg") && url_vector(b"fo", "Zm8=", "Zm8") &&
         url_vector(b"foo", "Zm9v", "Zm9v") && url_vector(b"foob", "Zm9vYg==", "Zm9vYg") &&
         url_vector(b"fooba", "Zm9vYmE=", "Zm9vYmE") && url_vector(b"foobar", "Zm9vYmFy",
-        "Zm9vYmFy") && url_vector(b"\xfb\xff", "-_8=", "-_8") && base64.decode_url(b"+/8=", true) ==
-        None && base64.decode_url(b"-_8", true) == None && base64.decode_url(b"-_8=", false) ==
-        None && base64.decode_url(b"-_9", false) == None && base64.decode_url(b"-", false) == None
+        "Zm9vYmFy") && url_vector(b"\xfb\xff", "-_8=", "-_8") && decoded_url(b"+/8=", true) ==
+        None && decoded_url(b"-_8", true) == None && decoded_url(b"-_8=", false) ==
+        None && decoded_url(b"-_9", false) == None && decoded_url(b"-", false) == None
+}
+
+// Output-buffer law (core/std/API.md): encoding or decoding into a sink that already holds
+// bytes appends exactly what a fresh sink receives, after the untouched prefix, and a decode
+// that returns false leaves the sink at its entry length. Lengths reach the vector blocks.
+// expect: run sink_prefix_law() = true
+fn sink_prefix_law() -> bool {
+    let prefix = b"prefix:"
+    let mut random: u64 = 0x9e3779b97f4a7c15
+    for n in 0u64 .. 130u64 {
+        let mut raw: Bytes = list.with_capacity(n)
+        for _ in 0u64 .. n {
+            random ^= random << 13
+            random ^= random >> 7
+            random ^= random << 17
+            list.push(mut raw, int.truncate(random))
+        }
+        let mut coded = reference_base64(raw)
+        let mut expected: Bytes = clone(prefix)
+        list.append(mut expected, coded)
+        let mut sunk: Bytes = clone(prefix)
+        base64.encode_bytes(mut sunk, raw)
+        let mut padded = string.from("prefix:")
+        base64.encode(mut padded, raw)
+        let mut padded_url = string.from("prefix:")
+        base64.encode_url(mut padded_url, raw, true)
+        let mut expected_url: Bytes = clone(expected)
+        for i in 0u64 .. list.len(expected_url) {
+            if expected_url[i] == b'+' {
+                expected_url[i] = b'-'
+            } else if expected_url[i] == b'/' {
+                expected_url[i] = b'_'
+            }
+        }
+        if sunk != expected || string.as_bytes(padded) != expected || string.as_bytes(
+            padded_url) != expected_url {
+            return false
+        }
+        let mut out: Bytes = clone(prefix)
+        let mut whole: Bytes = clone(prefix)
+        list.append(mut whole, raw)
+        if !base64.decode(mut out, coded) || out != whole {
+            return false
+        }
+        if n != 0 {
+            coded[random % list.len(coded)] = b'%'
+            let mut failed: Bytes = clone(prefix)
+            if base64.decode(mut failed, coded) || failed != prefix {
+                return false
+            }
+            let mut failed_url: Bytes = clone(prefix)
+            if base64.decode_url(mut failed_url, coded, true) || failed_url != prefix {
+                return false
+            }
+        }
+    }
+    true
 }

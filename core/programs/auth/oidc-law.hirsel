@@ -112,7 +112,9 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     for i in 0u64 .. 32u64 {
         list.push(mut raw, digest[i])
     }
-    if prompt.code_challenge != std.base64.encode_url(raw, false) {
+    let mut expected = string.new()
+    std.base64.encode_url(mut expected, raw, false)
+    if prompt.code_challenge != expected {
         fail("S256")
     }
     let fixture = signed_id(r, prompt.challenge.challenge)

@@ -39,7 +39,7 @@ pub fn header_value(value: String) -> String {
         return string.from(value)
     }
     let mut escaped = string.from("=?base64?")
-    string.push(mut escaped, std.base64.encode_string(string.as_bytes(value)))
+    std.base64.encode(mut escaped, string.as_bytes(value))
     string.push(mut escaped, "?=")
     take escaped
 }
@@ -56,10 +56,9 @@ pub fn header_matches(raw: Bytes, expected: String) -> bool {
     if end < 9 {
         return false
     }
-    match std.base64.decode(string.as_bytes(string.slice(wire, 9, end))) {
-        Some(take decoded) => decoded == string.as_bytes(expected),
-        None => false,
-    }
+    let mut decoded: Bytes = list.new()
+    std.base64.decode(mut decoded, string.as_bytes(string.slice(wire, 9, end))) && decoded ==
+        string.as_bytes(expected)
 }
 
 pub fn media(value: String, expected: String) -> bool {

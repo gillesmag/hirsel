@@ -624,9 +624,8 @@ fn std_executable(
             let std = std_of(options, &mut publication, library.as_deref());
             // The prebuilt side holds every plain std root, not only those
             // the program reaches.
-            let unreached = hirsel_core_ir::Identity::plain(
-                DefPath::from_full("std@1/base64/encode_string").unwrap(),
-            );
+            let unreached =
+                hirsel_core_ir::Identity::plain(DefPath::from_full("std@1/base64/encode").unwrap());
             assert_eq!(
                 std.as_ref()
                     .is_some_and(|std| std.roots.contains(&unreached)),

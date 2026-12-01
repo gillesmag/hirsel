@@ -260,9 +260,9 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   `string.make_ascii_lower(mut s)` change `a`–`z` to `A`–`Z`, or the reverse, in place, and
   leave every other byte as it is, so `s` keeps its length and stays UTF-8 with no second
   check. For an owned `s` they admit nothing and cannot fail. A static `s` is first copied
-  as `into_bytes` copies it, and a refused copy leaves `s` unchanged. `string.encode_base64(b)` constructs a new `String` with the standard
-  RFC 4648 alphabet and `=` padding. `string.append_base64_bytes(b, mut out)` appends
-  the same encoding to a byte list and leaves `out` unchanged when its growth is refused.
+  as `into_bytes` copies it, and a refused copy leaves `s` unchanged. `string.push_base64(mut s, b)` appends the standard
+  RFC 4648 alphabet with `=` padding to `s`, and `string.append_base64_bytes(b, mut out)` appends
+  the same encoding to a byte list; both leave the sink unchanged when its growth is refused.
   `string.next_scalar(s, at)` returns `None` when `at`
   is `byte_len(s)`, and fails with `Bounds` when `at` is greater or falls inside a scalar.
 - **Slices.** `list.slice(xs, lo, hi)` and `string.slice(s, lo, hi)` view the elements or

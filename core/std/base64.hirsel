@@ -46,36 +46,70 @@ pkg fn encode_group(b: Bytes, offset: u64) -> (u8, u8, u8, u8) {
     })
 }
 
-/// Appends RFC 4648's standard alphabet with '=' padding. O(n).
-/// Capacity leaves out unchanged. Ex: `base64.encode(b, mut out)`.
-pub fn encode(b: Bytes, mut out: Bytes) {
+/// Appends RFC 4648's standard alphabet with '=' padding, 4 * ceil(len(b) / 3) bytes. Fails:
+/// Capacity, with out unchanged. Alloc: GROWTH of out by that length, reserved before the first
+/// write. Cost: O(n). Ex: `let mut text = string.new(); base64.encode(mut text, key)`.
+pub fn encode(mut out: String, b: Bytes) {
+    string.push_base64(mut out, b)
+}
+
+/// Appends the same encoding as `encode` to a byte buffer. Fails: Capacity, with out unchanged.
+/// Alloc: GROWTH of out by 4 * ceil(len(b) / 3), reserved before the first write. Cost: O(n).
+pub fn encode_bytes(mut out: Bytes, b: Bytes) {
     string.append_base64_bytes(b, mut out)
 }
 
-/// Encodes RFC 4648's standard alphabet with '=' padding as a new String. O(n).
-pub fn encode_string(b: Bytes) -> String {
-    string.encode_base64(b)
+// RFC 4648 section 5's alphabet in value order.
+const URL: Inline[char, 64] =['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_']
+
+fn push_url(mut out: String, bits: u64) {
+    string.push_char(mut out, URL[bits & 63])
 }
 
-/// Encodes RFC 4648 section 5, with '=' padding when padded is true. O(n).
-pub fn encode_url(b: Bytes, padded: bool) -> String {
-    let mut out: Bytes = list.new()
-    string.append_base64_bytes(b, mut out)
-    let mut end = list.len(out)
-    if !padded {
-        while end > 0 && out[end - 1] == b'=' {
-            end -= 1
-        }
-        list.truncate(mut out, end)
+/// Appends RFC 4648 section 5, with '=' padding when padded is true. Fails: Capacity, with out
+/// unchanged. Alloc: GROWTH of out by the encoded length, reserved before the first write.
+/// Cost: O(n). Ex: `let mut token = string.new(); base64.encode_url(mut token, raw, false)`.
+pub fn encode_url(mut out: String, b: Bytes, padded: bool) {
+    let n = list.len(b)
+    let tail = n % 3
+    let full = n - tail
+    let size = full / 3 * 4 + if tail == 0 {
+        0
+    } else if padded {
+        4
+    } else {
+        tail + 1
     }
-    for i in 0 .. end {
-        if out[i] == b'+' {
-            out[i] = b'-'
-        } else if out[i] == b'/' {
-            out[i] = b'_'
+    string.reserve(mut out, size)
+    let mut at: u64 = 0
+    while at < full {
+        let x: u64 = int.widen(b[at])
+        let y: u64 = int.widen(b[at + 1])
+        let z: u64 = int.widen(b[at + 2])
+        let w = x << 16 | y << 8 | z
+        push_url(mut out, w >> 18)
+        push_url(mut out, w >> 12)
+        push_url(mut out, w >> 6)
+        push_url(mut out, w)
+        at += 3
+    }
+    if tail != 0 {
+        let second: u64 = if tail == 2 {
+            int.widen(b[full + 1])
+        } else {
+            0
+        }
+        let first: u64 = int.widen(b[full])
+        let w = first << 16 | second << 8
+        push_url(mut out, w >> 18)
+        push_url(mut out, w >> 12)
+        if tail == 2 {
+            push_url(mut out, w >> 6)
+        }
+        if padded {
+            string.push_fill(mut out, '=', 3 - tail)
         }
     }
-    result.unwrap(string.from_utf8(take out))
 }
 
 fn decode_value(b: u8, url: bool) -> u8 {
@@ -107,9 +141,9 @@ const HIGH_CLASS: Inline[u8, 16] =[16, 16, 1, 2, 4, 8, 4, 8, 16, 16, 16, 16, 16,
 const LOW_FORBIDDEN: Inline[u8, 16] =[21, 17, 17, 17, 17, 17, 17, 17, 17, 17, 19, 26, 27, 27, 27,
     26]
 
-fn decode_blocks(b: Bytes, end: u64, mut out: Bytes) -> bool {
+fn decode_blocks(b: Bytes, end: u64, mut out: Bytes, start: u64) -> bool {
     let mut src: u64 = 0
-    let mut dst: u64 = 0
+    let mut dst = start
     let mut bad: Simd[u8, 32] = simd.splat(0)
     while src < end {
         let v: Simd[u8, 32] = list.lanes(b, src)
@@ -125,7 +159,7 @@ fn decode_blocks(b: Bytes, end: u64, mut out: Bytes) -> bool {
         let weights: Simd[i16, 16] = simd.cast(packed_weights)
         let words: Simd[u8, 32] = simd.cast(simd.madd_i16(pairs, weights))
         // Each store contributes 24 bytes. The next block or scalar suffix
-        // overwrites the eight spare lanes before out can be returned.
+        // overwrites the eight spare lanes before decode returns.
         list.set_lanes(mut out, dst, simd.swizzle(words, simd.from(PACK)))
         src += 32
         dst += 24
@@ -133,27 +167,28 @@ fn decode_blocks(b: Bytes, end: u64, mut out: Bytes) -> bool {
     !simd.any(bad)
 }
 
-/// Decodes canonical padded RFC 4648 bytes. Malformed input returns None and
-/// publishes no decoded bytes. Capacity can fail before malformed input is found.
-/// Whitespace, missing padding and nonzero pad bits fail. O(n).
-/// Ex: `base64.decode(key)`.
-pub fn decode(b: Bytes) -> Option[Bytes] {
-    decode_alphabet(b, false, true)
+/// Appends the bytes of canonical padded RFC 4648 text. Returns false, with out at its entry
+/// length, for malformed input: whitespace, missing padding and nonzero pad bits fail.
+/// Fails: Capacity, with out unchanged, possibly before malformed input is found. Alloc: GROWTH
+/// of out by the decoded length, reserved before the first write. Cost: O(n).
+/// Ex: `let mut key: Bytes = list.new(); if !base64.decode(mut key, text) { ... }`.
+pub fn decode(mut out: Bytes, b: Bytes) -> bool {
+    decode_alphabet(mut out, b, false, true)
 }
 
-/// Decodes canonical RFC 4648 section 5 bytes. The padded form requires '='
-/// where needed. The unpadded form rejects '='. Malformed input returns None and
-/// publishes no decoded bytes. Capacity can fail before malformed input is found.
-pub fn decode_url(b: Bytes, padded: bool) -> Option[Bytes] {
-    decode_alphabet(b, true, padded)
+/// Appends the bytes of canonical RFC 4648 section 5 text. The padded form requires '='
+/// where needed. The unpadded form rejects '='. Returns false, with out at its entry length,
+/// for malformed input. Fails and allocates as `decode`.
+pub fn decode_url(mut out: Bytes, b: Bytes, padded: bool) -> bool {
+    decode_alphabet(mut out, b, true, padded)
 }
 
-fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
+fn decode_alphabet(mut out: Bytes, b: Bytes, url: bool, padded: bool) -> bool {
     let n = list.len(b)
     let mut digits = n
     if padded {
         if n % 4 != 0 {
-            return None
+            return false
         }
         if n > 0 && b[n - 1] == b'=' {
             digits -= 1
@@ -164,7 +199,7 @@ fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
     }
     let tail = digits % 4
     if tail == 1 {
-        return None
+        return false
     }
     let full = digits - tail
     // Leave at least 12 full digits (nine output bytes) after any vector
@@ -185,26 +220,28 @@ fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
             0
         }
         if (a | c | d) == 255 || (tail == 2 && c & 15 != 0) || d & 3 != 0 {
-            return None
+            return false
         }
         first = (a << 2) | (c >> 4)
         second = (c << 4) | (d >> 2)
     }
     let size = digits / 4 * 3 + tail * 3 / 4
-    let mut out: Bytes = list.with_capacity(size)
+    let start = list.len(out)
     list.fill(mut out, size, 0)
-    if !decode_blocks(b, end, mut out) {
-        return None
+    if !decode_blocks(b, end, mut out, start) {
+        list.truncate(mut out, start)
+        return false
     }
     let mut src = end
-    let mut dst = end / 4 * 3
+    let mut dst = start + end / 4 * 3
     while src < full {
         let a = decode_value(b[src], url)
         let c = decode_value(b[src + 1], url)
         let d = decode_value(b[src + 2], url)
         let e = decode_value(b[src + 3], url)
         if (a | c | d | e) == 255 {
-            return None
+            list.truncate(mut out, start)
+            return false
         }
         out[dst] = (a << 2) | (c >> 4)
         out[dst + 1] = (c << 4) | (d >> 2)
@@ -218,5 +255,5 @@ fn decode_alphabet(b: Bytes, url: bool, padded: bool) -> Option[Bytes] {
             out[dst + 1] = second
         }
     }
-    Some(take out)
+    true
 }

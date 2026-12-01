@@ -825,7 +825,7 @@ pub fn client(take socket: Socket, host_name: Bytes, config: Config, clock: Cloc
     let mut request: Bytes = list.new()
     websocket.request(mut request, host_name, nonce, true) ?=> Http
     let mut key: Bytes = list.new()
-    base64.encode(nonce, mut key)
+    base64.encode_bytes(mut key, nonce)
     wsock_site.send_response(mut output_half, request, string.as_bytes(""), deadline)?
     let mut input = buffer(http1.HEAD_MAX)?
     let mut attempted = false

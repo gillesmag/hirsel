@@ -54,7 +54,9 @@ fn digest_of(value: String) -> Bytes {
 fn random_text(r: Random, count: u64) -> String {
     let mut raw: Bytes = list.with_capacity(count)
     host.random(r, mut raw)
-    std.base64.encode_url(raw, false)
+    let mut text = string.new()
+    std.base64.encode_url(mut text, raw, false)
+    text
 }
 
 /// Keep the cookie outside the recorded transaction. Only the registration

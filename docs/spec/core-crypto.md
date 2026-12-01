@@ -239,8 +239,8 @@ claimed. The kernel is RustCrypto `argon2` 0.6.0 with `Algorithm::Argon2id`,
 `Malformed` and `Argon2(Argon2Error)`.
 
 ```hirsel
-fn hash(password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[String, std.argon2.PhcError] {
-  std.argon2.hash(password, salt, cost)
+fn hash(mut out: String, password: Bytes, salt: Bytes, cost: Argon2Cost) -> Result[(), std.argon2.PhcError] {
+  std.argon2.hash(mut out, password, salt, cost)
 }
 fn verify(password: Bytes, phc: Bytes) -> Result[bool, std.argon2.PhcError] {
   std.argon2.verify(password, phc)

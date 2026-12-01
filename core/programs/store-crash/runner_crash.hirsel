@@ -334,7 +334,8 @@ fn secret_client(take d: SecretClient) -> String waits {
 pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net) -> Result[
     (), Exit] waits {
     let encoded = option.unwrap(args.get(argv, 0u64))
-    let token = option.unwrap(std.base64.decode(string.as_bytes(encoded)))
+    let mut token: Bytes = list.new()
+    assert(std.base64.decode(mut token, string.as_bytes(encoded)))
     let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
     result.unwrap(install_data(mut db))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)

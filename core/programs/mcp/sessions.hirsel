@@ -70,7 +70,8 @@ fn create(table: Table, mut rows: List[Session], version: String, principal: Byt
     }
     let mut raw: Bytes = list.with_capacity(24)
     host.random(table.random, mut raw)
-    let id = std.base64.encode_url(raw, false)
+    let mut id = string.new()
+    std.base64.encode_url(mut id, raw, false)
     if let Some(_) = find(rows, id) {
         return None
     }

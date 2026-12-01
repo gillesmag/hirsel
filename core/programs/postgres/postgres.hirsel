@@ -659,7 +659,8 @@ fn connect_with(net: Net, tls_trust: Trust, config: Config, mode: TlsMode) -> Re
     let session = secure(net, take socket, address, config.host, tls_trust, until, mode)?
     let mut entropy: Bytes = list.with_capacity(18)
     host.random(config.random, mut entropy)
-    let nonce = std.base64.encode_string(entropy)
+    let mut nonce = string.new()
+    std.base64.encode(mut nonce, entropy)
     login(take session, config.user, config.database, config.password, string.as_bytes(nonce),
         until)
 }

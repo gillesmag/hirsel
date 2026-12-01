@@ -860,7 +860,7 @@ fn subject_law_http(d: HttpLawDrive, addr: Addr) waits {
         list.push(mut key, int.narrow(size))
         list.append(mut key, list.slice(token, 1u64, size + 1u64))
         let mut caller_header: Bytes = list.new()
-        std.base64.encode(key, mut caller_header)
+        std.base64.encode_bytes(mut caller_header, key)
         let auth = http_law_post(d.net, d.clock, addr, "/generated", token, stream, 0u64, body,
             1000u32)
         let expected = http_law_post_with_caller(d.net, d.clock, addr, "/generated", if size <=

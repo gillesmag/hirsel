@@ -383,7 +383,8 @@ fn http_check_caller(req: std.http.Request, caller: Caller) -> HttpCallerCheck {
     if list.len(raw) > 344u64 {
         return BadCaller
     }
-    let Some(expected) = std.base64.decode(raw) else {
+    let mut expected: Bytes = list.new()
+    if !std.base64.decode(mut expected, raw) {
         return BadCaller
     }
     let n = list.len(expected)

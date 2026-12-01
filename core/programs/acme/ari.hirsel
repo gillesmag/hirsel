@@ -87,9 +87,10 @@ pub fn certificate_id(der: Bytes) -> Option[String] {
     let mut inside = wrapper.start
     let extensions = element(der, mut inside, wrapper.end, 0x30)?
     let key = authority_key(der, extensions)?
-    let mut out = std.base64.encode_url(list.slice(der, key.start, key.end), false)
+    let mut out = string.new()
+    std.base64.encode_url(mut out, list.slice(der, key.start, key.end), false)
     string.push(mut out, ".")
-    string.push(mut out, std.base64.encode_url(list.slice(der, serial.start, serial.end), false))
+    std.base64.encode_url(mut out, list.slice(der, serial.start, serial.end), false)
     Some(take out)
 }
 

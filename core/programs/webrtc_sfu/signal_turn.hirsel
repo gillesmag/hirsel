@@ -164,9 +164,9 @@ pub fn mint_session(master: Secret, r: Random, subject: Bytes, now_unix_s: u64, 
     let mut raw: Bytes = list.with_capacity(24)
     host.random(r, mut raw)
     let mut ufrag: Bytes = list.with_capacity(8)
-    std.base64.encode(list.slice(raw, 0, 6), mut ufrag)
+    std.base64.encode_bytes(mut ufrag, list.slice(raw, 0, 6))
     let mut pwd: Bytes = list.with_capacity(24)
-    std.base64.encode(list.slice(raw, 6, 24), mut pwd)
+    std.base64.encode_bytes(mut pwd, list.slice(raw, 6, 24))
     Ok(SessionCredentials(ice_ufrag: take ufrag, ice_pwd: take pwd, turn_username: take username,
         turn_password: take password, expiry_unix_s: expiry))
 }

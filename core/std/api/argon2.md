@@ -1,6 +1,7 @@
 # Argon2id password hashing
 
-`argon2.hash(password, salt, cost)` returns a PHC string with a 32-byte tag.
+`argon2.hash(mut out, password, salt, cost)` appends a PHC string with a 32-byte tag.
+An error leaves `out` unchanged.
 Supply a fresh random salt, typically 16 bytes from `host.random`. Use
 `argon2.recommended()` for the RFC 9106 profile of 64 MiB, three passes and
 four lanes.

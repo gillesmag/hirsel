@@ -469,7 +469,7 @@ is core's plain record `{ steps: u64 }`. A loop limit
   or a zero-width element requires no fill work.
 
   Empty input takes only the weight. A core function whose body performs operations of the
-  table takes their work steps as well as its own row's: `string.encode_base64` takes the
+  table takes their work steps as well as its own row's: `string.push_base64` takes the
   base64 row over its input and the copy row over the bytes it appends. The encoder charges
   the input before changing the destination. Its scalar and vector passes share one
   advancing cursor through that input. `string.from_utf8`

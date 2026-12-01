@@ -1,7 +1,8 @@
 // AR2. phc-winner-argon2 src/test.c, f57e61e19229e23c4445b85494dbf7c07de721cb.
 fn phc_case(password: Bytes, m: u32, t: u32, p: u32, expected: String) -> bool {
     let cost = Argon2Cost(memory_kib: m, passes: t, lanes: p)
-    let Ok(encoded) = argon2.hash(password, b"somesalt", cost) else {
+    let mut encoded = string.new()
+    let Ok(()) = argon2.hash(mut encoded, password, b"somesalt", cost) else {
         return false
     }
     let phc = string.as_bytes(expected)

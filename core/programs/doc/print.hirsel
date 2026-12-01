@@ -133,7 +133,7 @@ fn print_json(v: DocView, profile: Profile, mut sink: Output) -> Result[(), Json
             extended_prefix(mut sink, profile, "bytes")
             sink.size += ((list.len(raw) + 2) / 3) * 4
             if !sink.counting {
-                std.base64.encode(raw, mut sink.data)
+                std.base64.encode_bytes(mut sink.data, raw)
             }
             extended_suffix(mut sink, profile)
         },

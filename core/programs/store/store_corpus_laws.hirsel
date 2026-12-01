@@ -364,7 +364,8 @@ pub fn corpus_freeze_main(dir_out: Dir, bucket_out: Dir, meta_out: Dir, c: Clock
 }
 
 fn corpus_decode_b64(encoded: Bytes) -> Bytes {
-    let Some(take data) = std.base64.decode(encoded) else {
+    let mut data: Bytes = list.new()
+    if !std.base64.decode(mut data, encoded) {
         fail("invalid frozen corpus base64")
     }
     take data

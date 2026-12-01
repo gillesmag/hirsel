@@ -472,7 +472,7 @@ pub fn token(f: Failure, mut out: String) {
     for index in f.tape {
         put_uleb(mut data, index)
     }
-    string.push(mut out, base64.encode_string(data))
+    base64.encode(mut out, data)
 }
 
 pub fn report(f: Failure, mut out: String) {
@@ -569,8 +569,8 @@ fn read_uleb(data: Bytes, mut at: u64) -> Option[u64] {
 }
 
 fn replay_tape(text: String) -> List[u64] {
-    let decoded = base64.decode(string.as_bytes(text))
-    let Some(take data) = take decoded else {
+    let mut data: Bytes = list.new()
+    if !base64.decode(mut data, string.as_bytes(text)) {
         bad_replay(0)
     }
     if list.len(data) < 3 || data[0] != 1 || data[1] != 0 {

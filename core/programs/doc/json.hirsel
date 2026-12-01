@@ -123,7 +123,8 @@ fn json_number(mut state: Ingest, s: String) -> Result[(), JsonError] {
 
 fn tagged_scalar(mut b: Builder, name: String, text: String) -> Result[(), JsonError] {
     if name == "$bytes" {
-        let Some(take raw) = std.base64.decode(string.as_bytes(text)) else {
+        let mut raw: Bytes = list.new()
+        if !std.base64.decode(mut raw, string.as_bytes(text)) {
             return Error(BadTag)
         }
         binary(mut b, raw)

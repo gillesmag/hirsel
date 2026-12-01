@@ -343,7 +343,8 @@ pub fn read_meta(head: http_client.ResponseHead, size: u64) -> Result[object.Met
         out.put_id = decode_id(value)
     }
     if let Some(value) = header(head, "x-amz-checksum-crc64nvme") {
-        if let Some(raw) = base64.decode(value) {
+        let mut raw: Bytes = list.new()
+        if base64.decode(mut raw, value) {
             if list.len(raw) == 8 {
                 let mut n = 0u64
                 for b in raw {

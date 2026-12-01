@@ -185,7 +185,7 @@ fn restore_write_foundation(private_dir: Dir, to: Dir, child: StoreId, point: Re
 fn restore_work_name(origin: manifest.RestoreOrigin) -> Result[String, DeployError] {
     let body = deploy_result(failure_result_from_rep(manifest.restore_origin_payload(origin)))?
     let mut name = string.from("r-")
-    string.push(mut name, std.base64.encode_url(body, false))
+    std.base64.encode_url(mut name, body, false)
     Ok(take name)
 }
 
@@ -206,7 +206,8 @@ fn restore_pending_origin(d: Dir) -> Result[Option[manifest.RestoreOrigin], Erro
             pos = start + int.widen(size)
             if pos - start == 2u64 + (4u64 * manifest.RESTORE_ORIGIN_PAYLOAD + 2) / 3 && list.slice(
                 raw, start, start + 2) == b"r-" {
-                if let Some(body) = std.base64.decode_url(list.slice(raw, start + 2, pos), false) {
+                let mut body: Bytes = list.new()
+                if std.base64.decode_url(mut body, list.slice(raw, start + 2, pos), false) {
                     if let Some(saved) = manifest.restore_origin_from_payload(body) {
                         return Ok(Some(saved))
                     }

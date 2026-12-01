@@ -10,7 +10,9 @@ fn unhex(s: String) -> Bytes {
 }
 
 fn b64(s: String) -> Bytes {
-    option.unwrap(base64.decode_url(string.as_bytes(s), false))
+    let mut out: Bytes = list.new()
+    assert(base64.decode_url(mut out, string.as_bytes(s), false))
+    out
 }
 
 fn seal(take b: Bytes, uses: String) -> Secret {
@@ -95,16 +97,17 @@ fn rules(now: u64, leeway: u64, take iss: Option[String], take aud: Option[Strin
 // A token whose header and payload are header_json and payload_json, and
 // whose signature is HMAC-SHA256 under mac_key: what an attacker can make.
 fn forged(header_json: String, payload_json: String, mac_key: Bytes) -> String {
-    let mut t = base64.encode_url(string.as_bytes(header_json), false)
+    let mut t = string.new()
+    base64.encode_url(mut t, string.as_bytes(header_json), false)
     string.push(mut t, ".")
-    string.push(mut t, base64.encode_url(string.as_bytes(payload_json), false))
+    base64.encode_url(mut t, string.as_bytes(payload_json), false)
     let tag = hmac.sha256(mac_key, string.as_bytes(t))
     let mut sig: Bytes = list.with_capacity(32)
     for x in tag {
         list.push(mut sig, x)
     }
     string.push(mut t, ".")
-    string.push(mut t, base64.encode_url(sig, false))
+    base64.encode_url(mut t, sig, false)
     t
 }
 
@@ -289,7 +292,8 @@ fn jwt_law() -> u64 {
         _ => return 12,
     }
     // 13. alg "none" with an empty signature: no Alg names it.
-    let mut none = base64.encode_url(string.as_bytes("{\"alg\":\"none\"}"), false)
+    let mut none = string.new()
+    base64.encode_url(mut none, string.as_bytes("{\"alg\":\"none\"}"), false)
     string.push(mut none, ".")
     string.push(mut none, A1_PAYLOAD)
     string.push(mut none, ".")
@@ -389,7 +393,7 @@ fn small_order_key(x: Bytes) -> bool {
         _ => return false,
     }
     let mut text = string.from("{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"")
-    string.push(mut text, base64.encode_url(x, false))
+    base64.encode_url(mut text, x, false)
     string.push(mut text, "\"}")
     match jwt.jwk(text) {
         Error(BadKey) => true,
@@ -785,7 +789,9 @@ fn reviewed_jwt_tagged(token: String) -> bool {
     for x in tag {
         list.push(mut mac, x)
     }
-    string.slice(token, second + 1, string.byte_len(token)) == base64.encode_url(mac, false)
+    let mut expected = string.new()
+    base64.encode_url(mut expected, mac, false)
+    string.slice(token, second + 1, string.byte_len(token)) == expected
 }
 
 fn reviewed_jwt_shown(t: jwt.Jwt) -> String {

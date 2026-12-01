@@ -228,9 +228,9 @@ fn a_program_over_a_separate_std_records_what_it_records_whole() {
 fn a_published_release_binds_its_computed_constants() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"pub fn main(out: Stdout) -> Result[(), Exit] {
-    let decoded = match std.base64.decode(string.as_bytes("aGVsbG8sIEhpcnNlbA==")) {
-        Some(take decoded) => take decoded,
-        None => return Error(Exit(status: 2u8)),
+    let mut decoded: Bytes = list.new()
+    if !std.base64.decode(mut decoded, string.as_bytes("aGVsbG8sIEhpcnNlbA==")) {
+        return Error(Exit(status: 2u8))
     }
     let mut line = match string.from_utf8(take decoded) {
         Ok(take line) => take line,

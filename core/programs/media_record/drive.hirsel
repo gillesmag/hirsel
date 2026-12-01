@@ -10,7 +10,8 @@ type Fixture {
 
 fn add(mut xs: List[Fixture], keys: Bytes, encoded: Bytes) {
     let key = keys[list.len(xs)] == 49
-    let Some(take data) = std.base64.decode(encoded) else {
+    let mut data: Bytes = list.new()
+    if !std.base64.decode(mut data, encoded) {
         fail("invalid fixture base64")
     }
     list.push(mut xs, Fixture(key: key, data: take data))

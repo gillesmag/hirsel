@@ -35,12 +35,6 @@ pub fn view_utf8(b: Bytes) -> Option[View[String]] in b noalloc {
     }
 }
 
-// The encoder writes only RFC 4648 alphabet bytes and '=' padding.
-pub fn encode_base64(b: Bytes) -> String {
-    let mut out: Bytes = list.new()
-    append_base64_bytes(b, mut out)
-    of_bytes(take out)
-}
 
 const ALPHABET: Inline[u8, 64] =[b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J', b'K',
     b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z', b'a',
@@ -76,19 +70,47 @@ fn encode_base64_triple(b: Bytes, mut out: Bytes, src: u64, dst: u64) {
 pub fn append_base64_bytes(b: Bytes, mut out: Bytes) {
     let n = list.len(b)
     work_steps(3, n)
-    let mut src: u64 = 0
     if n == 0 {
         return
     }
-    let tail = n % 3
-    let size = (n / 3 + if tail == 0 {
+    let size = base64_len(n)
+    list.reserve(mut out, size)
+    work_steps(5, size)
+    write_base64(b, mut out, size)
+}
+
+/// Appends the same encoding to text. O(n). A refusal leaves s unchanged.
+/// Ex: `let mut text = string.new(); string.push_base64(mut text, b)`.
+pub fn push_base64(mut s: String, b: Bytes) {
+    let n = list.len(b)
+    work_steps(3, n)
+    if n == 0 {
+        return
+    }
+    let size = base64_len(n)
+    reserve(mut s, size)
+    work_steps(5, size)
+    // With size spare bytes s owns its storage, and the encoder writes only ASCII.
+    let owned = replace(mut s, string.new())
+    let mut out = to_bytes(take owned)
+    write_base64(b, mut out, size)
+    s = of_bytes(take out)
+}
+
+fn base64_len(n: u64) -> u64 {
+    (n / 3 + if n % 3 == 0 {
         0
     } else {
         1
     }) * 4
+}
+
+// out has size spare bytes; every failure point is behind the caller's reservation and charges.
+fn write_base64(b: Bytes, mut out: Bytes, size: u64) {
+    let n = list.len(b)
+    let tail = n % 3
+    let mut src: u64 = 0
     let mut dst = list.len(out)
-    list.reserve(mut out, size)
-    work_steps(5, size)
     let out_len = int.wrapping_add(dst, size)
     let scalar_end = int.saturating_sub(n, 2)
     if n >= 34 {

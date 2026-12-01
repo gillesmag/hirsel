@@ -80,7 +80,9 @@ pub fn columns_drop(n: u64) -> u64 {
 }
 pub fn argon2_hash_len() -> u64 {
     let cost = Argon2Cost(memory_kib: 8, passes: 1, lanes: 1)
-    string.byte_len(result.unwrap(std.argon2.hash(b"pass", b"saltsalt", cost)))
+    let mut phc = string.new()
+    result.unwrap(std.argon2.hash(mut phc, b"pass", b"saltsalt", cost))
+    string.byte_len(phc)
 }
 pub fn ed25519_bad() -> bool {
     ed25519.verify(b"", b"msg", b"")

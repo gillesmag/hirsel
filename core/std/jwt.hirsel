@@ -367,10 +367,11 @@ fn parse_header(text: String) -> Result[Header, Error] {
 }
 
 fn decode_segment(token: String, lo: u64, hi: u64) -> Result[Bytes, Error] {
-    match base64.decode_url(string.as_bytes(string.slice(token, lo, hi)), false) {
-        Some(take b) => Ok(take b),
-        None => Error(Malformed(Encoding)),
+    let mut b: Bytes = list.new()
+    if !base64.decode_url(mut b, string.as_bytes(string.slice(token, lo, hi)), false) {
+        return Error(Malformed(Encoding))
     }
+    Ok(take b)
 }
 
 fn utf8(take b: Bytes) -> Result[String, Error] {
@@ -720,13 +721,14 @@ pub fn sign_jws(s: Signer, header: String, payload: Bytes) -> Result[String, Err
     if parsed.alg != s.alg {
         return Error(WrongKey)
     }
-    let mut token = base64.encode_url(string.as_bytes(header), false)
+    let mut token = string.new()
+    base64.encode_url(mut token, string.as_bytes(header), false)
     string.push(mut token, ".")
-    string.push(mut token, base64.encode_url(payload, false))
+    base64.encode_url(mut token, payload, false)
     let sig = sign_bytes(s, string.as_bytes(token))?
     check_token_size(header_len, payload_len, list.len(sig))?
     string.push(mut token, ".")
-    string.push(mut token, base64.encode_url(sig, false))
+    base64.encode_url(mut token, sig, false)
     Ok(take token)
 }
 
@@ -819,9 +821,12 @@ fn read_jwk_seen(s: String, mut c: json.Cursor) -> Result[JwkSeen, json.Error] {
 
 fn member(m: Option[String]) -> Result[Bytes, Error] {
     match view m {
-        Some(text) => match base64.decode_url(string.as_bytes(text), false) {
-            Some(take b) => Ok(take b),
-            None => Error(BadKey),
+        Some(text) => {
+            let mut b: Bytes = list.new()
+            if !base64.decode_url(mut b, string.as_bytes(text), false) {
+                return Error(BadKey)
+            }
+            Ok(take b)
         },
         None => Error(BadKey),
     }

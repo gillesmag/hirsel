@@ -115,7 +115,8 @@ fn read_block(bundle: Bytes, mut at: u64, label: Label, max_der: u64) -> Result[
             list.push(mut encoded, byte)
         }
     }
-    let Some(take der) = base64.decode(encoded) else {
+    let mut der: Bytes = list.new()
+    if !base64.decode(mut der, encoded) {
         return Error(InvalidPem)
     }
     Ok(Block(label, der: take der))
@@ -183,7 +184,7 @@ pub fn write(mut out: Bytes, label: Label, der: Bytes, max_bytes: u64) -> Result
     while at < n {
         let end = at + order.min(n - at, 48)
         list.clear(mut encoded)
-        base64.encode(list.slice(der, at, end), mut encoded)
+        base64.encode_bytes(mut encoded, list.slice(der, at, end))
         list.append(mut out, encoded)
         list.push(mut out, b'\n')
         at = end

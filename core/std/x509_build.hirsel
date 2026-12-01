@@ -145,9 +145,10 @@ fn extension(mut out: Bytes, oid: Bytes, critical: bool, value: Bytes) {
     field(mut out, 0x30, body)
 }
 
-// RFC 5280 §4.2.1.2 method (1): SHA-1 over the subjectPublicKey bits.
-fn key_id(public: Bytes) -> Bytes {
-    sha1.hash(public)
+// RFC 5280 §4.2.1.2 method (1): SHA-1 over the subjectPublicKey bits, as a tag field.
+fn key_id(mut out: Bytes, tag: u8, public: Bytes) {
+    let id = sha1.hash(public)
+    field(mut out, tag, bytebuf.view_inline(id, 0, 20))
 }
 
 fn checked_times(serial: u64, public: Bytes, common_name: String, not_before: time.Timestamp,
@@ -231,7 +232,7 @@ pub fn ca_p256(mut out: Bytes, issuer: Issuer, r: Random, serial: u64,
     extension(mut extensions, b"\x55\x1d\x13", true, b"\x30\x03\x01\x01\xff")
     extension(mut extensions, b"\x55\x1d\x0f", true, b"\x03\x02\x01\x06")
     let mut ski: Bytes = list.with_capacity(22)
-    field(mut ski, 0x04, key_id(issuer.public))
+    key_id(mut ski, 0x04, issuer.public)
     extension(mut extensions, b"\x55\x1d\x0e", false, ski)
     let owner = name(issuer.common_name)
     let body = tbs(issuer.public, serial, owner, owner, start, end, extensions)
@@ -327,10 +328,10 @@ pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, seria
         b"\x30\x0a\x06\x08\x2b\x06\x01\x05\x05\x07\x03\x01")
     extension(mut extensions, b"\x55\x1d\x11", false, alternatives)
     let mut ski: Bytes = list.with_capacity(22)
-    field(mut ski, 0x04, key_id(public))
+    key_id(mut ski, 0x04, public)
     extension(mut extensions, b"\x55\x1d\x0e", false, ski)
     let mut identifier: Bytes = list.with_capacity(22)
-    field(mut identifier, 0x80, key_id(issuer.public))
+    key_id(mut identifier, 0x80, issuer.public)
     let mut aki: Bytes = list.with_capacity(24)
     field(mut aki, 0x30, identifier)
     extension(mut extensions, b"\x55\x1d\x23", false, aki)

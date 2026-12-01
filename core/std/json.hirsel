@@ -1799,12 +1799,12 @@ fn read_base64(s: String, mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedE
     let start = d.pos
     let mut input = text_input(s)
     let text = typed_string(mut input, false, mut d)?
-    let Some(decoded) = base64.decode(string.as_bytes(text)) else {
+    let mut decoded: Bytes = list.new()
+    if !base64.decode(mut decoded, string.as_bytes(text)) {
         return Error(typed_input_issue(s, d, start, InvalidBase64))
     }
     put_typed_count(list.len(decoded), mut out)?
-    list.append(mut out, decoded)
-    Ok(())
+    Ok(list.append(mut out, decoded))
 }
 
 fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth: u64,

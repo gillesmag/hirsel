@@ -68,7 +68,8 @@ fn webhook_law_signature(key: Secret, data: Bytes, signatures: Bytes) -> bool {
         }
         let entry = list.slice(signatures, offset, end)
         if list.starts_with_at(entry, 0, b"v1,") {
-            if let Some(tag) = std.base64.decode(list.slice(entry, 3, list.len(entry))) {
+            let mut tag: Bytes = list.new()
+            if std.base64.decode(mut tag, list.slice(entry, 3, list.len(entry))) {
                 match secret.verify_hmac_sha256(key, data, tag) {
                     Ok(true) => return true,
                     Ok(false) => (),
@@ -300,7 +301,8 @@ fn webhook_law_history(take job: WebhookLawHistory) waits {
     let (trace, observed): (Sender[WebhookLawEvent], Receiver[WebhookLawEvent]) = channel.new(32)
     let (claim_clock, take freshness_hand) = provide.clock(0u64, WEBHOOK_TIME)
     let mut freshness = take freshness_hand
-    let raw = option.unwrap(std.base64.decode(b"MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"))
+    let mut raw: Bytes = list.new()
+    assert(std.base64.decode(mut raw, b"MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"))
     let key = result.unwrap(secret.seal(take raw, "verify"))
     let github_key = result.unwrap(secret.seal(b"It's a Secret to Everybody", "verify"))
     let mode = latest.new(arc.new(WebhookMintMode(refuse: false)))

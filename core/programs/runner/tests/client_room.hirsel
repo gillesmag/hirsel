@@ -114,7 +114,8 @@ fn room_status_parts(out: Stdout) waits {
     let mut wire_bytes: Bytes = list.new()
     let frame_codec: std.codec.Codec[Frame] = std.codec.of()
     result.unwrap(std.codec.encode(frame_codec, frame, mut wire_bytes))
-    let mut line = std.base64.encode_string(wire_bytes)
+    let mut line = string.new()
+    std.base64.encode(mut line, wire_bytes)
     string.push(mut line, "\n")
     result.unwrap(stdout.write(out, line))
 }

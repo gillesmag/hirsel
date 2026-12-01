@@ -176,9 +176,9 @@ fn is_token(text: String) -> bool {
 // "jwk" header value and the RFC 7638 thumbprint input.
 fn push_jwk(mut out: String, public: Bytes) {
     string.push(mut out, "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"")
-    string.push(mut out, std.base64.encode_url(list.slice(public, 1, 33), false))
+    std.base64.encode_url(mut out, list.slice(public, 1, 33), false)
     string.push(mut out, "\",\"y\":\"")
-    string.push(mut out, std.base64.encode_url(list.slice(public, 33, 65), false))
+    std.base64.encode_url(mut out, list.slice(public, 33, 65), false)
     string.push(mut out, "\"}")
 }
 
@@ -196,7 +196,9 @@ pub fn thumbprint(public: Bytes) -> Option[String] {
     }
     let mut jwk = string.new()
     push_jwk(mut jwk, public)
-    Some(std.base64.encode_url(digest(string.as_bytes(jwk)), false))
+    let mut print = string.new()
+    std.base64.encode_url(mut print, digest(string.as_bytes(jwk)), false)
+    Some(take print)
 }
 
 // RFC 8555 section 8.1: token || '.' || base64url(thumbprint).
@@ -211,8 +213,9 @@ fn prove(challenge: Challenge, name: String, token: String, print: String) -> Pr
         Dns01 => {
             let mut record = string.from("_acme-challenge.")
             string.push(mut record, name)
-            DnsRecord(name: take record, value: std.base64.encode_url(digest(string.as_bytes(
-                authorization)), false))
+            let mut value = string.new()
+            std.base64.encode_url(mut value, digest(string.as_bytes(authorization)), false)
+            DnsRecord(name: take record, value: take value)
         },
     }
 }
@@ -361,7 +364,7 @@ pub fn request(o: Order, k: Key, r: Random) -> Result[Request, Error] {
         },
         Finalize => {
             let mut payload = string.from("{\"csr\":\"")
-            string.push(mut payload, std.base64.encode_url(o.csr, false))
+            std.base64.encode_url(mut payload, o.csr, false)
             string.push(mut payload, "\"}")
             post_to(o, k, r, o.finalize, OrderObject, payload)
         },

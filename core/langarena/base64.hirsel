@@ -1,13 +1,16 @@
 // kostya/LangArena 3c9f84d benchmarks/base64_{encode,decode}.rs.
 fn encode(s: String) -> Result[String, helper.Error] {
-    Ok(std.base64.encode_string(string.as_bytes(s)))
+    let mut text = string.new()
+    std.base64.encode(mut text, string.as_bytes(s))
+    Ok(take text)
 }
 
 fn decode(s: String) -> Result[Bytes, helper.Error] {
-    match std.base64.decode(string.as_bytes(s)) {
-        Some(take decoded) => Ok(take decoded),
-        None => Error(Config),
+    let mut decoded: Bytes = list.new()
+    if !std.base64.decode(mut decoded, string.as_bytes(s)) {
+        return Error(Config)
     }
+    Ok(take decoded)
 }
 
 fn prefix(mut message: String, s: String) -> Result[(), helper.Error] {
