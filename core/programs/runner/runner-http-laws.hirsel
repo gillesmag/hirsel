@@ -404,7 +404,44 @@ type HttpLawReply {
     retry_after: Option[u64],
     body: Bytes,
     dedup_until: Option[Bytes],
-    refused: Option[Bytes]
+    refused: Option[Bytes],
+    position: Option[Bytes],
+    served: bool
+}
+
+// The Store every HTTP law publisher stands for: B-13 positions carry it.
+fn http_law_store() -> store.StoreId {
+    store.StoreId(hi: 1u64, lo: 2u64)
+}
+
+/// B-13 position text built from the spec's layout: store hi, store lo, branch 0, version,
+/// little-endian, unpadded base64url. `test_l_op` pins one value to a hand-derived literal.
+fn http_law_position(version: u64) -> Bytes {
+    let mut raw: Bytes = list.new()
+    std.codec.put_u64(1u64, mut raw)
+    std.codec.put_u64(2u64, mut raw)
+    std.codec.put_u32(0u32, mut raw)
+    std.codec.put_u64(version, mut raw)
+    let mut text = string.new()
+    std.base64.encode_url(mut text, raw, false)
+    string.into_bytes(take text)
+}
+
+// The version of a law-store position, read back by the spec's layout.
+fn http_law_position_version(text: Bytes) -> u64 {
+    let mut raw: Bytes = list.new()
+    if !std.base64.decode_url(mut raw, text, false) {
+        fail("HTTP law position is not base64url")
+    }
+    let mut at = 0u64
+    let hi = result.unwrap(std.codec.take_u64(raw, mut at))
+    let lo = result.unwrap(std.codec.take_u64(raw, mut at))
+    let branch = result.unwrap(std.codec.take_u32(raw, mut at))
+    let version = result.unwrap(std.codec.take_u64(raw, mut at))
+    if list.len(raw) != 28u64 || hi != 1u64 || lo != 2u64 || branch != 0u32 {
+        fail("B-13 position is not a law-store main-branch position")
+    }
+    version
 }
 
 fn http_law_post(n: Net, clock: Clock, addr: Addr, path: String, credential: Bytes,
@@ -422,6 +459,14 @@ fn http_law_post_with_caller(n: Net, clock: Clock, addr: Addr, path: String, cre
 fn http_law_request(method: String, n: Net, clock: Clock, addr: Addr, path: String,
     credential: Bytes, stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32,
     expected: Option[String]) -> HttpLawReply waits {
+    http_law_request_with(method, n, clock, addr, path, credential, stream, p, data, deadline_ms,
+        expected, b"")
+}
+
+// `fields` is zero or more whole header lines, each ending in CRLF.
+fn http_law_request_with(method: String, n: Net, clock: Clock, addr: Addr, path: String,
+    credential: Bytes, stream: store.StreamId, p: u64, data: Bytes, deadline_ms: u32,
+    expected: Option[String], fields: Bytes) -> HttpLawReply waits {
     let mut head = string.from(method)
     string.push(mut head,
         " \(path) HTTP/1.1\r\nHost: a\r\nConnection: close\r\nIdempotency-Key: \"\(stream.t:016x)\(stream.n:016x).\(p)")
@@ -433,7 +478,9 @@ fn http_law_request(method: String, n: Net, clock: Clock, addr: Addr, path: Stri
         list.append(mut request, b"\r\nHirsel-Expected-Caller: ")
         list.append(mut request, string.as_bytes(encoded_caller))
     }
-    list.append(mut request, b"\r\nContent-Type: application/json\r\n\r\n")
+    list.append(mut request, b"\r\n")
+    list.append(mut request, fields)
+    list.append(mut request, b"Content-Type: application/json\r\n\r\n")
     list.append(mut request, data)
     http_law_exchange(n, clock, addr, request)
 }
@@ -464,6 +511,8 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
     let mut retry_after: Option[u64] = None
     let mut dedup_until: Option[Bytes] = None
     let mut marker: Option[Bytes] = None
+    let mut position: Option[Bytes] = None
+    let mut served = false
     for field in parsed.fields {
         let name = list.slice(received, field.name.start, field.name.end)
         if std.http1.equal_ascii(name, b"Idempotent-Replayed") {
@@ -479,6 +528,13 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
             dedup_until = Some(std.http.copy_bytes(list.slice(received, field.value.start,
                 field.value.end)))
         }
+        if std.http1.equal_ascii(name, b"Hirsel-Served") {
+            served = list.slice(received, field.value.start, field.value.end) == b"holder"
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Position") {
+            position = Some(std.http.copy_bytes(list.slice(received, field.value.start,
+                field.value.end)))
+        }
         if std.http1.equal_ascii(name, b"Hirsel-Refused") {
             marker = Some(std.http.copy_bytes(list.slice(received, field.value.start,
                 field.value.end)))
@@ -492,7 +548,7 @@ fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLa
     }
     HttpLawReply(status: parsed.status, outcome: take decoded, replayed: replayed,
         committed: committed, retry_after: retry_after, body: std.http.copy_bytes(payload),
-        dedup_until: take dedup_until, refused: take marker)
+        dedup_until: take dedup_until, refused: take marker, position: take position, served)
 }
 
 type HttpLawCase: key + send = RawParity | RawRefusals | GeneratedParity | BindCodes

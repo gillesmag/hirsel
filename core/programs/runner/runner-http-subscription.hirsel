@@ -10,17 +10,157 @@ pub opaque resource type HttpReadAccess: send {
     frame_limit: u64,
     read_bytes: u64,
     err: Stderr,
+    // The Store whose main branch the publisher serves; it makes every Hirsel-Position (B-13).
+    held: store.StoreId,
 } drop(access) {
     let _ = try_input(access.publisher, Drained)
 }
 
 pub fn http_read_access(to: PublisherPost, declarations: List[store.DeclaredCollection],
-    frame_limit: u64, read_bytes: u64, err: Stderr) -> HttpReadAccess {
+    frame_limit: u64, read_bytes: u64, err: Stderr, held: store.StoreId) -> HttpReadAccess {
     let mut tables: Map[u32, String] = map.new()
     for collection in declarations {
         http_table_label(mut tables, collection.id, collection.name)
     }
-    http_read_labels(to, take tables, frame_limit, read_bytes, err)
+    http_read_labels(to, take tables, frame_limit, read_bytes, err, held)
+}
+
+fn http_reads_store(reads: Option[HttpReadAccess]) -> Option[store.StoreId] {
+    match view reads {
+        Some(access) => Some(access.held),
+        None => None,
+    }
+}
+
+const HTTP_POSITION_BYTES: u64 = 28
+
+/// B-13: unpadded base64url of store hi, store lo, branch and version, little-endian.
+fn http_position(held: store.StoreId, version: u64) -> String {
+    let mut raw: Bytes = list.with_capacity(HTTP_POSITION_BYTES)
+    std.codec.put_u64(held.hi, mut raw)
+    std.codec.put_u64(held.lo, mut raw)
+    std.codec.put_u32(0u32, mut raw)
+    std.codec.put_u64(version, mut raw)
+    let mut text = string.new()
+    std.base64.encode_url(mut text, raw, false)
+    take text
+}
+
+// Malformed text is Error. A well-formed position of another store or branch puts no bound (0).
+fn http_position_version(held: Option[store.StoreId], text: Bytes) -> Result[u64, ()] {
+    let mut raw: Bytes = list.with_capacity(HTTP_POSITION_BYTES)
+    if !std.base64.decode_url(mut raw, text, false) {
+        return Error(())
+    }
+    if list.len(raw) != HTTP_POSITION_BYTES {
+        return Error(())
+    }
+    let mut at = 0u64
+    let Ok(hi) = std.codec.take_u64(raw, mut at) else {
+        return Error(())
+    }
+    let Ok(lo) = std.codec.take_u64(raw, mut at) else {
+        return Error(())
+    }
+    let Ok(branch) = std.codec.take_u32(raw, mut at) else {
+        return Error(())
+    }
+    let Ok(version) = std.codec.take_u64(raw, mut at) else {
+        return Error(())
+    }
+    match held {
+        Some(id) if id.hi == hi && id.lo == lo && branch == 0u32 => Ok(version),
+        _ => Ok(0u64),
+    }
+}
+
+fn http_freshness_sent(req: std.http.Request) -> bool {
+    match std.http.field(req, b"hirsel-freshness") {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn http_decimal_ms(text: Bytes) -> bool {
+    let n = list.len(text)
+    if n == 0u64 || n > 20u64 {
+        return false
+    }
+    let mut value = 0u64
+    for byte in text {
+        if !int.is_ascii_digit(byte) {
+            return false
+        }
+        let digit: u64 = int.widen(byte - b'0')
+        let Some(scaled) = int.checked_mul(value, 10u64) else {
+            return false
+        }
+        let Some(next) = int.checked_add(scaled, digit) else {
+            return false
+        }
+        value = next
+    }
+    true
+}
+
+/// B-13: the version a read must reach. `primary`, `stale=<ms>` and an absent header put no
+/// bound on the holder; `at-least=<p>[,<p>]…` bounds it by the highest position of this store.
+fn http_freshness(req: std.http.Request, held: Option[store.StoreId]) -> Result[u64, ()] {
+    let Some(value) = std.http.field(req, b"hirsel-freshness") else {
+        return Ok(0u64)
+    }
+    if let Some(_) = std.http.field_at(req, b"hirsel-freshness", 1u64) {
+        return Error(())
+    }
+    if value == b"primary" {
+        return Ok(0u64)
+    }
+    let n = list.len(value)
+    if n > 6u64 && list.slice(value, 0u64, 6u64) == b"stale=" {
+        if http_decimal_ms(list.slice(value, 6u64, n)) {
+            return Ok(0u64)
+        }
+        return Error(())
+    }
+    if n <= 9u64 || list.slice(value, 0u64, 9u64) != b"at-least=" {
+        return Error(())
+    }
+    let mut limit = 0u64
+    let mut item = 9u64
+    for i in 9u64 .. n + 1u64 {
+        if i == n || value[i] == b',' {
+            if i == item {
+                return Error(())
+            }
+            let version = http_position_version(held, std.http.copy_bytes(list.slice(value, item,
+                i)))?
+            limit = std.order.max(limit, version)
+            item = i + 1u64
+        }
+    }
+    Ok(limit)
+}
+
+/// B-9: a Last-Event-ID that is a position of this store is a bookmark; anything else is ignored.
+fn http_last_event(req: std.http.Request, held: Option[store.StoreId]) -> u64 {
+    let Some(value) = std.http.field(req, b"last-event-id") else {
+        return 0u64
+    }
+    match http_position_version(held, std.http.copy_bytes(value)) {
+        Ok(version) => version,
+        Error(()) => 0u64,
+    }
+}
+
+fn http_freshness_refusal() -> Result[std.http.Response, std.http.HandlerError] {
+    http_reply(400u16, "{\"refused\":\"freshness\"}", false, None, false)
+}
+
+fn http_mark_served(mut reply: std.http.Response, held: store.StoreId, version: u64) -> Result[(),
+    std.http.ResponseError] {
+    let text = http_position(held, version)
+    std.http.header(mut reply, b"Hirsel-Position", std.http.copy_bytes(string.as_bytes(text)))?
+    std.http.header(mut reply, b"Hirsel-Served", b"holder")
 }
 
 fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
@@ -30,15 +170,15 @@ fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
 }
 
 fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limit: u64,
-    read_bytes: u64, err: Stderr) -> HttpReadAccess {
+    read_bytes: u64, err: Stderr, held: store.StoreId) -> HttpReadAccess {
     result.unwrap(HttpReadAccess(publisher: share_post(to), tables: arc.new(take tables),
-        frame_limit: frame_limit, read_bytes: read_bytes, err: err))
+        frame_limit: frame_limit, read_bytes: read_bytes, err: err, held))
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
     result.unwrap(HttpReadAccess(publisher: share_post(original.publisher), tables: arc.share(
         original.tables), frame_limit: original.frame_limit, read_bytes: original.read_bytes,
-        err: original.err))
+        err: original.err, held: original.held))
 }
 
 resource type HttpRetirement: send {
@@ -223,7 +363,7 @@ fn http_initial_frame(mut owner: HttpOwner, clock: Clock, tasks: Tasks, deadline
 
 fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpReadAccess,
     operation: HttpQueryPlan, take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    clock: Clock, tasks: Tasks, retry_s: u64) -> Result[std.http.Response,
+    clock: Clock, tasks: Tasks, retry_s: u64, at_least: u64) -> Result[std.http.Response,
     std.http.HandlerError] waits {
     let Some(take permit) = std.http.read_slot(resp, tasks) else {
         return http_refusal(Overloaded, retry_s)
@@ -239,20 +379,25 @@ fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpRe
     if let Ok(HttpOver(_, over)) = answer {
         http_over_log(access.err, std.http.path(req), over)
     }
-    let mut reply = http_read_reply(owner, operation, access.tables, take answer, retry_s)?
+    let mut reply = http_read_reply(owner, operation, access.tables, take answer, retry_s,
+        access.held, at_least)?
     let mark = replace(mut owner.retirement.mark, None)
     std.http.hold_read(mut reply, take permit, take mark)
     Ok(take reply)
 }
 
 fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u32, String]],
-    take answer: Result[HttpFrame, Refusal], retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+    take answer: Result[HttpFrame, Refusal], retry_s: u64, held: store.StoreId, at_least: u64) ->
+    Result[std.http.Response, std.http.HandlerError] {
     match take answer {
+        // The holder cannot reach a bound above its own position: a Reset (RUNNER-SPEC §16.3 R5).
+        Ok(HttpBatch(version, _)) if version < at_least => http_reset_reply(retry_s),
+        Ok(HttpEnded(version, _)) if version < at_least => http_reset_reply(retry_s),
         Ok(HttpBatch(version, take groups)) if groups[0u64].complete => {
             let mut initial = take groups
             list.truncate(mut initial, 1u64)
             let mut reply = http_batch_reply(operation, tables, version, take initial)?
+            http_mark_served(mut reply, held, version)?
             let Some(register) = view owner.round else {
                 return http_refusal(Overloaded, retry_s)
             }
@@ -261,6 +406,7 @@ fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u
         },
         Ok(HttpEnded(version, take outcome)) => {
             let mut reply = http_ended_reply(take outcome, retry_s)?
+            http_mark_served(mut reply, held, version)?
             let Some(register) = view owner.round else {
                 return http_refusal(Overloaded, retry_s)
             }
@@ -325,7 +471,9 @@ type HttpStreamSeed: codec + send {
     key: Bytes,
     arg: Bytes,
     budget: u64,
-    expires_at_ms: Option[u64]
+    expires_at_ms: Option[u64],
+    // B-9: the version the first complete group must reach (freshness and Last-Event-ID).
+    at_least: u64
 }
 
 fn http_stream_owner() {}
@@ -335,6 +483,7 @@ fn http_stream_offer(req: std.http.Request, take seed: HttpStreamSeed, render_by
     let mut stream = std.stream.spec_managed(req, seed, code.describe(http_stream_owner),
         render_bytes, take guard, seed.expires_at_ms)?
     std.stream.header(mut stream, b"Content-Type", b"text/event-stream")?
+    std.stream.header(mut stream, b"Hirsel-Served", b"holder")?
     Ok(take stream)
 }
 
@@ -348,6 +497,7 @@ type HttpStreamSite: send {
     outcome: Arc[std.json.JsonPlan],
     inbox_size: u64,
     routes: Arc[HttpRoutes],
+    held: store.StoreId,
 }
 
 pub type HttpHandoffBudget: send {
@@ -431,7 +581,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
         Some(HttpStreamSite(session: take session, publisher: share_post(reads.publisher),
             tables: arc.share(reads.tables), frame_limit: reads.frame_limit,
             read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(
-            outcome), inbox_size: inbox_size, routes: arc.share(plans)))
+            outcome), inbox_size: inbox_size, routes: arc.share(plans), held: reads.held))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
         HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
@@ -521,6 +671,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     let mut operation_index = 0u64
     let mut budget = 0u64
     let mut path: Bytes = list.new()
+    let mut at_least = 0u64
     let retry_s = site.routes.policy.refusal_retry_s
     let mut held = 0u64
     let mut sending = 0u64
@@ -613,10 +764,11 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             HttpStream(Staged(take packet, at)) if now < pre_head && http_stream_open(ending) => {
                 let HttpStreamSeed(route, path: take route_path, binding: selected,
                     caller: take caller, key: take key, arg: take arg, budget: limit,
-                    expires_at_ms: _) = result.unwrap(
+                    expires_at_ms: _, at_least: floor) = result.unwrap(
                     (std.stream.managed_state(packet, at) : Result[HttpStreamSeed,
                     std.codec.DecodeError]))
                 binding = selected
+                at_least = floor
                 operation_index = route - 1u64
                 budget = limit
                 path = take route_path
@@ -635,6 +787,10 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             FromRunner(take notice) if http_stream_open(ending) => {
                 if let Some(take frame) = http_frame(take notice) {
                     match take frame {
+                        // The holder cannot reach the bookmark: a Reset (RUNNER-SPEC §16.3 R5).
+                        HttpBatch(at, _) if lease == None && at < at_least => {
+                            ending = Some((end_at, EndWithFrame(HttpReset(at))))
+                        },
                         HttpBatch(at, take groups) => {
                             version = at
                             let mut charge = 0u64
@@ -793,7 +949,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 let HttpQueuedBatch(version: _, groups: take groups, charge) = list.remove(
                     mut batches, 0u64)
                 (http_sse_batch(spec, site.tables, at, take groups, initial,
-                    site.routes.policy.subscription_retry_ms), charge)
+                    site.routes.policy.subscription_retry_ms, site.held), charge)
             }
             match take rendered {
                 Ok(take item) => {

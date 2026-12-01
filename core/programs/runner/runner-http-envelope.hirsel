@@ -332,10 +332,15 @@ fn http_batch_reply(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], ver
 }
 
 fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], version: u64,
-    take groups: List[OwedGroup], initial: bool, retry_ms: u64) -> Result[HttpEventBody,
-    std.json.TypedWriteError] {
+    take groups: List[OwedGroup], initial: bool, retry_ms: u64, held: store.StoreId) -> Result[
+    HttpEventBody, std.json.TypedWriteError] {
     let plan = http_batch_plan(operation, tables)
-    let prefix = http_sse_prefix(initial, retry_ms)
+    // B-9: a state batch's id is its position; Event streams carry no id.
+    let id: Option[String] = match plan.event {
+        Some(_) => None,
+        None => Some(http_position(held, version)),
+    }
+    let prefix = http_sse_prefix(initial, retry_ms, id)
     let mut length = http_batch_size(plan, groups, version)?
     http_size_add(mut length, string.byte_len(prefix) + 2u64)?
     let body: std.http.BodyWriter = fn(mut out: Bytes, flush: scoped fn(Bytes) -> bool waits) ->
@@ -346,14 +351,18 @@ fn http_sse_batch(operation: HttpQueryPlan, tables: Arc[Map[u32, String]], versi
     Ok(HttpEventBody(length: length, retained: 0u64, body: take body))
 }
 
-fn http_sse_prefix(initial: bool, retry_ms: u64) -> String {
+fn http_sse_prefix(initial: bool, retry_ms: u64, id: Option[String]) -> String {
+    let mut prefix = string.new()
     if initial {
-        let mut first = string.from("retry: ")
-        string.push(mut first, "\(retry_ms)\n\nevent: batch\ndata: ")
-        take first
-    } else {
-        "event: batch\ndata: "
+        string.push(mut prefix, "retry: \(retry_ms)\n\n")
     }
+    if let Some(text) = id {
+        string.push(mut prefix, "id: ")
+        string.push(mut prefix, text)
+        string.push(mut prefix, "\n")
+    }
+    string.push(mut prefix, "event: batch\ndata: ")
+    take prefix
 }
 
 fn http_sse_reset(version: u64) -> std.stream.MeasuredEvent {

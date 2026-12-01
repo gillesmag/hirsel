@@ -2,7 +2,8 @@ import {ClientError, SubjectTooLong, type State} from './client-api.js';
 import {decimalU64, streamHex, type Caller, type HttpRequest, type StreamId, type StreamRecord} from './persistence.js';
 import type {Refusal} from './protocol/frame.js';
 
-export interface HttpReply { status: number; body: string; committed: boolean; replayed: boolean }
+// `position` is the opaque HTTP B-13 position of a committed write or a holder read.
+export interface HttpReply { status: number; body: string; committed: boolean; replayed: boolean; position?: string }
 export interface HttpAttempt extends HttpReply { refusal?: string; at?: bigint; retention?: bigint }
 export interface HttpOptions { url: string; fetch?: typeof fetch }
 export const authorization = (credential: Uint8Array | undefined) =>
@@ -26,6 +27,7 @@ export async function sendHttp(options: HttpOptions, credential: Uint8Array | un
   return {status: result.status, body: await result.text(),
     committed: result.headers.get('Idempotent-Outcome') === 'committed',
     replayed: result.headers.get('Idempotent-Replayed') === 'true',
+    position: result.headers.get('Hirsel-Position') ?? undefined,
     refusal: marker?.[2] === key ? marker[1] : undefined,
     at: decimalU64(result.headers.get('Hirsel-Now')),
     retention: decimalU64(result.headers.get('Hirsel-Retention'))};

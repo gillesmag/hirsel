@@ -139,7 +139,10 @@ fn http_json_reply(status: u16, take data: Bytes, offset: u64, plan: Arc[std.jso
 }
 
 fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: Mode,
-    expires: Option[u64]) -> Result[(), std.http.ResponseError] {
+    expires: Option[u64], position: Option[String]) -> Result[(), std.http.ResponseError] {
+    if let Some(text) = position {
+        std.http.header(mut reply, b"Hirsel-Position", std.http.copy_bytes(string.as_bytes(text)))?
+    }
     if mode == Keyed {
         let Some(at) = expires else {
             return Ok(())
@@ -156,9 +159,14 @@ fn http_mark_outcome(mut reply: std.http.Response, req: std.http.Request, mode: 
 }
 
 fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivered: RelayOutcome, retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
-    let RelayOutcome(payload: take payload, replayed: replayed, expires: expires) = take delivered
+    take delivered: RelayOutcome, held: Option[store.StoreId], retry_s: u64) -> Result[
+    std.http.Response, std.http.HandlerError] {
+    let RelayOutcome(payload: take payload, replayed: replayed, expires: expires, at: at) =
+        take delivered
+    let position = match (held, at) {
+        (Some(id), Some(version)) => Some(http_position(id, version)),
+        _ => None,
+    }
     let mut offset = 0u64
     let tag = std.codec.take_tag(payload, mut offset, 5u32) ?=> |_| StatusInvalid
     if tag == 0u32 {
@@ -183,7 +191,7 @@ fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std
             error_case
         }
         let mut reply = http_json_reply(status, take payload, offset, plan, root, replayed)?
-        http_mark_outcome(mut reply, req, binding.mode, expires)?
+        http_mark_outcome(mut reply, req, binding.mode, expires, position)?
         return Ok(take reply)
     }
     let co: std.codec.Codec[Outcome] = std.codec.of()
@@ -192,7 +200,7 @@ fn http_render_stream(req: std.http.Request, binding: HttpBinding, plan: Arc[std
         Returned(_) => fail("Returned is rendered from relay backing"),
         Failed(detail) => {
             let mut reply = http_fault(detail, replayed)?
-            http_mark_outcome(mut reply, req, binding.mode, expires)?
+            http_mark_outcome(mut reply, req, binding.mode, expires, position)?
             Ok(take reply)
         },
         Refused(take why) => http_refused_attempt(req, take why, retry_s),
@@ -223,10 +231,11 @@ fn http_refused_attempt(req: std.http.Request, take why: Refusal, retry_s: u64) 
 }
 
 fn http_render_delivery(req: std.http.Request, binding: HttpBinding, plan: Arc[std.json.JsonPlan],
-    take delivery: RelayDelivery, retry_s: u64) -> Result[std.http.Response,
-    std.http.HandlerError] {
+    take delivery: RelayDelivery, held: Option[store.StoreId], retry_s: u64) -> Result[
+    std.http.Response, std.http.HandlerError] {
     match take delivery {
-        Answered(take delivered) => http_render_stream(req, binding, plan, take delivered, retry_s),
+        Answered(take delivered) => http_render_stream(req, binding, plan, take delivered, held,
+            retry_s),
         RefusedBeforePost(take why) => http_refused_attempt(req, take why, retry_s),
         Unanswered(take why) => http_refusal(take why, retry_s),
     }

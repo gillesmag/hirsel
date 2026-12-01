@@ -601,7 +601,8 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     for entry in entries {
         http_table_label(mut labels, entry.id, entry.name)
     }
-    let reads = http_read_labels(pub_to, take labels, frame_bytes, read_bytes, err)
+    let reads = http_read_labels(pub_to, take labels, frame_bytes, read_bytes, err,
+        store.identity(db))
     Ok((take reg, take handles, take routes, take plans, take reads))
 }
 

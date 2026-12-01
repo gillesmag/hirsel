@@ -15,7 +15,9 @@ pub opaque type Relay: send {
 pub type RelayOutcome: send {
     payload: Bytes,
     replayed: bool,
-    expires: Option[u64]
+    expires: Option[u64],
+    // The publisher round that released the answer (http.md B-13).
+    at: Option[u64]
 }
 
 pub type RelayDelivery: send = Answered(RelayOutcome) | RefusedBeforePost(Refusal) | Unanswered(
@@ -333,7 +335,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
                     _ => false
                 }
                 if active {
-                    relay_handover(mut state, i, relay_encode(Abandoned), false, None, true)
+                    relay_handover(mut state, i, relay_encode(Abandoned), false, None, None, true)
                     break
                 }
                 if retiring {
@@ -351,7 +353,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
                 }
                 if owed {
                     relay_handover(mut state, i, std.http.copy_bytes(outcome.payload),
-                        outcome.replayed, outcome.expires, false)
+                        outcome.replayed, outcome.expires, outcome.at, false)
                 }
             }
             for i in 0u64 .. list.len(state.positions) {
@@ -463,11 +465,11 @@ fn relay_fill(answer: Outcome, mut backing: Bytes) {
 fn relay_refuse(to: Sender[RelayResult], take why: Refusal) {
     let payload = relay_encode(Refused(take why))
     let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take payload, replayed: false,
-        expires: None)))
+        expires: None, at: None)))
 }
 
 fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bool, expires: Option[
-    u64], expired: bool) waits {
+    u64], at: Option[u64], expired: bool) waits {
     let generation = match s.sends[index] {
         Active(id, ..) => id,
         _ => return
@@ -479,7 +481,7 @@ fn relay_handover(mut s: RelayState, index: u64, take block: Bytes, replayed: bo
         fail("relay: expected an active send")
     }
     let _ = channel.try_send(to, Delivered(RelayOutcome(payload: take block, replayed: replayed,
-        expires: expires)))
+        expires: expires, at: at)))
     match std.task.cancel_join(take timer) {
         Ok(()) if !expired => (),
         Ok(()) => {

@@ -265,7 +265,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         stage_room_grants(b.subs, mut joined, at)
         wake_room_grants(mut joined)
         settle_round(mut mode, mut b, mut joined, mut waiting, take owes, at)
-        tell_relay(mut relay)
+        tell_relay(mut relay, at)
     }
 }
 
@@ -296,7 +296,7 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
         scoped fn(all: Subscriptions, who: u64) {
         event_forget(mut topics, all, who)
     })
-    tell_relay(mut relay)
+    tell_relay(mut relay, at)
     at
 }
 
@@ -314,7 +314,7 @@ fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]
                 let mut backing = take storage
                 fill_delivery(outcome, mut backing)
                 let result = RelayOutcome(payload: take backing, replayed: replayed,
-                    expires: expires)
+                    expires: expires, at: None)
                 list.push(mut relay, Some(RelayTell(to: take to, position: position,
                     result: take result)))
             },
@@ -322,11 +322,14 @@ fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]
     }
 }
 
-fn tell_relay(mut relay: List[Option[RelayTell]]) {
+// Every answer leaves after the round at `at`, so a later read's base is at or past it.
+fn tell_relay(mut relay: List[Option[RelayTell]], at: u64) {
     for i in 0u64 .. list.len(relay) {
         if let Some(RelayTell(to: take to, position: id, result: take answer)) = list.set(mut relay,
             i, None) {
-            let _ = channel.try_send(to, RelayTold(id, take answer))
+            let mut released = take answer
+            released.at = Some(at)
+            let _ = channel.try_send(to, RelayTold(id, take released))
         }
     }
     list.clear(mut relay)

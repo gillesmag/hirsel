@@ -4,7 +4,7 @@
 /** @import {Group, GroupEvent, Row} from './protocol/frame.js' */
 /** @import {ImageState, ImageSlots, GroupStep, SubscriptionCodec} from './image.js' */
 /** @import {SubscriptionEnd} from './outcome.js' */
-/** @import {HttpOptions, WireBatch, SseBinding, SseCodecs, End, SseOptions, SseSubscription} from './http-subscribe.js' */
+/** @import {HttpOptions, WireBatch, SseBinding, SseCodecs, End, SseOptions, SseSubscription, Bookmark} from './http-subscribe.js' */
 /** @typedef {End | {tag: 'Expired'; cause: string} | {tag: 'Lost' | 'Eof' | 'Reset' | 'Unavailable'}} StreamResult */
 import {defaultClock} from './browser.js';
 import {subjectLengthError} from './delivery.js';
@@ -17,13 +17,15 @@ const own = Object.hasOwn;
  * @param {ReadableStream<Uint8Array>} body
  * @param {AbortSignal} signal
  * @param {(delay: number) => void} retry
- * @returns {AsyncGenerator<{name: string; data: string}, "lost" | "eof", unknown>}
+ * @returns {AsyncGenerator<{name: string; data: string; id: string | undefined}, "lost" | "eof", unknown>}
  */
 async function* eventStream(body, signal, retry) {
   const reader = body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, {once: true});
   const decoder = new TextDecoder();
+  /** @type {string | undefined} */
+  let id;
   let buffer = '', name = '', data = [], skipLF = false;
   try {
     while (!signal.aborted) {
@@ -40,8 +42,8 @@ async function* eventStream(body, signal, retry) {
         start = match.index + match[0].length;
         skipLF = match[0] === '\r' && start === buffer.length;
         if (!line) {
-          if (data.length) yield {name: name || 'message', data: data.join('\n')};
-          name = ''; data = [];
+          if (data.length) yield {name: name || 'message', data: data.join('\n'), id};
+          name = ''; data = []; id = undefined;
           continue;
         }
         const colon = line.indexOf(':');
@@ -49,6 +51,7 @@ async function* eventStream(body, signal, retry) {
         const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
         if (field === 'event') name = value;
         else if (field === 'data') data.push(value);
+        else if (field === 'id' && !value.includes('\0')) id = value;
         else if (field === 'retry' && /^[0-9]+$/.test(value)) retry(Math.min(10000, Number(value)));
       }
       buffer = buffer.slice(start);
@@ -137,10 +140,11 @@ function sseOccurrences(binding, events, convert) {
  * @param {SseBinding} binding
  * @param {HttpRequest} request
  * @param {SseCodecs} codecs
+ * @param {Bookmark} bookmark
  * @param {SseOptions} [subscription]
  * @returns {SseSubscription}
  */
-export function subscribeHttp(client, options, binding, request, codecs, subscription = {}) {
+export function subscribeHttp(client, options, binding, request, codecs, bookmark, subscription = {}) {
   const {httpVersion, convert, outcomeSchema} = codecs;
   // The shared image owns keys and rows erased from a particular binding.
   const codec = /** @type {SubscriptionCodec<unknown, ImageSlots, ImageSlots>} */ (
@@ -154,6 +158,10 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
   const state = {active: !signal.aborted, image: undefined};
   /** @type {bigint | undefined} */
   let version;
+  // HTTP B-9: the newest batch id resumes the stream as Last-Event-ID. The server still opens
+  // with a Complete; the id only bounds how old that Complete may be.
+  /** @type {string | undefined} */
+  let lastId;
   let dispatching = false, abortAfterDispatch = false;
   /** @type {(callback: () => void) => void} */
   const notify = binding.event ? eventCallback : callback => callback();
@@ -204,6 +212,10 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
       const attempt = AbortSignal.any([signal, credential.signal]);
       const headers = new Headers({Accept: 'text/event-stream'});
       if (credential.authorization !== undefined) headers.set('Authorization', credential.authorization);
+      // B-13 takes Freshness on Query entries only; Event streams carry no positions.
+      let sent = binding.event ? [] : bookmark.sent();
+      if (sent.length !== 0) headers.set('Hirsel-Freshness', 'at-least=' + sent.join(','));
+      if (lastId !== undefined) headers.set('Last-Event-ID', lastId);
       credential.signal.addEventListener('abort', clear, {once: true});
       let result;
       try {
@@ -259,6 +271,8 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
           }
           if (response.status === 403 && body === '') return {tag: 'ConnectDenied'};
           if (response.status === 503 && body === '') return {tag: 'Unavailable'};
+          // B-13: the place has not reached this client's bookmark yet; reconnect as after a Reset.
+          if (response.status === 503 && body === '{"refused":"reset"}') return {tag: 'Reset'};
           return {tag: 'Refused', status: response.status, body};
         }
         retried = false;
@@ -272,9 +286,14 @@ export function subscribeHttp(client, options, binding, request, codecs, subscri
             const event = await events.next();
             if (attempt.aborted) return {tag: 'Lost'};
             if (event.done) return {tag: event.value === 'lost' ? 'Lost' : 'Eof'};
-            const {name, data} = event.value;
+            const {name, data, id} = event.value;
             if (name === 'batch') {
               const batch = sseBatch(binding, JSON.parse(data), version !== undefined, codecs);
+              if (id !== undefined) {
+                bookmark.advance(sent, id);
+                sent = [id];
+                lastId = id;
+              }
               if (version !== undefined && batch.version < version) throw new TypeError('SSE version went backwards');
               const {step} = batch;
               const edit = stageImageValue(codec, state.image, step, step.replaced, step.value);

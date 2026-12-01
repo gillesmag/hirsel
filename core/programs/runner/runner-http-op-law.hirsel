@@ -138,7 +138,8 @@ fn http_op_serve(take job: HttpOpListener) waits {
     } else {
         take generated_routes
     }
-    let reads = http_read_access(pub_to, list.new(), 65536u64, 65536u64, http_law_log())
+    let reads = http_read_access(pub_to, list.new(), 65536u64, 65536u64, http_law_log(),
+        http_law_store())
     let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
         HttpLawHandles] {
         let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))
@@ -205,6 +206,52 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             if read.status != 200u16 || read.body != body {
                 fail("L-op the one-shot read lost its completing Batch")
             }
+            // B-13: store hi 1, lo 2, branch 0, version 1, little-endian, base64url by hand.
+            let v1 = b"AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA"
+            if read.position != Some(clone(v1)) || http_law_position(1u64) != v1 || !read.served {
+                fail("L-op B-13 the holder's read did not carry its position")
+            }
+            // B-13: every malformed Freshness is 400 before the read. The truncated value is
+            // v1 short of its last byte; the padded one is v1 with base64 padding.
+            let malformed = [b"Hirsel-Freshness: latest\r\n", b"Hirsel-Freshness: stale=\r\n",
+                b"Hirsel-Freshness: stale=1x\r\n",
+                b"Hirsel-Freshness: stale=18446744073709551616\r\n",
+                b"Hirsel-Freshness: at-least=\r\n", b"Hirsel-Freshness: at-least=!!\r\n",
+                b"Hirsel-Freshness: at-least=AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAA\r\n",
+                b"Hirsel-Freshness: at-least=AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA==\r\n",
+                b"Hirsel-Freshness: at-least=AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA,\r\n",
+                b"Hirsel-Freshness: primary\r\nHirsel-Freshness: primary\r\n"]
+            for fields in malformed {
+                let refused = http_law_request_with("GET", net, clock, address, "/read",
+                    b"token", stream, 0u64, b"", 1000u32, None, fields)
+                if refused.status != 400u16 || refused.body != b"{\"refused\":\"freshness\"}" {
+                    fail("L-op B-13 a malformed Freshness reached the read")
+                }
+            }
+            let valid = [b"Hirsel-Freshness: primary\r\n",
+                b"Hirsel-Freshness: stale=18446744073709551615\r\n",
+                b"Hirsel-Freshness: at-least=AQAAAAAAAAADAAAAAAAAAAAAAAABAAAAAAAAAA,AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA\r\n"]
+            for fields in valid {
+                let served = http_law_request_with("GET", net, clock, address, "/read",
+                    b"token", stream, 0u64, b"", 1000u32, None, fields)
+                if served.status != 200u16 || served.position != Some(clone(v1)) {
+                    fail("L-op B-13 the holder refused a mode it serves")
+                }
+            }
+            // B-13: an at-least the holder never reaches is a Reset, not a stale answer.
+            let ahead = http_law_request_with("GET", net, clock, address, "/read", b"token", stream,
+                0u64, b"", 1000u32, None,
+                b"Hirsel-Freshness: at-least=AQAAAAAAAAACAAAAAAAAAAAAAADpAwAAAAAAAA\r\n")
+            if ahead.status != 503u16 || ahead.body != b"{\"refused\":\"reset\"}" {
+                fail("L-op B-13 the holder answered below the client's bookmark")
+            }
+            // B-13: Freshness on a Transact entry is 400 and commits nothing: `first` below is
+            // still the first write on this key.
+            let wrong_entry = http_law_request_with("POST", net, clock, address, "/old", b"token",
+                stream, 0u64, b"{}", 1000u32, None, b"Hirsel-Freshness: primary\r\n")
+            if wrong_entry.status != 400u16 || wrong_entry.committed {
+                fail("L-op B-13 a write took a Freshness header")
+            }
             let api = http_law_request("GET", net, clock, address, "/.hirsel/openapi.json", b"",
                 stream, 0u64, b"", 1000u32, None)
             let document = result.unwrap(string.from_utf8(std.http.copy_bytes(api.body)))
@@ -219,6 +266,20 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             if first.status != 201u16 || first.body != b"\"1\"" || first.replayed ||
                 second.status != 201u16 || second.body != first.body || !second.replayed {
                 fail("L-op two operations changed a single store identity")
+            }
+            // B-13 read-your-writes and the strictly forward position across a commit.
+            let wrote_at: Option[Bytes] = clone(first.position)
+            let wrote = option.unwrap(take wrote_at)
+            let mut bookmark = b"Hirsel-Freshness: at-least="
+            list.append(mut bookmark, wrote)
+            list.append(mut bookmark, b"\r\n")
+            let after = http_law_request_with("GET", net, clock, address, "/read", b"token",
+                stream, 0u64, b"", 1000u32, None, bookmark)
+            let after_seen: Option[Bytes] = clone(after.position)
+            let after_at = http_law_position_version(option.unwrap(take after_seen))
+            if after.status != 200u16 || after_at < http_law_position_version(wrote) ||
+                after_at <= 1u64 {
+                fail("L-op B-13 a read after a write did not see it")
             }
         },
         1u8 => {

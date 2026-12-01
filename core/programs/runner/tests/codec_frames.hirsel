@@ -112,6 +112,13 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let mut bindings: List[runner.HttpDescribe] = list.new()
     list.push(mut bindings, subscribed("events", "/events", events))
     list.push(mut bindings, subscribed("feed", "/feed", feed))
+    // A Stream binding of the Transact entry: the client law's own writes.
+    let commit_key = runner.entry_key(view commit.described.identity, commit.args_fp,
+        commit.result_fp, Some(Recovered))
+    list.push(mut bindings, runner.HttpDescribe(binding: runner.HttpBinding(op: "commit",
+        method: Post, path: "/commit", entry: take commit_key, fields: list.new(), mode: Stream,
+        ok_status: 200u16, error_status: 422u16, body_max: 4096u64, arg_max: 4096u64,
+        deadline_ms: 1000u64, steps: 10000u64), defaults: list.new()))
     let mut exported: List[runner.Exported] = list.new()
     list.push(mut exported, take toggle)
     list.push(mut exported, fixture_entry(Query, b"\x02fixture@1/main/rows(take u32)->Bytes",

@@ -978,6 +978,8 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | `Refused(RequestMismatch)` | 422 `{"refused":"request_mismatch"}` |
 | `Refused(HistoryUnavailable)` | 410 |
 | `Refused(StreamFuture(at))` | 400 `{"refused":"stream_future"}` and `Hirsel-Now: <at>` as unsigned decimal milliseconds |
+| Malformed or misplaced `Hirsel-Freshness` (B-13) | 400 `{"refused":"freshness"}`, before any read or admission. No retry delay. |
+| Bookmark not reached (B-13) | 503 `{"refused":"reset"}` with the refusal retry delay from the holder; 503 `{"refused":"behind","applied":"<position>"}` with the reader's retry delay from a reader with no reachable holder |
 | `Abandoned` | 409 with the refusal retry delay. Retry with the same key. A send held behind `Rejected(latest)` waits to its own deadline inside the handler deadline, then gets this answer. |
 | Store `Error(Full)` | 503 with the refusal retry delay |
 | `Returned(Ok(r))` or compute R | `ok_status` with r in JSON |
@@ -990,7 +992,9 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 On a Stream binding, every authoritative commit carries `Idempotent-Outcome: committed`,
 including an application error. Only this marker advances the generated client's
 installation position. Without it the pending position stays open. A `Duplicate` also
-carries `Idempotent-Replayed: true`, with the saved reply and B-12's status.
+carries `Idempotent-Replayed: true`, with the saved reply and B-12's status. A commit the
+publisher has released also carries `Hirsel-Position` (B-13), the position of the round that
+released it.
 
 On a generated Stream binding, an authoritative terminal refusal at prepare, before posting
 an Ask, or on delivery carries `Hirsel-Refused: <kind>;key=<quoted request key>`. It
@@ -1069,8 +1073,16 @@ result (`Refused(Budget(Room))`) gives 503 with
 HTTP-5 bounds this wait.
 
 After the head, write the subscription retry delay once in an SSE `retry` field. Each
-delivered frame yields one event with one JSON data line. Omit event IDs, ignore
-`Last-Event-ID`, and start a fresh subscription on reconnect.
+delivered frame yields one event with one JSON data line. A `batch` event of a state query
+carries `id: <position>`, the B-13 position of that batch; `ended`, `reset` and `expired`
+events carry no id. Ids therefore move strictly forward across commits on one stream.
+
+A request's `Last-Event-ID` is a bookmark under B-13: a position of this store and branch
+bounds the stream as `at-least` does, and any other value is ignored. It combines with
+`Hirsel-Freshness` by taking the higher bound. Reconnect still starts a fresh subscription:
+the first event is a whole complete group at or above the bookmark, and no rows resume. A
+holder that has not reached the bookmark ends the stream with `reset`, or answers 503
+`{"refused":"reset"}` before the head (B-7).
 
 | Event | Data |
 |---|---|
@@ -1116,7 +1128,8 @@ applies after JSON expansion to the whole event.
 
 Reset ends the response. On Reset or stream loss, the managed client invalidates the
 established instance, reports one gap through its last fully applied version, and starts a
-fresh subscription. The new image contains zero past events. Event streams omit SSE IDs.
+fresh subscription. The new image contains zero past events. Event streams omit SSE IDs
+and take no `Hirsel-Freshness` (B-13).
 
 ### B-10: Generated router, client and OpenAPI
 
@@ -1478,6 +1491,55 @@ offers and receives, retirement wakes and sweeps, and the recovery queue's start
 views, framing, routing, JSON, digest, SSE bytes, credit and timer decisions, byte charges
 and step accounting are computed from the run. Serving a built asset adds no file read.
 
+### B-13: Freshness and positions
+
+A one-shot read (B-11) and a B-9 subscription of a state query may carry one request header,
+following [RUNNER-SPEC §16](../../core/programs/runner/RUNNER-SPEC.md#16-readers-unbuilt):
+
+    Hirsel-Freshness: primary | stale=<ms> | at-least=<position>[,<position>]…
+
+- `primary`: the holder answers. A reader forwards the request.
+- `stale=<ms>`: 1–20 decimal digits whose value fits u64. Answered from a state whose head
+  observation began at most `min(ms, the entry's max_stale_ms)` before the read was taken.
+  The holder always meets it.
+- `at-least=<p>,…`: answered at or above the highest listed position of this store and
+  branch. A well-formed position of another store or branch puts no bound (§16.3 R2). The
+  holder answers below the bound with a Reset (§16.3 R5): 503 `{"refused":"reset"}` on a
+  one-shot read or before the B-9 head, the `reset` event after it. A reader that cannot
+  reach the bound by the handler deadline (HTTP-5) forwards; with no holder reachable it
+  answers 503 `{"refused":"behind","applied":"<position>"}`.
+- absent: `stale=<max_stale_ms>` on an entry declared `Reads.Follower(max_stale_ms)`,
+  `primary` on every other entry. The header only tightens the declaration; on an entry
+  declared `Primary` every mode is served by the holder.
+
+A repeated header, an unknown mode, an empty or non-decimal `ms`, a value above u64, an
+empty list item and a malformed position each give 400 `{"refused":"freshness"}` before any
+read. So does the header on any entry that is not a state query.
+
+**Positions.** A position is opaque to clients: they keep it, send it back and compare
+nothing. Its text is the unpadded base64url (RFC 4648 §5) of 28 bytes: the store id's `hi`
+and `lo` (u64 LE each), the branch (u32 LE) and the version (u64 LE). It fits one header
+line and one SSE `id` field. Text that does not decode to exactly 28 bytes, padding
+included, is malformed.
+
+**Response headers.** Every answered one-shot read carries
+
+    Hirsel-Position: <position>
+    Hirsel-Served: holder | reader; age=<ms>
+
+`Hirsel-Position` is the position of the body's content. `age` is the time from the head
+observation covering the answer to the moment the read was taken; the holder omits it. A
+B-9 head carries `Hirsel-Served` only: its positions travel as `batch` event ids. A released
+Stream commit carries `Hirsel-Position` (B-7), so the client can read its own writes.
+
+**Generated client.** The client keeps one bookmark per bound HTTP API: the set of positions
+it has received and not yet seen covered. Positions are never compared. Each Query read and
+each Query subscription sends the whole set as `at-least`. An answer at position `p` to a
+request that sent set `S` covers `S`, so the set becomes `(set − S) ∪ {p}`; concurrent
+requests stay sound. A write adds its `Hirsel-Position`. A stream resumes with its newest
+batch id as `Last-Event-ID`. The client retries 503 `{"refused":"reset"}` on a subscription
+after jittered backoff, as after a Reset.
+
 ## Law references
 
 | Laws | Owning contract |
@@ -1487,8 +1549,8 @@ and step accounting are computed from the run. Serving a built asset adds no fil
 | L-route, L-asset | HTTP-11 and HTTP-14 |
 | L7, L7r, L7o, L8, L9 | HTTP-10, HTTP-13 and §2 |
 | FE1–FE12 | HTTP-18 |
-| L10, L10j, L11–L14, L-op | B-2–7 and B-12 |
-| L15, L16, L9p | B-8, B-9, B-11 and §2 |
+| L10, L10j, L11–L14, L-op | B-2–7, B-12 and B-13 |
+| L15, L16, L9p | B-8, B-9, B-11, B-13 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |
 | L22 | HTTP-10 upgrade |
 | L23, L23k | §5 and K-4–9 |

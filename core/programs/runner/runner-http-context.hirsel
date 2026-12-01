@@ -208,12 +208,15 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
         if !list.contains(route.reads, key) {
             return Ok(Reply(http_refusal(NotAllowed, retry_s)?))
         }
+        let Ok(at_least) = http_freshness(req, http_reads_store(state.reads)) else {
+            return Ok(Reply(http_freshness_refusal()?))
+        }
         let index = option.unwrap(http_query_index(state.routes.queries, key))
         if let Error(take why) = http_context_query(state, context, key, arg, deadline) {
             return Ok(Reply(http_refusal(take why, retry_s)?))
         }
         Ok(Reply(http_bound_read(req, reply, state, state.routes.queries[index], context, take key,
-            take arg)?))
+            take arg, at_least)?))
     }
     let subscribe: scoped[view] fn(take Bytes, take Bytes) -> Result[std.http.Outcome,
         std.http.HandlerError] waits = fn(take key: Bytes, take arg: Bytes) -> Result[
@@ -225,12 +228,16 @@ fn http_managed_handler[G: send, H: shareable + inert + send](req: std.http.Requ
         if !http_accepts_events(req) {
             return Ok(Reply(http_reply(406u16, "", false, None, false)?))
         }
+        let Ok(at_least) = http_freshness(req, http_reads_store(state.reads)) else {
+            return Ok(Reply(http_freshness_refusal()?))
+        }
+        let resumed = http_last_event(req, http_reads_store(state.reads))
         let index = option.unwrap(http_query_index(state.routes.queries, key))
         if let Error(take why) = http_context_query(state, context, key, arg, deadline) {
             return Ok(Reply(http_refusal(take why, retry_s)?))
         }
         Ok(Stream(http_bound_query_stream(req, context, index + 1u64, http_render_allowance(
-            route.renderer), take key, take arg)?))
+            route.renderer), take key, take arg, std.order.max(at_least, resumed))?))
     }
     let access = Ctx(caller: view context.caller, invoke, read, subscribe)
     (route.handler)(req, scratch, mut resp, access)

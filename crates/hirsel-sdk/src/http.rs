@@ -280,11 +280,13 @@ pub(super) fn generate(
         "};\nexport const httpBindings = Object.freeze(bindings);\n\
          /** @param {HttpClient} client @param {HttpOptions} options */\n\
          export function bindHttp(client, options) {\n\
-           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (/** @type {unknown} */ args, /** @type {SseOptions | undefined} */ subscription) => binding.call(client, options, args, subscription)]));\n\
+           const bookmark = httpBookmark();\n\
+           return Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, (/** @type {unknown} */ args, /** @type {SseOptions | undefined} */ subscription) => binding.call(client, options, bookmark, args, subscription)]));\n\
          }\n\
          /** @param {HttpOptions} options */\n\
          export function bindDirectHttp(options) {\n\
-           return Object.fromEntries(Object.entries(bindings).filter(([, binding]) => binding.direct).map(([name, binding]) => [name, (/** @type {unknown} */ args) => binding.call(undefined, options, args)]));\n\
+           const bookmark = httpBookmark();\n\
+           return Object.fromEntries(Object.entries(bindings).filter(([, binding]) => binding.direct).map(([name, binding]) => [name, (/** @type {unknown} */ args) => binding.call(undefined, options, bookmark, args)]));\n\
          }\n",
     );
     types.push_str(

@@ -1,6 +1,6 @@
 /** @import {Client, HttpRequest, HttpReply, Want} from '../client/live.js' */
 /** @import {CodecShape, CodecDefinition} from './codec.js' */
-/** @import {Descriptor, Projection, WireBatch, WireGroup, WireRow, SseBinding, SseOptions, HttpOptions} from '../client/http-subscribe.js' */
+/** @import {Descriptor, Projection, WireBatch, WireGroup, WireRow, SseBinding, SseOptions, HttpOptions, Bookmark} from '../client/http-subscribe.js' */
 /** @typedef {Pick<Client, 'callHttp' | 'httpSubscribe'>} HttpClient */
 /** @typedef {{
  *   op: string; path: string; method: string; fields: [string, string][];
@@ -13,10 +13,28 @@
 /** @typedef {{
  *   direct?: boolean;
  *   request: (args: unknown) => HttpRequest;
- *   call: (client: HttpClient | undefined, options: HttpOptions, args: unknown, subscription?: SseOptions) => unknown
+ *   call: (client: HttpClient | undefined, options: HttpOptions, bookmark: Bookmark, args: unknown, subscription?: SseOptions) => unknown
  * }} BoundHttpBinding */
 // The binding's JSON representation and its WebSocket codec share a schema.
 const own = Object.hasOwn;
+
+/**
+ * HTTP B-13 read-your-writes. Positions are opaque, so the bookmark keeps every position not yet
+ * known to be covered: a reply at `position` to a request that sent `sent` covers all of `sent`.
+ * Each Query read or Subscribe sends the whole set as `at-least`; the server takes the newest.
+ * @returns {Bookmark}
+ */
+function httpBookmark() {
+  /** @type {Set<string>} */
+  const positions = new Set();
+  return {
+    sent: () => [...positions],
+    advance(sent, position) {
+      for (const covered of sent) positions.delete(covered);
+      positions.add(position);
+    },
+  };
+}
 
 /**
  * @param {Uint8Array} bytes
@@ -258,29 +276,36 @@ export function makeHttpBinding(binding) {
     const sse = Object.assign(binding, {slotIndex: new Map(binding.projections.map(({slot}, i) => [slot, i]))});
     return Object.freeze({
       request(args) { return fieldsFor(binding, args); },
-      call(client, options, args, subscription) {
-        return (/** @type {HttpClient} */ (client)).httpSubscribe(options, sse, fieldsFor(binding, args), {httpVersion, batchGroups, completeGroup, readGroup, convert, outcomeSchema}, subscription);
+      call(client, options, bookmark, args, subscription) {
+        return (/** @type {HttpClient} */ (client)).httpSubscribe(options, sse, fieldsFor(binding, args), {httpVersion, batchGroups, completeGroup, readGroup, convert, outcomeSchema}, bookmark, subscription);
       },
     });
   }
   return Object.freeze({
     direct: binding.mode !== 'stream',
     request(args) { return fieldsFor(binding, args); },
-    async call(client, options, args) {
+    async call(client, options, bookmark, args) {
       const request = fieldsFor(binding, args);
       if (binding.mode === 'stream') {
         const outcome = await (/** @type {HttpClient} */ (client)).callHttp(binding.want, request);
-        return outcome.tag === 'Returned' ? readResult(binding, outcome.value) : outcome;
+        if (outcome.tag !== 'Returned') return outcome;
+        if (outcome.value.position !== undefined) bookmark.advance([], outcome.value.position);
+        return readResult(binding, outcome.value);
       }
       const headers = new Headers();
       if (options.credential !== undefined) headers.set('Authorization', options.credential);
       if (request.body !== undefined) headers.set('Content-Type', 'application/json');
+      // B-13 takes Freshness on Query entries only.
+      const sent = binding.query ? bookmark.sent() : [];
+      if (sent.length !== 0) headers.set('Hirsel-Freshness', 'at-least=' + sent.join(','));
       const fetcher = options.fetch ?? globalThis.fetch;
       const response = await fetcher(new URL(request.path, options.url), {
         method: binding.method, headers, body: request.body, redirect: 'error',
       });
+      const position = response.headers.get('Hirsel-Position') ?? undefined;
+      if (position !== undefined) bookmark.advance(sent, position);
       return readResult(binding, {status: response.status, body: await response.text(),
-        committed: false, replayed: false});
+        committed: false, replayed: false, position});
     },
   });
 }

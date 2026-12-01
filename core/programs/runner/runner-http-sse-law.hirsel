@@ -290,7 +290,8 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
         reg.t.exported[0u64])), operator.http_defaults(), 0xffffffffffffffffu64))
     let declarations = result.unwrap(store.describe_declarations(clock, code.describe(
         sse_law_schema)))
-    let reads = http_read_access(pub_to, declarations, frame_limit, read_bytes, http_law_log())
+    let reads = http_read_access(pub_to, declarations, frame_limit, read_bytes, http_law_log(),
+        http_law_store())
     let (relay_to, _relay_in): (Sender[RelayEvent], Receiver[RelayEvent]) = channel.new(1u64)
     let (credits, _credit_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (ends, _ends_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -360,13 +361,23 @@ fn sse_law_dial(n: Net, c: Clock, addr: Addr, path: String, resume: bool) ->
 
 fn sse_law_dial_with_token(n: Net, c: Clock, addr: Addr, path: String, resume: bool,
     token: Bytes) -> std.http_client.Connection waits {
+    let resumed = if resume {
+        Some(b"1")
+    } else {
+        None
+    }
+    sse_law_dial_from(n, c, addr, path, resumed, token)
+}
+
+fn sse_law_dial_from(n: Net, c: Clock, addr: Addr, path: String, last_event: Option[Bytes],
+    token: Bytes) -> std.http_client.Connection waits {
     let mut headers: List[std.http_client.Header] = list.with_capacity(3u64)
     list.push(mut headers, std.http_client.Header(name: "Authorization", value: Public(
         std.http.copy_bytes(token))))
     list.push(mut headers, std.http_client.Header(name: "Accept", value: Public(
         b"text/event-stream")))
-    if resume {
-        list.push(mut headers, std.http_client.Header(name: "Last-Event-ID", value: Public(b"1")))
+    if let Some(id) = last_event {
+        list.push(mut headers, std.http_client.Header(name: "Last-Event-ID", value: Public(std.http.copy_bytes(id))))
     }
     let req = std.http_client.Request(method: "GET", target: clone(path), headers: take headers,
         body: Fixed(0u64))
@@ -375,6 +386,34 @@ fn sse_law_dial_with_token(n: Net, c: Clock, addr: Addr, path: String, resume: b
 }
 
 fn sse_law_event(mut client: std.http_client.Connection) -> Bytes waits {
+    let (framed, _) = sse_law_event_id(mut client)
+    framed
+}
+
+/// The next event without its `id:` line, and that line's value. B-13 ids are checked by
+/// test_l16; the B-9 vectors stay free of them.
+fn sse_law_event_id(mut client: std.http_client.Connection) -> (Bytes, Option[Bytes]) waits {
+    let line = sse_law_raw_event(mut client)
+    let n = list.len(line)
+    for mark in 0u64 .. n {
+        if (mark == 0u64 || line[mark - 1u64] == b'\n') && n >= mark + 4u64 && list.slice(
+            line, mark, mark + 4u64) == b"id: " {
+            let mut end = mark + 4u64
+            while line[end] != b'\n' {
+                end += 1u64
+            }
+            let mut id: Bytes = list.new()
+            list.append(mut id, list.slice(line, mark + 4u64, end))
+            let mut framed: Bytes = list.with_capacity(n)
+            list.append(mut framed, list.slice(line, 0u64, mark))
+            list.append(mut framed, list.slice(line, end + 1u64, n))
+            return (take framed, Some(take id))
+        }
+    }
+    (take line, None)
+}
+
+fn sse_law_raw_event(mut client: std.http_client.Connection) -> Bytes waits {
     let mut line: Bytes = list.with_capacity(4096u64)
     loop {
         if result.unwrap(std.http_client.read(mut client, mut line)) == 0u64 {
@@ -535,17 +574,28 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         fail("L16 expected SSE head")
     }
     sse_law_check_headers(std.http_client.head(first), b"no-store", b"no")
-    if sse_law_event(mut first) != sse_law_vector(vectors.empty, first_version) {
+    let (opening, opening_id) = sse_law_event_id(mut first)
+    if opening != sse_law_vector(vectors.empty, first_version) {
         fail("L16 empty initial Batch must decode the zero-byte record")
     }
     sse_law_update(mut db, tables, false)
     let inserted = store.version(store.snapshot(db))
     sse_law_publish(pub_in, db)
-    if sse_law_event(mut first) != sse_law_vector(vectors.inserted, inserted) {
+    let (patch, patch_id) = sse_law_event_id(mut first)
+    if patch != sse_law_vector(vectors.inserted, inserted) {
         fail("L16 present null rows")
     }
+    // B-13: each batch id is its position, and it moves strictly forward across a commit.
+    let last_id = option.unwrap(take patch_id)
+    if opening_id != Some(http_law_position(first_version)) || last_id != http_law_position(
+        inserted) || http_law_position_version(last_id) <= http_law_position_version(option.unwrap(
+        take opening_id)) {
+        fail("L16 B-13 batch ids are not forward positions")
+    }
     std.http_client.close(take first)
-    let mut resumed = sse_law_dial(n, c, address, "/events", true)
+    // B-9: a reconnect with Last-Event-ID still opens with a fresh Complete, whose id is the
+    // position it was read at.
+    let mut resumed = sse_law_dial_from(n, c, address, "/events", Some(clone(last_id)), b"token")
     result.unwrap(std.http_client.finish_request(mut resumed, 65536u64))
     let resumed_status = std.http_client.status(std.http_client.head(resumed))
     if resumed_status != 200u16 {
@@ -553,8 +603,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         string.push_u64(mut problem, int.widen(resumed_status))
         fail(take problem)
     }
-    let recovered = sse_law_event(mut resumed)
-    if recovered != sse_law_vector(vectors.present, inserted) {
+    let (recovered, recovered_id) = sse_law_event_id(mut resumed)
+    if recovered != sse_law_vector(vectors.present, inserted) || recovered_id != Some(last_id) {
         let mut problem = string.from("L16 resumed Batch ")
         string.push(mut problem, result.unwrap(string.from_utf8(take recovered)))
         fail(take problem)
@@ -598,6 +648,19 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     std.http_client.close(take limited)
     result.unwrap(channel.send(limited_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take limited_server)))
+    let (ahead_addr, take ahead_stop, take ahead_server, take _ahead_server_owner) = sse_law_start(
+        pub_in, n, c, r, tasks, 65536u64)
+    // B-13: a Last-Event-ID the holder has not reached ends before the head as a Reset.
+    let mut ahead = sse_law_dial_from(n, c, ahead_addr, "/events", Some(
+        b"AQAAAAAAAAACAAAAAAAAAAAAAADpAwAAAAAAAA"), b"token")
+    result.unwrap(std.http_client.finish_request(mut ahead, 4096u64))
+    if std.http_client.status(std.http_client.head(ahead)) != 503u16 || sse_law_body(mut ahead) !=
+        b"{\"refused\":\"reset\"}" {
+        fail("L16 B-13 a stream opened below the client's bookmark")
+    }
+    std.http_client.close(take ahead)
+    result.unwrap(channel.send(ahead_stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
+    result.unwrap(result.unwrap(task.join(take ahead_server)))
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take server)))
     result.unwrap(send_input(pub_in, Halt))

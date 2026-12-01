@@ -379,7 +379,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup(new Memory(),{http});await ready(h);
     const refused=error=>error instanceof runtime.SubjectTooLong && error.limit===64n && error.actual===65n;
     await assert.rejects(h.client.callHttp(want,{path:'/.hirsel/op/put',body:'"X"'}),refused);
-    const sub=h.client.httpSubscribe(http,{method:'GET',okStatus:200},{path:'/subscribe'},{});
+    const sub=h.client.httpSubscribe(http,{method:'GET',okStatus:200},{path:'/subscribe'},{},{sent:()=>[],advance(){}});
     await assert.rejects(sub.done,refused);
     await h.time.advance(120000);
     assert.equal(posts,2);
@@ -912,6 +912,41 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       next.send(feedBatch(4,false,{events:[{order:0,payload:66},{order:1,payload:256}]}));
       await assert.rejects(sub.done);
       assert.deepEqual(trace.slice(5),[['change','Ready',false]]);
+    };
+    // HTTP B-13: positions are opaque. A write's position joins the bookmark; a Query stream
+    // sends every uncovered position as at-least, and its batch id covers what it was sent and
+    // resumes the stream as Last-Event-ID. A 503 reset is the place behind the bookmark: retry.
+    tests.http_bookmark_reads_own_writes=async()=>{
+      const sent=[], opened=[];
+      const fetch=(url, options) => new Promise(resolve => {
+        sent.push({path:url.pathname, fresh:options.headers.get('Hirsel-Freshness'),
+          last:options.headers.get('Last-Event-ID')});
+        if (url.pathname === '/.hirsel/op/commit') {
+          resolve(new Response('{"ok":{"n":"1"}}',{status:200,headers:{'Idempotent-Outcome':'committed','Hirsel-Position':'w-2'}}));
+          return;
+        }
+        opened.push({reject:(status,body)=>resolve(new Response(body,{status})), open:() => {
+          let stream;
+          resolve(new Response(new ReadableStream({start(controller){stream=controller;}}),content));
+          return {send:text=>stream.enqueue(encoder.encode(text)), end:()=>stream.close()};
+        }});
+      });
+      const h=await setup(new Memory(),{http:{url:'https://scripted',fetch}});await ready(h);
+      const api=bindHttp(h.client,{url:'https://scripted',fetch,clock:h.time});
+      const wrote=await api.commit(1n);
+      assert.equal(wrote.position,'w-2');
+      const sub=api.events(undefined,{});await settle();
+      assert.deepEqual(sent.at(-1),{path:'/events',fresh:'at-least=w-2',last:null});
+      const first=opened[0].open();
+      first.send(event('empty','3').replace('event: batch','id: s-3\nevent: batch'));
+      await settle();assert.equal(sub.current(),true);
+      first.end();await settle();
+      assert.deepEqual(sent.at(-1),{path:'/events',fresh:'at-least=s-3',last:'s-3'});
+      opened[1].reject(503,'{"refused":"reset"}');await settle();
+      await h.time.advance(1000);
+      assert.equal(opened.length,3);
+      assert.deepEqual(sent.at(-1),{path:'/events',fresh:'at-least=s-3',last:'s-3'});
+      sub.unsubscribe();await settle();
     };
     tests.http_subscribe_refuses_malformed_batches=async()=>{
       const h=await setup();await ready(h);

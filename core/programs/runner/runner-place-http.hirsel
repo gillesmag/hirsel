@@ -31,7 +31,8 @@ fn place_http_funding[G: send, H: shareable + inert + send](settings: operator.B
     publishing: Option[u64], app: PlaceHttp[G, H]) -> Result[HttpFunding, StartError] {
     let supplied = HttpAllowances(publisher_bytes: publishing, server_bytes: app.server_bytes,
         state_bytes: app.state_bytes, request_bytes: app.request_bytes,
-        frame_bytes: app.frame_bytes, stream_queue: app.stream_queue)
+        subscription_read_bytes: None, frame_bytes: app.frame_bytes,
+        stream_queue: app.stream_queue)
     let selected = operator.place_allowances(settings, supplied) ?=> DuplicateSetting
     http_funding(selected)
 }
@@ -78,6 +79,8 @@ type HttpPrepared[G: send, H: shareable + inert + send]: send {
     routes: std.router.Router[HttpConnection[G, H]],
     plans: Arc[HttpRoutes],
     labels: Map[u32, String],
+    held: store.StoreId,
+    read_bytes: u64,
     placing: Placing[G, H],
     claims: Option[Sender[MintRequest[(), G]]],
     relay_key: u64,
@@ -107,7 +110,8 @@ fn split_place_http[G: send, H: shareable + inert + send](take app: PlaceHttp[G,
     let (stopping, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let head_funds = HttpFunding(publisher_bytes: funds.publisher_bytes,
         server_bytes: funds.server_bytes, state_bytes: funds.state_bytes,
-        request_bytes: funds.request_bytes, frame_bytes: funds.frame_bytes,
+        request_bytes: funds.request_bytes,
+        subscription_read_bytes: funds.subscription_read_bytes, frame_bytes: funds.frame_bytes,
         stream_queue: funds.stream_queue)
     let head = HeadHttp(raw: take raw, managed: take managed, http: clone(http), relay,
         funds: take head_funds, site, prepared: take prepared)
@@ -179,6 +183,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         0u64
     }
     let read_slots = order.min(http.reads_max, order.min(http.http_max, http.sockets_max))
+    let read_bytes = subscription_read_allowance(funds.subscription_read_bytes, funds.publisher_bytes, read_slots,
+        stream_slots)?
     let Some(frame_slots) = publisher_frame_slots(read_slots, stream_slots,
         funds.stream_queue) else {
         return Error(Full(grant_shortage(PlacePublisher, funds.publisher_bytes, Capacity(
@@ -267,7 +273,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
     }
     let placing = with_place_settings(registered_placing(place, n_place, reg), settings)
     let ready = HttpPrepared(routes: take routes, plans: take plans, labels: take labels,
-        placing: take placing, claims: take claims, relay_key, relay_sizing)
+        held: store.identity(db), read_bytes, placing: take placing, claims: take claims, relay_key, relay_sizing)
     let _ = channel.try_send(prepared, box.new(take ready))
     Ok(())
 }
@@ -292,15 +298,16 @@ fn start_place_http[G: send, H: shareable + inert + send](take app: ServeHttp[G,
     let Ok(take boxed) = channel.try_receive(prepared) else {
         return Error(Missing("HTTP routes"))
     }
-    let HttpPrepared(routes: take routes, plans: take plans, labels: take labels,
-        placing: take placing, claims: take claims, relay_key, relay_sizing) = box.unbox(
+    let HttpPrepared(routes: take routes, plans: take plans, labels: take labels, held,
+        read_bytes, placing: take placing, claims: take claims, relay_key, relay_sizing) = box.unbox(
         take boxed)
     let (take endpoint, take relaying) = match start_sized_relay(relay, relay_key, relay_sizing,
         head, pub_to, clock, tasks, principal_max) {
         Ok(take started) => take started,
         Error(_) => return Error(Missing("HTTP relay")),
     }
-    let reads = http_read_labels(pub_to, take labels, funds.frame_bytes)
+    let reads = http_read_labels(pub_to, take labels, funds.frame_bytes, read_bytes, err,
+        held)
     let job = HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
         plans: take plans, reads: take reads, placing: take placing, relay: take endpoint,
         outcome: http_outcome_plan(), head: channel.sender(head), binding: take binding,

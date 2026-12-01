@@ -414,7 +414,8 @@ fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
     let RelayRecipient(to: _, position, backing: take buffer, ..) = take destination
     let mut backing = take buffer
     relay_fill(answer, mut backing)
-    RelayTold(position, RelayOutcome(payload: take backing, replayed: false, expires: None))
+    RelayTold(position, RelayOutcome(payload: take backing, replayed: false, expires: None,
+        at: None))
 }
 
 @test

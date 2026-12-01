@@ -60,6 +60,11 @@ export type End =
   | {tag: 'Refused'; status: number; body: string}
   | {tag: 'ConnectDenied' | 'Aborted'};
 export type SseSubscription = Subscription<unknown, Slots, Slots> & {done: Promise<End>};
+/** HTTP B-13 bookmark: opaque positions this client has not yet seen covered. */
+export interface Bookmark {
+  sent(): string[];
+  advance(sent: string[], position: string): void;
+}
 export interface SseOptions {
   signal?: AbortSignal;
   onChange?: (sub: SseSubscription, change: Change<unknown, Slots>) => void;
@@ -69,4 +74,4 @@ export interface SseOptions {
 }
 
 export function subscribeHttp(client: Pick<Client, 'httpSubscribeCredential'>, options: HttpOptions,
-  binding: SseBinding, request: HttpRequest, codecs: SseCodecs, subscription?: SseOptions): SseSubscription;
+  binding: SseBinding, request: HttpRequest, codecs: SseCodecs, bookmark: Bookmark, subscription?: SseOptions): SseSubscription;

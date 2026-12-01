@@ -6,6 +6,7 @@ export interface HttpReply {
     body: string;
     committed: boolean;
     replayed: boolean;
+    position?: string;
 }
 export interface HttpAttempt extends HttpReply {
     refusal?: string;

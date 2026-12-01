@@ -432,24 +432,26 @@ fn http_relay_send[G: send, H: shareable + inert + send](state: HttpConnection[G
 
 fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
     resp: std.http.Responder, state: HttpConnection[G, H], plan: HttpQueryPlan, context: Admitted,
-    take key: Bytes, take arg: Bytes) -> Result[std.http.Response, std.http.HandlerError] waits {
+    take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.http.Response,
+    std.http.HandlerError] waits {
     let retry_s = state.routes.policy.refusal_retry_s
     let Some(reads) = view state.reads else {
         return http_refusal(Overloaded, retry_s)
     }
     let mut response = http_one_shot(req, resp, reads, plan, clone(context.caller), take key,
-        take arg, context.budget, state.clock, state.tasks, retry_s)?
+        take arg, context.budget, state.clock, state.tasks, retry_s, at_least)?
     std.http.guard_read(mut response, std.stream_watch.copy_guard(context.guard),
         context.expires_at_ms)
     Ok(take response)
 }
 
 fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, render_bytes: u64,
-    take key: Bytes, take arg: Bytes) -> Result[std.stream.Spec, std.http.HandlerError] {
+    take key: Bytes, take arg: Bytes, at_least: u64) -> Result[std.stream.Spec,
+    std.http.HandlerError] {
     let seed = HttpStreamSeed(route, path: clone(std.http.path(req)),
         binding: std.http.route_tag(req), caller: clone(
         context.caller), key: take key, arg: take arg, budget: context.budget,
-        expires_at_ms: context.expires_at_ms)
+        expires_at_ms: context.expires_at_ms, at_least)
     http_stream_offer(req, take seed, render_bytes, std.stream_watch.copy_guard(context.guard))
 }
 
@@ -461,6 +463,15 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
     let binding = view operation.binding
     if !reserve_http_session(state.sessions, state.clock, std.http.handler_deadline(req)) {
         return Ok(Reply(http_reply(503u16, "", false, None, false)?))
+    }
+    // B-13: a malformed Hirsel-Freshness, or one on an entry that is not a state query, is 400.
+    let fresh = http_freshness(req, http_reads_store(state.reads))
+    let misplaced = operation.kind != Query && http_freshness_sent(req)
+    let Ok(at_least) = fresh else {
+        return Ok(Reply(http_freshness_refusal()?))
+    }
+    if misplaced {
+        return Ok(Reply(http_freshness_refusal()?))
     }
     if binding.mode == Keyed {
         return http_keyed_handler(req, mut resp, state, operation)
@@ -527,7 +538,8 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
             let sent = prepare_send(context, operation.reply_max, std.http.copy_bytes(
                 binding.entry), stream_id, position, take payload, call_deadline)
             let delivery = http_relay_send(state, take sent, deadline, work)
-            Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery, retry_s)?))
+            Ok(Reply(http_render_delivery(req, binding, operation.output, take delivery,
+                http_reads_store(state.reads), retry_s)?))
         },
         Compute => match call(state.registered, binding.entry, payload) {
             Returned(take data) => Ok(Reply(http_json_reply(binding.ok_status, take data, 0u64,
@@ -541,21 +553,24 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
             if binding.mode == Read {
                 let key = std.http.copy_bytes(binding.entry)
                 return Ok(Reply(http_bound_read(req, resp, state, state.routes.queries[query_index],
-                    context, take key, take payload)?))
+                    context, take key, take payload, at_least)?))
             }
-            http_generated_subscription(req, context, operation, take payload)
+            let resumed = http_last_event(req, http_reads_store(state.reads))
+            http_generated_subscription(req, context, operation, take payload, std.order.max(
+                at_least, resumed))
         },
-        Event => http_generated_subscription(req, context, operation, take payload),
+        Event => http_generated_subscription(req, context, operation, take payload, 0u64),
         Granted => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
         Room => Ok(Reply(http_refusal(NoEntry, retry_s)?)),
     }
 }
 
 fn http_generated_subscription(req: std.http.Request, context: Admitted, operation: HttpOperation,
-    take arg: Bytes) -> Result[std.http.Outcome, std.http.HandlerError] {
+    take arg: Bytes, at_least: u64) -> Result[std.http.Outcome, std.http.HandlerError] {
     let index = option.unwrap(operation.query)
     let key = std.http.copy_bytes(operation.binding.entry)
-    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, 0u64, take key, take arg)?))
+    Ok(Stream(http_bound_query_stream(req, context, index + 1u64, 0u64, take key, take arg,
+        at_least)?))
 }
 
 fn http_accepts_events(req: std.http.Request) -> bool {
@@ -742,7 +757,8 @@ fn http_keyed_handler[G: send, H: shareable + inert + send](req: std.http.Reques
         reply_max: operation.reply_max)
     let delivered = relay_call_with_work(state.relay, take sent, state.clock, state.tasks,
         std.http.handler_deadline(req), work)
-    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered, retry_s)?))
+    Ok(Reply(http_render_delivery(req, binding, operation.output, take delivered,
+        http_reads_store(state.reads), retry_s)?))
 }
 
 fn http_retire_subject(subject: Option[Bytes]) -> Option[Bytes] {

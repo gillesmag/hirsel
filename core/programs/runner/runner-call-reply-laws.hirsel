@@ -319,7 +319,7 @@ fn reply_law_http(mut rig: W3cRig, net: Net, clock: Clock, random: Random, tasks
         }
         let mut waiting: List[Replies] = list.new()
         collect_answers(mut waiting, mut tells, take answers)
-        tell_relay(mut tells)
+        tell_relay(mut tells, 0u64)
         reply_law_outcome(result.unwrap(task.join(take client)), count == 280)
     }
     let _ = std.task.cancel_join(take serving)
