@@ -112,7 +112,7 @@ Always run `hirsel explain primer` from your installed binary as the authority f
 - `hirsel inspect --core --interface` / `hirsel inspect --std --interface` — exact public signatures and parameter modes.
 - `hirsel check --json` / `hirsel fix` / `hirsel fmt .` — machine-readable diagnostics, applying their safe fixes, and formatting.
 - `hirsel audit --json` / `hirsel audit --since REV` — authority reached by dependencies with witness paths, and the authority your own packages gained since a revision (exits 2 on a gain).
-- `hirsel help COMMAND --json` — the exact schema of any command.
+- `hirsel help check --json` — the exact schema of a command (any command name works).
 - [hirsel.ai/llms.txt](https://hirsel.ai/llms.txt) · [hirsel.ai/llms-full.txt](https://hirsel.ai/llms-full.txt) · [skills/hirsel/SKILL.md](skills/hirsel/SKILL.md)
 
 ## Benchmarks
