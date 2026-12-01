@@ -890,6 +890,23 @@ fn s6_add_protocol() {
     archive_memory_limits();
 }
 
+/// The floor head `wfloor` of L1b (packages.md section 13), byte for byte from the spec: its
+/// root, `sha256:f01a7af1...`, is the spec's, not the code's.
+fn wfloor() -> Vec<u8> {
+    "04 00 04 04 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
+    01 04 6a736f6e 11 666978747572652e746573742f6a736f6e 01
+    02 7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62 00 00
+    01 0b 777261702e68697273656c 01 04 77726170
+    1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00"
+        .split_whitespace()
+        .flat_map(|group| {
+            (0..group.len())
+                .step_by(2)
+                .map(move |at| u8::from_str_radix(&group[at..at + 2], 16).unwrap())
+        })
+        .collect()
+}
+
 /// L1b's roots (packages.md section 13). The floor head is written byte for byte from the
 /// spec, `wrap` bound to `jx` by a floor at 1.0.0, since `pack` never writes a floor; and
 /// `jz` is `jy`'s files under version 1.0.0, a second content for one version.
@@ -897,19 +914,7 @@ fn s6_add_protocol() {
 fn package_l1b_floor_roots() {
     use hirsel_pkg::package_content::{Binding, Content, Root};
 
-    let wfloor: Vec<u8> =
-        "04 00 04 04 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
-        01 04 6a736f6e 11 666978747572652e746573742f6a736f6e 01
-        02 7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62 00 00
-        01 0b 777261702e68697273656c 01 04 77726170
-        1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00"
-            .split_whitespace()
-            .flat_map(|group| {
-                (0..group.len())
-                    .step_by(2)
-                    .map(move |at| u8::from_str_radix(&group[at..at + 2], 16).unwrap())
-            })
-            .collect();
+    let wfloor = wfloor();
     assert_eq!(wfloor.len(), 146);
     assert_eq!(
         Root::of(&wfloor).to_string(),

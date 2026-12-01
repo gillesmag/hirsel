@@ -1,7 +1,8 @@
 # cli@1
 
 `cli@1` reads a program's command line and writes its help, errors and shell completion. It is
-pure Hirsel over `std@1`: no closures, no derive, no runtime reflection. Its rules follow clap 4
+pure Hirsel over `std@1` and the toolchain's pin of `hirsel.ai/markdown@1`: no closures, no
+derive, no runtime reflection. Its rules follow clap 4
 where clap has one, and each departure is listed below.
 
 ## Spec
@@ -107,6 +108,16 @@ dim 2, underline 4, colours 30 to 37 and 90 to 97), the text and `ESC[0m`.
 and newline, and U+0080 to U+009F, in caret notation (`\r` is `^M`; ESC and the C1 CSI U+009B
 are both `^[`), U+007F as `^?`, and the bidirectional controls U+202A to U+202E and U+2066 to
 U+2069 as `<U+202E>`. Write file names, response bodies and child output through it.
+
+## Markdown
+
+`cli.plain(text)` writes Markdown help text, such as a long command description, as plain
+terminal text. It parses CommonMark with `hirsel.ai/markdown@1`, which the toolchain pins and
+vendors (packages.md section 5), and keeps each block's text without its markup: emphasis, code
+and link text keep their words, a link drops its destination, a soft break is a space, a hard
+break a newline and blocks are one blank line apart. Raw HTML is dropped. Text over 64 KiB, a
+million parse steps or nesting 32 deep is refused with the parser's `ParseLimit`. Pass the result
+through `cli.sanitize` before writing it.
 
 ## Width
 

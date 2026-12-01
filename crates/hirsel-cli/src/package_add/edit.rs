@@ -246,11 +246,17 @@ pub(crate) fn stage(
             })
         })
         .ok_or("expected a standalone installed package in its named directory")?;
-    let expected: std::collections::BTreeSet<_> = bindings
+    // Each binding: to a sibling toolchain package (no pin) or to a pinned published one.
+    let expected: std::collections::BTreeMap<_, _> = bindings
         .iter()
-        .map(|(name, major)| Id {
-            name: (*name).into(),
-            major: *major,
+        .map(|&(name, major, pin)| {
+            (
+                Id {
+                    name: name.into(),
+                    major,
+                },
+                pin.map(hirsel_pkg::package_content::Root),
+            )
         })
         .collect();
     if manifest.workspace.is_some() || manifest.selections.is_some() {
@@ -259,11 +265,18 @@ pub(crate) fn stage(
     let mut editor = Editor::new(&original.bytes)?;
     let mut ceilings = std::collections::BTreeMap::new();
     for (alias, dep) in package.dependencies {
-        let bound = match dep {
-            Dependency::Toolchain(bound) => bound,
+        match dep {
+            Dependency::Toolchain(bound) if expected.get(&bound) == Some(&None) => {
+                if bound.name != alias {
+                    return Err(format!("unexpected installed binding {alias} -> {bound}").into());
+                }
+            }
+            // A pin's alias is the package's own choice, as in any manifest.
+            Dependency::Published(bound, root, _, _)
+                if expected.get(&bound) == Some(&Some(root)) => {}
             Dependency::Member(bound, relative, mask) if relative == format!("../{alias}") => {
                 if bound.name != alias
-                    || !expected.contains(&bound)
+                    || expected.get(&bound) != Some(&None)
                     || toolchain_major(&alias) != Some(bound.major)
                 {
                     return Err(format!("unlisted installed dependency {alias} -> {bound}").into());
@@ -279,12 +292,8 @@ pub(crate) fn stage(
                         bound.major
                     ),
                 )?;
-                bound
             }
             _ => return Err(format!("unsupported installed binding {alias}").into()),
-        };
-        if bound.name != alias || !expected.contains(&bound) {
-            return Err(format!("unexpected installed binding {alias} -> {bound}").into());
         }
     }
     let mut workspace = Workspace::staged(directory, &original, &editor.text)?;
@@ -294,7 +303,12 @@ pub(crate) fn stage(
         .ok_or("staged package identity changed")?;
     if member.aliases.len() != expected.len()
         || member.edges.iter().any(|(bound, edge)| {
-            !expected.contains(bound) || *edge != hirsel_pkg::package_workspace::Edge::Toolchain
+            use hirsel_pkg::package_workspace::Edge;
+            match (expected.get(bound), edge) {
+                (Some(None), Edge::Toolchain) => false,
+                (Some(Some(pin)), Edge::Published(root, _)) => pin != root,
+                _ => true,
+            }
         })
     {
         return Err("staged graph differs from the installed package inventory".into());

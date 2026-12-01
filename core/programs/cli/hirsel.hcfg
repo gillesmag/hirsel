@@ -14,9 +14,14 @@ pkg_v1.Package(
         ("table.hirsel", "cli"),
         ("diagnostics.hirsel", "cli"),
         ("prompt.hirsel", "cli"),
+        ("plain.hirsel", "cli"),
         ("progress.hirsel", "progress"),
     ],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [("markdown", Published(package: "hirsel.ai/markdown", major: 1,
+        root: "sha256:f87fc46ee2b32360e9c8359bfd5884614cf8b823bf4fe27126e59bb811e43b33",
+        locator: Git(url: "https://github.com/hirsel-lang/markdown",
+        rev: "7fad57d9be0b9326bc8073dd9a51c8775a022529", reference: None, dir: None),
+        authority: [])), ("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
         sources: [
             ("tests/parse.hirsel", "cli"),

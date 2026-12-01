@@ -442,7 +442,7 @@ declared. The alias must match `[a-z][a-z0-9_]*` and be at most 64 bytes.
 |---|---|
 | `Toolchain` | `package: String` is the bundled package and must equal the alias. `major: u32` must match the installed major. `authority: List[Capability]` must be empty. The toolchain supplies `std` and the [bundled package inventory][inventory]. |
 | `Path` | `package: String` and `major: u32` name the member identity. `path: String` names the member directory relative to the declaring manifest. `authority: List[Capability]` sets the consumer's ceiling. |
-| `Published` | `package: String` must be scoped. `major: u32` is the expected major. `root: String` pins the content as `sha256:` followed by 64 lowercase hexadecimal digits. `locator: Locator` names the source. `authority: List[Capability]` sets the consumer's ceiling. |
+| `Published` | `package: String` must be scoped. `major: u32` is the expected major. `root: String` pins the content as `sha256:` followed by 64 lowercase hexadecimal digits. `locator: Locator` names the source. `authority: List[Capability]` sets the consumer's ceiling. In an in-tree package's manifest (a `core/programs` member or helper package) it is a [toolchain pin](packages.md#5-resolution), read from the toolchain's vendored copy. |
 | `Inherit` | Takes the whole workspace binding for this alias. The workspace must supply a binding with that alias. |
 
 Each `authority` item is a bare capability kind. A duplicate kind is refused.

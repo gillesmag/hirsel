@@ -63,6 +63,7 @@ def bundle_inputs(reads, root: pathlib.Path):
         "core/std/**/*.hirsel",
         TOOLCHAIN_MANIFEST,
         "core/programs/runner/frame-schema.bin",
+        "core/vendor/**",
     ]
     paths.extend(f"core/programs/{name}/hirsel.hcfg" for name in sorted(directories))
     for name in ("store", "runner"):

@@ -1,6 +1,8 @@
 //! Source and settings shipped with the toolchain.
 include!(concat!(env!("OUT_DIR"), "/core_sources.rs"));
 
+pub mod vendor;
+
 /// Hash of the bundle every compiler host shares: everything the checker
 /// reads. A host's bundle adds its code generator library to it.
 pub const CHECKER_DIGEST: [u8; 32] = COMMON_DIGEST;

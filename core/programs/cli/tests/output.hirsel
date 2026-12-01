@@ -290,6 +290,22 @@ fn sanitize_controls() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: Markdown help reaches the terminal with its markup: emphasis or backtick marks, a
+/// link's destination, a soft break kept as a newline, or two blocks run together.
+/// oracle: CommonMark 0.31.2 read by hand: a backtick string is a code span and `**x**` strong
+/// emphasis, each showing its content (6.1, 6.2); `[t](u)` shows its text t (6.3); a line
+/// ending inside a paragraph is a soft break (6.8); `# x` is an ATX heading (4.2).
+@test
+fn plain_markdown() -> Result[(), ()] {
+    let written = "Run **fast** with `--now`.\nSee [the guide](https://x.test/g).\n\n# Next\n"
+    let got = match plain(written) {
+        Ok(text) => text,
+        Error(_) => string.from("(refused)"),
+    }
+    expect("plain", got, "Run fast with --now. See the guide.\n\nNext")
+    Ok(())
+}
+
 /// bug: the wide table is stale for std's Unicode version, a range edge is off by one, or a
 /// control, mark or escape sequence is counted as a column.
 /// oracle: EastAsianWidth-18.0.0.txt read by hand: 1100..115F W, 3000 F, 303E W, 303F N,

@@ -4,7 +4,7 @@ use crate::image::ImageInput;
 use crate::instances::{InstanceSet, InstanceStop};
 use crate::{CheckRequest, Driver};
 use hirsel_core_ir::Identity;
-use hirsel_pkg::package_content::{Id, toolchain_closure, toolchain_major};
+use hirsel_pkg::package_content::{Id, toolchain_major};
 use std::collections::BTreeSet;
 use std::fs::File;
 
@@ -66,15 +66,13 @@ impl Installed {
                 })
             })
             .collect::<io::Result<BTreeSet<_>>>()?;
-        for id in toolchain_closure(&roots) {
-            request.inputs.packages.push(
-                hirsel_pkg::package_dir::PackageDir::toolchain_dependency(&id, || {
-                    Ok(Some(hirsel_pkg::installed::InstalledPackages(
-                        cache.clone(),
-                    )))
-                })?,
-            );
-        }
+        request.inputs.packages.extend(
+            hirsel_pkg::package_dir::PackageDir::toolchain_dependencies(&roots, || {
+                Ok(Some(hirsel_pkg::installed::InstalledPackages(
+                    cache.clone(),
+                )))
+            })?,
+        );
         if sources.is_none() {
             let std = installed
                 .product(compiler, "std")?
@@ -282,15 +280,13 @@ impl Installed {
             return Ok(());
         }
         let mut request = CheckRequest::library_request(None, scratch)?;
-        for id in toolchain_closure(&held) {
-            request.inputs.packages.push(
-                hirsel_pkg::package_dir::PackageDir::toolchain_dependency(&id, || {
-                    Ok(Some(hirsel_pkg::installed::InstalledPackages(
-                        archives.clone(),
-                    )))
-                })?,
-            );
-        }
+        request.inputs.packages.extend(
+            hirsel_pkg::package_dir::PackageDir::toolchain_dependencies(&held, || {
+                Ok(Some(hirsel_pkg::installed::InstalledPackages(
+                    archives.clone(),
+                )))
+            })?,
+        );
         if !request.use_image(std)? {
             return Err(io::Error::other(
                 "installed std product does not match the bundled libraries",

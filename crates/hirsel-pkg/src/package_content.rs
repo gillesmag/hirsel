@@ -25,8 +25,9 @@ pub fn toolchain_major(name: &str) -> Option<u32> {
         .map(|((_, major), _)| *major)
 }
 
-/// The bindings of a toolchain package: each to another toolchain package. None for an
-/// identity the toolchain does not supply.
+/// The bindings of a toolchain package: to another toolchain package, with no root, or to a
+/// published package at the root the toolchain pins. None for an identity the toolchain does
+/// not supply.
 pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
     let (_, bound) = TOOLCHAIN
         .iter()
@@ -34,13 +35,13 @@ pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
     Some(
         bound
             .iter()
-            .map(|&(name, major)| {
+            .map(|&(name, major, pin)| {
                 (
                     Id {
                         name: name.into(),
                         major,
                     },
-                    None,
+                    pin.map(Root),
                 )
             })
             .collect(),
@@ -57,10 +58,79 @@ pub fn toolchain_closure<'a>(bound: impl IntoIterator<Item = &'a Id>) -> BTreeSe
             continue;
         }
         if let Some(bindings) = toolchain_bindings(&id) {
-            pending.extend(bindings.into_keys());
+            pending.extend(
+                bindings
+                    .into_iter()
+                    .filter_map(|(id, pin)| pin.is_none().then_some(id)),
+            );
         }
     }
     closure
+}
+
+/// The published packages the toolchain packages of `closure` pin, each at its pinned root.
+pub fn toolchain_pins(closure: &BTreeSet<Id>) -> BTreeSet<(Id, Root)> {
+    closure
+        .iter()
+        .flat_map(|id| toolchain_bindings(id).unwrap_or_default())
+        .filter_map(|(id, pin)| Some((id, pin?)))
+        .collect()
+}
+
+pub fn is_vendored(root: Root) -> bool {
+    hirsel_bundled::PINNED
+        .iter()
+        .any(|(pinned, _)| *pinned == root.0)
+}
+
+/// The `C` of `root` from the toolchain's vendored store, which the toolchain build checked
+/// against its name: a pinned package and everything it binds.
+pub fn vendored(root: Root) -> Option<Result<Library, String>> {
+    let (_, encoded) = hirsel_bundled::PINNED
+        .iter()
+        .find(|(pinned, _)| *pinned == root.0)?;
+    let encoded = Bytes::from_static(encoded);
+    Some(
+        Content::decode_as(&encoded, false)
+            .map(|content| Library { content, encoded })
+            .map_err(|error| format!("the toolchain's vendored {root}: {error}")),
+    )
+}
+
+/// What the toolchain supplies to packages binding `bound` through toolchain bindings: the
+/// toolchain packages they reach, and the published packages those pin with everything the
+/// pinned ones bind, from the vendored store. A toolchain binding of a pinned package reaches
+/// further toolchain packages.
+pub fn toolchain_supply(
+    mut bound: Vec<Id>,
+) -> Result<(BTreeSet<Id>, BTreeMap<Root, Library>), String> {
+    let mut pinned = BTreeMap::new();
+    loop {
+        let toolchain = toolchain_closure(&bound);
+        let mut pending: Vec<Root> = toolchain_pins(&toolchain)
+            .into_iter()
+            .map(|(_, root)| root)
+            .collect();
+        while let Some(root) = pending.pop() {
+            if pinned.contains_key(&root) {
+                continue;
+            }
+            let library: Library = vendored(root)
+                .ok_or_else(|| format!("the toolchain pins {root} but does not vendor it"))??;
+            pending.extend(library.content.edges().into_values().flatten());
+            pinned.insert(root, library);
+        }
+        let more: Vec<Id> = pinned
+            .values()
+            .flat_map(|library| library.content.edges())
+            .filter_map(|(id, root)| root.is_none().then_some(id))
+            .filter(|id| !bound.contains(id))
+            .collect();
+        if more.is_empty() {
+            return Ok((toolchain, pinned));
+        }
+        bound.extend(more);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

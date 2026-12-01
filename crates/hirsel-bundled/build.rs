@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "src/vendor.rs"]
+mod vendor;
+
 fn sources(root: &Path, dir: &Path, paths: &mut Vec<(String, PathBuf)>) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -56,7 +59,32 @@ fn manifest<T: hirsel_config_schema::Config>(path: &Path) -> T {
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<(String, u32)>) {
+/// A toolchain package's binding as the generated table spells it: the bound package's name
+/// and major, and the root of a pinned published package.
+type Binding = (String, u32, Option<[u8; 32]>);
+
+fn pin(path: &Path, alias: &str, root: &str) -> [u8; 32] {
+    let digits = root
+        .strip_prefix("sha256:")
+        .filter(|hex| {
+            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{}: dependencies.{alias}: {root:?} is not a sha256 root",
+                path.display()
+            )
+        });
+    let mut pinned = [0u8; 32];
+    for (i, byte) in pinned.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&digits[2 * i..2 * i + 2], 16).unwrap();
+    }
+    pinned
+}
+
+/// A toolchain or helper package binds std, a sibling toolchain package by its own name, or
+/// a published package at a pinned root that `core/vendor` holds.
+fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<Binding>) {
     let package: pkg_v1::Package = manifest(path);
     let major: u32 = package
         .version
@@ -66,44 +94,111 @@ fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<(String
         .unwrap_or_else(|| panic!("{}: invalid version {:?}", path.display(), package.version));
     let mut bindings = Vec::new();
     for (alias, binding) in package.dependencies {
-        use pkg_v1::Dependency::{Path, Toolchain};
-        let (bound, major) = match binding {
+        use pkg_v1::Dependency::{Path, Published, Toolchain};
+        bindings.push(match binding {
             Toolchain {
                 package,
                 major,
                 authority,
-            } if authority.is_empty() => (package, major),
+            } if authority.is_empty() && package == alias => (package, major, None),
             Path {
                 package,
                 major,
                 path: relative,
                 ..
-            } if relative == format!("../{alias}") && installed.contains(&alias) => {
-                (package, major)
+            } if package == alias
+                && relative == format!("../{alias}")
+                && installed.contains(&alias) =>
+            {
+                (package, major, None)
             }
-            _ => panic!("{}: invalid installed binding {alias}", path.display()),
-        };
-        assert_eq!(bound, alias, "{}", path.display());
-        bindings.push((alias, major));
+            Published {
+                package,
+                major,
+                root,
+                ..
+            } => (package, major, Some(pin(path, &alias, &root))),
+            _ => panic!(
+                "{}: dependencies.{alias}: an installed package binds std, a sibling toolchain package or a pinned published package",
+                path.display()
+            ),
+        });
     }
     bindings.sort_unstable();
     (package.name, major, bindings)
 }
 
-fn toolchain_packages(programs: &Path, product: &product_v1::Product, generated: &mut String) {
+/// Every root the toolchain's packages pin, one per published identity, each held in
+/// `core/vendor`; the vendored store's entries are embedded as `PINNED`.
+fn pinned(core: &Path, rows: &[(String, Vec<Binding>)], out: &Path, generated: &mut String) {
+    let mut roots = std::collections::BTreeMap::new();
+    for (package, bindings) in rows {
+        for (name, major, root) in bindings {
+            let Some(root) = root else { continue };
+            if let Some((other, earlier)) = roots.insert((name, major), (package, *root))
+                && earlier != *root
+            {
+                panic!(
+                    "{other} and {package} pin {name}@{major} to {} and {}; the toolchain pins one root per identity",
+                    vendor::spelling(&earlier),
+                    vendor::spelling(root)
+                );
+            }
+        }
+    }
+    let directory = core.join("vendor");
+    println!("cargo:rerun-if-changed={}", directory.display());
+    let entries = vendor::read(&directory).unwrap_or_else(|error| panic!("{error}"));
+    for ((name, major), (package, root)) in &roots {
+        assert!(
+            entries.contains_key(root),
+            "{package} pins {name}@{major} to {}, which core/vendor does not hold; run core/tools/toolchain_pins.py",
+            vendor::spelling(root)
+        );
+    }
+    let copies = out.join("vendor");
+    fs::create_dir_all(&copies).unwrap();
+    generated.push_str("pub const PINNED: &[([u8; 32], &[u8])] = &[\n");
+    for (root, content) in entries {
+        let name = vendor::spelling(&root)[7..].to_owned();
+        fs::write(copies.join(&name), content).unwrap();
+        writeln!(
+            generated,
+            "    ({root:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/vendor/{name}\"))),"
+        )
+        .unwrap();
+    }
+    generated.push_str("];\n");
+}
+
+fn toolchain_packages(
+    core: &Path,
+    product: &product_v1::Product,
+    out: &Path,
+    generated: &mut String,
+) {
+    let programs = core.join("programs");
     let inventory: toolchain_v1::Packages = manifest(&programs.join("toolchain-packages.hcfg"));
+    assert!(
+        !inventory.packages.iter().any(|name| name == "std"),
+        "toolchain-packages.hcfg: std@1 is dependency-free: it has no manifest and binds no published package"
+    );
     generated.push_str(
         "type ToolchainId = (&'static str, u32);\n\
-         pub const TOOLCHAIN: &[(ToolchainId, &[ToolchainId])] = &[\n    ((\"std\", 1), &[]),\n",
+         type ToolchainBinding = (&'static str, u32, Option<[u8; 32]>);\n\
+         pub const TOOLCHAIN: &[(ToolchainId, &[ToolchainBinding])] = &[\n    ((\"std\", 1), &[]),\n",
     );
+    let mut rows = Vec::new();
     for name in &inventory.packages {
         let path = programs.join(name).join("hirsel.hcfg");
         let (bound, major, bindings) = installed_row(&path, &inventory.packages);
         assert_eq!(&bound, name, "{}", path.display());
         writeln!(generated, "    (({name:?}, {major}), &{bindings:?}),").unwrap();
+        rows.push((bound, bindings));
     }
-    generated
-        .push_str("];\npub const HELPER_PACKAGES: &[(&str, ToolchainId, &[ToolchainId])] = &[\n");
+    generated.push_str(
+        "];\npub const HELPER_PACKAGES: &[(&str, ToolchainId, &[ToolchainBinding])] = &[\n",
+    );
     let directories: std::collections::BTreeSet<_> = product
         .helpers
         .iter()
@@ -123,8 +218,10 @@ fn toolchain_packages(programs: &Path, product: &product_v1::Product, generated:
             "    ({dir:?}, ({name:?}, {major}), &{bindings:?}),"
         )
         .unwrap();
+        rows.push((name, bindings));
     }
     generated.push_str("];\n");
+    pinned(core, &rows, out, generated);
 }
 
 fn main() {
@@ -162,7 +259,7 @@ fn main() {
     let repository = root.parent().unwrap();
     let product: product_v1::Product =
         manifest(&repository.join("tools/toolchain-dist/product.hcfg"));
-    toolchain_packages(&root.join("programs"), &product, &mut generated);
+    toolchain_packages(&root, &product, &out, &mut generated);
     for (symbol, name) in [
         ("LAUNCHER_SOCKET", product.sockets.launcher),
         ("OPERATOR_SOCKET", product.sockets.operator),

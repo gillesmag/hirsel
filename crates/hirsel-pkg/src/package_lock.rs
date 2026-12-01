@@ -207,8 +207,11 @@ fn encode(rows: &Rows) -> String {
     bytes
 }
 
+/// The lock of a fresh `local/app` binding `dependencies`, each a toolchain package: the rows
+/// `make_rows` derives for it, with the published packages the toolchain pins read from the
+/// toolchain's vendored store.
 pub fn scaffold(dependencies: &[&str]) -> String {
-    use crate::package_content::{toolchain_bindings, toolchain_closure};
+    use crate::package_content::{toolchain_bindings, toolchain_supply};
     let edges: Vec<_> = dependencies
         .iter()
         .map(|&name| Id {
@@ -216,7 +219,8 @@ pub fn scaffold(dependencies: &[&str]) -> String {
             major: 1,
         })
         .collect();
-    let toolchain = toolchain_closure(&edges);
+    let (toolchain, libraries) =
+        toolchain_supply(edges.clone()).expect("the toolchain build checked its vendored store");
     let mut rows = BTreeMap::from([(
         Id {
             name: "local/app".into(),
@@ -230,6 +234,33 @@ pub fn scaffold(dependencies: &[&str]) -> String {
             tested: Vec::new(),
         },
     )]);
+    let published: BTreeMap<_, _> = libraries
+        .iter()
+        .map(|(root, library)| (library.content.id.clone(), *root))
+        .collect();
+    for (id, root) in &published {
+        let content = &libraries[root].content;
+        let edges = content.edges();
+        let tested = edges
+            .iter()
+            .filter_map(|(id, recorded)| {
+                let recorded = (*recorded)?;
+                (published.get(id) != Some(&recorded)).then(|| format!("{id} {recorded}"))
+            })
+            .collect();
+        let binder = crate::package_resolve::via(&libraries, &toolchain, *root)
+            .expect("a vendored package is pinned or bound");
+        rows.insert(
+            id.clone(),
+            Row {
+                version: Some(content.version.to_string()),
+                root: Some(*root),
+                source: format!("via:{binder}"),
+                edges: edges.into_keys().collect(),
+                tested,
+            },
+        );
+    }
     for id in toolchain {
         let edges = toolchain_bindings(&id).unwrap().into_keys().collect();
         rows.insert(

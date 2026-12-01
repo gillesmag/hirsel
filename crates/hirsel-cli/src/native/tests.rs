@@ -47,6 +47,7 @@ mod package_add_laws {
     include!("../package_add/laws_git_bounds.rs");
     include!("../package_add/laws_git_add.rs");
     include!("../package_add/laws_git_locked.rs");
+    include!("../package_add/laws_pins.rs");
 }
 
 use hirsel_driver_fixtures::recording::rl8_root_frames;

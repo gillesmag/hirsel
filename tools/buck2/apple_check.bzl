@@ -47,6 +47,7 @@ def apple_metadata_checks(targets):
         "core/front/**",
         "core/programs/**",
         "core/std/**",
+        "core/vendor/**",
         "core/tests/decoder-corpus/**",
         "docs/spec/**",
         "sdk/client/package.json",

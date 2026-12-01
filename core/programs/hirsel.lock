@@ -29,7 +29,7 @@ edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "runner@1", "std@1", "st
 id = "cli@1"
 version = "1.0.0"
 source = "member:cli"
-edges = ["std@1"]
+edges = ["hirsel.ai/markdown@1", "std@1"]
 
 [[package]]
 id = "coordination@1"
@@ -102,6 +102,13 @@ id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
 edges = ["fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/markdown@1"
+version = "1.0.0"
+root = "sha256:f87fc46ee2b32360e9c8359bfd5884614cf8b823bf4fe27126e59bb811e43b33"
+source = "git:https://github.com/hirsel-lang/markdown#7fad57d9be0b9326bc8073dd9a51c8775a022529"
+edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/postgres@1"

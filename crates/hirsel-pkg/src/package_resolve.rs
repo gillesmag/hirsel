@@ -10,7 +10,10 @@ use std::path::Path;
 mod archive;
 mod guest_archives;
 mod minimums;
+mod pins;
 use archive::{archive_entries, assemble};
+pub(crate) use pins::via;
+use pins::{incoming, source, toolchain_bound};
 
 type Failure = Box<dyn std::error::Error>;
 type Declarations = BTreeMap<Root, (Id, SourceLocation)>;
@@ -39,12 +42,15 @@ pub struct Resolution {
 enum Node {
     Member(Id),
     Published(Id, Root),
+    /// A toolchain package: its bindings are the toolchain's, and a published one among them
+    /// is pinned (section 5).
+    Toolchain(Id),
 }
 
 impl Node {
     fn id(&self) -> &Id {
         match self {
-            Self::Member(id) | Self::Published(id, _) => id,
+            Self::Member(id) | Self::Published(id, _) | Self::Toolchain(id) => id,
         }
     }
 }
@@ -83,23 +89,31 @@ impl Graph<'_> {
             Node::Member(id) => self.members[id]
                 .edges
                 .iter()
-                .filter_map(|(id, edge)| match edge {
-                    Edge::Toolchain => None,
-                    Edge::Member => Some(Node::Member(id.clone())),
-                    Edge::Published(root, _) => Some(self.destination(id, *root)),
+                .map(|(id, edge)| match edge {
+                    Edge::Toolchain => Node::Toolchain(id.clone()),
+                    Edge::Member => Node::Member(id.clone()),
+                    Edge::Published(root, _) => self.destination(id, *root),
                 })
                 .collect(),
             Node::Published(_, root) => libraries
                 .get(root)
                 .into_iter()
-                .flat_map(|library| {
-                    library
-                        .content
-                        .edges()
-                        .into_iter()
-                        .filter_map(|(id, root)| root.map(|root| self.destination(&id, root)))
-                })
+                .flat_map(|library| library.content.edges())
+                .map(|(id, root)| self.bound(id, root))
                 .collect(),
+            Node::Toolchain(id) => crate::package_content::toolchain_bindings(id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, pin)| self.bound(id, pin))
+                .collect(),
+        }
+    }
+
+    /// A published package's or toolchain package's edge: to the toolchain without a root.
+    fn bound(&self, id: Id, root: Option<Root>) -> Node {
+        match root {
+            Some(root) => self.destination(&id, root),
+            None => Node::Toolchain(id),
         }
     }
 
@@ -146,50 +160,6 @@ fn best_paths(graph: &Graph, libraries: &Libraries) -> Paths {
         paths.insert(node, path);
     }
     paths
-}
-
-fn incoming(members: &Members, libraries: &Libraries) -> BTreeSet<(Id, Root)> {
-    let direct = members.values().flat_map(|member| {
-        member
-            .edges
-            .iter()
-            .filter_map(|(id, binding)| match binding {
-                Edge::Published(root, _) => Some((id.clone(), *root)),
-                _ => None,
-            })
-    });
-    let transitive = libraries.values().flat_map(|library| {
-        library
-            .content
-            .bindings
-            .values()
-            .filter_map(|(id, binding)| binding.root().map(|root| (id.clone(), root)))
-    });
-    direct.chain(transitive).collect()
-}
-
-fn via(libraries: &Libraries, root: Root) -> Option<&Id> {
-    libraries
-        .values()
-        .filter(|library| {
-            library
-                .content
-                .bindings
-                .values()
-                .any(|(_, binding)| binding.root() == Some(root))
-        })
-        .map(|library| &library.content.id)
-        .min()
-}
-
-fn source(declared: &Declarations, libraries: &Libraries, root: Root) -> String {
-    if let Some((_, source)) = declared.get(&root) {
-        source.to_string()
-    } else if let Some(id) = via(libraries, root) {
-        format!("via:{id}")
-    } else {
-        "store".into()
-    }
 }
 
 fn carrier<'a>(
@@ -321,6 +291,7 @@ fn acquire(
                     Node::Published(_, root)
                         if !libraries.contains_key(root)
                             && !cached.contains_key(root)
+                            && !crate::package_content::is_vendored(*root)
                             && seen.insert(*root) =>
                     {
                         Some(*root)
@@ -342,19 +313,24 @@ fn acquire(
                     check_identity(&id, root, &library.content.id)?;
                     continue;
                 }
+                // The toolchain's vendored copy answers a root before the store, whatever its
+                // declared source: the toolchain build checked it against its name.
                 let entry = match cached.remove(&root) {
                     Some(library) => Entry::Present(library),
-                    None => match entries.remove(&root) {
-                        Some(entry) => {
-                            let source = declared.get(&root).map(|(_, source)| source);
-                            match entry? {
-                                Entry::Present(_) if !store.supplies(source, root)? => {
-                                    Entry::Missing
+                    None => match crate::package_content::vendored(root) {
+                        Some(library) => Entry::Present(library?),
+                        None => match entries.remove(&root) {
+                            Some(entry) => {
+                                let source = declared.get(&root).map(|(_, source)| source);
+                                match entry? {
+                                    Entry::Present(_) if !store.supplies(source, root)? => {
+                                        Entry::Missing
+                                    }
+                                    entry => entry,
                                 }
-                                entry => entry,
                             }
-                        }
-                        None => continue,
+                            None => continue,
+                        },
                     },
                 };
                 match entry {
@@ -370,8 +346,9 @@ fn acquire(
         }
         if frozen {
             if let Some((id, root, status)) = pending.first() {
+                let toolchain = toolchain_bound(graph.members, &libraries);
                 return Err(format!("{id} {root} {status} the package store, and --frozen does not fetch (source {})",
-                    source(&declared, &libraries, *root)).into());
+                    source(&declared, &libraries, &toolchain, *root)).into());
             }
             if opened {
                 continue;
@@ -425,23 +402,7 @@ fn settle(
     let members = graph.members;
     let paths = best_paths(graph, libraries);
     let packed = packing.map(|id| graph.closure(id, libraries));
-    let bound: Vec<Id> = members
-        .values()
-        .flat_map(|member| {
-            member
-                .edges
-                .iter()
-                .filter_map(|(id, edge)| matches!(edge, Edge::Toolchain).then(|| id.clone()))
-        })
-        .chain(libraries.values().flat_map(|library| {
-            library
-                .content
-                .bindings
-                .values()
-                .filter_map(|(id, binding)| binding.root().is_none().then(|| id.clone()))
-        }))
-        .collect();
-    let toolchain = crate::package_content::toolchain_closure(&bound);
+    let toolchain = toolchain_bound(members, libraries);
     let incoming = incoming(members, libraries);
     if let Some(id) = toolchain
         .iter()
@@ -497,12 +458,12 @@ fn requirements(
 ) -> BTreeMap<Id, Vec<Requirement>> {
     let mut edges = BTreeMap::<Id, Vec<Requirement>>::new();
     for (node, path) in paths {
-        let bindings: BTreeMap<_, _> = match node {
+        let bindings: BTreeMap<Id, Binding> = match node {
             Node::Member(id) => members[id]
                 .edges
                 .iter()
                 .filter_map(|(id, edge)| match edge {
-                    Edge::Published(root, _) => Some((id, Binding::Exact(*root))),
+                    Edge::Published(root, _) => Some((id.clone(), Binding::Exact(*root))),
                     _ => None,
                 })
                 .collect(),
@@ -510,7 +471,12 @@ fn requirements(
                 .content
                 .bindings
                 .values()
-                .map(|(id, binding)| (id, *binding))
+                .map(|(id, binding)| (id.clone(), *binding))
+                .collect(),
+            Node::Toolchain(id) => crate::package_content::toolchain_bindings(id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(id, pin)| Some((id, Binding::Exact(pin?))))
                 .collect(),
         };
         for (id, binding) in bindings {
@@ -898,7 +864,7 @@ impl Resolution {
     }
 
     pub fn source(&self, root: Root) -> String {
-        source(&self.declarations, &self.libraries, root)
+        source(&self.declarations, &self.libraries, &self.toolchain, root)
     }
 
     /// The selected member first, then each workspace member that reaches it.

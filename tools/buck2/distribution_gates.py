@@ -19,14 +19,15 @@ def release_product(reads):
 
 def toolchain_package(reads, package, packages):
     """The archive name of toolchain package `package` and the toolchain
-    packages its manifest binds, as their action's inputs."""
+    packages its manifest binds, as their action's inputs. A pinned published
+    binding is no input: the compiler embeds its vendored copy."""
     path = reads.root / "core/programs" / package / "hirsel.hcfg"
     reads.bytes(path)
     manifest = hcfg.read(path, "pkg_v1.Package")
     deps = []
     for _, dependency in manifest["dependencies"]:
         bound = dependency["fields"]["package"]
-        if bound != "std":
+        if dependency["case"] != "Published" and bound != "std":
             assert bound in packages, f"{path}: {bound} is not a toolchain package"
             deps.append(bound)
     return f"{manifest['name']}-{manifest['version'].split('.')[0]}.hpkg", deps

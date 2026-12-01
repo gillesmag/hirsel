@@ -407,7 +407,22 @@ impl PackageDir {
                 dependencies.push(manifest(content, *root));
             }
         }
-        for id in crate::package_content::toolchain_closure(&bound) {
+        let (toolchain, pinned) =
+            crate::package_content::toolchain_supply(bound).map_err(io::Error::other)?;
+        for (root, library) in &pinned {
+            let content = &library.content;
+            match roots.insert(&content.id, root) {
+                Some(previous) if previous == root => {}
+                Some(previous) => {
+                    return Err(io::Error::other(format!(
+                        "{} is bound to both {previous} and {root}",
+                        content.id
+                    )));
+                }
+                None => dependencies.push(manifest(content, *root)),
+            }
+        }
+        for id in toolchain {
             if roots.contains_key(&id) {
                 return Err(io::Error::other(format!(
                     "{id} is bound both to the toolchain and to a published library"
@@ -426,6 +441,35 @@ impl PackageDir {
             launch: Default::default(),
             toolchain_members: Vec::new(),
         })
+    }
+
+    /// The packages the toolchain supplies to a selection binding `bound`: each toolchain
+    /// package it reaches, and each published package those pin with everything that binds,
+    /// from the toolchain's vendored store.
+    pub fn toolchain_dependencies<'a>(
+        bound: impl IntoIterator<Item = &'a Id>,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
+    ) -> io::Result<Vec<PackageManifest>> {
+        let (toolchain, pinned) =
+            crate::package_content::toolchain_supply(bound.into_iter().cloned().collect())
+                .map_err(io::Error::other)?;
+        let mut dependencies: Vec<_> = pinned
+            .iter()
+            .map(|(root, library)| {
+                let content = &library.content;
+                Self::manifest_from_content(
+                    content,
+                    None,
+                    Some(*root),
+                    content_bindings(content),
+                    None,
+                )
+            })
+            .collect();
+        for id in toolchain {
+            dependencies.push(Self::toolchain_dependency(&id, &installed)?);
+        }
+        Ok(dependencies)
     }
 
     /// Capture a host-supplied dependency with its package-relative source names.

@@ -376,9 +376,17 @@ impl Manifest {
     }
 
     fn package(mut package: cfg::Package) -> Result<Package, String> {
+        // std@1 is dependency-free: the toolchain builds it from no manifest, so none names it,
+        // and it binds no published package (section 5).
+        if package.name == "std" {
+            return Err(
+                "package.name: std@1 is dependency-free: it has no manifest and binds no \
+                 published package"
+                    .into(),
+            );
+        }
         // A bare name is a toolchain package's, in the toolchain's own manifests (section 2).
-        let toolchain = package.name != "std"
-            && crate::package_content::toolchain_major(&package.name).is_some();
+        let toolchain = crate::package_content::toolchain_major(&package.name).is_some();
         if !(names::scoped(&package.name) || names::local(&package.name) || toolchain) {
             return Err(format!(
                 "package.name: {:?} is not a scoped or local name",

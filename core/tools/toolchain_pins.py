@@ -1,0 +1,141 @@
+"""Refresh core/vendor, the toolchain's vendored store, from the in-tree packages' pins.
+
+An in-tree package (a core/programs workspace member, host or toolchain, or a helper package)
+binds a published `hirsel.ai/*` package with an ordinary exact binding,
+`Published(root: "sha256:...", locator: ...)`, which the toolchain pins (packages section 5).
+The compiler embeds core/vendor, refusing at build time a copy that does not hash to its name,
+and resolution reads a vendored root from it before any store, so a pinned package and
+everything it binds is read offline and never fetched.
+
+    toolchain_pins.py HIRSEL [--package-store CACHE] [--add PACKAGE SOURCE [ADD-ARGS...]]
+
+With --add, `hirsel add SOURCE ADD-ARGS` first binds SOURCE in a copy of core/programs/PACKAGE,
+checking that package's closure as for any package; the tool writes the bound manifest back and
+`hirsel lock` records the pin in the workspace lock. Then the tool resolves every pin of the
+in-tree manifests in one scratch cohort, fetching through CACHE what
+HIRSEL does not vendor already, and replaces core/vendor with `hirsel vendor`'s store of that
+cohort. HIRSEL must be a compiler that runs without the new pins: an installed release, or one
+built before the pin changed. The vendored store holds library entries only: a commit record
+names where a copy came from, and the toolchain trusts the copy by its root alone."""
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
+import hcfg
+
+PROGRAMS = ROOT / "core/programs"
+VENDOR = ROOT / "core/vendor"
+
+
+class PinError(Exception):
+    pass
+
+
+def run(command, **options):
+    result = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace", **options)
+    if result.returncode:
+        raise PinError(f"{' '.join(str(part) for part in command)} exited "
+                       f"{result.returncode}:\n{result.stdout.strip()}")
+    return result.stdout
+
+
+def toolchain_manifests(compiler):
+    """The manifest of each in-tree package: every core/programs workspace member, host or
+    toolchain, and each toolchain and helper package the toolchain build reads."""
+    members = hcfg.read(PROGRAMS / "hirsel.hcfg", "pkg_v1.Workspace", compiler)["members"]
+    inventory = hcfg.read(PROGRAMS / "toolchain-packages.hcfg", "toolchain_v1.Packages",
+                          compiler)["packages"]
+    helpers = hcfg.product(ROOT / "tools/toolchain-dist/product.hcfg", compiler)["helpers"]
+    names = set(members) | set(inventory) | {helper["package"] for helper in helpers.values()
+                                             if "package" in helper}
+    return [PROGRAMS / name / "hirsel.hcfg" for name in sorted(names)]
+
+
+def pins(compiler):
+    """Each pinned identity `(package, major)` with its root, refusing two roots for one."""
+    found = {}
+    for manifest in toolchain_manifests(compiler):
+        package = hcfg.read(manifest, "pkg_v1.Package", compiler)
+        for alias, binding in package["dependencies"]:
+            if binding["case"] != "Published":
+                continue
+            fields = binding["fields"]
+            key = (fields["package"], fields["major"])
+            known = found.setdefault(key, (fields["root"], manifest))
+            if known[0] != fields["root"]:
+                raise PinError(f"{manifest}: {alias} pins {fields['root']}, but {known[1]} pins "
+                               f"{known[0]} for {key[0]}@{key[1]}; pin one root")
+    return {key: root for key, (root, _) in found.items()}
+
+
+def cohort(directory, pinned):
+    """A scratch package binding every pin from the store, so `hirsel vendor` exports the
+    closure the toolchain resolves."""
+    directory.mkdir()
+    (directory / "pins.hirsel").write_text("// The toolchain's pins: hirsel.hcfg holds them.\n")
+    bindings = "".join(
+        f'        ("pin{index}", Published(package: "{package}", major: {major}, '
+        f'root: "{root}", locator: Store, authority: [])),\n'
+        for index, ((package, major), root) in enumerate(sorted(pinned.items())))
+    (directory / "hirsel.hcfg").write_text(
+        'pkg_v1.Package(\n    name: "local/toolchain_pins",\n    version: "1.0.0",\n'
+        '    min_hirsel: "0.4.4",\n'
+        '    charge: ChargeV1,\n    sources: [("pins.hirsel", "pins")],\n'
+        f"    dependencies: [\n{bindings}    ],\n)\n")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--package-store", type=Path)
+    parser.add_argument("--add", nargs=argparse.REMAINDER, metavar="PACKAGE SOURCE")
+    arguments = parser.parse_args(argv)
+    compiler = arguments.compiler.resolve()
+    with tempfile.TemporaryDirectory(prefix="toolchain-pins-") as scratch:
+        scratch = Path(scratch)
+        cache = (arguments.package_store or scratch / "cache").resolve()
+        store = ["--package-store", cache]
+        if arguments.add:
+            package, *source = arguments.add
+            if not source:
+                raise PinError("--add needs PACKAGE and the SOURCE hirsel add binds")
+            # `hirsel add` binds in a standalone copy, so it checks the package and its new
+            # closure, not every workspace member; `hirsel lock` then records the pin.
+            alone = scratch / "package"
+            shutil.copytree(PROGRAMS / package, alone)
+            run([compiler, "add", *source, *store], cwd=alone)
+            shutil.copyfile(alone / "hirsel.hcfg", PROGRAMS / package / "hirsel.hcfg")
+            run([compiler, "lock", PROGRAMS, *store])
+        pinned = pins(compiler)
+        if not pinned:
+            shutil.rmtree(VENDOR, ignore_errors=True)
+            return
+        run([compiler, "fetch", PROGRAMS, "--locked", *store])
+        work = scratch / "cohort"
+        cohort(work, pinned)
+        run([compiler, "lock", ".", *store], cwd=work)
+        run([compiler, "vendor", ".", "--output", "store", *store], cwd=work)
+        staged = VENDOR.with_name("vendor.new")
+        shutil.rmtree(staged, ignore_errors=True)
+        staged.mkdir()
+        for shard in (work / "store").iterdir():
+            if len(shard.name) == 2 and shard.is_dir():
+                shutil.copytree(shard, staged / shard.name)
+        shutil.rmtree(VENDOR, ignore_errors=True)
+        staged.rename(VENDOR)
+    for key, root in sorted(pinned.items()):
+        print(f"pinned {key[0]}@{key[1]} {root}")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except PinError as error:
+        sys.exit(f"toolchain_pins: {error}")

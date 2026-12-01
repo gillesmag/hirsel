@@ -299,7 +299,9 @@ refusal stops it:
    record is never acquired, and the bindings of its `C` are never walked, so obligations that
    only a displaced root carried are dropped. A **pending** root is one reached and not yet decoded, and pending roots are taken
    in order of the `name@major` their edges expect, and then of root. In each round:
-   1. each pending root whose store entry is present and undamaged is opened from the store.
+   1. each pending root the running toolchain vendors (a toolchain pin or what it binds,
+      below) is opened from the toolchain's vendored copy, whatever source declares it; each
+      pending root left whose store entry is present and undamaged is opened from the store.
       For a root whose declared source is a `git` source, the store must also hold that
       source's commit record naming the root (section 7); without it the root stays pending;
    2. each pending root left that has a declared source, a `url`, `archive`, `registry` or `git` in a
@@ -327,7 +329,8 @@ refusal stops it:
    the store cannot open is refused.
 4. **Binding.** Bind each `name@major` once. Builds never solve: every identity's root is
    fixed by the manifests alone, and this step only checks it.
-   - Toolchain packages bind to the toolchain.
+   - Toolchain packages bind to the toolchain. A toolchain package's published binding is an
+     exact edge to the root the toolchain pins.
    - A member binds to the member. Each published edge to its identity must accept the
      member's root (section 6) as an edge accepts a selected root, below.
    - An identity in `selections` binds to the selected root, and every edge to it must
@@ -384,6 +387,24 @@ test declarations. [PROG-4](programs.md#prog-4-tests) defines test execution and
 A dependency's tests are compiled as its other declarations are, for ordinary checks, and
 are never selected, run or given a per-test configuration. A request never holds two
 packages with one `name@major`, so name resolution reads each identity once.
+
+**Toolchain pins.** An in-tree package's manifest (a `core/programs` workspace member, host or
+toolchain, or a helper package) may bind a scoped package with an ordinary `Published`
+binding, its **pin**. The bound package is an ordinary published package of every closure
+that reaches the binder: it has a lock row with its version, root and source, it is never
+toolchain-supplied, and its edges take part in the diamond and accept checks of step 4 like
+any other. The toolchain vendors the `C` of each pin and of every published package it binds,
+in the repository's one vendored store, `core/vendor`, each entry named by its root in the
+store layout of section 7 and nothing else beside them. The toolchain build reads that store
+alone and refuses an entry that does not hash to its name, naming the root, and a toolchain
+or helper pin it does not hold; it embeds the entries, so step 3 opens a vendored root
+without the store and without a source, whoever binds it and under `--frozen` too: a
+toolchain is built, and an in-tree package checked, with no network.
+`core/tools/toolchain_pins.py HIRSEL --add PACKAGE SOURCE` binds a pin in that member's
+directory under `core/programs` with `hirsel add` (section 12), records it with
+`hirsel lock`, and rewrites `core/vendor` from every in-tree pin with `hirsel vendor`; run
+without a package and source, it only rewrites the store. `std@1` binds nothing but `core@1`: no manifest names `std`, and a
+manifest that does is refused, so std never binds a published package.
 
 **Toolchain packages and images.** Resolve X's closure before choosing an image.
 A core-only member has no `std` on either the source or installed path. An image must
@@ -911,7 +932,8 @@ then by major numerically. `core@1` has no row and appears in no edge list. A ro
 Source selection depends only on declarations and published bindings. Choose the
 first declared URL, archive, registry or Git source binding that root, in declaring
 package identity order. A root alone declares no source. Otherwise use `via:<id>`
-for the first published binder in identity order, or `store` if there is none.
+for the first binder in identity order, a published package or a toolchain package that pins
+the root (section 5), or `store` if there is none.
 A Git reference name never enters the lock. Member rows use `member:<dir>`.
 Keep an exact coalesced pin visible as `root`. An ordinary member row has no root.
 Use normalized `/` paths without trailing slash, `.` or `..` components, except
@@ -1744,8 +1766,12 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L54 | §7, GIT-12 | [Warm and cold stores agree after a rev change][laws_git_locked] |
 | L55 | §10, [PACK-3](packing.md) | [A library check reads its dependencies' images and checks the head alone; an edited dependency is checked again][package_image_native] |
 | L56 | §10 | [A changed toolchain opens no image an earlier toolchain wrote][package_image_native] |
+| L57 | §5 | [A vendored copy that does not hash to its pin is refused, naming the root][laws_pins] |
+| L58 | §5 | [A manifest naming std@1, which binds a published package, is refused][laws_pins] |
+| L59 | §5 | [A toolchain package binding a pinned published package checks frozen with an empty store][laws_pins] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
+[laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs
 [laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs
 [laws]: ../../crates/hirsel-cli/src/package_add/laws.rs
 [laws_git_add]: ../../crates/hirsel-cli/src/package_add/laws_git_add.rs
