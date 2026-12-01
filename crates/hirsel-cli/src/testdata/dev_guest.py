@@ -47,15 +47,16 @@ rewrite(root / "hostplace/hirsel.hcfg", [
     ("dependencies: [", f'guest_archives: Some([("template", "guest")]), dependencies: [{dependency("guest")},'),
     ('ReadOnlyDir("web"),', 'Dir("web"), Compiler, Loader("visitors"),'),
 ])
-# The entry and its serving factory take the same grants (launch.md, Place binding),
-# and whichever of them serves compiles the guest first. Joining it returns the
-# task's 16 MiB before the serving task takes its reserve from the same budget.
+# The entry and its serving factory take the same grants (launch.md, Place binding).
+# Both serve callbacks compile the guest before they set the serving arguments; an
+# install runs only configure, so it never compiles. Joining the task returns its
+# 16 MiB before the serving task takes its reserve from the same budget.
 rewrite(root / "hostplace/main.hirsel", [
     ("pub fn main(directory: Dir,", "pub fn main(c: Compiler, pool: Loader, directory: Dir,"),
     ("\nfn serve(directory: Dir,", "\nfn serve(c: Compiler, pool: Loader, directory: Dir,"),
-    ("        let config = configuration(", '''        let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
+    ("        serving(mut config, args)?", '''        let compiled = task.spawn(tasks, bytes 16777216u64, (c, pool, web), compile_guest)
         result.unwrap(task.join(take compiled))
-        let config = configuration('''),
+        serving(mut config, args)?'''),
 ], '''
 fn compile_guest(take input: (Compiler, Loader, Dir)) -> () waits {
     let (c, pool, web) = input
