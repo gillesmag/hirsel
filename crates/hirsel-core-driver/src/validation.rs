@@ -194,20 +194,22 @@ impl CheckProduct {
             let (address, mut module, entry) = match self.validation_code(&hook, target) {
                 Ok(code) => code,
                 Err(Refused::Code(cause)) => {
-                    return Rules::refused(format!("validation hook {hook} is refused: {cause}"), false);
+                    return Rules::refused(
+                        format!("validation hook {hook} is refused: {cause}"),
+                        false,
+                    );
                 }
                 Err(Refused::Elsewhere) => {
                     return Rules::refused(format!("validation hook {hook} is not built"), true);
                 }
             };
-            let bound = module.bind_constants(|p| {
-                self.computed(p, target)
-                    .value
-                    .ok()
-                    .map(|v| v.value.clone())
-            });
+            let bound = module
+                .bind_constants(|p| self.computed(p, target).value.ok().map(|v| v.value.clone()));
             if let Err(constant) = bound {
-                return Rules::refused(format!("{hook} reads {constant}, which has no value"), true);
+                return Rules::refused(
+                    format!("{hook} reads {constant}, which has no value"),
+                    true,
+                );
             }
             digests.push(artifact_digest(&ty.to_string(), address));
             if string.is_none() {
