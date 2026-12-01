@@ -18,6 +18,12 @@ Payload0.encode(17);
 const place = await openPlace('/hirsel', {profile: 'dev'});
 const entries: ReturnType<typeof bind> = place;
 entries.subscribeDecoded.main.board(undefined);
+const stop: () => void = place.observeState((state, code) => { void state; void code; });
+stop();
+// @ts-expect-error openPlace has no state callback; state comes from observeState.
+await openPlace('/hirsel', {profile: 'dev', onState: () => {}});
+// @ts-expect-error An option openPlace does not know is refused.
+await openPlace('/hirsel', {profile: 'dev', timeCall: true});
 // @ts-expect-error A host closure cannot cross the step boundary.
 StepInput.encode({tag:'Host', value: () => open});
 // @ts-expect-error Operation IDs must preserve all 64 bits.

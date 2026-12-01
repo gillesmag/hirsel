@@ -16,6 +16,7 @@ const connection = {
     return membership;
   },
   observe() {},
+  observeState() {},
   async close() {},
 };
 await assert.rejects(openPlace('/hirsel'), {code: 'CredentialNeeded'});

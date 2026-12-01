@@ -14,6 +14,7 @@ export function openPlace(path: string | URL, options: PlaceOptions): Promise<
     http: PlaceHttp;
     readonly lastCloseCode: Client['lastCloseCode'];
     observe: Client['observe'];
+    observeState: Client['observeState'];
     whenReady: Client['whenReady'];
     close(): Promise<void>;
   }

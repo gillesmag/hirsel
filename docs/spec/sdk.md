@@ -96,11 +96,15 @@ transact entries) appear under `call`; queries appear under `subscribe` and
 
 For a same-origin browser connection, `openPlace(path, options)` in `place.js`
 returns every namespace from `bind` together with `http`, `observe`,
-`whenReady` and `close`. Under the [offline queue](#offline-queue) it also
-returns `whenOpen`, `pending` and `acknowledge`.
+`observeState`, `lastCloseCode`, `whenReady` and `close`. Under the
+[offline queue](#offline-queue) it also returns `whenOpen`, `pending` and
+`acknowledge`. `observeState` is the client's own: a page hears every
+connection state, such as `BindingRevoked` after Close 4402, with its code.
 It accepts the same options as `Client.open`, including `socket`, with browser
 storage, the generated bindings, `stubs: stub` and same-origin endpoints
-supplied by default. `Client.open` takes `stubs`, one per Want, to decode stored
+supplied by default, plus `profile`. Any other option name is a type error, and
+at run time `openPlace` rejects with `ClientError` `UnknownOption` naming it,
+so a deleted callback is never silently ignored. `Client.open` takes `stubs`, one per Want, to decode stored
 intents for [L3 reconciliation](#l3-reconciliation), and refuses a list of
 another length with `InvalidBindings`. A client opened without `stubs` decodes no
 stored intent, so each of its intents shows only as pending.

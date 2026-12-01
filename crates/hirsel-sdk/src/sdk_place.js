@@ -13,11 +13,23 @@ export function passkeyChallenge(text) {
   return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='), ch => ch.charCodeAt(0));
 }
 
+// Every option openPlace takes. Any other name is refused rather than ignored, so a callback
+// the client no longer has fails loudly (connection state comes from observeState).
+const placeOptions = new Set(['profile', 'credential', 'url', 'http', 'crashDurable', 'storage', 'wants',
+  'kinds', 'stubs', 'identity', 'settings', 'open', 'frame', 'socket', 'clock', 'onPublication', 'returnedError']);
+
 /**
  * @param {string | URL} path
  * @param {Partial<import('./place.js').PlaceOptions>} [options]
  */
 export async function openPlace(path, options = {}) {
+  for (const name of Object.keys(options)) {
+    if (!placeOptions.has(name)) {
+      const error = new ClientError('UnknownOption');
+      error.message = `UnknownOption: openPlace has no option ${name}`;
+      throw error;
+    }
+  }
   const url = new URL(path, location.href);
   const {profile, ...clientOptions} = options;
   const dev = profile === 'dev';
@@ -76,6 +88,6 @@ export async function openPlace(path, options = {}) {
   const entries = bind(connection);
   const http = bindHttp(connection, httpOptionsForClient);
   return {...entries, http, get lastCloseCode() { return connection.lastCloseCode; },
-    observe: connection.observe.bind(connection), whenReady: () => connection.whenReady(),
+    observe: connection.observe.bind(connection), observeState: connection.observeState.bind(connection), whenReady: () => connection.whenReady(),
     close: () => connection.close()};
 }
