@@ -5,13 +5,17 @@ Each tracked Markdown file with a `hirsel` or untagged fence must be listed, as 
 exempt with a reason; docs/spec/*.md and core/std/api/*.md are gated as directories. A
 listed file must exist, and an exempt one must still have such a fence. Each gated file
 must be a Buck input of the fence harness, which reads the same registry for its
-`fences` and `commands` gates. A `max-bytes=N` gate caps the file at N bytes.
+`fences` and `commands` gates. A `max-bytes=N` gate caps the file at N bytes. The
+limits and defaults the Store, search, vector and doc specs quote must equal the
+constants that define them (tools/doc_constants.py).
 """
 
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+import doc_constants
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = 'docs/gated-documents.txt'
@@ -93,6 +97,7 @@ def check(root):
             size = file.stat().st_size if file.is_file() else 0
             if cap and size > int(cap[1]):
                 yield f'{path}: {size} bytes, over its cap of {cap[1]}; cut it or raise {gate} with a reason'
+    yield from doc_constants.check(root)
 
 
 def main():
