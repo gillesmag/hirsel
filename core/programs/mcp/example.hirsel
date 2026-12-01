@@ -32,7 +32,7 @@ fn seat_subject(caller: store.Caller, _app: ()) -> Option[Bytes] {
 fn mount_a_bearer_endpoint(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let issuer = jwtbind.issuer_defaults("https://auth.example", "https://mcp.example", 2u8,
         std.jwt.allow(Es256))
-    let Ok(verifier) = jwtbind.verifier(take issuer, Static(string.from(EXAMPLE_JWKS)), System, c,
+    let Ok(verifier) = jwtbind.verifier(take issuer, Static(string.from(EXAMPLE_JWKS)), c,
         provide.random(1), tasks) else {
         return Error(())
     }

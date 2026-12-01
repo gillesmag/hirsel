@@ -10,8 +10,8 @@ pub fn local_verifier(clock: Clock, random: Random, tasks: Tasks) -> jwtbind.Ver
     let mut issuer = jwtbind.issuer_defaults("https://place.local.invalid", "place-starter",
         LOCAL_ISSUER, std.jwt.allow(EdDsa))
     issuer.max_life_s = LOCAL_CREDENTIAL_MAX_LIFE_S
-    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(LOCAL_KEYS)), System, clock,
-        random, tasks))
+    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(LOCAL_KEYS)), clock, random,
+        tasks))
 }
 
 pub fn can_edit(caller: runner.Caller) -> bool {

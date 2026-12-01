@@ -1648,7 +1648,7 @@ The bind mint supplies a fresh G to the `wire` binding (§1.1). The mint shares 
 
 ### 15.2 Configuration
 
-An Issuer specifies its expected issuer and audience strings, issuer byte, allowed algorithms, optional header type, leeway, token size and maximum lifetime. A Static source supplies a public JWKS. A Remote source supplies its URL, the `Net` it fetches with, and its refresh, staleness and fetch intervals. Static and Mac never fetch, and `verifier` takes no `Net`, so a place whose source is Static or Mac holds no `Net` for its binding. A Mac source supplies named, sealed verify-only keys. See [jwtbind declarations](../jwtbind/jwtbind.hirsel) and Settings. The place mints a share of the verifier grant for each bind. A claim function can use the same binding.
+An Issuer specifies its expected issuer and audience strings, issuer byte, allowed algorithms, optional header type, leeway, token size and maximum lifetime. A Static source supplies a public JWKS. A Remote source supplies its URL, the `Net` and TLS `Trust` it fetches with, and its refresh, staleness and fetch intervals. Static and Mac never fetch, and `verifier` takes no `Net` and no `Trust`, so a place whose source is Static or Mac holds neither for its binding. A Mac source supplies named, sealed verify-only keys. See [jwtbind declarations](../jwtbind/jwtbind.hirsel) and Settings. The place mints a share of the verifier grant for each bind. A claim function can use the same binding.
 
 `verifier` refuses invalid configuration before serving:
 - Empty iss or aud, issuer byte 0 or 1, leeway above MAX_LEEWAY_S, a token bound above std.jwt.MAX_TOKEN, or a maximum lifetime outside its range in Settings.

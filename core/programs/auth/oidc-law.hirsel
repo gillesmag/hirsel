@@ -15,11 +15,14 @@ type ExchangePeer: send {
     secrets: u64
 }
 
-fn token_peer(take peer: ExchangePeer) -> bool waits {
+// Answers one token request. It returns the Secrets the request sent, in body
+// order, when the request had `secrets` sealed slots and every `expect` text.
+fn token_peer(take peer: ExchangePeer) -> Option[List[Secret]] waits {
     let ExchangePeer(net: take port, reply: take response, expect: take expect, secrets: want) =
         take peer
     let mut service = take port
     let mut slots: u64 = 0
+    let mut given: List[Secret] = list.new()
     let mut headers: Bytes = list.with_capacity(4096)
     while let Some(take call) = provide.next(mut service) {
         let mut c = take call
@@ -57,6 +60,7 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                     if let Ok(_) = secret.narrow(provide.secret(c, i), "tls_send(other.test)") {
                         fail("issuer secret escaped TLS origin")
                     }
+                    list.push(mut given, provide.secret(c, i))
                 }
                 Done
             },
@@ -75,14 +79,17 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                         seen = false
                     }
                 }
-                return seen
+                if !seen {
+                    return None
+                }
+                return Some(take given)
             },
             Released(..) => Done,
             _ => fail("unexpected issuer operation"),
         }
         result.unwrap(provide.reply(mut service, take c, provide.net_reply(reply)))
     }
-    false
+    None
 }
 
 fn signed_id(r: Random, nonce: String) -> String {
@@ -146,7 +153,10 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     let token = result.unwrap(auth.exchange_oidc(store.reader(db, store.READER_PIN_MIN)?,
         store.snapshot(db), t, prompt.challenge.state, browser, "code", n, tasks, c, System,
         1000000000))
-    if token != fixture || !result.unwrap(task.join(take remote)) {
+    let Some(_) = result.unwrap(task.join(take remote)) else {
+        fail("OIDC exchange form")
+    }
+    if token != fixture {
         fail("OIDC exchange")
     }
     let wrong = signed_id(r, "other")

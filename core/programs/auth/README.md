@@ -81,7 +81,8 @@ verification: `exchange_oidc` sends the same token request and reads the same re
    a challenge row keyed by `state` (with the client and its scopes, and only the verifier's
    S256 digest) and returns the authorization URL with `response_type=code`, `client_id`,
    `redirect_uri`, `scope` (space-joined), `state`, `code_challenge` and
-   `code_challenge_method=S256`. The endpoints must be `https`.
+   `code_challenge_method=S256`. The endpoints must be `https`, and `client.resource_names`
+   must list at least one TLS-3 name pattern (`api.github.com`, `*.googleapis.com`).
 2. On the redirect, `auth.claim_oauth2(mut tx, t, state, browser) -> Result[Claim, Error]`
    deletes the row. A second claim of the same state, a foreign browser or an expired state is
    `Rejected`. The state is spent before the code is disclosed.
@@ -90,17 +91,23 @@ verification: `exchange_oidc` sends the same token request and reads the same re
    `client_id`, `redirect_uri`, `code`, `code_verifier` and, for a confidential client,
    `client_secret` (RFC 6749 §2.3.1 body form). The code, verifier and secret travel only as
    sealed segments to the token endpoint's TLS name, and the pool follows no redirect.
-4. `auth.refresh_oauth2(client, refresh_token, client_secret, n, tasks, clock, take trust,
-   deadline_ns) -> Result[Grant, OAuth2Error]` (RFC 6749 §6) sends `grant_type=refresh_token`.
+4. `auth.refresh_oauth2(client, refresh_token: Secret, client_secret, n, tasks, clock,
+   take trust, deadline_ns) -> Result[Grant, OAuth2Error]` (RFC 6749 §6) sends
+   `grant_type=refresh_token`, with the refresh token as a sealed segment.
 
 `client_secret` is an `Option[Secret]` whose uses allow `tls_send` to the token endpoint's
 name, from the same per-Place grant as the rest of the client configuration. It is never
 written to a table or a log; `None` is a public client.
 
-A `Grant` holds `access_token`, `token_type`, `expires_at_ms: Option[u64]` (receipt time plus
-`expires_in`), `refresh_token: Option[String]` and `scope` (the requested scope when the
-provider omits it). After a refresh, `refresh_token` is the rotated token, or the one sent
-when the provider keeps it. Storing the Grant is the caller's job.
+A `Grant` holds `access_token: Secret`, `token_type`, `expires_at_ms: Option[u64]` (receipt
+time plus `expires_in`), `refresh_token: Option[Secret]` and `scope` (the requested scope when
+the provider omits it). The response parser seals each token as soon as it reads it: the
+access token with `tls_send(<resource_names>)`, so it goes only to the client's resource
+servers (for example as `Protected("Bearer ", token)` in `std.http_client`), and the refresh
+token with `tls_send(<token endpoint name>)`. No `String` copy of either is kept, and a
+`Grant` is `send` but not `codec`, so no table, log or error text holds a token. After a
+refresh, `refresh_token` is the rotated token, or a share of the one sent when the provider
+keeps it.
 
 `OAuth2Error` is `Provider(ErrorCode)` for a 400 or 401 with an RFC 6749 §5.2 body, where
 `ErrorCode` is `InvalidRequest`, `InvalidClient`, `InvalidGrant`, `UnauthorizedClient`,

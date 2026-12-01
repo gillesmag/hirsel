@@ -7,14 +7,22 @@ pub type ErrorCode: codec + send = InvalidRequest | InvalidClient | InvalidGrant
 /// (`Unavailable`).
 pub type OAuth2Error: codec + send = Provider(ErrorCode) | Local(Error)
 
-/// One RFC 6749 §5.1 token response, every field read once.
+/// One RFC 6749 §5.1 token response, every field read once. The tokens are
+/// sealed as soon as they are read; with no `Sealing` they are skipped.
 type Reply {
-    access_token: Option[String],
+    access_token: Option[Secret],
     token_type: Option[String],
     expires_in: Option[u64],
-    refresh_token: Option[String],
+    refresh_token: Option[Secret],
     scope: Option[String],
     id_token: Option[String]
+}
+
+/// The policies the reply's tokens are sealed under: the access token's
+/// resource names and the token endpoint's `tls_send` name.
+type Sealing {
+    access: String,
+    refresh: String
 }
 
 fn read_text(s: String, mut c: std.json.Cursor) -> Result[String, std.json.Error] {
@@ -32,17 +40,40 @@ fn text_once(mut slot: Option[String], s: String, mut c: std.json.Cursor) -> Res
     Ok(())
 }
 
-fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Reply, std.json.Error] {
+/// Reads a token string and seals it under `uses` at once. An empty token is
+/// refused; the decoded text is moved into the Secret.
+fn sealed_once(mut slot: Option[Secret], uses: String, s: String, mut c: std.json.Cursor) -> Result[
+    (), std.json.Error] {
+    if let Some(_) = slot {
+        return Error(Syntax(0))
+    }
+    let Some(take text) = std.json.read_option(s, mut c, read_text)? else {
+        return Ok(())
+    }
+    if text == "" {
+        return Error(Syntax(0))
+    }
+    slot = Some(secret.seal(string.into_bytes(take text), uses) ?=> |_| Syntax(0))
+    Ok(())
+}
+
+fn token_response(s: String, mut cursor: std.json.Cursor, sealing: Option[Sealing]) -> Result[Reply,
+    std.json.Error] {
     let seed = Reply(access_token: None, token_type: None, expires_in: None, refresh_token: None,
         scope: None, id_token: None)
     std.json.record_of(s, mut cursor, take seed, fn(k: String, text: String, mut v: std.json.Cursor,
         mut out: Reply) -> Result[(), std.json.Error] {
-        if k == "access_token" {
-            text_once(mut out.access_token, text, mut v)?
+        if k == "access_token" || k == "refresh_token" {
+            let Some(p) = view sealing else {
+                return std.json.skip_value(text, mut v)
+            }
+            if k == "access_token" {
+                sealed_once(mut out.access_token, p.access, text, mut v)?
+            } else {
+                sealed_once(mut out.refresh_token, p.refresh, text, mut v)?
+            }
         } else if k == "token_type" {
             text_once(mut out.token_type, text, mut v)?
-        } else if k == "refresh_token" {
-            text_once(mut out.refresh_token, text, mut v)?
         } else if k == "scope" {
             text_once(mut out.scope, text, mut v)?
         } else if k == "id_token" {
@@ -130,6 +161,7 @@ fn form_close(mut f: Form, key: Bytes) {
     list.push(mut f.segments, Plain(take open))
 }
 
+/// A credential the caller holds as text (the code and the PKCE verifier).
 fn form_secret(mut f: Form, key: Bytes, value: String) -> Result[(), Error] {
     let sealed = secret.seal(clone(string.as_bytes(value)), f.uses) ?=> |_| Rejected
     form_close(mut f, key)
@@ -137,16 +169,21 @@ fn form_secret(mut f: Form, key: Bytes, value: String) -> Result[(), Error] {
     Ok(())
 }
 
-/// RFC 6749 §2.3.1 `client_secret` in the body. The Secret must already allow
-/// `tls_send` to the token endpoint's name; its bytes reach only that stream.
+/// A sealed credential. The Secret must already allow `tls_send` to the token
+/// endpoint's name; its bytes reach only that stream.
+fn form_sealed(mut f: Form, key: Bytes, s: Secret) -> Result[(), Error] {
+    let narrowed = secret.narrow(s, f.uses) ?=> |_| Rejected
+    form_close(mut f, key)
+    list.push(mut f.segments, Sealed(take narrowed, Form))
+    Ok(())
+}
+
+/// RFC 6749 §2.3.1 `client_secret` in the body.
 fn form_client(mut f: Form, client_secret: Option[Secret]) -> Result[(), Error] {
     let Some(s) = view client_secret else {
         return Ok(())
     }
-    let narrowed = secret.narrow(s, f.uses) ?=> |_| Rejected
-    form_close(mut f, b"client_secret")
-    list.push(mut f.segments, Sealed(take narrowed, Form))
-    Ok(())
+    form_sealed(mut f, b"client_secret", s)
 }
 
 fn token_form(endpoint: String, grant_type: Bytes, client_id: String) -> Result[Form, Error] {
@@ -161,10 +198,16 @@ fn token_form(endpoint: String, grant_type: Bytes, client_id: String) -> Result[
 }
 
 /// POSTs one token request. The pool never follows redirects. A 400 or 401
-/// with a §5.2 body is the provider's typed error.
-fn token_call(endpoint: String, take form: Form, n: Net, tasks: Tasks, clock: Clock,
-    take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
-    let Form(open: take open, segments: take segments, ..) = take form
+/// with a §5.2 body is the provider's typed error. With `access`, the reply's
+/// access token is sealed to it and its refresh token to the endpoint's name;
+/// without it both are skipped.
+fn token_call(endpoint: String, take form: Form, take access: Option[String], n: Net, tasks: Tasks,
+    clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
+    let Form(open: take open, segments: take segments, uses: take refresh, ..) = take form
+    let sealing = match take access {
+        Some(take a) => Some(Sealing(access: take a, refresh: take refresh)),
+        None => None,
+    }
     let mut body_segments = take segments
     if list.len(open) != 0 {
         list.push(mut body_segments, Plain(take open))
@@ -198,15 +241,19 @@ fn token_call(endpoint: String, take form: Form, n: Net, tasks: Tasks, clock: Cl
     if status != 200 {
         return Error(Local(Rejected))
     }
-    let reply: Reply = std.json.decode(text, token_response) ?=> |_| Local(Rejected)
+    let reply: Reply = std.json.decode(text, fn(s: String, mut c: std.json.Cursor) -> Result[Reply,
+        std.json.Error] {
+        token_response(s, mut c, sealing)
+    }) ?=> |_| Local(Rejected)
     Ok(take reply)
 }
 
 /// RFC 6749 §4.1.3 with the RFC 7636 verifier. The code and verifier travel
 /// only as sealed segments.
 fn code_grant(endpoint: String, client_id: String, redirect_uri: String, code_text: String,
-    verifier: String, client_secret: Option[Secret], n: Net, tasks: Tasks, clock: Clock,
-    take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
+    verifier: String, client_secret: Option[Secret], take access: Option[String], n: Net,
+    tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Reply,
+    OAuth2Error] waits {
     if code_text == "" {
         return Error(Local(Rejected))
     }
@@ -215,7 +262,7 @@ fn code_grant(endpoint: String, client_id: String, redirect_uri: String, code_te
     form_secret(mut f, b"code", code_text) ?=> |e| Local(e)
     form_secret(mut f, b"code_verifier", verifier) ?=> |e| Local(e)
     form_client(mut f, client_secret) ?=> |e| Local(e)
-    token_call(endpoint, take f, n, tasks, clock, take trust, deadline_ns)
+    token_call(endpoint, take f, take access, n, tasks, clock, take trust, deadline_ns)
 }
 
 /// Reads the issuing Store before disclosing the code. `finish_oidc` consumes
@@ -237,8 +284,9 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
         return Error(Rejected)
     }
     let none: Option[Secret] = None
+    let unsealed: Option[String] = None
     let reply = code_grant(p.config.token_endpoint, client, p.config.redirect_uri, code_text,
-        browser, none, n, tasks, clock, take trust, deadline_ns) ?=> |e| match e {
+        browser, none, take unsealed, n, tasks, clock, take trust, deadline_ns) ?=> |e| match e {
         Local(inner) => inner,
         Provider(_) => Rejected,
     }

@@ -91,7 +91,7 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     let token: Bytes = clone(string.as_bytes(credential))
     let issuer = jwtbind.issuer_defaults(string.from("https://issuer.example"), string.from(
         "place-a"), 9u8, std.jwt.allow(Es256))
-    let v = match jwtbind.verifier(take issuer, Static(take jwks), System, c, r, tasks) {
+    let v = match jwtbind.verifier(take issuer, Static(take jwks), c, r, tasks) {
         Ok(take v) => take v,
         Error(_) => fail("L68: the fixture JWKS was refused"),
     }

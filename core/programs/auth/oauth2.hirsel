@@ -1,20 +1,26 @@
 /// A third-party OAuth 2.0 client registration (RFC 6749 §2). The client
 /// secret is not part of it: each token call takes it as a Secret.
+/// `resource_names` are the TLS-3 name patterns of the resource servers the
+/// access token is sealed to (its `tls_send` uses), for example `api.github.com`.
 pub type Client: codec + send {
     client_id: String,
     authorize_endpoint: String,
     token_endpoint: String,
     redirect_uri: String,
-    scopes: List[String]
+    scopes: List[String],
+    resource_names: List[String]
 }
 
 /// RFC 6749 §5.1. `scope` is the granted scope, or the requested one when the
 /// provider omits it. `expires_at_ms` is wall-clock `expires_in` from receipt.
-pub type Grant: codec + send {
-    access_token: String,
+/// The access token is sealed to `tls_send` the client's `resource_names`, and
+/// the refresh token to `tls_send` the token endpoint's name. A Grant has no
+/// codec: neither token is ever encoded, logged or rendered.
+pub type Grant: send {
+    access_token: Secret,
     token_type: String,
     expires_at_ms: Option[u64],
-    refresh_token: Option[String],
+    refresh_token: Option[Secret],
     scope: String
 }
 
@@ -34,6 +40,45 @@ fn scope_word(s: String) -> bool {
         }
     }
     true
+}
+
+/// A TLS-3 `tls_send` pattern: a DNS name, or `*.` and a DNS name.
+fn name_pattern(p: String) -> bool {
+    let b = string.as_bytes(p)
+    let from = if list.len(b) > 2 && b[0] == b'*' && b[1] == b'.' {
+        2u64
+    } else {
+        0u64
+    }
+    if list.len(b) == from {
+        return false
+    }
+    for i in from .. list.len(b) {
+        let c = b[i]
+        if !(int.is_ascii_alpha(c) || int.is_ascii_digit(c) || c == b'-' || c == b'.') {
+            return false
+        }
+    }
+    true
+}
+
+/// The access token's policy: `tls_send` to the client's resource names.
+fn access_uses(client: Client) -> Result[String, Error] {
+    if list.len(client.resource_names) == 0 {
+        return Error(Rejected)
+    }
+    let mut uses = string.from("tls_send(")
+    for p in client.resource_names {
+        if !name_pattern(p) {
+            return Error(Rejected)
+        }
+        if string.byte_len(uses) != 9 {
+            string.push(mut uses, ",")
+        }
+        string.push(mut uses, p)
+    }
+    string.push(mut uses, ")")
+    Ok(take uses)
 }
 
 fn scope_text(scopes: List[String]) -> String {
@@ -60,6 +105,7 @@ pub fn begin_oauth2(mut tx: store.Tx, t: Tables, client: Client, seed: Challenge
             return Error(Rejected)
         }
     }
+    let _ = access_uses(client)?
     let prompt = open_challenge(mut tx, t, seed, OAuth2(clone(client)), ttl_ms)?
     let mut code_challenge = string.new()
     std.base64.encode_url(mut code_challenge, seed.browser_digest, false)
@@ -99,7 +145,7 @@ pub fn claim_oauth2(mut tx: store.Tx, t: Tables, state: String, browser: String)
     Ok(Claim(client: clone(client), verifier: clone(browser)))
 }
 
-fn grant_of(take reply: Reply, scope: String, previous: Option[String], now_ms: u64) -> Result[
+fn grant_of(take reply: Reply, scope: String, take previous: Option[Secret], now_ms: u64) -> Result[
     Grant, OAuth2Error] {
     let Reply(access_token: take access, token_type: take kind, expires_in: expires,
         refresh_token: take refresh, scope: take granted, ..) = take reply
@@ -109,7 +155,7 @@ fn grant_of(take reply: Reply, scope: String, previous: Option[String], now_ms: 
     let Some(take token_type) = take kind else {
         return Error(Local(Rejected))
     }
-    if access_token == "" || token_type == "" {
+    if token_type == "" {
         return Error(Local(Rejected))
     }
     let expiry = match expires {
@@ -126,7 +172,7 @@ fn grant_of(take reply: Reply, scope: String, previous: Option[String], now_ms: 
     }
     let refresh_token = match take refresh {
         Some(take rotated) => Some(take rotated),
-        None => clone(previous),
+        None => take previous,
     }
     let granted_scope = match take granted {
         Some(take text) => take text,
@@ -141,24 +187,27 @@ pub fn exchange_oauth2(take claim: Claim, code_text: String, client_secret: Opti
     tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Grant,
     OAuth2Error] waits {
     let Claim(client: take client, verifier: take verifier) = take claim
+    let access = access_uses(client) ?=> |e| Local(e)
     let reply = code_grant(client.token_endpoint, client.client_id, client.redirect_uri, code_text,
-        verifier, client_secret, n, tasks, clock, take trust, deadline_ns)?
-    let none: Option[String] = None
-    grant_of(take reply, scope_text(client.scopes), none, host.wall_ms(clock))
+        verifier, client_secret, Some(take access), n, tasks, clock, take trust, deadline_ns)?
+    let none: Option[Secret] = None
+    grant_of(take reply, scope_text(client.scopes), take none, host.wall_ms(clock))
 }
 
-/// RFC 6749 §6. The returned Grant holds the provider's rotated refresh token,
-/// or `refresh_token` again when the provider kept it.
-pub fn refresh_oauth2(client: Client, refresh_token: String, client_secret: Option[Secret], n: Net,
+/// RFC 6749 §6. `refresh_token` must allow `tls_send` to the token endpoint's
+/// name, and travels only as a sealed segment. The returned Grant holds the
+/// provider's rotated refresh token, or a share of `refresh_token` when the
+/// provider kept it.
+pub fn refresh_oauth2(client: Client, refresh_token: Secret, client_secret: Option[Secret], n: Net,
     tasks: Tasks, clock: Clock, take trust: Trust, deadline_ns: u64) -> Result[Grant,
     OAuth2Error] waits {
-    if refresh_token == "" {
-        return Error(Local(Rejected))
-    }
+    let access = access_uses(client) ?=> |e| Local(e)
     let mut f = token_form(client.token_endpoint, b"refresh_token", client.client_id) ?=> |e| Local(
         e)
-    form_secret(mut f, b"refresh_token", refresh_token) ?=> |e| Local(e)
+    form_sealed(mut f, b"refresh_token", refresh_token) ?=> |e| Local(e)
     form_client(mut f, client_secret) ?=> |e| Local(e)
-    let reply = token_call(client.token_endpoint, take f, n, tasks, clock, take trust, deadline_ns)?
-    grant_of(take reply, scope_text(client.scopes), Some(clone(refresh_token)), host.wall_ms(clock))
+    let reply = token_call(client.token_endpoint, take f, Some(take access), n, tasks, clock,
+        take trust, deadline_ns)?
+    grant_of(take reply, scope_text(client.scopes), Some(secret.share(refresh_token)), host.wall_ms(
+        clock))
 }

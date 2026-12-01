@@ -220,8 +220,7 @@ const SESSION_TWO: String =
 
 fn verifier(c: Clock, r: Random, tasks: Tasks) -> jwtbind.Verifier waits {
     let issuer = jwtbind.issuer_defaults("kit.test", "merchant", 9, std.jwt.allow(EdDsa))
-    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), System, c, r,
-        tasks))
+    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), c, r, tasks))
 }
 
 type Reply {
