@@ -26,6 +26,7 @@ mod mac;
 pub mod sink;
 pub use mac::*;
 pub mod redact;
+pub mod rights;
 pub mod sign_generation;
 use hirsel_core_net::{
     Name, Pattern, SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse,

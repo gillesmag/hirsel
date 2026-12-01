@@ -44,6 +44,7 @@ fn outside(callee: Callee) -> Option<&'static str> {
         RtOp::SpawnUnit { .. } => Some("helper unit"),
         RtOp::FrontSession | RtOp::IngressRight => Some("Front connection"),
         RtOp::LaunchWord
+        | RtOp::SecretRight
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
         | RtOp::InstalledBindings { .. }

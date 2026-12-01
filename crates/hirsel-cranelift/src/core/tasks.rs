@@ -947,6 +947,7 @@ impl Function<'_, '_, '_> {
             | RtOp::ServingFields { .. }
             | RtOp::FrontSession
             | RtOp::IngressRight
+            | RtOp::SecretRight
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
             | RtOp::CodeBind

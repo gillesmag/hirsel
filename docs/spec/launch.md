@@ -3727,12 +3727,46 @@ Why two legs and not one subscription from the catalog host:
 *Reversible:* both legs are private to a host and change with one release of the
 platform host image.
 
+**Secret rights.** A process the launcher starts may receive `Secret`s outside its entry
+grants. An entry grant binds one source to one `main` parameter
+([CAP-4](capabilities.md), [TLS-5](tls.md)), so it cannot carry a list whose length the
+operator's settings decide. A secret right can.
+
+- **Descriptor.** The launcher reads every source, writes the rights into a pipe and
+  closes the write end before it starts the child. The child inherits only the read end.
+  `HIRSEL_SECRET_RIGHTS=PPID:FD` names it. The bytes are in no argument, environment
+  value or file. The whole descriptor is at most 64 KiB: one version byte (1), then per
+  right a `u64` label, the policy text under a `u16` length and the bytes under a `u32`
+  length, every integer little-endian. A right with no bytes is refused.
+- **Receipt.** The runtime removes the variable, refuses a designation whose parent is
+  not its own or whose descriptor is not a pipe, reads the pipe to its end and closes it,
+  all before any worker or guest code runs. It holds each right as a granted `Secret`
+  under the launcher's policy. A descriptor that is not wholly records ends the start.
+  The runtime reads it where it receives its sockets, so the launcher gives secret rights
+  only to an entry with a `Net` grant. A recorded or replayed run receives none.
+- **Use.** The toolchain Runner's `runner.secret_rights()` gives each right as its set,
+  its number in that set and a `Secret`. The program never holds the bytes: the `Secret`
+  is opaque exactly as an entry grant is
+  ([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)). No loadable Place
+  binds the getters.
+- **Labels.** The label is the set in the high 32 bits and the number in the low 32.
+  Set 1 is the edge KEK: the number is the generation and the policy is `wrap`. Set 2 is
+  a DNS provider credential: the number is the provider's position in `host.edge.dns`
+  ([CERT-9](certs.md#cert-9-the-edge-feed-and-the-host-start)).
+- **Taken once.** A running process takes no new right. The launcher reads the sources
+  again at the next start of that process.
+
+- **Not taken:** one entry grant per generation. `main` would need a parameter per
+  generation, and a host with one more generation would need another image.
+- **Not taken:** the bytes in the environment or an argument. Both are readable by the
+  program and by other processes of the same user.
+
+*Reversible:* the descriptor is private to a host's launcher and its children and changes
+with one release of the platform host image.
+
 **The edge KEK.** The launcher reads each source that `host.edge.kek` lists at every
-ingress start and passes the generations through that child's descriptor table with its
-other rights. The runtime reads them into `Secret`s with use `wrap` and closes the
-descriptor before any guest code runs, so they are opaque entry grants
-([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)). A running ingress takes
-no new generation.
+start of the ingress and of the `certs@1` host, and passes the generations as secret
+rights of set 1. A running process takes no new generation.
 
 ### Certificates
 

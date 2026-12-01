@@ -588,6 +588,8 @@ operations! {
 const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
 /// The ingress rights sit below every installed Runner call.
 pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
+/// The secret rights follow the four ingress rights.
+pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 4;
 /// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
@@ -622,6 +624,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_listener" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
             "ingress_edge" => INGRESS_SESSION - 3,
+            "secret_right" => SECRET_RIGHT,
+            "secret_right_label" => SECRET_RIGHT - 1,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

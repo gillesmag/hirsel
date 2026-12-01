@@ -148,6 +148,19 @@ impl Cx<'_, '_, '_> {
             )?;
             return self.optional_handle(handle, result, n);
         }
+        if let Some(what @ 0..=1) = binding::SECRET_RIGHT.checked_sub(binding) {
+            let what = self.konst(Ty::Scalar(Scalar::U64), u64::from(what), n)?;
+            let [word, ..] = self.runtime_row(
+                RtOp::SecretRight,
+                &[Arg::Value(vals[0]?), Arg::Value(what)],
+                n,
+            )?;
+            // The label is the word; the `Secret` is a holder when the word is not zero.
+            return match binding == binding::SECRET_RIGHT {
+                true => self.optional_handle(word, result, n),
+                false => Some(Some(word)),
+            };
+        }
         if binding == u16::MAX - 2 {
             return Some(
                 self.runtime_row(RtOp::DescribeEmit, &[Arg::Value(vals[0]?)], n)

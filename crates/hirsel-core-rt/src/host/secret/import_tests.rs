@@ -66,3 +66,23 @@ fn media_import_marks_follow_secret_aliases() {
         }
     }
 }
+
+/// A secret right the launcher wrote is a grant the program never held: its holder is
+/// opaque under the launcher's policy and keeps its label, and no right lies past the last.
+#[test]
+fn secret_rights_reach_the_run_as_granted_secrets() {
+    use hirsel_core_net::secret_rights::{EDGE_KEK, SecretRight, label, pipe};
+    let right = SecretRight {
+        label: label(EDGE_KEK, 7),
+        policy: "wrap".into(),
+        material: Zeroizing::new(vec![9; 32]),
+    };
+    let rights = rights::receive(pipe(&[right]).unwrap()).unwrap();
+    let mut slots = Secrets::default();
+    assert_eq!(rights::take(&rights, &mut slots, 0, 1), label(EDGE_KEK, 7));
+    let holder = rights::take(&rights, &mut slots, 0, 0);
+    let held = &slots.entry(holder).secret;
+    assert!(held.origin.opaque());
+    assert_eq!(held.policy, SecretPolicy::parse("wrap").unwrap());
+    assert_eq!(rights::take(&rights, &mut slots, 1, 0), 0);
+}

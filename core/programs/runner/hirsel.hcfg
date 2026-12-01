@@ -70,6 +70,7 @@ pkg_v1.Package(
         ("runner-front-rows.hirsel", "runner"),
         ("runner-front-route.hirsel", "runner"),
         ("runner-front-supervised.hirsel", "runner"),
+        ("runner-secret-rights.hirsel", "runner"),
         ("runner-front-edge.hirsel", "runner"),
         ("runner-http-relay.hirsel", "runner"),
         ("runner-http-binding.hirsel", "runner"),
