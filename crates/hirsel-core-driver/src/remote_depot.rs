@@ -53,6 +53,9 @@ fn bearer(
             }
             std::env::var(name).map_err(|_| "depot token environment variable unavailable")?
         }
+        Binding::Sealed(_) => {
+            return Err("sealed depot tokens are not supported; use env or file binding".into());
+        }
         Binding::File(path) => {
             fs::read_to_string(path).map_err(|_| "depot token file unavailable")?
         }
@@ -827,3 +830,7 @@ pub(super) fn valid_entries(pack: &Pack) -> bool {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "remote_depot_tests.rs"]
+mod remote_depot_tests;
