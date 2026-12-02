@@ -180,6 +180,9 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                         crate::os_tls::sha256(leaf.as_ref()).as_ref(),
                     );
                 }
+                if let Err(code) = notsent_lowat(fd) {
+                    return accept_finish(tls, key, error(code));
+                }
                 (*tls.network.tls).insert(key, finished.stream);
                 sockets.split(key);
                 done(Outcome {
@@ -217,4 +220,29 @@ unsafe fn accept_abort(request: *mut Request, _: u64, reason: u8) -> Outcome {
         let reason = signal(if reason == ABORT_CANCEL { 7 } else { 6 });
         accept_finish(tls, r.handle, reason).outcome
     }
+}
+
+/// Unsent bytes past which the socket stops reporting writable: one full
+/// record. Without it the kernel accepts megabytes the peer has not yet
+/// asked for, and a later urgent write queues behind all of them.
+const NOTSENT_LOWAT: i32 = 16 * 1024;
+/// The option's number: the libc crate names it only for Linux; Apple's
+/// `<netinet/tcp.h>` defines it as 0x201.
+#[cfg(not(target_vendor = "apple"))]
+const TCP_NOTSENT_LOWAT: i32 = libc::TCP_NOTSENT_LOWAT;
+#[cfg(target_vendor = "apple")]
+const TCP_NOTSENT_LOWAT: i32 = 0x201;
+
+fn notsent_lowat(fd: i32) -> Result<(), i32> {
+    // SAFETY: borrowed descriptor and initialized scalar socket option.
+    retry(|| unsafe {
+        libc::setsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            TCP_NOTSENT_LOWAT,
+            (&NOTSENT_LOWAT as *const i32).cast(),
+            size_of::<i32>() as u32,
+        ) as isize
+    })
+    .map(drop)
 }

@@ -2579,7 +2579,13 @@ name the program chooses whether to decline or to serve a default certificate.
   Finished messages are through, the traffic secrets pass from the handshake to the
   provider's own TLS 1.3 records, the same records `tls.connect` uses (TLS-2): they
   seal into the session's committed-ciphertext slot and send it zero-copy where the
-  socket's ring does, and no secret reaches the program or any other process. `accept` requests no client certificate; `accept_verified` requires one
+  socket's ring does, and no secret reaches the program or any other process. A server's records pace a new
+  connection: the first 64 KiB of application bytes go in records whose wire
+  form fits one 1,400-byte TCP segment (1,378 bytes of plaintext), so the peer opens each
+  as its segment arrives during slow start, and later bytes go in full 16 KiB records. An
+  accepted session's socket sets `TCP_NOTSENT_LOWAT` to 16 KiB: it reports writable only
+  once its unsent bytes fall below one full record, so a later urgent write does not queue
+  behind megabytes the peer has not yet asked for. `accept` requests no client certificate; `accept_verified` requires one
   (client certificates, below). Neither computes a channel binding value (TLS-6).
 
 Checks before issue. Each sends one nonblocking fatal `internal_error` alert (80), closes

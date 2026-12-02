@@ -26,6 +26,8 @@ const KEY_UPDATE_WIRE: usize = CONTROL_OVERHEAD + 5;
 const ALERT_WIRE: usize = CONTROL_OVERHEAD + 2;
 const HANDSHAKE_HEADER: usize = 4;
 const MAX_HANDSHAKE: usize = 0xffff;
+/// Plaintext of a record whose wire form fits one 1,400 B TCP segment.
+const SEGMENT: usize = 1400 - HEADER - 1 - TAG;
 
 #[cfg(feature = "unit-check")]
 thread_local! {
@@ -472,6 +474,8 @@ pub(super) struct Records<D: Side> {
     reply_update: bool,
     consecutive_updates: u8,
     consecutive_empty: u8,
+    /// Application bytes still to send in segment-sized records.
+    paced: usize,
 }
 
 impl<D: Side> Records<D> {
@@ -511,6 +515,7 @@ impl<D: Side> Records<D> {
             reply_update: false,
             consecutive_updates: 0,
             consecutive_empty: 0,
+            paced: D::PACED,
         })
     }
 
@@ -775,23 +780,27 @@ impl<D: Side> SecureStream for Records<D> {
                 return Ok(false);
             }
             self.tx.choose(zc);
-            for record in [prefix, tail]
-                .into_iter()
-                .flat_map(|part| part.chunks(RECORD))
-            {
-                let wire = HEADER + record.len() + 1 + TAG;
-                let update = self.tx_key.seq >= self.tx_limit - 1;
-                let needed = wire + if update { KEY_UPDATE_WIRE } else { 0 };
-                if !self.tx.fits(needed)
-                    && (!self.tx.flush(&mut socket).map_err(transport)? || !self.tx.fits(needed))
-                {
-                    return Ok(false);
+            for mut part in [prefix, tail] {
+                while !part.is_empty() {
+                    let size = if self.paced > 0 { SEGMENT } else { RECORD };
+                    let (record, rest) = part.split_at(size.min(part.len()));
+                    part = rest;
+                    let wire = HEADER + record.len() + 1 + TAG;
+                    let update = self.tx_key.seq >= self.tx_limit - 1;
+                    let needed = wire + if update { KEY_UPDATE_WIRE } else { 0 };
+                    if !self.tx.fits(needed)
+                        && (!self.tx.flush(&mut socket).map_err(transport)?
+                            || !self.tx.fits(needed))
+                    {
+                        return Ok(false);
+                    }
+                    if update {
+                        self.update_tx()?;
+                    }
+                    self.tx.seal(&mut self.tx_key, APPLICATION, record)?;
+                    self.paced = self.paced.saturating_sub(record.len());
+                    committed += record.len();
                 }
-                if update {
-                    self.update_tx()?;
-                }
-                self.tx.seal(&mut self.tx_key, APPLICATION, record)?;
-                committed += record.len();
             }
             self.flush(&mut socket)
         })();
@@ -819,10 +828,16 @@ impl<D: Side> SecureStream for Records<D> {
 /// What differs between the two ends after the handshake: a client takes
 /// the server's tickets, and a server takes none (RFC 8446 §4.6.1).
 pub(super) trait Side: Send + Sized + 'static {
+    /// Application bytes sent in segment-sized records while TCP is in slow
+    /// start, so the peer opens each record as its first segment arrives
+    /// instead of waiting for eleven (H2O's 64 KiB rule). Only a server
+    /// sends bulk replies into a fresh connection.
+    const PACED: usize;
     fn ticket(kernel: &mut KernelConnection<Self>, payload: &[u8]) -> Result<(), AlertDescription>;
 }
 
 impl Side for ClientConnectionData {
+    const PACED: usize = 0;
     fn ticket(kernel: &mut KernelConnection<Self>, payload: &[u8]) -> Result<(), AlertDescription> {
         kernel
             .handle_new_session_ticket(payload)
@@ -831,6 +846,7 @@ impl Side for ClientConnectionData {
 }
 
 impl Side for ServerConnectionData {
+    const PACED: usize = 64 * 1024;
     fn ticket(_: &mut KernelConnection<Self>, _: &[u8]) -> Result<(), AlertDescription> {
         Err(AlertDescription::UnexpectedMessage)
     }

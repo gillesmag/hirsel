@@ -883,6 +883,89 @@ fn zero_copy_sends(run: &mut Run, server: &Server) {
     }
 }
 
+/// Catches a server that seals its first bytes in 16 KiB records, which the
+/// peer cannot open until eleven segments have crossed a slow-start window
+/// (TLS-9's pacing): every record in the first 64 KiB fits one 1,400 B
+/// segment, and the records after it are full size.
+fn paced_records(run: &mut Run, server: &Server) {
+    let leaf = fixture("alpha.der");
+    let http = b"http/1.1".as_slice();
+    let body: Vec<u8> = (0..128 * 1024).map(|i| (i % 251) as u8).collect();
+    let total = body.len();
+    let key_secret = run.serving_key("alpha", b"tls_serve");
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(&fixture("ca.pem")).unwrap())
+        .unwrap();
+    let mut config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    config.alpn_protocols = vec![http.to_vec()];
+    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    // The wire sizes of the server's records after the handshake, read raw:
+    // the server sends no tickets, so they are all application records.
+    let peer = thread::spawn(move || {
+        let name = ServerName::try_from("alpha.test").unwrap();
+        let mut connection = ClientConnection::new(Arc::new(config), name).unwrap();
+        while connection.is_handshaking() {
+            connection.complete_io(&mut socket).unwrap();
+        }
+        let (mut sizes, mut plain) = (Vec::new(), 0);
+        while plain < total {
+            let mut header = [0u8; 5];
+            socket.read_exact(&mut header).unwrap();
+            let len = u16::from_be_bytes([header[3], header[4]]) as usize;
+            let mut record = vec![0u8; len];
+            socket.read_exact(&mut record).unwrap();
+            sizes.push(5 + len);
+            plain += len - 1 - 16;
+        }
+        sizes
+    });
+    let key =
+        unsafe { super::accept_from_port(&raw mut *run.context, server.listener, port, 1).value };
+    let hello = run.hello(key);
+    assert_eq!(hello.error, IoError::OK);
+    let accepted = run.serve(hello.value, &[&leaf], key_secret, &[http]);
+    assert_eq!(accepted.error, IoError::OK);
+    let sent = unsafe {
+        hirsel_core_host_send_pair(
+            &raw mut *run.context,
+            accepted.value | 2,
+            &input(&body),
+            &input(b""),
+            0,
+            0,
+            0,
+            34,
+        )
+    };
+    assert_eq!((sent.error, sent.value), (IoError::OK, total as u64));
+    let sizes = peer.join().unwrap();
+    run.release_halves(accepted.value);
+    let (last, sizes) = sizes.split_last().unwrap();
+    let mut plain = 0;
+    for size in sizes {
+        if plain < 64 * 1024 {
+            assert!(
+                *size <= 1400,
+                "record of {size} B in the first 64 KiB: {sizes:?}"
+            );
+        } else {
+            assert_eq!(*size, 5 + 16 * 1024 + 1 + 16, "{sizes:?}");
+        }
+        plain += size - 5 - 1 - 16;
+    }
+    assert!(plain >= 64 * 1024 && *last > 1400, "{sizes:?} then {last}");
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, key_secret);
+    }
+}
+
 #[test]
 fn tls_server_loopback_child() {
     if std::env::var_os("TLS_SERVER_LOOPBACK_CHILD").is_none() {
@@ -895,6 +978,7 @@ fn tls_server_loopback_child() {
     handshakes(&mut run, &server);
     identity_cache_laws(&mut run, &server);
     zero_copy_sends(&mut run, &server);
+    paced_records(&mut run, &server);
     tl21(&mut run, &server);
     client_certificates(&mut run, &server);
     presenting_client(&mut run, &server);
