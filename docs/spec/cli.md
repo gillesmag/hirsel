@@ -1414,6 +1414,26 @@ Every unsuccessful run carries the same two facts on both outputs:
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
 terminal row still shows it.
 
+### Admission sweeps
+
+`hirsel test --fail-each admission` uses the diagnostic runtime to count the
+test's positive byte admissions that fit ([MEM-21](budgets.md#mem-21-admission)). After the
+baseline passes, the runner starts one fresh process per admission, in order,
+and refuses that admission once with `Capacity`. Each process uses the same
+test seed and starts in a fresh private working directory. Launch charges
+before the test runs and charges from an already admitted byte bound or
+finalizer grant are outside the sweep. The admission of the bound or grant
+itself can be refused.
+
+A rerun may pass or let the injected `Capacity` escape as its only failure.
+A different outcome, a changed admission prefix before the refusal, or retained
+charges or host handles fails the sweep at that ordinal. The report names the
+first failing ordinal, adds it as `failure.admission` under `--json`, and prints
+the command to reproduce the sweep for that test, seed and engine. Sweep runs
+do not read or write ordinary cached passes.
+
+The sweep uses non-recording Cranelift and LLVM development builds.
+
 ### Test outputs
 
 - **`--test-outputs DIR`** writes the standard output and standard error of every

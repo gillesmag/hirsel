@@ -152,6 +152,7 @@ flags! {
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
     TestFailed ["--failed"] => "Run each test instance, with its seed, whose last run in this package failed. Conflicts with selection and seed options.";
     FailFast ["--fail-fast"] => "Start no further test after the first failure and report the tests left unrun.";
+    FailEach ["--fail-each"] "admission" => "Run each test with one byte admission refused at a time.";
     ListTests ["--list"] => "Print the selected test instances and exit without checking refusal cases or running tests.";
     ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";

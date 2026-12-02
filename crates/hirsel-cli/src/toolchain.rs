@@ -297,6 +297,7 @@ pub(crate) fn installed_runtime(
         false,
         false,
         false,
+        false,
     )
 }
 
@@ -305,25 +306,30 @@ pub(crate) fn runtime(
     target: &str,
     flavour: Flavour,
     charge_observation: bool,
+    admission_sweep: bool,
     explicit_runtime: bool,
     allow_override: bool,
 ) -> io::Result<PathBuf> {
-    let archive = match (
-        flavour.observation,
-        charge_observation,
-        flavour.record,
-        flavour.embedded,
-    ) {
-        (Observation::Prof, true, _, _) => {
-            "combined profiling and charge observation runtime archive"
+    let archive = if admission_sweep {
+        "admission sweep runtime archive"
+    } else {
+        match (
+            flavour.observation,
+            charge_observation,
+            flavour.record,
+            flavour.embedded,
+        ) {
+            (Observation::Prof, true, _, _) => {
+                "combined profiling and charge observation runtime archive"
+            }
+            (_, true, true, _) => "charge observation runtime archive with recording",
+            (_, true, false, _) => "charge observation runtime archive",
+            (Observation::Prof, false, true, _) => "profiling runtime archive with recording",
+            (Observation::Prof, false, false, _) => "profiling runtime archive",
+            (_, false, true, _) => "recording runtime archive",
+            (_, false, false, true) => "embed runtime archive",
+            (_, false, false, false) => "core runtime archive",
         }
-        (_, true, true, _) => "charge observation runtime archive with recording",
-        (_, true, false, _) => "charge observation runtime archive",
-        (Observation::Prof, false, true, _) => "profiling runtime archive with recording",
-        (Observation::Prof, false, false, _) => "profiling runtime archive",
-        (_, false, true, _) => "recording runtime archive",
-        (_, false, false, true) => "embed runtime archive",
-        (_, false, false, false) => "core runtime archive",
     };
     let observe = flavour.observation == Observation::Prof;
     let runtime = runtime.ok_or_else(|| {
@@ -348,6 +354,14 @@ pub(crate) fn runtime(
         })?;
         let bytes = installation::read_runtime_archive(runtime)?;
         installation::check_runtime(runtime, &bytes, flavour.record)?;
+        if admission_sweep
+            && !installation::archive_defines_symbol(&bytes, b"hirsel_core_test_inline_admission")
+        {
+            return Err(io::Error::other(format!(
+                "--fail-each admission requires a runtime with admission probes: {}",
+                runtime.display()
+            )));
+        }
         if observe && !installation::archive_defines_symbol(&bytes, b"hirsel_core_prof_runtime") {
             return Err(io::Error::other(format!(
                 "this profile requires a profiling runtime archive: {}",

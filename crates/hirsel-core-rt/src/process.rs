@@ -478,16 +478,23 @@ unsafe fn run_prepared_config(
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: the driver pins configuration and the generated entry thunk.
     unsafe {
+        #[cfg(feature = "charge-observation")]
+        let sweep = (!hirsel_rt_kernel::run_stop::is_contained())
+            .then(hirsel_rt_kernel::admission_sweep::Run::start)
+            .flatten();
+        #[cfg(feature = "charge-observation")]
+        let fixed_keys = sweep.is_some();
+        #[cfg(not(feature = "charge-observation"))]
+        let fixed_keys = false;
         #[cfg(feature = "testing")]
         let meter_output = std::env::var_os("HIRSEL_TEST_METER_OUT");
         #[cfg(feature = "testing")]
-        let key = if meter_output.is_some() {
+        let fixed_keys = fixed_keys || meter_output.is_some();
+        let key = if fixed_keys {
             Ok([0; 16])
         } else {
             map_hash_key()
         };
-        #[cfg(not(feature = "testing"))]
-        let key = map_hash_key();
         let key = match key {
             Ok(key) => key,
             Err(error) => {
@@ -636,6 +643,16 @@ unsafe fn run_prepared_config(
             }
         };
         drop(text);
+        #[cfg(feature = "charge-observation")]
+        let sweep = sweep.map(|sweep| {
+            let escaped = sweep.escaped(&context, failed);
+            (
+                sweep,
+                escaped,
+                files.owned_handles(),
+                context.current.clone(),
+            )
+        });
         files.close_all(&mut context);
         #[cfg(feature = "testing")]
         let meter =
@@ -651,6 +668,12 @@ unsafe fn run_prepared_config(
         context.release();
         if let Some(close) = config.close_grants {
             close(config.state);
+        }
+        #[cfg(feature = "charge-observation")]
+        if let Some((sweep, escaped, handles, funding)) = sweep
+            && let Err(error) = sweep.finish(funding.available(), handles, escaped)
+        {
+            eprintln!("admission report: {error}");
         }
         #[cfg(feature = "testing")]
         if let Some((path, (steps, refusal), funding)) = meter {

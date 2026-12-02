@@ -42,6 +42,11 @@ TEST_FILES_ENV = {
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
     },
+    "hirsel-test-runner-test-admission": {
+        "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+        "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
+        "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
+    },
     "hirsel-cli-unittest": {
         "HIRSEL_DEV_TEST_CACHE": "//:dev-fixture-cache",
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
@@ -100,6 +105,7 @@ RUNTIME_DATA = {
 # invalidate another binary's passing verdicts. A source change still reruns
 # every test whose harness it changes.
 TEST_DATA = {
+    "hirsel-test-runner-test-admission": ["core/core/**", "core/std/**"],
     "hirsel-pack-test-pack_export_abi": ["core/core/**", "core/std/**"],
     "hirsel-check-tests-test-check": ["core/core/**", "core/std/**"],
     "hirsel-check-tests-test-link": ["core/core/**", "core/std/**"],

@@ -1,10 +1,32 @@
 //! A published release recipe can assemble without its checked source product.
-use super::{Meter, NativeOptions, Output, Path, Publication, ReachableOutput};
+use super::{Meter, NativeOptions, Output, Path, PathBuf, ReachableOutput};
 use hirsel_core_driver::reach::ReachCounters;
 use hirsel_core_driver::request_record::{self, Answer, Value};
 use hirsel_core_driver::{CheckProduct, GapStop, NativeStop, Reachable};
+use hirsel_core_driver::{
+    code_admission::limits::local_admission_limits, code_store::CodeStore,
+    native::recipe_build::Publication,
+};
 use hirsel_core_ids::ContentHash;
 use std::time::Duration;
+
+pub(super) fn open_recipe(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    path: PathBuf,
+    root: ContentHash,
+    target: &mut String,
+    kind: hirsel_core_layout::OutputKind,
+) -> Result<Publication, Box<dyn std::error::Error>> {
+    let publication = Publication::open(
+        compiler,
+        &CodeStore::new(path),
+        root,
+        &local_admission_limits(),
+    )?;
+    target.clone_from(&publication.recipe().launch.target);
+    super::output::admit_target(target, kind)?;
+    Ok(publication)
+}
 
 pub(super) struct Report {
     root: String,

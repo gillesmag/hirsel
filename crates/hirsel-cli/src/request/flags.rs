@@ -159,6 +159,15 @@ impl CompilerFlags {
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::TestFailed => flags.test_schedule.failed = true,
                 Opt::FailFast => flags.test_schedule.fail_fast = true,
+                Opt::FailEach(mode) if mode == "admission" => {
+                    flags.test_schedule.admission_sweep = true;
+                }
+                Opt::FailEach(mode) if mode == "io" => {
+                    return Err(
+                        "test: --fail-each io requires runtime I/O refusal injection".into(),
+                    );
+                }
+                Opt::FailEach(_) => return Err("test: --fail-each expects admission".into()),
                 Opt::ListTests => flags.test_schedule.list = true,
                 Opt::TestOutputs(value) => flags.test_schedule.outputs = Some(PathBuf::from(value)),
                 Opt::LinkOnly => {}
@@ -362,6 +371,31 @@ impl CompilerFlags {
         }
         if flags.test_explain && (flags.test_schedule.list || flags.test_schedule.fail_fast) {
             return Err("test: --explain cannot take --list or --fail-fast".into());
+        }
+        if flags.test_schedule.admission_sweep {
+            let conflict = [
+                (flags.test_replay, "--replay"),
+                (flags.test_schedule.debug, "--debug"),
+                (flags.test_laws, "--laws"),
+                (flags.coverage.on(), "--coverage"),
+                (flags.corpus_path.is_some(), "--property-corpus"),
+                (flags.test_explain, "--explain"),
+                (flags.test_schedule.list, "--list"),
+                (flags.release, "--release"),
+                (
+                    flags.test_schedule.engines.contains(&Engine::Eval),
+                    "--backend eval",
+                ),
+                (
+                    flags.logical_charge_report.is_some(),
+                    "--logical-charge-report",
+                ),
+            ]
+            .into_iter()
+            .find_map(|(given, flag)| given.then_some(flag));
+            if let Some(flag) = conflict {
+                return Err(format!("test: --fail-each admission cannot take {flag}").into());
+            }
         }
         flags.refuse_for_engines()?;
         if matches!(command, "check" | "build" | "run") {

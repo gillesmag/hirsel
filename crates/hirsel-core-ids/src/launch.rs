@@ -45,6 +45,8 @@ pub const COMPILER_WORKER_ENV: &str = "HIRSEL_LAUNCH_COMPILER";
 pub const PLACES_ENV: &str = "HIRSEL_PLACES";
 /// Presence selects the test runner's versioned fair dispatch of closed units.
 pub const TEST_SCHEDULE_ENV: &str = "HIRSEL_TEST_SCHEDULE_V1";
+pub const TEST_ADMISSION_REPORT_ENV: &str = "HIRSEL_TEST_ADMISSION_REPORT_V1";
+pub const TEST_ADMISSION_ORDINAL_ENV: &str = "HIRSEL_TEST_ADMISSION_ORDINAL_V1";
 /// A directory or Exec-workdir slot sealed as this byte string names no path:
 /// its launch passes the directory as an inherited descriptor instead, so the
 /// executable does not depend on where it was built. No path contains NUL.

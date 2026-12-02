@@ -30,7 +30,7 @@ extern "C" fn hirsel_core_test_sweep_room() -> u64 {
 /// This does not debit storage; the emitted path performs the usual balance test.
 /// # Safety
 /// Context is the current task and its local payer is exclusively borrowed.
-#[cfg(feature = "testing")]
+#[cfg(any(feature = "testing", feature = "charge-observation"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_test_inline_admission(
     context: *const crate::Context,
@@ -50,4 +50,17 @@ pub unsafe extern "C" fn hirsel_core_test_inline_admission(
         let _ = crate::tasks::capacity_refused(charge, available);
     }
     injected
+}
+
+/// LLVM's probe returns whether the inline admission may proceed.
+/// # Safety
+/// Context is the running task's, borrowed for the probe.
+#[cfg(all(feature = "charge-observation", not(feature = "testing")))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_test_probe_admission(
+    context: *const crate::Context,
+    charge: u64,
+) -> bool {
+    // SAFETY: forwarded caller contract. The emitted code performs the debit.
+    !unsafe { hirsel_core_test_inline_admission(context, charge, 0, true) }
 }

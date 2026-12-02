@@ -1,3 +1,4 @@
+use super::output::admit_target;
 use super::*;
 use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
 #[path = "compute.rs"]

@@ -1,17 +1,32 @@
-use super::{Funding, Payer};
+#[cfg(any(feature = "unit-check", feature = "testing"))]
+use super::Funding;
+use super::Payer;
 
 #[derive(Clone, Copy, Debug)]
 pub enum AdmissionSite {
     Block,
     Frame,
     Scope,
-    #[cfg(feature = "testing")]
+    #[cfg(any(feature = "testing", feature = "charge-observation"))]
     Inline(u64),
 }
 
 impl Payer {
     #[inline(always)]
     pub fn injected(self, site: AdmissionSite, requested: Option<u64>, available: u64) -> bool {
+        #[cfg(any(feature = "unit-check", feature = "testing"))]
+        if self.fixture_injected(site, requested, available) {
+            return true;
+        }
+        #[cfg(feature = "charge-observation")]
+        return crate::admission_sweep::probe(site, requested, available);
+        #[cfg(not(feature = "charge-observation"))]
+        false
+    }
+
+    #[cfg(any(feature = "unit-check", feature = "testing"))]
+    #[inline(always)]
+    fn fixture_injected(self, site: AdmissionSite, requested: Option<u64>, available: u64) -> bool {
         let forest = self.forest();
         forest.attempts += 1;
         if forest
@@ -154,6 +169,7 @@ impl Payer {
     }
 }
 
+#[cfg(any(feature = "unit-check", feature = "testing"))]
 impl Funding {
     pub fn inject(&self, n: usize, later: bool) {
         let f = self.payer.get().forest();

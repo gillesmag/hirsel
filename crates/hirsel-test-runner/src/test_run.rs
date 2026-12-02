@@ -171,6 +171,8 @@ impl Runner {
             coverage::ENV,
             SEED_ENV,
             hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
+            hirsel_core_ids::launch::TEST_ADMISSION_REPORT_ENV,
+            hirsel_core_ids::launch::TEST_ADMISSION_ORDINAL_ENV,
             property_corpus::ENV,
         ] {
             command.env_remove(name);
@@ -195,6 +197,7 @@ pub struct TestOutcome {
     pub recorded: Option<Recorded>,
     /// With `--debug`, what this run kept of its tape.
     pub(crate) tape: Option<Tape>,
+    pub(crate) admission_failure: Option<launch::admission::Failure>,
 }
 
 impl TestOutcome {
@@ -205,6 +208,7 @@ impl TestOutcome {
         !self.timed_out
             && self.output.status.success()
             && self.recorded.is_none()
+            && self.admission_failure.is_none()
             && self.unobserved_laws().is_none()
     }
 
@@ -219,6 +223,12 @@ impl TestOutcome {
     /// How a `nondeterministic` run differs from its recorded pass.
     pub fn nondeterminism(&self) -> Option<String> {
         failure::contradiction(self)
+    }
+
+    pub fn admission_failure(&self) -> Option<(Option<usize>, Option<&str>)> {
+        self.admission_failure
+            .as_ref()
+            .map(|failure| (failure.ordinal, failure.problem.as_deref()))
     }
 }
 
@@ -464,6 +474,7 @@ impl<'product> TestProduct<'product> {
                 coverage,
                 recorded: None,
                 tape: None,
+                admission_failure: None,
             }));
         }
         let built = if recipe {
@@ -497,8 +508,15 @@ impl<'product> TestProduct<'product> {
             pass: pass.map(|(cache, key)| (cache.root().to_owned(), key, seed)),
             foreign,
         };
-        let spec =
+        if options.admission_sweep {
+            command.env(
+                hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
+                seed.unwrap_or(0).to_string(),
+            );
+        }
+        let mut spec =
             LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
+        spec.admission_sweep = options.admission_sweep;
         Ok(TestLaunch::Run(spec, executable, plan))
     }
 
@@ -519,6 +537,11 @@ impl<'product> TestProduct<'product> {
             .as_ref()
             .map_err(|error| NativeStop::Entry(error.clone()))?;
         let mut options = self.granted(test, options);
+        if options.admission_sweep && !options.foreign_grants.is_empty() {
+            return Err(NativeStop::Entry(
+                "--fail-each admission requires a test without native foreign grants".into(),
+            ));
+        }
         options.store_teardown = self.0.store_teardown_def().is_some();
         let reach = |options: &NativeOptions| {
             if options.llvm_release() || !options.foreign_grants.is_empty() && !options.recording {

@@ -73,7 +73,6 @@ impl Slots {
         file
     }
 
-    #[cfg(feature = "testing")]
     pub(super) fn len(&self) -> usize {
         self.slots.iter().filter(|slot| slot.file.is_some()).count()
     }

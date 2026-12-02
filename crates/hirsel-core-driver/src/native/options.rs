@@ -103,6 +103,8 @@ pub struct NativeOptions {
     pub env_patterns: Option<hirsel_core_net::EnvPatterns>,
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
     pub logical_charge_report: Option<PathBuf>,
+    /// Emit the refusal probes used by a test admission sweep.
+    pub admission_sweep: bool,
     /// The remote cache authorized for this request.
     pub remote: Option<Arc<crate::store::remote::Remote>>,
     /// The toolchain this request already observed for its request record's
@@ -247,6 +249,7 @@ impl NativeOptions {
             exec_grants: vec![],
             env_patterns: None,
             logical_charge_report: None,
+            admission_sweep: false,
             observed: None,
             remote: None,
         }
@@ -314,10 +317,7 @@ pub(super) fn emit_cranelift(
         optimize: optimized(options, instance),
         debug_lines: true,
     };
-    #[cfg(test)]
-    let admission = admission_hooks();
-    #[cfg(not(test))]
-    let admission = false;
+    let admission = options.admission_sweep || admission_hooks();
     hirsel_cranelift::core::emit_instance(
         module,
         &symbols,
@@ -335,9 +335,8 @@ pub(super) fn emit_cranelift(
     .map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
 fn admission_hooks() -> bool {
-    std::env::var_os("HIRSEL_TEST_ADMISSION_EMISSION").is_some()
+    cfg!(test) && std::env::var_os("HIRSEL_TEST_ADMISSION_EMISSION").is_some()
 }
 
 /// The environment every development object key starts with, encoded: the
@@ -362,8 +361,7 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
     if let Some(scope) = &options.coverage {
         environment.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
     }
-    #[cfg(test)]
-    if admission_hooks() {
+    if options.admission_sweep || admission_hooks() {
         environment.extend(encode(&"hirsel.test-admission.v1")?);
     }
     if options.store_teardown {
@@ -447,7 +445,7 @@ pub(super) fn emit_bound(
                 options.optimize,
                 options.logical_charge_report.is_some(),
                 options.output_kind == OutputKind::Module,
-                false,
+                options.admission_sweep,
                 cache,
             );
             emitted.map_err(|e| e.to_string()).and_then(|bytes| {

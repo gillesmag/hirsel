@@ -5,7 +5,7 @@ use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
     code_store::CodeStore, diagnostics::DiagnosticPaths, installation::installed_packages,
-    native::recipe_build::Publication, product::ProductLibraries, store::remote::Remote,
+    product::ProductLibraries, store::remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
@@ -25,14 +25,12 @@ pub use dispatch::main;
 mod lean;
 mod module;
 mod output;
-use output::{Output, ReachableOutput, admit_target, output_kind};
+use output::{Output, ReachableOutput, output_kind};
 mod packages;
 mod release;
 mod test_command;
 mod test_revision;
 use flags::CompilerFlags;
-use hirsel_core_driver::code_admission::limits::local_admission_limits;
-
 #[allow(clippy::too_many_arguments)]
 fn run_compiler_request(
     compiler: hirsel_core_ids::CompilerIdentity,
@@ -311,14 +309,7 @@ fn run_compiler_request(
         let path = code_store
             .clone()
             .ok_or("--recipe requires --code-store DIR")?;
-        let publication = Publication::open(
-            compiler,
-            &CodeStore::new(path),
-            root,
-            &local_admission_limits(),
-        )?;
-        target = publication.recipe().launch.target.clone();
-        admit_target(&target, output_kind)?;
+        let publication = release::open_recipe(compiler, path, root, &mut target, output_kind)?;
         Some(publication)
     } else {
         None
@@ -331,7 +322,14 @@ fn run_compiler_request(
         .as_ref()
         .is_some_and(crate::prof_command::Run::observes);
     let charge_observation = logical_charge_report.is_some();
-    let flavour = output::flavour(observe, charge_observation, needs_recording, output_kind);
+    let admission_sweep = test_schedule.admission_sweep;
+    let flavour = output::flavour(
+        observe,
+        charge_observation,
+        admission_sweep,
+        needs_recording,
+        output_kind,
+    )?;
     let source_tree = libraries.is_some();
     let checkout = source_core || source_std;
     let source_libraries = checkout || source_tree || inspect_library.is_some();
@@ -397,6 +395,7 @@ fn run_compiler_request(
             &target,
             flavour,
             charge_observation,
+            admission_sweep,
             explicit_runtime,
             true,
         )
@@ -693,6 +692,7 @@ fn run_compiler_request(
                 options.bind_exec()?;
             }
             options.logical_charge_report = logical_charge_report;
+            options.admission_sweep = admission_sweep;
             options.recording = needs_recording;
             options.replay = replay_plan;
             Ok(options)

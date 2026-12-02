@@ -164,6 +164,9 @@ impl<T> LazyMap<T> {
     pub fn is_empty(&self) -> bool {
         self.0.as_ref().is_none_or(|resources| resources.is_empty())
     }
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |resources| resources.len())
+    }
     pub(crate) fn contains_key(&self, key: &u64) -> bool {
         self.get(key).is_some()
     }
@@ -390,7 +393,6 @@ pub struct Files {
     pub registry: Registry,
 }
 impl Registry {
-    #[cfg(feature = "testing")]
     pub(crate) fn owned_count(&self) -> usize {
         self.owned.existing().map_or(0, |owned| {
             owned.live.as_ref().map_or(0, |live| live.files.len())
@@ -734,6 +736,18 @@ impl Files {
             managed_front: None,
             registry,
         }
+    }
+
+    /// Host resources still owned by the guest before forced run teardown.
+    pub fn owned_handles(&self) -> usize {
+        self.registry.owned_count()
+            + self.sockets.len()
+            + self.udp_sockets.len()
+            + self.datagrams.len()
+            + self.exec_pipes.len()
+            + self.unix_served.len()
+            + self.tls_sessions.len()
+            + self.tls_hellos.len()
     }
 
     pub unsafe fn close_all(&mut self, context: *mut Context) {

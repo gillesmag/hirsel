@@ -280,7 +280,7 @@ impl crate::funding::Operations for Scheduler {
     }
 }
 
-#[cfg(feature = "testing")]
+#[cfg(any(feature = "testing", feature = "charge-observation"))]
 #[path = "limit_inject.rs"]
 mod inject;
 

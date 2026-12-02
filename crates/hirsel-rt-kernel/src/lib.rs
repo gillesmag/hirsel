@@ -6,6 +6,8 @@ hirsel_guard::install!();
 pub mod abi;
 pub mod abi_sites;
 pub mod abi_tasks;
+#[cfg(feature = "charge-observation")]
+pub mod admission_sweep;
 #[cfg(feature = "memcheck")]
 pub mod allocation_check;
 #[cfg(feature = "allocation-count")]

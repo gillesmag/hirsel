@@ -370,6 +370,7 @@ fn evaluate(
         coverage: RunCoverage::Unobserved("evaluated".into()),
         recorded: None,
         tape: None,
+        admission_failure: None,
     })
 }
 

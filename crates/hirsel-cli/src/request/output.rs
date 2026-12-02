@@ -245,20 +245,24 @@ pub(super) fn answer_hit(
 pub(super) fn flavour(
     observe: bool,
     charge_observation: bool,
+    admission_sweep: bool,
     needs_recording: bool,
     output_kind: OutputKind,
-) -> Flavour {
-    Flavour {
+) -> Result<Flavour, &'static str> {
+    if admission_sweep && (needs_recording || output_kind != OutputKind::Executable) {
+        return Err("test: --fail-each admission requires a non-recording executable");
+    }
+    Ok(Flavour {
         observation: if observe {
             Observation::Prof
-        } else if charge_observation {
+        } else if charge_observation || admission_sweep {
             Observation::Observed
         } else {
             Observation::None
         },
         record: needs_recording,
         embedded: output_kind == OutputKind::StaticLibrary,
-    }
+    })
 }
 
 pub(super) fn installed_std_image(

@@ -153,6 +153,8 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // An observation build writes a report besides its answer; it is
         // never recorded (`Request` is not made for one).
         logical_charge_report: _,
+        // Test requests never enter the request record.
+        admission_sweep: _,
         observed,
         // The link key incorporates any remote builders whose objects it
         // used, and the value records them: `lookup` serves it only while the

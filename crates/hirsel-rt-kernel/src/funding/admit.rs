@@ -1,7 +1,42 @@
 //! Admission against a payer record: block charges, which the block's payer
 //! word keeps on this record's `outstanding` until its refund, and frame
 //! charges, which no block names and so move only the room.
-use super::{Capacity, LimitRecord, Ordering, Payer};
+use super::{Capacity, Funding, LimitRecord, Ordering, Payer};
+
+impl Funding {
+    /// Debit `bytes` of room from the context's current limit.
+    #[inline(always)]
+    pub(super) fn debit_scope(&self, bytes: u64) -> Result<(), Capacity> {
+        let parent = self.payer.get();
+        // SAFETY: the task exclusively owns this live canonical context record.
+        let record = unsafe { &mut *self.raw_local() };
+        #[cfg(any(
+            feature = "unit-check",
+            feature = "testing",
+            feature = "charge-observation"
+        ))]
+        let injected = parent.injected(super::AdmissionSite::Scope, Some(bytes), record.available);
+        #[cfg(not(any(
+            feature = "unit-check",
+            feature = "testing",
+            feature = "charge-observation"
+        )))]
+        let injected = false;
+        record
+            .debit::<false>(Some(bytes), injected)
+            .map_err(|cap| {
+                parent
+                    .domain()
+                    .operations
+                    .refused(cap.requested, cap.available)
+            })?;
+        #[cfg(feature = "prof")]
+        parent.observe(record.available);
+        #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
+        parent.domain().operations.sample();
+        Ok(())
+    }
+}
 
 impl Payer {
     #[inline(always)]
@@ -34,7 +69,11 @@ impl Payer {
         // SAFETY: admission takes a canonical live payer under the
         // task's exclusive custody. Block words canonicalize before admission.
         let r = unsafe { &mut *payer.0.as_ptr().cast::<LimitRecord>() };
-        #[cfg(any(feature = "unit-check", feature = "testing"))]
+        #[cfg(any(
+            feature = "unit-check",
+            feature = "testing",
+            feature = "charge-observation"
+        ))]
         let injected = {
             let site = if PINS {
                 super::AdmissionSite::Block
@@ -43,7 +82,11 @@ impl Payer {
             };
             payer.injected(site, bytes, r.available)
         };
-        #[cfg(not(any(feature = "unit-check", feature = "testing")))]
+        #[cfg(not(any(
+            feature = "unit-check",
+            feature = "testing",
+            feature = "charge-observation"
+        )))]
         let injected = false;
         r.debit::<PINS>(bytes, injected).map_err(|cap| {
             payer

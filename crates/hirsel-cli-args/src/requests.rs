@@ -489,6 +489,7 @@ pub enum CompilerOption {
     Rerun,
     TestFailed,
     FailFast,
+    FailEach(String),
     ListTests,
     Resident,
     Workspace,

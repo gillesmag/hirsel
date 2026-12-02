@@ -7,9 +7,17 @@ use crate::limit::{Capacity, LimitRecord};
 use hirsel_core_layout::abi_layout;
 mod admit;
 pub mod charge;
-#[cfg(any(feature = "unit-check", feature = "testing"))]
+#[cfg(any(
+    feature = "unit-check",
+    feature = "testing",
+    feature = "charge-observation"
+))]
 mod inject;
-#[cfg(any(feature = "unit-check", feature = "testing"))]
+#[cfg(any(
+    feature = "unit-check",
+    feature = "testing",
+    feature = "charge-observation"
+))]
 pub use inject::AdmissionSite;
 mod isolate;
 pub use isolate::ISOLATE_CELL;
@@ -697,29 +705,6 @@ impl Funding {
             capacity: bytes,
             parent: Some(parent),
         })
-    }
-    /// Debit `bytes` of room from the context's current limit (a scope site).
-    #[inline(always)]
-    fn debit_scope(&self, bytes: u64) -> Result<(), Capacity> {
-        // Active contexts always hold a canonical record.
-        let parent = self.payer.get();
-        // SAFETY: the task exclusively owns this live canonical context record.
-        let r = unsafe { &mut *self.raw_local() };
-        #[cfg(any(feature = "unit-check", feature = "testing"))]
-        let injected = parent.injected(AdmissionSite::Scope, Some(bytes), r.available);
-        #[cfg(not(any(feature = "unit-check", feature = "testing")))]
-        let injected = false;
-        r.debit::<false>(Some(bytes), injected).map_err(|cap| {
-            parent
-                .domain()
-                .operations
-                .refused(cap.requested, cap.available)
-        })?;
-        #[cfg(feature = "prof")]
-        parent.observe(r.available);
-        #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
-        parent.domain().operations.sample();
-        Ok(())
     }
     #[inline(always)]
     pub fn enter(&mut self, bytes: u64) -> Result<(), Capacity> {

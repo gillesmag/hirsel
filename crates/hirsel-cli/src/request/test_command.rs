@@ -74,6 +74,7 @@ impl Request<'_> {
                 Schedule {
                     failed: test_failed,
                     fail_fast,
+                    admission_sweep,
                     list: test_list,
                     outputs,
                     debug: test_debug,
@@ -165,7 +166,7 @@ impl Request<'_> {
                 repro,
                 fail_fast,
                 outputs,
-                failures: (!test_explain)
+                failures: (!test_explain && !admission_sweep)
                     .then(|| TestCache::open(&test_cache))
                     .flatten()
                     .map(|cache| (cache, scope)),
@@ -176,7 +177,8 @@ impl Request<'_> {
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
                     hirsel_test_runner::test_run::TestCache::read_only(&test_cache)
-                } else if corpus.is_none()
+                } else if !admission_sweep
+                    && corpus.is_none()
                     && !test_replay
                     && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
                 {
@@ -241,6 +243,7 @@ impl Request<'_> {
 /// goes, and how it reproduces a failure.
 #[derive(Default)]
 pub(super) struct Schedule {
+    pub admission_sweep: bool,
     /// `--failed`: the instances that failed last in this package directory.
     pub failed: bool,
     pub fail_fast: bool,

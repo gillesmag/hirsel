@@ -31,6 +31,7 @@ pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
             Opt::Rerun => "Rerun",
             Opt::TestFailed => "TestFailed",
             Opt::FailFast => "FailFast",
+            Opt::FailEach(_) => "FailEach",
             Opt::ListTests => "ListTests",
             Opt::TestBackend(engines) if engines.contains(',') || engines == "eval" => {
                 "TestBackend"

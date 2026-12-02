@@ -6,19 +6,26 @@
 use super::cache::Recorded;
 use super::laws::{LawCapture, Sites};
 use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestCache, TestOutcome};
-use hirsel_core_ids::{ContentHash, DefPath};
+use hirsel_core_ids::{
+    ContentHash, DefPath,
+    launch::{TEST_ADMISSION_ORDINAL_ENV, TEST_ADMISSION_REPORT_ENV},
+};
 use hirsel_core_ir::coverage::Fragment;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "admission.rs"]
+pub(super) mod admission;
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct LaunchSpec {
     pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
+    pub(super) admission_sweep: bool,
     program: OsString,
     args: Vec<OsString>,
     /// Set (Some) or removed (None) over the runner's own environment.
@@ -49,6 +56,7 @@ pub struct Ran {
     coverage: RunCoverage,
     /// The recorded pass under this run's key that the run contradicted.
     recorded: Option<Recorded>,
+    admission_failure: Option<admission::Failure>,
 }
 
 impl Ran {
@@ -68,6 +76,7 @@ impl Ran {
             coverage: self.coverage,
             recorded: self.recorded,
             tape: None,
+            admission_failure: self.admission_failure,
         }
     }
 }
@@ -90,6 +99,7 @@ impl LaunchSpec {
     ) -> Self {
         Self {
             place_seed: None,
+            admission_sweep: false,
             image: None,
             program: command.get_program().to_owned(),
             args: command.get_args().map(ToOwned::to_owned).collect(),
@@ -117,7 +127,15 @@ impl LaunchSpec {
 
     /// Run the launch here: in a fresh private working directory, under this
     /// process's environment with the launch's changes, within its deadline.
-    pub fn run(self) -> io::Result<Ran> {
+    pub fn run(mut self) -> io::Result<Ran> {
+        if self.admission_sweep {
+            admission::sweep(&mut self)
+        } else {
+            self.run_once(None)
+        }
+    }
+
+    fn run_once(&mut self, admission: Option<(&Path, usize)>) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -128,13 +146,18 @@ impl LaunchSpec {
             };
         }
         command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
+        if let Some((path, ordinal)) = admission {
+            command.env(TEST_ADMISSION_REPORT_ENV, path);
+            command.env(TEST_ADMISSION_ORDINAL_ENV, ordinal.to_string());
+        }
         // The run's own `places` harness, which ends with the run.
         let mut _places = None;
         if let Some(path) = &self.image {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
             if services.needs_places() {
-                let seed = self.place_seed.unwrap_or_default();
+                let fallback = hirsel_pkg::package_dir::PlaceSeed::default();
+                let seed = self.place_seed.as_ref().unwrap_or(&fallback);
                 let harness = hirsel_launch::places::Harness::start(
                     &places_harness()?,
                     &seed.key,
@@ -151,10 +174,12 @@ impl LaunchSpec {
         let observed = self.laws.is_some();
         let laws = self
             .laws
+            .take()
             .map(|sites| LawCapture::attach(&mut command, sites))
             .transpose()?;
         let coverage = self
             .coverage
+            .take()
             .map(|map| CoverageCapture::attach(&mut command, map.map(Arc::new).as_ref()));
         let cache = self
             .pass
@@ -214,6 +239,7 @@ impl LaunchSpec {
             laws,
             coverage: coverage_report,
             recorded,
+            admission_failure: None,
         })
     }
 }

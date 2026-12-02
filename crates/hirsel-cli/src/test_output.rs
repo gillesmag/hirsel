@@ -65,6 +65,13 @@ impl Reporter for Output {
         } else {
             hirsel_launch::outcome_text(outcome.output.status)
         };
+        if let Some((ordinal, problem)) = outcome.admission_failure() {
+            let point = ordinal.map_or_else(
+                || "admission baseline".to_owned(),
+                |n| format!("admission #{n}"),
+            );
+            reason = format!("{point}: {}", problem.unwrap_or(&reason));
+        }
         if !outcome.output.stderr.is_empty() {
             reason.push_str(": ");
             reason.push_str(
