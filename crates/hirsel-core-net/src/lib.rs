@@ -462,6 +462,7 @@ pub mod tls;
 mod tls_rule;
 pub use tls_rule::{Name, Pattern, TlsRule, TlsTrust};
 mod cred_grant;
+pub mod host_envelope;
 pub mod key_agreement;
 pub mod key_wrap;
 pub use cred_grant::{CredGrant, CredSource, StsSource};

@@ -36,7 +36,7 @@ pub type TelemetrySettings {
     endpoint: Option[String],
     /// Defaults to `authorization`. The request header that carries the credential.
     header: Option[String],
-    /// Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
+    /// Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`, or a host-sealed `sealed:NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
     credential: Option[String],
     /// Defaults to 64. The unit sinks of each region, by directory slot. A unit past them has no sink and is counted.
     unit_sinks: Option[u32],
@@ -58,15 +58,10 @@ pub type TelemetrySettings {
 
 /// What the launcher hands the host's certificate Place `certs@1` at each of its starts (certs.md CERT-9). A host without `edge` holds no such group.
 pub type EdgeSettings {
-    /// The edge KEK, one source per generation. The source's bytes are the key. A host with no generation does not start `certs@1`. Generations must be distinct; an unreadable source refuses the start.
-    kek: List[KekSource],
+    /// Sealed edge KEK generations provisioned for this host. A host with no generation does not start `certs@1`. Generations must be distinct; an unreadable source refuses the start.
+    kek: List[u32],
     /// The DNS provider entries a `dns` row of `certs@1` may name. Names must be distinct. An entry whose credential source cannot be read is not granted, and an order that names it fails Ungranted.
     dns: List[DnsEntry],
-}
-
-pub type KekSource {
-    generation: u32,
-    source: Binding,
 }
 
 /// `credential` is a Cloudflare API token, or the secret access key of the Route 53 access key `key_id`. `zone` is the Cloudflare zone ID or the Route 53 hosted zone ID.

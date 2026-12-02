@@ -18,7 +18,7 @@ use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 use super::secret_rights::SecretDelivery;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
-use crate::launch_settings::{KekSource, edge_kek_rights};
+use crate::launch_settings::edge_kek_rights;
 use hirsel_core_ids::launch::FIRST_INHERITED_FD;
 use hirsel_core_net::ingress::{
     CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, EDGE_QUIC_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
@@ -70,7 +70,7 @@ pub(crate) struct Ingress {
     program: PathBuf,
     cwd: PathBuf,
     edge: Option<Edge>,
-    keks: Vec<KekSource>,
+    keks: Vec<u32>,
     sinks: Option<Sinks>,
     running: Option<Running>,
     due: Option<Instant>,
@@ -87,7 +87,7 @@ impl Ingress {
         program: PathBuf,
         cwd: PathBuf,
         edge: Option<Edge>,
-        keks: Vec<KekSource>,
+        keks: Vec<u32>,
         sinks: Option<Sinks>,
     ) -> Self {
         Self {
@@ -154,7 +154,7 @@ impl Ingress {
                 &mut command,
                 &mut slots,
                 FIRST_INHERITED_FD,
-                &edge_kek_rights(&self.keks)?,
+                &edge_kek_rights(&self.keks, &self.cwd)?,
             )?)
         };
         let lease = telemetry::inherit(

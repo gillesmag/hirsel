@@ -66,29 +66,19 @@ pub(crate) struct HostPolicy {
 /// `host.edge` as the launcher holds it: the sources it reads at every start of the
 /// `certs@1` host (launch.md "Secret rights").
 pub(crate) type Edge = hirsel_config_schema::host_v1::EdgeSettings;
-pub(crate) type KekSource = hirsel_config_schema::host_v1::KekSource;
-
-fn read_edge_secret(source: &hirsel_config_schema::host_v1::Binding) -> std::io::Result<Vec<u8>> {
-    use hirsel_config_schema::host_v1::Binding;
-    match source {
-        Binding::Environment(name) => std::env::var_os(name)
-            .map(std::ffi::OsString::into_encoded_bytes)
-            .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
-        Binding::File(path) => std::fs::read(path),
-    }
-}
-
 pub(crate) fn edge_kek_rights(
-    sources: &[KekSource],
+    generations: &[u32],
+    state: &std::path::Path,
 ) -> std::io::Result<Vec<hirsel_core_net::secret_rights::SecretRight>> {
     use hirsel_core_net::secret_rights::{EDGE_KEK, SecretRight, label};
-    sources
+    let vault = crate::sealed_store::Vault::at(state);
+    generations
         .iter()
-        .map(|kek| {
+        .map(|&generation| {
             Ok(SecretRight {
-                label: label(EDGE_KEK, kek.generation),
+                label: label(EDGE_KEK, generation),
                 policy: "wrap".into(),
-                material: read_edge_secret(&kek.source)?.into(),
+                material: vault.resolve(&format!("edge.{generation}"))?,
             })
         })
         .collect()
@@ -98,13 +88,27 @@ pub(crate) fn edge_kek_rights(
 /// source refuses the start; an unreadable DNS credential leaves that entry ungranted.
 pub(crate) fn edge_start(
     edge: &Edge,
+    state: &std::path::Path,
 ) -> std::io::Result<(
     Vec<hirsel_core_net::secret_rights::SecretRight>,
     Vec<String>,
 )> {
-    use hirsel_config_schema::host_v1::DnsApi;
+    use hirsel_config_schema::host_v1::{Binding, DnsApi};
     use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
-    let mut rights = edge_kek_rights(&edge.kek)?;
+    let vault = crate::sealed_store::Vault::at(state);
+    let read = |source: &Binding| -> std::io::Result<hirsel_core_net::host_envelope::PrivateBytes> {
+        match source {
+            Binding::Environment(name) => std::env::var_os(name)
+                .map(|v| v.into_encoded_bytes().into())
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            Binding::File(path) => std::fs::read(path).map(Into::into),
+            Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+                vault.resolve(name)
+            }
+            Binding::Sealed(_) => Err(std::io::ErrorKind::InvalidInput.into()),
+        }
+    };
+    let mut rights = edge_kek_rights(&edge.kek, state)?;
     let mut words = Vec::new();
     for (position, entry) in edge.dns.iter().enumerate() {
         match entry.api {
@@ -120,14 +124,14 @@ pub(crate) fn edge_start(
                 entry.key_id.clone().unwrap_or_default(),
             ]),
         }
-        if let Ok(material) = read_edge_secret(&entry.credential) {
+        if let Ok(material) = read(&entry.credential) {
             rights.push(SecretRight {
                 label: label(EDGE_DNS, position as u32),
                 policy: match entry.api {
                     DnsApi::Cloudflare => "tls_send(api.cloudflare.com)".into(),
                     DnsApi::Route53 => "kdf".into(),
                 },
-                material: material.into(),
+                material,
             });
         }
     }
@@ -137,11 +141,7 @@ pub(crate) fn edge_start(
 fn check_edge(edge: &Edge) -> Result<(), String> {
     use hirsel_config_schema::host_v1::DnsApi;
     let mut generations = std::collections::BTreeSet::new();
-    if !edge
-        .kek
-        .iter()
-        .all(|kek| generations.insert(kek.generation))
-    {
+    if !edge.kek.iter().all(|kek| generations.insert(*kek)) {
         return Err("host.edge.kek: a generation is listed twice".into());
     }
     let mut names = std::collections::BTreeSet::new();

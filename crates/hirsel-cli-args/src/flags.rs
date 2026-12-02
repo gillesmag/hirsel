@@ -186,6 +186,10 @@ flags! {
     Sim ["--sim"] => "Run fresh simulations and grant their seed through Env as HIRSEL_TEST_SIM_SEED.";
     SimSeeds ["--seeds"] "N" => "With --sim, run once per seed starting at zero.";
     SimSeed ["--seed"] "S" => "Run exactly simulation seed S.";
+    RecoveryRecipient ["--recovery-recipient"] "HEX" => "Operator-held recovery public key.";
+    Recipient ["--recipient"] "HEX" => "Pinned X25519 public sealing key of the target host.";
+    SecretGeneration ["--generation"] "N" => "The generation the recipient must be ready to install.";
+    Encrypted ["--encrypted"] => "Read a ciphertext envelope produced for this host and generation.";
     FleetState ["--state"] "DIR" => "Controller state directory: store, identity/key.der and cert.der (link identity), identity/assign.der and assign.pub (the Fleet's Ed25519 assignment key) and the operator socket fleet.sock.";
     FleetNode ["--node"] "N" => "The controller's own node number in the roster.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of this process's Fleet links, or with `fleet invite` of the invited host's.";

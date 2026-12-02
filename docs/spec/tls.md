@@ -559,6 +559,10 @@ parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
   `tls_send(api.openai.com)`. The policy is the longest space-separated suffix of the
   text that parses as a policy, so a file path may hold spaces.
 
+  For a dedicated launcher start, `sealed:NAME` takes the named host-sealed value
+  as a right through the launcher's pipe. Startup binds the entry's policy before
+  the program runs. [Host-sealed sources](launch.md#host-sealed-sources)
+
   `file:<path>` takes every byte through EOF. `dotenv:<path>#<NAME>` uses the same
   OS file access checks and selects one assignment. The last `#` separates the nonempty
   path from the name. Both the selector and assignment names match `[A-Za-z_][A-Za-z0-9_]*`
@@ -1526,6 +1530,9 @@ the longest space-separated suffix that parses as one, as for a `Secret` grant. 
 may hold `redact(<max>)`: each fetch checks its key against the class (`Invalid`, below),
 and every redactor charge comes from the class. The sources are:
 
+- `sealed:NAME` binds a host-sealed credential document at startup. Each fetch
+  reads the bound `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration` fields
+  using the same formats as IMDS. Rotation takes effect on the next launch.
 - `imds` uses IMDSv2 at the IMDS address and port. `imds:<ipv4>:<port>` selects
   the address explicitly.
 - `sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>` uses
@@ -1533,7 +1540,7 @@ and every redactor charge comes from the class. The sources are:
   trust. The token path comes last and may contain spaces.
 
 Any other source, `static` included, is a misspelt grant: like a misspelt `Secret` or `Net`
-grant, the command reports the grant syntax and exits 2 before it reads the program. The launcher reads nothing from a source before the run starts.
+grant, the command reports the grant syntax and exits 2 before it reads the program. The provider contacts IMDS and STS only on fetch.
 The token file is read by the provider at each fetch, since the identity provider rotates
 it, and its bytes never enter program memory either.
 

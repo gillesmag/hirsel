@@ -57,6 +57,7 @@ fn grant(g: G) -> String {
             let source = match source {
                 h::Binding::Environment(p) => format!("env:{p}"),
                 h::Binding::File(p) => format!("file:{p}"),
+                h::Binding::Sealed(p) => format!("sealed:{p}"),
             };
             format!("Secret:{parameter}={source} {policy}")
         }

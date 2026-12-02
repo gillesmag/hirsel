@@ -436,6 +436,27 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
     }
 }
 
+// Provision ciphertext fixtures for the host that runs the child launcher.
+fn test_edge_store(work: &Path) -> (crate::sealed_store::Vault, [u8; 32]) {
+    let store = crate::sealed_store::Vault::at(work);
+    store
+        .init(hirsel_core_net::host_envelope::public(&[37; 32]).unwrap())
+        .unwrap();
+    let recipient = store.recipient().unwrap();
+    (store, recipient)
+}
+
+fn install_test_generation(
+    store: &crate::sealed_store::Vault,
+    recipient: &[u8; 32],
+    generation: u32,
+    byte: u8,
+) {
+    let name = format!("edge.{generation}");
+    let ciphertext = crate::sealed_store::encrypt(&name, 1, recipient, &[byte; 32]).unwrap();
+    store.install(&name, &ciphertext, false).unwrap();
+}
+
 /// A stand-in ingress that records every control order (kind, word, body) it receives to
 /// `orders.log`, answers Attach with Attached, and exits after seeing `exit_after` orders
 /// on its first run (writing its PID to `pids.log`).
@@ -490,6 +511,16 @@ while True:
 /// (docs/spec/launch.md "The edge feed").
 #[test]
 fn edge_routes_reach_ingress_before_attach_and_across_restart() {
+    const LAW: &str = "launcher::laws::edge_routes_reach_ingress_before_attach_and_across_restart";
+    if std::env::var_os("HIRSEL_TEST_EDGE_HOST").is_none() {
+        let config = tempfile::tempdir().unwrap();
+        let mut child = hirsel_test_platform::process::command();
+        child
+            .env("HIRSEL_TEST_EDGE_HOST", "1")
+            .env("XDG_CONFIG_HOME", config.path());
+        hirsel_test_platform::process::run_exactly(child, LAW);
+        return;
+    }
     let mut rig = rig(&["cat opened >&4\nexec sleep 60"]);
     let work = rig.work();
     let _address = rig.bind();
@@ -509,17 +540,10 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let ingress = work.join("ingress");
     fs::write(&ingress, ROUTES_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
-    let kek = work.join("kek");
-    fs::write(&kek, [1u8; 32]).unwrap();
-    rig.launcher.supervise_ingress(
-        ingress,
-        work.clone(),
-        None,
-        vec![crate::launch_settings::KekSource {
-            generation: 42,
-            source: hirsel_config_schema::host_v1::Binding::File(kek.to_str().unwrap().to_owned()),
-        }],
-    );
+    let (vault, recipient) = test_edge_store(&work);
+    install_test_generation(&vault, &recipient, 42, 1);
+    rig.launcher
+        .supervise_ingress(ingress, work.clone(), None, vec![42]);
 
     let read_orders = |work: &Path| {
         fs::read_to_string(work.join("orders.log"))
@@ -540,7 +564,11 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         assert!(Instant::now() < end, "run 1 ingress did not start");
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
-    fs::write(kek, [2u8; 32]).unwrap();
+    // A replacement provisioned store has a different group key for the same
+    // configured generation. The next ingress start must reopen the store.
+    fs::rename(work.join("sealed"), work.join("original-sealed")).unwrap();
+    let (replacement, recipient) = test_edge_store(&work);
+    install_test_generation(&replacement, &recipient, 42, 2);
     rig.ask(Request::EdgeRoutes(vec![0xaa, 0xbb]));
     rig.ask(Request::EdgeRoutes(vec![0xcc, 0xdd, 0xee]));
     while read_orders(&work).len() < 2 {
@@ -723,17 +751,23 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
 /// pipe writes. The watchdog bounds a launcher blocked before spawning its reader.
 #[test]
 fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
-    use hirsel_config_schema::host_v1::{Binding, EdgeSettings, KekSource};
+    use hirsel_config_schema::host_v1::EdgeSettings;
     use std::process::Command;
     use std::sync::Arc;
 
     const LAW: &str = "launcher::laws::launcher_delivers_secret_rights_larger_than_one_pipe_buffer";
     const WORK: &str = "HIRSEL_TEST_LARGE_SECRET_RIGHTS";
+    if let Some(work) = std::env::var_os("HIRSEL_TEST_PROVISION_LARGE_EDGE") {
+        let (vault, recipient) = test_edge_store(Path::new(&work));
+        for generation in 0..700 {
+            install_test_generation(&vault, &recipient, generation, 42);
+        }
+        return;
+    }
     if let Some(work) = std::env::var_os(WORK) {
         let work = PathBuf::from(work);
         let state = super::private_dir(work.join("state")).unwrap();
-        let kek = work.join("kek");
-        fs::write(&kek, [42u8; 32]).unwrap();
+
         let script = r#"exec 2>rights.stderr
 exec python3 -c '
 import os, struct
@@ -754,12 +788,7 @@ open("rights_received", "x").close()
             program: images.scripts[0].clone(),
             state: work.clone(),
             settings: EdgeSettings {
-                kek: (0..700)
-                    .map(|generation| KekSource {
-                        generation,
-                        source: Binding::File(kek.to_str().unwrap().into()),
-                    })
-                    .collect(),
+                kek: (0..700).collect(),
                 dns: Vec::new(),
             },
             arguments: Vec::new(),
@@ -793,9 +822,17 @@ open("rights_received", "x").close()
     }
 
     let work = tempfile::tempdir().unwrap();
+    const PROVISION: &str = "HIRSEL_TEST_PROVISION_LARGE_EDGE";
+    let config = work.path().join("config");
+    let mut provision = hirsel_test_platform::process::command();
+    provision
+        .env(PROVISION, work.path())
+        .env("XDG_CONFIG_HOME", &config);
+    hirsel_test_platform::process::run_exactly(provision, LAW);
     let mut launcher = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", LAW, "--nocapture"])
         .env(WORK, work.path())
+        .env("XDG_CONFIG_HOME", config)
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);

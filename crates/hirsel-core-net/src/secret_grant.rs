@@ -644,6 +644,7 @@ impl std::fmt::Display for SecretGrantError {
 impl std::error::Error for SecretGrantError {}
 
 pub enum SecretSource<'a> {
+    Sealed(&'a str),
     Env(&'a str),
     File(&'a str),
     Dotenv {
@@ -653,12 +654,21 @@ pub enum SecretSource<'a> {
 }
 
 impl<'a> SecretSource<'a> {
+    pub fn valid_sealed_name(value: &str) -> bool {
+        !value.is_empty()
+            && value.len() <= 255
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }
+
     pub fn parse(source: &'a str) -> Option<Self> {
         let (kind, value) = source.split_once(':')?;
         if value.is_empty() || value.contains('\0') {
             return None;
         }
         match kind {
+            "sealed" if Self::valid_sealed_name(value) => Some(Self::Sealed(value)),
             "env" if !value.contains('=') => Some(Self::Env(value)),
             "file" => Some(Self::File(value)),
             "dotenv" => {
@@ -674,7 +684,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
     pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {

@@ -167,7 +167,7 @@ impl OsProcess {
             let launch = Box::new(launch);
             // Receive before the first dup/open can reuse a missing activation fd.
             let net_ops = input.socket_activation.as_ref();
-            let (listener, operator) = if let Some(activation) = net_ops
+            let (listener, operator, net_rights) = if let Some(activation) = net_ops
                 && !installing
                 && !dry_run
                 && input.grant_mask & (1 << NET) != 0
@@ -175,9 +175,19 @@ impl OsProcess {
                 let received = ((activation.receive)()?, (activation.operator)()?);
                 // SAFETY: startup is single-threaded until the workers below start.
                 unsafe { (activation.ingress)() }?;
-                received
+                (received.0, received.1, Some(activation.receive_rights))
             } else {
-                (None, None)
+                (None, None, None)
+            };
+            let receiver = input
+                .secret_ops
+                .as_ref()
+                .map(|ops| ops.receive_rights)
+                .or_else(|| input.cred_ops.as_ref().map(|ops| ops.receive_rights))
+                .or(net_rights);
+            let seat = match receiver {
+                Some(receive) => receive()?,
+                None => None,
             };
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
@@ -256,7 +266,7 @@ impl OsProcess {
                     listener,
                     operator,
                     resolver: broker,
-                    seat: crate::secret::rights::take_startup_seat()?,
+                    seat,
                     control: host_control,
                     scratch,
                     exec,

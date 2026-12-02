@@ -295,7 +295,7 @@ issuance beside the key of another.
   ingress. It is a secret right on each host
   ([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)), which makes it
   opaque, as wrapping an opaque key requires. Every blob's row carries `kek_gen`.
-  The launcher reads the sources of `host.edge.kek` at every start of the `certs@1`
+  The launcher opens the sealed generations in `host.edge.kek` at every start of the `certs@1`
   host and of the ingress, and passes each generation as a secret right
   ([Launch H1](launch.md#the-edge-feed)).
 - **The wrapping generation is a row.** `kek.gen` names the generation that wraps every
@@ -455,7 +455,7 @@ through the launcher as it does any group's serving child.
 | `place.certs.budget.name_set` | Place | 2 in 604,800 s |
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
 | `place.certs.dns_wait_s` | Place | 600 |
-| `host.edge.kek` | Host | none; a list of `{ generation, source }`, generations distinct. With none, the host holds no `certs@1` |
+| `host.edge.kek` | Host | none; a list of distinct u32 generation numbers provisioned under the host seal. With none, the host holds no `certs@1` |
 | `host.edge.dns` | Host | none; a list of `{ name, api, zone, key_id, credential }`, names distinct. `api` is `Cloudflare` or `Route53`, and `key_id` is set for Route 53 alone |
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent

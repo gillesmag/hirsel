@@ -3474,8 +3474,8 @@ change while the host runs. What a name-bound grant pins is the name: the `Tls` 
 admits only a handshake that verifies `HOST` under the system roots.
 
 When `host.telemetry.credential` is assigned, the launcher adds
-`Secret:key=SOURCE to HOST`, where `SOURCE` is the setting's text: `env:VAR`,
-`file:PATH` or `dotenv:PATH#NAME` ([TLS-5](tls.md#tls-5-secrets)). The credential
+`Secret:key=SOURCE to HOST`, with a source of `env:VAR`, `file:PATH`,
+`dotenv:PATH#NAME` or `sealed:NAME` ([TLS-5](tls.md#tls-5-secrets)). The credential
 therefore reaches no other host, and no grant names `*`. A credential with an `http`
 endpoint is refused at host start, because a `to` policy admits only a verified TLS
 peer. An entry grant is present or the run does not start
@@ -3542,7 +3542,7 @@ host start. Every default is policy.
 |---|---|
 | `endpoint` | The OTLP/HTTP base URL. No default. Unassigned means no Unit and no region. |
 | `header` | The request header that carries the credential. Defaults to `authorization`. |
-| `credential` | Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no `Secret`. |
+| `credential` | The source may be `env:VAR`, `file:PATH`, `dotenv:PATH#NAME` or `sealed:NAME`. Unassigned means the Unit sends no credential header and holds no `Secret`. |
 | `unit_sinks`, `tied_sinks` | The unit and tied sinks of each region. |
 | `ring_bytes`, `open_spans`, `cells` | The bounds of each sink. |
 | `memory_bytes` | The allowance for every region and the batch. |
@@ -3993,6 +3993,41 @@ Why two legs and not one subscription from the catalog host:
 *Reversible:* both legs are private to a host and change with one release of the
 platform host image.
 
+<a id="host-sealed-sources"></a>
+
+**Host-sealed sources.** A Secret or Cred entry grant may name `sealed:NAME`.
+The manifest form for a Secret is `Sealed("NAME")`. Names use ASCII letters, digits,
+underscore and hyphen and fit in a single filename. A sealed Cred contains the AWS
+credential fields `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration` in the
+IMDS response format. `cred.fetch` returns the access key as an opaque Secret. The
+ID, token and expiration have their normal TLS-7 visibility.
+
+The launcher resolves a sealed binding from its private state at each dedicated
+install, prepare or serving start. It passes the entry's policy and per-kind index
+on the rights pipe. Startup consumes the descriptor before binding the parameter.
+A missing right or a policy mismatch refuses the start. The runtime exposes entry
+rights only through their typed parameters. Neither application Dir mounts nor
+Exec children receive plaintext files or secret-bearing descriptors. An approved
+Exec profile runs with the OS user's authority over host files and services,
+including host-key files and any user-accessible TPM unwrap. [EXEC-1 trust boundary](exec.md#exec-1-an-exec-grant-confers-what-its-programs-can-do-and-hirsel-does-not-confine-them) and [EXEC-3 spawn](exec.md#exec-3-spawn).
+
+Each sealed store has a random 256-bit root. The host key lives separately under
+`$XDG_CONFIG_HOME/hirsel-sealing/host.key` (default `~/.config/hirsel-sealing`).
+Hirsel wraps the root with its HKDF-SHA256/ChaCha20-Poly1305 key-wrap provider.
+On a machine with TPM2 the host additionally seals that wrapped root with
+`systemd-creds --with-key=tpm2`. A TPM failure refuses unwrap. On a machine
+without TPM2, status reports `host`. In that mode anyone who copies both the host key
+and the sealed store can open them. For offline theft protection, protect the host
+key on a separate or encrypted volume.
+
+HKDF derives the application's X25519 recipient key from the root with a distinct
+purpose. Clients generate an ephemeral X25519 share and use the shared secret with
+the same authenticated key-wrap provider. The authenticated context includes both
+public shares, the entry name and its generation. A different recipient or altered
+envelope gives `HostSealRefused`. A separately encrypted copy of the root can be
+opened only with the operator's recovery key. Recovery uses its own authenticated
+purpose and atomically installs a machine seal for the replacement host.
+
 **Secret rights.** A process the launcher starts may receive `Secret`s outside its entry
 grants. An entry grant binds one source to one `main` parameter
 ([CAP-4](capabilities.md), [TLS-5](tls.md)), so it cannot carry a list whose length the
@@ -4009,8 +4044,8 @@ operator's settings decide. A secret right can.
   not its own or whose descriptor is not a pipe, reads the pipe to its end and closes it,
   all before any worker or guest code runs. It holds each right as a granted `Secret`
   under the launcher's policy. A descriptor that is not wholly records ends the start.
-  The runtime reads it where it receives its sockets, so the launcher gives secret rights
-  only to an entry with a `Net` grant. A recorded or replayed run receives none.
+  Secret and Cred entry bindings can receive their pipe without a Net grant. A recorded
+  or replayed run receives none.
 - **Use.** The toolchain Runner's `runner.secret_rights()` gives each right as its set,
   its number in that set and a `Secret`. The program never holds the bytes: the `Secret`
   is opaque exactly as an entry grant is
@@ -4027,6 +4062,8 @@ operator's settings decide. A secret right can.
   `runner.secret_rights()` getter cannot see set 3. A packed Start passes the read end
   on its order stream. The launcher streams the descriptor while the pack host reads it,
   before the pack host reports the start.
+  Sets 4 and 5 bind sealed Secret and Cred parameters respectively. Their numbers count
+  parameters within each kind.
 - **Taken once.** A running process takes no new right. The launcher reads the sources
   again at the next start of that process.
 
@@ -4104,7 +4141,7 @@ descriptor transfer supplies both isolation and peer-death notification.
 [Goose LSP transport](https://github.com/aardappel/goose/blob/96bc6e2d0efaa1dd87ec1b645d9f6a799590c242/src/lsp_rpc.h)
 and [PostgreSQL `shm_mq`](https://github.com/postgres/postgres/blob/9ebc9a458c38465cd9609814cfc9ca3a2f46fef5/src/backend/storage/ipc/shm_mq.c).
 
-**The edge KEK.** The launcher reads each source that `host.edge.kek` lists at every
+**The edge KEK.** The launcher opens each sealed generation that `host.edge.kek` lists at every
 start of the ingress and of the `certs@1` host, and passes the generations as secret
 rights of set 1. A running process takes no new generation.
 

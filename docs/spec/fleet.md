@@ -971,7 +971,7 @@ enrollment, and the platform host's own entry takes no `Secret` and no `Cred`.
 A secret reaches a deployed Execution in one way: as an entry grant
 ([TLS-5](tls.md#tls-5-secrets), [TLS-7](tls.md#tls-7-credential-grants)) of the
 Execution that uses it. The grant names a source on that host (an environment variable,
-a file, a `dotenv` field, or for a `Cred` an instance-metadata or STS source). The
+a file, a `dotenv` field, a host-sealed name, or for a `Cred` an instance-metadata or STS source). The
 launcher reads the source on that host before the run starts, and the deploy preview
 shows the source and policy, never the value ([Launch](launch.md#deploy-preview)). A
 Bucket-backed Place's bucket credentials arrive this way, as the `Secret` or `Cred`
@@ -980,7 +980,7 @@ service, puts the value on each host. Fleet never carries it.
 
 **The edge KEK.** The edge KEK is one `Secret` with use `wrap`
 ([TLS-5](tls.md#tls-5-secrets)), the same bytes on every host of the Fleet. It arrives
-on each host from the sources that `host.edge.kek` lists. That setting has no default.
+on each host from the sealed generations that `host.edge.kek` lists. That setting has no default.
 Two Executions on a host receive it and no other: the ingress, and the serving child of
 `certs@1` when this host holds it. Neither takes it as an entry grant, because the
 number of generations is the operator's and an entry grant binds one source to one
@@ -988,9 +988,14 @@ parameter. The launcher reads the sources at every start of either and passes th
 generations as secret rights ([Launch H1](launch.md#the-edge-feed)). A secret right is
 opaque as an entry grant is, which wrapping an opaque serving key requires.
 
-- The operator puts the KEK source on a host before inviting it, in the step that puts
-  the host's link identity key there. An invitation, a join and a deploy order never
-  mention it.
+- On one designated Fleet sealing host, `hirsel secret edge-key N --recipient HEX`
+  derives generation N with HKDF-SHA256 under the host sealing root and encrypts it
+  to the specified target host. On each target, including the sealing host itself,
+  `hirsel secret set edge.N --encrypted` installs that envelope exactly once.
+  Each host can unwrap its own copy. Only hosts provisioned from the same Fleet
+  sealing root have interchangeable certificate keys. Keep a recoverable backup
+  of that root. Recovery keys and envelopes remain outside invitations, joins and
+  deploy orders.
 - A host whose ingress holds no KEK serves no public name and its status says
   `KekMissing`. A host whose KEK is not the Fleet's fails the proof of every certificate
   row, installs none, and reports each. Other hosts are unaffected
@@ -998,7 +1003,7 @@ opaque as an entry grant is, which wrapping an opaque serving key requires.
 - A host that cannot hold the KEK is never a destination for `certs@1`: the holder's
   open refuses `KekMissing` before it claims, and the deploy or move ends as any refused
   open does.
-- **Generations.** `host.edge.kek` lists one source per generation, and every
+- **Generations.** `host.edge.kek` lists distinct generation numbers, and every
   `certs@1` row names the generation that wrapped it (`kek_gen`). A new generation is a
   secret right, so an Execution takes it at its next start
   ([TLS-10](tls.md#tls-10-rotation), the one exception): each host's ingress restarts

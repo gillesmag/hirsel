@@ -55,6 +55,7 @@ impl Stores {
         let n_place = hirsel_launch::allowance(&edge.program)
             .ok_or_else(|| failed(io::Error::other("the helper states no Place allowance")))?;
         Ok(Image {
+            sealed: Vec::new(),
             services: hirsel_launch::read_services(&file).map_err(failed)?,
             artifact: Artifact::Executable {
                 path: edge.program.clone(),
@@ -105,6 +106,7 @@ impl Stores {
         let declared = hirsel_launch::read_services(&verified)
             .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
+            sealed: super::sealed::Entry::recipe(&recipe.launch.grants),
             services: hirsel_launch::Services {
                 resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),
                 ..declared

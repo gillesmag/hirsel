@@ -181,7 +181,7 @@ impl PackHost {
             hub = Some(theirs);
         }
         let mut ceiling = hirsel_launch::resolver::Ceiling::default();
-        let records = super::super::seat::rights(&launch, bucket, &mut ceiling)?;
+        let records = super::super::seat::rights(&launch, bucket, &mut ceiling, &self.cwd)?;
         let (seat, mut secret_delivery) = (!records.is_empty())
             .then(|| SecretDelivery::channel(poll, &records))
             .transpose()?

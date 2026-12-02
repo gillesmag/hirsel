@@ -1865,3 +1865,39 @@ See [live capture](profiling.md#linux-sampling), [tape replay](profiling.md#tape
 [memory and budgets](profiling.md#memory-and-budgets),
 [profile queries](profiling.md#query-results), and
 [runtime archives](profiling.md#runtime-archives).
+
+### Host-sealed secrets
+
+On the operator's machine, generate a random 32-byte recovery key and keep it in
+operator-controlled secret storage. `hirsel secret recovery-public` reads its raw
+bytes on standard input and prints the public recipient in hex. On the target, run
+`hirsel secret init --recovery-recipient HEX --state DIR`. Keep the printed host
+recipient with the target's trusted pin. `hirsel secret status` opens the host seal
+and reports the active mode, host recipient and recovery recipient. Commands that
+access host state accept either `--state DIR` or the selected local operator context.
+
+```sh
+hirsel secret set api_token --state DIR
+hirsel secret rotate api_token --state DIR
+```
+
+A terminal prompts with echo off. A pipe supplies exact bytes, including any final
+newline. Set creates generation 1 and refuses an existing name. Rotate verifies the
+current generation and stages its successor. Both verify the staged ciphertext on
+the target before replacing the active file. A running process keeps the right it
+already received.
+
+To provision from a separate machine, encrypt to the target's pinned public
+recipient. Only the resulting envelope needs to be transported. The target checks
+the name and generation against the authenticated envelope before installing it.
+
+```sh
+hirsel secret encrypt api_token --recipient HEX --generation 1 > api.envelope
+hirsel secret set api_token --encrypted --state DIR < api.envelope
+```
+
+For rotation, encrypt for the next generation and use `rotate --encrypted`. Back up
+`DIR/sealed`, including its recovery envelope. To adopt a restored backup, run
+`hirsel secret recover --state DIR` on the replacement host with the raw recovery
+key on standard input. Recovery verifies the public recipient before switching the
+machine seal. It preserves current application and certificate key generations.

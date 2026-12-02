@@ -102,6 +102,7 @@ pub struct ProcessOperations {
 pub(crate) use startup::{BindRecord, Bindings};
 
 pub struct SecretOperations {
+    pub(crate) receive_rights: crate::secret::rights::Receive,
     pub(crate) bind: BindRecord<crate::secret::Granted>,
 }
 /// Operations selected by the linker for a live Compiler grant.

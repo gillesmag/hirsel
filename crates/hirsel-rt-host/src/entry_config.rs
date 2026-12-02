@@ -20,8 +20,8 @@ pub struct SocketActivation {
         unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
     pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
     pub(crate) receive_launch: fn() -> Result<LaunchChannels, StartupError>,
-    /// Answers the launcher's ingress challenge, whose rights are Net sockets, and reads
-    /// the launcher's secret rights.
+    pub(crate) receive_rights: crate::secret::rights::Receive,
+    /// Answers the launcher's ingress challenge, whose rights are Net sockets.
     pub(crate) ingress: unsafe fn() -> io::Result<()>,
 }
 

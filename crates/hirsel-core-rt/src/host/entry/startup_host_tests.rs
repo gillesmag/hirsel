@@ -68,7 +68,7 @@ impl Fixture {
             len: marker.len(),
         }];
         let names = [b"stream".as_slice(), b"scratch", b"backup"];
-        let mut ordinal = [0u32; SECRET as usize + 1];
+        let mut ordinal = [0u32; CRED as usize + 1];
         let requirements: Vec<_> = kinds
             .iter()
             .map(|&kind| {
@@ -99,6 +99,11 @@ impl Fixture {
                 len: text.len(),
             })
         });
+        let (secret, cred) = if kinds == [CRED] {
+            (None, secret)
+        } else {
+            (secret, None)
+        };
         let input = OsConfig {
             directory_ops,
             process_ops: std::ptr::null(),
@@ -122,15 +127,19 @@ impl Fixture {
             place: 0,
             compiler_ops: std::ptr::null(),
             stdin_secret_ops: std::ptr::null(),
-            cred_ops: std::ptr::null(),
+            cred_ops: if cred.is_some() {
+                &hirsel_rt_host::cred::hirsel_core_os_cred_ops
+            } else {
+                std::ptr::null()
+            },
             loaders: std::ptr::null(),
             places_ops: std::ptr::null(),
             place_ops: std::ptr::null(),
             workers: 0,
             foreign_pins: std::ptr::null(),
             foreign_pins_len: 0,
-            cred_grants: std::ptr::null(),
-            cred_grants_len: 0,
+            cred_grants: cred.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            cred_grants_len: usize::from(cred.is_some()),
             target: hirsel_rt_kernel::process::View {
                 data: std::ptr::null(),
                 len: 0,
@@ -625,5 +634,99 @@ fn exec_startup_uses_all_three_uids_and_both_capability_words() {
         caps[index] = 1;
         assert!(!unprivileged([1000; 3], [0; 2], caps));
         assert!(!unprivileged([1000; 3], caps, [0; 2]));
+    }
+}
+
+#[test]
+fn sealed_grant_enters_only_with_its_pipe_right() {
+    use hirsel_core_net::secret_rights::{self, SecretRight};
+    use std::os::unix::process::CommandExt;
+    const TEST: &str =
+        "host::entry::startup_host_tests::sealed_grant_enters_only_with_its_pipe_right";
+    const CHILD: &str = "HIRSEL_TEST_SEALED_ENTRY";
+    if let Some(case) = std::env::var_os(CHILD) {
+        let mut fixture = Fixture::new();
+        fixture.secret_source = Some("sealed:api");
+        let kind = if case.to_string_lossy().starts_with("cred-") {
+            CRED
+        } else {
+            SECRET
+        };
+        let code = fixture.run(&[kind], 0, 4096, |_, _| unreachable!(), entered);
+        if case == "allowed" || case == "cred-allowed" {
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&fixture.stderr()));
+            assert!(fixture.root.path().join("main-ran").is_file());
+            assert!(std::env::var_os(secret_rights::SECRET_RIGHTS_ENV).is_none());
+        } else {
+            assert_eq!(code, 103);
+            assert!(!fixture.root.path().join("main-ran").exists());
+            let error = String::from_utf8_lossy(&fixture.stderr()).into_owned();
+            if kind == SECRET {
+                assert!(error.contains("SealedRightMissing"), "{error}");
+            }
+            assert!(!error.contains("synthetic test material"));
+        }
+        return;
+    }
+    for (case, set, index, policy) in [
+        ("allowed", secret_rights::ENTRY_SECRET, 0, "mac"),
+        ("other-entry", secret_rights::ENTRY_SECRET, 1, "mac"),
+        ("other-policy", secret_rights::ENTRY_SECRET, 0, "wrap"),
+        ("cred-allowed", secret_rights::ENTRY_CRED, 0, "mac"),
+        ("cred-other-kind", secret_rights::ENTRY_SECRET, 0, "mac"),
+        ("cred-other-entry", secret_rights::ENTRY_CRED, 1, "mac"),
+    ] {
+        let (fd, writer) = secret_rights::pipe().unwrap();
+        use std::io::Write;
+        let mut records = vec![SecretRight {
+            label: secret_rights::label(set, index),
+            policy: policy.into(),
+            material: b"synthetic test material".to_vec().into(),
+        }];
+        if case == "allowed" {
+            // A launch may also hold a Fleet seat. Its private fields share the
+            // descriptor with the entry, including field zero in both label sets.
+            use secret_rights::*;
+            for (field, policy, value) in [
+                (SEAT_ENDPOINT, "text", "https://127.0.0.1"),
+                (SEAT_REGION, "text", "test"),
+                (SEAT_BUCKET, "text", "bucket"),
+                (SEAT_PREFIX, "text", "prefix"),
+                (SEAT_NET, "net", "Connect 127.0.0.1/32 443-443"),
+                (SEAT_CRED, "kdf", "sealed:bucket"),
+                (SEAT_CRED_MATERIAL, "kdf", "synthetic seat credential"),
+            ] {
+                records.push(SecretRight {
+                    label: label(FLEET_SEAT, field),
+                    policy: policy.into(),
+                    material: value.as_bytes().to_vec().into(),
+                });
+            }
+        }
+        std::fs::File::from(writer)
+            .write_all(&secret_rights::encode(&records).unwrap())
+            .unwrap();
+        let mut child = hirsel_test_platform::process::command();
+        child.args(["--exact", TEST]).env(CHILD, case).env(
+            secret_rights::SECRET_RIGHTS_ENV,
+            secret_rights::designation(std::process::id() as i32, 91),
+        );
+        // SAFETY: installs only this child's right before exec.
+        unsafe {
+            child.pre_exec(move || {
+                if libc::dup2(fd.as_raw_fd(), 91) < 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed;"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

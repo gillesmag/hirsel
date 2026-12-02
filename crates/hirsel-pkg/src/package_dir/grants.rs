@@ -164,6 +164,7 @@ pub(super) fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, Stri
                 let source = match source {
                     cfg::Binding::Environment(v) => format!("env:{v}"),
                     cfg::Binding::File(v) => format!("file:{v}"),
+                    cfg::Binding::Sealed(v) => format!("sealed:{v}"),
                 };
                 if out.secrets.iter().any(|g| g.parameter == parameter) {
                     return Err("a Secret parameter can be granted only once".into());

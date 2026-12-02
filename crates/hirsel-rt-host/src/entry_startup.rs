@@ -461,7 +461,8 @@ pub(crate) unsafe fn open_slots(
                 | hirsel_core_net::SecretSource::Dotenv { path, .. } => {
                     directory_grant::secret_source_chain(Path::new(path)).map(|chain| (path, chain))
                 }
-                hirsel_core_net::SecretSource::Env(_) => None,
+                hirsel_core_net::SecretSource::Env(_)
+                | hirsel_core_net::SecretSource::Sealed(_) => None,
             }
         })
         .collect::<Vec<_>>();

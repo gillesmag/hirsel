@@ -14,6 +14,7 @@ pub struct CredGrant {
 /// A credential source the runtime can contact.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CredSource {
+    Sealed(String),
     /// IMDSv2 at this address: `imds` is `169.254.169.254:80`.
     Imds(SocketAddrV4),
     /// STS `AssumeRoleWithWebIdentity`.
@@ -103,6 +104,9 @@ impl CredSource {
     }
 
     pub fn parse(source: &str) -> Result<Self, &'static str> {
+        if let Some(crate::SecretSource::Sealed(name)) = crate::SecretSource::parse(source) {
+            return Ok(Self::Sealed(name.to_owned()));
+        }
         if source == "imds" {
             return Ok(Self::Imds(SocketAddrV4::new(
                 Ipv4Addr::new(169, 254, 169, 254),
@@ -126,7 +130,7 @@ impl CredSource {
 }
 
 impl CredGrant {
-    pub const SYNTAX: &str = "expected --grant 'Cred:<parameter>=<source> <uses>', <source> being imds, imds:<ipv4>:<port> or sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>, and <uses> the policy of each fetched secret key in a Secret grant's spelling";
+    pub const SYNTAX: &str = "expected --grant 'Cred:<parameter>=<source> <uses>', <source> being sealed:NAME, imds, imds:<ipv4>:<port> or sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>, and <uses> the policy of each fetched secret key in a Secret grant's spelling";
 
     /// `Cred:<parameter>=<source> <policy>`: the policy is the longest
     /// space-separated suffix that parses, as for a Secret grant.

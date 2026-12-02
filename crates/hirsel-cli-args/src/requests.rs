@@ -571,3 +571,13 @@ pub enum DataCheckOption {
     DataPackage(String),
     Json,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SecretOption {
+    HostState(String),
+    Context(String),
+    RecoveryRecipient(String),
+    Recipient(String),
+    SecretGeneration(String),
+    Encrypted,
+}

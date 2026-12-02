@@ -46,6 +46,7 @@ pub(super) enum Kind {
 
 /// What the launcher derives from `host.telemetry` at host start.
 pub(super) struct Plan {
+    sealed: Option<super::sealed::Entry>,
     geometry: Config,
     region_bytes: u64,
     /// `memory_bytes` less the Unit's batch: what every live region may take.
@@ -177,20 +178,21 @@ impl Plan {
             "Tasks".to_owned(),
             format!("Net={rules}"),
         ];
+        let mut sealed = None;
         let entry = match &settings.credential {
             Some(_) if !tls => {
                 return Err("host.telemetry.credential requires an https endpoint".into());
             }
             Some(source) => {
-                let known = ["env:", "file:", "dotenv:"]
-                    .iter()
-                    .any(|p| source.strip_prefix(p).is_some_and(|rest| !rest.is_empty()));
-                if !known {
-                    return Err(format!(
-                        "host.telemetry.credential {source:?} is not env:VAR, file:PATH or dotenv:PATH#NAME"
-                    ));
+                let spec = format!("Secret:key={source} to {host}");
+                let grant = hirsel_core_net::SecretGrant::parse(&spec)
+                    .map_err(|error| error.to_string())?;
+                if let Some(hirsel_core_net::SecretSource::Sealed(name)) =
+                    hirsel_core_net::SecretSource::parse(source)
+                {
+                    sealed = Some(super::sealed::Entry::secret(0, name, grant.policy));
                 }
-                grants.push(format!("Secret:key={source} to {host}"));
+                grants.push(spec);
                 "main_keyed"
             }
             None => "main",
@@ -205,6 +207,7 @@ impl Plan {
             build.extend(["--grant".to_owned(), grant]);
         }
         Ok(Some(Self {
+            sealed,
             geometry,
             region_bytes,
             allowance,
@@ -355,6 +358,7 @@ struct Building {
 }
 
 struct Running {
+    secret_delivery: Option<super::secret_rights::SecretDelivery>,
     process: spawn::Spawned,
     exit: Watch,
     start: IngressStart,
@@ -448,6 +452,7 @@ impl Unit {
         command
             .env_remove(super::bootstrap::OPERATOR_ENV)
             .env_remove(hirsel_core_net::ingress::INGRESS_ENV)
+            .env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV)
             .env_remove(TELEMETRY_ENV)
             .env_remove(TELEMETRY_SINK_ENV)
             .env_remove(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV);
@@ -491,15 +496,33 @@ impl Unit {
             TELEMETRY_ENV,
             ingress_designation(std::process::id() as i32, None),
         );
-        let slots = Self::slots(&[
+        let mut slots = Self::slots(&[
             (rights.as_raw_fd(), RIGHTS_FD),
             (theirs.as_raw_fd(), CONTROL_FD),
         ])?;
+        let mut secret_delivery = self
+            .plan
+            .sealed
+            .as_ref()
+            .map(|entry| {
+                let rights = super::sealed::rights(std::slice::from_ref(entry), &self.cwd)?;
+                super::secret_rights::SecretDelivery::prepare(
+                    poll,
+                    &mut command,
+                    &mut slots,
+                    5,
+                    &rights,
+                )
+            })
+            .transpose()?;
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         let challenge = start.challenge(process.pid() as u32);
         drop((rights, theirs));
         let prepared = (|| {
             challenge?;
+            if let Some(delivery) = &mut secret_delivery {
+                delivery.watch.set(super::ready::WRITE)?;
+            }
             let exit = poll.watch_exit(&process)?;
             let mut rights = poll.watch(start.as_raw_fd());
             rights.set(READ)?;
@@ -510,6 +533,7 @@ impl Unit {
         match prepared {
             Ok((exit, rights, control)) => {
                 self.running = Some(Running {
+                    secret_delivery,
                     process,
                     exit,
                     start,
@@ -563,6 +587,18 @@ impl Unit {
         }
         let mut lost = false;
         if let Some(running) = &mut self.running {
+            if let Some(delivery) = running.secret_delivery.as_mut()
+                && delivery.watch.fired(events)
+            {
+                match delivery.send() {
+                    Ok(false) => {}
+                    Ok(true) => running.secret_delivery = None,
+                    Err(_) => {
+                        running.secret_delivery = None;
+                        lost = true;
+                    }
+                }
+            }
             if !running.confirmed && running.rights.fired(events) {
                 match running.start.confirm() {
                     Ok(()) => {

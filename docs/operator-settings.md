@@ -1286,7 +1286,7 @@ The launcher binds this `String` at host start. Defaults to `authorization`. The
 
 ## `host.telemetry.credential`
 
-The launcher binds this `String` at host start. Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
+The launcher binds this `String` at host start. Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`, or a host-sealed `sealed:NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
 
 <a id="host-telemetry-unit-sinks"></a>
 

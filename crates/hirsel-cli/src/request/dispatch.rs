@@ -303,6 +303,10 @@ pub(super) fn run(
         Invocation::Adopt(request) => conclude(Outcome::Exit(operator_cli::adopt::run(request))),
         Invocation::Retire(request) => conclude(Outcome::Exit(operator_cli::retire::run(request))),
         Invocation::Host(request) => match operator_cli::host(compiler, request)? {},
+        Invocation::Secret(request) => {
+            crate::secret_cli::run(request)?;
+            conclude(Outcome::Exit(0))
+        }
         Invocation::Fleet(request) => {
             conclude(Outcome::Launch(launch::fleet_cli::controller(request)?))
         }

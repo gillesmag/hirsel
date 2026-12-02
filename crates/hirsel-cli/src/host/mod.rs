@@ -34,3 +34,5 @@ pub(crate) fn with_socket_path<T: Send>(
     }
     operation(&path)
 }
+
+pub(crate) mod secret_prompt;

@@ -100,6 +100,7 @@ impl ChildSupervisor {
                 spawn_child(
                     poll,
                     self.cgroup_root.as_deref(),
+                    self.scratch.parent().expect("host state contains scratch"),
                     &scratch,
                     &launch,
                     &image,

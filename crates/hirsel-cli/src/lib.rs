@@ -59,6 +59,8 @@ pub mod request;
 mod resident;
 mod revision;
 pub mod sdk_command;
+mod sealed_store;
+mod secret_cli;
 mod tape_cli;
 mod test_output;
 mod toolchain;
@@ -77,3 +79,5 @@ use hirsel_test_platform::openat2_required;
 
 /// Enter the serving worker on the order stream installed by its launcher.
 pub use launcher::pack_host::run_worker as serve_packed_places;
+#[cfg(test)]
+mod sealed_laws;

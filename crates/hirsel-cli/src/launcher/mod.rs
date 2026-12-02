@@ -34,6 +34,8 @@ mod ready;
 mod recovery;
 mod seat;
 mod secret_rights;
+
+pub(crate) mod sealed;
 pub(crate) mod session;
 #[cfg(test)]
 mod source_laws;
@@ -103,6 +105,7 @@ pub(super) const STAGING_BYTES: u64 = 512 << 20;
 
 /// What the launcher runs for an assembly record: its image and the recipe's launch words.
 pub(crate) struct Image {
+    sealed: Vec<sealed::Entry>,
     artifact: Artifact,
     services: hirsel_launch::Services,
     pub(crate) digest: [u8; 32],
@@ -151,6 +154,7 @@ impl Image {
         Ok(Self {
             digest: hirsel_mod::digest(&bytes).0,
             n_place: release.recipe().launch.n_place,
+            sealed: Vec::new(),
             artifact: Artifact::Packed(PackedRelease { code, root, module }),
             services,
             assembly,
@@ -783,7 +787,7 @@ impl<I: Images> Launcher<I> {
         program: PathBuf,
         cwd: PathBuf,
         edge: Option<ingress::Edge>,
-        keks: Vec<crate::launch_settings::KekSource>,
+        keks: Vec<u32>,
     ) {
         let sinks = self.sinks();
         self.supervisor
@@ -873,4 +877,21 @@ impl<I: Images> Launcher<I> {
             self.objects.unfence();
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_entry_rights(
+    grants: &[hirsel_core_ir::release_recipe::GrantBinding],
+    state: &Path,
+    command: &mut std::process::Command,
+    slots: &mut Vec<(OwnedFd, RawFd)>,
+) {
+    let rights = sealed::rights(&sealed::Entry::recipe(grants), state).unwrap();
+    let poll = Readiness::new().unwrap();
+    assert!(
+        secret_rights::SecretDelivery::prepare(&poll, command, slots, 3, &rights)
+            .unwrap()
+            .send()
+            .unwrap()
+    );
 }

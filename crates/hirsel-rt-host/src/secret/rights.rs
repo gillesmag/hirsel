@@ -5,7 +5,10 @@ use super::{Made, Origin, Secret, Secrets};
 use hirsel_core_net::{
     CredGrant, GrantRule, SecretPolicy,
     secret_aead::SecretBytes,
-    secret_rights::{self, MAX_LEN, SECRET_RIGHTS_ENV, SecretRight, decode, designation},
+    secret_rights::{
+        self, ENTRY_CRED, ENTRY_SECRET, MAX_LEN, SECRET_RIGHTS_ENV, SecretRight, decode,
+        designation,
+    },
 };
 use hirsel_rt_kernel::Context;
 use std::{
@@ -20,15 +23,9 @@ const FIRST_ORDINAL: u64 = 1 << 32;
 const SEAT_ORDINAL: u64 = 1 << 33;
 
 static RIGHTS: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
-static SEAT: Mutex<Option<Vec<SecretRight>>> = Mutex::new(None);
+static ENTRIES: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 
-pub(crate) fn take_startup_seat() -> io::Result<Option<SeatRights>> {
-    SEAT.lock()
-        .unwrap()
-        .take()
-        .map(SeatRights::load)
-        .transpose()
-}
+pub(crate) type Receive = unsafe fn() -> io::Result<Option<SeatRights>>;
 
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
@@ -78,7 +75,16 @@ impl SeatRights {
                 let record =
                     CredGrant::new("fleet_seat", source, &cred.policy).map_err(|_| refusal())?;
                 let ttl = hirsel_core_net::imds_ttl_s()?;
-                let grant = crate::cred::Granted::bound(record, 0, ttl).ok_or_else(refusal)?;
+                let mut grant = crate::cred::Granted::bound(record, 0, ttl).ok_or_else(refusal)?;
+                if matches!(
+                    hirsel_core_net::CredSource::parse(source),
+                    Ok(hirsel_core_net::CredSource::Sealed(_))
+                ) {
+                    let material = get(SEAT_CRED_MATERIAL)
+                        .filter(|right| right.policy == cred.policy)
+                        .ok_or_else(refusal)?;
+                    grant.sealed = Some(Arc::new(SecretBytes::new(material.material)));
+                }
                 (String::new(), None, Some(grant))
             }
             _ => return Err(refusal()),
@@ -156,9 +162,9 @@ pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
 /// process holds no secret right.
 /// # Safety
 /// No other thread exists, and the launcher transferred the designated descriptor.
-pub(crate) unsafe fn bootstrap() -> io::Result<()> {
+pub(crate) unsafe fn bootstrap() -> io::Result<Option<SeatRights>> {
     let Some(value) = std::env::var_os(SECRET_RIGHTS_ENV) else {
-        return Ok(());
+        return Ok(None);
     };
     // SAFETY: the environment is read before any other thread starts.
     unsafe { std::env::remove_var(SECRET_RIGHTS_ENV) };
@@ -175,11 +181,19 @@ pub(crate) unsafe fn bootstrap() -> io::Result<()> {
     let (seat, public): (Vec<_>, Vec<_>) = read_descriptor(crate::entry::take_inherited(fd)?)?
         .into_iter()
         .partition(|right| right.label >> 32 == u64::from(secret_rights::FLEET_SEAT));
-    if !seat.is_empty() {
-        *SEAT.lock().unwrap() = Some(seat);
-    }
-    *RIGHTS.lock().unwrap() = public_rights(public)?;
-    Ok(())
+    let seat = (!seat.is_empty())
+        .then(|| SeatRights::load(seat))
+        .transpose()?;
+    let mut rights = public_rights(public)?;
+    // Only the corresponding typed entry can receive its binding. In particular,
+    // a credential document cannot be enumerated through runner.secret_rights.
+    *ENTRIES.lock().unwrap() = rights
+        .extract_if(.., |(label, _)| {
+            matches!((*label >> 32) as u32, ENTRY_SECRET | ENTRY_CRED)
+        })
+        .collect();
+    *RIGHTS.lock().unwrap() = rights;
+    Ok(seat)
 }
 
 /// `what` 1 is the label of right `index`, 0 for none; `what` 0 is a new holder of its
@@ -262,4 +276,18 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
         }),
         _ => 0,
     }
+}
+
+pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretBytes>> {
+    let label = hirsel_core_net::secret_rights::label(set, u32::try_from(index).ok()?);
+    let mut rights = ENTRIES.lock().unwrap();
+    let mut matches = rights
+        .iter()
+        .enumerate()
+        .filter(|(_, (key, _))| *key == label);
+    let (at, (_, secret)) = matches.next()?;
+    if secret.policy.text() != policy || matches.next().is_some() {
+        return None;
+    }
+    rights.swap_remove(at).1.bytes
 }

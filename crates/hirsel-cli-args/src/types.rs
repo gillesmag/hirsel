@@ -94,6 +94,7 @@ pub enum Invocation {
     Retire(Request<RetireOption>),
     Host(Request<HostOption>),
     Fleet(Request<FleetOption>),
+    Secret(Request<SecretOption>),
     Launcher(Request<LauncherOption>),
     Deploy(Request<DeployOption>),
     Observe(Request<ObserveOption>),

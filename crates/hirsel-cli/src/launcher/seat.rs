@@ -77,6 +77,7 @@ pub(super) fn rights(
     launch: &Launch,
     credentials: Option<&Credentials>,
     resolver: &mut Ceiling,
+    state: &std::path::Path,
 ) -> io::Result<Vec<SecretRight>> {
     let Mode::Serving(_, serve) = &launch.mode else {
         return Ok(Vec::new());
@@ -129,11 +130,24 @@ pub(super) fn rights(
             rights.push(SecretRight {
                 label: label(FLEET_SEAT, SEAT_KEY),
                 policy: "kdf".into(),
-                material: hirsel_rt_host::secret::source_material(source)
-                    .map_err(io::Error::other)?,
+                material: match SecretSource::parse(source) {
+                    Some(SecretSource::Sealed(name)) => {
+                        crate::sealed_store::Vault::at(state).resolve(name)?
+                    }
+                    _ => {
+                        hirsel_rt_host::secret::source_material(source).map_err(io::Error::other)?
+                    }
+                },
             });
         }
         Credentials::Cred(source) => {
+            if let Ok(CredSource::Sealed(name)) = CredSource::parse(source) {
+                rights.push(SecretRight {
+                    label: label(FLEET_SEAT, SEAT_CRED_MATERIAL),
+                    policy: "kdf".into(),
+                    material: crate::sealed_store::Vault::at(state).resolve(&name)?,
+                });
+            }
             resolver.credential(source);
             rights.push(text(SEAT_CRED, "kdf", source));
         }

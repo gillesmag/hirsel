@@ -23,6 +23,10 @@ mod archive_decision;
 mod bucket;
 mod config;
 mod context;
+
+pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Failure> {
+    Ok(context::Target::resolve(selected)?.state()?.to_owned())
+}
 mod decision;
 mod saved_plan;
 pub(crate) use saved_plan::inspect;

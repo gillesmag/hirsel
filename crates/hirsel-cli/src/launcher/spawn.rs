@@ -327,6 +327,7 @@ pub(super) fn spawn_store_control(
 pub(super) fn spawn_child(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
+    state: &Path,
     scratch: &Path,
     launch: &Launch,
     image: &Image,
@@ -373,6 +374,15 @@ pub(super) fn spawn_child(
         command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
         places = Some((Conn::new(poll, ours)?, params.clone()));
     }
+    let mut rights = Vec::new();
+    if !image.sealed.is_empty() && !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
+        if launch.recording.is_some() {
+            return Err(io::Error::other(
+                "recorded starts cannot receive secret rights",
+            ));
+        }
+        rights = super::sealed::rights(&image.sealed, state)?;
+    }
     match &launch.mode {
         Mode::StoreControl(..) => unreachable!("a Store control launch has no app image"),
         Mode::Serving(generation, serve) => {
@@ -405,10 +415,11 @@ pub(super) fn spawn_child(
             }
             let (ours, theirs) = UnixStream::pair()?;
             let mut resolver = image.services.resolver.clone();
-            let mut rights = super::seat::rights(launch, bucket, &mut resolver)?;
-            if let Some(bucket) = bucket.filter(|_| !rights.is_empty()) {
+            let seat = super::seat::rights(launch, bucket, &mut resolver, state)?;
+            if let Some(bucket) = bucket.filter(|_| !seat.is_empty()) {
                 bucket.remove_environment(&mut command);
             }
+            rights.extend(seat);
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
             } else {
@@ -421,20 +432,10 @@ pub(super) fn spawn_child(
             // as secret rights, read from their sources at this start, and each
             // provider's public words as arguments (launch.md "Secret rights").
             if let Some(edge) = &image.edge {
-                let (edge_rights, words) = crate::launch_settings::edge_start(&edge.settings)?;
+                let (edge_rights, words) =
+                    crate::launch_settings::edge_start(&edge.settings, &edge.state)?;
                 command.args(words).args(&edge.arguments);
                 rights.extend(edge_rights);
-            }
-            if !rights.is_empty() {
-                let slot =
-                    hirsel_core_ids::launch::FIRST_INHERITED_FD + i32::from(image.edge.is_some());
-                secret_delivery = Some(SecretDelivery::prepare(
-                    poll,
-                    &mut command,
-                    &mut slots,
-                    slot,
-                    &rights,
-                )?);
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
@@ -503,6 +504,22 @@ pub(super) fn spawn_child(
             // A class install can refuse a mismatched 32-byte predecessor.
             answer = Some((tempfile::tempfile()?, if class_install { 44 } else { 16 }));
         }
+    }
+    if !rights.is_empty() {
+        let slot = if image.edge.is_some() {
+            hirsel_core_ids::launch::FIRST_INHERITED_FD + 1
+        } else {
+            // Dedicated children have no activation listener on 3. Inherited
+            // slots may already hold the places hub or a directory.
+            3
+        };
+        secret_delivery = Some(SecretDelivery::prepare(
+            poll,
+            &mut command,
+            &mut slots,
+            slot,
+            &rights,
+        )?);
     }
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let stdin = input.as_ref().unwrap_or(&null);

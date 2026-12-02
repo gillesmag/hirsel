@@ -11,6 +11,6 @@ pub type NetRule: codec = Listen(cidr: String, first_port: u16, last_port: u16) 
     path: String) | UnixConnect(label: String, path: String) | UnixBind(label: String, path: String)
     | UnixSend(label: String, path: String) | Resolve(String) | Tls(String)
 
-pub type Binding: codec = Environment(String) | File(String)
+pub type Binding: codec = Environment(String) | File(String) | Sealed(String)
 
 pub type DirectoryKind: codec = ConfigDir | CacheDir | DataDir | StateDir

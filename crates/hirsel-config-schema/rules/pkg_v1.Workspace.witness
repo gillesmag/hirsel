@@ -1,9 +1,9 @@
 hirsel.builtin.rules.v1
-source f8259025e94e3abb837793ad491902d8d30e27f98bff8b3fe1c00e6118280b24
-witness 26861
-15159
-[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":10}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":17}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":18}},"default":null},{"name":"place","shape":{"Option":{"Named":19}},"default":null},{"name":"tests","shape":{"Option":{"Named":20}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":26}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":11}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":15}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":16},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":11}},"default":null},{"name":"runs","shape":{"Map":{"Named":21}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":22}},"default":null},{"name":"place_seed","shape":{"Option":{"Named":25}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":11}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":23}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":24}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"PlaceSeed","body":{"Record":[{"name":"key","shape":{"Scalar":"Bytes"},"default":null},{"name":"body","shape":{"Scalar":"Bytes"},"default":null}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":27}},"default":null},{"name":"archives","shape":{"List":{"Named":28}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
-86e1029d4e5eb1b33ca9a2dbbb87afe0b59f4075746a0e9aa3a71358ab1aa1166
+source a29c67071f5988cebb53e2ed605e0ea36d32885e9d1736a7d579c9eb16959eaf
+witness 26964
+15223
+[1,"pkg_v1",[{"module":"pkg_v1","name":"Workspace","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"dev","shape":{"Option":{"Map":{"Named":2}}},"default":null},{"name":"dev_edges","shape":{"Option":{"Map":{"Map":{"Scalar":"String"}}}},"default":null},{"name":"members","shape":{"List":{"Scalar":"String"}},"default":null},{"name":"charge","shape":{"Option":{"Named":5}},"default":null},{"name":"dependencies","shape":{"Option":{"Map":{"Named":6}}},"default":null},{"name":"root_package","shape":{"Option":{"Named":9}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null}]}},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"DevPlace","body":{"Record":[{"name":"workdir","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"sdk","shape":{"Option":{"List":{"Named":3}}},"default":null},{"name":"arguments","shape":{"Option":{"List":{"Named":4}}},"default":null}]}},{"module":"pkg_v1","name":"DevSdk","body":{"Sum":[{"name":"Ts","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Swift","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"DevArgument","body":{"Sum":[{"name":"Literal","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Peer","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Origin","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null},{"name":"authority","shape":{"List":{"Named":7}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Places","fields":{"Positional":[]}},{"name":"Seed","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"charge","shape":{"Named":5},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":6}},"default":null},{"name":"program","shape":{"Option":{"Named":10}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":17}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":18}},"default":null},{"name":"place","shape":{"Option":{"Named":19}},"default":null},{"name":"tests","shape":{"Option":{"Named":20}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":26}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":29}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":11}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":15}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Sealed","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":16},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"workers","shape":{"Option":{"Scalar":"U32"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":11}},"default":null},{"name":"runs","shape":{"Map":{"Named":21}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":22}},"default":null},{"name":"place_seed","shape":{"Option":{"Named":25}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":11}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":23}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":24}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":12},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":13}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":14},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"PlaceSeed","body":{"Record":[{"name":"key","shape":{"Scalar":"Bytes"},"default":null},{"name":"body","shape":{"Scalar":"Bytes"},"default":null}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"thread","shape":{"Option":{"Named":27}},"default":null},{"name":"archives","shape":{"List":{"Named":28}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"Thread","body":{"Sum":[{"name":"Any","fields":{"Positional":[]}},{"name":"Own","fields":{"Positional":[]}},{"name":"Initial","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null},{"name":"system","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":8},"default":null}]}}]]64
+ef2c60217eaaebbd8cbcc7b62ba0038dfd88a3dd535a1f901ed96a4dd21142976
 pkg_v130
 6
 pkg_v19
@@ -724,7 +724,7 @@ String0
 6
 pkg_v17
 Binding1
-2
+3
 11
 Environment1
 1
@@ -732,6 +732,11 @@ Environment1
 6
 String4
 File1
+1
+0
+6
+String6
+Sealed1
 1
 0
 6
@@ -2041,7 +2046,7 @@ u1632
 0
 1
 0
-2
+3
 11
 Environment1
 8
@@ -2049,6 +2054,11 @@ Environment1
 04
 4
 File1
+8
+1
+04
+6
+Sealed1
 8
 1
 04
@@ -2924,7 +2934,7 @@ Some1
 89
 hirsel.rules.v1
 1
-0 90305
+0 90280
 core v1
 item i0 = builtin@1/schema/check_package
 item i1 = builtin@1/schema/single_line
@@ -2970,7 +2980,7 @@ type t28 = own "builtin@1/schema/DirectoryKind" value u8 codec f16 send | Config
 type t29 = own "std@1/codec/Codec[builtin@1/schema/DirectoryKind]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t30 = own "builtin@1/schema/NetRule" codec f17 show layout [string, layout, layout, string, layout, layout, layout, string, layout, layout, string, layout, layout, string, string, string, string, string, string, string, string, string, string, string, string] | Listen { cidr: seq u8, first_port: u16, last_port: u16 } | Connect { cidr: seq u8, first_port: u16, last_port: u16, public_only: t9 } | UdpBind { cidr: seq u8, first_port: u16, last_port: u16 } | UdpSend { cidr: seq u8, first_port: u16, last_port: u16 } | UnixRoot { label: seq u8, path: seq u8 } | UnixListen { label: seq u8, path: seq u8 } | UnixConnect { label: seq u8, path: seq u8 } | UnixBind { label: seq u8, path: seq u8 } | UnixSend { label: seq u8, path: seq u8 } | Resolve { 0: seq u8 } | Tls { 0: seq u8 }
 type t31 = own "std@1/codec/Codec[builtin@1/schema/NetRule]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
-type t32 = own "builtin@1/schema/Binding" codec f18 show layout [string, string] | Environment { 0: seq u8 } | File { 0: seq u8 }
+type t32 = own "builtin@1/schema/Binding" codec f18 show layout [string, string, string] | Environment { 0: seq u8 } | File { 0: seq u8 } | Sealed { 0: seq u8 }
 type t33 = own "std@1/codec/Codec[builtin@1/schema/Binding]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t34 = own "std@1/codec/Codec[builtin@1/schema/Grant]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
 type t35 = own "core@1/core/List[builtin@1/schema/Grant]" codec f20 send held seq t27 { items: seq t27 }
@@ -3951,171 +3961,171 @@ fn f63 = n66 g59 {
   addr a34 = v0 : t7
   addr a35 = v49 : t7
 b0(v0: ptr, v1: ptr):
-  stack_check at i11 44..570
-  v2: u64 = const 0 at i11 68..69
-  live s0 at i11 58..60
-  address a0 at i11 58..60
-  store a0, v2 at i11 58..60
-  jump b1 at i11 74..217
+  stack_check at i11 52..578
+  v2: u64 = const 0 at i11 76..77
+  live s0 at i11 66..68
+  address a0 at i11 66..68
+  store a0, v2 at i11 66..68
+  jump b1 at i11 82..225
 b1:
-  v3: u64 = read a0 at i11 124..126
-  step at i11 102..127
-  live s1 at i11 102..127
-  address a1 at i11 102..127
-  address a2 at i11 102..127
-  call f64 g63 (&a1, &a2, v3) at i11 102..127
-  v4: ptr = pointer a1 at i11 102..127
-  address a3 at i11 84..99
-  v5: u32 = case a3 at i11 84..99
-  v6: u32 = const 1 at i11 84..99
-  v7: bool = eq v5, v6 at i11 84..99
-  branch v7, b2, b20 at i11 84..99 decision
+  v3: u64 = read a0 at i11 132..134
+  step at i11 110..135
+  live s1 at i11 110..135
+  address a1 at i11 110..135
+  address a2 at i11 110..135
+  call f64 g63 (&a1, &a2, v3) at i11 110..135
+  v4: ptr = pointer a1 at i11 110..135
+  address a3 at i11 92..107
+  v5: u32 = case a3 at i11 92..107
+  v6: u32 = const 1 at i11 92..107
+  v7: bool = eq v5, v6 at i11 92..107
+  branch v7, b2, b20 at i11 92..107 decision
 b2:
-  address a4 at i11 84..99
-  address a5 at i11 84..99
-  v8: ptr = pointer a5 at i11 84..99
-  address a6 at i11 84..99
-  address a7 at i11 84..99
-  v9: ptr = pointer a7 at i11 84..99
-  address a8 at i11 89..98
-  address a9 at i11 89..98
-  v10: u64 = read a9 at i11 89..98
-  address a10 at i11 89..98
-  address a11 at i11 89..98
-  v11: char = read a11 at i11 89..98
-  step at i11 142..163
-  v12: bool = call f73 g72 (v11) at i11 142..163
-  v13: bool = not v12 at i11 141..163
-  branch v13, b3, b18 at i11 141..163 decision
+  address a4 at i11 92..107
+  address a5 at i11 92..107
+  v8: ptr = pointer a5 at i11 92..107
+  address a6 at i11 92..107
+  address a7 at i11 92..107
+  v9: ptr = pointer a7 at i11 92..107
+  address a8 at i11 97..106
+  address a9 at i11 97..106
+  v10: u64 = read a9 at i11 97..106
+  address a10 at i11 97..106
+  address a11 at i11 97..106
+  v11: char = read a11 at i11 97..106
+  step at i11 150..171
+  v12: bool = call f73 g72 (v11) at i11 150..171
+  v13: bool = not v12 at i11 149..171
+  branch v13, b3, b18 at i11 149..171 decision
 b3:
-  jump b4 at i11 178..183
+  jump b4 at i11 186..191
 b4:
-  step at i11 230..248
-  builtin_use core@1/string/as_bytes at i11 230..248
-  live s2 at i11 230..248
-  address a12 at i11 230..248
-  address a13 at i11 230..248
-  v14: u64 = held_size t117 at i11 230..248
-  copy a12, a13, v14 at i11 230..248
-  v15: ptr = pointer a12 at i11 230..248
-  step at i11 266..277
-  builtin_use core@1/list/len at i11 266..277
-  address a14 at i11 266..277
-  address a15 at i11 266..277
-  v16: u64 = read a15 at i11 266..277
-  live s3 at i11 261..263
-  address a16 at i11 261..263
-  store a16, v16 at i11 261..263
-  jump b5 at i11 282..540
+  step at i11 238..256
+  builtin_use core@1/string/as_bytes at i11 238..256
+  live s2 at i11 238..256
+  address a12 at i11 238..256
+  address a13 at i11 238..256
+  v14: u64 = held_size t117 at i11 238..256
+  copy a12, a13, v14 at i11 238..256
+  v15: ptr = pointer a12 at i11 238..256
+  step at i11 274..285
+  builtin_use core@1/list/len at i11 274..285
+  address a14 at i11 274..285
+  address a15 at i11 274..285
+  v16: u64 = read a15 at i11 274..285
+  live s3 at i11 269..271
+  address a16 at i11 269..271
+  store a16, v16 at i11 269..271
+  jump b5 at i11 290..548
 b5:
-  v17: u64 = read a16 at i11 288..290
-  v18: u64 = read a0 at i11 293..295
-  v19: bool = gt v17, v18 at i11 288..295
-  branch v19, b6, b13 at i11 288..295 decision
+  v17: u64 = read a16 at i11 296..298
+  v18: u64 = read a0 at i11 301..303
+  v19: bool = gt v17, v18 at i11 296..303
+  branch v19, b6, b13 at i11 296..303 decision
 b6:
-  v20: u64 = read a16 at i11 319..321
-  v21: u64 = const 1 at i11 324..325
-  v22: u64 = sub v20, v21 at i11 319..325
-  live s4 at i11 314..316
-  address a17 at i11 314..316
-  store a17, v22 at i11 314..316
-  jump b7 at i11 334..392
+  v20: u64 = read a16 at i11 327..329
+  v21: u64 = const 1 at i11 332..333
+  v22: u64 = sub v20, v21 at i11 327..333
+  live s4 at i11 322..324
+  address a17 at i11 322..324
+  store a17, v22 at i11 322..324
+  jump b7 at i11 342..400
 b7:
-  v23: u64 = read a17 at i11 342..344
-  address a18 at i11 340..345
-  v24: ptr = pointer a18 at i11 340..345
-  address a19 at i11 340..345
-  address a20 at i11 340..345
-  v25: u64 = read a20 at i11 340..345
-  v26: bool = lt v23, v25 at i11 340..345
-  branch v26, b8, b17 at i11 340..345
+  v23: u64 = read a17 at i11 350..352
+  address a18 at i11 348..353
+  v24: ptr = pointer a18 at i11 348..353
+  address a19 at i11 348..353
+  address a20 at i11 348..353
+  v25: u64 = read a20 at i11 348..353
+  v26: bool = lt v23, v25 at i11 348..353
+  branch v26, b8, b17 at i11 348..353
 b8:
-  address a21 at i11 340..345
-  address a22 at i11 340..345
-  v27: ptr = read a22 at i11 340..345
-  address a23 at i11 340..345
-  v28: u8 = read a23 at i11 340..345
-  v29: u8 = const 192 at i11 348..352
-  v30: u8 = bitand v28, v29 at i11 340..352
-  v31: u8 = const 128 at i11 356..360
-  v32: bool = eq v30, v31 at i11 340..360
-  branch v32, b9, b10 at i11 340..360 decision
+  address a21 at i11 348..353
+  address a22 at i11 348..353
+  v27: ptr = read a22 at i11 348..353
+  address a23 at i11 348..353
+  v28: u8 = read a23 at i11 348..353
+  v29: u8 = const 192 at i11 356..360
+  v30: u8 = bitand v28, v29 at i11 348..360
+  v31: u8 = const 128 at i11 364..368
+  v32: bool = eq v30, v31 at i11 348..368
+  branch v32, b9, b10 at i11 348..368 decision
 b9:
-  v33: u64 = read a17 at i11 375..382
-  v34: u64 = const 1 at i11 381..382
-  v35: u64 = sub v33, v34 at i11 375..382
-  store a17, v35 at i11 375..382
-  step at i11 334..392
-  loop_iteration at i11 334..392
-  jump b7 at i11 361..392
+  v33: u64 = read a17 at i11 383..390
+  v34: u64 = const 1 at i11 389..390
+  v35: u64 = sub v33, v34 at i11 383..390
+  store a17, v35 at i11 383..390
+  step at i11 342..400
+  loop_iteration at i11 342..400
+  jump b7 at i11 369..400
 b10:
-  v36: u64 = read a17 at i11 450..452
-  step at i11 428..453
-  live s5 at i11 428..453
-  address a24 at i11 428..453
-  address a25 at i11 428..453
-  call f64 g63 (&a24, &a25, v36) at i11 428..453
-  v37: ptr = pointer a24 at i11 428..453
-  step at i11 414..454
-  builtin_use core@1/option/unwrap at i11 414..454
-  address a26 at i11 414..454
-  v38: u32 = case a26 at i11 414..454
-  v39: u32 = const 1 at i11 414..454
-  v40: bool = eq v38, v39 at i11 414..454
-  branch v40, b11, b16 at i11 414..454
+  v36: u64 = read a17 at i11 458..460
+  step at i11 436..461
+  live s5 at i11 436..461
+  address a24 at i11 436..461
+  address a25 at i11 436..461
+  call f64 g63 (&a24, &a25, v36) at i11 436..461
+  v37: ptr = pointer a24 at i11 436..461
+  step at i11 422..462
+  builtin_use core@1/option/unwrap at i11 422..462
+  address a26 at i11 422..462
+  v38: u32 = case a26 at i11 422..462
+  v39: u32 = const 1 at i11 422..462
+  v40: bool = eq v38, v39 at i11 422..462
+  branch v40, b11, b16 at i11 422..462
 b11:
-  address a27 at i11 414..454
-  v41: ptr = pointer a27 at i11 414..454
-  live s6 at i11 414..454
-  address a28 at i11 414..454
-  address a29 at i11 414..454
-  v42: u64 = held_size t120 at i11 414..454
-  copy a28, a29, v42 at i11 414..454
-  v43: ptr = pointer a28 at i11 414..454
-  address a30 at i11 405..411
-  address a31 at i11 405..411
-  v44: char = read a31 at i11 405..411
-  step at i11 467..488
-  v45: bool = call f73 g72 (v44) at i11 467..488
-  v46: bool = not v45 at i11 466..488
-  branch v46, b12, b14 at i11 466..488 decision
+  address a27 at i11 422..462
+  v41: ptr = pointer a27 at i11 422..462
+  live s6 at i11 422..462
+  address a28 at i11 422..462
+  address a29 at i11 422..462
+  v42: u64 = held_size t120 at i11 422..462
+  copy a28, a29, v42 at i11 422..462
+  v43: ptr = pointer a28 at i11 422..462
+  address a30 at i11 413..419
+  address a31 at i11 413..419
+  v44: char = read a31 at i11 413..419
+  step at i11 475..496
+  v45: bool = call f73 g72 (v44) at i11 475..496
+  v46: bool = not v45 at i11 474..496
+  branch v46, b12, b14 at i11 474..496 decision
 b12:
-  jump b13 at i11 503..508
+  jump b13 at i11 511..516
 b13:
-  v47: u64 = read a0 at i11 561..563
-  v48: u64 = read a16 at i11 565..567
-  step at i11 545..568
-  live s7 at i11 545..568
-  address a32 at i11 545..568
-  address a33 at i11 545..568
-  call f72 g71 (&a32, &a33, v47, v48) at i11 545..568
-  v49: ptr = pointer a32 at i11 545..568
-  address a34 at i11 44..570
-  address a35 at i11 44..570
-  v50: u64 = held_size t7 at i11 44..570
-  copy a34, a35, v50 at i11 44..570
-  return at i11 44..570
+  v47: u64 = read a0 at i11 569..571
+  v48: u64 = read a16 at i11 573..575
+  step at i11 553..576
+  live s7 at i11 553..576
+  address a32 at i11 553..576
+  address a33 at i11 553..576
+  call f72 g71 (&a32, &a33, v47, v48) at i11 553..576
+  v49: ptr = pointer a32 at i11 553..576
+  address a34 at i11 52..578
+  address a35 at i11 52..578
+  v50: u64 = held_size t7 at i11 52..578
+  copy a34, a35, v50 at i11 52..578
+  return at i11 52..578
 b14:
-  jump b15 at i11 463..518
+  jump b15 at i11 471..526
 b15:
-  v51: u64 = read a17 at i11 532..534
-  store a16, v51 at i11 527..534
-  step at i11 282..540
-  loop_iteration at i11 282..540
-  jump b5 at i11 296..540
+  v51: u64 = read a17 at i11 540..542
+  store a16, v51 at i11 535..542
+  step at i11 290..548
+  loop_iteration at i11 290..548
+  jump b5 at i11 304..548
 b16:
-  raise unwrap at i11 414..454
+  raise unwrap at i11 422..462
 b17:
-  raise bounds at i11 340..345
+  raise bounds at i11 348..353
 b18:
-  jump b19 at i11 138..193
+  jump b19 at i11 146..201
 b19:
-  store a0, v10 at i11 202..211
-  step at i11 74..217
-  loop_iteration at i11 74..217
-  jump b1 at i11 128..217
+  store a0, v10 at i11 210..219
+  step at i11 82..225
+  loop_iteration at i11 82..225
+  jump b1 at i11 136..225
 b20:
-  jump b4 at i11 74..217
+  jump b4 at i11 82..225
 }
 fn f64 = n67 g63 {
   slot s0 = t117
@@ -4677,34 +4687,34 @@ fn f70 = n70 g68 {
   addr a10 = v8 : t117
   addr a11 = a10 field 0 seq cap : u64
   addr a12 = s2 : t117
-  addr a13 = v10 : t117
+  addr a13 = v9 : t117
   addr a14 = s3 : bool
-  addr a15 = v13 : t117
+  addr a15 = v12 : t117
   addr a16 = a15 field 0 seq len : u64
   addr a17 = v3 : t117
   addr a18 = a17 field 0 seq len : u64
-  addr a19 = v13 : t117
+  addr a19 = v12 : t117
   addr a20 = a19 field 0 seq len : u64
-  addr a21 = v13 : t117
+  addr a21 = v12 : t117
   addr a22 = a21 field 0 seq cap : u64
-  addr a23 = v13 : t117
-  addr a24 = v13 : t117
+  addr a23 = v12 : t117
+  addr a24 = v12 : t117
   addr a25 = a24 field 0 seq data : ptr
-  addr a26 = v28 byte v30 : u8
+  addr a26 = v27 byte v29 : u8
   addr a27 = v3 : t117
   addr a28 = a27 field 0 seq data : ptr
-  addr a29 = v32 : u8
-  addr a30 = v31 : u8
-  addr a31 = v13 : t117
+  addr a29 = v31 : u8
+  addr a30 = v30 : u8
+  addr a31 = v12 : t117
   addr a32 = a31 field 0 seq len : u64
   addr a33 = s4 : t117
-  addr a34 = v37 : t117
-  addr a35 = v39 : t7
-  addr a36 = v57 : t117
+  addr a34 = v36 : t117
+  addr a35 = v38 : t7
+  addr a36 = v56 : t117
   addr a37 = a36 field 0 seq data : ptr
-  addr a38 = v57 : t117
+  addr a38 = v56 : t117
   addr a39 = a38 field 0 seq len : u64
-  addr a40 = v57 : t117
+  addr a40 = v56 : t117
   addr a41 = a40 field 0 seq cap : u64
 b0(v0: ptr, v1: ptr):
   address a0 at i4 33..217
@@ -4728,133 +4738,131 @@ b0(v0: ptr, v1: ptr):
   branch v7, b1, b8 at i4 133..166
 b1:
   v8: ptr = pointer a5 at i4 133..166
-  v9: u64 = const 0 at i4 133..166
   address a6 at i4 133..166
   address a7 at i4 133..166
   store a7, v6 at i4 133..166
   address a8 at i4 133..166
   address a9 at i4 133..166
-  store a9, v9 at i4 133..166
+  store a9, v5 at i4 133..166
   address a10 at i4 133..166
   address a11 at i4 133..166
   store a11, v5 at i4 133..166
   jump b2 at i4 133..166
 b2:
-  v10: ptr = pointer a5 at i4 133..166
+  v9: ptr = pointer a5 at i4 133..166
   live s2 at i4 122..123
   address a12 at i4 122..123
   address a13 at i4 122..123
-  v11: u64 = held_size t117 at i4 122..123
-  copy a12, a13, v11 at i4 122..123
+  v10: u64 = held_size t117 at i4 122..123
+  copy a12, a13, v10 at i4 122..123
   live s3 at i4 122..123
   address a14 at i4 122..123
-  v12: bool = const true at i4 122..123
-  store a14, v12 at i4 122..123
-  v13: ptr = pointer a12 at i4 183..188
+  v11: bool = const true at i4 122..123
+  store a14, v11 at i4 122..123
+  v12: ptr = pointer a12 at i4 183..188
   builtin_use core@1/list/append at i4 171..194
   address a15 at i4 171..194
   address a16 at i4 171..194
-  v14: u64 = read a16 at i4 171..194
+  v13: u64 = read a16 at i4 171..194
   address a17 at i4 171..194
   address a18 at i4 171..194
-  v15: u64 = read a18 at i4 171..194
+  v14: u64 = read a18 at i4 171..194
   address a19 at i4 171..194
   address a20 at i4 171..194
-  v16: u64 = read a20 at i4 171..194
+  v15: u64 = read a20 at i4 171..194
   address a21 at i4 171..194
   address a22 at i4 171..194
-  v17: u64 = read a22 at i4 171..194
-  v18: u64 = call rt.byte_capacity[t117] g65 (v17) at i4 171..194
-  v19: u64, v20: bool = checked_add v16, v15 at i4 171..194
-  v21: bool = gt v19, v18 at i4 171..194
-  branch v21, b3 cold, b5 at i4 171..194
+  v16: u64 = read a22 at i4 171..194
+  v17: u64 = call rt.byte_capacity[t117] g65 (v16) at i4 171..194
+  v18: u64, v19: bool = checked_add v15, v14 at i4 171..194
+  v20: bool = gt v18, v17 at i4 171..194
+  branch v20, b3 cold, b5 at i4 171..194
 b3:
   address a23 at i4 171..194
-  call f69 g67 (&a23, v15) fail b4 cold at i4 171..194
+  call f69 g67 (&a23, v14) fail b4 cold at i4 171..194
   jump b5 at i4 171..194
 b4:
   drop a12 t117 at i4 171..194
   propagate at i4 171..194
 b5:
-  v22: u64 = const 1 at i4 171..194
-  v23: u64 = saturating_mul v15, v22 at i4 171..194
-  v24: u64 = const 12 at i4 171..194
+  v21: u64 = const 1 at i4 171..194
+  v22: u64 = saturating_mul v14, v21 at i4 171..194
+  v23: u64 = const 12 at i4 171..194
+  v24: u64 = const 0 at i4 171..194
+  call rt.work_steps g69 (v22, v23, v24) fail b4 at i4 171..194
   v25: u64 = const 0 at i4 171..194
-  call rt.work_steps g69 (v23, v24, v25) fail b4 at i4 171..194
-  v26: u64 = const 0 at i4 171..194
-  v27: bool = ne v15, v26 at i4 171..194
-  branch v27, b6, b7 at i4 171..194
+  v26: bool = ne v14, v25 at i4 171..194
+  branch v26, b6, b7 at i4 171..194
 b6:
   address a24 at i4 171..194
   address a25 at i4 171..194
-  v28: ptr = read a25 at i4 171..194
-  v29: u64 = const 1 at i4 171..194
-  v30: u64 = wrapping_mul v14, v29 at i4 171..194
+  v27: ptr = read a25 at i4 171..194
+  v28: u64 = const 1 at i4 171..194
+  v29: u64 = wrapping_mul v13, v28 at i4 171..194
   address a26 at i4 171..194
-  v31: ptr = pointer a26 at i4 171..194
+  v30: ptr = pointer a26 at i4 171..194
   address a27 at i4 171..194
   address a28 at i4 171..194
-  v32: ptr = read a28 at i4 171..194
-  v33: u64 = const 1 at i4 171..194
-  v34: u64 = wrapping_mul v15, v33 at i4 171..194
+  v31: ptr = read a28 at i4 171..194
+  v32: u64 = const 1 at i4 171..194
+  v33: u64 = wrapping_mul v14, v32 at i4 171..194
   address a29 at i4 171..194
   address a30 at i4 171..194
-  copy a30, a29, v34 at i4 171..194
-  v35: u64 = wrapping_add v14, v15 at i4 171..194
+  copy a30, a29, v33 at i4 171..194
+  v34: u64 = wrapping_add v13, v14 at i4 171..194
   address a31 at i4 171..194
   address a32 at i4 171..194
-  store a32, v35 at i4 171..194
+  store a32, v34 at i4 171..194
   jump b7 at i4 171..194
 b7:
-  v36: bool = const false at i4 208..214
-  store a14, v36 at i4 208..214
-  v37: ptr = pointer a12 at i4 208..214
+  v35: bool = const false at i4 208..214
+  store a14, v35 at i4 208..214
+  v36: ptr = pointer a12 at i4 208..214
   live s4 at i4 208..214
   address a33 at i4 208..214
   address a34 at i4 208..214
-  v38: u64 = held_size t117 at i4 208..214
-  copy a33, a34, v38 at i4 208..214
-  v39: ptr = pointer a33 at i4 208..214
+  v37: u64 = held_size t117 at i4 208..214
+  copy a33, a34, v37 at i4 208..214
+  v38: ptr = pointer a33 at i4 208..214
   builtin_use core@1/string/of_bytes at i4 199..215
   address a35 at i4 33..217
-  v40: u64 = held_size t7 at i4 33..217
-  copy a0, a35, v40 at i4 33..217
+  v39: u64 = held_size t7 at i4 33..217
+  copy a0, a35, v39 at i4 33..217
   return at i4 33..217
 b8:
+  v40: u64 = const 1 at i4 133..166
   v41: u64 = const 1 at i4 133..166
-  v42: u64 = const 1 at i4 133..166
-  v43: u64, v44: bool = checked_mul v4, v41 at i4 133..166
-  v45: u64 = const 7 at i4 133..166
-  v46: u64, v47: bool = checked_add v43, v45 at i4 133..166
-  v48: u64 = const 18446744073709551608 at i4 133..166
-  v49: u64 = bitand v46, v48 at i4 133..166
-  v50: bool = bitor v44, v47 at i4 133..166
-  v51: u64 = const 18446744073709551615 at i4 133..166
-  branch v50, b9, b13 at i4 133..166
+  v42: u64, v43: bool = checked_mul v4, v40 at i4 133..166
+  v44: u64 = const 7 at i4 133..166
+  v45: u64, v46: bool = checked_add v42, v44 at i4 133..166
+  v47: u64 = const 18446744073709551608 at i4 133..166
+  v48: u64 = bitand v45, v47 at i4 133..166
+  v49: bool = bitor v43, v46 at i4 133..166
+  v50: u64 = const 18446744073709551615 at i4 133..166
+  branch v49, b9, b13 at i4 133..166
 b9:
-  jump b10(v51) at i4 133..166
-b10(v52: u64):
-  v53: u64 = saturating_mul v4, v42 at i4 133..166
-  v54: ptr, v55: u64 = alloc for seq u8 v53 align 8 charge v52 overflow v50 at i4 133..166
-  v56: bool = ne v54, v6 at i4 133..166
-  branch v56, b11, b12 cold at i4 133..166
+  jump b10(v50) at i4 133..166
+b10(v51: u64):
+  v52: u64 = saturating_mul v4, v41 at i4 133..166
+  v53: ptr, v54: u64 = alloc for seq u8 v52 align 8 charge v51 overflow v49 at i4 133..166
+  v55: bool = ne v53, v6 at i4 133..166
+  branch v55, b11, b12 cold at i4 133..166
 b11:
-  v57: ptr = pointer a5 at i4 133..166
-  v58: u64 = const 0 at i4 133..166
+  v56: ptr = pointer a5 at i4 133..166
   address a36 at i4 133..166
   address a37 at i4 133..166
-  store a37, v54 at i4 133..166
+  store a37, v53 at i4 133..166
   address a38 at i4 133..166
   address a39 at i4 133..166
-  store a39, v58 at i4 133..166
+  store a39, v5 at i4 133..166
   address a40 at i4 133..166
   address a41 at i4 133..166
   store a41, v4 at i4 133..166
   jump b2 at i4 133..166
 b12:
-  raise capacity v52, v55 at i4 133..166
+  raise capacity v51, v54 at i4 133..166
 b13:
-  jump b10(v49) at i4 133..166
+  jump b10(v48) at i4 133..166
 }
 fn f71 = n71 g70 extern
 fn f72 = n72 g71 {
@@ -5030,89 +5038,89 @@ b17:
 }
 fn f73 = n73 g72 {
 b0(v0: char):
-  stack_check at i7 38..342
-  step at i7 55..69
-  builtin_use core@1/char/to_u32 at i7 55..69
-  v1: u32 = widen v0 at i7 55..69
-  v2: u32 = const 128 at i7 84..88
-  v3: bool = lt v1, v2 at i7 77..88
-  branch v3, b1, b6 at i7 77..88 decision
+  stack_check at i7 46..350
+  step at i7 63..77
+  builtin_use core@1/char/to_u32 at i7 63..77
+  v1: u32 = widen v0 at i7 63..77
+  v2: u32 = const 128 at i7 92..96
+  v3: bool = lt v1, v2 at i7 85..96
+  branch v3, b1, b6 at i7 85..96 decision
 b1:
-  v4: u32 = const 9 at i7 115..116
-  v5: bool = ge v1, v4 at i7 107..116
-  branch v5, b2, b3(v5) at i7 107..116 decision
+  v4: u32 = const 9 at i7 123..124
+  v5: bool = ge v1, v4 at i7 115..124
+  branch v5, b2, b3(v5) at i7 115..124 decision
 b2:
-  v6: u32 = const 13 at i7 128..130
-  v7: bool = le v1, v6 at i7 120..130
-  jump b3(v7) at i7 120..130
+  v6: u32 = const 13 at i7 136..138
+  v7: bool = le v1, v6 at i7 128..138
+  jump b3(v7) at i7 128..138
 b3(v8: bool):
-  branch v8, b4(v8), b5 at i7 106..131 decision
+  branch v8, b4(v8), b5 at i7 114..139 decision
 b4(v9: bool):
-  return v9 at i7 99..147
+  return v9 at i7 107..155
 b5:
-  v10: u32 = const 32 at i7 143..147
-  v11: bool = eq v1, v10 at i7 135..147
-  jump b4(v11) at i7 135..147
+  v10: u32 = const 32 at i7 151..155
+  v11: bool = eq v1, v10 at i7 143..155
+  jump b4(v11) at i7 143..155
 b6:
-  jump b7 at i7 74..153
+  jump b7 at i7 82..161
 b7:
-  v12: u32 = const 133 at i7 166..170
-  v13: bool = eq v1, v12 at i7 158..170
-  branch v13, b8(v13), b25 at i7 158..170 decision
+  v12: u32 = const 133 at i7 174..178
+  v13: bool = eq v1, v12 at i7 166..178
+  branch v13, b8(v13), b25 at i7 166..178 decision
 b8(v14: bool):
-  branch v14, b9(v14), b24 at i7 158..186 decision
+  branch v14, b9(v14), b24 at i7 166..194 decision
 b9(v15: bool):
-  branch v15, b10(v15), b21 at i7 158..204 decision
+  branch v15, b10(v15), b21 at i7 166..212 decision
 b10(v16: bool):
-  branch v16, b11(v16), b20 at i7 158..242 decision
+  branch v16, b11(v16), b20 at i7 166..250 decision
 b11(v17: bool):
-  branch v17, b12(v17), b19 at i7 158..268 decision
+  branch v17, b12(v17), b19 at i7 166..276 decision
 b12(v18: bool):
-  branch v18, b13(v18), b18 at i7 158..286 decision
+  branch v18, b13(v18), b18 at i7 166..294 decision
 b13(v19: bool):
-  branch v19, b14(v19), b17 at i7 158..304 decision
+  branch v19, b14(v19), b17 at i7 166..312 decision
 b14(v20: bool):
-  branch v20, b15(v20), b16 at i7 158..322 decision
+  branch v20, b15(v20), b16 at i7 166..330 decision
 b15(v21: bool):
-  return v21 at i7 38..342
+  return v21 at i7 46..350
 b16:
-  v22: u32 = const 12288 at i7 334..340
-  v23: bool = eq v1, v22 at i7 326..340
-  jump b15(v23) at i7 326..340
+  v22: u32 = const 12288 at i7 342..348
+  v23: bool = eq v1, v22 at i7 334..348
+  jump b15(v23) at i7 334..348
 b17:
-  v24: u32 = const 8287 at i7 316..322
-  v25: bool = eq v1, v24 at i7 308..322
-  jump b14(v25) at i7 308..322
+  v24: u32 = const 8287 at i7 324..330
+  v25: bool = eq v1, v24 at i7 316..330
+  jump b14(v25) at i7 316..330
 b18:
-  v26: u32 = const 8239 at i7 298..304
-  v27: bool = eq v1, v26 at i7 290..304
-  jump b13(v27) at i7 290..304
+  v26: u32 = const 8239 at i7 306..312
+  v27: bool = eq v1, v26 at i7 298..312
+  jump b13(v27) at i7 298..312
 b19:
-  v28: u32 = const 8233 at i7 280..286
-  v29: bool = eq v1, v28 at i7 272..286
-  jump b12(v29) at i7 272..286
+  v28: u32 = const 8233 at i7 288..294
+  v29: bool = eq v1, v28 at i7 280..294
+  jump b12(v29) at i7 280..294
 b20:
-  v30: u32 = const 8232 at i7 262..268
-  v31: bool = eq v1, v30 at i7 246..268
-  jump b11(v31) at i7 246..268
+  v30: u32 = const 8232 at i7 270..276
+  v31: bool = eq v1, v30 at i7 254..276
+  jump b11(v31) at i7 254..276
 b21:
-  v32: u32 = const 8192 at i7 217..223
-  v33: bool = ge v1, v32 at i7 209..223
-  branch v33, b22, b23(v33) at i7 209..223 decision
+  v32: u32 = const 8192 at i7 225..231
+  v33: bool = ge v1, v32 at i7 217..231
+  branch v33, b22, b23(v33) at i7 217..231 decision
 b22:
-  v34: u32 = const 8202 at i7 235..241
-  v35: bool = le v1, v34 at i7 227..241
-  jump b23(v35) at i7 227..241
+  v34: u32 = const 8202 at i7 243..249
+  v35: bool = le v1, v34 at i7 235..249
+  jump b23(v35) at i7 235..249
 b23(v36: bool):
-  jump b10(v36) at i7 208..242
+  jump b10(v36) at i7 216..250
 b24:
-  v37: u32 = const 5760 at i7 198..204
-  v38: bool = eq v1, v37 at i7 190..204
-  jump b9(v38) at i7 190..204
+  v37: u32 = const 5760 at i7 206..212
+  v38: bool = eq v1, v37 at i7 198..212
+  jump b9(v38) at i7 198..212
 b25:
-  v39: u32 = const 160 at i7 182..186
-  v40: bool = eq v1, v39 at i7 174..186
-  jump b8(v40) at i7 174..186
+  v39: u32 = const 160 at i7 190..194
+  v40: bool = eq v1, v39 at i7 182..194
+  jump b8(v40) at i7 182..194
 }
 fn f74 = n74 g73 {
   slot s0 = t60

@@ -30,6 +30,7 @@ impl Images for Scripts {
             .ok_or("no such image")?
             .clone();
         Ok(Image {
+            sealed: Vec::new(),
             artifact: super::Artifact::Executable {
                 path,
                 file: super::ImageFile::Script,

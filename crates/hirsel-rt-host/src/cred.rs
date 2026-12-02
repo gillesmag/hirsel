@@ -36,19 +36,28 @@ use sts::assume_role;
 pub struct Granted {
     pub record: CredGrant,
     source: CredSource,
+    pub(crate) sealed: Option<Arc<SecretBytes>>,
     pub imds_ttl_s: u32,
     policy: SecretPolicy,
     pub handle: u64,
 }
 
 impl Granted {
-    pub(crate) fn read([name, source, policy]: [&[u8]; 3]) -> Option<Self> {
+    pub(crate) fn read([name, source, policy]: [&[u8]; 3], index: u64) -> Option<Self> {
         let text = |view| std::str::from_utf8(view).ok();
-        Self::bound(
+        let mut grant = Self::bound(
             CredGrant::new(text(name)?, text(source)?, text(policy)?).ok()?,
             0,
             hirsel_core_net::imds_ttl_s().ok()?,
-        )
+        )?;
+        if matches!(grant.source, CredSource::Sealed(_)) {
+            grant.sealed = Some(crate::secret::rights::entry(
+                hirsel_core_net::secret_rights::ENTRY_CRED,
+                index,
+                &grant.record.policy,
+            )?);
+        }
+        Some(grant)
     }
 
     #[cfg(feature = "record")]
@@ -67,6 +76,7 @@ impl Granted {
 
     pub fn bound(record: CredGrant, handle: u64, imds_ttl_s: u32) -> Option<Self> {
         Some(Self {
+            sealed: None,
             source: CredSource::parse(&record.source).ok()?,
             imds_ttl_s,
             policy: SecretPolicy::parse(&record.policy)?,
@@ -114,6 +124,7 @@ const REPLY_MAX: usize = 64 * 1024;
 #[repr(C)]
 pub struct CredRequest {
     pub network: NetworkRequest,
+    sealed: Option<Arc<SecretBytes>>,
     source: CredSource,
     binding: hirsel_core_net::resolver::Binding,
     pub(crate) broker: crate::host::resolver::Resolver,
@@ -252,6 +263,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let imds_ttl_s = cred.imds_ttl_s;
     let broker = cred.broker.clone();
     let binding = cred.binding;
+    let sealed = cred.sealed.clone();
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,
@@ -259,6 +271,10 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let result = completion.clone();
     let helper = hirsel_core_net::pool::submit(move || {
         let answer = match source {
+            CredSource::Sealed(_) => sealed
+                .as_ref()
+                .ok_or_else(|| failure(MALFORMED, 0, 0, 0))
+                .and_then(|bytes| credential_fields(bytes)),
             CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
             CredSource::Sts(sts) => assume_role(&sts, &broker, &binding, deadline),
         };
@@ -513,6 +529,10 @@ fn imds(at: SocketAddrV4, ttl_s: u32, deadline: Option<u64>) -> Answer {
     if member(json, b"Code")? != b"Success" {
         return Err(failure(MALFORMED, 0, 0, 0));
     }
+    credential_fields(json)
+}
+
+fn credential_fields(json: &[u8]) -> Answer {
     let secret = member(json, b"SecretAccessKey")?;
     if secret.is_empty() {
         return Err(failure(MALFORMED, 0, 0, 0));
@@ -706,6 +726,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
         let grant = (hirsel_core_capability_handle(context, cred) as *const Granted).as_ref();
         let (key_id, token) = (&mut *key_id, &mut *token);
         let mut fetch = CredRequest {
+            sealed: grant.and_then(|g| g.sealed.clone()),
             network: NetworkRequest {
                 send_tail: ptr::null(),
                 address: Address::default(),

@@ -22,6 +22,7 @@ impl Images for TestImages {
             .clone();
         let recording = path.file_name().is_some_and(|name| name == "recording");
         Ok(Image {
+            sealed: Vec::new(),
             artifact: Artifact::Executable {
                 path,
                 file: ImageFile::Script,

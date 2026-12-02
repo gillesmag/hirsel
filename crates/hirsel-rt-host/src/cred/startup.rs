@@ -5,6 +5,7 @@ use hirsel_core_net::CredSource;
 
 /// Parses the startup grant without contacting the credential source.
 pub struct GrantOperations {
+    pub(crate) receive_rights: crate::secret::rights::Receive,
     pub(crate) check_settings: fn() -> std::io::Result<()>,
     pub(crate) bind: crate::entry::BindRecord<Granted>,
     pub(crate) receive_launch:
@@ -16,8 +17,14 @@ pub struct GrantOperations {
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
+    receive_rights: crate::secret::rights::bootstrap,
     check_settings: || hirsel_core_net::imds_ttl_s().map(|_| ()),
-    bind: |bindings, views, _| bindings.add(Granted::read(views)).then_some(()).ok_or(None),
+    bind: |bindings, views, index| {
+        bindings
+            .add(Granted::read(views, index))
+            .then_some(())
+            .ok_or(None)
+    },
     receive_launch: crate::entry::receive_resolver_launch,
     needs_resolver: |source| {
         std::str::from_utf8(source)

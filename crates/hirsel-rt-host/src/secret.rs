@@ -173,6 +173,7 @@ pub struct Granted {
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
+    receive_rights: rights::bootstrap,
     bind: |bindings, views, index| {
         // The linker writes an empty record for a parameter the run's
         // configuration does not grant: it is absent, not a source to name.
@@ -205,6 +206,7 @@ pub fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Result<Gr
 pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     let unusable = || SecretGrantError::Source(source.to_owned()).to_string();
     let bytes = match SecretSource::parse(source).ok_or_else(unusable)? {
+        SecretSource::Sealed(_) => return Err(unusable()),
         SecretSource::Env(name) => {
             use std::os::unix::ffi::OsStringExt;
             let value = std::env::var_os(name).ok_or_else(|| {
@@ -247,7 +249,15 @@ pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
 
 impl Granted {
     pub fn read(record: SecretGrant, index: u64) -> Result<Self, String> {
-        let bytes = source_material(&record.source)?;
+        let bytes = match SecretSource::parse(&record.source) {
+            Some(SecretSource::Sealed(_)) => rights::entry(
+                hirsel_core_net::secret_rights::ENTRY_SECRET,
+                index,
+                &record.policy,
+            )
+            .ok_or_else(|| format!("SealedRightMissing({})", record.source))?,
+            _ => Arc::new(SecretBytes::new(source_material(&record.source)?)),
+        };
         let policy = SecretPolicy::parse(&record.policy)
             .ok_or_else(|| SecretGrantError::Source(record.source.clone()).to_string())?;
         if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
@@ -260,7 +270,7 @@ impl Granted {
             secret: Secret::new(
                 Origin::root(Made::Granted(index)),
                 policy,
-                Some(Arc::new(SecretBytes::new(bytes))),
+                Some(bytes),
                 None,
             ),
             record,

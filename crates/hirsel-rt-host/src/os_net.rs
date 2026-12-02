@@ -59,18 +59,9 @@ pub static hirsel_core_os_socket_activation: SocketActivation = SocketActivation
     unix_roots: crate::os_unix::configure_roots,
     operator: receive_operator,
     receive_launch: crate::entry::receive_resolver_launch,
-    ingress: launcher_rights,
+    ingress: crate::host::ingress::bootstrap,
+    receive_rights: crate::secret::rights::bootstrap,
 };
-
-/// # Safety
-/// Startup is single-threaded and the launcher transferred every designated descriptor.
-unsafe fn launcher_rights() -> io::Result<()> {
-    // SAFETY: the caller's contract is both receivers'.
-    unsafe {
-        crate::host::ingress::bootstrap()?;
-        crate::secret::rights::bootstrap()
-    }
-}
 
 fn errno() -> i32 {
     io::Error::last_os_error()

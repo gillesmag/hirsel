@@ -222,6 +222,7 @@ pub fn parse_detailed(arguments: impl IntoIterator<Item = String>) -> Result<Act
         };
     }
     let command = find(&name).ok_or(ParseError::UnknownCommand(name))?;
+    let secret = command.name == "secret";
     let command = select(command, &mut arguments);
     if matches!(command.schema.positionals(), Positionals::Namespace) {
         let word = match arguments.peek() {
@@ -229,11 +230,25 @@ pub fn parse_detailed(arguments: impl IntoIterator<Item = String>) -> Result<Act
             _ => return Ok(Action::Help(Some(command))),
         };
         if !word.starts_with('-') {
+            if secret {
+                return Err(ParseError::Arguments(
+                    "unknown secret command; use help secret".into(),
+                ));
+            }
             let path = format!("{} {word}", command.name);
             return Err(ParseError::UnknownCommand(path));
         }
     }
-    command.schema.parse(command, &mut arguments)
+    let result = command.schema.parse(command, &mut arguments);
+    if secret {
+        return result.map_err(|_| {
+            ParseError::Arguments(format!(
+                "invalid arguments for {}; use help {}",
+                command.name, command.name
+            ))
+        });
+    }
+    result
 }
 
 /// Consume only registered child names. A mixed command such as host or dev
