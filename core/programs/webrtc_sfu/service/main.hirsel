@@ -131,7 +131,7 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
     let mut session = runner.wire_defaults(262144u64, take origin)
     session.n_pool = 33554432u64
     session.local_members = rooms
-    session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: false))
+    session.site = Some(std.wsock.Site(dir: web, path: "dist", find: asset, sdk: false))
     let minting = runner.Mint(seed: Door(random: random), mint: knock, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
     let mut place = runner.PlaceConfig(startup: None, backing: runner.memory_backing(),

@@ -44,7 +44,12 @@ most 8192 bytes, capped by `Config.max_frame`. HEAD sends the GET headers with
 no body. `server_with_site_report` accepts stderr authority for one diagnostic
 per asset failure. Runner supplies it through `operate_report`.
 
-With `Site.sdk: true`, the site also serves `/sdk/<name>/<module>` from its Dir.
+Set `Site.dir` to a stable directory grant containing only public files and
+`Site.path` to the build directory's relative path under that grant. Each
+request resolves its files against that path, so replacing the build directory
+changes what the next request serves.
+
+With `Site.sdk: true`, the site also serves `/sdk/<name>/<module>` from that path.
 The generated `sdk/<name>/modules.json` allowlist must name the requested module.
 Place-specific bindings occupy their own named directories. Sibling Places
 import a single copy of the browser runtime from `/sdk/client/`.

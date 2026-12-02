@@ -198,7 +198,7 @@ def main():
     web = work / "web"
     web.mkdir(parents=True, exist_ok=True)
     executable = build(compiler, work, web)
-    prepare_web(compiler, executable, web)
+    prepare_web(compiler, executable, web / "dist")
     if args.build_only:
         print(executable)
         return 0

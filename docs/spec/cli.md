@@ -1012,7 +1012,7 @@ request at the same time; there is no process-wide offline switch.
 |---|---|
 | `hirsel new DIR [--lib \| --place]` | Creates an application, a library with a runnable main (`--lib`), or a Runner Place with live notes, a local issuer, a browser client, tests, and a group descriptor (`--place`). The flags are mutually exclusive. |
 
-In a fresh Place directory, run `hirsel sdk ts . --output web/sdk/main` and then
+In a fresh Place directory, run `hirsel sdk ts . --output web/dist/sdk/main` and then
 `hirsel dev -- --origin {origin}`, and open the address dev prints.
 The browser loads the generated JavaScript from the dev server. The starter
 requires at least one `--origin`<!-- doc-ref: external --> argument. Repeat it to allow additional

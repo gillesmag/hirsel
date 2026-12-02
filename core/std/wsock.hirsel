@@ -642,10 +642,12 @@ pub type Asset {
     content_type: String
 }
 
-/// The route selects an application file. With sdk enabled, the /sdk/ mount
-/// selects generated files from their module manifests.
+/// The route selects a file below path, resolved on each request against dir.
+/// Grant dir a stable parent containing only public files. With sdk enabled,
+/// the /sdk/ mount selects generated files from their module manifests.
 pub type Site: send {
     dir: Dir,
+    path: String,
     find: fn(Bytes) -> Option[Asset],
     sdk: bool,
 }
@@ -748,22 +750,19 @@ pub fn server_with_site_report(take socket: Socket, take slot: Pending, peer: Ip
             return Ok(None)
         }
     }
-    let use_upgrade = match site {
-        None => true,
-        Some(_) => list.slice(request.input, request.head.target.start, request.path_end) ==
-            string.as_bytes("/hirsel"),
+    if let Some(files) = view site {
+        if list.slice(request.input, request.head.target.start, request.path_end) != b"/hirsel" {
+            let Request(writer: take output, input: take input, head: take head, path_end, deadline,
+                ..) = take request
+            let mut writer = take output
+            wsock_site.serve(mut writer, deadline, files, list.slice(input, head.target.start,
+                path_end), fetch, head_only, order.min(RECEIVE_LOAN_BYTES, config.max_frame),
+                report)?
+            return Ok(None)
+        }
     }
-    if use_upgrade {
-        let upgraded = upgrade_request(take request, take slot, peer, ingress, config, clock,
-            admit)?
-        return Ok(Some(take upgraded))
-    }
-    let Request(writer: take output, input: take input, head: take head, path_end, deadline, ..) =
-        take request
-    let mut writer = take output
-    wsock_site.serve(mut writer, deadline, option.unwrap(site), list.slice(input, head.target.start,
-        path_end), fetch, head_only, order.min(RECEIVE_LOAN_BYTES, config.max_frame), report)?
-    Ok(None)
+    let upgraded = upgrade_request(take request, take slot, peer, ingress, config, clock, admit)?
+    Ok(Some(take upgraded))
 }
 
 fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress: List[net.Prefix],

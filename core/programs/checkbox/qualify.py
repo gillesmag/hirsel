@@ -43,7 +43,7 @@ SERVER_EDITS = {
 def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=None, stdout=None,
           entry="main"):
     """Build the checkbox fixture into `work` and create its `data` and `web` grant dirs."""
-    for name in ("data", "web"):
+    for name in ("data", "web/dist"):
         (work / name).mkdir(parents=True, exist_ok=True)
     executable = work / "checkbox"
     subprocess.run([
@@ -55,8 +55,8 @@ def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=N
 
 
 def generate(compiler, executable, work, *, prefix=(), env=None):
-    """Write the generated TypeScript SDK under `work/web/sdk/board` and return that directory."""
-    sdk = work / "web/sdk/board"
+    """Write the generated TypeScript SDK under `work/web/dist/sdk/board` and return that directory."""
+    sdk = work / "web/dist/sdk/board"
     subprocess.run([
         *prefix, compiler, "sdk", "ts", executable, "--output", sdk, "--set", f"place.n_place={N_PLACE}",
     ], check=True, cwd=ROOT, env=env)
@@ -66,7 +66,7 @@ def generate(compiler, executable, work, *, prefix=(), env=None):
 def prepare_web(compiler, executable, work):
     """Generate the SDK and write a minimal same-origin document for headless SDK checks."""
     sdk = generate(compiler, executable, work)
-    (work / "web/index.html").write_text("<!doctype html><title>checkbox fixture</title>\n", encoding="utf-8")
+    (work / "web/dist/index.html").write_text("<!doctype html><title>checkbox fixture</title>\n", encoding="utf-8")
     return sdk
 
 

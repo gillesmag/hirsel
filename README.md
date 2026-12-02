@@ -81,7 +81,7 @@ hirsel check && hirsel test && hirsel run
 hirsel new app --place && cd app
 hirsel check
 hirsel test
-hirsel sdk ts . --output web/sdk/main   # or hirsel sdk swift for Apple clients
+hirsel sdk ts . --output web/dist/sdk/main   # or hirsel sdk swift for Apple clients
 hirsel dev -- --origin '{origin}'       # open the loopback address dev prints
 ```
 

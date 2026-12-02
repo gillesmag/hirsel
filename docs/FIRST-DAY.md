@@ -41,7 +41,7 @@ hirsel new notes --place
 cd notes
 hirsel check
 hirsel test
-hirsel sdk ts . --output web/sdk/main
+hirsel sdk ts . --output web/dist/sdk/main
 hirsel dev -- --origin '{origin}'
 ```
 

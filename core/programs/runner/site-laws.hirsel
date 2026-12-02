@@ -15,11 +15,11 @@ type SiteRequest: send {
 }
 
 fn serve_site(take job: SiteRequest) -> Result[(), std.wsock.Error] waits {
-    let SiteRequest(socket: take socket, peer: peer, site: site, clock: clock, config: config,
+    let SiteRequest(socket: take socket, peer: peer, site: take site, clock: clock, config: config,
         pending: take pending) = take job
     let accepted = host.mono_ns(clock)
     let served = std.wsock.server_with_site(take socket, take pending, peer, list.new(), config,
-        clock, accepted, Some(site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
+        clock, accepted, Some(take site), scoped fn(path: Bytes) -> Result[Option[(bool, String)],
         Capacity] {
         if path == string.as_bytes("/raw") {
             Ok(Some((false, string.from("busy"))))
@@ -35,20 +35,17 @@ fn serve_site(take job: SiteRequest) -> Result[(), std.wsock.Error] waits {
     }
 }
 
-fn request_site(d: Dir, tasks: Tasks, clock: Clock, network: Net, request: String,
-    response_room: u64) -> Bytes waits {
+fn request_site(site: std.wsock.Site, mut listener: Listener, address: Addr, tasks: Tasks,
+    clock: Clock, network: Net, request: String, response_room: u64) -> Bytes waits {
     let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
-    let listened = host.listen(network, std.net.localhost(0u16), 1u16)
-    let (take server, address) = result.unwrap(take listened)
-    let mut accepting = take server
     let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), config.upgrade_ms))
     let client = result.unwrap(host.connect(network, address, deadline))
-    let accepted = host.accept(mut accepting, deadline)
+    let accepted = host.accept(mut listener, deadline)
     let (take socket, peer) = result.unwrap(take accepted)
-    let job = SiteRequest(socket: take socket, peer: peer.ip, site: std.wsock.Site(dir: d,
-        find: find_asset, sdk: false), clock: clock, config: config, pending: take pending)
+    let job = SiteRequest(socket: take socket, peer: peer.ip, site: clone(site), clock: clock,
+        config: config, pending: take pending)
     let child = task.spawn(tasks, bytes (runner.WIRE_OWNER_FLOOR - 320u64), take job, serve_site)
     let (take input, take output) = net.split(take client)
     let mut writer = take output
@@ -80,15 +77,18 @@ fn test_site_request_target_and_head(d: Dir, tasks: Tasks, clock: Clock, network
     let mut temp = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let dir = result.unwrap(std.dir.create_temp(d, mut temp))
     result.unwrap(std.file.write(dir, "app.js", string.as_bytes("test asset")))
-    let get = request_site(dir, tasks, clock, network, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        1024u64)
-    let head = request_site(dir, tasks, clock, network,
+    let (take server, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let mut listener = take server
+    let site = std.wsock.Site(dir: d, path: clone(temp), find: find_asset, sdk: false)
+    let get = request_site(site, mut listener, address, tasks, clock, network,
+        "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", 1024u64)
+    let head = request_site(site, mut listener, address, tasks, clock, network,
         "HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n", 1024u64)
-    let query = request_site(dir, tasks, clock, network,
+    let query = request_site(site, mut listener, address, tasks, clock, network,
         "GET /?q=1#fragment HTTP/1.1\r\nHost: localhost\r\n\r\n", 1024u64)
-    let raw = request_site(dir, tasks, clock, network,
+    let raw = request_site(site, mut listener, address, tasks, clock, network,
         "HEAD /raw HTTP/1.1\r\nHost: localhost\r\n\r\n", 1024u64)
-    let upgraded = request_site(dir, tasks, clock, network,
+    let upgraded = request_site(site, mut listener, address, tasks, clock, network,
         "GET /hirsel?q=1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n",
         1024u64)
     result.unwrap(std.dir.remove_all(d, temp))
@@ -125,7 +125,10 @@ fn test_site_streams_large_asset(d: Dir, tasks: Tasks, clock: Clock, network: Ne
         list.push(mut payload, int.truncate(i + i / 8192u64))
     }
     result.unwrap(std.file.write(dir, "app.js", payload))
-    let response = request_site(dir, tasks, clock, network,
+    let (take server, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let mut listener = take server
+    let site = std.wsock.Site(dir: d, path: clone(temp), find: find_asset, sdk: false)
+    let response = request_site(site, mut listener, address, tasks, clock, network,
         "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", size + 1024u64)
     result.unwrap(std.dir.remove_all(d, temp))
     let head = string.as_bytes(
@@ -134,6 +137,31 @@ fn test_site_streams_large_asset(d: Dir, tasks: Tasks, clock: Clock, network: Ne
     if list.len(response) != offset + size || list.slice(response, 0u64, offset) != head ||
         list.slice(response, offset, list.len(response)) != payload {
         return Error("GET must stream the entire asset with its original Content-Length")
+    }
+    Ok(())
+}
+
+@test
+fn test_site_serves_replaced_directory(d: Dir, tasks: Tasks, clock: Clock, network: Net) -> Result[
+    (), String] waits {
+    let mut temp = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(std.dir.create_temp(d, mut temp))
+    result.unwrap(std.dir.create_dir(root, "current"))
+    result.unwrap(std.file.write(root, "current/app.js", b"first build"))
+    let (take server, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let mut listener = take server
+    let site = std.wsock.Site(dir: host.read_only(root), path: "current", find: find_asset,
+        sdk: false)
+    let request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    let first = request_site(site, mut listener, address, tasks, clock, network, request, 1024u64)
+    result.unwrap(std.dir.remove_all(root, "current"))
+    result.unwrap(std.dir.create_dir(root, "current"))
+    result.unwrap(std.file.write(root, "current/app.js", b"second build"))
+    let second = request_site(site, mut listener, address, tasks, clock, network, request, 1024u64)
+    result.unwrap(std.dir.remove_all(d, temp))
+    if !string.ends_with(result.unwrap(string.from_utf8(take first)), "\r\n\r\nfirst build") ||
+        !string.ends_with(result.unwrap(string.from_utf8(take second)), "\r\n\r\nsecond build") {
+        return Error("the Site did not serve the new build on the next GET")
     }
     Ok(())
 }

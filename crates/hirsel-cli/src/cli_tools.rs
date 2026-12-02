@@ -445,7 +445,7 @@ pub(crate) fn print_scaffold_summary(directory: &str, template: Scaffold) {
     }
     println!("  hirsel test");
     if template == Scaffold::Place {
-        println!("  hirsel sdk ts . --output web/sdk/main");
+        println!("  hirsel sdk ts . --output web/dist/sdk/main");
         println!("  hirsel dev -- --origin '{{origin}}'");
         println!("  hirsel dev token     # Run in another terminal and paste into the local page");
     }

@@ -8,14 +8,14 @@ shared codec and compute runtimes take their types from their `.d.ts`
 declarations and opt out of JavaScript checking.
 The generator writes the browser client and its declarations once in
 the sibling `client/` directory. Outputs under the same parent import that
-client at the same URL. For example, generate into `web/sdk/board` and
-`web/sdk/chat` to use `web/sdk/client` for both. If the existing client files
+client at the same URL. For example, generate into `web/dist/sdk/board` and
+`web/dist/sdk/chat` to use `web/dist/sdk/client` for both. If the existing client files
 differ from those in the toolchain, generate all of the page's SDKs under a fresh
 parent. The generated `package.json` records the client version and contract
 digest. The output also contains `manifest.json` from the same Describe response.
 Each generated directory has a `modules.json` array of its public asset paths.
 Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves
-those paths from the `sdk/` directory inside its Dir grant.
+those paths from the `sdk/` directory under `Site.path`.
 [Embedding](embed.md#emb-5-swift-bindings-and-the-xcframework) specifies the Swift bindings
 from the same manifest, over the C embed ABI instead of WebSocket.
 

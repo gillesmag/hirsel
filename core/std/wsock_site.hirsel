@@ -64,7 +64,7 @@ pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Byt
     })
     let asset = match take found {
         Ok(Ok(Some(take item))) => take item,
-        Ok(Ok(None)) if site.sdk => match sdk_asset(site.dir, path) {
+        Ok(Ok(None)) if site.sdk => match sdk_asset(site, path) {
             Ok(Some(take item)) => take item,
             Ok(None) => return wsock.refuse(mut writer, 404u16, deadline),
             Error(_) => return asset_failed(mut writer, deadline, report,
@@ -74,7 +74,14 @@ pub fn serve(mut writer: WriteHalf, deadline: Until, site: wsock.Site, path: Byt
         _ => return asset_failed(mut writer, deadline, report,
             "wsock: could not select site asset\n"),
     }
-    serve_asset(mut writer, deadline, site.dir, asset, chunk, head_only, report)
+    serve_asset(mut writer, deadline, site, asset, chunk, head_only, report)
+}
+
+fn asset_path(directory: String, name: String) -> String {
+    let mut path = string.from(directory)
+    string.push(mut path, "/")
+    string.push(mut path, name)
+    take path
 }
 
 fn safe_module_path(path: String, slash: bool) -> bool {
@@ -103,7 +110,7 @@ fn read_modules(text: String, mut cursor: json.Cursor) -> Result[List[String], j
     Ok(take modules)
 }
 
-fn sdk_asset(dir: Dir, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
+fn sdk_asset(site: wsock.Site, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
     if list.len(path) <= 5u64 || list.slice(path, 0u64, 5u64) != b"/sdk/" {
         return Ok(None)
     }
@@ -134,7 +141,7 @@ fn sdk_asset(dir: Dir, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
     let mut inventory = string.from(base)
     string.push(mut inventory, "modules.json")
     let mut text = string.new()
-    match file.read_string_bounded(dir, mut text, inventory, 65536u64) {
+    match file.read_string_bounded(site.dir, mut text, asset_path(site.path, inventory), 65536u64) {
         Ok(()) => {},
         Error(ReadError(Io(NotFound))) => return Ok(None),
         Error(_) => return Error(()),
@@ -165,9 +172,9 @@ fn asset_failed(mut writer: WriteHalf, deadline: Until, report: Option[Stderr], 
     Error(Http(500u16))
 }
 
-fn serve_asset(mut writer: WriteHalf, deadline: Until, dir: Dir, asset: wsock.Asset, chunk: u64,
-    head_only: bool, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
-    let mut input_file = match file.open(dir, asset.name, Read) {
+fn serve_asset(mut writer: WriteHalf, deadline: Until, site: wsock.Site, asset: wsock.Asset,
+    chunk: u64, head_only: bool, report: Option[Stderr]) -> Result[(), wsock.Error] waits {
+    let mut input_file = match file.open(site.dir, asset_path(site.path, asset.name), Read) {
         Ok(take opened) => take opened,
         Error(NotFound) => {
             wsock.refuse(mut writer, 404, deadline)?

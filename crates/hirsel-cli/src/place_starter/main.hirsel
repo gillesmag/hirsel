@@ -176,7 +176,7 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
     runner.MainError] {
     let selected = runner.launch_selection(args) ?=> Usage
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
-    session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
+    session.site = Some(std.wsock.Site(dir: web, path: "dist", find: asset, sdk: true))
     Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selected, place: code.describe(register),
         n_place: PLACE_BYTES, schema: code.describe(schema), session: take session,
