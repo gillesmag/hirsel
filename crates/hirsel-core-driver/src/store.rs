@@ -34,10 +34,12 @@ mod blob;
 mod check_records;
 #[path = "collect.rs"]
 pub mod collect;
+pub(crate) mod hpack;
 #[path = "store_keyed.rs"]
 mod keyed;
 #[path = "layer.rs"]
 mod layer;
+pub(crate) mod packs;
 #[path = "remote.rs"]
 pub mod remote;
 #[path = "signed.rs"]

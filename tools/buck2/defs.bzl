@@ -41,7 +41,7 @@ TEST_TMPDIR = "buck-out/tmp/cargo-target-tmpdir"
 # mkdir covers a worker that drops empty input directories.
 SCRATCH_SH = (
     'mkdir -p "$BUCK_SCRATCH_PATH"; scratch="$(cd "$BUCK_SCRATCH_PATH" && pwd)"; ' +
-    'export XDG_CACHE_HOME="$scratch/cache"; '
+    'export XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"; '
 )
 
 # An integration test's CARGO_BIN_EXE_<name> is compiled in as
@@ -814,7 +814,8 @@ hirsel_toolchain_packages = rule(
 )
 
 def _dev_fixture_cache_impl(ctx):
-    # The content store ($XDG_CACHE_HOME/hirsel/cas) after the dev_laws
+    # The content store ($XDG_CACHE_HOME/hirsel/cas) and the store key that
+    # vouches for its code packs (state/hirsel/store.key) after the dev_laws
     # fixture's builds: the workspace dev_fixture.sh lays out, at each release
     # the laws install, built with the flags `hirsel dev` gives its build child
     # (dev.rs Options::read). Its objects are keyed by the compiler and the
@@ -838,7 +839,7 @@ def _dev_fixture_cache_impl(ctx):
         'dev="$work/workspace/runner/.hirsel-dev"; mkdir -p "$dev/stores/1"; cd "$work/workspace"',
         'build() {',
         '  sed "s/DEV_FIXTURE_RELEASE: u64 = 0u64/DEV_FIXTURE_RELEASE: u64 = $1u64/" "$testdata/dev_place.hirsel" > "$work/workspace/runner/dev_place.hirsel"',
-        '  XDG_CACHE_HOME="$cache" "$compiler" build "$work/workspace/runner" --store "$dev/compiler" --dir "$dev/stores/1"'
+        '  XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$cache/state" "$compiler" build "$work/workspace/runner" --store "$dev/compiler" --dir "$dev/stores/1"'
         + ' --backend "$2" --source-core --source-std --runtime "$runtime" --libraries "$work/workspace/libraries"'
         + ' --set build.root_limit=1610612736 --set place.n_place=8388608'
         + ' --grant Clock --grant Random --grant Telemetry --grant Tasks --grant Process --grant Stderr --grant "Net=Listen 127.0.0.1/32 0-65535"'

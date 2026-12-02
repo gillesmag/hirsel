@@ -1,15 +1,14 @@
 //! Immutable code objects, named by kind and SHA-256.
 //!
-//! A store holds loose objects, `<kind directory>/<name>`, and packs,
-//! `packs/*.pack` (`pack`). Every store reads both. A durable store (`new`)
-//! writes loose objects, each synced and named atomically ("Durable
-//! publication" in docs/spec/launch.md): host, publish and supplied stores.
-//! A cache store (`cache`) lives in the per-user content store, its packs
-//! blobs there: it holds what `put` gives it until `commit` writes one
+//! A durable store (`new`) holds loose objects, `<kind directory>/<name>`,
+//! each synced and named atomically ("Durable publication" in
+//! docs/spec/launch.md): host, publish and supplied stores. A cache store
+//! (`cache`) is a pack directory beside the per-user content store
+//! (`store::packs`): it holds what `put` gives it until `commit` writes one
 //! unsynced pack, and a lost or damaged object is a miss that the next build
 //! writes again.
 
-use crate::store::Store;
+use crate::store::{hpack, packs};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_pkg::package_content::Sha256Writer;
@@ -21,11 +20,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-mod pack;
 
 /// Each cache store's packs as a resident compiler has read them, by its
-/// content store and name.
-pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<pack::Packs>>> =
+/// directory.
+pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<packs::Packs>>> =
     crate::working_sets::Memo::for_dev();
 
 /// A launcher publish writes its recipe here until the compiling process exits.
@@ -54,7 +52,7 @@ impl ObjectKind {
         }
     }
 
-    /// The kind's code in a pack index.
+    /// The kind's code in a pack row.
     pub fn code(self) -> u8 {
         match self {
             Self::Body => 0,
@@ -112,8 +110,8 @@ impl ObjectKind {
     }
 }
 
-/// One object's bytes as a store holds them: a loose file, or a pack row
-/// already checked.
+/// One object's bytes as a store holds them: a loose file, or a checked
+/// pack entry read in place from its pack's mapping.
 pub struct Object {
     len: u64,
     source: Source,
@@ -122,7 +120,7 @@ pub struct Object {
 
 enum Source {
     File(File),
-    Packed(io::Cursor<Vec<u8>>),
+    Packed(io::Cursor<packs::Entry>),
 }
 
 impl Object {
@@ -166,43 +164,43 @@ impl Read for Object {
 #[derive(Clone)]
 pub struct CodeStore {
     root: PathBuf,
-    packs: Arc<Mutex<pack::Packs>>,
-    /// The content store a cache store's packs are blobs of; `None` for a
-    /// durable store.
-    cache: Option<Store>,
+    /// A cache store's pack directory; `None` for a durable store.
+    packs: Option<Arc<Mutex<packs::Packs>>>,
     recipe_stage: Option<PathBuf>,
 }
 
 impl CodeStore {
     /// A durable store at `root`.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
         Self {
-            packs: Arc::new(Mutex::new(pack::Packs::new(&root))),
-            root,
-            cache: None,
+            root: root.into(),
+            packs: None,
             recipe_stage: None,
         }
     }
 
-    /// The cache store `name` in the content store at `cas`. A resident
-    /// compiler is one process: its requests share the store's packs, so a
-    /// row is checked once per process, as `pack` states.
+    /// The cache store `name` beside the content store at `cas`, under the
+    /// user's store key. A resident compiler is one process: its requests
+    /// share the store's packs, so a row is checked once per process.
     pub fn cache(cas: &Path, name: &str) -> io::Result<Self> {
+        Self::keyed(cas, name, hpack::Key::user()?)
+    }
+
+    fn keyed(cas: &Path, name: &str, key: hpack::Key) -> io::Result<Self> {
         let root = cas.join(name);
-        let store = Store::cas(cas)?;
         let packs = PACKS.get_or(Some(root.clone()), || {
-            Ok::<_, io::Error>(Arc::new(Mutex::new(pack::Packs::cache(
-                store.clone(),
-                name,
+            Ok::<_, io::Error>(Arc::new(Mutex::new(packs::Packs::new(
+                root.clone(),
+                key,
+                packs::CAPACITY,
             ))))
         })?;
-        // Another process may have committed or merged since the last request.
+        // Another process may have committed, merged or flipped since the
+        // last request.
         packs.lock().unwrap().relist();
         Ok(Self {
-            cache: Some(store),
-            packs,
             root,
+            packs: Some(packs),
             recipe_stage: None,
         })
     }
@@ -228,7 +226,7 @@ impl CodeStore {
 
     /// Whether this is a build's own cache store.
     pub(crate) fn is_cache(&self) -> bool {
-        self.cache.is_some()
+        self.packs.is_some()
     }
 
     /// A loose object's path.
@@ -238,20 +236,21 @@ impl CodeStore {
             .join(crate::native::selection(hash))
     }
 
-    /// The `kind` object named `hash`: a pack's whole row, else, in a durable
-    /// store, the loose file. A damaged row is not found.
+    /// The `kind` object named `hash`: a cache store's whole pack entry, a
+    /// durable store's loose file. A damaged entry is not found.
     pub fn open(&self, kind: ObjectKind, hash: ContentHash) -> io::Result<Object> {
         crate::meter::law_report::lookup(
             || -> io::Result<Object> {
-                if let Some(bytes) = self.packs.lock().unwrap().read(kind, hash)? {
+                if let Some(packs) = &self.packs {
+                    let Some(entry) = packs.lock().unwrap().get((kind.code(), hash.0))? else {
+                        return Err(io::ErrorKind::NotFound.into());
+                    };
+                    crate::meter::trace::code_object(kind.code(), hash);
                     return Ok(Object {
-                        len: bytes.len() as u64,
-                        source: Source::Packed(io::Cursor::new(bytes)),
+                        len: entry.as_ref().len() as u64,
+                        source: Source::Packed(io::Cursor::new(entry)),
                         loose_key: None,
                     });
-                }
-                if self.cache.is_some() {
-                    return Err(io::ErrorKind::NotFound.into());
                 }
                 let mut object = Object::file(
                     OpenOptions::new()
@@ -270,28 +269,27 @@ impl CodeStore {
         )
     }
 
-    /// Whether the store holds `object`: a whole pack row of its length, or,
-    /// in a durable store, a loose file of its name.
+    /// Whether the store holds `object`: a whole pack entry of its length in
+    /// a cache store, a loose file of its name in a durable one.
     pub(crate) fn contains(&self, kind: ObjectKind, object: ObjectRef) -> io::Result<bool> {
-        if self
-            .packs
-            .lock()
-            .unwrap()
-            .contains(kind, object.hash, object.len)?
-        {
-            return Ok(true);
+        match &self.packs {
+            Some(packs) => Ok(packs
+                .lock()
+                .unwrap()
+                .get((kind.code(), object.hash.0))?
+                .is_some_and(|entry| entry.as_ref().len() as u64 == object.len)),
+            None => self.path(kind, object.hash).try_exists(),
         }
-        if self.cache.is_some() {
-            return Ok(false);
-        }
-        self.path(kind, object.hash).try_exists()
     }
 
-    /// Write a cache store's pending objects as one pack. A durable store's
-    /// objects are written by `put`.
+    /// Write a cache store's pending objects, and those it copies forward,
+    /// as one pack. A durable store's objects are written by `put`.
     pub(crate) fn commit(&self) -> io::Result<()> {
         let _timing = crate::meter::law_report::store_write();
-        self.packs.lock().unwrap().commit()
+        match &self.packs {
+            Some(packs) => packs.lock().unwrap().commit(),
+            None => Ok(()),
+        }
     }
 
     /// Make a private, already verified admission file durable and visible.
@@ -406,9 +404,12 @@ impl CodeStore {
             hash,
             len: bytes.len() as u64,
         };
-        if self.cache.is_some() {
+        if let Some(packs) = &self.packs {
             if !self.contains(kind, object)? {
-                self.packs.lock().unwrap().put(kind, object.hash, shared);
+                packs
+                    .lock()
+                    .unwrap()
+                    .put((kind.code(), object.hash.0), shared);
             }
             return Ok(object);
         }
@@ -448,26 +449,35 @@ fn sync_dir(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// How a power loss may leave a renamed pack.
+    /// How a pack may come to be damaged or forged.
     #[derive(Clone, Copy, Debug)]
     enum Damage {
-        /// Cut short at a record boundary.
+        /// Cut short at a record boundary, as a power loss may leave it.
         Cut(usize),
         /// Zero-filled from a record boundary to its end.
         Zeroed(usize),
         /// One payload's bytes zero-filled.
         Payload(usize),
+        /// One payload replaced by other bytes of its length, its row's
+        /// check, the index root and the pack's check recomputed: everything
+        /// but the Mac, which only the store key can make.
+        Forged(usize),
+        /// Whole, but written under another store's key.
+        Foreign,
     }
 
     /// A cache store's committed pack, damaged as a power loss may leave it
-    /// at each record boundary and in each payload: every object reads back
-    /// as the bytes put or is absent (`open` and `contains` agree), never
-    /// other bytes; putting every object again and committing makes each
-    /// one read back whole in a new process. The undamaged pack serves every
-    /// object. Oracle: the bytes put.
+    /// at each record boundary and in each payload, forged without the
+    /// store key, or written under another store's key: every object reads
+    /// back as the bytes put or is absent (`open` and `contains` agree),
+    /// never other bytes; a forged or foreign pack serves nothing; putting
+    /// every object again and committing makes each one read back whole.
+    /// The undamaged pack serves every object byte-identical. Oracle: the
+    /// bytes put, and the store key the forger lacks.
     #[test]
-    fn a_damaged_pack_is_a_miss_and_is_rebuilt() {
+    fn a_damaged_or_forged_pack_is_a_miss_and_is_rebuilt() {
         let dir = tempfile::tempdir().unwrap();
+        let key = hpack::Key::of(&[7; 32]);
         let objects: Vec<(ObjectKind, Vec<u8>)> = vec![
             (ObjectKind::Body, b"body one".to_vec()),
             (ObjectKind::Body, vec![7; 5000]),
@@ -485,22 +495,16 @@ mod tests {
             refs
         };
         let written_root = dir.path().join("written");
-        let written = CodeStore::cache(&written_root, "code").unwrap();
+        let written = CodeStore::keyed(&written_root, "code", key.clone()).unwrap();
         let refs = put_all(&written);
-        let files = |root: &Path| -> Vec<PathBuf> {
-            let mut found = Vec::new();
-            for shard in fs::read_dir(root).unwrap() {
-                for file in fs::read_dir(shard.unwrap().path()).unwrap() {
-                    found.push(file.unwrap().path());
-                }
-            }
-            found
-        };
-        let [pack] = files(&written_root.join(crate::store::collect::BLOBS))
+        let [pack] = fs::read_dir(written_root.join("code/g0"))
+            .unwrap()
+            .map(|row| row.unwrap().path())
+            .collect::<Vec<_>>()
             .try_into()
             .unwrap();
         let bytes = fs::read(&pack).unwrap();
-        let cuts = pack::tests::boundaries(&bytes);
+        let cuts = hpack::tests::boundaries(&bytes);
         let payloads = refs
             .iter()
             .zip(&objects)
@@ -516,32 +520,31 @@ mod tests {
         let damages = cuts
             .iter()
             .flat_map(|&cut| [Damage::Cut(cut), Damage::Zeroed(cut)])
-            .chain((0..payloads.len()).map(Damage::Payload));
+            .chain((0..payloads.len()).map(Damage::Payload))
+            .chain((0..payloads.len()).map(Damage::Forged))
+            .chain([Damage::Foreign]);
         for (case, damage) in damages.enumerate() {
             let mut damaged = bytes.clone();
+            let mut reader = key.clone();
             match damage {
                 Damage::Cut(cut) => damaged.truncate(cut),
                 Damage::Zeroed(cut) => damaged[cut..].fill(0),
                 Damage::Payload(at) => damaged[payloads[at].clone()].fill(0),
+                Damage::Forged(at) => {
+                    let range = payloads[at].clone();
+                    let forged = damaged[range.clone()]
+                        .iter()
+                        .map(|b| !b)
+                        .collect::<Vec<_>>();
+                    hpack::tests::forge(&mut damaged, range.start, &forged);
+                }
+                Damage::Foreign => reader = hpack::Key::of(&[8; 32]),
             }
             let driver = dir.path().join(format!("case-{case}"));
-            for file in files(&written_root.join(crate::store::collect::RECORDS))
-                .into_iter()
-                .chain([
-                    pack.clone(),
-                    written_root.join(crate::store::collect::LAYOUT),
-                ])
-            {
-                let to = driver.join(file.strip_prefix(&written_root).unwrap());
-                fs::create_dir_all(to.parent().unwrap()).unwrap();
-                fs::copy(&file, &to).unwrap();
-            }
-            fs::write(
-                driver.join(pack.strip_prefix(&written_root).unwrap()),
-                &damaged,
-            )
-            .unwrap();
-            let store = CodeStore::cache(&driver, "code").unwrap();
+            let to = driver.join(pack.strip_prefix(&written_root).unwrap());
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(&to, &damaged).unwrap();
+            let store = CodeStore::keyed(&driver, "code", reader.clone()).unwrap();
             let mut served = 0;
             for ((kind, content), object) in objects.iter().zip(&refs) {
                 let held = store.contains(*kind, *object).unwrap();
@@ -559,11 +562,17 @@ mod tests {
                     Err(error) => panic!("{damage:?}: {kind:?}: {error}"),
                 }
             }
-            if damaged == bytes {
-                assert_eq!(served, objects.len(), "{damage:?}: the whole pack");
+            match damage {
+                Damage::Forged(_) | Damage::Foreign => {
+                    assert_eq!(served, 0, "{damage:?}: the pack is refused")
+                }
+                _ if damaged == bytes => {
+                    assert_eq!(served, objects.len(), "{damage:?}: the whole pack")
+                }
+                _ => {}
             }
             assert_eq!(put_all(&store), refs);
-            let rebuilt = CodeStore::cache(&driver, "code").unwrap();
+            let rebuilt = CodeStore::keyed(&driver, "code", reader).unwrap();
             for ((kind, content), object) in objects.iter().zip(&refs) {
                 let mut got = Vec::new();
                 rebuilt

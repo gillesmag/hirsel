@@ -697,7 +697,11 @@ removes the rest. A slot that fails its check is linked again. `hirsel test` lin
 each test into the request's temporary directory and keeps no image. The content store is `hirsel/cas` under an
 absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/cas` if only `$HOME` supplies
 an absolute path. A build that needs the user cache refuses if neither path is
-available.
+available. A build keeps its checked code objects beside the content store, in
+packs that a MAC under the user's store key vouches for. The key is
+`hirsel/store.key` under an absolute `$XDG_STATE_HOME`, or
+`$HOME/.local/state/hirsel/store.key`, created on first use. A cache directory
+copied from elsewhere fails its MAC and is a miss.
 
 A module build (`--emit module`) also keeps each unit's native object in the
 content store, with the cleanup objects it requires, so any later build takes

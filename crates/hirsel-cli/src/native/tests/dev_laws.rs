@@ -167,6 +167,8 @@ impl Fixture {
             .current_dir(self.law.dir.path())
             .env("XDG_RUNTIME_DIR", self.law.path("run"))
             .env("XDG_CACHE_HOME", self.law.path("cache"))
+            // The seed's store key, which vouches for its code packs.
+            .env("XDG_STATE_HOME", self.law.path("cache/state"))
             .stdout(File::create(&output).unwrap())
             .stderr(File::create(&error).unwrap());
         if let Some((mode, marker)) = fault {
