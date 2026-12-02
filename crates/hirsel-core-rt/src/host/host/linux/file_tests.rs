@@ -194,7 +194,8 @@ fn fixed_writes(f: &mut Fixture, file: u64) {
             pair.buffer(1),
             Some(0),
             true,
-            DIRECT_ALIGNMENT
+            DIRECT_ALIGNMENT,
+            false
         )
         .unwrap_err()
         .raw_os_error(),
@@ -207,7 +208,8 @@ fn fixed_writes(f: &mut Fixture, file: u64) {
             pair.buffer(0),
             Some(0),
             true,
-            DIRECT_ALIGNMENT
+            DIRECT_ALIGNMENT,
+            false
         )
         .unwrap_err()
         .raw_os_error(),
@@ -284,7 +286,7 @@ fn reserve_residency(fd: RawFd) {
                 std::slice::from_raw_parts(slot.as_ptr(), len)
             };
             assert_eq!(
-                write_part(fd, used, Some(0), true, DIRECT_ALIGNMENT).unwrap(),
+                write_part(fd, used, Some(0), true, DIRECT_ALIGNMENT, false).unwrap(),
                 len
             );
             assert_eq!(FIXED_WRITES.get(), fixed + index as u32 + 1);

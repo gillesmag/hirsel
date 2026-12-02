@@ -695,6 +695,7 @@ fn ring_write_loop_continues_and_retries_the_remainder() {
                     at,
                     ring,
                     DIRECT_ALIGNMENT,
+                    false,
                 )
             };
             let out = hirsel_rt_host::os::write_all_from(

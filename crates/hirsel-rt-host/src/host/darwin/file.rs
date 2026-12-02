@@ -17,7 +17,8 @@ fn checked(rc: isize) -> io::Result<isize> {
 const WHOLE: usize = libc::PIPE_BUF;
 
 /// Write a prefix of `bytes` at `offset` (the file position when `None`).
-/// No unit owns a file ring on Darwin, so `ring` is always false.
+/// No unit owns a file ring on Darwin, so `ring` is always false. `room` is
+/// the file's cached `takes_room`.
 ///
 /// Darwin returns no count for a write that it took part of and that then
 /// failed: a writer that waits for room with a part taken gets a bare EPIPE
@@ -30,15 +31,24 @@ pub fn write_part(
     offset: Option<i64>,
     _ring: bool,
     _align: u64,
+    room: bool,
 ) -> io::Result<usize> {
-    write_syscall(fd, bytes, offset)
+    write_offered(fd, bytes, offset, room)
 }
 
+/// A write to a descriptor no table describes, which asks the kernel its kind
+/// when the write could take part.
 pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io::Result<usize> {
+    let room = offset.is_none() && bytes.len() > WHOLE && takes_room(fd);
+    write_offered(fd, bytes, offset, room)
+}
+
+fn write_offered(fd: RawFd, bytes: &[u8], offset: Option<i64>, room: bool) -> io::Result<usize> {
     let mut len = bytes.len();
-    if offset.is_none()
+    if room
+        && offset.is_none()
         && len > WHOLE
-        && let Some(room) = room(fd)?
+        && let Some(room) = wait_for_room(fd)?
     {
         len = room.clamp(1, len);
     }
@@ -53,18 +63,17 @@ pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io:
     checked(result).map(|result| result as usize)
 }
 
-/// Wait until `fd` has room for a write and return that room in bytes;
-/// `None` when `fd` is neither a pipe nor a stream socket, or the kernel
-/// does not report its room.
-fn room(fd: RawFd) -> io::Result<Option<usize>> {
+/// Whether a write to `fd` waits for room: `fd` is a pipe or a stream socket.
+/// A descriptor's kind never changes, so a file table asks once.
+pub(crate) fn takes_room(fd: RawFd) -> bool {
     // SAFETY: an all-zero stat is a valid output slot.
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: one writable stat record.
     if unsafe { libc::fstat(fd, &mut stat) } < 0 {
-        return Ok(None);
+        return false;
     }
     match stat.st_mode & libc::S_IFMT {
-        libc::S_IFIFO => {}
+        libc::S_IFIFO => true,
         libc::S_IFSOCK => {
             // A datagram is one write, never a prefix.
             let mut kind: libc::c_int = 0;
@@ -79,44 +88,74 @@ fn room(fd: RawFd) -> io::Result<Option<usize>> {
                     &mut size,
                 )
             };
-            if rc < 0 || kind != libc::SOCK_STREAM {
+            rc == 0 && kind == libc::SOCK_STREAM
+        }
+        _ => false,
+    }
+}
+
+thread_local! {
+    /// This thread's queue for room waits, made at its first wait.
+    static ROOM_QUEUE: Option<OwnedFd> = {
+        // SAFETY: success returns one fresh descriptor, owned here.
+        let kq = unsafe { libc::kqueue() };
+        (kq >= 0).then(|| unsafe { OwnedFd::from_raw_fd(kq) })
+    };
+}
+
+/// Wait until `fd` has room for a write and return that room in bytes; `None`
+/// when the kernel does not report it.
+fn wait_for_room(fd: RawFd) -> io::Result<Option<usize>> {
+    ROOM_QUEUE.with(|kq| {
+        let Some(kq) = kq else {
+            return Ok(None);
+        };
+        let change = libc::kevent {
+            ident: fd as usize,
+            filter: libc::EVFILT_WRITE,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        let mut changes: &[libc::kevent] = std::slice::from_ref(&change);
+        loop {
+            // SAFETY: an all-zero kevent is a valid output slot.
+            let mut fired: libc::kevent = unsafe { std::mem::zeroed() };
+            // SAFETY: live change records and one writable output record;
+            // wait without a timeout.
+            let n = unsafe {
+                libc::kevent(
+                    kq.as_raw_fd(),
+                    changes.as_ptr(),
+                    changes.len() as libc::c_int,
+                    &mut fired,
+                    1,
+                    std::ptr::null(),
+                )
+            };
+            if n < 0 {
+                let error = io::Error::last_os_error();
+                // The caller retries an interrupted wait; any other failure
+                // leaves the plain write.
+                return if error.kind() == io::ErrorKind::Interrupted {
+                    Err(error)
+                } else {
+                    Ok(None)
+                };
+            }
+            changes = &[];
+            // A one-shot wait that an interrupted earlier call left behind
+            // fires once for its own descriptor; this wait stays registered.
+            if n == 1 && fired.ident != fd as usize {
+                continue;
+            }
+            if n == 0 || fired.flags & libc::EV_ERROR != 0 {
                 return Ok(None);
             }
+            return Ok(Some(usize::try_from(fired.data).unwrap_or(0)));
         }
-        _ => return Ok(None),
-    }
-    // SAFETY: success returns one fresh descriptor.
-    let kq = unsafe { libc::kqueue() };
-    if kq < 0 {
-        return Ok(None);
-    }
-    // SAFETY: a fresh descriptor, closed on return.
-    let kq = unsafe { OwnedFd::from_raw_fd(kq) };
-    let change = libc::kevent {
-        ident: fd as usize,
-        filter: libc::EVFILT_WRITE,
-        flags: libc::EV_ADD | libc::EV_ONESHOT,
-        fflags: 0,
-        data: 0,
-        udata: std::ptr::null_mut(),
-    };
-    // SAFETY: an all-zero kevent is a valid output slot.
-    let mut fired: libc::kevent = unsafe { std::mem::zeroed() };
-    // SAFETY: one change record and one writable output record; wait without a timeout.
-    let n = unsafe { libc::kevent(kq.as_raw_fd(), &change, 1, &mut fired, 1, std::ptr::null()) };
-    if n < 0 {
-        let error = io::Error::last_os_error();
-        // The caller retries an interrupted wait; any other failure leaves the plain write.
-        return if error.kind() == io::ErrorKind::Interrupted {
-            Err(error)
-        } else {
-            Ok(None)
-        };
-    }
-    if n == 0 || fired.flags & libc::EV_ERROR != 0 {
-        return Ok(None);
-    }
-    Ok(Some(usize::try_from(fired.data).unwrap_or(0)))
+    })
 }
 
 /// Close the sole owner of `fd`. Darwin's `close` releases the descriptor

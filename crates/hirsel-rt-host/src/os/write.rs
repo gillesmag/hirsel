@@ -30,9 +30,9 @@ fn zero_range(fd: i32, offset: u64, len: u64, direct: bool, ring: bool) -> Outco
     })
 }
 
-pub(super) fn write_request(fd: i32, request: &Request, ring: bool) -> Outcome {
+pub(super) fn write_request(fd: i32, request: &Request, ring: bool, room: bool) -> Outcome {
     complete_request(fd, request, ring, |bytes, at| {
-        crate::host::file::write_part(fd, bytes, at, ring, DIRECT_ALIGNMENT)
+        crate::host::file::write_part(fd, bytes, at, ring, DIRECT_ALIGNMENT, room)
     })
 }
 

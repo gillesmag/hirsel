@@ -34,6 +34,8 @@ impl UnixRoots {
 pub(super) struct OpenFile {
     pub(super) fd: OwnedFd,
     peer_wait: bool,
+    /// Whether writes wait for room first (`host::file::takes_room`).
+    room: bool,
 }
 
 impl OsProvider {
@@ -60,13 +62,15 @@ impl OsProvider {
     pub(super) fn file(&self, handle: u64) -> i32 {
         self.tables().files[&handle].fd.as_raw_fd()
     }
-    pub(super) fn write_target(&self, handle: u64) -> std::io::Result<(i32, bool)> {
-        let (fd, peer) = {
+    /// The file's descriptor, whether its writes take the ring, and whether
+    /// they wait for room first.
+    pub(super) fn write_target(&self, handle: u64) -> std::io::Result<(i32, bool, bool)> {
+        let (fd, peer, room) = {
             let tables = self.tables();
             let file = &tables.files[&handle];
-            (file.fd.as_raw_fd(), file.peer_wait)
+            (file.fd.as_raw_fd(), file.peer_wait, file.room)
         };
-        Ok((fd, !peer && crate::host::write_ring()?))
+        Ok((fd, !peer && crate::host::write_ring()?, room))
     }
 
     pub(super) fn peer_file(&self, handle: u64) -> bool {
@@ -78,7 +82,15 @@ impl OsProvider {
         let peer_wait = (crate::host::TIED_FILE_WRITES || hirsel_rt_kernel::unit::untied())
             && super::metadata::file_stat(fd.as_fd())
                 .map_or(true, |stat| stat.st_mode & libc::S_IFMT != libc::S_IFREG);
-        self.tables().files.insert(id, OpenFile { fd, peer_wait });
+        let room = crate::host::file::takes_room(fd.as_raw_fd());
+        self.tables().files.insert(
+            id,
+            OpenFile {
+                fd,
+                peer_wait,
+                room,
+            },
+        );
         id
     }
     pub(super) fn insert_directory(&self, fd: OwnedFd) -> u64 {

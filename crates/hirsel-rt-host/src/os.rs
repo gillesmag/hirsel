@@ -326,11 +326,11 @@ impl OsProvider {
                 }
             }
             WRITE | WRITE_AT => {
-                let (fd, ring) = self.write_target(request.handle)?;
-                return Ok(write_request(fd, request, ring));
+                let (fd, ring, room) = self.write_target(request.handle)?;
+                return Ok(write_request(fd, request, ring, room));
             }
             ZERO_AT => {
-                let (fd, ring) = self.write_target(request.handle)?;
+                let (fd, ring, _) = self.write_target(request.handle)?;
                 return Ok(write::zero_at(
                     fd,
                     unsafe { request.offset() },

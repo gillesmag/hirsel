@@ -106,6 +106,7 @@ pub fn write_part(
     offset: Option<i64>,
     ring: bool,
     align: u64,
+    _room: bool,
 ) -> io::Result<usize> {
     if ring {
         return with_ring(|issuer| {
@@ -133,6 +134,12 @@ pub fn write_part(
         });
     }
     write_syscall(fd, bytes, offset)
+}
+
+/// Whether a write to `fd` waits for room first. Linux writes never do: a
+/// partial write there reports its count.
+pub(crate) fn takes_room(_: RawFd) -> bool {
+    false
 }
 
 pub(crate) fn write_syscall(fd: RawFd, bytes: &[u8], offset: Option<i64>) -> io::Result<usize> {
