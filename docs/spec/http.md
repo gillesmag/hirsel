@@ -1713,8 +1713,8 @@ On HTTP/1.1 and HTTP/2, the Front can stream gzip for a dynamic reply relayed fr
 Place. A reply is eligible when all of these conditions hold.
 
 - The body is at least 512 bytes or its length is unknown.
-- The media type is `text/*` other than `text/event-stream`, `application/json`,
-  `application/javascript`, `application/xml`, `image/svg+xml` or `application/wasm`.
+- The media type is `application/json`, `application/javascript`, `application/xml`,
+  `image/svg+xml`, `application/wasm`, or a `text/*` type other than `text/event-stream`.
 - The reply carries no Content-Encoding.
 
 The Front passes these replies through.
