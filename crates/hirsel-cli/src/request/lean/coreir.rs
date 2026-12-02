@@ -64,6 +64,7 @@ pub(super) fn link(
 mod tests {
     use super::*;
     use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter};
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::path::Path;
     use std::time::Instant;
 
@@ -111,6 +112,12 @@ mod tests {
         let printed = decoded.print();
         assert_eq!(printed, hirsel_core_ir::text::print(&snapshot.module));
         assert_eq!(snapshot, decoded);
+        let hash = |module: &hirsel_core_ir::Module| {
+            let mut state = DefaultHasher::new();
+            module.hash(&mut state);
+            state.finish()
+        };
+        assert_eq!(hash(&snapshot.module), hash(&decoded.module));
         eprintln!(
             "LangArena template/main: {} functions, {} instructions, {} bytes, {:?}",
             snapshot.module.functions.len(),

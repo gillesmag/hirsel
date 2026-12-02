@@ -1,7 +1,7 @@
 //! Development slab programs (Gavel CS-3, part 1; CS-1).
 //!
-//! A pure development program on its own Linux host is not linked by a link
-//! editor. `module_link` places its objects and the entry object into one slab
+//! A pure development program on its own Linux host without an assembly record
+//! needs no link editor. `module_link` places its objects and entry object into one slab
 //! image of two bands, binding every name the objects do not define to the slab
 //! host by name. The delivered file is a script whose `#!` line names the host:
 //! executing it runs `HOST SCRIPT ARGS...`, and the host maps the image, binds its

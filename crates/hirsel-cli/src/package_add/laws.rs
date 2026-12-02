@@ -718,7 +718,7 @@ fn store_source_and_post_commit_failure() {
     );
     PackageLaw::refuse(
         invoke(&law, "app", &[PACKAGE_X, "--root", PACKAGE_X]),
-        "--root applies to a fetched source",
+        "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a sha256: source already names its root",
     );
     assert_eq!(
         run_at(
@@ -796,7 +796,7 @@ fn forms_that_fetch_nothing() {
     );
     PackageLaw::refuse(
         invoke(&law, "work/apps/ui", &["std@1", "--root", PACKAGE_X]),
-        "--root applies to a fetched source",
+        "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a toolchain package or member fetches nothing",
     );
     PackageLaw::refuse(
         invoke(&law, "work/apps/ui", &["../../vendor"]),

@@ -18,8 +18,8 @@ The bundle is a file beside the executable. It is not part of it.
 - **Image.** The debug rows are removed from a module before it is assembled, with its
   other source anchors. They are not in the source annex, and no object, executable, Place
   module or recipe holds them. A module's
-  serialization leaves them out, so no object key, cache key or symbol name made from a
-  module's hash reads them. Two programs that differ only in the name of a local
+  serialization, equality and hashing leave them out, so no object key, cache key or symbol
+  name made from a module's hash reads them. Two programs that differ only in the name of a local
   assemble the same module into their objects, under the same module hash.
 - **Source identity.** The executables of those two programs are not byte-equal, and
   never were: every executable names its source text. The digest of each source file is

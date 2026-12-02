@@ -25,7 +25,7 @@ pub(super) struct Assembly {
 impl Assembly {
     pub fn key(&self, options: &NativeOptions) -> std::io::Result<ContentHash> {
         key(
-            "hirsel.recipe-final-link.v6",
+            "hirsel.recipe-final-link.v7",
             &(self.identity, options.output_kind),
         )
         .map(|key| crate::store::remote::bind(options, key))

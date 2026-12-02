@@ -1127,9 +1127,9 @@ fn link_objects(
     let objects = ObjectProduct::link_inputs(objects);
     let objects = objects.as_slice();
     let store = Store::cas(&options.cas)?;
-    // A pure development program is a script of its slab host (crate::slab),
-    // whose `#!` line its key covers.
-    let slab = match slab::runs(options, entry_plan, link_archives) {
+    // A development slab script depends on its host. A recipe assembly
+    // carries its runtime and launches from its retained executable alone.
+    let slab = match assembly.is_none() && slab::runs(options, entry_plan, link_archives) {
         true => slab::host(&store, options, toolchain, &recipe)?,
         false => None,
     };

@@ -14,6 +14,7 @@ pub mod residue;
 pub use crate::static_data::StaticValue;
 pub(crate) use flow::{for_each_successor, successors};
 mod allocation;
+mod body;
 mod closed;
 mod closure;
 pub(crate) use closure::ClosureKind;
@@ -26,6 +27,7 @@ mod runtime_types;
 mod simd;
 pub use crate::step_contexts::StepFree;
 pub use allocation::*;
+pub use body::{Body, Pools};
 pub use closed::CLOSED;
 pub use host_op::{HostOp, host_drop_symbol};
 pub use marks::without_marks;
@@ -680,46 +682,6 @@ pub struct Anchor {
     pub item: ItemId,
     pub start: u32,
     pub end: u32,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Pools {
-    pub values: Vec<ValueId>,
-    pub steps: Vec<Step>,
-    pub args: Vec<Arg>,
-    pub arms: Vec<SwitchArm>,
-}
-
-/// One function body. Block 0 is the entry; its parameters are the signature's
-/// parameters (a by-address parameter arrives as a pointer value).
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Body {
-    /// Entry values whose source parameter is an immutable callable. Optional
-    /// optimisation information; execution and semantic instance identity ignore it.
-    pub callable_parameters: Vec<ValueId>,
-    pub values: Vec<Ty>,
-    pub slots: Vec<PlaceTy>,
-    pub addresses: Vec<AddressInfo>,
-    pub blocks: Vec<Block>,
-    /// Parallel to `blocks`.
-    pub terminators: Vec<Terminator>,
-    /// Returns to the dispatcher with the result destination still uninitialized.
-    /// Added by returnable lowering after the checked body is assembled.
-    #[serde(skip)]
-    pub parked_returns: std::collections::BTreeSet<BlockId>,
-    pub insts: Vec<Inst>,
-    /// Parallel to `insts`; None for generated code (no source line).
-    pub inst_anchors: Vec<Option<Anchor>>,
-    pub calls: Vec<CallSite>,
-    pub edges: Vec<Edge>,
-    pub pools: Pools,
-    /// The blobs this body roots (MEM-4): each root's type, as a place row, and
-    /// the `W` its blob records.
-    pub compact_roots: Vec<CompactRoot>,
-    /// An authored body's statements and bindings. No engine reads them, and
-    /// neither the normal form nor a module's serialization holds them.
-    #[serde(skip)]
-    pub debug: crate::debug_bundle::DebugRows,
 }
 
 /// One blob root a body creates: `build_in` or `build_stream_in` of `ty`, whose

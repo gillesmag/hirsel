@@ -170,6 +170,22 @@ def edge(cli, host, root):
             child.wait(timeout=30)
 
 
+def child_groups(parent):
+    groups = {}
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            stat = (process / "stat").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        # The command name may contain spaces and parentheses.
+        _, ppid, group, *_ = stat.rsplit(b")", 1)[1].split()
+        if int(ppid) == parent:
+            groups[int(process.name)] = int(group)
+    return groups
+
+
 def exercise(cli, host, root):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
     env.pop(UNSET_SECRET, None)
@@ -354,15 +370,16 @@ def exercise(cli, host, root):
         assert restarted["pid"] != prior["pid"] and restarted["listen"] == prior["listen"]
         with urlopen("http://" + restarted["listen"] + "/", timeout=10) as page:
             assert page.status == 200
-        pids = {place["pid"] for place in ready().values()}
-        if sys.platform == "linux":
-            for thread in Path(f"/proc/{child.pid}/task").iterdir():
-                pids.update(map(int, (thread / "children").read_text().split()))
-        # Linux also enumerates the compiler workers. Every live direct
-        # child leads its own group before the supervisor starts shutdown.
+        # Activated and Restarted mean the builds have settled and the live
+        # Places have reported their PIDs. Compiler workers stay up across
+        # cycles. Read each process's parent and group together on Linux.
         assert set(ready()) == {*names, "gateway"}
-        for pid in pids:
-            assert os.getpgid(pid) == pid and os.getpgid(pid) != os.getpgid(child.pid)
+        groups = {place["pid"]: os.getpgid(place["pid"]) for place in ready().values()}
+        if sys.platform == "linux":
+            groups.update(child_groups(child.pid))
+        supervisor_group = os.getpgid(child.pid)
+        for pid, group in groups.items():
+            assert group == pid and group != supervisor_group
         child.send_signal(signal.SIGTERM)
         assert child.wait(timeout=30) == 0
         while (line := lines.get(timeout=30)) is not None:
@@ -370,7 +387,7 @@ def exercise(cli, host, root):
         refusals = [e for e in events if is_refuser(e)]
         assert refused_starts() == 2, refusals
         assert not any(e["payload"].get("state") in ("PlaceCrashed", "Restarted") for e in refusals), refusals
-        for pid in pids:
+        for pid in groups:
             assert_reaped(pid)
         child, lines = start(["--member", "arena", "--member", "lobby"])
         events.clear()

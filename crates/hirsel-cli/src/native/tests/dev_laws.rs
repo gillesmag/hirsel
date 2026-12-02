@@ -307,6 +307,7 @@ impl Fixture {
         // The workspace's library root, as `hirsel dev` gets it: its Store is the
         // toolchain's, so Store's private witness sampling resolves.
         let libraries = self.law.path("libraries");
+        let definition = "runner@1/runner/dev_identity_vectors";
         let row = PackageLaw::pass(self.law.run(&[
             "test",
             "runner",
@@ -317,12 +318,18 @@ impl Fixture {
             "--backend",
             "cranelift",
             "--exact",
-            "runner@1/runner/dev_identity_vectors",
+            definition,
             "--json",
             "--rerun",
         ]));
         let report: Value = serde_json::from_str(&row).unwrap();
-        let vectors = report["tests"][0]["stdout"].as_str().unwrap();
+        let vectors = report["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["definition"] == definition)
+            .and_then(|row| row["stdout"].as_str())
+            .expect("the selected identity law must execute and emit its vectors");
         let digests: Vec<_> = vectors
             .lines()
             .map(|line| {
@@ -619,7 +626,8 @@ fn package_dev_s1_recovers_after_store_install() {
         id
     );
 
-    fixture.release(3);
+    // Release 4 keeps the schema and distinguishes its read from release 2.
+    fixture.release(4);
     let (mut lost_after, cut) = fixture.fault("lost-after", "exit-after");
     lost_after.wait_for(PUBLIC);
     assert!(cut.exists());
@@ -632,7 +640,7 @@ fn package_dev_s1_recovers_after_store_install() {
             &fixture.executable(&lost_ref),
             Some(id),
             logged_version(&lost),
-            271831
+            271832
         ),
         id
     );

@@ -43,6 +43,8 @@ fn debug_side(
 #[test]
 #[ignore = "explicit native integration target"]
 fn debug_map_reaches_no_revision_or_object() {
+    use hirsel_core_ir::debug_bundle::DebugRows;
+
     let case = revision_cases()
         .into_iter()
         .find(|case| case.name == "c01 local rename")
@@ -74,6 +76,11 @@ fn debug_map_reaches_no_revision_or_object() {
         assert!(
             a.1.0 == b.1.0,
             "{backend:?}: a local's name reaches no assembled module"
+        );
+        assert_eq!(
+            DebugRows::of(&a.1.0),
+            DebugRows::of(&b.1.0),
+            "{backend:?}: the differing debug rows stay beside CoreIR"
         );
         assert_eq!(
             a.1.1, b.1.1,

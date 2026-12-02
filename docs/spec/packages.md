@@ -1144,7 +1144,9 @@ hold verified entries):
 | add, ref moved | `hirsel: <git> <ref> moved:` (a tag) or `hirsel: <git> <ref> now names another commit:` (a branch), then `  bound: <rev> sha256:<P>`, `  fetched: <rev> sha256:<Q>` and `to take it, run: hirsel update <alias>` (GIT-11) |
 | add, virtual root | `hirsel: <root manifest>: no package manifest here; pass --workspace to declare it for the workspace` |
 | add, no workspace | `hirsel: <manifest>: no workspace record; hirsel add does not create a workspace boundary` |
-| add, root on a local form | `hirsel: --root applies to a fetched source` |
+| add, root on a store source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a sha256: source already names its root` |
+| add, root on a toolchain or member source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a toolchain package or member fetches nothing` |
+| add, root on a registry source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a registry release is bound to its logged root, so name it exactly as NAME@VERSION` |
 
 Resolution refusals (diamond, member and root, cycles) are the rows above, reported against the
 edited manifests before anything is written. A failure after `add` has renamed a manifest is
