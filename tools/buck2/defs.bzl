@@ -262,6 +262,12 @@ def hirsel_library(name, crate, crate_root, srcs, features, deps, manifest_dir, 
         srcs = selects.apply(features, lambda enabled: driver_srcs if "native-test-fixtures" in enabled else [
             path for path in driver_srcs if not path.startswith("crates/hirsel-core-driver/tests/support/")
         ])
+    elif package_name == "hirsel-core-rt":
+        # Only the standalone runtime defines the global allocator in lib.rs.
+        runtime_srcs = srcs
+        srcs = selects.apply(features, lambda enabled: runtime_srcs if "standalone" in enabled else [
+            path for path in runtime_srcs if path != "crates/hirsel-core-rt/src/standalone_allocator.rs"
+        ])
     _rust(
         native.rust_library,
         name = name,
