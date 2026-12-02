@@ -143,6 +143,7 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     let mut c = std.prop.config()
     c.seed = 5
     c.cases = 1
+    c.edge_cases = 0
     c.sim_seed = std.sim.world.test_seed(e)
     std.prop.check_tasks(tasks, c, std.prop.u64_in(0, 9), odd_world_counterexample)
 }
@@ -153,7 +154,13 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     // seed 0 and even for sim seed 1. Only the former shrinks to 3.
     let (status, stdout, stderr) = law.run(&["test", "app", "--sim", "--seeds", "2"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    assert_eq!(stdout.lines().count(), 4, "{stdout}");
+    assert_eq!(stdout.lines().count(), 6, "{stdout}");
+    assert!(
+        stdout.lines().any(|line| {
+            line == "test result: 1 passed, 1 failed, 0 timed out, 0 cached, 0 not run"
+        }),
+        "{stdout}"
+    );
     let failure = stdout
         .lines()
         .find(|line| line.starts_with("fail executed local/app@1/main/prop_seeds (seed 0): "))
@@ -199,6 +206,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     let mut c = std.prop.config()
     c.seed = if seed == 0 { 5 } else { 0 }
     c.cases = 1
+    c.edge_cases = 0
     c.sim_seed = Some(seed + 123)
     let key = std.prop.Corpus(generator: 17, label: Some(classify))
     std.prop.check_tasks_corpus(e, tasks, key, c, std.prop.u64_in(0, 9), planted)

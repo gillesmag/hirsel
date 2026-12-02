@@ -46,7 +46,8 @@ pub(crate) fn get(
     let selection = format!("facts-{}", native::selection(key));
     if let Some(identity) = store.selection(&selection)?
         && let Some(bytes) = store.get(identity)?
-        && let Some(consumed) = decode::<Vec<Vec<BodyFacts>>>(&bytes)
+        && let Some((stored_key, consumed)) = decode::<(ContentHash, Vec<Vec<BodyFacts>>)>(&bytes)
+        && stored_key == key
         && consumed.len() == modules.len()
         && let Some(facts) = modules
             .iter()
@@ -64,7 +65,7 @@ pub(crate) fn get(
         .collect();
     let result = ProgramFacts { facts, consumed };
     let identity = store.archive(|writer| {
-        writer.record(&result.consumed)?;
+        writer.record(&(key, &result.consumed))?;
         Ok(())
     })?;
     store.select(&selection, identity)?;
@@ -221,11 +222,14 @@ mod tests {
         let b = key(&identities(&after), &recorded_ids(&recorded)).unwrap();
         get(&store, a, &before, &recorded).unwrap();
         get(&store, b, &after, &recorded).unwrap();
-        let name = |key| dir.path().join(format!("facts-{}", native::selection(key)));
-        let swap = dir.path().join("swap");
-        std::fs::rename(name(a), &swap).unwrap();
-        std::fs::rename(name(b), name(a)).unwrap();
-        std::fs::rename(&swap, name(b)).unwrap();
+        let a_name = format!("facts-{}", native::selection(a));
+        let b_name = format!("facts-{}", native::selection(b));
+        let a_record = store.selection(&a_name).unwrap().unwrap();
+        let b_record = store.selection(&b_name).unwrap().unwrap();
+        assert_ne!(a_record, b_record);
+        store.select(&a_name, b_record).unwrap();
+        store.select(&b_name, a_record).unwrap();
+        store.commit().unwrap();
         assert_same(
             &get(&store, a, &before, &recorded).unwrap(),
             &fresh(&before, &recorded),

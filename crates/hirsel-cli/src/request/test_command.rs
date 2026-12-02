@@ -60,7 +60,7 @@ impl Request<'_> {
             owner,
             filter,
             exact,
-            options,
+            mut options,
             link_only,
             test_explain,
             test_since,
@@ -102,6 +102,9 @@ impl Request<'_> {
             capture,
             remote,
         } = self;
+        // The property corpus reads the raising site's native source section.
+        // A slab script has no native sections for the reader.
+        options.standalone |= corpus_path.is_some();
         let compiler = options.compiler;
         // Failures are recorded per package directory.
         let scope =

@@ -131,6 +131,12 @@ pub fn token() -> Token { Token(amount: 271) }
 "#,
     );
     std::os::unix::fs::symlink(law.libraries.join("core"), law.path("core/core")).unwrap();
+    for source in PackageProduct::bundled_std_manifest(&law.libraries.join("std")).sources {
+        let relative = source.file.strip_prefix(law.libraries.join("std")).unwrap();
+        let target = law.path("core/std").join(relative);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(source.file, target).unwrap();
+    }
     law.libraries = law.path("core");
     law.app(
         "app",

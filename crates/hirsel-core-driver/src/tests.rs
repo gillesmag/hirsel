@@ -95,13 +95,13 @@ fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
     let d = &product.definitions[&answer];
     let value = eval::run(d.ir().unwrap(), d.check.function.unwrap(), &[], 1_000_000).outcome;
     assert_eq!(value, eval::Outcome::Returned(vec![42]));
-    let store = Store::new(&dir.path().join("store")).unwrap();
+    let store = Store::cas(&dir.path().join("store")).unwrap();
     let index = check_index::ProgramIndex::open(&store).unwrap();
     assert_eq!(index.root, Some(product.root));
     let (_, record) = index.live(&d.definition).unwrap();
     let body = store.get_body(record).unwrap().unwrap();
     let disk: DiskCheck = decode(store.get_body_head(record).unwrap().unwrap().head()).unwrap();
-    let ir: Module = decode(body.ir()).unwrap();
+    let ir = crate::body::decode_ir(body.ir()).unwrap();
     assert_eq!(
         eval::run(&ir, FuncId(disk.function.unwrap()), &[], 1_000_000).outcome,
         value

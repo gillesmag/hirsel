@@ -47,7 +47,7 @@ pub(crate) fn ir_hash(module: &Module, scratch: &mut Vec<u8>) -> io::Result<Cont
 }
 
 /// A body record's IR part: the module, then its debug rows.
-fn decode_ir(part: &[u8]) -> Option<Module> {
+pub(super) fn decode_ir(part: &[u8]) -> Option<Module> {
     let (mut module, rows) = encoding::read_fixed_prefix::<Module>(part).ok()?;
     hirsel_core_ir::debug_bundle::DebugRows::put(&mut module, decode(rows)?)?;
     Some(module)
