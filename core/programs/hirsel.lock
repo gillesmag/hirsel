@@ -139,7 +139,7 @@ edges = ["std@1"]
 id = "hirsel.ai/realtime_cohort@1"
 version = "1.0.0"
 source = "member:realtime_cohort"
-edges = ["hirsel.ai/dtls@1", "hirsel.ai/media_bits@1", "hirsel.ai/media_container@1", "hirsel.ai/media_record@1", "hirsel.ai/moq@1", "hirsel.ai/quic@1", "hirsel.ai/rtp@1", "hirsel.ai/rtp_jitter@1", "hirsel.ai/sframe@1", "hirsel.ai/srtp@1", "hirsel.ai/stun_ice@1", "hirsel.ai/turn@1", "hirsel.ai/webrtc_sfu@1", "hirsel.ai/webtransport@1", "std@1"]
+edges = ["hirsel.ai/dtls@1", "hirsel.ai/media_bits@1", "hirsel.ai/media_container@1", "hirsel.ai/media_record@1", "hirsel.ai/moq@1", "hirsel.ai/quic@1", "hirsel.ai/rtp@1", "hirsel.ai/rtp_jitter@1", "hirsel.ai/sframe@1", "hirsel.ai/srtp@1", "hirsel.ai/stun_ice@1", "hirsel.ai/turn@1", "hirsel.ai/webrtc_sfu@1", "hirsel.ai/webtransport@1"]
 
 [[package]]
 id = "hirsel.ai/replay_receive_laws@1"

@@ -900,60 +900,6 @@ fn http_stream_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         string.as_bytes("3\r\n:\n\n\r\n3\r\n:\n\n\r\n0\r\n\r\n"))
 }
 
-type AssetServer: send {
-    listener: Listener,
-    c: Clock,
-    tasks: Tasks,
-    entries: assets.Manifest,
-    cfg: http.Config,
-    routes: router.Router[assets.Manifest]
-}
-
-fn asset_reply(req: http.Request, scratch: Region, mut out: http.Responder,
-    state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
-    Ok(Reply(assets.respond(req, state)?))
-}
-
-fn serve_asset_law(take job: AssetServer) waits {
-    let AssetServer(listener: take l, c, tasks, entries: take state, cfg: take cfg,
-        routes: take routes) = take job
-    let mut listeners: List[Listener] = list.with_capacity(1)
-    list.push(mut listeners, take l)
-    result.unwrap(http.serve(Listeners(take listeners), c, tasks, discard_diagnostics(), take cfg,
-        take routes, take state))
-}
-
-fn listen_for_assets(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
-    take routes: router.Router[assets.Manifest]) -> (Task[()], Addr) waits {
-    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
-    let job = AssetServer(listener: take listener, c, tasks, entries: asset_manifest(),
-        cfg: take cfg, routes: take routes)
-    (task.spawn(tasks, bytes 262144, take job, serve_asset_law), addr)
-}
-
-fn gzip_hello() -> Bytes {
-    b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xcb\x48\xcd\xc9\xc9\x07\x00\x86\xa6\x10\x36\x05\x00\x00\x00"
-}
-
-const IDENTITY_TAG: String = "\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\""
-
-const GZIP_TAG: String = "\"3223ab15154bd181c783e5b434b108c68f5798bf10be7eb681faba9b6668bc65\""
-
-fn asset_manifest() -> assets.Manifest {
-    let identity = assets.representation(Identity, b"hello", string.from(IDENTITY_TAG))
-    let gzip = assets.representation(Gzip, gzip_hello(), string.from(GZIP_TAG))
-    let mut formats: List[assets.Representation] = list.with_capacity(2)
-    list.push(mut formats, take identity)
-    list.push(mut formats, take gzip)
-    let mut names: List[String] = list.with_capacity(1)
-    list.push(mut names, string.from("index.html"))
-    let item = assets.Entry(path: take names, fingerprint: string.from("index-2cf24dba.html"),
-        media_type: string.from("text/html"), formats: take formats)
-    let mut entries: List[assets.Entry] = list.with_capacity(1)
-    list.push(mut entries, take item)
-    assets.manifest(take entries)
-}
-
 fn asset_field(raw: Bytes, h: http1.Head, name: String, expected: String) -> bool {
     for i in 0u64 .. h.count {
         let f = h.fields[i]

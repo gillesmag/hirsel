@@ -465,13 +465,6 @@ pub fn share_edge_alt_svc(s: EdgeAltSvc) -> EdgeAltSvc {
     EdgeAltSvc(value: latest.handle(s.value))
 }
 
-fn share_opt_edge_alt_svc(s: Option[EdgeAltSvc]) -> Option[EdgeAltSvc] {
-    match s {
-        Some(held) => Some(share_edge_alt_svc(held)),
-        None => None,
-    }
-}
-
 /// Read the current `Alt-Svc` header value (`Some(...)` iff HTTP/3 is active on the edge).
 pub fn edge_alt_svc_value(s: Option[EdgeAltSvc]) -> Option[Bytes] {
     match s {

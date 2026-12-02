@@ -45,7 +45,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 2285,
+    "lines": 2231,
     "raise_revision": 7,
     "reason": "run-https-ingress-4218: the CONNECT over TLS lease law shares the server harness helpers"
   },

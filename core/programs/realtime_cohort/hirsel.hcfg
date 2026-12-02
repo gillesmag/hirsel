@@ -66,6 +66,5 @@ pkg_v1.Package(
         root: "sha256:2c7743a9650df9d766d533b8e39e4d1c269b4c4fe1ba3f7df9efba5615b30f52",
         locator: Git(url: "https://github.com/hirsel-lang/realtime",
         rev: "106520de3018dbf66b2feb4b6aeb57cb4d87915a", reference: None, dir: Some(
-        "webtransport")), authority: [Random, Secret])), ("std", Toolchain(package: "std", major: 1,
-        authority: []))],
+        "webtransport")), authority: [Random, Secret]))],
 )
