@@ -13,6 +13,7 @@ pub(super) fn read(path: &str) -> Result<Value, Failure> {
 pub(super) struct SavedPlan<'a> {
     pub id: &'a str,
     pub digest: &'a str,
+    pub authority: Option<&'a str>,
     kind: &'a str,
     result: &'a Value,
 }
@@ -78,6 +79,7 @@ impl<'a> SavedPlan<'a> {
             kind,
             id,
             digest,
+            authority: reply["operation"]["authority"].as_str(),
             result,
         })
     }

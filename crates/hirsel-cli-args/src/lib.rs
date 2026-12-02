@@ -392,8 +392,8 @@ commands! {
         [Archive] Store(StoreOption), One: HELP, Deep as Once, Json;
     "store archive expire", "store archive expire ARCHIVE (--keep-from BASE | --at MS) [--json]", "Review the retention floor and authorize expiry with op decide.";
         [Expiry] Store(StoreOption), One: HELP, KeepFrom as Once, ArchiveAt as Once, Json;
-    "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
-        [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Json, HELP;
+    "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--context NAME|/FILE] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
+        [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Context as Once, Json, HELP;
     "fleet", "fleet <control|status|drain|invite|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet control", "fleet control --state DIR --listen IP:PORT", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";

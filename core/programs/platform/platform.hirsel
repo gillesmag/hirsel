@@ -1387,7 +1387,6 @@ fn binds(h: Host, mut out: List[launcher.Request]) waits {
     }
 }
 
-// Applies one launcher event in stream order, and returns the requests it decided.
 pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
@@ -1465,6 +1464,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             take child)),
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
+        RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
         TelemetryRefusedSettings => {
             h.launcher_incident = Some(TelemetryRefusedSettings)

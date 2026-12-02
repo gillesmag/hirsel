@@ -1846,6 +1846,17 @@ answered `Error(Protocol)` and closes only that exchange.
 | 33 SetOperatorKey(key, enabled) | Enroll or revoke the raw Ed25519 key. A key with the wrong length, a noncanonical encoding or small order is `Error(Invalid)`. |
 | 34 FenceGenesis(place, node, incarnation, generation, signature) | Verify the Fleet signature and raise the durable Place generation floor. |
 | 35 CatalogAttestation | Return the catalog attestation public key to the enrollment helper on the operator socket. |
+| 36 Bounds | Report the host bounds used by the paired operator client. |
+| 37 RestorePlan(D, source, selector, destination) | Plan a restore using explicit absolute host paths and the ordinary Store planner. The launcher binds D to the exact request and saves the plan before answering. This request writes no restored child. |
+| 38 RestoreGet(D) | Read the held plan or observe its receipt. |
+| 39 RestoreDecide(D, H, approved) | Record one verdict for the exact restore digest. Approval publishes a fresh Store at the reviewed destination. |
+
+Restore requests require the Catalog pin and either authenticated operator principal.
+The Catalog forwards the request to the launcher. Launcher Request 27 and Event 30
+carry the operator connection number and an encoded Ask or Answer. The launcher
+keeps the operation receipt under the Catalog identity in its state directory.
+A restore operation outlives its exchange and can be observed through the same
+Catalog after reconnecting.
 
 | Host → operator | Payload and rule |
 |---|---|
@@ -1861,6 +1872,8 @@ answered `Error(Protocol)` and closes only that exchange.
 | 21 LauncherIncident(incident) | An `Option[LauncherIncident]`. Incident tag 0 is `TelemetryRefusedSettings`, a Telemetry Unit exit with status 64. |
 | 24 OperatorKey(key, enabled) | Confirms the catalog synced the requested enrollment or revocation. |
 | 25 CatalogAttestation(key) | The catalog's Ed25519 public key for Fleet receipts. |
+| 27 Bounds(bounds) | The host bounds for the paired operator client. |
+| 28 Restore(bytes) | JSON containing the restore result and operation receipt, the current outcome and the immutable held plan facts. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's

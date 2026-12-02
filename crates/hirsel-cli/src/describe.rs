@@ -123,6 +123,7 @@ fn child(
         ("--hirsel-describe", Stdio::null())
     };
     let mut command = Command::new(std::path::absolute(executable)?);
+    crate::operator_cli::store_process::hide_credentials(&mut command);
     if let Some(workdir) = workdir {
         command.current_dir(workdir);
     }

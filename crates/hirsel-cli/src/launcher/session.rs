@@ -219,6 +219,7 @@ pub(crate) enum Request {
     /// The whole edge routing table from the catalog (launch.md "The edge feed").
     EdgeRoutes(Vec<u8>),
     SuspendServing(Child),
+    RestoreOperation(u64, Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -324,6 +325,7 @@ pub(crate) enum Event {
     /// The Telemetry Unit exited 64 and will not be restarted.
     TelemetryRefusedSettings,
     OperatorOffer(u64, Vec<u8>, bool),
+    RestoreResult(u64, Vec<u8>),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -709,6 +711,8 @@ session_wire!(Request, "request tag", w, r;
         Self::EdgeRoutes(table)
     },
     26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
+    27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); }
+        => Self::RestoreOperation(r.u64()?, r.bytes()?),
 );
 
 impl Wire for End {
@@ -971,6 +975,8 @@ session_wire!(Event, "event tag", w, r;
     29 => OperatorOffer(slot, key, pairing) {
         w.u64(*slot); w.bytes(key); w.bool(*pairing);
     } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
+    30 => RestoreResult(conn, answer) { w.u64(*conn); w.bytes(answer); }
+        => Self::RestoreResult(r.u64()?, r.bytes()?),
 );
 
 #[path = "session_mode.rs"]

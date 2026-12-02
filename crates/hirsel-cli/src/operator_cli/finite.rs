@@ -42,6 +42,14 @@ impl Display for Failure {
 impl std::error::Error for Failure {}
 
 impl Failure {
+    pub(super) fn restore_refusal(&self) -> Class {
+        match self.exit {
+            Exit::Negative => Class::Store,
+            Exit::Invalid | Exit::NeedsFlag => Class::Invalid,
+            Exit::Blocked => Class::Busy,
+        }
+    }
+
     pub(crate) fn distribution(failure: hirsel_distribution::Failure) -> Self {
         let exit = match failure.code.exit() {
             1 => Exit::Negative,

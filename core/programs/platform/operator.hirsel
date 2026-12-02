@@ -334,6 +334,9 @@ pub type Ask: codec + send =
     | FenceGenesisAsk(u64, u64, u64, u64, Bytes)
     | CatalogAttestationAsk
     | BoundsAsk
+    | RestorePlanAsk(Bytes, String, String, String)
+    | RestoreGetAsk(Bytes)
+    | RestoreDecideAsk(Bytes, Bytes, bool)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -763,6 +766,7 @@ pub type Answer: codec + send =
     | CatalogAttestationAnswer(Bytes)
     | FenceReceiptAnswer(Bytes)
     | BoundsAnswer(Bounds)
+    | RestoreAnswer(Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

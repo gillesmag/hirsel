@@ -1,6 +1,7 @@
 """L-A9 Directory restore through the installed operator CLI."""
 import copy
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from operator_fixture import listening, pin_host
 
 from tools.tests._support.harness import run_hirsel_json
 
@@ -18,6 +23,61 @@ CORPUS = Path("core/programs/store/corpus/format-21/directory").resolve()
 def contents(directory):
     return {p.relative_to(directory): p.read_bytes()
             for p in directory.rglob("*") if p.is_file()}
+
+
+def host_restore(hirsel, work, env, run, source):
+    state = work / "host"
+    state.mkdir(mode=0o700)
+    operator = state / "operator.sock"
+    pin = work / "host.hcfg"
+    destination = work / "host-child"
+    args = ("store", "restore", "--from", source, "--target", "version:main,4",
+            "--to", destination, "--plan", "--json")
+    local = run(*args)
+    local_receipt = (work / "state" / "hirsel" / "operations"
+                     / ("store-" + local["result"]["attempt"] + ".json"))
+    plan = json.loads(local_receipt.read_bytes())
+    launcher = [hirsel, "dev", "launcher", "--control", state / "launcher.sock",
+                "--state", state, "--operator-listen", operator, "--set", "host.max_places=2"]
+    platform_host = hirsel.parent / "libexec/hirsel/platform_main"
+    if platform_host.is_file():
+        launcher.extend(["--platform-host", platform_host])
+    with subprocess.Popen(launcher, env=env, cwd=work) as child:
+        try:
+            startup = time.monotonic() + 30
+            while not listening(operator):
+                assert child.poll() is None and time.monotonic() < startup
+                time.sleep(.05)
+            pin_host(state, pin)
+            review = run(*args, "--context", pin)
+            op = review["operation"]["id"]
+            point = review["result"]["point"]
+            assert point == local["result"]["point"]
+            assert review["outcome"] == {"kind": "AwaitDecision", "effect": "none"}
+            plan["attempt"] = review["result"]["attempt"]
+            serialized = json.dumps(plan, separators=(",", ":"), ensure_ascii=False).encode()
+            assert review["result"]["plan_digest"] == hashlib.sha256(serialized).hexdigest()
+            current = run("op", "get", op, "--context", pin, "--json")
+            assert current["result"] == review["result"]
+            assert not destination.exists()
+            decide = ("op", "decide", op, "--context", pin, "--decision", "-", "--json")
+            wrong = 'host_v1.Decision(plan_digest: "' + "00" * 32 + '", verdict: Approve, entries: [])'
+            run(*decide, stdin=wrong, code=2)
+            assert not destination.exists()
+            approval = ('host_v1.Decision(plan_digest: "' + review["result"]["plan_digest"]
+                        + '", verdict: Approve, entries: [])')
+            published = run(*decide, stdin=approval)
+            assert published["result"]["boundary"] == point["boundary"]
+            assert published["result"]["child"] != point["parent"]
+            assert published["outcome"] == {"kind": "Completed", "effect": "published"}
+            assert run(*decide, stdin=approval)["result"] == published["result"]
+        finally:
+            if child.poll() is None:
+                assert subprocess.check_output(
+                    ["ps", "-o", "comm=", "-p", str(child.pid)], text=True,
+                ).strip() == "hirsel"
+                child.terminate()
+            child.wait(timeout=15)
 
 
 def drill(hirsel, work):
@@ -74,6 +134,7 @@ def drill(hirsel, work):
     assert contents(source) == original
     source.rename(work / "offline")
     evidence = contents(export)
+    host_restore(hirsel, work, env, run, export)
 
     def plan(target, image=export, to=dest, code=0):
         return run("store", "restore", "--from", image, "--target", target,

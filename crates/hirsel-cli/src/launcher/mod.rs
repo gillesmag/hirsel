@@ -34,6 +34,7 @@ pub(crate) mod pack_host;
 mod places;
 mod ready;
 mod recovery;
+mod restoring;
 mod seat;
 mod secret_rights;
 
@@ -247,6 +248,7 @@ pub(crate) struct Launcher<I> {
     admitting: Option<Admissions>,
     cutovers: Cutovers,
     deleting: deleting::Deletions,
+    restoring: restoring::Restoring,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
     controller: Option<found::Controller>,
@@ -356,9 +358,11 @@ impl<I: Images> Launcher<I> {
         }
         std::fs::create_dir_all(&scratch)?;
         let deleting = deleting::Deletions::new(&poll)?;
+        let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
             poll,
             deleting,
+            restoring,
             supervisor: ChildSupervisor::new(cgroup_root, scratch),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
@@ -556,6 +560,11 @@ impl<I: Images> Launcher<I> {
                 self.emit(Event::Collected(0));
             }
             Request::DeleteStore(name, store) => self.deleting.delete(name, store),
+            Request::RestoreOperation(conn, ask) => {
+                if let Some(reply) = self.restoring.start(conn, &ask) {
+                    self.emit(reply);
+                }
+            }
             Request::PlacesAnswered(child, n, reply) => {
                 let mut notices = Vec::new();
                 self.supervisor
@@ -849,6 +858,7 @@ impl<I: Images> Launcher<I> {
             .map_or(PeerPolicy::Any, |b| PeerPolicy::Only(b.pid()));
         if self.session.accept_if_ready(&self.poll, events, policy) {
             self.objects.unfence();
+            self.restoring.new_session();
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(self.bootstrap.as_ref().and_then(bootstrap::Bootstrap::pid));
             }
@@ -860,6 +870,9 @@ impl<I: Images> Launcher<I> {
         self.notes();
         let deleted = self.deleting.ended();
         self.session.extend(deleted);
+        if let Some(restored) = self.restoring.reply() {
+            self.emit(restored);
+        }
         self.serve_session();
         Ok(())
     }

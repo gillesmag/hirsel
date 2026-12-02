@@ -300,11 +300,18 @@ fn apply(
         }
     }
     if let Some(op) = op.filter(|s| s.starts_with("store/")) {
-        if context.is_some() {
-            return Err(Failure::input(
-                "options",
-                "unexpected or duplicate store decision option",
-            ));
+        if let Some(context) = context {
+            return super::pitr_decision::decide_host(
+                &context,
+                op,
+                saved,
+                source,
+                wait.as_ref(),
+                env,
+            );
+        }
+        if saved.is_some_and(|p| p.authority.is_some()) {
+            return Err(Failure::context("select the restore host with --context"));
         }
         return super::pitr_decision::decide(op, saved, source, wait.as_ref(), env);
     }

@@ -113,10 +113,9 @@ pub(super) fn plan(
     archive: Option<Archive>,
     destination: &Path,
     target: &[String],
+    attempt: String,
 ) -> Result<BucketPlan, Failure> {
-    let profile = std::path::absolute(destination).map_err(Failure::io)?;
-    pitr::check_evidence_paths(source, &profile)?;
-    let dest = Destination::read(&profile)?;
+    let dest = Destination::read(destination)?;
     let from = pitr::source_handle(source, archive.is_some())?;
     let bytes = dest.run(Some(&from), archive.as_ref(), "plan-bucket", target)?;
     Ok(BucketPlan {
@@ -125,7 +124,7 @@ pub(super) fn plan(
         archive,
         destination: dest,
         point: serde_json::from_slice(&bytes).map_err(Failure::damaged)?,
-        attempt: pitr::attempt()?,
+        attempt,
     })
 }
 

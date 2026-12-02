@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import hashlib
 import os
+import select
 from pathlib import Path
 import socket
 import struct
@@ -88,6 +89,33 @@ def tape_refusals(state, offered, pin):
             assert uid.recv(1) == b"" and key.recv(1) == b""
 
 
+def restore_handoff(state, offered, ctl, pin):
+    request_id = field(bytes(range(16)))
+    plan = (u32(37) + request_id + field(b"/backup")
+            + field(b"version:main,4") + field(b"/child"))
+    requests = (plan, u32(38) + request_id, u32(39) + request_id + field(bytes(32)) + b"\x01")
+    answer = u32(28) + field(b'{"boundary":"held","version":"4"}')
+    for open_peer in (lambda: local(state), offered):
+        for request in requests:
+            with open_peer() as peer:
+                write(peer, pin(request))
+                while True:
+                    ready = select.select([peer, ctl], [], [], 30)[0]
+                    assert ready, "restore did not reach the launcher"
+                    if peer in ready:
+                        raise AssertionError(f"restore ended before launcher handling: {read(peer).hex()}")
+                    forwarded = read(ctl)
+                    if forwarded[:4] == u32(27):
+                        break
+                    assert (forwarded[:4] in (u32(1), u32(23))
+                            or forwarded.startswith(u32(3) + field(b"certs@1"))), forwarded.hex()
+                assert forwarded[12:] == field(pin(request))
+                write(ctl, u32(30) + forwarded[4:12] + field(answer))
+                assert read(peer) == answer
+    with offered() as remote:
+        assert ask(remote, plan).startswith(u32(4) + u32(0))
+
+
 def refused_source(state, offered, pin, key, case, submission):
     name = case.encode()
     d = hashlib.sha256(name).digest()[:16]
@@ -162,13 +190,13 @@ def session(host, state, operator, control, ingress):
                 conn.settimeout(30)
                 assert read(conn) == u64(slot)
                 return conn
-            yield offered
+            yield offered, ctl
         assert child.wait() == 75
 
 
 def law(host, state, operator, control, ingress):
     key = KEY
-    with session(host, state, operator, control, ingress) as offered:
+    with session(host, state, operator, control, ingress) as (offered, ctl):
         identify = u32(10)
         denied = u32(4) + u32(1)
         with offered() as unknown:
@@ -205,6 +233,7 @@ def law(host, state, operator, control, ingress):
         with offered() as remote:
             assert ask(remote, local_request) == local_receipt
         tape_refusals(state, offered, pin)
+        restore_handoff(state, offered, ctl, pin)
         refused_source(state, offered, pin, key, "wrong", b"damaged")
         refused_source(state, offered, pin, key, "missing", None)
         refused_source(state, offered, pin, key, "unhashed", None)
@@ -223,7 +252,7 @@ def law(host, state, operator, control, ingress):
             assert read(pairing) == u32(24) + field(second_key) + b"\x01"
     # The launcher unlinks the previous host's fleet listener before a restart.
     (state / "fleet-link.sock").unlink(missing_ok=True)
-    with session(host, state, operator, control, ingress) as offered:
+    with session(host, state, operator, control, ingress) as (offered, _):
         with offered(False, second_key) as enrolled:
             assert ask(enrolled, request) == receipt
         with offered() as revoked:

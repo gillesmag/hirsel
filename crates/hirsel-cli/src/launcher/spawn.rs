@@ -348,6 +348,7 @@ pub(super) fn spawn_child(
     };
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     let mut command = Command::new(path);
+    crate::operator_cli::store_process::hide_credentials(&mut command);
     let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
     let mut endpoint = None;
     let mut front = None;

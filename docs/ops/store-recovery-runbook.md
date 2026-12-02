@@ -67,6 +67,10 @@ An exit of 75 with `AwaitDecision` can mean the host now holds an admission plan
 
 Read `hirsel status --group "$NEW_NAME@$NEW_INCARNATION" --context "$CONTEXT" --json` and compare its StoreId to the receipt. Exercise a service write, take a second backup through the serving Place and reopen a copy to check the written data. Keep the old incarnation and its evidence until these checks pass.
 
+To plan a restore on a host, add `--context "$CONTEXT"` to the restore command.
+Use absolute paths on that host and pass the same context to observation and
+approval commands. Copy the receipt locally for review before approving a write.
+
 ## Advance the retention floor
 
 Prepare the plan with the reader role.

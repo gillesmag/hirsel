@@ -2,8 +2,10 @@
 //! receives directory handles for the same grant coordinates on plan and apply.
 use super::{
     finite::{Envelope, Failure},
+    pitr_decision::StorePlan,
     store_process,
 };
+use crate::operator::Ask;
 use hirsel_cli_args::{Request, StoreOption as O};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
@@ -223,8 +225,12 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
         Err(e) => Err(e),
     }
 }
-pub(super) fn check_evidence_paths(source: &Path, destination: &Path) -> Result<(), Failure> {
-    let storage = resolved(&super::pitr_decision::operations_dir()?).map_err(Failure::io)?;
+pub(super) fn check_evidence_paths(
+    source: &Path,
+    destination: &Path,
+    operations: &Path,
+) -> Result<(), Failure> {
+    let storage = resolved(operations).map_err(Failure::io)?;
     let temp = std::env::temp_dir().canonicalize().map_err(Failure::io)?;
     for store in [source, destination] {
         if storage.starts_with(store) || store.starts_with(&storage) || temp.starts_with(store) {
@@ -245,27 +251,58 @@ pub(super) fn attempt() -> Result<String, Failure> {
 }
 fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (mut src, mut dst, mut selected, mut explicit) = (None, None, None, false);
+    let mut context = None;
     for o in req.options {
         match o {
             O::RestoreFrom(v) => src = Some(v),
             O::RestoreTo(v) => dst = Some(v),
-            O::RestoreTarget(v) => selected = Some(selector(&v)?),
+            O::RestoreTarget(v) => selected = Some(v),
+            O::Context(v) => context = Some(v),
             O::Plan => explicit = true,
             O::Json => (),
             _ => return Err(Failure::input("arguments", "duplicate or unrelated option")),
         }
     }
     let input = src.ok_or_else(|| Failure::input("from", "required"))?;
+    let dest = dst.ok_or_else(|| Failure::input("to", "required"))?;
+    let target = selected.ok_or_else(|| Failure::input("target", "required"))?;
+    if let Some(context) = context {
+        env.contract = if explicit { "plan" } else { "submit" };
+        let id = hex::decode(&attempt()?).expect("generated restore request ID");
+        super::pitr_decision::host_exchange(
+            &context,
+            &Ask::RestorePlan(id, input, target, dest),
+            None,
+            env,
+        )?;
+        if !explicit {
+            env.exit = 75;
+        }
+        return Ok(());
+    }
+    let operations = super::pitr_decision::operations_dir()?;
+    let plan = plan_paths(&input, &dest, &target, &operations, attempt()?)?;
+    save_plan(plan, explicit, env)
+}
+
+pub(super) fn plan_paths(
+    input: &str,
+    dest: &str,
+    target: &str,
+    operations: &Path,
+    attempt: String,
+) -> Result<StorePlan, Failure> {
+    let args = selector(target)?;
     let archive_path = input.strip_prefix('@');
-    let source = fs::canonicalize(archive_path.unwrap_or(&input)).map_err(Failure::io)?;
+    let source = fs::canonicalize(archive_path.unwrap_or(input)).map_err(Failure::io)?;
     let archive = archive_path
         .map(|_| super::archive::Archive::read(&source))
         .transpose()?;
-    let dest = dst.ok_or_else(|| Failure::input("to", "required"))?;
-    let args = selected.ok_or_else(|| Failure::input("target", "required"))?;
     if let Some(profile) = dest.strip_prefix('@') {
-        let plan = super::bucket::plan(&source, archive, Path::new(profile), &args)?;
-        return save_plan(super::pitr_decision::StorePlan::Bucket(plan), explicit, env);
+        let profile = std::path::absolute(profile).map_err(Failure::io)?;
+        check_evidence_paths(&source, &profile, operations)?;
+        let plan = super::bucket::plan(&source, archive, &profile, &args, attempt)?;
+        return Ok(StorePlan::Bucket(plan));
     }
     let destination = PathBuf::from(dest);
     let name = destination
@@ -281,7 +318,7 @@ fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     if destination.starts_with(&source) || source.starts_with(&destination) {
         return Err(Failure::input("to", "source and destination overlap"));
     }
-    check_evidence_paths(&source, &destination)?;
+    check_evidence_paths(&source, &destination, operations)?;
     let from = source_handle(&source, archive.is_some())?;
     let par = directory(&parent).map_err(Failure::io)?;
     let existing_destination = match directory(&destination) {
@@ -299,28 +336,19 @@ fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         Err(e) => return Err(Failure::io(e)),
     };
     let point = plan_at(&from, archive.as_ref(), &args)?;
-    let plan = RestorePlan {
+    Ok(StorePlan::Restore(RestorePlan {
         source,
         destination,
         source_dir: DirectoryId::read(&from)?,
         archive,
         destination_parent: DirectoryId::read(&par)?,
         existing_destination,
-        attempt: attempt()?,
+        attempt,
         point,
-    };
-    save_plan(
-        super::pitr_decision::StorePlan::Restore(plan),
-        explicit,
-        env,
-    )
+    }))
 }
 
-fn save_plan(
-    plan: super::pitr_decision::StorePlan,
-    explicit: bool,
-    env: &mut Envelope<'_>,
-) -> Result<(), Failure> {
+fn save_plan(plan: StorePlan, explicit: bool, env: &mut Envelope<'_>) -> Result<(), Failure> {
     env.contract = if explicit { "plan" } else { "submit" };
     super::pitr_decision::save_plan(&plan)?;
     plan.held(env);
@@ -446,7 +474,10 @@ impl RestorePlan {
         if self.source_dir != DirectoryId::read(&from)? {
             return Err(Failure::input("from", "source directory changed"));
         }
-        check_evidence_paths(&self.source, &self.destination)?;
+        let operations = path
+            .parent()
+            .ok_or_else(|| Failure::damaged("missing operation directory"))?;
+        check_evidence_paths(&self.source, &self.destination, operations)?;
         let mut args = self.point.pinned();
         if plan_at(&from, self.archive.as_ref(), &args)? != self.point {
             return Err(Failure::input(

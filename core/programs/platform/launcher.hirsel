@@ -396,6 +396,7 @@ pub type Request: codec + send =
     | StartJournal(u64, String, String, String, String)
     | JournalDecision(u64, Child, Option[String])
     | SuspendServing(Child)
+    | RestoreOperation(u64, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -487,6 +488,7 @@ pub type Event: codec + send =
     // The Telemetry Unit exited 64. Hello replays the incident after Inventory.
     | TelemetryRefusedSettings
     | OperatorOffer(u64, Bytes, bool)
+    | RestoreResult(u64, Bytes)
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {
@@ -786,6 +788,12 @@ fn push_event(mut out: List[Event], take e: Event) {
     list.push(mut out, take e)
 }
 
+pub fn restore_unavailable(conn: u64) -> Event {
+    let reply: operator.Answer = ErrorAnswer(InvalidClass, "restore requires the external launcher")
+    let body = option.unwrap(operator.encode_answer(reply, 256u64))
+    RestoreResult(conn, take body)
+}
+
 // Answer one request. The returned events follow in stream order.
 pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
     let mut out: List[Event] = list.new()
@@ -938,6 +946,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         EdgeRoutes(_) => (),
         StartJournal(..) => (),
         JournalDecision(..) => (),
+        RestoreOperation(conn, _) => push_event(mut out, restore_unavailable(conn)),
     }
     take out
 }

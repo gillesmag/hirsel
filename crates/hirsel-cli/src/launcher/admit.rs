@@ -56,6 +56,7 @@ pub(crate) type Compiler = Arc<dyn Fn(&[String]) -> io::Result<Command> + Send +
 fn own_compiler() -> Compiler {
     Arc::new(|args| {
         let mut command = Command::new(std::env::current_exe()?);
+        crate::operator_cli::store_process::hide_credentials(&mut command);
         command.args(args);
         Ok(command)
     })

@@ -1263,7 +1263,7 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | Form | Does |
 |---|---|
 | `hirsel store backup DIR TARGET` | locks the offline store at `DIR`, checks it and copies its recovered head into the empty directory `TARGET`, which it creates if absent. Prints `backup <store id> head <H>` |
-| `hirsel store restore --from SOURCE --target SELECTOR --to DIR [--plan] [--json]` | checks a stamped backup or an archive (`@descriptor.json`) at the selected boundary and records the plan outside the store. With `--plan` it exits 0. Submit the exact digest with `op decide` to publish a fresh child at the reviewed destination. |
+| `hirsel store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--context NAME\|/FILE] [--json]` | checks a stamped backup or an archive (`@descriptor.json`) at the selected boundary and records the plan outside the store. With `--plan` it exits 0. Submit the exact digest with `op decide` to publish a fresh child at the reviewed destination. |
 | `hirsel store archive describe ARCHIVE [--json]` | reads the binding, holder, intervals, gap and floor from the archive head and index. |
 | `hirsel store archive verify ARCHIVE [--deep] [--json]` | checks retained objects and journal history. Deep verification also walks page graphs. |
 | `hirsel store archive expire ARCHIVE (--keep-from BASE or --at MS) [--json]` | returns the proposed floor and reviewed head. An approved typed decision uses the expiry credential to advance that floor and reclaim unreachable objects. |
@@ -1281,6 +1281,11 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store verify DIR --release EXE` | on a copy, declares the release's schema, scrubs, and checks every Public index against its table under the release's extractors; prints each changed revision, fault and wrong entry; changes nothing |
 | `hirsel store repair DIR --release EXE` | on DIR itself: demotes each index with a wrong entry and builds every index to the end; refuses while a deploy's export lease is held |
 | `hirsel store repair DIR --from SRC` | on DIR itself: a repairing open with the stamped backup SRC as its source, then close; prints `repair N packs`, and exits nonzero with the fault when SRC holds no verifying copy of a damaged pack (STORE-SPEC §15.6) |
+
+For an explicit host-wide context, the pinned operator session takes the same restore
+source, selector and destination. The source and destination are absolute paths on
+the selected host. A path prefixed with `@` names an archive descriptor or Bucket
+destination profile. Use the same context for `op get` and `op decide`.
 
 For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).

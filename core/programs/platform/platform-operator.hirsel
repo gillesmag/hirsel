@@ -103,6 +103,10 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         return out
     }
     let catalog = store.identity(h.db)
+    let pinned = match frame {
+        PinnedAsk(_, _, _) => true,
+        _ => false,
+    }
     let ask = match frame {
         PinnedAsk(hi, lo, inner) => {
             if hi != catalog.hi || lo != catalog.lo {
@@ -132,6 +136,9 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         },
         IdentifyAsk => say(mut h, conn, CatalogAnswer(catalog.hi, catalog.lo), false),
         PinnedAsk(_, _, _) => refuse(mut h, conn, ProtocolClass, "nested pinned request"),
+        RestorePlanAsk(_, _, _, _) => forward_restore(mut h, conn, ask, pinned, mut out),
+        RestoreGetAsk(_) => forward_restore(mut h, conn, ask, pinned, mut out),
+        RestoreDecideAsk(_, _, _) => forward_restore(mut h, conn, ask, pinned, mut out),
         // A deploy waits for the session's inventory to be reconciled, so it can neither
         // race the adoption of a pending deploy nor bind a group twice.
         BeginAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
@@ -359,6 +366,31 @@ fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
 
 fn refuse(mut h: Host, conn: u64, class: operator.Class, why: String) {
     say(mut h, conn, ErrorAnswer(class, string.from(why)), true)
+}
+
+fn forward_restore(mut h: Host, conn: u64, ask: operator.Ask, pinned: bool, mut out: List[
+    launcher.Request]) {
+    if !pinned {
+        refuse(mut h, conn, ProtocolClass, "restore requires a Catalog pin")
+    } else if !h.binds_sent {
+        refuse(mut h, conn, BusyClass, "the host is reconciling with the launcher")
+    } else {
+        let catalog = store.identity(h.db)
+        let request: operator.Ask = PinnedAsk(catalog.hi, catalog.lo, operator.ask_bytes(ask))
+        list.push(mut out, RestoreOperation(conn, operator.ask_bytes(request)))
+    }
+}
+
+fn restore_reply(mut h: Host, conn: u64, raw: Bytes) {
+    let codec: std.codec.Codec[operator.Answer] = std.codec.of()
+    match std.codec.decode(codec, raw) {
+        Ok(take reply) => match reply {
+            RestoreAnswer(_) => say(mut h, conn, take reply, true),
+            ErrorAnswer(_, _) => say(mut h, conn, take reply, true),
+            _ => refuse(mut h, conn, ProtocolClass, "unexpected launcher restore reply"),
+        },
+        Error(_) => refuse(mut h, conn, ProtocolClass, "invalid launcher restore reply"),
+    }
 }
 
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {
