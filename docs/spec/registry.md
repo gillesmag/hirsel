@@ -45,7 +45,7 @@ bytes are equal. The wire value is one of:
 | CI workload | `["oidc",issuer,repo_id,workflow,environment]` | A compact JWS ID token from `issuer`, checked under its claim profile (below) |
 
 The first three kinds are **key subjects**. An SSHSIG signature follows OpenSSH
-`PROTOCOL.sshsig` version 1 and is checked by `std.sshsig`. Its namespace is exactly
+`PROTOCOL.sshsig` version 1 and is checked by `ssh.sig` of `hirsel.ai/ssh`. Its namespace is exactly
 `hirsel-intent` and its hash is `sha256` or `sha512`. A signature made under any other
 namespace never verifies, so an SSH authentication signature can never authorize an intent.
 For `sk-ssh-ed25519@openssh.com` the registry verifies the signature over the application
@@ -236,7 +236,7 @@ The scope's spelling selects its channels. There is no reserved list.
   self-certifying scope binds only a grant set whose digest equals its spelling.** Later
   rebinds keep the spelling, as for every scope.
 
-**Forge key-list rules.** Key lists are parsed by `std.ssh_key`.
+**Forge key-list rules.** Key lists are parsed by `ssh.parse_lines` of `hirsel.ai/ssh`.
 
 - Only `ssh-ed25519` and `sk-ssh-ed25519@openssh.com` lines can match. **A line of an RSA, DSA
   or ECDSA type (`ssh-rsa`, `ssh-dss`, `ecdsa-sha2-*`, `sk-ecdsa-*`) or of any other type never

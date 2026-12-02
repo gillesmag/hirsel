@@ -126,7 +126,7 @@ edges = ["hirsel.ai/registry_auth@1", "hirsel.ai/tlog@1", "mcp@1", "search@1", "
 id = "hirsel.ai/registry_auth@1"
 version = "1.0.0"
 source = "member:registry_auth"
-edges = ["std@1"]
+edges = ["hirsel.ai/ssh@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/replay_receive_laws@1"
@@ -157,6 +157,13 @@ id = "hirsel.ai/sqlite@1"
 version = "1.0.0"
 source = "member:sqlite"
 edges = []
+
+[[package]]
+id = "hirsel.ai/ssh@1"
+version = "1.0.0"
+root = "sha256:7396ab47c086292d4f26b194341213e92e2c119cc3aebd2cedf05e0f5a95e5b2"
+source = "git:https://github.com/hirsel-lang/ssh#e60f03ff927421761bc9e528dda0a989f7e6bc2b"
+edges = ["std@1"]
 
 [[package]]
 id = "hirsel.ai/store_archive_tool@1"

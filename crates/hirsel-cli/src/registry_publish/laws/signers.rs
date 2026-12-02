@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-// The OpenSSH 9.6p1 `ed` key of core/std/tests/sshsig.hirsel: its private seed, its public key,
+// The OpenSSH 9.6p1 `ed` key of hirsel-lang/ssh laws.hirsel: its private seed, its public key,
 // `ssh-keygen -l -E sha256`'s fingerprint, and the binary SSHSIG that
 // `ssh-keygen -Y sign -f ed -n file -O hashalg=sha512` made over MSG.
 const ED_SEED: &str = "182e1f66579280b89da5ee31e24365921f882cade437fcca3151f4c002364b91";
@@ -44,7 +44,7 @@ const MLDSA65_SEED_PKCS8: [u8; 22] = [
 // (the OpenSSH key and the agent must reproduce ssh-keygen's signature byte for byte), an sk
 // signature without its flags and counter, a fingerprint other than ssh-keygen's, and a source
 // read from the wrong place. Each proof is then checked by Hirsel's own verifiers
-// (`mldsa65.verify`, `ed25519.verify`, `std.sshsig`) in a compile-time assertion.
+// (`mldsa65.verify`, `ed25519.verify`, `ssh.sig`) in a compile-time assertion.
 #[test]
 fn every_signer_source_signs_an_intent_its_verifier_accepts() {
     let fixture = Fixture::new();
@@ -471,14 +471,14 @@ fn raw_mldsa65(key: String, msg: String, proof: String) {
 }
 
 fn sshsig_by(blob: String, msg: String, proof: String) {
-    let Ok(sig) = std.sshsig.parse(b64(proof)) else {
+    let Ok(sig) = ssh.sig.parse(b64(proof)) else {
         core.fail("proof does not verify")
     }
-    let Ok(verified) = std.sshsig.verify(sig, "hirsel-intent", bytes_of(msg)) else {
+    let Ok(verified) = ssh.sig.verify(sig, "hirsel-intent", bytes_of(msg)) else {
         core.fail("proof does not verify")
     }
     let mut key: Bytes = list.new()
-    let Ok(_) = std.ssh_key.encode(clone(verified.key), mut key) else {
+    let Ok(_) = ssh.encode(clone(verified.key), mut key) else {
         core.fail("proof does not verify")
     }
     if key != b64(blob) {
@@ -561,7 +561,7 @@ struct Held {
     application: Option<&'static str>,
 }
 
-/// The sk-dummy provider's counter (core/std/tests/sshsig.hirsel).
+/// The sk-dummy provider's counter (hirsel-lang/ssh laws.hirsel).
 const SK_COUNTER: u32 = 0x1234_5678;
 
 impl Held {
@@ -713,7 +713,7 @@ impl Fixture {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("hirsel.hcfg"),
-            "pkg_v1.Package(name: \"local/verify\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))])\n",
+            "pkg_v1.Package(name: \"local/verify\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [(\"ssh\", Published(package: \"hirsel.ai/ssh\", major: 1, root: \"sha256:7396ab47c086292d4f26b194341213e92e2c119cc3aebd2cedf05e0f5a95e5b2\", locator: Store, authority: [])), (\"std\", Toolchain(package: \"std\", major: 1, authority: []))])\n",
         )
         .unwrap();
         let mut source = VERIFIERS.to_owned();
