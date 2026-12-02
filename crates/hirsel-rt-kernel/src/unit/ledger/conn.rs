@@ -915,7 +915,7 @@ impl UnitCtx {
         };
         self.remove_connection(Arc::as_ptr(&inbox.0).addr());
         let took = if last {
-            Self::last_release(&inbox.0);
+            inbox.0.owner.publish(Self::last_release(&inbox.0));
             self.own_release(&inbox.0)
         } else {
             Vec::new()
@@ -923,14 +923,13 @@ impl UnitCtx {
         (causes, took)
     }
 
-    fn last_release(c: &Arc<ConnCore>) {
-        let a = named!(
+    fn last_release(c: &Arc<ConnCore>) -> ArrivalRef {
+        named!(
             c.owner,
             ArrivalRef::boxed(Body::LastRelease(c.retained_after_clean(), c.clone())),
             format!("retire:{}", c.label),
             format!("last_release:{}", c.label)
-        );
-        c.owner.publish(a);
+        )
     }
 
     /// Drop a client. The last one closes an unsealed inbox, and retires a
@@ -959,8 +958,20 @@ impl UnitCtx {
             c.owner.publish(a);
         }
         if last {
-            Self::last_release(&cl.0);
-            self.own_release(&cl.0)
+            let notice = Self::last_release(&cl.0);
+            #[cfg(feature = "record")]
+            let takes_now = !self.parking;
+            #[cfg(not(feature = "record"))]
+            let takes_now = true;
+            if takes_now && c.owner.leads_to(&self.port) {
+                // Forward links cannot change. Publish in the same port order
+                // and take through our own notice during this Unit's turn.
+                self.port.publish_arrival(notice, true);
+                self.release_take(Arc::as_ptr(&cl.0).addr())
+            } else {
+                c.owner.publish(notice);
+                self.own_release(&cl.0)
+            }
         } else {
             Vec::new()
         }

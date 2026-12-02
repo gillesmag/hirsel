@@ -197,9 +197,17 @@ impl SchedulerWake {
     /// The port head carries its own arrivals. There is no operation token
     /// to enqueue or capture when the port readies the scheduler.
     pub fn ready_port(&self) {
+        self.publish_port_ready(false);
+    }
+
+    pub(crate) fn publish_port_ready(&self, owner_takes: bool) {
         if self.scheduler() {
             self.port.store(true, Ordering::Release);
-            self.notify();
+            if owner_takes {
+                self.wake_member();
+            } else {
+                self.notify();
+            }
         } else {
             crate::unit::wake_key(self.unit_key());
         }
@@ -315,7 +323,8 @@ fn get_chunk(slot_idx: usize) -> Option<(&'static WaiterChunk, usize)> {
 
 fn get_or_init_chunk(slot_idx: usize) -> (&'static WaiterChunk, usize) {
     let (group, chunk, offset) = chunk_coords(slot_idx);
-    let chunks = WAITERS[group].get_or_init(|| Box::new([const { OnceLock::new() }; CHUNKS_PER_GROUP]));
+    let chunks =
+        WAITERS[group].get_or_init(|| Box::new([const { OnceLock::new() }; CHUNKS_PER_GROUP]));
     let chunk = chunks[chunk].get_or_init(WaiterChunk::new);
     (chunk.as_ref(), offset)
 }

@@ -435,6 +435,11 @@ impl Port {
     }
 
     pub(crate) fn publish(&self, a: ArrivalRef) {
+        self.publish_arrival(a, false);
+    }
+
+    #[inline(always)]
+    fn publish_arrival(&self, a: ArrivalRef, owner_takes: bool) {
         let a = a.into_raw();
         // A parked publisher can see the same head address after a pop and
         // reuse. Links follow the live node at that address.
@@ -479,7 +484,10 @@ impl Port {
                             self.last_waker.store(sender.0, Ordering::Release);
                         }
                         if let Some(wake) = self.wake.bound() {
-                            wake.ready_port();
+                            let takes_here = owner_takes
+                                && sender != crate::unit::UnitKey::NONE
+                                && sender == wake.unit_key();
+                            wake.publish_port_ready(takes_here);
                         }
                     }
                     return;
