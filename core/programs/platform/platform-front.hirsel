@@ -9,6 +9,7 @@ pub type FrontError: send =
     | InvalidName(String)
     | NameTaken(String)
     | InvalidListener(String)
+    | TableFull
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
@@ -72,34 +73,24 @@ fn lower_front_name(name: String) -> String {
 }
 
 fn front_listener_valid(listen: String) -> bool {
-    let endpoint = "//\(listen)"
-    let Ok(parsed) = std.uri.parse(endpoint) else {
-        return false
-    }
-    if parsed.userinfo != None || parsed.path.start != parsed.path.end || parsed.query != None ||
-        parsed.fragment != None {
-        return false
-    }
-    let Some(port) = std.uri.port_number(endpoint, parsed) else {
+    let Ok(addr) = std.net.parse_addr(listen) else {
         return false
     }
     // An unspecified address names no one listener the ingress could dial.
-    port != 0u16 && match parsed.host {
-        Some(Name(span)) => {
-            let host = string.slice(endpoint, span.start, span.end)
-            host != "0.0.0.0" && front_name_valid(host)
-        },
-        Some(Ip6(span)) => match std.net.parse_ip(string.slice(endpoint, span.start, span.end)) {
-            Ok(ip) => ip != std.net.UNSPECIFIED_V6,
-            Error(_) => false,
-        },
-        None => false,
+    addr.port != 0u16 && match addr.ip {
+        V4(0u8, 0u8, 0u8, 0u8) => false,
+        _ => addr.ip != std.net.UNSPECIFIED_V6,
     }
 }
 
-fn check_front(listen: String, front: operator.Front) -> Result[(), FrontError] {
+fn check_front(group: String, listen: String, front: operator.Front) -> Result[(), FrontError] {
     if !front_listener_valid(listen) {
         return Error(InvalidListener(string.from(listen)))
+    }
+    if let Http = front.forward {
+        if !runner.place_key(string.as_bytes(group)) {
+            return Error(InvalidName(string.from(group)))
+        }
     }
     if list.len(front.names) == 0u64 {
         return Error(NoNames)
@@ -116,19 +107,34 @@ fn check_front(listen: String, front: operator.Front) -> Result[(), FrontError] 
     Ok(())
 }
 
+fn edge_feed_row(group: String, listen: String, front: operator.Front, idle_ms: u64) ->
+    runner.EdgeFeedRow {
+    let forward: runner.EdgeFeedForward = match front.forward {
+        Http => EdgeFeedHttp(string.from(group)),
+        Stream => EdgeFeedStream(string.from(listen), int.saturating_mul(idle_ms, 1000000u64)),
+        Turn(lifetime_s) => EdgeFeedTurn(string.from(listen), lifetime_s),
+    }
+    runner.EdgeFeedRow(names: clone(front.names), forward: take forward)
+}
+
 // Check in the same transaction that claims the group's name and inserts its row.
-fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Option[
+fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: String, front: Option[
     operator.Front]) -> Result[(), Refused] {
     let Some(f) = view front else {
         return Ok(())
     }
-    check_front(listen, f) ?=> |e| FrontConfig(take e)
+    check_front(group, listen, f) ?=> |e| FrontConfig(take e)
     let mut proposed: Map[String, ()] = map.new()
     for name in f.names {
         map.insert(mut proposed, lower_front_name(name), ())
     }
+    let idle_ms = match st(store.fetch(tx, t.config, 0u64))? {
+        Some(cfg) => cfg.idle_ms,
+        None => 60000u64,
+    }
+    let mut edge_rows: List[runner.EdgeFeedRow] = list.new()
     let mut rows = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
-    while let Some((_, g)) = st(store.next_in(tx, mut rows))? {
+    while let Some((other_name, g)) = st(store.next_in(tx, mut rows))? {
         if let Some(other) = g.front {
             for name in other.names {
                 let lower = lower_front_name(name)
@@ -136,9 +142,66 @@ fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Opti
                     return Error(FrontConfig(NameTaken(take lower)))
                 }
             }
+            if is_none(g.retiring) && is_none(g.class) && other_name != group {
+                list.push(mut edge_rows, edge_feed_row(other_name, g.listen, other, idle_ms))
+            }
         }
     }
+    list.push(mut edge_rows, edge_feed_row(group, listen, f, idle_ms))
+    let Some(_) = runner.encode_edge_routes(edge_rows) else {
+        return Error(FrontConfig(TableFull))
+    }
     Ok(())
+}
+
+// The encoded edge routing table for the current catalog snapshot, or None if the catalog
+// cannot be read.
+fn edge_routes_bytes(h: Host) -> Option[Bytes] waits {
+    let Ok(routes) = routing_table(h) else {
+        return None
+    }
+    let mut rows: List[runner.EdgeFeedRow] = list.new()
+    for route in routes {
+        if let Some(f) = route.front {
+            list.push(mut rows, edge_feed_row(route.group, route.listen, f, h.policy.idle_ms))
+        }
+    }
+    runner.encode_edge_routes(rows)
+}
+
+// Ends a host turn (see `synced`) and, when the turn committed, sends the edge routing
+// table if the commit changed it.
+fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
+    let committed = !is_none(h.unsynced)
+    match synced(mut h) {
+        Ok(()) => {
+            let mut reqs = take out
+            if committed {
+                sync_edge_routes(mut h, false, mut reqs)
+            }
+            take reqs
+        },
+        Error(_) => list.new(),
+    }
+}
+
+// Send the whole edge routing table to the launcher after every `Inventory` (`force: true`)
+// and after any catalog commit that changes `routing_table`.
+fn sync_edge_routes(mut h: Host, force: bool, mut out: List[launcher.Request]) waits {
+    if !force && !h.binds_sent {
+        return
+    }
+    let Some(take table) = edge_routes_bytes(h) else {
+        return
+    }
+    let changed = match h.routes_sent {
+        Some(prev) => prev != table,
+        None => true,
+    }
+    if force || changed {
+        h.routes_sent = Some(clone(table))
+        list.push(mut out, EdgeRoutes(take table))
+    }
 }
 
 // The Front asks about a key under which no Place is live (launch.md "Place routes"). A

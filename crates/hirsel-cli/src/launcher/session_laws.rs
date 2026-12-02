@@ -270,6 +270,10 @@ fn session_vectors() {
             Request::StartLink("a".into(), 2, 3, vec![0xaa]),
             "1600000001000000610200000000000000030000000000000001000000aa".into(),
         ),
+        (
+            Request::EdgeRoutes(vec![1, 2]),
+            "17000000020000000102".into(),
+        ),
     ];
     let events = [
         (

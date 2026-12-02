@@ -81,6 +81,7 @@ fn add_group_turn[E: inert](mut h: Host, spec: NewGroup, restore: Option[(store.
     let g = decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, bind_request(spec.name, g))
+    sync_edge_routes(mut h, false, mut out)
     Ok(take out)
 }
 
@@ -116,7 +117,9 @@ fn remove_turn[E: inert](mut h: Host, name: String, disposition: Disposition, en
         })
     }
     let (g, gone) = decided(mut h, take made)?
-    Ok(removed_requests(mut h, name, g, gone))
+    let mut out = removed_requests(mut h, name, g, gone)
+    sync_edge_routes(mut h, false, mut out)
+    Ok(take out)
 }
 
 // Removes a Clean group's rows at once, or marks a Dirty one retiring, in the caller's
@@ -193,7 +196,7 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
     if let Some(_) = st(store.fetch(tx, t.deleting, spec.name))? {
         return Error(Retiring)
     }
-    check_front_registration(tx, t, spec.listen, spec.front)?
+    check_front_registration(tx, t, spec.name, spec.listen, spec.front)?
     let mut u = usage_of(tx, t, spec.tenant)?
     if let Some(q) = quota_of(tx, t, spec.tenant)? {
         if u.groups >= q.groups {
@@ -410,8 +413,8 @@ fn hold_certs(mut h: Host) waits {
     let spec = NewGroup(name: string.from(CERTS_GROUP), tenant: "host", workdir: ".",
         author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
         assembly: certs_assembly(), activation: 0u64, args: list.new(), record: None)
-    let _ = add_group_turn(mut h, spec, None, None, (), fn(mut tx: store.Tx, unused: ()) ->
-        Result[(), store.Error] {
+    let _ = add_group_turn(mut h, spec, None, None, (), fn(mut tx: store.Tx, unused: ()) -> Result[
+        (), store.Error] {
         Ok(())
     })
 }

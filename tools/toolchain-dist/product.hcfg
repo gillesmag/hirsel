@@ -66,6 +66,8 @@ product_v1.Product(
                 Net(UnixConnect(label: "ctl", path: "{launcher}")),
                 Net(UnixListen(label: "ctl", path: "{operator}")),
                 Net(UnixListen(label: "ctl", path: "fleet-link.sock")),
+                Net(Connect(cidr: "127.0.0.0/8", first_port: 1, last_port: 65535)),
+                Net(Connect(cidr: "::1/128", first_port: 1, last_port: 65535)),
                 Dir("{cwd}/catalog"),
             ],
         )),

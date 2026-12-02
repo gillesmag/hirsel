@@ -782,6 +782,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         binds(h, mut out)
         h.binds_sent = true
     }
+    sync_edge_routes(mut h, true, mut out)
     h.collecting = Unfenced
     let mut names: List[String] = list.new()
     for (name, _) in h.vol {

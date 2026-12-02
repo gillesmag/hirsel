@@ -9,6 +9,73 @@
 // Port 80 parks idle connections with no head buffer, grows the request head buffer on
 // demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
 // else to https.
+/// The largest encoded edge routes table (docs/spec/launch.md "The edge feed").
+pub const EDGE_ROUTES_MAX: u64 = 262144u64
+
+/// How one catalog group's `front` is carried on the edge routes feed.
+pub type EdgeFeedForward: codec + send =
+    EdgeFeedHttp(String)
+    | EdgeFeedStream(String, u64)
+    | EdgeFeedTurn(String, u32)
+
+/// One catalog group's `front` in the edge routes table.
+pub type EdgeFeedRow: codec + send {
+    names: List[String],
+    forward: EdgeFeedForward,
+}
+
+/// Encode `rows` for the edge feed, or None when the encoded table exceeds `EDGE_ROUTES_MAX`.
+pub fn encode_edge_routes(rows: List[EdgeFeedRow]) -> Option[Bytes] {
+    let codec: std.codec.Codec[List[EdgeFeedRow]] = std.codec.of()
+    let mut out: Bytes = list.new()
+    if let Error(_) = std.codec.encode(codec, mut out, rows) {
+        return None
+    }
+    if list.len(out) > EDGE_ROUTES_MAX {
+        return None
+    }
+    Some(take out)
+}
+
+/// Decode one edge routes table from the launcher control stream into `EdgeRoute`s.
+/// Returns None for an oversized, malformed, or unaddressable table.
+pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
+    if list.len(raw) > EDGE_ROUTES_MAX {
+        return None
+    }
+    let codec: std.codec.Codec[List[EdgeFeedRow]] = std.codec.of()
+    let Ok(rows) = std.codec.decode(codec, raw) else {
+        return None
+    }
+    let mut routes: List[EdgeRoute] = list.with_capacity(list.len(rows))
+    for row in rows {
+        let forward: EdgeForward = match row.forward {
+            EdgeFeedHttp(key) => {
+                let key_bytes = string.as_bytes(key)
+                if !place_key(key_bytes) {
+                    return None
+                }
+                EdgeHttp(clone(key_bytes))
+            },
+            EdgeFeedStream(listen, idle_ns) => {
+                let Ok(addr) = std.net.parse_addr(listen) else {
+                    return None
+                }
+                EdgeStream(addr, idle_ns)
+            },
+            EdgeFeedTurn(listen, lifetime_s) => {
+                let Ok(addr) = std.net.parse_addr(listen) else {
+                    return None
+                }
+                let lifetime: u64 = int.widen(lifetime_s)
+                EdgeStream(addr, lifetime * 1000000000u64)
+            },
+        }
+        list.push(mut routes, EdgeRoute(names: clone(row.names), forward: take forward))
+    }
+    Some(take routes)
+}
+
 /// How the edge forwards a name: into the Front of the group whose Place key is the
 /// bytes, or as a plaintext stream to a loopback stream listener, idle for at most the
 /// nanoseconds before the relay closes.

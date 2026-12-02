@@ -25,6 +25,7 @@ use hirsel_core_net::ingress::{
 const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
 const FOUND: u8 = 3;
+const ROUTES: u8 = 4;
 /// Wire owners the ingress funds for one group. The Place holds its own session limit
 /// and refuses an open past it.
 pub(super) const GROUP_OWNERS: u64 = 256;
@@ -68,6 +69,9 @@ pub(crate) struct Ingress {
     due: Option<Instant>,
     delay: Duration,
     next_transfer: u64,
+    /// The latest edge routing table from the catalog host and its monotonic serial.
+    routes: Option<(u64, Vec<u8>)>,
+    next_routes_serial: u64,
 }
 
 impl Ingress {
@@ -87,6 +91,8 @@ impl Ingress {
             due: Some(Instant::now()),
             delay: Duration::ZERO,
             next_transfer: 1,
+            routes: None,
+            next_routes_serial: 1,
         }
     }
 
@@ -214,6 +220,17 @@ impl Ingress {
         }
     }
 
+    /// Keep the catalog's latest edge routing table under a raised serial and order
+    /// `Routes(4, serial, table)` to a running ingress.
+    pub(super) fn set_routes(&mut self, table: Vec<u8>) {
+        let serial = self.next_routes_serial;
+        self.next_routes_serial += 1;
+        if let Some(running) = self.running.as_mut().filter(|r| r.confirmed) {
+            running.routes(serial, &table);
+        }
+        self.routes = Some((serial, table));
+    }
+
     /// One launcher turn. Returns true when the ingress was lost on this turn: every
     /// transfer it held is gone, and a new ingress is due.
     pub(super) fn turn(
@@ -230,6 +247,9 @@ impl Ingress {
                         running.confirmed = true;
                         running.rights.set(NONE)?;
                         self.delay = Duration::ZERO;
+                        if let Some((serial, table)) = &self.routes {
+                            running.routes(*serial, table);
+                        }
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                     Err(_) => lost = true,
@@ -287,6 +307,14 @@ impl Ingress {
 }
 
 impl Running {
+    fn routes(&mut self, serial: u64, table: &[u8]) {
+        let mut order = Vec::with_capacity(9 + table.len());
+        order.push(ROUTES);
+        order.extend_from_slice(&serial.to_le_bytes());
+        order.extend_from_slice(table);
+        self.order(&order);
+    }
+
     fn order(&mut self, body: &[u8]) {
         self.control
             .output

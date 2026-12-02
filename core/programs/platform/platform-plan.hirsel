@@ -430,7 +430,8 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             if generation != target.generation {
                 return Error(Exists)
             }
-            check_front_registration(tx, call_env.5, call_env.3 .listen, call_env.3 .front)?
+            check_front_registration(tx, call_env.5, call_env.3 .name, call_env.3 .listen,
+                call_env.3 .front)?
             let mut u = usage_of(tx, call_env.5, call_env.3 .tenant)?
             if let Some(q) = quota_of(tx, call_env.5, call_env.3 .tenant)? {
                 if u.groups >= q.groups {

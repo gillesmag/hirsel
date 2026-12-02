@@ -298,3 +298,51 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     let _ = task.join(take answering)
     Ok(())
 }
+
+// Builds the fixture edge certificate set for `edge_feed_follows_catalog`: fixture CA rows
+// for web.test, web2.test and stream.test (until A8b wires `certs@1` rows into the ingress).
+fn fixture_edge_certs(c: Clock, r: Random) -> Option[std.https.Server] {
+    let mut raw: Bytes = list.with_capacity(32)
+    host.random(r, mut raw)
+    let Ok(take kek) = secret.seal(take raw, "wrap") else {
+        return None
+    }
+    let v = provide.random(9049)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let Ok(take ca_key) = secret.sign_key(P256, v, "sign(p256)", mut ca_public) else {
+        return None
+    }
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("edge fixture CA"))
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1, key: secret.share(kek)))
+    let certs = std.https.edge(take keks)
+    let now_ns = host.wall_ms(c) * 1000000u64
+    let mut serial = 2u64
+    for name in["web.test", "web2.test", "stream.test"] {
+        let Some(take made) = row(kek, issuer, v, serial, name) else {
+            return None
+        }
+        if let Error(_) = std.https.install(certs, take made, r, now_ns) {
+            return None
+        }
+        serial += 1u64
+    }
+    Some(take certs)
+}
+
+// Production platform_main paired with fixture TLS certificates on its `ingress` arm, for
+// `edge_feed_follows_catalog` in tools/tests/ingress_front.py.
+pub fn host(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Result[(),
+    Exit] waits {
+    if args.get(argv, 0u64) == Some("ingress") && args.len(argv) == 1u64 {
+        let Some(take certs) = fixture_edge_certs(c, r) else {
+            return Error(Exit(status: 75u8))
+        }
+        return match runner.serve_ingress_with(tasks, c, n, r, take certs) {
+            Ok(_) => Ok(()),
+            Error(_) => Error(Exit(status: 75u8)),
+        }
+    }
+    platform.platform_main.main(d, c, r, tasks, n, argv)
+}

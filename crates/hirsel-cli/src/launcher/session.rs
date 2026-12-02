@@ -189,6 +189,9 @@ pub(crate) struct Origin {
     pub(crate) permit_attempt: Vec<u8>,
 }
 
+/// The largest encoded edge routing table accepted on the control session (launch.md "The edge feed").
+pub(crate) const EDGE_ROUTES_MAX: usize = 262_144;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
     Hello,
@@ -220,6 +223,8 @@ pub(crate) enum Request {
     /// with this roster row (fleet.md FLT-10). A helper of another incarnation is ended
     /// first; one of this incarnation is left running.
     StartLink(String, u64, u64, Vec<u8>),
+    /// The whole edge routing table from the catalog (launch.md "The edge feed").
+    EdgeRoutes(Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -691,6 +696,15 @@ session_wire!(Request, "request tag", w, r;
         w.u64(*incarnation);
         w.bytes(roster);
     } => Self::StartLink(r.string()?, r.u64()?, r.u64()?, r.bytes()?),
+    23 => EdgeRoutes(table) {
+        w.bytes(table);
+    } => {
+        let table = r.bytes()?;
+        if table.len() > EDGE_ROUTES_MAX {
+            return Err(malformed("edge routes table too large"));
+        }
+        Self::EdgeRoutes(table)
+    },
 );
 
 impl Wire for End {

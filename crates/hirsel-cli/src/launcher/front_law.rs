@@ -289,3 +289,131 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
         assert_eq!(fs::read_to_string(work.join("attached")).unwrap(), "2 g");
     }
 }
+
+/// A stand-in ingress that records every control order (kind, word, body) it receives to
+/// `orders.log`, answers Attach with Attached, and exits after seeing `exit_after` orders
+/// on its first run (writing its PID to `pids.log`).
+const ROUTES_INGRESS: &str = r#"#!/usr/bin/env python3
+import os, socket, struct
+_, rights, control = os.environ["HIRSEL_INGRESS"].split(":")
+rights = socket.socket(fileno=int(rights))
+control = socket.socket(fileno=int(control))
+challenge = rights.recv(64)
+rights.send(b"\x01\x03" + challenge[2:])
+with open("pids.log", "a") as f:
+    f.write(f"{os.getpid()}\n")
+run = len(open("pids.log").read().splitlines())
+seen = 0
+while True:
+    head = control.recv(4, socket.MSG_WAITALL)
+    if len(head) < 4:
+        break
+    size = struct.unpack("<I", head)[0]
+    order = control.recv(size, socket.MSG_WAITALL)
+    kind = order[0]
+    word = struct.unpack("<Q", order[1:9])[0]
+    rest = order[9:]
+    if kind == 1:
+        _, fds, _, _ = socket.recv_fds(rights, 64, 4)
+        for fd in fds:
+            os.close(fd)
+        control.sendall(struct.pack("<IBQ", 9, 1, word))
+    with open("orders.log", "a") as f:
+        f.write(f"run={run} kind={kind} word={word} hex={rest.hex()}\n")
+    seen += 1
+    if run == 1 and seen >= 2:
+        break
+"#;
+
+/// The launcher keeps the latest edge routes table under a raised serial, sends
+/// `Routes(4, serial, table)` to a running ingress at each update, and on an ingress
+/// restart sends its kept table after the challenge and before any `Attach` with no
+/// request from the catalog host (docs/spec/launch.md "The edge feed").
+#[test]
+fn edge_routes_reach_ingress_before_attach_and_across_restart() {
+    let mut rig = rig(&["cat opened >&4\nexec sleep 60"]);
+    let work = rig.work();
+    let _address = rig.bind();
+    let mut opened = Vec::new();
+    let ready = PlaceReady {
+        version: 0,
+        store_hi: 0,
+        store_lo: 0,
+        release: vec![4; 32],
+        ready_ns: 1,
+        read: Vec::new(),
+    };
+    write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
+    fs::write(work.join("opened"), opened).unwrap();
+    let ingress = work.join("ingress");
+    fs::write(&ingress, ROUTES_INGRESS).unwrap();
+    fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervise_ingress(ingress, work.clone(), None);
+
+    let read_orders = |work: &Path| {
+        fs::read_to_string(work.join("orders.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+
+    // Wait for run 1 to confirm, then send two EdgeRoutes tables.
+    let end = Instant::now() + Duration::from_secs(10);
+    while fs::read_to_string(work.join("pids.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+        < 1
+    {
+        assert!(Instant::now() < end, "run 1 ingress did not start");
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    rig.ask(Request::EdgeRoutes(vec![0xaa, 0xbb]));
+    rig.ask(Request::EdgeRoutes(vec![0xcc, 0xdd, 0xee]));
+    while read_orders(&work).len() < 2 {
+        assert!(
+            Instant::now() < end,
+            "run 1 did not receive both Routes orders"
+        );
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    let first = read_orders(&work);
+    assert_eq!(
+        first,
+        vec![
+            "run=1 kind=4 word=1 hex=aabb",
+            "run=1 kind=4 word=2 hex=ccddee",
+        ]
+    );
+
+    // Run 1 exits after its 2nd order. Start a selected+accepted serving child BEFORE run 2
+    // confirms so run 2 has both a kept routes table and a pending Attach.
+    let child = serving(1);
+    rig.ask(launch(0, &work, Mode::Serving(1, serve(0, None))));
+    rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &child))
+    });
+    rig.ask(Request::SelectServing(child.clone(), 1));
+    rig.ask(Request::Command(child, HostCommand::StoreAccepted));
+
+    // With NO new EdgeRoutes request from the catalog host, run 2 must receive
+    // Routes(4, 2, ccddee) BEFORE Attach(1, ...).
+    while read_orders(&work).len() < 4 {
+        assert!(
+            Instant::now() < end,
+            "run 2 did not receive kept Routes and Attach: {:?}",
+            read_orders(&work)
+        );
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    let all = read_orders(&work);
+    assert_eq!(all[2], "run=2 kind=4 word=2 hex=ccddee");
+    assert!(
+        all[3].starts_with("run=2 kind=1 "),
+        "expected Attach after Routes on restart, got {:?}",
+        all
+    );
+}

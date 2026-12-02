@@ -144,6 +144,13 @@ impl ChildSupervisor {
         }
     }
 
+    /// Keep the catalog's latest edge routing table and relay it to the ingress.
+    pub(in crate::launcher) fn set_edge_routes(&mut self, table: Vec<u8>) {
+        if let Some(ingress) = &mut self.fronts.ingress {
+            ingress.set_routes(table);
+        }
+    }
+
     /// The group stops accepting: its listener retires or closes.
     pub(super) fn withdraw_front(&mut self, group: &Group) {
         if let Some(held) = self.fronts.accepting.get_mut(group)

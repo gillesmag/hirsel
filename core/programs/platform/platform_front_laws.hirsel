@@ -74,6 +74,117 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+fn edge_routes_in(reqs: List[launcher.Request], from: u64) -> List[Bytes] {
+    let mut found: List[Bytes] = list.new()
+    for i in from .. list.len(reqs) {
+        if let EdgeRoutes(table) = reqs[i] {
+            list.push(mut found, clone(table))
+        }
+    }
+    take found
+}
+
+// launch.md "The edge feed" (A8a): the catalog host sends the whole routes table after
+// every Inventory and after every commit that changes `routing_table` (and never on a
+// `front: None` commit), refuses an unkeyed Http group `InvalidName`, and refuses a
+// `front` write that would pass 262,144 bytes `TableFull`.
+@test
+fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    // Inventory sent one initial empty routes table.
+    let initial = edge_routes_in(r.asked, 0u64)
+    expect(list.len(initial) == 1u64, "A8a: Inventory did not send the initial edge routes table")
+    let Some(decoded_initial) = runner.decode_edge_routes(initial[0u64]) else {
+        fail("A8a: initial edge routes table did not decode")
+    }
+    expect(list.len(decoded_initial) == 0u64, "A8a: initial edge routes table was not empty")
+    // Unkeyed Http group name (contains a space, outside Place key alphabet) is refused
+    // InvalidName; a Stream group with the same name is accepted.
+    let bad_http = group_with_front("bad name", "127.0.0.1:8081", front_with("bad.example", Http))
+    let Error(FrontConfig(InvalidName(named))) = add_group(mut r.h, bad_http) else {
+        fail("A8a: Http front on a non-Place-key group name was not refused InvalidName")
+    }
+    expect(named == "bad name", "A8a: InvalidName did not report the group name")
+    let mark0 = list.len(r.asked)
+    let ok_stream = group_with_front("bad name", "127.0.0.1:8081", front_with("stream.example",
+        Stream))
+    let stream_reqs = must(add_group(mut r.h, ok_stream),
+        "A8a: Stream front on a non-Place-key group name was refused")
+    pump(mut r, take stream_reqs)
+    let after_stream = edge_routes_in(r.asked, mark0)
+    expect(list.len(after_stream) == 1u64, "A8a: adding a Stream front did not send EdgeRoutes")
+    let Some(r1) = runner.decode_edge_routes(after_stream[0u64]) else {
+        fail("A8a: Stream table did not decode")
+    }
+    expect(list.len(r1) == 1u64 && r1[0u64].names[0u64] == "stream.example",
+        "A8a: Stream route missing from EdgeRoutes")
+    // Adding a `front: None` group commits without sending a redundant EdgeRoutes.
+    let mark1 = list.len(r.asked)
+    add(mut r, "plain", "t")
+    expect(list.len(edge_routes_in(r.asked, mark1)) == 0u64,
+        "A8a: adding a front:None group sent a spurious EdgeRoutes")
+    // Adding an Http group and a Turn group each send updated EdgeRoutes with exact targets.
+    let mark2 = list.len(r.asked)
+    let web = group_with_front("web", "127.0.0.1:8082", front_with("web.example", Http))
+    let reqs1 = must(add_group(mut r.h, web), "A8a: valid Http group refused")
+    pump(mut r, take reqs1)
+    let turn = group_with_front("turn", "127.0.0.1:5349", front_with("turn.example", Turn(3600u32)))
+    let reqs2 = must(add_group(mut r.h, turn), "A8a: valid Turn group refused")
+    pump(mut r, take reqs2)
+    let after_both = edge_routes_in(r.asked, mark2)
+    expect(list.len(after_both) == 2u64, "A8a: Http and Turn adds did not each send EdgeRoutes")
+    let Some(r3) = runner.decode_edge_routes(after_both[1u64]) else {
+        fail("A8a: combined table did not decode")
+    }
+    expect(list.len(r3) == 3u64, "A8a: combined table did not hold all three routes")
+    let mut saw_turn_ns = false
+    let mut saw_web_key = false
+    for route in r3 {
+        match route.forward {
+            EdgeHttp(key) if key == b"web" => {
+                saw_web_key = true
+            },
+            EdgeStream(_, ns) if ns == 3600000000000u64 => {
+                saw_turn_ns = true
+            },
+            _ => (),
+        }
+    }
+    expect(saw_web_key && saw_turn_ns, "A8a: decoded routes did not preserve Http key and Turn ns")
+    // A front write that would pass 262,144 bytes is refused TableFull.
+    let mut huge_names: List[String] = list.new()
+    for i in 0u64 .. 4500u64 {
+        let mut s = string.from("name-")
+        string.push_u64(mut s, i)
+        string.push(mut s, ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")
+        list.push(mut huge_names, take s)
+    }
+    let huge = group_with_front("huge", "127.0.0.1:8089", operator.Front(names: take huge_names,
+        forward: Http))
+    let Error(FrontConfig(TableFull)) = add_group(mut r.h, huge) else {
+        fail("A8a: oversized front table was not refused TableFull")
+    }
+    // Removing a front group sends an updated EdgeRoutes without it.
+    let mark3 = list.len(r.asked)
+    let reqs3 = must(remove(mut r.h, "web", Delete), "A8a: remove web failed")
+    pump(mut r, take reqs3)
+    let after_rm = edge_routes_in(r.asked, mark3)
+    expect(list.len(after_rm) == 1u64, "A8a: removing a front group did not send EdgeRoutes")
+    let Some(r4) = runner.decode_edge_routes(after_rm[0u64]) else {
+        fail("A8a: post-remove table did not decode")
+    }
+    expect(list.len(r4) == 2u64, "A8a: removed group stayed in EdgeRoutes")
+    // Host restart: the new session's Inventory sends the persisted table again.
+    let reopened = restart(take r, 4u64)
+    let after_restart = edge_routes_in(reopened.asked, 0u64)
+    expect(list.len(after_restart) == 1u64, "A8a: restart Inventory did not re-send EdgeRoutes")
+    let Some(r5) = runner.decode_edge_routes(after_restart[0u64]) else {
+        fail("A8a: restarted table did not decode")
+    }
+    expect(list.len(r5) == 2u64, "A8a: restarted table did not match catalog")
+    Ok(())
+}
+
 type EdgeLawClient: send {
     n: Net,
     address: Addr,

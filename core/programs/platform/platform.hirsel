@@ -381,6 +381,8 @@ pub opaque type Host {
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     link: LinkState,
+    // The last encoded edge routing table sent to the launcher in this process.
+    routes_sent: Option[Bytes],
 }
 
 fn put_due(k: DueKey, out: std.codec.KeySink) {
@@ -440,13 +442,6 @@ fn synced(mut h: Host) -> Result[(), Refused] waits {
     }
 }
 
-fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
-    match synced(mut h) {
-        Ok(()) => take out,
-        Error(_) => list.new(),
-    }
-}
-
 fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refused] waits {
     synced(mut h)?
     take r
@@ -476,7 +471,7 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
         outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
         desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64),
-        link: link_idle())
+        link: link_idle(), routes_sent: None)
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?

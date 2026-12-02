@@ -375,6 +375,9 @@ pub type Request: codec + send =
     // incarnation, with the enrolled seed's roster row (fleet.md FLT-10). The launcher ends a
     // helper of another incarnation first and leaves one of this incarnation running.
     | StartLink(String, u64, u64, Bytes)
+    // The whole edge routing table from the catalog (launch.md "The edge feed"), encoded as
+    // `runner.encode_edge_routes`.
+    | EdgeRoutes(Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -468,7 +471,10 @@ pub fn role_of(m: Mode) -> Role {
     }
 }
 
-pub type RequestDecodeError = MalformedRequest(std.codec.DecodeError) | MoveEnvelopeTooLarge(u64)
+pub type RequestDecodeError =
+    MalformedRequest(std.codec.DecodeError)
+    | MoveEnvelopeTooLarge(u64)
+    | EdgeRoutesTooLarge(u64)
 
 pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     let codec: std.codec.Codec[Request] = std.codec.of()
@@ -481,6 +487,11 @@ pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
         }
         if size > MAX_MOVE_ENVELOPE {
             return Error(MoveEnvelopeTooLarge(size))
+        }
+    } else if let EdgeRoutes(table) = request {
+        let size = list.len(table)
+        if size > runner.EDGE_ROUTES_MAX {
+            return Error(EdgeRoutesTooLarge(size))
         }
     }
     Ok(take request)
@@ -881,6 +892,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         PlaceFound(_, _) => (),
         // A test reads the start from the requests it returned and answers `LinkEnded`.
         StartLink(_, _, _, _) => (),
+        EdgeRoutes(_) => (),
     }
     take out
 }

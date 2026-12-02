@@ -548,6 +548,7 @@ impl<I: Images> Launcher<I> {
                     .start(&self.poll, &listen, node, incarnation, &roster);
                 self.session.extend(failed);
             }
+            Request::EdgeRoutes(table) => self.supervisor.set_edge_routes(table),
         }
     }
 
