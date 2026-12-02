@@ -18,6 +18,8 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `link/kit/aarch64-apple-ios*/*.tbd` | link-only text stubs generated from Hirsel's iOS symbol allowlists | Hirsel |
 | `core-packages/*` | the core and std package images and the Store source archive | Hirsel |
 | `libexec/hirsel/pin_reader` | the Hirsel offline pin reader, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/pack_host` | the dedicated serving entry of the compiler's runtime and pack loader crates | Hirsel |
+| `hirsel-host.json` | the host payload inventory and shared-library floor | Hirsel |
 | `libexec/hirsel/fleet_sim` | the Hirsel Fleet simulator, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_control` | the Hirsel Fleet controller, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_ask` | the Hirsel Fleet operator client, linked with the shipped runtime archive | Hirsel |
@@ -28,6 +30,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_desk` | the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/store_control` | the Runner's cold cutover Store owner, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_retain` | the permitted Store publication receiver and statically linked Hirsel Store entry | Hirsel |
 | `libexec/hirsel/prof` | the profiler `hirsel prof` runs, which alone reads and writes SQLite profiles | Hirsel; the Rust standard library; crates linked into `libexec/hirsel/prof`, below |
 | `libexec/hirsel/.hirsel-debug/*.debug` | detached debug information for the platform executables | Hirsel |
@@ -2883,6 +2886,14 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "path": "libexec/hirsel/pin_reader"
   },
   {
+   "contents": "the dedicated serving entry of the compiler's runtime and pack loader crates",
+   "path": "libexec/hirsel/pack_host"
+  },
+  {
+   "contents": "the host payload inventory and shared-library floor",
+   "path": "hirsel-host.json"
+  },
+  {
    "contents": "the Hirsel Fleet simulator, linked with the shipped runtime archive",
    "path": "libexec/hirsel/fleet_sim"
   },
@@ -2921,6 +2932,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive",
    "path": "libexec/hirsel/store_desk"
+  },
+  {
+   "contents": "the Runner's cold cutover Store owner, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/store_control"
   },
   {
    "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry",
