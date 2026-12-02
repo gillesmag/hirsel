@@ -120,45 +120,7 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
         call.signature = map.signature(call.signature);
         match &mut call.callee {
             Callee::Direct(f) => *f = map.function(*f),
-            Callee::Runtime(op) => match op {
-                RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } => {
-                    *x = map.ty(*x);
-                    *r = map.ty(*r);
-                }
-                RtOp::DataDecode {
-                    witness,
-                    bytes,
-                    output,
-                } => {
-                    *witness = map.ty(*witness);
-                    *bytes = map.ty(*bytes);
-                    *output = map.ty(*output);
-                }
-                RtOp::Join { r } | RtOp::TryJoin { r } => *r = map.ty(*r),
-                RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => *view = map.ty(*view),
-                RtOp::ByteCapacity { carrier } => *carrier = map.ty(*carrier),
-                RtOp::ChannelNew { item }
-                | RtOp::HeldNew { item }
-                | RtOp::HeldTake { item }
-                | RtOp::ResourceOrigin { item }
-                | RtOp::ConnNew { item }
-                | RtOp::ConnSend { item }
-                | RtOp::ConnTrySend { item }
-                | RtOp::ConnReceive { item }
-                | RtOp::ConnTryReceive { item }
-                | RtOp::ConnReceiveUntil { item }
-                | RtOp::Send { item }
-                | RtOp::TrySend { item }
-                | RtOp::Receive { item }
-                | RtOp::ReceiveUntil { item }
-                | RtOp::TryReceive { item }
-                | RtOp::LatestNew { item }
-                | RtOp::SharedNew { item }
-                | RtOp::SharedRelease { item } => *item = map.ty(*item),
-                _ => {
-                    op.map_binding_types(|ty| map.ty(ty));
-                }
-            },
+            Callee::Runtime(op) => op.map_types(|ty| map.ty(ty)),
             Callee::Indirect(_) | Callee::PackExport(_) => {}
         }
     }

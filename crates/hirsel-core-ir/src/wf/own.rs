@@ -97,6 +97,8 @@ pub(super) enum Act {
     ReadPacket(ValueId),
     Drop(AddressId),
     Write(AddressId),
+    /// A successful call initialized its entire result destination.
+    ResultWrite(AddressId),
     Invalidate(AddressId),
     /// A copy/move into `dest` from `from`: propagates an active local borrow.
     CopyToDest(AddressId),
@@ -327,7 +329,7 @@ impl Own<'_> {
                 }
             }
             Act::Invalidate(a) => self.invalidate(now, &self.rewrites[a.index()], seen),
-            Act::Write(a) => {
+            Act::Write(a) | Act::ResultWrite(a) => {
                 self.invalidate(now, &self.rewrites[a.index()], seen);
                 // Any non-`store` write (copy/move/set_case/mut-arg/partial store) that may
                 // touch a drop-flag slot invalidates its tracked value and marks its reads stale.
@@ -350,14 +352,18 @@ impl Own<'_> {
                 } else {
                     &self.n.addrs[a.index()]
                 };
-                if let [r] = places.as_slice()
-                    && !r.cut
-                {
-                    if self.has_dest && r.root == self.slots && r.steps.is_empty() {
+                if let [r] = places.as_slice() {
+                    if !r.cut && self.has_dest && r.root == self.slots && r.steps.is_empty() {
                         now[self.dest_escaped] = 0;
                     }
                     for &q in &self.hits[a.index()] {
-                        if covers(m, self.b, r, &self.tracked[q]) {
+                        // A returnable frame reuses typed result homes. A whole
+                        // result replaces the previous loan at that exact home.
+                        let target = &self.tracked[q];
+                        let same_home = matches!(act, Act::ResultWrite(_))
+                            && matches!(r.steps.as_slice(), [.., (3, _, _), (5, _, _)])
+                            && r == target;
+                        if same_home || covers(m, self.b, r, target) {
                             now[self.derived + q] = 0;
                             self.end(now, q);
                             self.mark(now, q, begun, true);

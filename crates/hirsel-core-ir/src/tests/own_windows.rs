@@ -235,3 +235,60 @@ fn f1 = n1 g1 extern
     let err = wf::module(&load("shared", &body("v2"))).unwrap_err();
     assert!(err.contains("a2: a mut place overlaps"), "{err}");
 }
+
+/// A returnable wait reuses one record home for successive view results.
+/// A new result replaces the stale view only if it covers the old home.
+#[test]
+fn replacing_a_frame_view_ends_its_old_borrow() {
+    let source = |replacement: &str| {
+        format!(
+            r#"core v1
+type t0 = own "p@0/m/Row" {{ a: u64, b: u64, c: u64 }}
+sig g0 = (&mut t0, &view t0, ptr) -> ()
+sig g1 = (&view t0) -> () dest view t0 in (0)
+sig g2 = (&mut t0) -> ()
+inst n0 = p@0/m/resume [] []
+inst n1 = p@0/m/lend [] []
+inst n2 = p@0/m/update [] []
+fn f0 = n0 g0 {{
+  addr a0 = v0 : t0
+  addr a1 = v1 : t0
+  addr a2 = v2 byte v3 : u8
+  addr a3 = v4 : t0
+  addr a4 = a3 field 0 : u64
+  addr a5 = v2 byte v6 : t0
+b0(v0: ptr, v1: ptr, v2: ptr):
+  v3: u64 = const 2304
+  address a2
+  v4: ptr = pointer a2
+  v6: u64 = const 2312
+  address a0
+  address a1
+  address a3
+  address a4
+  address a5
+  call f1 g1 (&a3, &a0)
+  {replacement}
+  call f2 g2 (&a0)
+  v5: u64 = read a4
+  return
+}}
+fn f1 = n1 g1 extern
+fn f2 = n2 g2 extern
+"#
+        )
+    };
+    wf::module(&load("replacement", &source("call f1 g1 (&a3, &a1)"))).unwrap();
+    for partial in [
+        "",
+        "call f1 g1 (&a5, &a1)",
+        "call f2 g2 (&a3)",
+        "call f1 g1 (&a3, &a0)",
+    ] {
+        let err = wf::module(&load("stale", &source(partial))).unwrap_err();
+        assert!(
+            err.contains("a4: parameter 2[2304..2328]:t0[..] is used where it may be dropped"),
+            "{err}"
+        );
+    }
+}

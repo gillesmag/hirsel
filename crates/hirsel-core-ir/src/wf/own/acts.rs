@@ -74,8 +74,8 @@ impl Own<'_> {
                 for (k, arg) in args.iter().enumerate() {
                     let Arg::Address(a) = *arg else { continue };
                     match k.checked_sub(dest).map(|k| sig.params.get(k)) {
-                        None
-                        | Some(Some(Param::Address {
+                        None => out.push(Act::ResultWrite(a)),
+                        Some(Some(Param::Address {
                             loan: Loan::Mut, ..
                         })) => out.push(Act::Write(a)),
                         _ => out.push(Act::Use(a)),

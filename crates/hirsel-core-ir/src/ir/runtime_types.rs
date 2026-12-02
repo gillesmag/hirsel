@@ -400,70 +400,6 @@ impl RtOp {
         })
     }
 
-    pub fn map_binding_types(&mut self, mut map: impl FnMut(TypeId) -> TypeId) -> bool {
-        match self {
-            RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => {
-                *output = map(*output)
-            }
-            RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
-                *output = map(*output);
-                *input = map(*input);
-            }
-            RtOp::RunnerQuery {
-                output,
-                declarations,
-                input,
-            } => {
-                *output = map(*output);
-                *declarations = map(*declarations);
-                *input = map(*input);
-            }
-            RtOp::RunnerTransactLocal {
-                output,
-                draft,
-                indexes,
-                input,
-            }
-            | RtOp::RunnerTransactServe {
-                output,
-                draft,
-                indexes,
-                input,
-            }
-            | RtOp::RunnerTransactResume {
-                output,
-                draft,
-                indexes,
-                input,
-            }
-            | RtOp::RunnerTransactTrigger {
-                output,
-                draft,
-                indexes,
-                input,
-            }
-            | RtOp::RunnerTransactAttempt {
-                output,
-                draft,
-                indexes,
-                input,
-            }
-            | RtOp::RunnerFencedAttempt {
-                output,
-                draft,
-                indexes,
-                input,
-            } => {
-                *output = map(*output);
-                *draft = map(*draft);
-                *indexes = map(*indexes);
-                *input = map(*input);
-            }
-            _ => return false,
-        }
-        true
-    }
-
     /// The signature row a call of this operation names. A `take` input is `&take T`
     /// and stays the caller's when the operation refuses before its commit point; an
     /// output the operation writes is `&mut T`.
@@ -814,22 +750,42 @@ impl RtOp {
         Signature::new(params, results, None)
     }
 
-    pub fn types(self) -> Vec<TypeId> {
+    pub fn types(mut self) -> Vec<TypeId> {
+        let mut types = Vec::new();
+        self.map_types(|ty| {
+            types.push(ty);
+            ty
+        });
+        types
+    }
+
+    /// Rewrite each type argument in call order, including a parked wait's payload.
+    pub fn map_types(&mut self, mut map: impl FnMut(TypeId) -> TypeId) {
+        let mut rewrite = |ty: &mut TypeId| *ty = map(*ty);
         match self {
             RtOp::DataDecode {
                 witness,
                 bytes,
                 output,
-            } => vec![witness, bytes, output],
-            RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => vec![output],
+            } => {
+                rewrite(witness);
+                rewrite(bytes);
+                rewrite(output);
+            }
+            RtOp::InstalledBindings { output } | RtOp::AdoptBindings { output } => rewrite(output),
             RtOp::RunnerCompute { output, input } | RtOp::RunnerGranted { output, input } => {
-                vec![output, input]
+                rewrite(output);
+                rewrite(input);
             }
             RtOp::RunnerQuery {
                 output,
                 declarations,
                 input,
-            } => vec![output, declarations, input],
+            } => {
+                rewrite(output);
+                rewrite(declarations);
+                rewrite(input);
+            }
             RtOp::RunnerTransactLocal {
                 output,
                 draft,
@@ -865,10 +821,20 @@ impl RtOp {
                 draft,
                 indexes,
                 input,
-            } => vec![output, draft, indexes, input],
-            RtOp::Returnable(wait) => wait.row().types(),
-            RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } | RtOp::Transfer { x, r } => vec![x, r],
-            RtOp::Join { r } | RtOp::TryJoin { r } => vec![r],
+            } => {
+                rewrite(output);
+                rewrite(draft);
+                rewrite(indexes);
+                rewrite(input);
+            }
+            RtOp::Returnable(Wait::Host(_)) => {}
+            RtOp::Returnable(Wait::Join { r }) => rewrite(r),
+            RtOp::Returnable(Wait::ConnSend { item } | Wait::ConnReceive { item }) => rewrite(item),
+            RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } | RtOp::Transfer { x, r } => {
+                rewrite(x);
+                rewrite(r);
+            }
+            RtOp::Join { r } | RtOp::TryJoin { r } => rewrite(r),
             RtOp::ConnNew { item }
             | RtOp::ConnSend { item }
             | RtOp::ConnTrySend { item }
@@ -887,9 +853,9 @@ impl RtOp {
             | RtOp::TryReceive { item }
             | RtOp::LatestNew { item }
             | RtOp::SharedNew { item }
-            | RtOp::SharedRelease { item } => vec![item],
-            RtOp::ByteCapacity { carrier } => vec![carrier],
-            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => vec![view],
+            | RtOp::SharedRelease { item } => rewrite(item),
+            RtOp::ByteCapacity { carrier } => rewrite(carrier),
+            RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => rewrite(view),
             RtOp::Cancel
             | RtOp::CheckCancel
             | RtOp::ChannelSender
@@ -979,10 +945,9 @@ impl RtOp {
             | RtOp::CodeRevision
             | RtOp::StaticString
             | RtOp::StaticFrozen
-            | RtOp::ByteCapacity { .. }
             | RtOp::ShareStaticFrozen
             | RtOp::DropStaticStrings
-            | RtOp::ReleaseStaticBytes => vec![],
+            | RtOp::ReleaseStaticBytes => {}
         }
     }
 }

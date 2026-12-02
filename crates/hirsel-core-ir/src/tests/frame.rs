@@ -55,3 +55,52 @@ b3:
         assert!(rejection.contains(expected), "{rejection}");
     }
 }
+
+/// A release partition has its own row table. Its resumed runtime calls must
+/// use that table for task layout just as their signatures do for arguments.
+#[test]
+fn returnable_calls_use_the_partition_type_numbers() {
+    struct Partition;
+    impl renumber::Renumber for Partition {
+        fn ty(&mut self, ty: TypeId) -> TypeId {
+            TypeId(ty.0 - 9000)
+        }
+        fn signature(&mut self, s: SigId) -> SigId {
+            s
+        }
+        fn function(&mut self, f: FuncId) -> FuncId {
+            f
+        }
+        fn data(&mut self, s: StaticId) -> StaticId {
+            s
+        }
+        fn item(&mut self, i: ItemId) -> ItemId {
+            i
+        }
+    }
+    let calls = |item: TypeId, r: TypeId| {
+        [
+            RtOp::Returnable(Wait::Join { r }),
+            RtOp::Returnable(Wait::ConnSend { item }),
+            RtOp::Returnable(Wait::ConnReceive { item }),
+            RtOp::Returnable(Wait::Host(HostOp::SleepUntil)),
+            RtOp::ReceiveRec { item },
+            RtOp::Transfer { x: item, r },
+        ]
+    };
+    let mut body = Body::default();
+    for op in calls(TypeId(9347), TypeId(9001)) {
+        body.calls.push(CallSite {
+            callee: Callee::Runtime(op),
+            signature: SigId(0),
+            args: PoolRange::new(0, 0),
+            results: PoolRange::new(0, 0),
+            fail: None,
+            cold: false,
+        });
+    }
+    renumber::body(&mut Partition, &mut body);
+    for (call, expected) in body.calls.iter().zip(calls(TypeId(347), TypeId(1))) {
+        assert_eq!(call.callee, Callee::Runtime(expected));
+    }
+}

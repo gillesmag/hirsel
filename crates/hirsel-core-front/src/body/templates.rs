@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 
 mod collect;
 pub use collect::{GenericTemplate, IdentityRecipes, TypeTextSite};
-mod runtime;
 
 /// Potential codec hooks are recorded without creating a constrained function
 /// instance. Once closed, a recipe is admitted only when all its arguments are codec.
@@ -731,8 +730,8 @@ fn fill(
     }
     let mut old_calls = Vec::with_capacity(body.calls.len());
     for call in &mut body.calls {
-        if let Callee::Runtime(op) = call.callee {
-            let op = s.runtime(op);
+        if let Callee::Runtime(op) = &mut call.callee {
+            op.map_types(|ty| s.ty(ty));
             let signature = op.signature();
             let id = match s.module.signatures.iter().position(|old| *old == signature) {
                 Some(row) => SigId(row as u32),
@@ -742,7 +741,6 @@ fn fill(
                     row
                 }
             };
-            call.callee = Callee::Runtime(op);
             call.signature = id;
             old_calls.push(scalar_abi::CallPlan::fixed(s.module, id));
         } else {
