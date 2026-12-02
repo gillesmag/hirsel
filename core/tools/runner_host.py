@@ -733,21 +733,22 @@ def welcome_n_place(address):
         with peer.makefile('rb') as stream:
             peer.sendall((f'GET /hirsel HTTP/1.1\r\nHost: {address}\r\n'
                           'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.8\r\n'
+                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.9\r\n'
                           'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n').encode())
             assert stream.readline().startswith(b'HTTP/1.1 101 '), 'place refused the test session'
             for line in stream:
                 if line == b'\r\n':
                     break
-            # Hello(Some(credential), [], empty WindowWant) binds the fixture's application Caller.
+            # Hello(Some(credential), [], empty WindowWant, None) binds the fixture's Caller.
             # The session queues no calls, so its demand is zero calls, bytes and head bytes.
-            hello = b'\0' * 4 + b'\x01\0\0\0\x10\0\0\0' + os.urandom(16) + b'\0' * 4 + b'\0' * 16
+            hello = b'\0' * 4 + b'\x01\0\0\0\x10\0\0\0' + os.urandom(16) + b'\0' * 4 + b'\0' * 20
             mask = os.urandom(4)
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(hello))
             peer.sendall(bytes([0x82, 0x80 | len(hello)]) + mask + masked)
             opcode, length = stream.read(2)
             length = int.from_bytes(stream.read(2), 'big') if length == 126 else length
-            assert opcode == 0x82 and length >= 28, f'unexpected Welcome frame header {opcode:#x} {length}'
+            assert opcode == 0x82 and length >= 109, f'unexpected Welcome frame header {opcode:#x} {length}'
             frame = stream.read(length)
             assert frame[:4] == b'\x04\0\0\0' and len(frame) == length, 'first server frame was not Welcome'
-            return int.from_bytes(frame[-24:-16], 'little')
+            # The fixed tail is allowance, keyed time, retention, Store ID and branch.
+            return int.from_bytes(frame[-44:-36], 'little')

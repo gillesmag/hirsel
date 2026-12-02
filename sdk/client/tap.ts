@@ -283,8 +283,8 @@ export class Tap {
       const request = effect.request;
       if (request.tag !== 'Send' || request.value.tag !== 'Hello' || request.value.values[0].tag === 'None') return effect;
       this.redactions.push({sequence, field: 'Hello.credential'});
-      const [, wants, window] = request.value.values;
-      return {operation: effect.operation, request: {tag: 'Send', value: {tag: 'Hello', values: [{tag: 'None'}, wants, window]}}};
+      const [, wants, window, bookmark] = request.value.values;
+      return {operation: effect.operation, request: {tag: 'Send', value: {tag: 'Hello', values: [{tag: 'None'}, wants, window, bookmark]}}};
     });
     const output = hex(StepOutput.encode({effects, pull: result.pull, refusal: result.refusal}));
     if (!isStepInput(input)) return {output};

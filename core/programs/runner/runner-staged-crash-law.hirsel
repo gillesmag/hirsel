@@ -61,7 +61,7 @@ fn staged_crash_client(n: Net, argv: Args, staged: bool) waits {
     } else {
         3u64
     }
-    let Batch(at, groups, replies, _) = view frame else {
+    let Batch(at, _, _, groups, replies, _) = view frame else {
         fail("L61: first round is not a Batch")
     }
     if at != expected || list.len(groups) != 1 || list.len(replies) != 0 {

@@ -4,7 +4,8 @@ use admission::{Admission, Calls, HeldRefusal, Rates};
 use credit::Credit;
 
 use crate::codec::{
-    self, Bad, CallItem, Done, Entry, Frame, Group, Outcome, Refusal, Row, StreamId, Want,
+    self, Bad, CallItem, Done, Entry, Frame, Freshness, Group, Outcome, Position, Refusal, Row,
+    Server, StoreId, StreamId, Want,
 };
 use crate::{BITS, CHUNKS, IMAGE_BYTES, MAX_FRAME, Result, flip};
 use futures_util::{SinkExt, StreamExt};
@@ -24,7 +25,8 @@ use tokio_tungstenite::tungstenite::{
     protocol::{CloseFrame, frame::coding::CloseCode},
 };
 
-const WAL_MAGIC: &[u8] = b"WIREW8\0\x01";
+const WAL_MAGIC: &[u8] = b"WIREW9\0\x01";
+const WAL_HEADER: u64 = WAL_MAGIC.len() as u64 + 16;
 const RECORD: usize = 53;
 const OUTBOX: usize = 4;
 const MAX_SUBS: usize = 128;
@@ -87,6 +89,7 @@ struct Saved {
 }
 struct Wal {
     file: File,
+    store: StoreId,
     bitmap: Vec<u8>,
     streams: HashMap<Stream, Saved>,
     version: u64,
@@ -106,6 +109,7 @@ impl Wal {
         let size = file.metadata()?.len();
         if size == 0 {
             file.write_all(WAL_MAGIC)?;
+            file.write_all(&rand::random::<[u8; 16]>())?;
             file.sync_all()?;
             File::open(
                 path.parent()
@@ -120,8 +124,16 @@ impl Wal {
         if magic != WAL_MAGIC {
             return Err("invalid reference WAL header".into());
         }
+        let mut hi = [0; 8];
+        let mut lo = [0; 8];
+        file.read_exact(&mut hi)?;
+        file.read_exact(&mut lo)?;
         let mut wal = Self {
             file,
+            store: StoreId {
+                hi: u64::from_le_bytes(hi),
+                lo: u64::from_le_bytes(lo),
+            },
             bitmap: vec![0; IMAGE_BYTES],
             streams: HashMap::new(),
             version: 0,
@@ -141,8 +153,7 @@ impl Wal {
             }
             if n != RECORD {
                 // A crash may leave only the last record incomplete. Retain every complete prefix.
-                wal.file
-                    .set_len(WAL_MAGIC.len() as u64 + wal.version * RECORD as u64)?;
+                wal.file.set_len(WAL_HEADER + wal.version * RECORD as u64)?;
                 wal.file.seek(SeekFrom::End(0))?;
                 wal.file.sync_data()?;
                 break;
@@ -272,15 +283,15 @@ impl Peer {
             frame
         };
         let rows_over = match &combined {
-            Frame::Batch(_, rows, ..) => {
-                24 + rows.iter().map(group_bytes).sum::<usize>()
+            Frame::Batch(_, _, _, rows, ..) => {
+                36 + rows.iter().map(group_bytes).sum::<usize>()
                     > MAX_FRAME - crate::OUTCOME_RESERVE
             }
             _ => false,
         };
         if rows_over {
             let (version, done) = match combined {
-                Frame::Batch(v, _, d, _) | Frame::Reset(v, d, _) => (v, d),
+                Frame::Batch(v, _, _, _, d, _) | Frame::Reset(v, _, _, d, _) => (v, d),
                 _ => return false,
             };
             if self.overrun {
@@ -289,7 +300,7 @@ impl Peer {
             }
             self.overrun = true;
             self.subs.clear();
-            self.pending = Some(Frame::Reset(version, done, vec![]));
+            self.pending = Some(Frame::Reset(version, Server::Holder, 0, done, vec![]));
         } else {
             self.pending = Some(combined);
         }
@@ -325,7 +336,10 @@ fn merge_rows(prior: &mut Vec<Row>, newer: Vec<Row>) {
 
 fn coalesce(old: Frame, new: Frame) -> Option<Frame> {
     match (old, new) {
-        (Frame::Batch(_, groups, mut done, _), Frame::Batch(version, newer, outcomes, _)) => {
+        (
+            Frame::Batch(_, _, _, groups, mut done, _),
+            Frame::Batch(version, _, _, newer, outcomes, _),
+        ) => {
             // One group per subscription: a Complete replaces what is pending, and a Delta
             // folds into it, so a pending Complete stays one whole image.
             let mut kept: BTreeMap<u32, Group> = BTreeMap::new();
@@ -355,21 +369,23 @@ fn coalesce(old: Frame, new: Frame) -> Option<Frame> {
             done.extend(outcomes);
             Some(Frame::Batch(
                 version,
+                Server::Holder,
+                0,
                 kept.into_values().collect(),
                 done,
                 vec![],
             ))
         }
-        (Frame::Reset(_, mut done, _), Frame::Batch(version, _, outcomes, _)) => {
+        (Frame::Reset(_, _, _, mut done, _), Frame::Batch(version, _, _, _, outcomes, _)) => {
             done.extend(outcomes);
-            Some(Frame::Reset(version, done, vec![]))
+            Some(Frame::Reset(version, Server::Holder, 0, done, vec![]))
         }
         (
-            Frame::Batch(_, _, mut done, _) | Frame::Reset(_, mut done, _),
-            Frame::Reset(version, outcomes, _),
+            Frame::Batch(_, _, _, _, mut done, _) | Frame::Reset(_, _, _, mut done, _),
+            Frame::Reset(version, _, _, outcomes, _),
         ) => {
             done.extend(outcomes);
-            Some(Frame::Reset(version, done, vec![]))
+            Some(Frame::Reset(version, Server::Holder, 0, done, vec![]))
         }
         // Control output cannot be coalesced. Closing preserves the bounded queue contract.
         _ => None,
@@ -387,6 +403,7 @@ enum Command {
     Frame(u64, Frame),
     Leave(u64),
     Barrier(oneshot::Sender<()>),
+    ReadPosition(oneshot::Sender<Position>),
 }
 struct Head {
     wal: Wal,
@@ -400,6 +417,7 @@ impl Head {
         let mut replies: HashMap<u64, Vec<Done>> = HashMap::new();
         let mut snapshots = Vec::new();
         let mut barriers = Vec::new();
+        let mut positions = Vec::new();
         let mut controls = Vec::new();
         for cmd in commands {
             match cmd {
@@ -427,6 +445,7 @@ impl Head {
                     self.peers.remove(&id);
                 }
                 Command::Barrier(reply) => barriers.push(reply),
+                Command::ReadPosition(reply) => positions.push(reply),
                 Command::Frame(id, f) => {
                     let Some(peer) = self.peers.get_mut(&id) else {
                         continue;
@@ -451,10 +470,21 @@ impl Head {
                                     .push(Done { stream, p, outcome });
                             }
                         }
-                        Frame::Subscribe(sub, slot, arg, resume) => {
-                            if resume.is_some() {
+                        Frame::Subscribe(sub, slot, arg, resume, freshness) => {
+                            let misses = matches!(freshness, Some(Freshness::AtLeast(p))
+                                if p.store != self.wal.store || p.branch != 0 || p.version > self.wal.version);
+                            if resume.is_some() || misses {
                                 peer.subs.clear();
-                                controls.push((id, Frame::Reset(self.wal.version, vec![], vec![])));
+                                controls.push((
+                                    id,
+                                    Frame::Reset(
+                                        self.wal.version,
+                                        Server::Holder,
+                                        0,
+                                        vec![],
+                                        vec![],
+                                    ),
+                                ));
                             } else if peer.slots.get(slot as usize) != Some(&Some(1)) {
                                 controls.push((
                                     id,
@@ -499,10 +529,17 @@ impl Head {
             self.groups += 1;
         }
         let version = self.wal.version;
+        for reply in positions {
+            let _ = reply.send(Position {
+                store: self.wal.store,
+                branch: 0,
+                version,
+            });
+        }
         for (id, frame) in controls {
             if let Some(peer) = self.peers.get_mut(&id) {
                 let f = match frame {
-                    Frame::Reset(_, d, l) => Frame::Reset(version, d, l),
+                    Frame::Reset(_, _, _, d, l) => Frame::Reset(version, Server::Holder, 0, d, l),
                     other => other,
                 };
                 if !peer.send(f) {
@@ -523,7 +560,7 @@ impl Head {
                     .map(|c| codec::chunk_row(c, &self.wal.bitmap))
                     .collect();
                 let requested = rows.iter().map(row_bytes).sum::<usize>();
-                let available = MAX_FRAME - crate::OUTCOME_RESERVE - 40;
+                let available = MAX_FRAME - crate::OUTCOME_RESERVE - 36 - 16;
                 if requested > available {
                     peer.subs.remove(sub);
                     if !peer.send(Frame::Ended(
@@ -537,6 +574,8 @@ impl Head {
                     }
                 } else if !peer.send(Frame::Batch(
                     version,
+                    Server::Holder,
+                    0,
                     vec![Group::whole(*sub, rows)],
                     std::mem::take(&mut done),
                     vec![],
@@ -559,7 +598,7 @@ impl Head {
                 }
             }
             if !rows.is_empty() || !done.is_empty() {
-                peer.send(Frame::Batch(version, rows, done, vec![]))
+                peer.send(Frame::Batch(version, Server::Holder, 0, rows, done, vec![]))
             } else {
                 peer.flush()
             }
@@ -700,13 +739,13 @@ fn handshake(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .split(',')
-        .any(|token| token.trim() == "hirsel.8");
+        .any(|token| token.trim() == "hirsel.9");
     if !current {
         return Err(Response::builder().status(400).body(None).unwrap());
     }
     response
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.8".parse().unwrap());
+        .insert("Sec-WebSocket-Protocol", "hirsel.9".parse().unwrap());
     Ok(response)
 }
 
@@ -739,7 +778,7 @@ async fn session(
         }
     })
     .await??;
-    let Frame::Hello(credential, requested, demand) = first else {
+    let Frame::Hello(credential, requested, demand, bookmark) = first else {
         return Err("expected Hello first".into());
     };
     let principal: Principal = match credential {
@@ -767,6 +806,18 @@ async fn session(
         .await?;
         return Ok(());
     };
+    let (reply, held) = oneshot::channel();
+    tx.send(Command::ReadPosition(reply)).await?;
+    let at = held.await?;
+    if bookmark
+        .is_some_and(|p| p.store != at.store || p.branch != at.branch || p.version > at.version)
+    {
+        let reset = Frame::Reset(at.version, Server::Holder, 0, vec![], vec![]);
+        ws.send(Message::Binary(codec::encode(&reset).into()))
+            .await?;
+        ws.close(None).await?;
+        return Ok(());
+    }
     ws.send(Message::Binary(
         codec::encode(&Frame::Welcome(
             codec::Caller {
@@ -786,6 +837,8 @@ async fn session(
                 .try_into()?,
             // The reference WAL keeps every stream's last call for its whole life.
             u64::MAX,
+            at.store,
+            at.branch,
         ))
         .into(),
     ))
@@ -893,14 +946,14 @@ async fn session(
         Ok(1000)
     };
     let write = async {
-        let mut last_version = 0;
+        let mut last_version = at.version;
         loop {
             let output = tokio::select! {
                 output = outgoing.recv() => match output { Some(output) => output, None => return Ok(1008) },
                 row = refusals.recv() => {
                     let Some(HeldRefusal { done, unit }) = row else { return Ok(1008); };
                     drop(unit);
-                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, vec![], vec![done], vec![])).into())).await?;
+                    writer.send(Message::Binary(codec::encode(&Frame::Batch(last_version, Server::Holder, 0, vec![], vec![done], vec![])).into())).await?;
                     continue;
                 }
             };

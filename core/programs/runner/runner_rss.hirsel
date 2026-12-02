@@ -58,7 +58,7 @@ type D: send {
 
 fn answer(cn: wire_client.Conn) -> runner.Outcome waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, _, take outcomes, _)) => {
+        Ok(Batch(_, _, _, _, take outcomes, _)) => {
             for take t in outcomes {
                 let runner.Done(stream: _, p: _, outcome: take o) = take t
                 return take o

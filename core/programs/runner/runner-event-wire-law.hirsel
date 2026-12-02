@@ -69,7 +69,7 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         list.push(mut generations, (1u32, 4u64))
         let mut groups: List[Group] = list.new()
         list.push(mut groups, Complete(1u32, b"private-first-byte", list.new()))
-        let private_frame = Batch(7u64, take groups, list.new(), list.new())
+        let private_frame = Batch(7u64, Holder, 0u64, take groups, list.new(), list.new())
         if arm == 1u64 {
             latest.publish(fence, arc.new(std.http.ReleaseFence(prior: 0u64, latest: 8u64)))
             latest.publish(register, arc.new(std.http.ReleaseRound(at: 8u64)))
@@ -81,9 +81,9 @@ fn event_blocked_writer(clock: Clock, random: Random, tasks: Tasks) -> Result[()
         }
         match decide_held_packet(config, take check, take generations, private_frame, mut service,
             mut work, arm != 0u64)? {
-            Batch(7u64, items, _, _) if arm == 0u64 && law_complete_value(items[0u64],
+            Batch(7u64, _, _, items, _, _) if arm == 0u64 && law_complete_value(items[0u64],
                 b"private-first-byte") => (),
-            Reset(8u64, _, local) if arm != 0u64 && list.len(local) == 1u64 => {
+            Reset(8u64, _, _, _, local) if arm != 0u64 && list.len(local) == 1u64 => {
                 if let LocalDone(id: 22u64, outcome: Returned(payload)) = local[0u64] {
                     if payload != b"owed" {
                         return Error("reset changed outcome")
@@ -107,8 +107,8 @@ fn event_observe_answer(time: Clock, config: WireConfig, at: u64, id: StreamId,
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let mut done: List[Done] = list.new()
     list.push(mut done, Done(stream: id, p: 0u64, outcome: take answer))
-    let ack = result.unwrap(encode_published_frame(out, Batch(at, list.new(), take done,
-        list.new()), list.new()))
+    let ack = result.unwrap(encode_published_frame(out, Batch(at, Holder, 0u64, list.new(),
+        take done, list.new()), list.new()))
     let mut pos = 0u64
     if !result.unwrap(std.wsock.flush_bytes(mut writer, ack, mut pos, Never)) || result.unwrap(
         conn.receive(observer)) != ack {
@@ -261,7 +261,7 @@ fn event_law_packet() -> Bytes {
     let mut payload: Bytes = list.with_capacity(128u64)
     list.fill(mut payload, 128u64, 65u8)
     list.push(mut groups, Delta(1u32, Some(take payload), list.new(), list.new()))
-    let frame: Frame = Batch(6u64, take groups, list.new(), list.new())
+    let frame: Frame = Batch(6u64, Holder, 0u64, take groups, list.new(), list.new())
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, frame))
@@ -382,10 +382,11 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
         service.context.session_reply_max = reply_max
         let sub: u32 = int.narrow(REPLY_CEILING - reply_max)
         let plan = wire_service_allocate(mut service.context, reg, ValidateSubscribe(sub, 0u32,
-            no_arg(), None)) ?=> |_| string.from("Subscribe closed the session during admission")
-        // The frame leaves 262120 bytes after its envelope. Each of five
+            no_arg(), None, None)) ?=> |_| string.from(
+            "Subscribe closed the session during admission")
+        // The frame leaves 262108 bytes after its envelope. Each of five
         // outcome rows reserves reply_max + 48 bytes. An empty Complete is 16 bytes.
-        let available = 262120u64 - 5u64 * (reply_max + 48u64)
+        let available = 262108u64 - 5u64 * (reply_max + 48u64)
         if available < 16u64 {
             let _ = wire_step(mut service.context, mut work, WPrepared(box.new(
                 take plan))) ?=> |_| string.from(
@@ -408,9 +409,9 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
 
 // RUNNER-SPEC §1.1 "Unservable bounds". Every session that can subscribe to a view has the
 // view's own reply bound m among its slots, so the most room any session gives the view's
-// Complete is the 262,144 B frame less the 24 B Batch envelope and the outcome reserve
-// C·(m + 48) with C = 5: 262,120 − 5·(m + 48). An empty Complete is 16 B. At m = 52,372 that
-// leaves 20 B; at m = 52,373 it leaves 15 B, and registration refuses the view.
+// Complete is the 262,144 B frame less the 36 B Batch envelope and the outcome reserve
+// C·(m + 48) with C = 5: 262,108 − 5·(m + 48). An empty Complete is 16 B. At m = 52,370 that
+// leaves 18 B; at m = 52,371 it leaves 13 B, and registration refuses the view.
 fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
     let mut r: Registry[(), Qh] = registry()
     with_reply_max(mut r, reply_max, scoped fn(mut reg: Registry[(), Qh]) -> Result[(),
@@ -421,11 +422,11 @@ fn unservable_view_at(reply_max: u64) -> Result[(), RegisterError] {
 
 @test
 fn unservable_view_refused_at_registration() -> Result[(), String] {
-    if let Error(_) = unservable_view_at(52372u64) {
-        return Error("a view with 20 B left for its Complete was refused")
+    if let Error(_) = unservable_view_at(52370u64) {
+        return Error("a view with 18 B left for its Complete was refused")
     }
-    match unservable_view_at(52373u64) {
-        Error(Unservable(u)) => if u.requested != 16u64 || u.available != 15u64 || u.entry !=
+    match unservable_view_at(52371u64) {
+        Error(Unservable(u)) => if u.requested != 16u64 || u.available != 13u64 || u.entry !=
             code.identity(code.describe(q1)) {
             Error("the refusal named the wrong view or sizes")
         } else {
@@ -476,7 +477,7 @@ fn event_writer_budget(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     }
     {
         let reset = view work.state.output[0u64].frame
-        if let Reset(11u64, _, replies) = reset {
+        if let Reset(11u64, _, _, _, replies) = reset {
             if list.len(replies) != 1u64 {
                 return Error("counted reset lost the outcome")
             }

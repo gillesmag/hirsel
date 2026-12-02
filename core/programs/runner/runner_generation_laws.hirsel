@@ -696,7 +696,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     loop {
         match wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, time, Never) {
             Ok(Credit(_, _)) => (),
-            Ok(Batch(_, _, rows, _)) if !replied && list.len(rows) == 1u64 => {
+            Ok(Batch(_, _, _, _, rows, _)) if !replied && list.len(rows) == 1u64 => {
                 let row = view rows[0u64]
                 let Returned(payload) = row.outcome else {
                     fail("the granted job did not return")

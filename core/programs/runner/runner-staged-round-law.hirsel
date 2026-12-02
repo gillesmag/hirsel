@@ -236,7 +236,7 @@ fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
     let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
     let version = match frame {
-        Batch(at, _, _, _) => at,
+        Batch(at, _, _, _, _, _) => at,
         _ => fail("L61 expected a subscription Batch"),
     }
     let out = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
@@ -749,7 +749,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     }
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take reply_notice)))
     let out_frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
-    let Batch(batch_at, sub_groups, reply_rows, _) = view out_frame else {
+    let Batch(batch_at, _, _, sub_groups, reply_rows, _) = view out_frame else {
         return Error("L91 F5: expected Batch reply frame")
     }
     if batch_at != v || list.len(sub_groups) != 0u64 || list.len(reply_rows) != 1u64 {
@@ -771,8 +771,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     list.push(mut expected_rows, Done(stream: sid, p: 0u64, outcome: Returned(take reply_payload)))
     let expected_ws = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(
         std.http_origin.native_origin()), None))
-    let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, list.new(),
-        take expected_rows, list.new()), peer.work.state.packing))
+    let expected_bytes = result.unwrap(encode_published_frame(expected_ws, Batch(v, Holder, 0u64,
+        list.new(), take expected_rows, list.new()), peer.work.state.packing))
     if recorded_bytes != expected_bytes {
         return Error("L91 F5: socket bytes did not equal the reply-only frame")
     }

@@ -66,7 +66,7 @@ fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
         .unwrap();
     write!(
         client,
-        "GET /hirsel HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
+        "GET /hirsel HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n"
     )
     .unwrap();
     let mut client = BufReader::new(client);
@@ -244,7 +244,7 @@ fn generated_place_serves_authenticated_rows() {
     };
     let address = printed(prefix);
     let origin = format!("http://{address}");
-    let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n";
+    let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n";
     assert_eq!(
         websocket_upgrade(address, "127.0.0.1:8097", &origin),
         switching

@@ -50,8 +50,8 @@ fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u
 }
 
 fn failed_read_sub() -> SubscriptionInput {
-    SubscriptionInput(grants: None, room: None, key: query_key(code.describe(q1)), arg: no_arg(),
-        caller: law_caller(1u64))
+    SubscriptionInput(freshness: None, grants: None, room: None, key: query_key(code.describe(q1)),
+        arg: no_arg(), caller: law_caller(1u64))
 }
 
 fn failed_read_reset(owner: FailedReadOwner, at: u64) -> bool {

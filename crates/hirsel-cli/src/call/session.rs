@@ -271,6 +271,19 @@ impl Session<'_> {
         let dial = self.driver.dial_error().map(|error| error.reason.clone());
         let reason = match (&dial, self.driver.state().last_close_code()) {
             _ if cancelled => "cancelled".into(),
+            _ if let Some(HandshakeRefusal::Behind(applied)) =
+                self.driver.state().handshake_refusal() =>
+            {
+                format!(
+                    "the reader is behind at {:016x}{:016x}:{}:{}",
+                    applied.store.hi, applied.store.lo, applied.branch, applied.version
+                )
+            }
+            _ if self.driver.state().handshake_refusal()
+                == Some(HandshakeRefusal::BookmarkReset) =>
+            {
+                "the server refused the session bookmark".into()
+            }
             (Some(reason), _) => reason.clone(),
             (None, Some(code)) => format!("server closed the session with code {code}"),
             (None, None) => "server closed the connection".into(),

@@ -783,7 +783,7 @@ fn ping_call(client: runner.wire_client.Conn, ping_keys: List[Bytes], key: Bytes
         key), 1000u32, u64_arg(arg))
     loop {
         match runner.wire_client.next(client) {
-            Ok(Batch(_, _, done, _)) => for item in done {
+            Ok(Batch(_, _, _, _, done, _)) => for item in done {
                 if item.p == position {
                     let Returned(raw) = view item.outcome else {
                         fail("local: call not returned")

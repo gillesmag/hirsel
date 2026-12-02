@@ -11,8 +11,8 @@ fn law_trigger_model(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
 // G3: the query runs at the base, and its whole result goes in one owe naming it complete.
 fn at_base[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
     take key: Bytes, take arg: Bytes) -> Owe waits {
-    at_base_generation(mut b, who, sub, 0u64, SubscriptionInput(grants: None, room: None,
-        key: take key, arg: take arg, caller: law_caller(who)))
+    at_base_generation(mut b, who, sub, 0u64, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: take key, arg: take arg, caller: law_caller(who)))
 }
 
 // The in-file laws' sessions: session `who` is bound to its own Caller, as a session without

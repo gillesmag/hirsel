@@ -1,4 +1,4 @@
-import type { Frame } from './protocol/frame.js';
+import type { Frame, StorePosition } from './protocol/frame.js';
 type Welcome = Extract<Frame, {
     tag: 'Welcome';
 }>;
@@ -27,9 +27,15 @@ interface Lane {
     readonly backoff: number;
 }
 type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
-type Reconnectable = (Dormant & {
+type OpenRefusal = {
+    tag: 'Behind';
+    applied: StorePosition;
+} | {
+    tag: 'BookmarkReset';
+};
+type Reconnectable = (Dormant & ({
     tag: 'Backoff' | 'Incompatible' | 'ConnectDenied';
-}) | (Epoch & {
+} | OpenRefusal)) | (Epoch & {
     tag: 'Unbound' | 'BindingRevoked';
     backoff: number;
 });
@@ -147,7 +153,7 @@ export type Action = {
     tag: 'Begin' | 'SendPending';
 } | {
     tag: 'State';
-    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped;
+    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | OpenRefusal['tag'] | Stopped;
 } | {
     tag: 'RefreshCredential';
 } | {

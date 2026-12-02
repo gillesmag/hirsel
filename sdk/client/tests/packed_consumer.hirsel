@@ -1,5 +1,7 @@
-pub type Reply[T: send]: codec + send = Value(Option[Option[T]], u64) | Missing | removed Old(i64,
-    Bytes, Map[u64, String])
+pub type Reply[T: send]: codec + send =
+    Value(Option[Option[T]], u64)
+    | Missing
+    | removed Old(i64, Bytes, Map[u64, String])
 
 type Item: codec + send {
     title: String,
@@ -100,7 +102,7 @@ fn first_batch(take publisher: Publisher) -> runner.Frame waits {
             let mut groups: List[runner.Group] = list.new()
             let initial: runner.Group = Complete(0u32, list.new(), take members)
             list.push(mut groups, take initial)
-            Batch(v, take groups, list.new(), list.new())
+            Batch(v, Holder, 0u64, take groups, list.new(), list.new())
         },
         _ => fail("expected the place's initial Batch"),
     }

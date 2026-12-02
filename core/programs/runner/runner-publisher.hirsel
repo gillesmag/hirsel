@@ -252,8 +252,8 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 }
             },
             Subscribed(who, sub, take caller, take key, take arg) => subscribe(mut mode, mut b,
-                mut joined, mut owes, who, sub, 0u64, SubscriptionInput(grants: None, room: None,
-                key: take key, arg: take arg, caller: take caller)),
+                mut joined, mut owes, who, sub, 0u64, SubscriptionInput(freshness: None,
+                grants: None, room: None, key: take key, arg: take arg, caller: take caller)),
             WireSubscribed(who, sub, generation, take input) => subscribe(mut mode, mut b,
                 mut joined, mut owes, who, sub, generation, take input),
             Unsubscribed(who, sub) => unsubscribe(mut mode, mut b.subs, who, sub),

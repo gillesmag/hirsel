@@ -65,6 +65,7 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
         },
         Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
         Budget(_) => http_reply(503u16, "", false, Some(retry_s), false),
+        Behind(_) => http_reply(503u16, "", false, Some(retry_s), false),
         Deadline => http_reply(504u16, "", false, None, false),
         RequestMismatch => http_reply(422u16, "{\"refused\":\"request_mismatch\"}", false, None,
             false),
@@ -233,6 +234,7 @@ fn http_refused_attempt(req: std.http.Request, take why: Refusal, retry_s: u64) 
         RequestMismatch => b"request_mismatch",
         HistoryUnavailable => b"history_unavailable",
         StreamFuture(_) => b"stream_future",
+        Behind(_) => b"behind",
     }
     let mut response = http_refusal(take why, retry_s)?
     std.http.mark_refused(mut response, req, kind)?

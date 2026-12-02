@@ -3,7 +3,7 @@ import { resolveSettings } from './client-api.js';
  * @import {EventTransport, Options, State} from './client-api.js'
  */
 import { ClientError, WindowRefused, connectionError } from './client-api.js';
-export { ClientError, StorageVersion, SubjectTooLong, WindowRefused } from './client-api.js';
+export { Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused } from './client-api.js';
 /**
  * @import {Socket} from './browser.js'
  */

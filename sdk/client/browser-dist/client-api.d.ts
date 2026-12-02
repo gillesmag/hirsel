@@ -5,7 +5,7 @@ import type { DecodePayload } from './event.js';
 import type { Storage } from './persistence.js';
 import type { LiveRoom, RoomCodec, RoomHandlers, RoomPacing } from './room.js';
 import type { Codec } from './protocol/codec.js';
-import type { Frame, Want } from './protocol/frame.js';
+import type { Frame, StorePosition, Want } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
 import type { Open } from './protocol/step.js';
 import type { Phase } from './state.js';
@@ -18,7 +18,7 @@ export interface Transport extends Publications {
 export interface EventTransport extends Transport {
     subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array, payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
 }
-export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Closed';
+export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Behind' | 'BookmarkReset' | 'Closed';
 export interface Identity {
     digest: Uint8Array;
     target: string;
@@ -75,6 +75,10 @@ export declare class SubjectTooLong extends ClientError {
     readonly limit: bigint;
     readonly actual: bigint;
     constructor(limit: bigint, actual: bigint);
+}
+export declare class Behind extends ClientError {
+    readonly applied: StorePosition;
+    constructor(applied: StorePosition);
 }
 export declare class StorageVersion extends ClientError {
     readonly found: number;

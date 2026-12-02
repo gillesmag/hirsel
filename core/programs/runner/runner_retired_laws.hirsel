@@ -419,9 +419,9 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
         let WireEvent(e: take input_event) = take message
         let input = match take input_event {
             // As the real owner does, a Subscribe is planned against the Registry and stepped prepared.
-            Input(Subscribe(sub, wire_slot, take arg, take resume), _, _, _) => WPrepared(box.new(
-                result.unwrap(wire_service_allocate(mut service.context, places, ValidateSubscribe(
-                sub, wire_slot, take arg, take resume))))),
+            Input(Subscribe(sub, wire_slot, take arg, take resume, _), _, _, _) => WPrepared(
+                box.new(result.unwrap(wire_service_allocate(mut service.context, places,
+                ValidateSubscribe(sub, wire_slot, take arg, take resume, None))))),
             Input(take frame, at, _, _) => WClient(take frame, at),
             FromRunner(take notice) => WRunner(take notice),
             JoinReady => WPoll(false),
@@ -433,11 +433,11 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
             WPoll(true))) {
             let _ = result.unwrap((service.step)(mut service.context, mut work, WSent))
             let down = match take frame {
-                Batch(v, take groups, _, _) => Batched(KeyedBatch(version: v,
+                Batch(v, _, _, take groups, _, _) => Batched(KeyedBatch(version: v,
                     complete: complete_subs(groups), rows: publication_rows(take groups),
                     outcomes: list.new())),
                 Ended(sub, take outcome) => Ended(sub, take outcome),
-                Reset(v, _, _) => KeyedReset(v, list.new()),
+                Reset(v, _, _, _, _) => KeyedReset(v, list.new()),
                 _ => continue,
             }
             let _ = channel.send(output, take down)
@@ -466,8 +466,8 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
     let seed = RetiredOwner(service: take service, places: take reg, from: take events,
         output: take down_to, publisher: share_post(to))
     let mut running = task.spawn(tasks, bytes 4194304u64, take seed, retired_owner)
-    if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(1u32, 0u32, no_arg(), None),
-        0u64, deque.new(), None))) {
+    if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(1u32, 0u32, no_arg(), None,
+        None), 0u64, deque.new(), None))) {
         return false
     }
     let joining = match channel.receive(plain_messages(from)) {
@@ -503,7 +503,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         return false
     }
     if end == 1u64 {
-        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(3u32, 0u32, no_arg(),
+        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(3u32, 0u32, no_arg(), None,
             None), 0u64, deque.new(), None))) {
             return false
         }
@@ -531,7 +531,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
         let o = Owe(session: 7u64, version: 9u64, body: Content(OweContent(
             generations: fixture_generations(generation), rows: take rows, groups: take groups,
             ended: list.new(), group_bytes: 0u64, frame_limit: 18446744073709551615u64)))
-        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(),
+        if let Error(_) = channel.send(inbox, wire_event(Input(Subscribe(4u32, 0u32, no_arg(), None,
             None), 0u64, deque.new(), None))) {
             return false
         }

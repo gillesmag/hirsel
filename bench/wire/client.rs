@@ -1,5 +1,6 @@
 use crate::codec::{
-    self, CallCredit, CallItem, Done, Entry, Frame, Outcome, StreamId, Want, WindowWant,
+    self, CallCredit, CallItem, Done, Entry, Frame, Outcome, Position, Refusal, StoreId, StreamId,
+    Want, WindowWant,
 };
 use crate::{BITS, IMAGE_BYTES, Result, flip};
 use futures_util::{SinkExt, StreamExt};
@@ -19,6 +20,8 @@ pub struct Client {
     pub credential: Vec<u8>,
     pub image: Vec<u8>,
     pub version: u64,
+    domain: (StoreId, u32),
+    pub bookmark: Option<Position>,
     pub toggle_slot: u32,
     pub board_slot: u32,
     /// The one stream this principal's calls use. A reconnect that resends a call keeps it.
@@ -62,10 +65,19 @@ impl Window {
 }
 impl Client {
     pub async fn connect(url: &str, wants: &[Want], credential: Option<Vec<u8>>) -> Result<Self> {
+        Self::connect_bookmarked(url, wants, credential, None).await
+    }
+
+    async fn connect_bookmarked(
+        url: &str,
+        wants: &[Want],
+        credential: Option<Vec<u8>>,
+        bookmark: Option<Position>,
+    ) -> Result<Self> {
         let mut request = url.into_client_request()?;
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "hirsel.8".parse()?);
+            .insert("Sec-WebSocket-Protocol", "hirsel.9".parse()?);
         let (mut socket, _) = tokio_tungstenite::connect_async_with_config(
             request,
             Some(crate::websocket_config()),
@@ -87,15 +99,23 @@ impl Client {
                         byte_count: (crate::MAX_FRAME as u64) - codec::CALL_FRAME_HEADER_BYTES,
                         head_bytes: 0,
                     },
+                    bookmark,
                 ))
                 .into(),
             ))
             .await?;
         // Mint at the server's keyed time, so the stream is never in its future.
-        let Frame::Welcome(_, epoch, grant, frame_max, _, _, _, _, keyed_at, _) =
-            read_frame(&mut socket).await?
-        else {
-            return Err("expected Welcome first".into());
+        let (epoch, grant, frame_max, keyed_at, domain) = match read_frame(&mut socket).await? {
+            Frame::Welcome(_, epoch, grant, frame_max, _, _, _, _, keyed_at, _, store, branch) => {
+                (epoch, grant, frame_max, keyed_at, (store, branch))
+            }
+            Frame::RefusedOpen(Refusal::Behind(applied)) => {
+                return Err(format!("open refused: Behind({applied:?})").into());
+            }
+            Frame::Reset(_, _, _, done, local) if done.is_empty() && local.is_empty() => {
+                return Err("open refused: bookmark Reset".into());
+            }
+            _ => return Err("expected Welcome first".into()),
         };
         let stream = StreamId {
             t: keyed_at,
@@ -117,6 +137,8 @@ impl Client {
             credential,
             image: vec![0; IMAGE_BYTES],
             version: 0,
+            domain,
+            bookmark,
             toggle_slot: slots[0],
             board_slot: slots[1],
             stream,
@@ -151,13 +173,19 @@ impl Client {
             .ok_or("subscription ids exhausted")?;
         self.pending = true;
         self.subscribed = true;
-        self.send(Frame::Subscribe(self.sub, self.board_slot, vec![], None))
-            .await
+        self.send(Frame::Subscribe(
+            self.sub,
+            self.board_slot,
+            vec![],
+            None,
+            None,
+        ))
+        .await
     }
     pub async fn snapshot(&mut self) -> Result<usize> {
         self.subscribe().await?;
         loop {
-            if let Frame::Batch(_, groups, ..) = self.receive().await?
+            if let Frame::Batch(_, _, _, groups, ..) = self.receive().await?
                 && let Some(whole) = groups.iter().rev().find(
                     |group| matches!(group, codec::Group::Complete(sub, ..) if *sub == self.sub),
                 )
@@ -180,7 +208,7 @@ impl Client {
             },
         };
         match &frame {
-            Frame::Batch(version, groups, ..) => {
+            Frame::Batch(version, _, _, groups, ..) => {
                 if *version < self.version {
                     return Err("session version decreased".into());
                 }
@@ -188,12 +216,14 @@ impl Client {
                 if apply_batch(&mut self.image, &mut self.pending, self.sub, groups)? {
                     self.repairs += 1;
                 }
+                self.remember(*version);
             }
             Frame::Reset(version, ..) => {
                 if *version < self.version {
                     return Err("Reset version decreased".into());
                 }
                 self.version = *version;
+                self.remember(*version);
                 self.image.fill(0);
                 if self.subscribed {
                     self.subscribe().await?;
@@ -204,6 +234,15 @@ impl Client {
             _ => return Err("unexpected server frame after Placed".into()),
         }
         Ok((at, frame))
+    }
+
+    fn remember(&mut self, version: u64) {
+        let (store, branch) = self.domain;
+        self.bookmark = Some(Position {
+            store,
+            branch,
+            version,
+        });
     }
     /// Read one frame, applying a Credit to the window; any other frame is returned.
     async fn read_update(&mut self) -> Result<Option<(Instant, Frame)>> {
@@ -357,7 +396,7 @@ mod tests {
 }
 pub fn outcomes(frame: Frame) -> Vec<Done> {
     match frame {
-        Frame::Batch(_, _, done, _) | Frame::Reset(_, done, _) => done,
+        Frame::Batch(_, _, _, _, done, _) | Frame::Reset(_, _, _, done, _) => done,
         _ => vec![],
     }
 }
@@ -444,8 +483,10 @@ pub async fn converge(
                     let repairs = client.repairs;
                     let resubscribes = client.resubscribes;
                     let stream = client.stream;
+                    let bookmark = client.bookmark;
                     drop(client);
-                    client = Client::connect(&url, &wants, Some(credential)).await?;
+                    client = Client::connect_bookmarked(&url, &wants, Some(credential), bookmark)
+                        .await?;
                     client.stream = stream;
                     client.repairs = repairs;
                     client.resubscribes = resubscribes;

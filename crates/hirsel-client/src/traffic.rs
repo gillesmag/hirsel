@@ -15,6 +15,14 @@ impl ClientState {
         }
         let bytes = bytes as u64;
         match (self.phase, frame) {
+            (Phase::Welcome, Frame::RefusedOpen(Refusal::Behind(applied))) => {
+                self.refused_open(HandshakeRefusal::Behind(applied), effects)?;
+            }
+            (Phase::Welcome, Frame::Reset(_, _, _, stored, local))
+                if stored.is_empty() && local.is_empty() =>
+            {
+                self.refused_open(HandshakeRefusal::BookmarkReset, effects)?;
+            }
             (Phase::Welcome, Frame::SubjectTooLong(limit, actual)) => {
                 if actual <= limit {
                     return Err(CodecError::InvalidTag);
@@ -40,6 +48,8 @@ impl ClientState {
                     allowance,
                     time,
                     ttl,
+                    store,
+                    branch,
                 ),
             ) => {
                 // An empty digest is a launch whose identity is unavailable (launch.md
@@ -86,6 +96,8 @@ impl ClientState {
                     self.lanes.clear();
                 }
                 self.caller = Some(principal);
+                self.position_domain = Some((store, branch));
+                self.handshake_refusal = None;
                 self.sample = time;
                 self.clock_sample = None;
                 self.effect(DriverRequest::Clock, effects);
@@ -131,7 +143,7 @@ impl ClientState {
                     }
                 }
             }
-            (Phase::Ready, Frame::Batch(version, mut groups, stored, local)) => {
+            (Phase::Ready, Frame::Batch(version, _, _, mut groups, stored, local)) => {
                 self.advance(version)?;
                 let fates = self.settle(stored, local, version)?;
                 groups.sort_by_key(|group| match group {
@@ -173,8 +185,9 @@ impl ClientState {
                     fates,
                 };
                 self.enqueue(Publication::Batch(batch), bytes, work as u64, effects)?;
+                self.remember(version);
             }
-            (Phase::Ready, Frame::Reset(version, stored, local)) => {
+            (Phase::Ready, Frame::Reset(version, _, _, stored, local)) => {
                 let after = self.version;
                 self.advance(version)?;
                 let fates = self.settle(stored, local, version)?;
@@ -186,6 +199,7 @@ impl ClientState {
                     fates,
                 };
                 self.enqueue(Publication::Gap(gap), bytes, work, effects)?;
+                self.remember(version);
             }
             (Phase::Ready, Frame::Ended(wire, outcome)) => {
                 if let Some(index) = self.subscription(wire)? {
@@ -258,7 +272,7 @@ impl ClientState {
             self.next_wire += 1;
             let arguments = sub.arguments.clone();
             self.subscriptions[index].wire = Some(wire);
-            self.send(Frame::Subscribe(wire, slot, arguments, None), effects);
+            self.send(Frame::Subscribe(wire, slot, arguments, None, None), effects);
         }
 
         // A read of a stream's latest position costs no call credit.
@@ -484,6 +498,25 @@ impl ClientState {
         Ok(())
     }
 
+    fn refused_open(&mut self, refusal: HandshakeRefusal, effects: &mut Vec<StepEffect>) -> Step {
+        self.lost(1006, effects, false)?;
+        self.handshake_refusal = Some(refusal);
+        self.effect(DriverRequest::Hangup, effects);
+        Ok(())
+    }
+
+    fn remember(&mut self, version: u64) {
+        if self.phase == Phase::Ready
+            && let Some((store, branch)) = &self.position_domain
+        {
+            self.bookmark = Some(StorePosition {
+                store: store.clone(),
+                branch: *branch,
+                version,
+            });
+        }
+    }
+
     pub(super) fn advance(&mut self, current: u64) -> Step {
         if self.version.is_some_and(|version| current < version) {
             return Err(CodecError::InvalidTag);
@@ -687,6 +720,7 @@ impl ClientState {
         self.last_close_code =
             Some(code).filter(|code| from_peer && ![0, 1005, 1006, 1015].contains(code));
         self.attempt = None;
+        self.position_domain = None;
         self.in_flight.clear();
         (self.send_credit, self.sends) = (0, 0);
         // The read changes nothing at the Place, so the next connection asks again.

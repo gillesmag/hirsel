@@ -120,7 +120,7 @@ fn window_calls() -> Setting {
     Setting(key: "place.call_window.calls", anchor: "place-call-window-calls", value_type: "u64",
         unit: "calls", default_value: 4096u64, min: 1u64, max: 4294967295u64,
         effect: "Caps outstanding call credit across the Place. Old grants keep their backing until returned.",
-        refusal: "Refuses a value outside the range of usable call counts in hirsel.8 Credit and Welcome frames, or a window the Place pool cannot fund for one call.")
+        refusal: "Refuses a value outside the range of usable call counts in hirsel.9 Credit and Welcome frames, or a window the Place pool cannot fund for one call.")
 }
 
 fn window_bytes() -> Setting {
@@ -129,7 +129,7 @@ fn window_bytes() -> Setting {
         min: runner.CALL_FRAME_HEADER_BYTES + runner.LOCAL_ITEM_HEADER_BYTES,
         max: 18446744073709551615u64 / runner.WIRE_OWNER_LIMIT,
         effect: "Caps outstanding encoded item bytes across the Place. Old grants keep their backing until returned.",
-        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.8 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.")
+        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.9 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.")
 }
 
 fn reclaim_delay() -> Setting {

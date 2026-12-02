@@ -3,7 +3,7 @@
  */
 import { copyWant, indexWants } from './bindings.js';
 /**
- * @import {StreamId, Want, WindowWant} from './protocol/frame.js'
+ * @import {StorePosition, StreamId, Want, WindowWant} from './protocol/frame.js'
  */
 import { Frame } from './protocol/frame.js';
 /**
@@ -56,7 +56,7 @@ const valid = (/**
  * @typedef {{ readonly request: DriverRequest; readonly epoch: number }} Operation
  */
 /**
- * @typedef {{ readonly bindings: StepContext; readonly identity: Pick<Scope, 'place' | 'history'>; readonly capabilities: readonly Capability['tag'][]; readonly phase: Phase; readonly queue: readonly Head[]; readonly held: ReadonlyMap<bigint, Budget>; readonly charged: Budget; readonly page: bigint; readonly operation: bigint; readonly operations: ReadonlyMap<bigint, Operation>; readonly attempt?: bigint; readonly lease?: bigint; readonly scope?: Scope; readonly streams: readonly StreamState[]; readonly open?: Open; readonly ended: boolean; readonly order: bigint; readonly wants: Want[]; readonly findWant: FindWant; readonly demand: WindowWant; readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>; readonly nextWire: number; readonly pending: ReadonlyMap<bigint | string, PendingIntent>; readonly pendingBytes: bigint; readonly stored: Budget; readonly bounds: Budget; readonly latest?: StreamId }} KernelState
+ * @typedef {{ readonly bindings: StepContext; readonly identity: Pick<Scope, 'place' | 'history'>; readonly capabilities: readonly Capability['tag'][]; readonly phase: Phase; readonly positionDomain?: Omit<StorePosition, 'version'>; readonly bookmark?: StorePosition; readonly queue: readonly Head[]; readonly held: ReadonlyMap<bigint, Budget>; readonly charged: Budget; readonly page: bigint; readonly operation: bigint; readonly operations: ReadonlyMap<bigint, Operation>; readonly attempt?: bigint; readonly lease?: bigint; readonly scope?: Scope; readonly streams: readonly StreamState[]; readonly open?: Open; readonly ended: boolean; readonly order: bigint; readonly wants: Want[]; readonly findWant: FindWant; readonly demand: WindowWant; readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>; readonly nextWire: number; readonly pending: ReadonlyMap<bigint | string, PendingIntent>; readonly pendingBytes: bigint; readonly stored: Budget; readonly bounds: Budget; readonly latest?: StreamId }} KernelState
  */
 /**
  * @type {Budget}
@@ -117,7 +117,10 @@ function advance(state, event) {
     const { phase, actions } = transition(state.phase, event, state.bindings);
     const operations = phase.epoch === state.phase.epoch ? state.operations : new Map();
     const attempt = phase.epoch === state.phase.epoch ? state.attempt : undefined;
-    state = { ...state, phase, operations, attempt };
+    const positionDomain = phase.epoch === state.phase.epoch ? state.positionDomain : undefined;
+    const bookmark = event.tag === 'PublishedVersion' && event.epoch === phase.epoch &&
+        phase.tag === 'Ready' && positionDomain ? { ...positionDomain, version: event.version } : state.bookmark;
+    state = { ...state, phase, operations, attempt, positionDomain, bookmark };
     /**
      * @type {StepEffect[]}
      */
@@ -144,12 +147,16 @@ function advance(state, event) {
             case 'RefreshCredential':
                 request = { tag: 'Credential' };
                 break;
-            case 'BindWelcome':
+            case 'BindWelcome': {
+                const [, , , , , , , , , , store, branch] = action.frame.values;
+                state = { ...state, positionDomain: { store, branch } };
                 request = { tag: 'Storage', value: { tag: 'Acquire', value: { ...state.identity, principal: action.frame.values[0] } } };
                 break;
+            }
             case 'SendHello': {
                 const bytes = credential(phase);
-                request = { tag: 'Send', value: { tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants, state.demand] } };
+                request = { tag: 'Send', value: { tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants,
+                            state.demand, state.bookmark ? some(state.bookmark) : none] } };
                 break;
             }
         }
@@ -251,10 +258,10 @@ function finish(state, operation, completed) {
 export function frameCost(frame) {
     let work = 0;
     if (frame.tag === 'Batch') {
-        const [, groups, done, local] = frame.values;
+        const [, , , groups, done, local] = frame.values;
         work = done.length + local.length;
         if (groups.length === 0 && local.length === 0) {
-            let bytes = 24;
+            let bytes = 36;
             for (const { outcome } of done) {
                 if (outcome.tag !== 'Returned') {
                     bytes = 0;
@@ -272,7 +279,7 @@ export function frameCost(frame) {
         }
     }
     else if (frame.tag === 'Reset') {
-        work = frame.values[1].length + frame.values[2].length;
+        work = frame.values[3].length + frame.values[4].length;
     }
     else if (frame.tag === 'Live') {
         for (const part of frame.value)
@@ -485,7 +492,7 @@ function subscribe(state, handle, want, args) {
     if (state.nextWire > 0xffffffff)
         return result(state, [], [], none, some({ tag: 'Malformed' }));
     const wire = state.nextWire;
-    return issue({ ...state, handles: handles.set(handle, { ...record, id: wire }), nextWire: wire + 1 }, { tag: 'Send', value: { tag: 'Subscribe', values: [wire, slot, record.args, none] } });
+    return issue({ ...state, handles: handles.set(handle, { ...record, id: wire }), nextWire: wire + 1 }, { tag: 'Send', value: { tag: 'Subscribe', values: [wire, slot, record.args, none, none] } });
 }
 /** Pure transition. Operations and held pages belong to one session. */
 /**

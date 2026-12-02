@@ -371,7 +371,7 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
     }
     let _ = result.unwrap(wire_step(mut rig.owner, mut rig.work, WRunner(take expired)))
     let abandoned = match transport_receive(mut rig.owner, mut rig.work) {
-        Some(Batch(_, rows, done, _)) => list.len(rows) == 0u64 && list.len(done) == 1u64 &&
+        Some(Batch(_, _, _, rows, done, _)) => list.len(rows) == 0u64 && list.len(done) == 1u64 &&
             done[0u64].stream == stream && done[0u64].p == 0u64 && match done[0u64].outcome {
             Abandoned => true,
             _ => false,
@@ -394,7 +394,7 @@ pub fn law_group_deadline_in_flight(tasks: Tasks, clock: Clock, random: Random,
     let _ = result.unwrap(wire_step(mut rig.owner, mut rig.work, WRunner(take answer)))
     let once = match transport_receive(mut rig.owner, mut rig.work) {
         None => true,
-        Some(Batch(_, _, done, _)) => list.len(done) == 0u64,
+        Some(Batch(_, _, _, _, done, _)) => list.len(done) == 0u64,
         Some(_) => false,
     }
     let at_last = store.snapshot(rig.head.db)

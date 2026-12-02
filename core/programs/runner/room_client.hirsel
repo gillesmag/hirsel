@@ -1,5 +1,5 @@
 // The Hirsel-side room client (docs/spec/webrtc.md RTC-8, follow-up F1): one runner.room
-// membership on a hirsel.8 session (wire_client), the roster as the relay tells it, and the
+// membership on a hirsel.9 session (wire_client), the roster as the relay tells it, and the
 // RoomIn and RoomOut the signaling adapter reads and writes. The roster follows the SDK's
 // (sdk/client/room.ts, docs/spec/sdk.md#rooms), so both clients agree on every Part.
 // One life of a room's roster: the 16 bytes the relay drew, in order.
@@ -30,6 +30,8 @@ pub type RoomError: send =
     | Unbound
     | CallerChanged
     | SubjectTooLong(u64, u64)
+    | Behind(store.Position)
+    | BookmarkReset
     | Underfunded(client.WorkerShortage)
     | BindingRevoked
 
@@ -94,6 +96,7 @@ pub opaque type Membership[S, M] {
     auth: credential.Session,
     last_close_code: Option[u16],
     caller: Option[store.Caller],
+    bookmark: Option[store.Position],
     message: std.codec.Codec[M],
     state: std.codec.Codec[S],
     grant: Option[runner.Grant],
@@ -299,23 +302,26 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     Ok(())
 }
 
-fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code: Option[u16],
-    take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn, RoomError] waits {
+fn connect(d: Dial, mut auth: credential.Session, expired: bool, bookmark: Option[store.Position],
+    mut close_code: Option[u16], take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn,
+    RoomError] waits {
     let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1",
         string.from("/hirsel")), clock: d.clock, random: d.random, socket: clone(d.socket),
         within_ms: d.within_ms, idle_ms: d.idle_ms)
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
-        d.within_ms, mut inbox, mut close_code, Some(take notes)) {
+        d.within_ms, bookmark, mut inbox, mut close_code, Some(take notes)) {
         Ok(take c) => take c,
         Error(Unbound(_)) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
+        Error(Behind(applied)) => return Error(Behind(applied)),
+        Error(BookmarkReset) => return Error(BookmarkReset),
         Error(Transport(_)) if close_code == Some(4402u16) => return Error(BindingRevoked),
         Error(Transport(e)) => return Error(Connect(e)),
     }
-    if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg),
+    if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None,
         None))) {
         let _ = wire_client.close(take conn)
         return Error(Closed)
@@ -337,8 +343,9 @@ pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M
     let auth = credential.session(d.tasks, d.budget, replace(mut d.credential,
         Anonymous)) ?=> Underfunded
     Ok(Membership(conn: None, dial: take d, auth: take auth, last_close_code: None, caller: None,
-        message: std.codec.of(), state: std.codec.of(), grant: None, member: new_member(),
-        playback: None, stored: None, pending: None, note: None, noting: None, tick: None))
+        bookmark: None, message: std.codec.of(), state: std.codec.of(), grant: None,
+        member: new_member(), playback: None, stored: None, pending: None, note: None, noting: None,
+        tick: None))
 }
 
 pub fn last_close_code[S, M](room: Membership[S, M]) -> Option[u16] {
@@ -366,7 +373,8 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
             value: note.value))
     }
     room.noting = Some(take noting)
-    let conn = connect(room.dial, mut room.auth, expired, mut room.last_close_code, take notes)?
+    let conn = connect(room.dial, mut room.auth, expired, room.bookmark, mut room.last_close_code,
+        take notes)?
     if let Some(previous) = room.caller {
         if previous != conn.caller {
             room.stored = None
@@ -555,11 +563,17 @@ pub fn try_next[S: codec, M: codec](mut room: Membership[S, M], mut into: List[R
     Ok(Some(took(mut room, take frame, mut into)?))
 }
 
+fn room_remember[S, M](mut room: Membership[S, M], version: u64) {
+    if let Some(conn) = view room.conn {
+        room.bookmark = Some(wire_client.position(conn, version))
+    }
+}
+
 fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runner.Frame,
     ReceiveError], mut into: List[RoomIn[S, M]]) -> Result[bool, RoomError] waits {
     let parts = match take frame {
         Ok(Live(take parts)) => take parts,
-        Ok(Batch(_, take groups, _, _)) => {
+        Ok(Batch(version, _, _, take groups, _, _)) => {
             let mut grant = room.grant
             let codec: std.codec.Codec[runner.Grant] = std.codec.of()
             for group in groups {
@@ -587,6 +601,12 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
                 clear_playback(mut room.playback)
             }
             room.grant = grant
+            room_remember(mut room, version)
+            return Ok(true)
+        },
+        Ok(Reset(version, _, _, _, _)) => {
+            room_remember(mut room, version)
+            ended(mut room, mut into)
             return Ok(true)
         },
         Ok(Ended(sub, _)) => {

@@ -102,6 +102,33 @@ pub enum Refusal {
     RequestMismatch,
     HistoryUnavailable,
     StreamFuture(u64),
+    Behind(Position),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoreId {
+    pub hi: u64,
+    pub lo: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub store: StoreId,
+    pub branch: u32,
+    pub version: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Freshness {
+    Primary,
+    AtLeast(Position),
+    BoundedStale(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Server {
+    Holder,
+    Reader,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -210,12 +237,12 @@ pub struct Part {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame {
-    Hello(Option<Vec<u8>>, Vec<Want>, WindowWant),
+    Hello(Option<Vec<u8>>, Vec<Want>, WindowWant, Option<Position>),
     Call(Vec<CallItem>, Vec<LocalItem>),
-    Subscribe(u32, u32, Vec<u8>, Option<Vec<u8>>),
+    Subscribe(u32, u32, Vec<u8>, Option<Vec<u8>>, Option<Freshness>),
     Unsubscribe(u32),
     /// Caller, epoch, initial credit, frame limit, budget, executable, target, n_place,
-    /// keyed time and retention.
+    /// keyed time, retention, store and branch.
     Welcome(
         Caller,
         u64,
@@ -227,11 +254,13 @@ pub enum Frame {
         u64,
         u64,
         u64,
+        StoreId,
+        u32,
     ),
     Placed(Entry),
-    Batch(u64, Vec<Group>, Vec<Done>, Vec<LocalDone>),
+    Batch(u64, Server, u64, Vec<Group>, Vec<Done>, Vec<LocalDone>),
     Ended(u32, Outcome),
-    Reset(u64, Vec<Done>, Vec<LocalDone>),
+    Reset(u64, Server, u64, Vec<Done>, Vec<LocalDone>),
     Set(u32, Option<Vec<u8>>),
     Send(u32, Option<u32>, Vec<u8>),
     Live(Vec<Part>),
@@ -248,6 +277,7 @@ pub enum Frame {
     Latest(StreamId),
     /// The stream's latest completed position and its request digest.
     LatestPosition(StreamId, Option<(u64, Vec<u8>)>),
+    RefusedOpen(Refusal),
 }
 
 impl Frame {
@@ -425,6 +455,12 @@ record!(Bad { kind, at });
 record!(Row { slot, key, value });
 record!(GroupEvent { order, payload });
 record!(StreamId { t, n });
+record!(StoreId { hi, lo });
+record!(Position {
+    store,
+    branch,
+    version
+});
 record!(Done { stream, p, outcome });
 record!(Part {
     sub,
@@ -450,22 +486,25 @@ sum!(RoomFullReason { 0 => RoomSeats, 1 => RosterBytes, 2 => PeerIds, 3 => Admis
 sum!(PartKind { 0 => Complete(you), 1 => Delta, 2 => Waiting(reason) });
 sum!(Group { 0 => Complete(sub, value, rows), 1 => Delta(sub, value, rows, events) });
 sum!(Entry { 0 => Ready(slot), 1 => Resolve(slot, args), 2 => Gone });
-sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at) });
+sum!(Refusal { 0 => NoEntry, 1 => Malformed(bad), 2 => Overloaded, 3 => Deadline, 4 => Budget(room), 5 => NotAllowed, 6 => RequestMismatch, 7 => HistoryUnavailable, 8 => StreamFuture(at), 9 => Behind(applied) });
+sum!(Freshness { 0 => Primary, 1 => AtLeast(position), 2 => BoundedStale(ms) });
+sum!(Server { 0 => Holder, 1 => Reader });
 sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index), 5 => ReplyMax(over) });
 sum!(Outcome { 0 => Returned(bytes), 1 => Failed(fault), 2 => Refused(refusal), 3 => Abandoned, 4 => InDoubt });
 sum!(Frame {
-    0 => Hello(credential, wants, demand), 1 => Call(calls, local),
-    2 => Subscribe(sub, slot, arg, resume), 3 => Unsubscribe(sub),
-    4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention),
+    0 => Hello(credential, wants, demand, bookmark), 1 => Call(calls, local),
+    2 => Subscribe(sub, slot, arg, resume, freshness), 3 => Unsubscribe(sub),
+    4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention, store, branch),
     5 => Placed(entry),
-    6 => Batch(version, groups, done, local), 7 => Ended(sub, outcome),
-    8 => Reset(version, done, local),
+    6 => Batch(version, by, age_ms, groups, done, local), 7 => Ended(sub, outcome),
+    8 => Reset(version, by, age_ms, done, local),
     9 => Set(sub, state), 10 => Send(sub, to, message), 11 => Live(parts),
     12 => Window(epoch, demand, spent_calls, spent_bytes), 13 => Credit(epoch, credit),
     14 => WindowRefused(epoch, head_bytes, maximum),
     15 => SubjectTooLong(limit, actual),
     16 => SendCredit(total), 17 => Ping(nonce), 18 => Pong(nonce),
     19 => Latest(stream), 20 => LatestPosition(stream, latest),
+    21 => RefusedOpen(refusal),
 });
 
 pub fn encode(frame: &Frame) -> Vec<u8> {
@@ -488,7 +527,7 @@ pub fn decode(bytes: &[u8]) -> Result<Frame> {
 /// A Hello file lets W4/W6 supply the real generated identities and fingerprints.
 pub fn wants_file(path: &std::path::Path) -> Result<Vec<Want>> {
     match decode(&std::fs::read(path)?)? {
-        Frame::Hello(None, wants, _) if wants.len() == 2 => Ok(wants),
+        Frame::Hello(None, wants, _, None) if wants.len() == 2 => Ok(wants),
         _ => Err("wants file must be Hello with no credential and [toggle, board]".into()),
     }
 }

@@ -211,14 +211,14 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
   function translate(p, frame) {
     const done=rows=>rows.map(row=>({...row,stream:p.calls.get(row.stream.n+':'+row.p).sent.stream,p:p.calls.get(row.stream.n+':'+row.p).sent.p}));
     if(frame.tag==='Batch') {
-      const [version,groups,outcomes,local]=frame.values;
-      return {tag:'Batch',values:[version,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),done(outcomes),local]};
+      const [version,by,age,groups,outcomes,local]=frame.values;
+      return {tag:'Batch',values:[version,by,age,groups.map(g=>({tag:g.tag,values:[p.handles.get(g.values[0]).id,...g.values.slice(1)]})),done(outcomes),local]};
     }
-    if(frame.tag==='Reset')return {tag:'Reset',values:[frame.values[0],done(frame.values[1]),frame.values[2]]};
+    if(frame.tag==='Reset')return {tag:'Reset',values:[frame.values[0],frame.values[1],frame.values[2],done(frame.values[3]),frame.values[4]]};
     return {tag:'Ended',values:[p.handles.get(frame.values[0]).id,frame.values[1]]};
   }
   function fates(p, step, frame, slice) {
-    const rows=frame.tag==='Batch' ? frame.values[2] : frame.tag==='Reset' ? frame.values[1] : [];
+    const rows=frame.tag==='Batch' ? frame.values[4] : frame.tag==='Reset' ? frame.values[3] : [];
     const seen=slice.filter(e=>e.tag==='fate');
     assert.equal(seen.length,step.fates.length,'each reply of the unit resolves its call, and no other call resolves');
     for(const [i,fate] of step.fates.entries()) {
@@ -244,8 +244,8 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     const slice=p.log.slice(start);
     if(run.length>1) {
       // Neighbouring reply-only frames.
-      const all={fates:run.flatMap(step=>step.fates.map(fate=>({...fate,version:step.version})))}, rows=frames.flatMap(f=>f.values[2]);
-      fates(p,all,{tag:'Batch',values:[0n,[],rows,[]]},slice);
+      const all={fates:run.flatMap(step=>step.fates.map(fate=>({...fate,version:step.version})))}, rows=frames.flatMap(f=>f.values[4]);
+      fates(p,all,{tag:'Batch',values:[0n, {tag:'Holder'}, 0n,[],rows,[]]},slice);
       if(observed)assert.deepEqual(slice.filter(e=>e.tag==='version').map(e=>e.version),run.map(step=>BigInt(step.version)),
         'each reply frame is delivered under its own version, in order');
       else if(rows.every(row=>row.outcome.tag==='Returned' || row.outcome.tag==='Failed') && !p.handles.size)
@@ -401,7 +401,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       const outcome = route.reply === 'Returned' ? returned(slot) : {tag: route.reply};
       const done = labeled ? [{stream: item.stream, p: item.p, outcome}] : [];
       const local = labeled ? [] : [{id: item.id, outcome}];
-      h.server.emit(h.server.sockets.at(-1), {tag: 'Batch', values: [1n, [], done, local]});
+      h.server.emit(h.server.sockets.at(-1), {tag: 'Batch', values: [1n, {tag:'Holder'}, 0n, [], done, local]});
       await settle();
       if (route.end) {
         assert.equal(h.client.state, route.end, 'wire InDoubt must end the session');
@@ -424,12 +424,12 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       await up(p,codec.decode(unhex(good[3].up))); await down(p,[good[4]],true);
       await up(p,codec.decode(unhex(good[5].up)));
       const first=p.handles.get(1), update=translate(p,codec.decode(unhex(good[6].down)));
-      const [version,groups,outcomes]=update.values;
+      const [version,,,groups,outcomes]=update.values;
       const late=watch(p,first.slot,Uint8Array.of(9,0,0,0)); await settle();
       late.id=p.subscribes().at(-1).values[0];
       const value=shape==='delta_with_value' ? {tag:'Some',value:bytes(9)} : {tag:'None'};
       const lateDelta={tag:'Delta',values:[late.id,value,groups[0].values[2],[]]};
-      const frame={tag:'Batch',values:[version,[groups[0],lateDelta],outcomes,[]]};
+      const frame={tag:'Batch',values:[version, {tag:'Holder'}, 0n,[groups[0],lateDelta],outcomes,[]]};
       const start=p.log.length;
       p.h.server.emit(p.socket(),frame); await settle();
       // The protocol error ends the session, which invalidates the image. Nothing else is published.
@@ -453,6 +453,51 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     p.socket().onmessage({data:raw});
     await settle();
     assert.equal(p.h.client.state,'Incompatible','unknown Room part tag refuses the session');
+  };
+  out.corpus_bookmark_reconnect=async()=>{
+    const h=await setup(undefined,{wants:[],kinds:[],prepare(server){server.welcome=false;}});
+    const domain={store:{hi:44n,lo:23n},branch:7};
+    const socket=()=>h.server.sockets.at(-1);
+    const hello=()=>h.server.sent.findLast(frame=>frame.tag==='Hello').values[3];
+    const emit=frame=>h.server.emit(socket(),frame);
+    const bookmark=version=>({tag:'Some',value:{...domain,version}});
+    const welcome=async()=>{
+      const {epoch,credit}=socket();
+      emit({tag:'Welcome',values:[caller,epoch,credit,262144,262144n,bytes(3),'test',
+        1024n,14000000n,5184000000n,domain.store,domain.branch]});
+      await ready(h);
+    };
+    const reopen=async()=>{
+      h.client.reconnect();
+      await settle();
+    };
+    const reset=version=>({tag:'Reset',values:[version,{tag:'Reader'},3n,[],[]]});
+    assert.deepEqual(hello(),{tag:'None'});
+    await welcome();
+    emit(batch(11n,[]));
+    await settle();
+    h.server.close(socket(),1006);
+    await settle();
+    await reopen();
+    assert.deepEqual(hello(),bookmark(11n));
+
+    emit(reset(2n));
+    await assert.rejects(h.client.whenReady(),{code:'BookmarkReset'});
+    await reopen();
+    assert.deepEqual(hello(),bookmark(11n));
+
+    const applied={...domain,version:9n};
+    emit({tag:'RefusedOpen',value:{tag:'Behind',value:applied}});
+    await assert.rejects(h.client.whenReady(),{code:'Behind',applied});
+    await reopen();
+    assert.deepEqual(hello(),bookmark(11n));
+    await welcome();
+    emit(reset(12n));
+    await settle();
+    h.server.close(socket(),1006);
+    await settle();
+    await reopen();
+    assert.deepEqual(hello(),bookmark(12n));
   };
   out.corpus_revision_reconnect_and_caller_scope=async()=>{
     const commands=[want,wants.find((_, slot)=>queries.has(slot))];

@@ -305,10 +305,11 @@ type Holding: send {
 fn holding(take h: Holding) -> () waits {
     while let Ok(take q) = channel.receive(h.from) {
         match take q {
-            ReadStreamTime(take to) => {
+            ReadStreamTime(take to, _) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(h.clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64))
+                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
+                    lo: 0u64), branch: 0u32, version: 0u64)))
             },
             take other => {
                 let _ = channel.send(h.hold, take other)

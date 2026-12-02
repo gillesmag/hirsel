@@ -59,13 +59,13 @@ fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
     for count in[280u32, 281u32] {
         let ok = count == 280u32
         let frame = w3c_send(mut rig, stream + count, 0, 4, w3c_arg(count))
-        let Batch(_, _, rows, _) = view frame else {
+        let Batch(_, _, _, _, rows, _) = view frame else {
             fail("missing recovered reply")
         }
         reply_law_outcome(rows[0].outcome, ok)
         if !retry {
             let local = argument_law_local(mut rig, 5, w3c_arg(count))
-            let Batch(_, _, _, answers) = view local else {
+            let Batch(_, _, _, _, _, answers) = view local else {
                 fail("missing local reply")
             }
             reply_law_outcome(answers[0].outcome, ok)
@@ -349,13 +349,13 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
         for count in[280u32, 281u32] {
             if row == 7 || row == 11 {
                 let got = w3c_send(mut rig, wire_slot * 1000 + count, 0, wire_slot, w3c_arg(count))
-                let Batch(_, _, recovered, _) = view got else {
+                let Batch(_, _, _, _, recovered, _) = view got else {
                     fail("missing stream answer")
                 }
                 reply_law_outcome(recovered[0].outcome, count == 280)
             } else {
                 let got = argument_law_local(mut rig, wire_slot, w3c_arg(count))
-                let Batch(_, _, _, answers) = view got else {
+                let Batch(_, _, _, _, _, answers) = view got else {
                     fail("missing local answer")
                 }
                 reply_law_outcome(answers[0].outcome, count == 280)

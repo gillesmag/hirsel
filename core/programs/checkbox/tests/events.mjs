@@ -14,7 +14,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   const bytes = (...values) => Uint8Array.of(...values);
   const caller = {issuer: 2, subject: bytes(1)};
   const batch = (version, groups, outcomes = []) => ({tag: 'Batch',
-    values: [BigInt(version), groups, outcomes, []]});
+    values: [BigInt(version), {tag: 'Holder'}, 0n, groups, outcomes, []]});
   const rows = bit => [{
     slot: 0, key: bytes(0, 0, 0, 1, 0, 0, 0, 0),
     value: some(bytes(64, 0, 0, 0, bit, ...new Uint8Array(63))),
@@ -40,7 +40,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
             const {calls, byte_count} = frame.values[2];
             emit(opened, {tag: 'Welcome', values: [caller, epoch,
               {calls: BigInt(calls), byte_count, share_calls: calls, share_bytes: byte_count}, 65536,
-              65536n, bytes(), 'test', 1048576n, 14000000n, 5184000000n]});
+              65536n, bytes(), 'test', 1048576n, 14000000n, 5184000000n, {hi: 0n, lo: 0n}, 0]});
             for (const entry of frame.values[1].keys()) {
               emit(opened, {tag: 'Placed', value: {tag: 'Ready', value: entry}});
             }
@@ -152,7 +152,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal(history.filter(([type]) => type === 'diagnostic').map(([, message]) => message.includes('event observer failure')), [true]);
 
     history.length = 0;
-    emit(sockets[0], {tag: 'Reset', values: [3n, [], []]});
+    emit(sockets[0], {tag: 'Reset', values: [3n, {tag: 'Holder'}, 0n, [], []]});
     await settle();
     equal(history, [['change', null, true], ['gap', 2, 'Pending']]);
     equal(ids.length, 4);

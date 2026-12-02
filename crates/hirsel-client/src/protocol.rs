@@ -1,8 +1,8 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("39299f25e0c9f276332ecd38515e1ae81c93c7421d7dec995c5198d28b5bb828");
-pub const SUBPROTOCOL: &str = "hirsel.8";
+    Some("f81fae8f1f44448b7b58c2dc49734ac4e4999865da0a6de4654e17d52b43a339");
+pub const SUBPROTOCOL: &str = "hirsel.9";
 
 crate::wire! {
     type RowKeyTable = u32;
@@ -10,15 +10,15 @@ crate::wire! {
 
 crate::wire! {
     enum Frame {
-        0 => Hello(f0: Option<Vec<u8>>, f1: Vec<Want>, f2: WindowWant),
+        0 => Hello(f0: Option<Vec<u8>>, f1: Vec<Want>, f2: WindowWant, f3: Option<StorePosition>),
         1 => Call(f0: Vec<CallItem>, f1: Vec<LocalItem>),
-        2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>),
+        2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>, f4: Option<Freshness>),
         3 => Unsubscribe(f0: u32),
-        4 => Welcome(f0: Caller, f1: u64, f2: CallCredit, f3: u32, f4: u64, f5: Vec<u8>, f6: String, f7: u64, f8: u64, f9: u64),
+        4 => Welcome(f0: Caller, f1: u64, f2: CallCredit, f3: u32, f4: u64, f5: Vec<u8>, f6: String, f7: u64, f8: u64, f9: u64, f10: StoreId, f11: u32),
         5 => Placed(f0: Entry),
-        6 => Batch(f0: u64, f1: Vec<Group>, f2: Vec<Done>, f3: Vec<LocalDone>),
+        6 => Batch(f0: u64, f1: Server, f2: u64, f3: Vec<Group>, f4: Vec<Done>, f5: Vec<LocalDone>),
         7 => Ended(f0: u32, f1: Outcome),
-        8 => Reset(f0: u64, f1: Vec<Done>, f2: Vec<LocalDone>),
+        8 => Reset(f0: u64, f1: Server, f2: u64, f3: Vec<Done>, f4: Vec<LocalDone>),
         9 => Set(f0: u32, f1: Option<Vec<u8>>),
         10 => Send(f0: u32, f1: Option<u32>, f2: Vec<u8>),
         11 => Live(f0: Vec<Part>),
@@ -31,6 +31,7 @@ crate::wire! {
         18 => Pong(f0: u64),
         19 => Latest(f0: StreamId),
         20 => LatestPosition(f0: StreamId, f1: Option<(u64, Vec<u8>,)>),
+        21 => RefusedOpen(f0: Refusal),
     }
 }
 
@@ -56,6 +57,21 @@ crate::wire! {
         calls: u32,
         byte_count: u64,
         head_bytes: u32,
+    }
+}
+
+crate::wire! {
+    struct StorePosition {
+        store: StoreId,
+        branch: u32,
+        version: u64,
+    }
+}
+
+crate::wire! {
+    struct StoreId {
+        hi: u64,
+        lo: u64,
     }
 }
 
@@ -86,6 +102,14 @@ crate::wire! {
 }
 
 crate::wire! {
+    enum Freshness {
+        0 => Primary,
+        1 => AtLeast(f0: StorePosition),
+        2 => BoundedStale(f0: u64),
+    }
+}
+
+crate::wire! {
     struct Caller {
         issuer: u8,
         subject: Vec<u8>,
@@ -106,6 +130,13 @@ crate::wire! {
         0 => Ready(f0: u32),
         1 => Resolve(f0: u32, f1: Vec<u8>),
         2 => Gone,
+    }
+}
+
+crate::wire! {
+    enum Server {
+        0 => Holder,
+        1 => Reader,
     }
 }
 
@@ -185,6 +216,7 @@ crate::wire! {
         6 => RequestMismatch,
         7 => HistoryUnavailable,
         8 => StreamFuture(f0: u64),
+        9 => Behind(f0: StorePosition),
     }
 }
 

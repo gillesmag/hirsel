@@ -111,7 +111,7 @@ impl Calls {
 
     pub fn settle_at_delivery(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, d, _) | Frame::Reset(_, d, _) => d,
+            Frame::Batch(_, _, _, _, d, _) | Frame::Reset(_, _, _, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -132,7 +132,7 @@ impl Calls {
     /// Called when the writer takes the frame, before any socket await.
     pub fn hand_to_writer(&self, frame: &mut Frame) {
         let done = match frame {
-            Frame::Batch(_, _, d, _) | Frame::Reset(_, d, _) => d,
+            Frame::Batch(_, _, _, _, d, _) | Frame::Reset(_, _, _, d, _) => d,
             _ => return,
         };
         let mut book = self.owed.lock().unwrap();
@@ -149,6 +149,7 @@ impl Calls {
 
 #[cfg(test)]
 mod tests {
+    use crate::codec::Server;
     use super::*;
     fn stream(n: u64) -> StreamId {
         StreamId { t: 0, n }
@@ -168,6 +169,8 @@ mod tests {
         let answer = Outcome::Returned(vec![0, 0, 0, 0, 1]);
         let mut frame = Frame::Batch(
             1,
+            Server::Holder,
+            0,
             vec![],
             vec![Done {
                 stream: stream(0),
@@ -185,6 +188,8 @@ mod tests {
             frame,
             Frame::Batch(
                 1,
+                Server::Holder,
+                0,
                 vec![],
                 vec![Done {
                     stream: stream(0),
@@ -224,6 +229,8 @@ mod tests {
         ));
         let mut frame = Frame::Batch(
             1,
+            Server::Holder,
+            0,
             vec![],
             vec![Done {
                 stream: stream(0),

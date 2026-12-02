@@ -4,6 +4,7 @@
 // `caller` is the subscribing session's, the one a caller-dependent query runs with at
 // subscribe, at every rerun and at repair (rule 2).
 pub opaque type SubscriptionInput: send {
+    freshness: Option[Freshness],
     grants: Option[RoomGrants],
     room: Option[SubscriptionLease],
     key: Bytes,
@@ -77,8 +78,8 @@ fn subscription_hold_for(mut quota: SubscriptionRoom, take caller: Caller, take 
     }
     quota.held += charge
     quota.used += 1u64
-    Ok(SubscriptionInput(grants: None, room: Some(take lease), key: take key, arg: take arg,
-        caller: take caller))
+    Ok(SubscriptionInput(freshness: None, grants: None, room: Some(take lease), key: take key,
+        arg: take arg, caller: take caller))
 }
 
 // A live sub has its Cover. An ended entry (§3 "Ended entries") has none: it no longer runs,
@@ -575,6 +576,13 @@ fn projection_error(take e: store.Error, take dependencies: List[store.Read]) ->
 fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, sub: u32,
     generation: u64, take input: SubscriptionInput) -> Owe waits {
     let version = published_version(b.base)
+    if let Some(AtLeast(required)) = input.freshness {
+        let store_id = store.snapshot_identity(published_rows(b.base))
+        if required.store != store_id || required.branch != 0u32 || required.version > version {
+            let _ = remove_sub(mut b.subs, who, sub)
+            return reset_owe(who, version, false)
+        }
+    }
     let mut o = empty_owe(who, version)
     let rows = match row_log() {
         Ok(take x) => take x,

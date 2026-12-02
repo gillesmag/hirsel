@@ -69,7 +69,7 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.8\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.9\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""
@@ -141,7 +141,7 @@ def enc_hello(manifest: dict, item_sizes: list[int]) -> bytes:
         recovery = e["recovery"]
         out.extend(struct.pack("<I", 0) if recovery is None else
                    struct.pack("<II", 1, {"recovered": 0, "unrecovered": 1}[recovery]))
-    out.extend(struct.pack("<IQI", len(item_sizes), sum(item_sizes), item_sizes[0]))
+    out.extend(struct.pack("<IQII", len(item_sizes), sum(item_sizes), item_sizes[0], 0))
     return bytes(out)
 
 
@@ -173,11 +173,12 @@ def parse_welcome_now_ms(payload: bytes) -> int:
 
 
 def extract_first_outcome_from_batch(payload: bytes) -> bytes:
-    # Frame::Batch (tag 6): version u64, groups list<Group>, outcomes list<Done>, local list<LocalDone>
+    # Frame::Batch (tag 6): version u64, serving node, age_ms, groups list<Group>, outcomes list<Done>, local list<LocalDone>
     off = 0
-    tag, version, n_groups = struct.unpack_from("<IQI", payload, off)
+    tag, version, by, age_ms, n_groups = struct.unpack_from("<IQIQI", payload, off)
+    assert (by, age_ms) == (0, 0)
     assert tag == 6, f"expected Batch tag 6, got {tag}"
-    off += 16
+    off += 28
     for _ in range(n_groups):
         # Complete (0): sub, value, rows. Delta (1): sub, Option[value], rows, events.
         kind, _ = struct.unpack_from("<II", payload, off)

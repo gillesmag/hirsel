@@ -118,7 +118,7 @@ fn call_window_codec_range() -> Result[(), String] {
     match window_range(input, 0u64) {
         Some(operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.8 field must refuse"),
+        _ => Error("a share count wider than the hirsel.9 field must refuse"),
     }
 }
 
@@ -862,12 +862,12 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let mut outgoing = take out
     let mut input = take reader
     let want = WindowWant(calls: 1u32, byte_count: item, head_bytes: int.narrow(item))
-    let hello: Frame = Hello(None, wire_client.wants(keys), want)
+    let hello: Frame = Hello(None, wire_client.wants(keys), want, None)
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[Frame] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut payload, hello))
     result.unwrap(wire_client.send(mut output, mut outgoing, 2u8, payload, law.clock))
-    let Welcome(take caller, epoch, grant, _, _, _, _, _, birth, _) = result.unwrap(
+    let Welcome(take caller, epoch, grant, _, _, _, _, _, birth, _, _, _) = result.unwrap(
         wire_client.receive(mut input, mut output, mut outgoing, law.clock, Never)) else {
         fail("credit recovery expected Welcome")
     }
@@ -923,7 +923,8 @@ fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -
                     }
                     grant = current
                 },
-                Batch(_, _, rows, local) if list.len(rows) == 1u64 && list.len(local) == 0u64 => {
+                Batch(_, _, _, _, rows, local) if list.len(rows) == 1u64 && list.len(local) ==
+                    0u64 => {
                     let row = view rows[0u64]
                     let expected = if send == 2u64 {
                         14u32
@@ -1745,7 +1746,7 @@ fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetr
         tasks, 1u64, 8u64, cfg))
     hint_law_ready(holder, s.time)
     result.unwrap(channel.send(head, HintFront(channel.sender(holder.fence.responses))))
-    let _ = option.unwrap(stream_time(head))
+    let _ = option.unwrap(stream_time(head, None))
     let read = reader_law_start(s, rnd, tasks, 60000u64)
     let (take reader_link, take reader_group) = hint_law_link(s, tasks, directory, 2u64,
         ReaderRoute)

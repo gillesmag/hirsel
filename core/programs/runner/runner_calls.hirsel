@@ -408,6 +408,8 @@ fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
         Error(Transport(e)) => fail(wsock_text("calls: connect: ", e)),
         Error(SubjectTooLong(..)) => fail("calls: fixture Caller subject too long"),
         Error(Underfunded(_)) => fail("calls: fixture client underfunded"),
+        Error(Behind(_)) => fail("calls: fixture server is behind"),
+        Error(BookmarkReset) => fail("calls: fixture refused the bookmark"),
     }
 }
 
@@ -565,8 +567,8 @@ fn group(take g: Group) -> () waits {
     // answered at once and is not one of the requests the group holds.
     while list.len(initial) < g.initial {
         match result.unwrap(channel.receive(g.from)) {
-            ReadStreamTime(take to) => result.unwrap(channel.try_send(g.head, ReadStreamTime(
-                take to))),
+            ReadStreamTime(take to, bookmark) => result.unwrap(channel.try_send(g.head,
+                ReadStreamTime(take to, bookmark))),
             take request => {
                 list.push(mut initial, take request);
                 let _ = channel.send(g.accepted, ())
@@ -843,7 +845,7 @@ fn anonymous_reply(d: Drive, birth: u64, guest: bool) -> (Option[u64], runner.Ca
     wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested,
         k_write()), 10000u32, u64_arg(5u64))
     let observed = match wire_client.next(wire) {
-        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream ==
+        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream ==
             store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
             ok_value(done[0u64].outcome)
         } else {
@@ -944,7 +946,7 @@ fn drive_granted_copies(take d: Drive) -> () waits {
     for p in 0u64 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
         let returned = match wire_client.next(wire) {
-            Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p =>
+            Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == p =>
                 match done[0u64].outcome {
                 Returned(raw) => match std.codec.decode(std.codec.of_u64(), raw) {
                     Ok(value) => value == 41u64 + p,
@@ -1004,14 +1006,14 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
         code.describe(stamp_budget_place), requested, None, config, 2097152u64))
     wire_client.send_call(wire, wire.stream, 0u64, write_slot, 10000u32, u64_arg(5u64))
     let transacted = match wire_client.next(wire) {
-        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 0u64 => ok_value(
-            done[0u64].outcome) == Some(2u64),
+        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 0u64 =>
+            ok_value(done[0u64].outcome) == Some(2u64),
         _ => false,
     }
     want(transacted, "granted budget: the transact returned")
     wire_client.send_call(wire, wire.stream, 1u64, stamp_slot, 10000u32, u64_arg(1u64))
     let refused = match wire_client.next(wire) {
-        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
+        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
             match done[0u64].outcome {
             Refused(Budget(room)) => room.requested > room.available,
             _ => false,
@@ -1021,7 +1023,7 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
     want(refused, "granted budget: over-budget call is Refused(Budget)")
     wire_client.send_call(wire, wire.stream, 1u64, write_slot, 10000u32, u64_arg(6u64))
     let open = match wire_client.next(wire) {
-        Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
+        Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 1u64 =>
             match ok_value(done[0u64].outcome) {
             Some(_) => true,
             None => false,

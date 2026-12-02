@@ -1,6 +1,6 @@
 import {resolveSettings} from './client-api.js';
 import {ClientError, WindowRefused, connectionError, type EventTransport, type Options, type State} from './client-api.js';
-export {ClientError, StorageVersion, SubjectTooLong, WindowRefused} from './client-api.js';
+export {Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
 import {afterTurn, listenForBrowserWake, type Socket} from './browser.js';
 import {copyWant, indexWants} from './bindings.js';

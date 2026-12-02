@@ -192,7 +192,7 @@ impl Peer {
 
     fn hello(&mut self, reconnecting: bool, configuration: Open) -> Law<Option<Vec<u8>>> {
         self.host(if reconnecting { HostCommand::Reconnect } else { HostCommand::Open(configuration) })?;
-        let Some(Frame::Hello(bytes, wants, _)) = self.sends.first().cloned() else {
+        let Some(Frame::Hello(bytes, wants, _, _)) = self.sends.first().cloned() else {
             return Err("Hello missing".into());
         };
         let expected: Vec<Want> = self.place.entries.iter().map(|e| e.want.clone()).collect();
@@ -224,7 +224,7 @@ impl Peer {
             "corpus".into(),
             1_048_576,
             NOW,
-            100_000,
+            100_000, StoreId { hi: 0, lo: 0 }, 0,
         ))?;
         for i in 0..self.place.entries.len() as u32 {
             self.received(Frame::Placed(Entry::Ready(if i == 11 { 0 } else { i })))?;
@@ -272,7 +272,7 @@ impl Peer {
                     self.call(item)?;
                 }
             }
-            Frame::Subscribe(wire, slot, arg, cursor) => {
+            Frame::Subscribe(wire, slot, arg, cursor, _) => {
                 let mut waiting: Vec<u32> = self.handles.keys().copied().collect();
                 waiting.sort_unstable();
                 let known = waiting.into_iter().find(|id| {
@@ -284,7 +284,7 @@ impl Peer {
                     let want = entry.want.clone();
                     self.host(HostCommand::Subscribe(handle, want, arg.clone()))?;
                 }
-                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor)) = self.sends.last()
+                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor, _)) = self.sends.last()
                 else {
                     return Err("Subscribe missing".into());
                 };
@@ -334,7 +334,7 @@ impl Peer {
     fn down(&mut self, frame: Frame, step: &Json) -> Law {
         let version = step.get("version").u64();
         let translated = match frame.clone() {
-            Frame::Batch(version, groups, stored, local) => {
+            Frame::Batch(version, _, _, groups, stored, local) => {
                 let groups = groups
                     .into_iter()
                     .map(|group| match group {
@@ -346,10 +346,10 @@ impl Peer {
                         }
                     })
                     .collect();
-                Frame::Batch(version, groups, self.translated(stored), local)
+                Frame::Batch(version, Server::Holder, 0, groups, self.translated(stored), local)
             }
-            Frame::Reset(version, stored, local) => {
-                Frame::Reset(version, self.translated(stored), local)
+            Frame::Reset(version, _, _, stored, local) => {
+                Frame::Reset(version, Server::Holder, 0, self.translated(stored), local)
             }
             Frame::Ended(wire, outcome) => Frame::Ended(self.handles[&wire], outcome),
             other => return Err(format!("unexpected corpus output {other:?}")),
@@ -481,7 +481,7 @@ fn malformed_and_budget() -> Law {
         value: Some(codec(encode(&1u64))?),
     };
     let good = Group::Complete(1, Vec::new(), vec![row.clone()]);
-    let frame = Frame::Batch(1, vec![good.clone()], Vec::new(), Vec::new());
+    let frame = Frame::Batch(1, Server::Holder, 0, vec![good.clone()], Vec::new(), Vec::new());
     let size = Budget { bytes: codec(encode(&frame))?.len() as u64, work: 2 };
     peer.received(frame)?;
     let short = Budget { bytes: size.bytes, work: 1 };
@@ -524,7 +524,7 @@ fn malformed_and_budget() -> Law {
     let (sent, id) = peer.call(&original)?;
     let owed = vec![Fate { intent: id, outcome: FateOutcome::LocallyUnknown }];
     let done = Done { stream: sent.stream, p: sent.p, outcome: Outcome::Returned(Vec::new()) };
-    peer.received(Frame::Batch(2, vec![good, invalid], vec![done], Vec::new()))?;
+    peer.received(Frame::Batch(2, Server::Holder, 0, vec![good, invalid], vec![done], Vec::new()))?;
     require(
         peer.page()? == Publication::Ended(PublishedEnd { reason: EndReason::Malformed, fates: owed }),
         "late malformed group exposed a partial unit or its staged reply",
@@ -541,6 +541,7 @@ fn malformed_and_budget() -> Law {
     limited.host(HostCommand::Subscribe(101, want, Vec::new()))?;
     let big = Frame::Batch(
         1,
+        Server::Holder, 0,
         vec![Group::Complete(1, Vec::new(), vec![row.clone(), row])],
         Vec::new(),
         Vec::new(),
@@ -605,7 +606,7 @@ fn call_routes(file: &Path) -> Law {
                     &format!("wrong stream, position or arguments for {kind}"),
                 )?;
                 let done = Done { stream: item.stream.clone(), p: item.p, outcome: outcome.clone() };
-                Frame::Batch(1, Vec::new(), vec![done], Vec::new())
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), vec![done], Vec::new())
             }
             Some("LocalItem") => {
                 let [item] = local.as_slice() else {
@@ -616,7 +617,7 @@ fn call_routes(file: &Path) -> Law {
                     "wrong local slot or arguments",
                 )?;
                 let done = LocalDone { id: item.id, outcome: outcome.clone() };
-                Frame::Batch(1, Vec::new(), Vec::new(), vec![done])
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), Vec::new(), vec![done])
             }
             _ => return Err("unknown wire list".into()),
         };
@@ -690,7 +691,7 @@ fn crash_at_send() -> Law {
     )?;
     let returned = Outcome::Returned(item.arg.clone());
     let done = Done { stream: original.stream.clone(), p: original.p, outcome: returned.clone() };
-    peer.received(Frame::Batch(8, Vec::new(), vec![done], Vec::new()))?;
+    peer.received(Frame::Batch(8, Server::Holder, 0, Vec::new(), vec![done], Vec::new()))?;
     let settled = PublishedBatch {
         version: Some(8),
         groups: Vec::new(),
@@ -724,7 +725,7 @@ fn crash_at_send() -> Law {
     expired.open_with(true, config())?;
     let refused = Outcome::Refused(Refusal::HistoryUnavailable);
     let done = Done { stream: old.stream, p: old.p, outcome: refused };
-    expired.received(Frame::Batch(8, Vec::new(), vec![done], Vec::new()))?;
+    expired.received(Frame::Batch(8, Server::Holder, 0, Vec::new(), vec![done], Vec::new()))?;
     let unknown = PublishedBatch {
         version: Some(8),
         groups: Vec::new(),

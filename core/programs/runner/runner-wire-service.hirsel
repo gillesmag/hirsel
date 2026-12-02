@@ -47,6 +47,7 @@ type WireCarried: send {
 type WireState: send {
     window: Option[Latest[CreditUpdate]],
     hello_want: Option[WindowWant],
+    hello_bookmark: Option[store.Position],
     call_credits: Deque[CreditParts],
     active_credit: Option[CreditParts],
     announced: Option[Arc[CreditUpdate]],
@@ -97,12 +98,13 @@ fn wire_work_parts(take work: WireWork) -> (WireCarried, WireTasks) {
 }
 
 fn wire_state() -> WireState {
-    WireState(window: None, hello_want: None, call_credits: deque.new(), active_credit: None,
-        announced: None, head: None, plan_call: false, timers: map.new(), first_timer: None,
-        output: list.new(), sending: list.new(), deadline: None, drain: None, abandoned: 0u64,
-        fence: None, round: None, check: None, sending_done: list.new(), sending_local: list.new(),
-        join: None, sending_complete: false, posts: list.new(), batching: false, stream_time: None,
-        rooms: None, splice: false, encoded: list.new(), packing: list.new(), pong: None)
+    WireState(window: None, hello_want: None, hello_bookmark: None, call_credits: deque.new(),
+        active_credit: None, announced: None, head: None, plan_call: false, timers: map.new(),
+        first_timer: None, output: list.new(), sending: list.new(), deadline: None, drain: None,
+        abandoned: 0u64, fence: None, round: None, check: None, sending_done: list.new(),
+        sending_local: list.new(), join: None, sending_complete: false, posts: list.new(),
+        batching: false, stream_time: None, rooms: None, splice: false, encoded: list.new(),
+        packing: list.new(), pong: None)
 }
 
 fn wire_cut(work: WireWork, clock: Clock) -> bool {
@@ -471,7 +473,7 @@ fn wire_begin_hello[G: send](s: WireSession[G], mut work: WireWork, take credent
         None => 4096u64,
     }
     let job = WireHello(binding: take binding, anonymous: clone(s.anonymous), tasks: s.tasks,
-        to: take to, head: copy_wire_head(s.head))
+        to: take to, head: copy_wire_head(s.head), bookmark: work.state.hello_bookmark)
     let run: fn(take WireHello[G]) -> () waits = wire_bind_hello
     let h = task.spawn(s.tasks, bytes allowance, take job, run)
     work.spawned.asking = Some(take h)
@@ -483,6 +485,7 @@ pub type StreamTime: send {
     retention_ms: u64,
     stream_max: u64,
     caller_max: u64,
+    position: store.Position,
 }
 
 // A Latest read for the head (RUNNER-SPEC §3 "Frames"): the stream, and where its latest
@@ -859,8 +862,8 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](mut s: WireSessio
             }
             Ok(PlannedCalls(take plans, needs_owner))
         },
-        ValidateSubscribe(sub, wire_slot, take arg, take resume) => wire_plan_subscribe(mut s, r,
-            sub, wire_slot, take arg, take resume),
+        ValidateSubscribe(sub, wire_slot, take arg, take resume, freshness) => wire_plan_subscribe(
+            mut s, r, sub, wire_slot, take arg, take resume, freshness),
         DeliverUpdate(take delivery) => {
             let DeliveryJob(updates: take published, output: take previous, drain: take drain) =
                 take delivery
@@ -981,7 +984,7 @@ fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool {
             return true
         }
     }
-    if let Batch(_, groups, _, _) = f {
+    if let Batch(_, _, _, groups, _, _) = f {
         for group in groups {
             if let Complete(..) = group {
                 return true
@@ -1028,9 +1031,13 @@ fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Resul
                         grant: current.grant, refusal: None, observed: current.observed,
                         reclaim_head: current.reclaim_head, restore: None)))
                 }
+                if let Some(bookmark) = work.state.hello_bookmark {
+                    s.last = order.max(s.last, bookmark.version)
+                }
                 return Ok(Some(Welcome(take for_welcome, current.epoch, current.grant, int.narrow(
                     s.config.frame_max), s.config.budget, clone(s.digest), clone(s.target),
-                    s.n_place, sample.now_ms, sample.retention_ms)))
+                    s.n_place, sample.now_ms, sample.retention_ms, sample.position.store,
+                    sample.position.branch)))
             }
             let index = next - 1u64
             let wire_slot: u32 = int.narrow(index)
@@ -1210,7 +1217,7 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 }
                 work.state.pong = Some(nonce)
             },
-            Hello(take token, take wanted, want) => {
+            Hello(take token, take wanted, want, bookmark) => {
                 if !valid_window_want(want) {
                     return Error(1008u16)
                 }
@@ -1219,6 +1226,7 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 }
                 s.handshake = Binding(take wanted)
                 work.state.hello_want = Some(want)
+                work.state.hello_bookmark = bookmark
                 wire_begin_hello(s, mut work, take token)?
             },
             Call(take calls, take local) => {
@@ -1237,7 +1245,7 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
             },
             // The owner plans each Subscribe against the shared Registry (ValidateSubscribe)
             // and steps the plan as WPrepared; a Subscribe never reaches the step.
-            Subscribe(_, _, _, _) => return Error(1008u16),
+            Subscribe(_, _, _, _, _) => return Error(1008u16),
             Unsubscribe(sub) => {
                 if let Open(..) = s.handshake {} else {
                     return Error(1008u16)

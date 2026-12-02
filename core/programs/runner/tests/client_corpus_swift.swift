@@ -81,14 +81,14 @@ extension Peer {
         case let .call(items, local):
             try require(local.isEmpty, "the recorded case expected stored calls")
             for item in items { _ = try call(item) }
-        case let .subscribe(wire, slot, arg, cursor):
+        case let .subscribe(wire, slot, arg, cursor, _):
             let known = handles.keys.sorted().first { subscriptions[$0] == nil && arguments[$0] == arg }
             let handle = known ?? wire
             if known == nil {
                 let entry = memoryPlace.entries[slot == 0 ? 11 : Int(slot)]
                 _ = try input(.host(.subscribe(handle, entry.want, arg)))
             }
-            guard case let .subscribe(actual, placed, bytes, sentCursor)? = sends.last else {
+            guard case let .subscribe(actual, placed, bytes, sentCursor, _)? = sends.last else {
                 throw LawFailure("Subscribe missing")
             }
             try require(placed == slot && bytes == arg && sentCursor == cursor, "Subscribe changed its binding")
@@ -120,16 +120,16 @@ extension Peer {
     mutating func down(_ frame: Frame, _ step: Transcript.Step) throws {
         let translated: Frame
         switch frame {
-        case let .batch(version, groups, stored, local):
+        case let .batch(version, by, age, groups, stored, local):
             let groups = groups.map {
                 switch $0 {
                 case let .complete(wire, value, rows): return Group.complete(handles[wire]!, value, rows)
                 case let .delta(wire, value, rows, events): return Group.delta(handles[wire]!, value, rows, events)
                 }
             }
-            translated = .batch(version, groups, self.translated(stored), local)
-        case let .reset(version, stored, local):
-            translated = .reset(version, self.translated(stored), local)
+            translated = .batch(version, by, age, groups, self.translated(stored), local)
+        case let .reset(version, by, age, stored, local):
+            translated = .reset(version, by, age, self.translated(stored), local)
         case let .ended(wire, outcome):
             translated = .ended(handles[wire]!, outcome)
         default: throw LawFailure("unexpected corpus output \(frame)")
@@ -201,7 +201,7 @@ func roomFull(_ cases: [RoomFullCase]) throws {
         var peer = Peer(place: place)
         try peer.open()
         _ = try peer.input(.host(.subscribe(90, want, Data())))
-        guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
         let part = Part(sub: wire, kind: try PartKindCodec.decode(Data(hex: test.kind)), incarnation: .init(item0: 0, item1: 0),
                         revision: 0, snapshot: false, joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0)
         _ = try peer.input(.received(peer.attempt, .live([part])))
@@ -219,7 +219,7 @@ func roomSendCredit() throws {
     var peer = Peer(place: place)
     try peer.open()
     _ = try peer.input(.host(.subscribe(90, want, Data())))
-    guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+    guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
     _ = try peer.input(.received(peer.attempt, RoomGrantCase.Image(seat: 1, peers: [1], revision: 1).live(wire)))
     _ = try peer.page()
     func written() -> [Data] {
@@ -261,15 +261,15 @@ func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
         try peer.open()
         let handle: UInt32 = 90
         _ = try peer.input(.host(.subscribe(handle, want, Data())))
-        guard case let .subscribe(wire, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
-        _ = try peer.input(.received(peer.attempt, .batch(1, [.complete(wire, test.from.bytes, [])], [], [])))
+        guard case let .subscribe(wire, _, _, _, _)? = peer.sends.last else { throw LawFailure("Subscribe missing") }
+        _ = try peer.input(.received(peer.attempt, .batch(1, .holder, 0, [.complete(wire, test.from.bytes, [])], [], [])))
         _ = try peer.page()
         if let initial = test.initial {
             _ = try peer.input(.received(peer.attempt, initial.live(wire)))
             guard case .room = try peer.page() else { throw LawFailure("initial roster missing") }
         }
         let initialSeat = peer.state.roomRoster(handle)?.seat
-        _ = try peer.input(.received(peer.attempt, .batch(2, [.delta(wire, test.to.bytes, [], [])], [], [])))
+        _ = try peer.input(.received(peer.attempt, .batch(2, .holder, 0, [.delta(wire, test.to.bytes, [], [])], [], [])))
         guard case let .batch(batch) = try peer.page(),
               batch.groups == [.delta(handle, test.to.bytes, [], [])] else { throw LawFailure("grant Batch missing") }
         let atBatch = peer.state.roomRoster(handle)
@@ -283,7 +283,7 @@ func roomGrantTransitions(_ cases: [RoomGrantCase]) throws {
         let after = peer.state.roomRoster(handle)
         if atBatch?.seat != after?.seat { seatChanges.append([after?.seat, atBatch?.seat]) }
         try test.after.assertRoster(after, seatChanges, "\(name) after Live")
-        try require(peer.sends == [.subscribe(wire, 0, Data(), nil)], "\(name) changed its room subscription")
+        try require(peer.sends == [.subscribe(wire, 0, Data(), nil, nil)], "\(name) changed its room subscription")
     }
 }
 
@@ -335,11 +335,11 @@ func callRoutes(_ file: URL) throws {
             streamID = streamID ?? item.stream
             try require(item.slot == UInt32(slot) && item.stream == streamID && item.p == route.position &&
                         item.arg == id, "wrong stream, position or arguments for \(route.kind)")
-            reply = .batch(1, [], [Done(stream: item.stream, p: item.p, outcome: outcome)], [])
+            reply = .batch(1, .holder, 0, [], [Done(stream: item.stream, p: item.p, outcome: outcome)], [])
         case "LocalItem":
             guard let item = local.first, local.count == 1, stream.isEmpty else { throw LawFailure("missing LocalItem") }
             try require(item.slot == UInt32(slot) && item.arg == id, "wrong local slot or arguments")
-            reply = .batch(1, [], [], [LocalDone(id: item.id, outcome: outcome)])
+            reply = .batch(1, .holder, 0, [], [], [LocalDone(id: item.id, outcome: outcome)])
         default: throw LawFailure("unknown wire list")
         }
         if let code = route.loss {
@@ -408,7 +408,7 @@ func malformedAndBudget() throws {
     _ = try peer.input(.host(.subscribe(102, want, Data())))
     let row = Row(slot: 0, key: Data(hex: "000000010000000000000001"), value: try u64.encode(1))
     let good = Group.complete(1, Data(), [row])
-    let frame = Frame.batch(1, [good], [], [])
+    let frame = Frame.batch(1, .holder, 0, [good], [], [])
     _ = try peer.input(.received(peer.attempt, frame))
     let size = Budget(bytes: UInt64(try FrameCodec.encode(frame).count), work: 2)
     let short = Budget(bytes: size.bytes, work: 1)
@@ -420,7 +420,7 @@ func malformedAndBudget() throws {
     let (sent, id) = try peer.call(original)
     let owed = [Fate(intent: id, outcome: .locallyUnknown)]
     let done = Done(stream: sent.stream, p: sent.p, outcome: .returned(Data()))
-    _ = try peer.input(.received(peer.attempt, .batch(2, [good, invalid], [done], [])))
+    _ = try peer.input(.received(peer.attempt, .batch(2, .holder, 0, [good, invalid], [done], [])))
     try require(try peer.page() == .ended(PublishedEnd(reason: .malformed, fates: owed)),
                 "late malformed group exposed a partial unit or its staged reply")
 
@@ -429,7 +429,7 @@ func malformedAndBudget() throws {
     try limited.open(configuration: Open(required: [.sessionMemory], hard: hard,
                                          reserve: Budget(bytes: 1024, work: 1)))
     _ = try limited.input(.host(.subscribe(101, want, Data())))
-    let big = Frame.batch(1, [.complete(1, Data(), [row, row])], [], [])
+    let big = Frame.batch(1, .holder, 0, [.complete(1, Data(), [row, row])], [], [])
     _ = try limited.input(.received(limited.attempt, big))
     let required = Budget(bytes: UInt64(try FrameCodec.encode(big).count), work: 3)
     let capacity = CapacityEnd(required: required, hard: hard, owed: [])
@@ -449,7 +449,7 @@ func crashAtSend() throws {
     try peer.open(reconnecting: true)
     try require(peer.sends == [.call([original], [])], "same-process retry changed the send identity")
     let returned = Outcome.returned(try u64.encode(5))
-    _ = try peer.input(.received(peer.attempt, .batch(8, [], [Done(stream: original.stream, p: original.p, outcome: returned)], [])))
+    _ = try peer.input(.received(peer.attempt, .batch(8, .holder, 0, [], [Done(stream: original.stream, p: original.p, outcome: returned)], [])))
     try require(try peer.page() == .batch(PublishedBatch(version: 8, groups: [],
         fates: [Fate(intent: id, outcome: .runner(returned, 8))])), "stored reply did not settle the original intent")
     let fresh = ClientState(place: memoryPlace, nonce: 3800)
@@ -469,7 +469,7 @@ func crashAtSend() throws {
     _ = try expired.input(.lost(expired.attempt, 1006))
     _ = try expired.page()
     try expired.open(reconnecting: true)
-    _ = try expired.input(.received(expired.attempt, .batch(8, [],
+    _ = try expired.input(.received(expired.attempt, .batch(8, .holder, 0, [],
         [Done(stream: old.stream, p: old.p, outcome: .refused(.historyUnavailable))], [])))
     try require(try expired.page() == .batch(PublishedBatch(version: 8, groups: [],
         fates: [Fate(intent: lostID, outcome: .locallyUnknown)])),

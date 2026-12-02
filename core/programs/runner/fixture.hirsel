@@ -579,7 +579,7 @@ fn step(mut c: Client, want: Awaited) -> Step waits {
         return Gone
     }
     match wire_client.wait(c.conn) {
-        Got(Batch(version, take groups, take done, take local)) => {
+        Got(Batch(version, _, _, take groups, take done, take local)) => {
             apply(mut c, version, groups)
             match want {
                 Position(p) => {
@@ -606,7 +606,7 @@ fn step(mut c: Client, want: Awaited) -> Step waits {
             end_sub(mut c, sub, take why);
             Applied
         },
-        Got(Reset(_, _, _)) => Bad("Reset"),
+        Got(Reset(_, _, _, _, _)) => Bad("Reset"),
         Got(_) => Applied,
         Woke(g) => if g == c.generation {
             TimedOut
@@ -745,7 +745,7 @@ pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, with
     let id = c.next_sub
     c.next_sub += 1u32
     list.push(mut c.subs, Sub(id: id, ready: false, ended: None, rows: list.new()))
-    if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None))) {
+    if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None, None))) {
         return Error(Closed)
     }
     let at = list.len(c.subs) - 1u64
@@ -799,8 +799,8 @@ type RelayPipe: send {
 fn relay_outcome(payload: Bytes) -> bool {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     match result.unwrap(std.codec.decode(codec, payload)) {
-        Batch(_, _, done, local) => list.len(done) + list.len(local) > 0u64,
-        Reset(_, done, local) => list.len(done) + list.len(local) > 0u64,
+        Batch(_, _, _, _, done, local) => list.len(done) + list.len(local) > 0u64,
+        Reset(_, _, _, done, local) => list.len(done) + list.len(local) > 0u64,
         _ => false
     }
 }

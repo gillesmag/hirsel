@@ -1,5 +1,5 @@
 import {copyWant, indexWants, type FindWant} from './bindings.js';
-import {Frame, type StreamId, type Want, type WindowWant} from './protocol/frame.js';
+import {Frame, type StorePosition, type StreamId, type Want, type WindowWant} from './protocol/frame.js';
 import type {Option} from './protocol/codec.js';
 import type {
   Budget, Capability, Completion, DriverRequest, EndReason, IntentPhase, Open, PendingIntent, Publication,
@@ -36,6 +36,8 @@ export interface KernelState {
   readonly identity: Pick<Scope, 'place' | 'history'>;
   readonly capabilities: readonly Capability['tag'][];
   readonly phase: Phase;
+  readonly positionDomain?: Omit<StorePosition, 'version'>;
+  readonly bookmark?: StorePosition;
   readonly queue: readonly Head[];
   readonly held: ReadonlyMap<bigint, Budget>;
   readonly charged: Budget;
@@ -109,7 +111,10 @@ function advance(state: KernelState, event: Event): Transition {
   const {phase, actions} = transition(state.phase, event, state.bindings);
   const operations = phase.epoch === state.phase.epoch ? state.operations : new Map();
   const attempt = phase.epoch === state.phase.epoch ? state.attempt : undefined;
-  state = {...state, phase, operations, attempt};
+  const positionDomain = phase.epoch === state.phase.epoch ? state.positionDomain : undefined;
+  const bookmark = event.tag === 'PublishedVersion' && event.epoch === phase.epoch &&
+    phase.tag === 'Ready' && positionDomain ? {...positionDomain, version: event.version} : state.bookmark;
+  state = {...state, phase, operations, attempt, positionDomain, bookmark};
   const effects: StepEffect[] = [];
   const planned: SessionAction[] = [];
   for (const action of actions) {
@@ -119,12 +124,16 @@ function advance(state: KernelState, event: Event): Transition {
       case 'CloseSocket': request = {tag: 'Hangup'}; break;
       case 'ClearSubscriptions': state = retireInstances(state); break;
       case 'RefreshCredential': request = {tag: 'Credential'}; break;
-      case 'BindWelcome':
+      case 'BindWelcome': {
+        const [, , , , , , , , , , store, branch] = action.frame.values;
+        state = {...state, positionDomain: {store, branch}};
         request = {tag: 'Storage', value: {tag: 'Acquire', value: {...state.identity, principal: action.frame.values[0]}}};
         break;
+      }
       case 'SendHello': {
         const bytes = credential(phase);
-        request = {tag: 'Send', value: {tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants, state.demand]}};
+        request = {tag: 'Send', value: {tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants,
+          state.demand, state.bookmark ? some(state.bookmark) : none]}};
         break;
       }
     }
@@ -199,10 +208,10 @@ function finish(state: KernelState, operation: bigint, completed: Completion): T
 export function frameCost(frame: Frame): Budget {
   let work = 0;
   if (frame.tag === 'Batch') {
-    const [, groups, done, local] = frame.values;
+    const [, , , groups, done, local] = frame.values;
     work = done.length + local.length;
     if (groups.length === 0 && local.length === 0) {
-      let bytes = 24;
+      let bytes = 36;
       for (const {outcome} of done) {
         if (outcome.tag !== 'Returned') { bytes = 0; break; }
         bytes += 32 + outcome.value.byteLength;
@@ -214,7 +223,7 @@ export function frameCost(frame: Frame): Budget {
       if (group.tag === 'Delta') work += group.values[3].length;
     }
   } else if (frame.tag === 'Reset') {
-    work = frame.values[1].length + frame.values[2].length;
+    work = frame.values[3].length + frame.values[4].length;
   } else if (frame.tag === 'Live') {
     for (const part of frame.value) work += 1 + part.joined.length + part.states.length + part.msgs.length + part.left.length;
   }
@@ -339,7 +348,7 @@ function subscribe(state: KernelState, handle: number, want: Want, args: Uint8Ar
   if (state.nextWire > 0xffffffff) return result(state, [], [], none, some({tag: 'Malformed'}));
   const wire = state.nextWire;
   return issue({...state, handles: handles.set(handle, {...record, id: wire}), nextWire: wire + 1},
-    {tag: 'Send', value: {tag: 'Subscribe', values: [wire, slot, record.args, none]}});
+    {tag: 'Send', value: {tag: 'Subscribe', values: [wire, slot, record.args, none, none]}});
 }
 /** Pure transition. Operations and held pages belong to one session. */
 export function step(state: KernelState, input: KernelEvent): Transition {

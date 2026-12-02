@@ -24,7 +24,8 @@ fn event_crash_client(n: Net, argv: Args) waits {
         fail("missing fresh image")
     }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    let Batch(_, groups, done, local) = result.unwrap(std.codec.decode(codec, bytes_in)) else {
+    let Batch(_, _, _, groups, done, local) = result.unwrap(std.codec.decode(codec,
+        bytes_in)) else {
         fail("first batch")
     }
     let Some(mode) = args.get(argv, 2u64) else {

@@ -62,7 +62,7 @@ export class Subscriptions {
      * @param {BatchFrame} frame
      */
     stage(frame) {
-        const [version, groups] = frame.values;
+        const [version, , , groups] = frame.values;
         /**
          * @type {{sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>}[]}
          */

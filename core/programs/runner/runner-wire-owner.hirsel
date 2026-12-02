@@ -131,7 +131,7 @@ type WireLoop[C: send] {
     busy: bool,
     unit: Option[WireSending],
     control: Option[Bytes],
-    hello_refusal: Option[(u64, u64)],
+    hello_refusal: Option[Frame],
     closing: bool,
     // A generation switch replaced the session's generation: the session closes with
     // this code once its work has ended.
@@ -390,11 +390,21 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                         guard: take guard)) => (Ok(take caller), end, take guard),
                     Error(why) => (Error(why), None, None),
                 }
+                let reset = match (view identity_result, row.st.work.state.hello_bookmark, sample) {
+                    (Ok(_), Some(bookmark), Some(head)) if bookmark.store != head.position.store ||
+                        bookmark.branch != head.position.branch || bookmark.version >
+                        head.position.version => Some(head.position.version),
+                    _ => None,
+                }
                 let asks = row.hooked && (match identity_result {
                     Ok(_) => true,
                     Error(_) => false
                 })
-                if asks {
+                if let Some(version) = reset {
+                    row.st.hello_refusal = Some(Reset(version, Holder, 0u64, list.new(),
+                        list.new()))
+                    row.st.closing = true
+                } else if asks {
                     let named: Caller = {
                         let Ok(caller) = view identity_result else {
                             fail("runner: a refused binding asked for its session")
@@ -1367,9 +1377,9 @@ fn wire_owner_input[C: send](mut st: WireLoop[C], shared: WireShared[C], take gi
     }
     let handled: Result[Option[Frame], u16] = match checked {
         Some(code) => Error(code),
-        None => if let Subscribe(sub, wire_slot, take arg, take resume) = f {
+        None => if let Subscribe(sub, wire_slot, take arg, take resume, freshness) = f {
             match wire_owner_allocate(mut st, shared, ValidateSubscribe(sub, wire_slot, take arg,
-                take resume)) {
+                take resume, freshness)) {
                 Some(Ok(take plan)) => wire_owner_step(mut st, WPrepared(take plan)),
                 Some(Error(code)) => Error(code),
                 None => Ok(None),
@@ -1536,7 +1546,7 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], mut shared: WireShared[C], tak
         Error(why) => {
             let code = match why {
                 SubjectTooLong(limit, actual) => {
-                    st.hello_refusal = Some((limit, actual))
+                    st.hello_refusal = Some(SubjectTooLong(limit, actual))
                     st.closing = true
                     return
                 },
@@ -1841,8 +1851,7 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut shared: WireShared[C], take
         st.close_armed = true
     }
     if wire_ready(st.busy) && !st.write_closed {
-        if let Some((limit, actual)) = replace(mut st.hello_refusal, None) {
-            let frame: Frame = SubjectTooLong(limit, actual)
+        if let Some(take frame) = replace(mut st.hello_refusal, None) {
             let codec: std.codec.Codec[Frame] = std.codec.of()
             let mut packet: Bytes = list.new()
             if let Error(e) = std.wsock.encode_with(st.encoder, mut packet, codec, frame,

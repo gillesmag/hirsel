@@ -365,7 +365,7 @@ resource type CreditEpoch: send {
 pub type ServiceAllocation: send =
     AcceptHello(Caller)
     | PlanCall
-    | ValidateSubscribe(u32, u32, Bytes, Option[Bytes])
+    | ValidateSubscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness])
     | DeliverUpdate(DeliveryJob)
 
 pub opaque type DeliveryJob: send {

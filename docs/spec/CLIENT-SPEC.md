@@ -1,6 +1,8 @@
 # Hirsel client kernel
 
-The client kernel is the part of a Hirsel client that turns Runner's `hirsel.8` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
+The client kernel is the part of a Hirsel client that turns Runner's `hirsel.9` frames into ordered, validated updates for an application. This document states what every implementation of it must do, in any language. Each requirement names the party that carries it.
+
+The kernel remembers the position of its last admitted Batch or Reset and sends it in the next Hello. The position uses the Store ID and branch from Welcome and the frame’s version. A Reset or RefusedOpen(Behind) before Welcome ends the open and preserves the previous bookmark.
 
 Generated Place code depends on exactly one version of the kernel source in each language. This holds when two bindings share an app and when the app vendors the package byte for byte. A Place binding supplies entry identities, fingerprints, domain codecs and slot order from Describe. Domain types and ordinary HTTP functions work without a session. A remote consumer needs no Rust, Wasm or FFI artifact. Only an embedded Place requires a linked native runtime.
 

@@ -94,8 +94,8 @@ fn wire_subscribed[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
 }
 
 fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G,
-    H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes]) -> Result[
-    ServicePlan, u16] {
+    H], sub: u32, wire_slot: u32, take arg: Bytes, take resume: Option[Bytes], freshness: Option[
+    Freshness]) -> Result[ServicePlan, u16] {
     let Open(caller: subject, entries: entries) = view s.handshake else {
         return Error(1008u16)
     }
@@ -165,9 +165,13 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](mut s: WireSession[
         s.session_reply_max, take caller, take key, take arg)
     s.subscription_room = take room_after
     match take held {
-        Ok(take input) => match take room_req {
-            Some(take plan) => Ok(PlannedRoomSubscribe(sub, take plan, take input)),
-            None => Ok(PlannedSubscribe(sub, take input)),
+        Ok(take held_input) => {
+            let mut input = take held_input
+            input.freshness = freshness
+            match take room_req {
+                Some(take plan) => Ok(PlannedRoomSubscribe(sub, take plan, take input)),
+                None => Ok(PlannedSubscribe(sub, take input)),
+            }
         },
         Error(_) => Ok(SubscriptionRefusal(sub, Refused(Overloaded))),
     }

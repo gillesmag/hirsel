@@ -69,10 +69,13 @@ private enum Phase: Sendable, Equatable {
 
 public enum HandshakeRefusal: Error, Equatable, Sendable {
     case subjectTooLong(limit: UInt64, actual: UInt64)
+    case behind(StorePosition)
+    case bookmarkReset
 }
 
 public struct ClientState: Sendable {
     public private(set) var handshakeRefusal: HandshakeRefusal?
+    public private(set) var bookmark: StorePosition?
     package var awaitingWelcome: Bool { phase == .dialing || phase == .welcome }
 
     private let place: PlaceConfiguration
@@ -90,6 +93,7 @@ public struct ClientState: Sendable {
     private var subscriptions: [Subscription] = []
     private var nextWire: UInt64 = 1
     private var version: UInt64?
+    private var positionDomain: (StoreId, UInt32)?
     private var credit: CallCredit?
     private var creditEpoch: UInt64 = 0
     private var spentCalls: UInt64 = 0
@@ -243,6 +247,7 @@ public struct ClientState: Sendable {
                 _ = effect(.hangup, &effects)
             }
             guard phase == .offline else { return (nil, nil) }
+            handshakeRefusal = nil
             phase = .dialing
             _ = effect(.credential, &effects)
         default:
@@ -325,7 +330,7 @@ public struct ClientState: Sendable {
             phase = .welcome
             let want = WindowWant(calls: 1, byte_count: UInt64(frameLimit), head_bytes: 0)
             window = want
-            send(.hello(credential, place.entries.map(\.want), want), &effects)
+            send(.hello(credential, place.entries.map(\.want), want, bookmark), &effects)
         case (.send, .done), (.hangup, .done):
             break
         case let (.clock, .time(ms)):
@@ -344,6 +349,10 @@ public struct ClientState: Sendable {
         let bytes = try FrameCodec.encode(frame).count
         guard bytes <= frameLimit else { throw HirselCodecError.invalidTag }
         switch (phase, frame) {
+        case let (.welcome, .refusedOpen(.behind(applied))):
+            try refusedOpen(.behind(applied), &effects)
+        case let (.welcome, .reset(_, _, _, stored, local)) where stored.isEmpty && local.isEmpty:
+            try refusedOpen(.bookmarkReset, &effects)
         case let (.welcome, .subjectTooLong(limit, actual)):
             guard actual > limit else { throw HirselCodecError.invalidTag }
             handshakeRefusal = .subjectTooLong(limit: limit, actual: actual)
@@ -353,7 +362,7 @@ public struct ClientState: Sendable {
             intents.removeAll()
             subscriptions.removeAll()
             _ = effect(.hangup, &effects)
-        case let (.welcome, .welcome(principal, epoch, grant, limit, _, digest, target, allowance, time, ttl)):
+        case let (.welcome, .welcome(principal, epoch, grant, limit, _, digest, target, allowance, time, ttl, store, branch)):
             guard limit >= frameHeader, digest == place.digest, target == place.target,
                   allowance == place.allowance, principal.subject.count <= 64 else {
                 end(.fenced, &effects)
@@ -370,6 +379,8 @@ public struct ClientState: Sendable {
                 lanes.removeAll()
             }
             caller = principal
+            positionDomain = (store, branch)
+            handshakeRefusal = nil
             sample = time
             clockSample = nil
             _ = effect(.clock, &effects)
@@ -398,7 +409,7 @@ public struct ClientState: Sendable {
             }
         case let (.ready, .sendCredit(total)):
             sendCredit = max(sendCredit, total)
-        case let (.ready, .batch(version, groups, stored, local)):
+        case let (.ready, .batch(version, _, _, groups, stored, local)):
             try advance(version)
             let fates = try settle(stored, local, version)
             let ordered = groups.enumerated().sorted {
@@ -423,13 +434,15 @@ public struct ClientState: Sendable {
             }
             try enqueue(.batch(PublishedBatch(version: version, groups: mapped, fates: fates)),
                         bytes, work, fates, &effects)
-        case let (.ready, .reset(version, stored, local)):
+            remember(version)
+        case let (.ready, .reset(version, _, _, stored, local)):
             let after = self.version
             try advance(version)
             let fates = try settle(stored, local, version)
             let affected = invalidate(&effects)
             let gap = PublishedGap(after: after, handles: affected, fates: fates)
             try enqueue(.gap(gap), bytes, fates.count, fates, &effects)
+            remember(version)
         case let (.ready, .ended(wire, outcome)):
             if let index = try subscription(wire) {
                 let sub = subscriptions.remove(at: index)
@@ -466,7 +479,7 @@ public struct ClientState: Sendable {
             }
             nextWire += 1
             subscriptions[index].wire = wire
-            send(.subscribe(wire, slot, sub.arguments, nil), &effects)
+            send(.subscribe(wire, slot, sub.arguments, nil, nil), &effects)
         }
         if let asked = latest, !asked.sent {
             latest?.sent = true
@@ -599,6 +612,18 @@ public struct ClientState: Sendable {
     private func validate(_ outcome: Outcome, _ entry: Int, stored: Bool) throws {
         if case let .returned(bytes) = outcome { try place.entries[entry].result(bytes) }
         if stored && outcome == .inDoubt { throw HirselCodecError.invalidTag }
+    }
+
+    private mutating func refusedOpen(_ refusal: HandshakeRefusal, _ effects: inout [StepEffect]) throws {
+        try lost(1006, &effects, fromPeer: false)
+        handshakeRefusal = refusal
+        _ = effect(.hangup, &effects)
+    }
+
+    private mutating func remember(_ version: UInt64) {
+        if phase == .ready, let (store, branch) = positionDomain {
+            bookmark = StorePosition(store: store, branch: branch, version: version)
+        }
     }
 
     private mutating func advance(_ current: UInt64) throws {
@@ -734,6 +759,7 @@ public struct ClientState: Sendable {
     }
 
     private mutating func lost(_ code: UInt32, _ effects: inout [StepEffect], fromPeer: Bool) throws {
+        positionDomain = nil
         lastCloseCode = fromPeer && ![0, 1005, 1006, 1015].contains(code) ? code : nil
         attempt = nil
         inFlight.removeAll()

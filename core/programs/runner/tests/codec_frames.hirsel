@@ -159,15 +159,16 @@ pub fn ts_frame_vectors() -> bool {
         return false
     }
     encoded(Hello(None, list.new(), runner.WindowWant(calls: 0u32, byte_count: 0u64,
-        head_bytes: 0u32))) == raw("00000000000000000000000000000000000000000000000000000000") &&
-        encoded(runner.single_call(store.StreamId(t: 0u64, n: 7u64), 9007199254740993u64, 2u32,
-        3u32, raw("ff"))) == raw(
+        head_bytes: 0u32), None)) == raw(
+        "0000000000000000000000000000000000000000000000000000000000000000") && encoded(
+        runner.single_call(store.StreamId(t: 0u64, n: 7u64), 9007199254740993u64, 2u32, 3u32, raw(
+        "ff"))) == raw(
         "0100000001000000000000000000000007000000000000000100000000002000020000000300000001000000ff00000000") &&
-        encoded(Batch(2u64, list.new(), list.new(), list.new())) == raw(
-        "060000000200000000000000000000000000000000000000") && encoded(Welcome(store.Caller(
-        issuer: 2u8, subject: raw("aa")), 2u64, SAMPLE_GRANT, 256u32, 3u64, list.new(), "t", 4u64,
-        5u64, 6u64)) == raw(
-        "040000000201000000aa02000000000000000400000000000000c800000000000000030000007800000000000000000100000300000000000000000000000100000074040000000000000005000000000000000600000000000000") &&
+        encoded(Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new())) == raw(
+        "060000000200000000000000000000000000000000000000000000000000000000000000") && encoded(
+        Welcome(store.Caller(issuer: 2u8, subject: raw("aa")), 2u64, SAMPLE_GRANT, 256u32, 3u64,
+        list.new(), "t", 4u64, 5u64, 6u64, store.StoreId(hi: 0u64, lo: 0u64), 0u32)) == raw(
+        "040000000201000000aa02000000000000000400000000000000c8000000000000000300000078000000000000000001000003000000000000000000000001000000740400000000000000050000000000000006000000000000000000000000000000000000000000000000000000") &&
         encoded(WindowRefused(2u64, 100u32, 90u32)) == raw(
         "0e0000000200000000000000640000005a000000")
 }
@@ -186,17 +187,18 @@ fn sample(i: u64, state: u64) -> runner.Frame {
         } else {
             Some(raw("0102"))
         }, singleton(runner.Want(identity: raw("03"), args_fp: state, result_fp: p, recovery: Some(
-            Recovered))), SAMPLE_WANT),
+            Recovered))), SAMPLE_WANT, None),
         1 => runner.single_call(stream, p, int.truncate(state % 4), 123u32, singleton(int.truncate(
             state))),
         2 => Subscribe(id, 2u32, raw("07"), if i % 2 == 0 {
             None
         } else {
             Some(raw("08"))
-        }),
+        }, None),
         3 => Unsubscribe(id),
         4 => Welcome(store.Caller(issuer: 2u8, subject: raw("0102")), 4u64, SAMPLE_GRANT, 262144u32,
-            state, raw("03"), "t", 16777216u64, p, 5184000000u64),
+            state, raw("03"), "t", 16777216u64, p, 5184000000u64, store.StoreId(hi: 0u64, lo: 0u64),
+            0u32),
         5 => {
             let entry: runner.Entry = match state % 3 {
                 0 => Ready(id),
@@ -213,7 +215,7 @@ fn sample(i: u64, state: u64) -> runner.Frame {
                 1 => Delta(id, Some(raw("05")), singleton(take r), list.new()),
                 _ => Delta(id, None, singleton(take r), list.new()),
             }
-            Batch(state, singleton(take group), singleton(take d), list.new())
+            Batch(state, Holder, 0u64, singleton(take group), singleton(take d), list.new())
         }
         7 => {
             let outcome: runner.Outcome = if i % 2 == 0 {
@@ -230,8 +232,8 @@ fn sample(i: u64, state: u64) -> runner.Frame {
                 2 => Refused(RequestMismatch),
                 _ => Refused(HistoryUnavailable)
             }
-            Reset(state, singleton(runner.Done(stream: stream, p: p, outcome: take outcome)),
-                list.new())
+            Reset(state, Holder, 0u64, singleton(runner.Done(stream: stream, p: p,
+                outcome: take outcome)), list.new())
         },
         9 => Window(state, SAMPLE_WANT, 1u64, 50u64),
         10 => Credit(state, SAMPLE_GRANT),

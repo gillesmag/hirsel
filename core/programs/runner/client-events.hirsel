@@ -45,7 +45,6 @@ pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Res
 fn event_gap(mut c: Client, visit: EventVisitor) {
     let subs = replace(mut c.subs, map.new())
     c.handles = map.new()
-    c.event_mode = false
     for (id, sub) in subs {
         if sub.event && sub.value != None {
             (visit)(c, Gap(id, c.version))

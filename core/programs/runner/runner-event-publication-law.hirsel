@@ -54,7 +54,7 @@ fn board_packet(packet: Bytes, version: u64, id: u64, value: u64, letters: Bytes
         return Error("socket frame was incomplete")
     }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    let Batch(at, groups, done, local) = result.unwrap(std.codec.decode(codec, body)) else {
+    let Batch(at, _, _, groups, done, local) = result.unwrap(std.codec.decode(codec, body)) else {
         return Error("expected a batch")
     }
     if index != list.len(packet) || at != version || list.len(groups) != 1u64 || list.len(done) !=
@@ -182,8 +182,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         next: take recording, clock, writes: take write_to), staged_record)
     let mut socket = staged_open_socket(network, commands)
     let identity = latest.new(arc.new(OwnerNumber(number: 9u64)))
-    let sub = SubscriptionInput(grants: None, room: None, key: take watching_key, arg: b"\x07",
-        caller: law_caller(1u64))
+    let sub = SubscriptionInput(freshness: None, grants: None, room: None, key: take watching_key,
+        arg: b"\x07", caller: law_caller(1u64))
     let mut peer = option.unwrap(staged_subscribe_to(publisher_in, tasks, clock, random, take sub,
         Some(latest.handle(identity))))
     if staged_receive(mut peer, mut socket, commands) != a {
@@ -480,8 +480,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let mut socket = staged_open_socket(network, commands)
     let mut packets: List[Bytes] = list.new()
     let mut peer = option.unwrap(staged_subscribe_to(pub_in, tasks, c, r, SubscriptionInput(
-        grants: None, room: None, key: clone(reg.t.rows[0u64].key), arg: list.new(), caller: clone(
-        caller)), None))
+        freshness: None, grants: None, room: None, key: clone(reg.t.rows[0u64].key),
+        arg: list.new(), caller: clone(caller)), None))
     let _ = staged_receive(mut peer, mut socket, commands)
     list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
     for _ in 0u64 .. 8u64 {
@@ -513,7 +513,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     result.unwrap(wire_step(mut peer.owner, mut peer.work, WRunner(take notice)))
     let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
     let gap = match frame {
-        Reset(at, _, _) => at,
+        Reset(at, _, _, _, _) => at,
         _ => fail("witness writer missed reset")
     }
     let outbound = result.unwrap(std.wsock.outbound(Server, std.wsock.defaults(

@@ -338,11 +338,11 @@ fn corpus_subscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32, take key: Bytes,
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     let slot = wire_client.slot(client_keys(), key)
-    corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None))
+    corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None, None))
     if let Some(from) = low {
         list.push(mut p.subs, CorpusSub(id: id, low: from, image: list.new()))
     }
-    corpus_send(p, Subscribe(id, slot, take arg, None))
+    corpus_send(p, Subscribe(id, slot, take arg, None, None))
 }
 
 fn corpus_unsubscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32) -> () waits {
@@ -457,7 +457,7 @@ fn corpus_deliver(mut t: Tape, c: Corpus, mut p: CorpusPeer, take f: runner.Fram
     string.push(mut line, corpus_frame_hex(f))
     string.push(mut line, "\"")
     match f {
-        Batch(v, groups, outcomes, _) => {
+        Batch(v, _, _, groups, outcomes, _) => {
             want(v >= p.version, "corpus: a frame version went back (rule 9)")
             p.version = v
             string.push(mut line, ",\"unit\":\"batch\",\"version\":")
@@ -520,7 +520,7 @@ fn corpus_deliver(mut t: Tape, c: Corpus, mut p: CorpusPeer, take f: runner.Fram
             string.push(mut line, "]")
             corpus_fates(mut t, c, outcomes, mut line)
         },
-        Reset(v, outcomes, _) => {
+        Reset(v, _, _, outcomes, _) => {
             want(v >= p.version, "corpus: a Reset version went back (rule 9)")
             p.version = v
             string.push(mut line, ",\"unit\":\"gap\",\"version\":")
@@ -556,7 +556,7 @@ fn corpus_deliver(mut t: Tape, c: Corpus, mut p: CorpusPeer, take f: runner.Fram
 fn corpus_batch_shape(f: runner.Frame, version: u64, groups_count: u64, completes: u64,
     replies: u64) -> bool {
     match f {
-        Batch(v, groups, outcomes, _) => {
+        Batch(v, _, _, groups, outcomes, _) => {
             let mut whole = 0u64
             for g in groups {
                 if let Complete(_, _, _) = g {
@@ -663,8 +663,8 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
     let mut deltas = 0u64
     loop {
         match corpus_down(mut t, c, mut a) {
-            Reset(_, _, _) => break,
-            Batch(_, _, _, _) => {
+            Reset(_, _, _, _, _) => break,
+            Batch(_, _, _, _, _, _) => {
                 deltas += 1u64
             },
             _ => fail("stalled: only updates precede the Reset"),

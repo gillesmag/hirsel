@@ -11,16 +11,16 @@ fn step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceIn
             let stream = store.StreamId(t: 0u64, n: int.widen(sub))
             let mut done: List[runner.Done] = list.new()
             list.push(mut done, runner.Done(stream: stream, p: 2u64, outcome: Returned(take arg)))
-            Ok(Some(Batch(0u64, list.new(), take done, list.new())))
+            Ok(Some(Batch(0u64, Holder, 0u64, list.new(), take done, list.new())))
         },
-        WClient(Hello(Some(token), _, _), _) => {
+        WClient(Hello(Some(token), _, _, _), _) => {
             if token == string.as_bytes("deadline") {
-                Ok(Some(Reset(0u64, list.new(), list.new())))
+                Ok(Some(Reset(0u64, Holder, 0u64, list.new(), list.new())))
             } else {
                 Error(1013u16)
             }
         },
-        WClient(Unsubscribe(_), _) => Ok(Some(Reset(0u64, list.new(), list.new()))),
+        WClient(Unsubscribe(_), _) => Ok(Some(Reset(0u64, Holder, 0u64, list.new(), list.new()))),
         WClient(_, _) => Error(1013u16),
         _ => Ok(None),
     }

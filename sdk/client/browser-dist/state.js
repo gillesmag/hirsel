@@ -1,5 +1,5 @@
 /**
- * @import {Frame} from './protocol/frame.js'
+ * @import {Frame, StorePosition} from './protocol/frame.js'
  */
 /**
  * @typedef {Extract<Frame, {tag: 'Welcome'}>} Welcome
@@ -26,7 +26,11 @@
  * @typedef {'Fenced' | 'StorageUnavailable' | 'Closed'} Stopped
  */
 /**
- * @typedef {(Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number})} Reconnectable
+ * @typedef {{tag: 'Behind'; applied: StorePosition} | {tag: 'BookmarkReset'}} OpenRefusal
+ */
+/**
+ * @typedef {(Dormant & ({tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'} | OpenRefusal)) |
+  (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number})} Reconnectable
  */
 /**
  * @typedef {'LocallyUnknown'} LostCall
@@ -72,7 +76,7 @@
  * @typedef {| {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'RecordLoss'; closeCode?: number}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | OpenRefusal['tag'] | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'BindWelcome'; frame: Welcome}
   | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
@@ -115,7 +119,7 @@ export const canReconnect = (/**
  * @returns {phase is Reconnectable}
  */
 (phase) => phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' ||
-    phase.tag === 'Unbound' || phase.tag === 'BindingRevoked');
+    phase.tag === 'Unbound' || phase.tag === 'BindingRevoked' || phase.tag === 'Behind' || phase.tag === 'BookmarkReset');
 export const credential = (/**
  * @param {Phase} phase
  * @returns {Uint8Array | undefined}
@@ -344,6 +348,18 @@ export function transition(phase, event, ctx) {
             if (!connected(phase))
                 break;
             const { frame } = event;
+            if (phase.tag === 'AwaitWelcome') {
+                /**
+                 * @type {OpenRefusal | undefined}
+                 */
+                let refusal;
+                if (frame.tag === 'RefusedOpen' && frame.value.tag === 'Behind')
+                    refusal = { tag: 'Behind', applied: frame.value.value };
+                if (frame.tag === 'Reset' && frame.values[3].length === 0 && frame.values[4].length === 0)
+                    refusal = { tag: 'BookmarkReset' };
+                if (refusal)
+                    return change({ ...phase, ...refusal, epoch: phase.epoch + 1 }, ...teardown, { tag: 'State', state: refusal.tag }, { tag: 'RejectReady', code: refusal.tag });
+            }
             if (phase.tag === 'AwaitWelcome' && frame.tag === 'SubjectTooLong') {
                 const [limit, actual] = frame.values;
                 return change({ tag: 'SubjectTooLong', epoch: phase.epoch + 1, limit, actual }, ...teardown, { tag: 'State', state: 'SubjectTooLong' }, { tag: 'RejectReady', code: 'SubjectTooLong' }, { tag: 'RejectCalls', code: 'SubjectTooLong' });

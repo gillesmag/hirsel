@@ -10,8 +10,8 @@ use crate::protocol::{
     Budget, CallCredit, CallItem, Caller, Capability, CapacityEnd, Completion, DriverRequest,
     EndReason, Entry, Fate, FateOutcome, Frame, Group, HostCommand, IntentPhase, LocalItem, Open,
     Outcome, Page, Part, PartKind, PendingIntent, Publication, PublishedBatch, PublishedEnd,
-    PublishedGap, PullResult, Recovery, Refusal, StepEffect, StepInput, StepOutput, StreamId, Want,
-    WindowWant,
+    PublishedGap, PullResult, Recovery, Refusal, StepEffect, StepInput, StepOutput, StoreId,
+    StorePosition, StreamId, Want, WindowWant,
 };
 use std::collections::VecDeque;
 
@@ -147,12 +147,14 @@ enum Owed {
     Clock,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HandshakeRefusal {
     SubjectTooLong {
         limit: u64,
         actual: u64,
     },
+    Behind(StorePosition),
+    BookmarkReset,
     /// The Welcome named a launch other than the configured one. These are the Welcome's.
     Launch {
         digest: Vec<u8>,
@@ -160,6 +162,8 @@ pub enum HandshakeRefusal {
         allowance: u64,
     },
 }
+
+impl Eq for HandshakeRefusal {}
 
 type Step<T = ()> = Result<T, CodecError>;
 
@@ -179,6 +183,8 @@ pub struct ClientState {
     subscriptions: Vec<Subscription>,
     next_wire: u64,
     version: Option<u64>,
+    position_domain: Option<(StoreId, u32)>,
+    bookmark: Option<StorePosition>,
     credit: Option<CallCredit>,
     credit_epoch: u64,
     spent_calls: u64,
@@ -224,6 +230,8 @@ impl ClientState {
             subscriptions: Vec::new(),
             next_wire: 1,
             version: None,
+            position_domain: None,
+            bookmark: None,
             credit: None,
             credit_epoch: 0,
             spent_calls: 0,
@@ -264,6 +272,11 @@ impl ClientState {
     /// The version of the newest Batch or Reset this connection has applied.
     pub fn version(&self) -> Option<u64> {
         self.version
+    }
+
+    /// The position of the last admitted Batch or Reset, across connections.
+    pub fn bookmark(&self) -> Option<&StorePosition> {
+        self.bookmark.as_ref()
     }
 
     /// Names the stream of the session's first lane and the position its next call takes, for
@@ -729,7 +742,10 @@ impl ClientState {
                 };
                 self.window = Some(want.clone());
                 let wants = self.place.entries.iter().map(|e| e.want.clone()).collect();
-                self.send(Frame::Hello(self.credential.clone(), wants, want), effects);
+                self.send(
+                    Frame::Hello(self.credential.clone(), wants, want, self.bookmark.clone()),
+                    effects,
+                );
             }
             (Owed::Send | Owed::Hangup, Completion::Done) => {}
             (Owed::Clock, Completion::Time(ms)) => {

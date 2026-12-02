@@ -280,7 +280,7 @@ public final class TapRecorder: @unchecked Sendable {
             }
         }
         if case let .host(.call(id, _, _, _, _)) = input { entry.intent = tapHex(id) }
-        if case let .received(_, .welcome(caller, _, _, _, _, _, _, _, _, _)) = input { principal = tapHex(caller.subject) }
+        if case let .received(_, .welcome(caller, _, _, _, _, _, _, _, _, _, _, _)) = input { principal = tapHex(caller.subject) }
         var unit: Publication?
         if case let .page(page)? = output.pull {
             unit = page.unit
@@ -310,9 +310,9 @@ public final class TapRecorder: @unchecked Sendable {
     private func encode(_ sequence: Int, _ input: StepInput, _ output: StepOutput) throws -> (String, String) {
         var effects = output.effects
         for index in effects.indices {
-            if case let .send(.hello(credential, wants, window)) = effects[index].request, credential != nil {
+            if case let .send(.hello(credential, wants, window, bookmark)) = effects[index].request, credential != nil {
                 redactions.append(TapRedaction(sequence: sequence, field: "Hello.credential"))
-                effects[index] = StepEffect(operation: effects[index].operation, request: .send(.hello(nil, wants, window)))
+                effects[index] = StepEffect(operation: effects[index].operation, request: .send(.hello(nil, wants, window, bookmark)))
             }
         }
         var typed = input

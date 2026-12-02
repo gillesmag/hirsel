@@ -67,7 +67,7 @@ type D: send {
 // The initial Batch of `sub`, whole: it names sub complete and carries `rows` rows.
 fn initial(cn: wire_client.Conn, sub: u32, rows: u64) -> () waits {
     match wire_client.next(cn) {
-        Ok(Batch(_, take groups, _, _)) => {
+        Ok(Batch(_, _, _, take groups, _, _)) => {
             let complete = runner.complete_subs(groups)
             let got = runner.publication_rows(take groups)
             if list.len(complete) != 1u64 || complete[0u64] != sub || list.len(got) != rows {
@@ -91,9 +91,9 @@ fn drive(take d: D) -> () waits {
     let (cn, session) = result.unwrap(wire_client.pair_config(d.tasks, d.net, HostSockets, d.clock,
         d.random, take unbound, None, d.head, d.post, code.describe(place), keys, None, config,
         8388608u64))
-    wire_client.send_frame(cn, Subscribe(1u32, 0u32, arg(d.covered), None))
+    wire_client.send_frame(cn, Subscribe(1u32, 0u32, arg(d.covered), None, None))
     initial(cn, 1u32, d.covered)
-    wire_client.send_frame(cn, Subscribe(2u32, 0u32, arg(0u64), None))
+    wire_client.send_frame(cn, Subscribe(2u32, 0u32, arg(0u64), None, None))
     initial(cn, 2u32, 0u64)
     task.check_cancel()
     let _ = wire_client.close(take cn)

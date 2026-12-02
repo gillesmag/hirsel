@@ -242,7 +242,7 @@ export class PublicationDriver {
         (new Set()));
         let prior = phase.version;
         for (const frame of frames) {
-            const [version, , rows] = frame.values;
+            const [version, , , , rows] = frame.values;
             if (!frameFits(this.session.state(), frame)) {
                 await this.receiveAdjacent(frames.slice(0, byFrame.length), epoch);
                 await this.capacity(frame, epoch);
@@ -284,7 +284,7 @@ export class PublicationDriver {
             return;
         }
         if (frame.tag === 'Batch') {
-            const [version, , outcomes, local] = frame.values;
+            const [version, , , , outcomes, local] = frame.values;
             /**
              * @type {ReturnType<Subscriptions['stage']>}
              */
@@ -320,7 +320,7 @@ export class PublicationDriver {
             this.session.published(subs);
         }
         else if (frame.tag === 'Reset') {
-            const [version, outcomes, local] = frame.values;
+            const [version, , , outcomes, local] = frame.values;
             const order = this.session.inspectOutcomes(outcomes, local);
             if (!order) {
                 await this.session.incompatible(1008, epoch);
@@ -335,10 +335,12 @@ export class PublicationDriver {
             this.session.reduce({ tag: 'RetireInstances' });
             const { handles, events } = this.subscriptions.clear();
             this.version = undefined;
+            if (current(this.session.phase(), { epoch })) {
+                await this.session.run({ tag: 'PublishedVersion', epoch, version });
+            }
             this.emit({ tag: 'Gap', after, handles, events, fates: delivered.map(row => row.fate) }, frame);
             this.deliver(delivered);
             if (current(this.session.phase(), { epoch })) {
-                await this.session.run({ tag: 'PublishedVersion', epoch, version });
                 await this.session.resubscribe();
             }
         }

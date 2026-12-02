@@ -221,7 +221,7 @@ fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> U
             let accept = BASE64.encode(hirsel_client::live::sha1(
                 format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
             ));
-            write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n").unwrap();
+            write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n").unwrap();
             message(&mut stream).unwrap();
             let credit = wire::CallCredit {
                 calls: 1 << 20,
@@ -234,8 +234,20 @@ fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> U
                 subject: vec![0xaa],
             };
             // An empty launch digest leaves the launch identity unchecked.
-            let welcome =
-                wire::Frame::Welcome(caller, 1, credit, 262_144, 3, vec![], "t".into(), 4, 5, 6);
+            let welcome = wire::Frame::Welcome(
+                caller,
+                1,
+                credit,
+                262_144,
+                3,
+                vec![],
+                "t".into(),
+                4,
+                5,
+                6,
+                wire::StoreId { hi: 0, lo: 0 },
+                0,
+            );
             send(&mut stream, &welcome);
             send(&mut stream, &wire::Frame::Placed(wire::Entry::Ready(3)));
             let mut version = 7;
@@ -258,7 +270,14 @@ fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> U
                             p: item.p,
                             outcome,
                         };
-                        wire::Frame::Batch(version, vec![], vec![done], vec![])
+                        wire::Frame::Batch(
+                            version,
+                            wire::Server::Holder,
+                            0,
+                            vec![],
+                            vec![done],
+                            vec![],
+                        )
                     }
                     _ => continue,
                 };

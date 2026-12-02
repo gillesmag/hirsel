@@ -244,6 +244,7 @@ fn http_law_refused(why: Refusal) -> u16 {
         RequestMismatch => 422u16,
         HistoryUnavailable => 410u16,
         StreamFuture(_) => 400u16,
+        Behind(_) => 503u16,
     }
 }
 
@@ -651,7 +652,7 @@ fn http_law_wire(s: wire_client.Conn, stream: store.StreamId, p: u64, index: u32
     wire_client.send_call(s, stream, p, index, deadline_ms, clone(data))
     loop {
         match result.unwrap(wire_client.next(s)) {
-            Batch(_, _, take outcomes, _) => {
+            Batch(_, _, _, _, take outcomes, _) => {
                 for row in outcomes {
                     if row.stream == stream && row.p == p {
                         return clone(row.outcome)

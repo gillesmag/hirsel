@@ -409,7 +409,7 @@ fn note_peer(take p: NotePeer) waits {
         address, c, random, keys, None, session.socket, 5000u64, 3000u64) else {
         return
     }
-    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
+    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None, None))
     if let Some(_) = room_law_you(peer) {
         let _ = wire_client.room_send(peer, 0u32, None, take message)
     }

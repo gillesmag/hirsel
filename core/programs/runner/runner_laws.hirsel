@@ -263,6 +263,10 @@ fn same_refusal(a: runner.Refusal, b: runner.Refusal) -> bool {
             StreamFuture(y) => x == y,
             _ => false
         },
+        Behind(x) => match b {
+            Behind(y) => x.store == y.store && x.branch == y.branch && x.version == y.version,
+            _ => false
+        },
     }
 }
 

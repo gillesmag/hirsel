@@ -5,7 +5,7 @@ import type {DecodePayload} from './event.js';
 import type {Storage} from './persistence.js';
 import type {LiveRoom, RoomCodec, RoomHandlers, RoomPacing} from './room.js';
 import type {Codec} from './protocol/codec.js';
-import type {Frame, Want} from './protocol/frame.js';
+import type {Frame, StorePosition, Want} from './protocol/frame.js';
 import type {Outcome} from './outcome.js';
 import type {Open} from './protocol/step.js';
 import type {Phase} from './state.js';
@@ -24,7 +24,7 @@ export interface EventTransport extends Transport {
     payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
 }
 
-export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Closed';
+export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Behind' | 'BookmarkReset' | 'Closed';
 export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 // The generated bindings' `kind`, one per `want`. Only a transact call is stored, so only its
 // reply moves the stream position; a granted call's body is never re-sent once it may have run.
@@ -96,6 +96,9 @@ export class ClientError extends Error {
 export class SubjectTooLong extends ClientError {
   constructor(public readonly limit: bigint, public readonly actual: bigint) { super('SubjectTooLong'); }
 }
+export class Behind extends ClientError {
+  constructor(public readonly applied: StorePosition) { super('Behind'); }
+}
 // Browser storage of another client version that the client could not replace: a later version, or
 // an earlier one that another tab still holds open.
 export class StorageVersion extends ClientError {
@@ -106,7 +109,7 @@ export class WindowRefused extends ClientError {
 }
 
 export function connectionError(phase: Phase, code: string): ClientError {
-  return phase.tag === 'SubjectTooLong'
-    ? new SubjectTooLong(phase.limit, phase.actual)
-    : new ClientError(code);
+  if (phase.tag === 'SubjectTooLong') return new SubjectTooLong(phase.limit, phase.actual);
+  if (phase.tag === 'Behind') return new Behind(phase.applied);
+  return new ClientError(code);
 }

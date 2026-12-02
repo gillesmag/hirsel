@@ -234,7 +234,7 @@ if (linkOrigin) {
         const receipt = await within(gap.promise, 'held event feed reports a Gap after open');
         assert(receipt.reset, 'the SDK Gap must come from a wire Reset');
         const [version] = receipt.reset.values;
-        assert.deepEqual(receipt.reset, {tag: 'Reset', values: [version, [], []]});
+        assert.deepEqual(receipt.reset, {tag: 'Reset', values: [version, {tag: 'Holder'}, 0n, [], []]});
         assert(beforeHold.version <= receipt.previous && receipt.previous < version);
         assert.deepEqual(receipt.unit, {
           tag: 'Gap', after: receipt.previous, handles: [feed.id], events: [feed.id], fates: [],

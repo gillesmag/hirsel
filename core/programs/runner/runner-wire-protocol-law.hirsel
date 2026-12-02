@@ -15,9 +15,10 @@ fn frame_sizer_matches_vectors() -> Result[(), u64] {
     let mut outcomes: List[Done] = list.new()
     list.push(mut outcomes, Done(stream: store.StreamId(t: 0x0102030405060708u64,
         n: 0x2122232425262728u64), p: 0x3132333435363738u64, outcome: take outcome))
-    let size = wire_output_size(Batch(0x6162636465666768u64, list.new(), take outcomes, list.new()))
-    // batch_one_refusal: the 24-byte Batch envelope and one 48-byte Done.
-    if size != 72u64 {
+    let size = wire_output_size(Batch(0x6162636465666768u64, Holder, 0u64, list.new(),
+        take outcomes, list.new()))
+    // batch_one_refusal: the 36-byte Batch envelope and one 48-byte Done.
+    if size != 84u64 {
         return Error(size)
     }
     if !runner_wire.law_frame_vectors() {
@@ -72,10 +73,11 @@ fn protocol_answer_time(take job: ProtocolTimeAnswers) -> () waits {
 fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () waits {
     while let Ok(take input) = channel.receive(requests) {
         match take input {
-            ReadStreamTime(to) => {
+            ReadStreamTime(to, _) => {
                 let _ = channel.try_send(to, StreamTime(now_ms: host.wall_ms(clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64))
+                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
+                    lo: 0u64), branch: 0u32, version: 0u64)))
             },
             RunRequests(_) => fail("a protocol refusal reached the head"),
             _ => (),
@@ -109,12 +111,12 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
         take allocate)
 }
 
-// What an offer earns: hirsel.8 selected, the neutral hirsel selected and Close 4405, or 400.
-type ProtocolAnswer: key = Current | Revision | BadRequest
+// What an offer earns: hirsel.9 selected, the neutral hirsel selected and Close 4405, or 400.
+type ProtocolAnswer: key = Current | Revision | BadRequest | FutureBookmark
 
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
     offered: Bytes, answer: ProtocolAnswer, bad_call: bool) -> bool waits {
-    let current = answer == Current
+    let current = answer == Current || answer == FutureBookmark
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
         config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
@@ -144,9 +146,17 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.encoder(Client, config.socket.max_frame)
-    let mut hello: Bytes = list.with_capacity(28u64)
-    for _ in 0u64 .. 28u64 {
+    let mut hello: Bytes = list.with_capacity(32u64)
+    for _ in 0u64 .. 32u64 {
         list.push(mut hello, 0u8)
+    }
+    if answer == FutureBookmark {
+        // Same store and branch as the fixture's head, but one version ahead.
+        let _ = list.set(mut hello, 28u64, 1u8)
+        std.codec.put_u64(mut hello, 0u64)
+        std.codec.put_u64(mut hello, 0u64)
+        std.codec.put_u32(mut hello, 0u32)
+        std.codec.put_u64(mut hello, 1u64)
     }
     result.unwrap(std.websocket.encode(mut encoder, mut request, true, 2u8, hello,[1u8, 2u8, 3u8,
         4u8]))
@@ -168,7 +178,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n"
     } else if answer == Revision {
         // RFC 6455 §5.5.1: an unmasked Close, payload 4405 then the reason; the stream then ends.
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
@@ -179,6 +189,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let mut response: Bytes = list.with_capacity(1024u64)
     let complete = list.len(expected) + (if bad_call {
         1024u64
+    } else if answer == FutureBookmark {
+        34u64
     } else if current {
         8u64
     } else {
@@ -211,6 +223,11 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     if !current {
         return response == expected
+    }
+    if answer == FutureBookmark {
+        return time_ok && list.len(response) == complete && list.slice(response, 0u64, at) ==
+            expected && list.slice(response, at, complete) ==
+            b"\x82\x20\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     }
     if list.len(response) != complete || list.slice(response, 0u64, at) != expected ||
         response[at] != 130u8 {
@@ -249,14 +266,39 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 }
 
 @test
+fn test_refuse_hirsel_8(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) -> Result[
+    (), ()] waits {
+    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.8, hirsel", Revision,
+        false) && protocol_exchange(d, tasks, clock, random, network, true, b"hirsel.8", BadRequest,
+        false) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+/// bug: the holder admits a Hello whose bookmark is ahead of the holder's head.
+/// oracle: RUNNER-SPEC §16.3 R2 requires an empty Reset before Welcome.
+@test
+fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
+    Result[(), ()] waits {
+    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.9", FutureBookmark,
+        false) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+@test
 fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), (bool, u64)] waits {
-    let cases =[(b"hirsel.1, hirsel.8, hirsel.2", Current), (b"hirsel.8, hirsel.2", Current), (
-        b"hirsel.2, hirsel.8", Current), (b"hirsel.8, hirsel", Current), (b"hirsel, hirsel.8",
+    let cases =[(b"hirsel.1, hirsel.9, hirsel.2", Current), (b"hirsel.9, hirsel.2", Current), (
+        b"hirsel.2, hirsel.9", Current), (b"hirsel.9, hirsel", Current), (b"hirsel, hirsel.9",
         Current), (b"hirsel.7, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
         b"unrelated", BadRequest), (b"hirsel.3", BadRequest), (b"hirsel.1", BadRequest), (
         b"hirsel.5", BadRequest), (b"hirsel.6", BadRequest), (b"hirsel.7", BadRequest), (
-        b"Hirsel, hirsel.9", BadRequest)]
+        b"Hirsel, hirsel.10", BadRequest)]
     for routed in[false, true] {
         for i in 0u64 .. 15 {
             if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
@@ -265,7 +307,7 @@ fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, net
             }
         }
     }
-    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.8", Current, true) {
+    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.9", Current, true) {
         return Error((false, 15u64))
     }
     Ok(())

@@ -79,9 +79,9 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
       assert(resetProbe && subscription && !resetting);
       resetting = true;
       assert.equal(subscription.tag, 'Subscribe');
-      const [sub, slot, args] = subscription.values;
+      const [sub, slot, args, , freshness] = subscription.values;
       socket.send(Frame.encode({tag: 'Subscribe', values: [sub + 1, slot, args,
-        {tag: 'Some', value: Uint8Array.of(1)}]}));
+        {tag: 'Some', value: Uint8Array.of(1)}, freshness]}));
     },
     releaseReplacement() {
       assert(heldSubscribe, 'Reset must request a replacement subscription before accepting unrelated updates');
@@ -117,9 +117,9 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
           } else if (frame.tag === 'Subscribe') {
             subscription = frame;
             if (resetting && resetSeen) {
-              const [id, slot, args, resume] = frame.values;
+              const [id, slot, args, resume, freshness] = frame.values;
               replacement = {client: id, wire: id + 1};
-              heldSubscribe = Frame.encode({tag: 'Subscribe', values: [replacement.wire, slot, args, resume]});
+              heldSubscribe = Frame.encode({tag: 'Subscribe', values: [replacement.wire, slot, args, resume, freshness]});
               return;
             }
           }
@@ -149,13 +149,13 @@ function transport(Frame, failure, {faultAt, resetProbe = false} = {}) {
           if (resetting && frame.tag === 'Reset' && !resetSeen) {
             resetSeen = true;
             adapter.onmessage?.(event);
-            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, [], [], []]})});
+            adapter.onmessage?.({data: Frame.encode({tag: 'Batch', values: [version, frame.values[1], frame.values[2], [], [], []]})});
             return;
           }
         }
         if (replacement && frame.tag === 'Batch') {
-          const [version, groups, outcomes, local] = frame.values;
-          const remapped = Frame.encode({tag: 'Batch', values: [version,
+          const [version, by, age, groups, outcomes, local] = frame.values;
+          const remapped = Frame.encode({tag: 'Batch', values: [version, by, age,
             groups.map(({tag, values: [sub, ...rest]}) => ({tag, values: [clientSub(sub), ...rest]})), outcomes, local]});
           adapter.onmessage?.({data: remapped.slice().buffer});
         } else adapter.onmessage?.(event);

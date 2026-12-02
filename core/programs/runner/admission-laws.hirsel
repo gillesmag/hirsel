@@ -131,7 +131,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let mut retained = 0u64
     for o in work.state.output {
-        if let Batch(_, _, ds, _) = o.frame {
+        if let Batch(_, _, _, _, ds, _) = o.frame {
             for d in ds {
                 retained += wire_done_size(d.outcome)
             }
@@ -165,7 +165,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let _ = result.unwrap(wire_step(mut s, mut work, WSent))
     let preserved = match take reset {
-        Some(Reset(7u64, take ds, _)) => {
+        Some(Reset(7u64, _, _, take ds, _)) => {
             if list.len(ds) != 10u64 {
                 false
             } else {
@@ -266,9 +266,11 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     work.state.window = Some(new_credit_update())
     work.state.stream_time = Some(StreamTime(now_ms: host.wall_ms(clock),
-        retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64))
-    if let Ok(Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _))) = wire_step(mut s, mut work,
-        WPoll(true)) {} else {
+        retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64,
+        position: store.Position(store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32,
+        version: 0u64)))
+    if let Ok(Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _, _, _))) = wire_step(mut s,
+        mut work, WPoll(true)) {} else {
         return false
     }
     if wire_can_read(s) {
@@ -291,7 +293,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     if let Error(1008u16) = wire_step(mut s, mut work, WClient(Hello(None, list.new(), WindowWant(
-        calls: 0u32, byte_count: 0u64, head_bytes: 0u32)), 0u64)) {} else {
+        calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None), 0u64)) {} else {
         return false
     }
     let at = host.mono_ns(clock)
@@ -299,7 +301,7 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         n: 1u64), p: 2u64, wire_slot: 0xffffffffu32, deadline: 10u32, arg: list.new(), at: at,
         grows: true)))
     let refused = match transport_receive(mut s, mut work) {
-        Some(Batch(0u64, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
+        Some(Batch(0u64, _, _, _, ds, _)) => list.len(ds) == 1u64 && match ds[0u64].outcome {
             Refused(NoEntry) => true,
             _ => false
         },
@@ -558,7 +560,7 @@ fn w3c_stream(rig: W3cRig, n: u32) -> store.StreamId {
 fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expected: Outcome) ->
     bool {
     match frame {
-        Batch(v, rows, done, _) => {
+        Batch(v, _, _, rows, done, _) => {
             if v != version || list.len(rows) != 0u64 || list.len(done) != 1u64 {
                 return false
             }
@@ -740,7 +742,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     if !w3c_answer(sent, version, stream, 0u64, expected) {
         return Error(2u64)
     }
-    let Batch(_, _, done, _) = sent else {
+    let Batch(_, _, _, _, done, _) = sent else {
         return Error(2u64)
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
@@ -769,7 +771,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     list.push(mut rows, Done(stream, p: 0u64, outcome: take outcome))
     let socket = std.wsock.defaults(std.http_origin.native_origin())
     let outbound = std.wsock.outbound(Server, socket, None) ?=> |_| 10u64
-    let encoded_frame = wire_encode(outbound, Batch(version, list.new(), take rows,
+    let encoded_frame = wire_encode(outbound, Batch(version, Holder, 0u64, list.new(), take rows,
         list.new())) ?=> |_| 11u64
     let mut decoder = std.websocket.decoder(Client, socket.max_frame)
     let mut cursor = 0u64
@@ -809,7 +811,7 @@ fn wire_deliver_content(mut owner: WireSession[()], mut work: WireWork, inbox: R
 
 fn wire_initial_count(frame: Option[Frame], sub: u32, count: u64) -> bool {
     match frame {
-        Some(Batch(_, groups, done, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
+        Some(Batch(_, _, _, groups, done, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
             groups)) == 1u64 && group_sub(groups[0u64]) == sub && list.len(law_group_rows(
             groups[0u64])) == count && list.len(done) == 0u64,
         _ => false,
@@ -859,20 +861,20 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
         return false
     }
-    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(grants: None, room: None,
-        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 10u32, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     let _ = transport_receive(mut owner, mut work)
     let sub = 8u32
-    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(grants: None, room: None,
-        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, sub, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
-    // hirsel.8 sub ids: the replacement removes the old id and uses a fresh one.
+    // hirsel.9 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None,
-        key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
     let old_initial_discarded = match transport_receive(mut owner, mut work) {
         None => true,
         _ => false
@@ -888,8 +890,8 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(grants: None, room: None,
-        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     if let WireEvent(e: FromRunner(take old_end)) = take stale {
         result.unwrap(wire_step(mut owner, mut work, WRunner(take old_end)))
     } else {
@@ -898,7 +900,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     wire_deliver_content(mut owner, mut work, inbox)
     let after_end = transport_receive(mut owner, mut work)
     let other_sub_kept = match take after_end {
-        Some(Batch(_, groups, _, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
+        Some(Batch(_, _, _, groups, _, _)) => list.len(groups) == 1u64 && list.len(complete_subs(
             groups)) == 0u64 && group_sub(groups[0u64]) == 10u32 && list.len(law_group_rows(
             groups[0u64])) == 1u64,
         _ => false,
@@ -906,12 +908,12 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let renewed = transport_receive(mut owner, mut work)
     let stale_end_discarded = other_sub_kept && wire_initial_count(renewed, 11u32, 2u64)
     // The old complete can still be in the owner inbox when a replacement arrives.
-    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(grants: None, room: None,
-        key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(12u32), 0u64))
     wire_flush_send(mut owner, mut work)
-    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(grants: None, room: None,
-        key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
+    wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(freshness: None, grants: None,
+        room: None, key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)
     wire_deliver_content(mut owner, mut work, inbox)
     let stale_complete_discarded = match transport_receive(mut owner, mut work) {
@@ -1015,10 +1017,10 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
         let mut done: List[Done] = list.new()
         list.push(mut done, Done(stream: store.StreamId(t: 0u64, n: 3u64), p: p, outcome: Refused(
             NoEntry)))
-        wire_queue_checked(mut work.state.output, Batch(4u64, take whole, take done, list.new()),
-            list.new(), list.new(), Some(4u64))
+        wire_queue_checked(mut work.state.output, Batch(4u64, Holder, 0u64, take whole, take done,
+            list.new()), list.new(), list.new(), Some(4u64))
         let taken = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Batch(_, _, _, _)) => true,
+            Some(Batch(_, _, _, _, _, _)) => true,
             _ => false,
         }
         let dropped = match wire_step(mut owner, mut work, WDropped) {
@@ -1026,8 +1028,8 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
             Error(_) => false,
         }
         let reset = match result.unwrap(wire_take_output(owner, mut work)) {
-            Some(Reset(_, ds, _)) => list.len(ds) == 1u64 && ds[0].stream == store.StreamId(t: 0u64,
-                n: 3u64) && ds[0].p == p,
+            Some(Reset(_, _, _, ds, _)) => list.len(ds) == 1u64 && ds[0].stream == store.StreamId(
+                t: 0u64, n: 3u64) && ds[0].p == p,
             _ => false,
         }
         wire_sent(mut owner, mut work)

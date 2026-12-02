@@ -74,9 +74,9 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     let grant = latest.new(arc.new(empty_room_grants()))
     joined[0u64].grants = Some(result.unwrap(reserve_room_grants(RoomGrants(root: latest.handle(
         grant), hooks: room_hooks))))
-    let access = SubscriptionInput(grants: Some(RoomGrants(root: latest.handle(grant),
-        hooks: room_hooks)), room: None, key: take room_key, arg: no_arg(), caller: law_caller(
-        1u64))
+    let access = SubscriptionInput(freshness: None, grants: Some(RoomGrants(root: latest.handle(
+        grant), hooks: room_hooks)), room: None, key: take room_key, arg: no_arg(),
+        caller: law_caller(1u64))
     let _ = at_base_generation(mut b, 1u64, 3u32, 1u64, take access)
     let base = store.main_commit_version(db)
     stage_room_grants(b.subs, mut joined, base)
@@ -442,7 +442,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
                 let frame = option.unwrap(result.unwrap(wire_take_output(service.context,
                     mut work)))
                 let v = {
-                    let Batch(at, groups, done, _) = view frame else {
+                    let Batch(at, _, _, groups, done, _) = view frame else {
                         return Error("slow writer missing first batch")
                     }
                     if at != initial + 1u64 || list.len(groups) != 1u64 || list.len(done) != 1u64 {
@@ -459,7 +459,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase,
                 let (take check, take stamps, take held) = option.unwrap(replace(mut stalled, None))
                 let reset = decide_held_packet(config, take check, take stamps, held, mut service,
                     mut work, true)?
-                let Reset(v, done, local) = view reset else {
+                let Reset(v, _, _, done, local) = view reset else {
                     return Error("stalled writer sent revoked content")
                 }
                 if v != initial + n || list.len(done) != 1u64 || done[0u64].stream != first ||

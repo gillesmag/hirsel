@@ -78,7 +78,7 @@ await memoryStorageIsolation();
 type SentCall = {stream: {t: bigint; n: bigint}; p: bigint; args: Uint8Array};
 const grant = {calls: 0n, byte_count: 0n, share_calls: 16, share_bytes: 262144n};
 const welcome: Frame = {tag: 'Welcome', values: [
-  caller, 1n, grant, 262144, 0n, identity.digest, identity.target, identity.n_place, 14000000n, 5184000000n,
+  caller, 1n, grant, 262144, 0n, identity.digest, identity.target, identity.n_place, 14000000n, 5184000000n, {hi:0n, lo:0n}, 0,
 ]};
 function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
   let version = 1n;
@@ -123,7 +123,7 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
         if (captured) captured.push({stream, p, args: args.slice()});
         else assert.deepEqual(args, new Uint8Array());
         const reply = slot === 3 ? recoveredPayload : payload;
-        emit({tag: 'Batch', values: [version, [], [{stream, p, outcome: {tag: 'Returned', value: reply}}], []]});
+        emit({tag: 'Batch', values: [version, {tag:'Holder'}, 0n, [], [{stream, p, outcome: {tag: 'Returned', value: reply}}], []]});
       }
     },
     close() {},
@@ -372,7 +372,7 @@ const roomSocket = (): Socket => {
           const [id, slot] = frame.values;
           assert.equal(slot, 2);
           emit({tag: 'SendCredit', value: 1n});
-          emit({tag: 'Batch', values: [1n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), []]}], [], []]});
+          emit({tag: 'Batch', values: [1n, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag: 'Join'}), []]}], [], []]});
         }
       }
     },
@@ -539,7 +539,7 @@ try {
   // Spoke, this client's image carries the public count only: 1 + two admissions + its own
   // removal = 4, below the 5 it saw as Join. set() is stored, and written once Join returns.
   const regrant = (tag: 'Spoke' | 'Join', version: bigint) =>
-    deliver({tag: 'Batch', values: [version, [{tag: 'Complete', values: [id, codec.Value2.encode({tag}), []]}], [], []]});
+    deliver({tag: 'Batch', values: [version, {tag:'Holder'}, 0n, [{tag: 'Complete', values: [id, codec.Value2.encode({tag}), []]}], [], []]});
   await deliver(live({sub: id, incarnation: b, revision: 4n, joined: [[3, other]]}));
   await deliver(live({sub: id, incarnation: b, revision: 5n, left: [3]}));
   await regrant('Spoke', 2n);

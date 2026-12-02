@@ -26,16 +26,28 @@ pub type LocalDone: codec + send {
     outcome: Outcome,
 }
 
+pub type Refusal: codec + send =
+    NoEntry
+    | Malformed(Bad)
+    | Overloaded
+    | Deadline
+    | Budget(Room)
+    | NotAllowed
+    | RequestMismatch
+    | HistoryUnavailable
+    | StreamFuture(u64)
+    | Behind(store.Position)
+
 pub type Frame: codec + send =
-    Hello(Option[Bytes], List[Want], WindowWant)
+    Hello(Option[Bytes], List[Want], WindowWant, Option[store.Position])
     | Call(List[CallItem], List[LocalItem])
-    | Subscribe(u32, u32, Bytes, Option[Bytes])
+    | Subscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness])
     | Unsubscribe(u32)
-    | Welcome(Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64)
+    | Welcome(Caller, u64, CallCredit, u32, u64, Bytes, String, u64, u64, u64, store.StoreId, u32)
     | Placed(Entry)
-    | Batch(u64, List[Group], List[Done], List[LocalDone])
+    | Batch(u64, Server, u64, List[Group], List[Done], List[LocalDone])
     | Ended(u32, Outcome)
-    | Reset(u64, List[Done], List[LocalDone])
+    | Reset(u64, Server, u64, List[Done], List[LocalDone])
     | Set(u32, Option[Bytes])
     | Send(u32, Option[u32], Bytes)
     | Live(List[Part])
@@ -48,6 +60,7 @@ pub type Frame: codec + send =
     | Pong(u64)
     | Latest(StreamId)
     | LatestPosition(StreamId, Option[(u64, Bytes)])
+    | RefusedOpen(Refusal)
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
@@ -57,7 +70,11 @@ pub const LOCAL_ITEM_HEADER_BYTES: u64 = 20u64
 
 const WIRE_FRAME_MAX: u64 = 262144u64
 
-const BATCH_HEADER_BYTES: u64 = 24u64
+const POSITION_BYTES: u64 = 28u64
+
+const WELCOME_HEADER_BYTES: u64 = 109u64
+
+const BATCH_HEADER_BYTES: u64 = 36u64
 
 const COMPLETE_HEADER_BYTES: u64 = 16u64
 
@@ -72,7 +89,7 @@ pub fn wire_socket_frame_floor() -> u64 {
     socket_frame_at_least(WIRE_FRAME_FLOOR)
 }
 
-const RESET_HEADER_BYTES: u64 = 20u64
+const RESET_HEADER_BYTES: u64 = 32u64
 
 pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, take arg: Bytes) ->
     Frame {
@@ -123,6 +140,7 @@ fn wire_done_size(o: Outcome) -> u64 {
         Refused(RequestMismatch) => 8u64,
         Refused(HistoryUnavailable) => 8u64,
         Refused(StreamFuture(_)) => 16u64,
+        Refused(Behind(_)) => 8u64 + POSITION_BYTES,
         Abandoned => 4u64,
         InDoubt => 4u64,
     }
@@ -167,8 +185,11 @@ fn wire_part_size(p: Part) -> u64 {
 
 fn wire_output_size(f: Frame) -> u64 {
     match f {
-        Hello(token, wanted, _) => {
-            let mut size = 28u64 + wire_optional_bytes(token)
+        Hello(token, wanted, _, bookmark) => {
+            let mut size = 32u64 + wire_optional_bytes(token)
+            if let Some(_) = bookmark {
+                size += POSITION_BYTES
+            }
             for entry in wanted {
                 size += 24u64 + list.len(entry.identity)
                 if let Some(_) = entry.recovery {
@@ -187,17 +208,23 @@ fn wire_output_size(f: Frame) -> u64 {
             }
             size
         },
-        Subscribe(_, _, arg, resume) => 20u64 + list.len(arg) + wire_optional_bytes(resume),
+        Subscribe(_, _, arg, resume, freshness) => 24u64 + list.len(arg) + wire_optional_bytes(
+            resume) + match freshness {
+            None => 0u64,
+            Some(Primary) => 4u64,
+            Some(AtLeast(_)) => 4u64 + POSITION_BYTES,
+            Some(BoundedStale(_)) => 12u64,
+        },
         Unsubscribe(_) => 8u64,
-        Welcome(caller, _, _, _, _, digest, target, _, _, _) => 89u64 + list.len(caller.subject) +
-            list.len(digest) + string.byte_len(target),
+        Welcome(caller, _, _, _, _, digest, target, _, _, _, _, _) => WELCOME_HEADER_BYTES +
+            list.len(caller.subject) + list.len(digest) + string.byte_len(target),
         Placed(Ready(_)) => 12u64,
         Placed(Resolve(_, args)) => 16u64 + list.len(args),
         Placed(Gone) => 8u64,
-        Batch(_, groups, done, local) => BATCH_HEADER_BYTES + wire_groups_size(groups) +
+        Batch(_, _, _, groups, done, local) => BATCH_HEADER_BYTES + wire_groups_size(groups) +
             wire_done_bytes(done) + wire_local_done_bytes(local),
-        Reset(_, done, local) => RESET_HEADER_BYTES + wire_done_bytes(done) + wire_local_done_bytes(
-            local),
+        Reset(_, _, _, done, local) => RESET_HEADER_BYTES + wire_done_bytes(done) +
+            wire_local_done_bytes(local),
         Ended(_, o) => 8u64 + wire_done_size(o) - DONE_POSITION_BYTES,
         Set(_, state) => 12u64 + wire_optional_bytes(state),
         Send(_, destination, message) => 16u64 + (if let Some(_) = destination {
@@ -225,6 +252,7 @@ fn wire_output_size(f: Frame) -> u64 {
         } else {
             0u64
         }),
+        RefusedOpen(why) => wire_done_size(Refused(why)) - DONE_POSITION_BYTES,
     }
 }
 
@@ -343,14 +371,22 @@ fn materialize_frame(take frame: Frame, tapes: List[OwedGroup]) -> Frame {
     if list.len(tapes) == 0u64 {
         return take frame
     }
-    let Batch(version, _, take done, take local) = take frame else {
+    let Batch(version, by, age_ms, _, take done, take local) = take frame else {
         fail("runner: group tapes outside Batch")
     }
     let mut groups: List[Group] = list.with_capacity(list.len(tapes))
     for group in tapes {
         list.push(mut groups, unpack_group(group))
     }
-    Batch(version, take groups, take done, take local)
+    Batch(version, by, age_ms, take groups, take done, take local)
+}
+
+fn put_batch_prefix(mut dst: Bytes, version: u64, by: Server, age_ms: u64) {
+    std.codec.put_u32(mut dst, 6u32)
+    std.codec.put_u64(mut dst, version)
+    let codec: std.codec.Codec[Server] = std.codec.of()
+    result.unwrap(std.codec.encode(codec, mut dst, by))
+    std.codec.put_u64(mut dst, age_ms)
 }
 
 fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[OwedGroup]) -> Result[
@@ -358,14 +394,13 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     if list.len(tapes) == 0u64 {
         return wire_encode(out, frame)
     }
-    let Batch(version, _, done, local) = view frame else {
+    let Batch(version, by, age_ms, _, done, local) = view frame else {
         fail("runner: group tapes outside Batch")
     }
     let size = wire_output_size(frame) + cached_groups_size(tapes)
     let mut b: Bytes = list.new()
     std.wsock.encode_parts(out, mut b, size, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
-        std.codec.put_u32(mut bytes_out, 6u32)
-        std.codec.put_u64(mut bytes_out, version)
+        put_batch_prefix(mut bytes_out, version, by, age_ms)
         std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes)))
         for group in tapes {
             std.codec.put_u32(mut bytes_out, if group.complete {
@@ -390,7 +425,7 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
     let WireOutput(frame: take frame, encoded: take packed_rows, tapes: take packed,
         marks: take marks, generations: take generations, external: external, check: check) =
         take output
-    let Batch(version, take groups, take done, take local) = take frame else {
+    let Batch(version, by, age_ms, take groups, take done, take local) = take frame else {
         return None
     }
     let mut held = take groups
@@ -406,7 +441,7 @@ fn filter_output_groups(take output: WireOutput, stamps: List[(u32, u64)], prese
         0u64 {
         return None
     }
-    Some(WireOutput(frame: Batch(version, take held, take done, take local),
+    Some(WireOutput(frame: Batch(version, by, age_ms, take held, take done, take local),
         encoded: take packed_rows, tapes: take tapes, marks: take marks,
         generations: take generations, external: external, check: if content {
         check
@@ -494,7 +529,7 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     }
     // Welcome carries one issuer byte, at most SUBJECT_MAX subject bytes and a 32-byte digest.
     // The launch target belongs to this run, so its size is known at serve.
-    let welcome = 85u64 + SUBJECT_MAX + target_size
+    let welcome = WELCOME_HEADER_BYTES + 32u64 + SUBJECT_MAX + target_size
     let mandatory = if welcome > 125u64 {
         welcome
     } else {

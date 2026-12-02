@@ -33,7 +33,7 @@ const row = (slot, key, value) => ({slot,key:bytes(key),value:value === undefine
   ? {tag:'None'} : {tag:'Some',value:bytes(value)}});
 const complete = (sub, rows, value = bytes()) => ({tag:'Complete',values:[sub,value,rows]});
 const delta = (sub, rows, value, events = []) => ({tag:'Delta',values:[sub,value === undefined ? {tag:'None'} : {tag:'Some',value},rows,events]});
-const batch = (version, groups, outcomes = []) => ({tag:'Batch',values:[version,groups,outcomes,[]]});
+const batch = (version, groups, outcomes = []) => ({tag:'Batch',values:[version, {tag:'Holder'}, 0n,groups,outcomes,[]]});
 
 class Time {
   time=0; serial=0; timers=new Map();
@@ -94,7 +94,7 @@ class Server {
           const identity=f.values[0].tag==='Some'?(this.caller ?? caller):{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
           s.demand=f.values[2];this.allocate(s,false);
           this.emit(s,{tag:'Welcome',values:[identity,s.epoch,s.credit,262144,262144n,
-            this.revision ?? bytes(3),'test',1024n,birth,retention]});
+            this.revision ?? bytes(3),'test',1024n,birth,retention, {hi:0n, lo:0n}, 0]});
           s.principal=identity.subject;this.onHello?.(s,f);
           if(this.placed)for(const _ of f.values[1])this.emit(s,{tag:'Placed',value:{tag:'Ready',value:0}});
         } else if(f.tag==='Window') {
@@ -158,8 +158,8 @@ class Server {
   emit(socket,frame){
     const data=this.codec.encode(frame);
     queueMicrotask(()=>{if(!socket.closed)socket.onmessage?.({data:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)});});
-    const outcomes=frame.tag==='Batch' ? frame.values[2] : frame.tag==='Reset' ? frame.values[1] : [];
-    const local=frame.tag==='Batch' ? frame.values[3] : frame.tag==='Reset' ? frame.values[2] : [];
+    const outcomes=frame.tag==='Batch' ? frame.values[4] : frame.tag==='Reset' ? frame.values[3] : [];
+    const local=frame.tag==='Batch' ? frame.values[5] : frame.tag==='Reset' ? frame.values[4] : [];
     let freed=false;
     for(const row of outcomes)freed=socket.active.delete(streamKey(row.stream)+':'+row.p)||freed;
     for(const row of local)freed=socket.active.delete('local:'+row.id)||freed;
@@ -168,7 +168,7 @@ class Server {
   answer(socket,stream,p,outcome,tag='Batch'){
     if(stream===0)stream=this.calls.findLast(row=>row.socket===socket)?.frame.stream;
     const row={stream,p,outcome};
-    this.emit(socket,tag==='Batch'?batch(1n,[],[row]):{tag,values:[1n,[row],[]]});
+    this.emit(socket,tag==='Batch'?batch(1n,[],[row]):{tag,values:[1n,{tag:'Holder'},0n,[row],[]]});
   }
   close(socket,code,reason){socket.closed=true;socket.onclose?.({code,reason});}
   check(){if(this.errors.length)throw this.errors[0];}
@@ -1074,6 +1074,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.server.sockets.length,1,'no Hello may carry the expired credential');assert.equal(c.asks.length,2);
     await c.give(1,fresh);await settle();
     assert.deepEqual(helloCredential(h,1),{tag:'Some',value:fresh});
+    assert.deepEqual(h.server.sent.filter(hello)[1].values[3],
+      {tag:'Some',value:{store:{hi:0n,lo:0n},branch:0,version:1n}});
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],savedStream(h.storage.raw).id,0n,returned(7));await settle();
     assert.deepEqual(await answer,returned(7));assert.equal(h.client.state,'Ready');h.server.check();
@@ -1183,7 +1185,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(h.server.sent,[],'the old socket must not send Hello when its lock arrives');
     assert.equal(h.client.state,'Backoff');
     h.client.reconnect();await settle();
-    const welcome={tag:'Welcome',values:[caller,2n,{calls:0n,byte_count:0n,share_calls:0,share_bytes:0n},262144,262144n,bytes(3),'test',1024n,birth,retention]};
+    const welcome={tag:'Welcome',values:[caller,2n,{calls:0n,byte_count:0n,share_calls:0,share_bytes:0n},262144,262144n,bytes(3),'test',1024n,birth,retention, {hi:0n, lo:0n}, 0]};
     const placed={tag:'Placed',value:{tag:'Ready',value:0}};
     const before=structuredClone(h.storage.raw);
     late({data:codec.encode(welcome)});late({data:codec.encode(placed)});await settle();
@@ -1312,7 +1314,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.server.calls.length,1,'must wait for every Placed');
     h.server.emit(h.server.sockets[1],{tag:'Placed',value:{tag:'Ready',value:0}});await settle();
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
-    assert.deepEqual(h.server.sent.filter(f=>f.tag!=='Window').slice(-2),[{tag:'Call',values:[[call(savedStream(h.storage.raw).id,0n,7)],[]]},{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}]}]);
+    assert.deepEqual(h.server.sent.filter(f=>f.tag!=='Window').slice(-2),[{tag:'Call',values:[[call(savedStream(h.storage.raw).id,0n,7)],[]]},{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}]}]);
     h.server.answer(h.server.sockets[1],0,0n,refused('Deadline'));await settle();await h.time.advance(100);
     assert.deepEqual(h.server.calls[2].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],0,0n,returned(7));await settle();await a;h.server.check();
@@ -1330,11 +1332,11 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const a=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(2)}}])],[{stream:savedStream(h.storage.raw).id,p:0n,outcome:returned(7)}]));await settle();await a;
     assert.equal(caches[0][0].value.value[0],2);
-    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[2n,[],[]]});await settle();assert.equal(caches.length,1);
+    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[],[]]});await settle();assert.equal(caches.length,1);
     h.server.emit(h.server.sockets[0],batch(2n,[delta(0,[{slot:0,key:bytes(1),value:{tag:'None'}}])]));await settle();assert.equal(caches.length,1);
     h.server.emit(h.server.sockets[0],batch(2n,[complete(1,[])]));await settle();assert.deepEqual(caches,[caches[0],[]]);
     const before=caches.length;
-    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[3n,[],[]]});await settle();
+    h.server.emit(h.server.sockets[0],{tag:'Reset',values:[3n, {tag:'Holder'}, 0n,[],[]]});await settle();
     h.server.emit(h.server.sockets[0],batch(3n,[delta(2,[{slot:0,key:bytes(1),value:{tag:'Some',value:bytes(3)}}])]));await settle();
     assert.equal(h.client.state,'Incompatible');assert.equal(caches.length,before);
   };
@@ -1374,7 +1376,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(first.rows('left'),{tag:'Ready',value:[]});
     assert.deepEqual(first.rows('right'),{tag:'Ready',value:[{...sample,slot:'right'}]});
 
-    h.server.emit(socket,{tag:'Reset',values:[3n,[],[]]}); await settle();
+    h.server.emit(socket,{tag:'Reset',values:[3n, {tag:'Holder'}, 0n,[],[]]}); await settle();
     assert.deepEqual(first.rows('right'),pending);
     assert.deepEqual(second.value(),pending);
     send(3n,[delta(0,[],bytes(42))]); await settle();
@@ -1544,7 +1546,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.deepEqual(events.slice(offset),handles.map(sub=>({sub,change:invalidation,view:bothPending})),
         'cleared handles must invalidate while their public images are Pending');
     };
-    await emit(first,{tag:'Reset',values:[2n,[],[]]});
+    await emit(first,{tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[],[]]});
     expectCleared(2);
     await emit(first,batch(2n,[complete(0,[secret],bytes(90))]));
     expectCleared(2);
@@ -1603,15 +1605,15 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const subscription=observeSubscription(h.client,want,bytes(1),()=>assert.fail('unexpected row delivery'),reason=>reasons.push(reason));
     await settle();
     const socket=h.server.sockets[0];
-    h.server.emit(socket,{tag:'Reset',values:[2n,[],[]]});await settle();
+    h.server.emit(socket,{tag:'Reset',values:[2n, {tag:'Holder'}, 0n,[],[]]});await settle();
     assert.deepEqual(reasons,[],'Reset only resubscribes');
-    assert.deepEqual(h.server.sent.at(-1),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}]});
+    assert.deepEqual(h.server.sent.at(-1),{tag:'Subscribe',values:[1,0,bytes(1),{tag:'None'}, {tag:'None'}]});
     const reason={tag:'Refused',value:{tag:'Budget',value:{requested:9007199254740993n,available:4n}}};
     h.server.emit(socket,{tag:'Ended',values:[1,reason]});await settle();
     assert.deepEqual(reasons,[reason],'Ended delivers the decoded refusal');
     assert.deepEqual(subscription.value(),{tag:'Ended'});
     h.server.emit(socket,{tag:'Ended',values:[1,reason]});
-    h.server.emit(socket,{tag:'Reset',values:[3n,[],[]]});await settle();
+    h.server.emit(socket,{tag:'Reset',values:[3n, {tag:'Holder'}, 0n,[],[]]});await settle();
     subscription.unsubscribe();await settle();
     assert.deepEqual(reasons,[reason]);
     assert.deepEqual(h.server.sent.filter(f=>f.tag==='Subscribe').map(f=>f.values[0]),[0,1]);
@@ -2010,7 +2012,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
 export async function corpusLaws(codec, path, controls) {
   const corpus=JSON.parse(await readFile(path,'utf8'));
   const {unsupported}=await import('./client_corpus.mjs');
-  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome','corpus_call_routes',...tapLawNames];
+  const names=[...corpus.cases.filter(test=>!unsupported[test.name]).map(test=>'corpus_'+test.name),'corpus_malformed_peers','corpus_unknown_room_part','corpus_revision_reconnect_and_caller_scope','corpus_bookmark_reconnect','corpus_room_grant_transitions','corpus_room_playout','corpus_room_full','corpus_close_loss_before_welcome','corpus_call_routes',...tapLawNames];
   const {cases}=await laws(codec,names,undefined,undefined,undefined,corpus);
   assert.equal(cases,names.length);
   for(const [name,why] of Object.entries(unsupported))console.error(`client corpus_${name}: NOT WITNESSED (${why})`);

@@ -116,7 +116,7 @@ struct Peer {
 
     mutating func hello(reconnecting: Bool = false, configuration: Open = config) throws -> Data? {
         _ = try input(.host(reconnecting ? .reconnect : .open(configuration)))
-        guard case let .hello(bytes, wants, _)? = sends.first else { throw LawFailure("Hello missing") }
+        guard case let .hello(bytes, wants, _, _)? = sends.first else { throw LawFailure("Hello missing") }
         try require(wants == place.entries.map(\.want), "Hello changed Want.recovery")
         sends.removeAll()
         return bytes
@@ -126,7 +126,7 @@ struct Peer {
         _ = try hello(reconnecting: reconnecting, configuration: configuration)
         let grant = CallCredit(calls: 100_000, byte_count: 10_000_000, share_calls: 256, share_bytes: 1_000_000)
         _ = try input(.received(attempt, .welcome(Caller(issuer: 2, subject: Data([1])), attempt,
-            grant, 262_144, 0, digest, "corpus", 1_048_576, 1_369_353_600_000, 100_000)))
+            grant, 262_144, 0, digest, "corpus", 1_048_576, 1_369_353_600_000, 100_000, StoreId(hi: 0, lo: 0), 0)))
         for i in place.entries.indices {
             _ = try input(.received(attempt, .placed(.ready(i == 11 ? 0 : UInt32(i)))))
         }

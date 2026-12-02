@@ -146,7 +146,7 @@ export class PublicationDriver {
     const byFrame: Completion[][] = [], seen = new Set<Lane>();
     let prior = phase.version;
     for (const frame of frames) {
-      const [version, , rows] = frame.values;
+      const [version, , , , rows] = frame.values;
       if (!frameFits(this.session.state(), frame)) {
         await this.receiveAdjacent(frames.slice(0, byFrame.length), epoch);
         await this.capacity(frame, epoch);
@@ -180,7 +180,7 @@ export class PublicationDriver {
   async receive(frame: Update, epoch: number): Promise<void> {
     if (!frameFits(this.session.state(), frame)) { await this.capacity(frame, epoch); return; }
     if (frame.tag === 'Batch') {
-      const [version, , outcomes, local] = frame.values;
+      const [version, , , , outcomes, local] = frame.values;
       let staged: ReturnType<Subscriptions['stage']>;
       try { staged = this.subscriptions.stage(frame); }
       catch { await this.session.incompatible(1007, epoch); return; }
@@ -199,7 +199,7 @@ export class PublicationDriver {
       this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
       this.session.published(subs);
     } else if (frame.tag === 'Reset') {
-      const [version, outcomes, local] = frame.values;
+      const [version, , , outcomes, local] = frame.values;
       const order = this.session.inspectOutcomes(outcomes, local);
       if (!order) { await this.session.incompatible(1008, epoch); return; }
       this.deliveries = [];
@@ -210,10 +210,12 @@ export class PublicationDriver {
       this.session.reduce({tag: 'RetireInstances'});
       const {handles, events} = this.subscriptions.clear();
       this.version = undefined;
+      if (current(this.session.phase(), {epoch})) {
+        await this.session.run({tag: 'PublishedVersion', epoch, version});
+      }
       this.emit({tag: 'Gap', after, handles, events, fates: delivered.map(row => row.fate)}, frame);
       this.deliver(delivered);
       if (current(this.session.phase(), {epoch})) {
-        await this.session.run({tag: 'PublishedVersion', epoch, version});
         await this.session.resubscribe();
       }
     } else if (frame.tag === 'Live') {

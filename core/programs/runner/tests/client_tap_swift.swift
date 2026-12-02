@@ -69,7 +69,7 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
             try require(value == nil, "the recording exported a completed credential")
         }
         for effect in try entry.payloadOutput.map({ try StepOutputCodec.decode(unhex($0)).effects }) ?? [] {
-            if case let .send(.hello(credential, _, _)) = effect.request {
+            if case let .send(.hello(credential, _, _, _)) = effect.request {
                 try require(credential == nil, "the recording exported the Hello credential")
             }
         }

@@ -54,7 +54,7 @@ pub fn step(mut s: State, e: observe.Obs) {
             let tag = result.unwrap(std.codec.take_u32(w.frame, mut at))
             if tag == 6u32 {
                 let frames: std.codec.Codec[runner.Frame] = std.codec.of()
-                let Batch(at_version, groups, _, _) = result.unwrap(std.codec.decode(frames,
+                let Batch(at_version, _, _, groups, _, _) = result.unwrap(std.codec.decode(frames,
                     w.frame)) else {
                     fail("observe session: tag 6 is not a Batch")
                 }

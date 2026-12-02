@@ -1,11 +1,21 @@
 use hirsel_wire_bench::Result;
 use hirsel_wire_bench::codec::{
-    self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Group, LocalDone, LocalItem, Outcome,
-    Part, PartKind, Recovery, Refusal, ReplyOver, Room, Row, StreamId, Want, WindowWant,
+    self, Bad, CallCredit, Caller, Done, Entry, Fault, Frame, Freshness, Group, GroupEvent,
+    LocalDone, LocalItem, Outcome, Part, PartKind, Position, Recovery, Refusal, ReplyOver, Room,
+    Row, Server, StoreId, StreamId, Want, WindowWant,
 };
 
 const N: u32 = 0x01020304;
 const V: u64 = 0x0102030405060708;
+const AGE: u64 = 0x4142434445464748;
+const APPLIED: Position = Position {
+    store: StoreId {
+        hi: V,
+        lo: 0x1112131415161718,
+    },
+    branch: 7,
+    version: 0x2122232425262728,
+};
 
 fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -83,12 +93,14 @@ fn row(chunk: u32) -> Row {
 
 fn frame(name: &str) -> Frame {
     match name {
-        "want" => Frame::Hello(None, vec![want()], WindowWant::default()),
+        "want" => Frame::Hello(None, vec![want()], WindowWant::default(), None),
         "entry_ready" | "placed_ready" => Frame::Placed(Entry::Ready(N)),
         "entry_resolve" | "placed_resolve" => Frame::Placed(Entry::Resolve(7, bytes("cafe"))),
         "entry_gone" | "placed_gone" => Frame::Placed(Entry::Gone),
-        "hello_empty" => Frame::Hello(None, vec![], WindowWant::default()),
-        "hello_credential" => Frame::Hello(Some(bytes("aabb")), vec![want()], DEMAND),
+        "hello_empty" => Frame::Hello(None, vec![], WindowWant::default(), None),
+        "hello_credential" => {
+            Frame::Hello(Some(bytes("aabb")), vec![want()], DEMAND, Some(APPLIED))
+        }
         "call_streamid" => Frame::call(STREAM, P, 0x11121314, 0x21222324, bytes("aabb")),
         "call_local" => Frame::Call(
             vec![],
@@ -111,7 +123,8 @@ fn frame(name: &str) -> Frame {
         "latest_position_some" => Frame::LatestPosition(STREAM, Some((P, (0..32).collect()))),
         "local_update" => Frame::Batch(
             V,
-            vec![],
+            Server::Reader,
+            AGE,
             vec![],
             vec![],
             vec![LocalDone {
@@ -119,8 +132,20 @@ fn frame(name: &str) -> Frame {
                 outcome: Outcome::Returned(bytes("aabb")),
             }],
         ),
-        "subscribe_none" => Frame::Subscribe(N, 7, bytes("aabb"), None),
-        "subscribe_some" => Frame::Subscribe(N, 7, bytes("aabb"), Some(bytes("cafe"))),
+        "subscribe_none" => Frame::Subscribe(N, 7, bytes("aabb"), None, None),
+        "subscribe_some" => Frame::Subscribe(
+            N,
+            7,
+            bytes("aabb"),
+            Some(bytes("cafe")),
+            Some(Freshness::AtLeast(APPLIED)),
+        ),
+        "subscribe_primary" => {
+            Frame::Subscribe(N, 7, bytes("aabb"), None, Some(Freshness::Primary))
+        }
+        "subscribe_stale" => {
+            Frame::Subscribe(N, 7, bytes("aabb"), None, Some(Freshness::BoundedStale(V)))
+        }
         "unsubscribe" => Frame::Unsubscribe(N),
         "welcome_times" => Frame::Welcome(
             caller(),
@@ -133,10 +158,14 @@ fn frame(name: &str) -> Frame {
             16777216,
             KEYED_AT,
             5184000000,
+            APPLIED.store,
+            APPLIED.branch,
         ),
-        "done" | "reset_outcome" => Frame::Reset(V, vec![done()], vec![]),
+        "done" | "reset_outcome" => Frame::Reset(V, Server::Reader, AGE, vec![done()], vec![]),
         "done_refused_request_mismatch" => Frame::Reset(
             V,
+            Server::Reader,
+            AGE,
             vec![Done {
                 stream: STREAM,
                 p: V,
@@ -146,6 +175,8 @@ fn frame(name: &str) -> Frame {
         ),
         "done_refused_history_unavailable" => Frame::Reset(
             V,
+            Server::Reader,
+            AGE,
             vec![Done {
                 stream: STREAM,
                 p: V,
@@ -155,6 +186,8 @@ fn frame(name: &str) -> Frame {
         ),
         "row_removed" => Frame::Batch(
             V,
+            Server::Reader,
+            AGE,
             vec![Group::changed(
                 7,
                 vec![Row {
@@ -168,26 +201,74 @@ fn frame(name: &str) -> Frame {
         ),
         "row" | "viewer_update" => Frame::Batch(
             V,
+            Server::Reader,
+            AGE,
             vec![Group::changed(7, vec![row(0x05060708)])],
             vec![],
             vec![],
         ),
-        "batch_empty" => Frame::Batch(V, vec![], vec![], vec![]),
-        "empty_initial" => Frame::Batch(V, vec![Group::whole(7, vec![])], vec![], vec![]),
+        "batch_empty" => Frame::Batch(V, Server::Reader, AGE, vec![], vec![], vec![]),
+        "empty_initial" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![Group::whole(7, vec![])],
+            vec![],
+            vec![],
+        ),
         "caller_update" => Frame::Batch(
             V,
+            Server::Reader,
+            AGE,
             vec![Group::changed(7, vec![row(0x05060708)])],
             vec![done()],
             vec![],
         ),
+        "event_delta" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![Group::Delta(
+                7,
+                None,
+                vec![],
+                vec![
+                    GroupEvent {
+                        order: 0,
+                        payload: bytes("aabb"),
+                    },
+                    GroupEvent {
+                        order: 2,
+                        payload: bytes("cafe"),
+                    },
+                ],
+            )],
+            vec![],
+            vec![],
+        ),
+        "delta_then_complete" => Frame::Batch(
+            V,
+            Server::Reader,
+            AGE,
+            vec![
+                Group::changed(7, vec![row(0x05060708)]),
+                Group::Complete(7, bytes("13000000"), vec![]),
+            ],
+            vec![],
+            vec![],
+        ),
         "full_board" => Frame::Batch(
             V,
+            Server::Reader,
+            AGE,
             vec![Group::whole(7, (0..1954).map(row).collect())],
             vec![],
             vec![],
         ),
         "slot_move" => Frame::Batch(
             V,
+            Server::Reader,
+            AGE,
             vec![Group::Delta(
                 7,
                 Some(19u32.to_le_bytes().to_vec()),
@@ -208,14 +289,30 @@ fn frame(name: &str) -> Frame {
             vec![],
             vec![],
         ),
-        "reset_empty" => Frame::Reset(V, vec![], vec![]),
-        "done_refused_budget" => Frame::Reset(V, vec![budget_refusal()], vec![]),
-        "batch_one_refusal" => {
-            Frame::Batch(0x6162636465666768, vec![], vec![budget_refusal()], vec![])
+        "reset_empty" => Frame::Reset(V, Server::Holder, 0, vec![], vec![]),
+        "done_refused_budget" => {
+            Frame::Reset(V, Server::Reader, AGE, vec![budget_refusal()], vec![])
         }
-        "reset_one_refusal" => Frame::Reset(0x6162636465666768, vec![budget_refusal()], vec![]),
+        "batch_one_refusal" => Frame::Batch(
+            0x6162636465666768,
+            Server::Reader,
+            AGE,
+            vec![],
+            vec![budget_refusal()],
+            vec![],
+        ),
+        "reset_one_refusal" => Frame::Reset(
+            0x6162636465666768,
+            Server::Holder,
+            0,
+            vec![budget_refusal()],
+            vec![],
+        ),
+        "open_behind" => Frame::RefusedOpen(Refusal::Behind(APPLIED)),
         "done_stream_future" => Frame::Reset(
             V,
+            Server::Reader,
+            AGE,
             vec![Done {
                 stream: STREAM,
                 p: 0,
@@ -262,6 +359,8 @@ fn frame(name: &str) -> Frame {
                 "ended_refused_history_unavailable" => {
                     Outcome::Refused(Refusal::HistoryUnavailable)
                 }
+                "ended_refused_stream_future" => Outcome::Refused(Refusal::StreamFuture(KEYED_AT)),
+                "ended_refused_behind" => Outcome::Refused(Refusal::Behind(APPLIED)),
                 "ended_abandoned" => Outcome::Abandoned,
                 "ended_in_doubt" => Outcome::InDoubt,
                 _ => panic!("new W3a vector needs a Rust value constructor: {other}"),
@@ -288,23 +387,28 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             "Frame" => (),
             "Want" => {
                 prefix.extend(bytes("000000000000000001000000"));
-                suffix.extend([0; 16]);
+                suffix.extend([0; 20]);
             }
             "Entry" => prefix.extend(5u32.to_le_bytes()),
             "Done" => {
                 prefix.extend(8u32.to_le_bytes());
                 prefix.extend(V.to_le_bytes());
                 prefix.extend(1u32.to_le_bytes());
+                prefix.extend(AGE.to_le_bytes());
+                prefix.extend(1u32.to_le_bytes());
                 suffix.extend(0u32.to_le_bytes());
             }
             "Row" => {
                 prefix.extend(6u32.to_le_bytes());
                 prefix.extend(V.to_le_bytes());
-                prefix.extend(0u32.to_le_bytes());
+                prefix.extend(1u32.to_le_bytes());
+                prefix.extend(AGE.to_le_bytes());
+                prefix.extend(1u32.to_le_bytes());
                 prefix.extend(1u32.to_le_bytes());
                 prefix.extend(7u32.to_le_bytes());
                 prefix.extend(0u32.to_le_bytes());
                 prefix.extend(1u32.to_le_bytes());
+                suffix.extend(0u32.to_le_bytes());
                 suffix.extend(0u32.to_le_bytes());
                 suffix.extend(0u32.to_le_bytes());
             }
@@ -345,7 +449,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.8 vectors", vectors.len());
+    println!("matched {} canonical hirsel.9 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

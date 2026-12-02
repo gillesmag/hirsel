@@ -11,8 +11,8 @@ fn shared_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 fn shared_input(key: Bytes, limit: u64, issuer: u8, refund: Sender[u64]) -> SubscriptionInput {
     let lease = result.unwrap(SubscriptionLease(refund: channel.sender(refund), charge: 64u64,
         ledger: limit, frame_limit: 262144u64, json_keys: false))
-    SubscriptionInput(grants: None, room: Some(take lease), key: clone(key), arg: no_arg(),
-        caller: store.Caller(issuer: issuer, subject: list.new()))
+    SubscriptionInput(freshness: None, grants: None, room: Some(take lease), key: clone(key),
+        arg: no_arg(), caller: store.Caller(issuer: issuer, subject: list.new()))
 }
 
 fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {

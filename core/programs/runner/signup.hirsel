@@ -307,7 +307,7 @@ fn client_call[R: codec](conn: wire_client.Conn, slot: u32, take arg: Bytes, pos
     wire_client.send_call(conn, conn.stream, position, slot, 1000u32, take arg)
     loop {
         match wire_client.next(conn) {
-            Ok(Batch(_, _, done, _)) => {
+            Ok(Batch(_, _, _, _, done, _)) => {
                 for item in done {
                     if item.p == position {
                         return result.unwrap(decode_reply(item.outcome))

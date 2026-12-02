@@ -60,8 +60,9 @@ fn jwt_client(take d: JwtClient) -> String waits {
         runner.wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), p, 0u32, 5000u32,
             u64_bytes(p))
         let ok = match runner.wire_client.next(wire) {
-            Ok(Batch(_, _, ds, _)) => list.len(ds) == 1u64 && ds[0u64].stream == store.StreamId(
-                t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome, returned(Ok(p))),
+            Ok(Batch(_, _, _, _, ds, _)) => list.len(ds) == 1u64 && ds[0u64].stream ==
+                store.StreamId(t: birth, n: 7u64) && ds[0u64].p == p && same(ds[0u64].outcome,
+                returned(Ok(p))),
             _ => false,
         }
         answered = answered && ok

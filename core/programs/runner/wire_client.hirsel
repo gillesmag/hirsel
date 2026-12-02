@@ -4,6 +4,8 @@ pub type ConnectError: send =
     Transport(std.wsock.Error)
     | SubjectTooLong(u64, u64)
     | Underfunded(client.WorkerShortage)
+    | Behind(store.Position)
+    | BookmarkReset
 
 pub type RoomState: shareable + send {
     value: Option[Bytes]
@@ -67,6 +69,7 @@ pub type Conn {
     wake: Sender[Incoming],
     credit: Sender[()],
     caller: runner.Caller,
+    domain: (store.StoreId, u32),
     // The connection's call stream, minted from Welcome (mint_stream).
     stream: store.StreamId,
     reading: Task[()],
@@ -449,11 +452,12 @@ pub fn mint_stream(random: Random, keyed_ms: u64) -> store.StreamId {
 }
 
 type Opened = (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound, runner.Caller,
-    store.StreamId, ClientWindow)
+    store.StreamId, ClientWindow, (store.StoreId, u32))
 
 type Greeting {
     welcomed: bool,
-    close_code: Option[u16]
+    close_code: Option[u16],
+    bookmark: Option[store.Position]
 }
 
 fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], within_ms: u64,
@@ -491,7 +495,7 @@ pub fn open(n: Net, address: Addr, authority: Bytes, c: Clock, random: Random, k
     ConnectError] waits {
     let dest = Destination(route: Tcp(n, address, clone(authority), string.from("/hirsel")),
         clock: c, random, socket: clone(config), within_ms, idle_ms: config.idle_ms)
-    let mut greeting = Greeting(welcomed: false, close_code: None)
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     handshake(dest, keys, take token, within_ms, mut greeting)
 }
 
@@ -501,7 +505,7 @@ fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, 
     let (take input, take output) = std.net.split(take socket)
     let connected = std.wsock.client(take input, take output, authority, "/hirsel", config, c,
         random) ?=> Transport
-    let mut greeting = Greeting(welcomed: false, close_code: None)
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     greet(take connected, c, random, keys, take token, until, mut greeting)
 }
 
@@ -509,7 +513,7 @@ pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[
     take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, ConnectError] waits {
     let dest = Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock: c, random,
         socket: clone(config), within_ms: config.hello_ms, idle_ms: NO_IDLE_MS)
-    let mut greeting = Greeting(welcomed: false, close_code: None)
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
     handshake(dest, keys, take token, config.hello_ms, mut greeting)
 }
 
@@ -522,15 +526,18 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let mut w = take output
     let mut out = take outgoing
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
-    let hello: runner.Frame = Hello(take token, wants(keys), IDLE_WINDOW)
+    let hello: runner.Frame = Hello(take token, wants(keys), IDLE_WINDOW, greeting.bookmark)
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut b, hello))
     send(mut w, mut out, 2u8, b, c) ?=> Transport
-    let (take who, keyed_ms, wire_epoch, initial_grant, maximum) = match read_frame(mut r, mut w,
-        mut out, c, until, mut greeting.close_code) ?=> Transport {
-        Welcome(take p, epoch, credit, frame_bound, _, _, _, _, now_ms, _) => (take p, now_ms,
-            epoch, credit, frame_bound),
+    let (take who, keyed_ms, wire_epoch, initial_grant, maximum, domain) = match read_frame(mut r,
+        mut w, mut out, c, until, mut greeting.close_code) ?=> Transport {
+        Welcome(take p, epoch, credit, frame_bound, _, _, _, _, now_ms, _, store, branch) => (
+            take p, now_ms, epoch, credit, frame_bound, (store, branch)),
         SubjectTooLong(limit, actual) => return Error(SubjectTooLong(limit, actual)),
+        RefusedOpen(Behind(applied)) => return Error(Behind(applied)),
+        Reset(_, _, _, done, local) if list.len(done) == 0u64 && list.len(local) == 0u64 =>
+            return Error(BookmarkReset),
         _ => return Error(Transport(Protocol(1008u16)))
     }
     greeting.welcomed = true
@@ -542,7 +549,7 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     }
     Ok((take r, take w, take out, take who, mint_stream(random, keyed_ms), ClientWindow(
         epoch: wire_epoch, grant: initial_grant, frame_max: maximum, spent_calls: 0u64,
-        spent_bytes: 0u64)))
+        spent_bytes: 0u64), domain))
 }
 
 pub fn connect_for(tasks: Tasks, budget: client.WorkerBudget, n: Net, address: Addr, c: Clock,
@@ -587,11 +594,10 @@ pub fn connect_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock
 // The idle bound of an in-process connection's reads: none, as CONC-17 has no timed receive.
 const NO_IDLE_MS: u64 = 0xffffffffffffffffu64
 
-fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.wsock.Outbound,
-    runner.Caller, store.StreamId, ClientWindow), c: Clock, idle_ms: u64, eager: bool,
+fn conn_over(tasks: Tasks, take made: Opened, c: Clock, idle_ms: u64, eager: bool,
     mut mailbox: Option[Mailbox], take notes: Option[Receiver[Note]]) -> Result[Conn,
     std.wsock.Error] {
-    let (take r, take w, take out, take who, minted, window) = take made
+    let (take r, take w, take out, take who, minted, window, domain) = take made
     let (to, commands): (Sender[Command], Receiver[Command]) = channel.new(64u64)
     let frames = match view mailbox {
         Some(endpoints) => channel.sender(endpoints.0),
@@ -611,10 +617,14 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
         cap, _)| Allocation(cap)
     let (take wake, take from) = option.unwrap(replace(mut mailbox, None))
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
-        stream: minted, reading: take reading, writing: take writing, shut: take shut,
+        domain, stream: minted, reading: take reading, writing: take writing, shut: take shut,
         window: cell.new(window), eager, read_pending: cell.new(false), deferred: cell.new(
         deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64),
         round_trip: take measured))
+}
+
+pub fn position(c: Conn, version: u64) -> store.Position {
+    store.Position(store: c.domain.0, branch: c.domain.1, version)
 }
 
 // The session's round trip, None before its first Pong and on a connection that does not
@@ -771,6 +781,8 @@ type Server[G: send, H: shareable + inert + send]: send {
     place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]]
 }
 
+const FIXTURE_REGISTRY_BYTES: u64 = 65536u64
+
 fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Result[(),
     std.wsock.Error] waits {
     let Server(listener: take listener, sockets, tasks: tasks, clock: c, random: random,
@@ -779,7 +791,7 @@ fn server[G: send, H: shareable + inert + send](take seed: Server[G, H]) -> Resu
     // One session's work fits a pool far below the Place default.
     let mut config = take supplied
     config.n_pool = order.min(config.n_pool, 3145728u64)
-    let allocate = match runner.wire_place_allocator(place, 65536u64) {
+    let allocate = match runner.wire_place_allocator(place, FIXTURE_REGISTRY_BYTES) {
         Ok(take a) => take a,
         Error(_) => return Error(Http(503u16))
     }
@@ -834,7 +846,8 @@ pub fn pair_config[G: send, H: shareable + inert + send](tasks: Tasks, n: Net,
         wire: take session_wire, grants: take grants, head: channel.sender(head),
         post: runner.share_post(post), config: clone(config), place: place)
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
-    let mut h = task.spawn(tasks, bytes order.max(n_session, serving), take seed, run)
+    let mut h = task.spawn(tasks, bytes order.max(n_session, serving + FIXTURE_REGISTRY_BYTES),
+        take seed, run)
     match connect_socket(tasks, runner.client.worker_cost(SocketWorkers), take client, c, random,
         keys, take token, config.socket, until, 5000u64) {
         Ok(take cn) => Ok((take cn, take h)),

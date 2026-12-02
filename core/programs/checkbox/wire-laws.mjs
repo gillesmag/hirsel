@@ -79,7 +79,7 @@ async function raw(credential = some(randomBytes(16)), entries = want, demand = 
     sentCalls++;
     sentBytes += need;
   };
-  send({tag: 'Hello', values: [credential, entries, demand]});
+  send({tag: 'Hello', values: [credential, entries, demand, none]});
   return {socket, send, next, spendCall};
 }
 
@@ -106,11 +106,11 @@ async function call(client, p, bit) {
 }
 
 async function image(client, sub) {
-  client.send({tag: 'Subscribe', values: [sub, client.slots[1], values.unit.encode(undefined), none]});
+  client.send({tag: 'Subscribe', values: [sub, client.slots[1], values.unit.encode(undefined), none, none]});
   for (;;) {
     const update = await client.next();
     assert.equal(update.tag, 'Batch');
-    const group = update.values[1].find(g => g.tag === 'Complete' && g.values[0] === sub);
+    const group = update.values[3].find(g => g.tag === 'Complete' && g.values[0] === sub);
     if (!group) continue;
     assert.deepEqual(group.values[1], new Uint8Array());
     const result = new Uint8Array(125000);
@@ -185,7 +185,7 @@ async function bit_pixels() {
     await call(client, p, index);
     const batch = await client.next();
     assert.equal(batch.tag, 'Batch');
-    assert.deepEqual(batch.values[2], [{stream: client.stream, p, outcome: {
+    assert.deepEqual(batch.values[4], [{stream: client.stream, p, outcome: {
       tag: 'Returned', value: Uint8Array.of(0, 0, 0, 0, 1),
     }}]);
     expected[offset] ^= mask;
@@ -200,12 +200,12 @@ async function toggle_no_rerun() {
   const callPeer = await welcome();
   const sub = 1;
   const initialRuns = await Promise.all(subscribers.map(async (peer) => {
-    peer.send({tag: 'Subscribe', values: [sub, peer.slots[1], values.unit.encode(undefined), none]});
+    peer.send({tag: 'Subscribe', values: [sub, peer.slots[1], values.unit.encode(undefined), none, none]});
     const initial = await peer.next();
     assert.equal(initial.tag, 'Batch');
-    const rows = initial.values[1][0].values[2];
+    const rows = initial.values[3][0].values[2];
     const marker = {slot: 0, key: new Uint8Array(), value: none};
-    assert.deepEqual(initial.values[1], [{tag: 'Complete', values: [sub, new Uint8Array(),
+    assert.deepEqual(initial.values[3], [{tag: 'Complete', values: [sub, new Uint8Array(),
       rows.length ? [marker] : []]}]);
     return rows.length;
   }));
@@ -218,14 +218,14 @@ async function toggle_no_rerun() {
     await call(callPeer, p, 3);
     const response = await callPeer.next();
     assert.equal(response.tag, 'Batch');
-    assert.deepEqual(response.values[2], [{stream: callPeer.stream, p, outcome: {
+    assert.deepEqual(response.values[4], [{stream: callPeer.stream, p, outcome: {
       tag: 'Returned', value: Uint8Array.of(0, 0, 0, 0, Number(checked)),
     }}]);
     await Promise.all(subscribers.map(async (peer) => {
       const update = await peer.next();
       assert.equal(update.tag, 'Batch');
       assert.equal(update.values[0], response.values[0]);
-      const group = update.values[1].find(group => group.values[0] === sub);
+      const group = update.values[3].find(group => group.values[0] === sub);
       assert.equal(group.tag, 'Delta');
       const [, value, rows, events] = group.values;
       assert.deepEqual(value, none);

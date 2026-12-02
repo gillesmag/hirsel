@@ -11,7 +11,7 @@ import tempfile
 from store_tests import ROOT, inputs, place_fixture
 
 
-PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
+PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks, telemetry: Telemetry) -> Result[(), Exit] waits {
     let mut raw: Bytes = list.new()
     result.unwrap(std.io.read_all(input, mut raw))
     room_client.replay_room(take raw)
@@ -40,7 +40,7 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         work = Path(directory)
         source = work / 'probe.hirsel'
         tests = root / 'core/programs/runner/tests'
-        output = '""' if playout_only else 'runner_calls.client_corpus(tasks)'
+        output = '""' if playout_only else 'runner_calls.client_corpus(tasks, telemetry)'
         source.write_text(PROBE.replace('CORPUS_OUTPUT', output))
         manifest = inputs(root, tests=True, package='runner', compiler=compiler)
         manifest['packages'][-1]['sources'].append(
@@ -52,7 +52,7 @@ def generate(root, compiler, runtime, node=None, controls=(), playout_only=False
         command = [compiler, 'build', *package, '--source-core', '--source-std',
                    '--store', work / 'store', '--set', 'build.root_limit=1342177280',
                    '-o', executable]
-        for capability in ('Tasks', 'Stdout', 'Stdin'):
+        for capability in ('Tasks', 'Stdout', 'Stdin', 'Telemetry'):
             command.extend(['--grant', capability])
         if runtime:
             command.extend(['--runtime', runtime])

@@ -76,6 +76,8 @@ pub type CallError: send =
     | Backlog(u64)
     | SubscriptionEnded(runner.Outcome)
     | Tls(TlsFailure)
+    | Behind(store.Position)
+    | BookmarkReset
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -190,8 +192,8 @@ pub opaque type Client {
     handles: Map[u32, u32],
     // The Ended outcome of a subscription the place ended, kept until `unsubscribe`.
     ended: Map[u32, runner.Outcome],
-    event_mode: bool,
     version: u64,
+    bookmark: Option[store.Position],
     clock: Clock,
     window: wire_client.ClientWindow,
     head: Option[Flight],
@@ -393,6 +395,8 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
         Fenced => CallerChanged,
         Underfunded(shortage) => Underfunded(shortage),
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
+        Behind(applied) => Behind(applied),
+        BookmarkReset => BookmarkReset,
         Transport(Protocol(4403u16)) if close_code == Some(4403u16) => ConnectDenied,
         Transport(_) if close_code == Some(4402u16) => BindingRevoked,
         // 4404: the place's binding names the reserved issuer. 4405: the place serves another
@@ -417,7 +421,7 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let mut close_code: Option[u16] = None
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
-    let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms, mut inbox,
+    let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms, None, mut inbox,
         mut close_code, Some(take notes)) ?=> |e| open_error(e, close_code)
     let sig = channel.sender(conn.wake)
     let caller: store.Caller = clone(conn.caller)
@@ -435,13 +439,17 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
         expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
         caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32,
-        subs: map.new(), handles: map.new(), ended: map.new(), event_mode: false, version: 0u64,
-        clock, window, head: None, queue: deque.new(), landed: deque.new(), held: None, note: None,
+        subs: map.new(), handles: map.new(), ended: map.new(), version: 0u64, bookmark: None, clock,
+        window, head: None, queue: deque.new(), landed: deque.new(), held: None, note: None,
         noting: Some(take noting)))
 }
 
 pub fn last_close_code(c: Client) -> Option[u16] {
     c.last_close_code
+}
+
+pub fn bookmark(c: Client) -> Option[store.Position] {
+    c.bookmark
 }
 
 // Where a later connection of this Caller continues this client's stream.
@@ -638,7 +646,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     }
     c.noting = Some(take noting)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
-        mut c.mailbox, mut c.last_close_code, Some(take notes)) ?=> |e| open_error(e,
+        c.bookmark, mut c.mailbox, mut c.last_close_code, Some(take notes)) ?=> |e| open_error(e,
         c.last_close_code)
     let moved = conn.caller != c.caller
     if moved {
@@ -662,7 +670,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
         let frame = option.unwrap(map.update(mut c.subs, id, scoped fn(mut sub: Sub) ->
             runner.Frame {
             sub.wire_id = wire_id
-            Subscribe(wire_id, sub.slot, clone(sub.argument), None)
+            Subscribe(wire_id, sub.slot, clone(sub.argument), None, None)
         }))
         map.insert(mut c.handles, wire_id, id)
         if let Error(_) = channel.send(live.to, Send(take frame)) {
@@ -680,9 +688,10 @@ type Awaited = Position(store.StreamId, u64, runner.Kind) | Local(u64) | Nothing
 fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor) -> Result[Option[
     runner.Outcome], CallError] waits {
     match take f {
-        Batch(version, take groups, take done, take local) => {
+        Batch(version, _, _, take groups, take done, take local) => {
             let events = stage_events(c, groups)?
             apply(mut c, version, take groups)
+            remember(mut c, version)
             let reply = awaited_reply(mut c, want, take done, take local)
             visit_events(c, version, take events, visit)
             return Ok(take reply)
@@ -693,10 +702,8 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
                 map.insert(mut c.ended, sub, take why)
             }
         },
-        Reset(version, take done, take local) => {
-            if !c.event_mode {
-                return Error(Protocol("Reset"))
-            }
+        Reset(version, _, _, take done, take local) => {
+            remember(mut c, version)
             event_gap(mut c, visit)
             c.version = version
             return Ok(awaited_reply(mut c, want, take done, take local))
@@ -713,6 +720,12 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
         _ => (),
     }
     Ok(None)
+}
+
+fn remember(mut c: Client, version: u64) {
+    if let Some(conn) = view c.conn {
+        c.bookmark = Some(wire_client.position(conn, version))
+    }
 }
 
 fn awaited_reply(mut c: Client, want: Awaited, take done: List[runner.Done], take local: List[
@@ -1334,9 +1347,8 @@ fn begin_subscription[A: codec, R](mut c: Client, e: Callee[A, R], take a: A) ->
     let arg = encoded(e.args, a)?
     let id = c.next_sub
     c.next_sub += 1u32
-    write(mut c, Subscribe(id, slot, clone(arg), None))?
+    write(mut c, Subscribe(id, slot, clone(arg), None, None))?
     let event = e.kind == Event
-    c.event_mode = c.event_mode || event
     let codec = e.reply
     let validate = fn(raw: Bytes) -> Result[(), std.codec.DecodeError] {
         std.codec.validate(codec, raw)

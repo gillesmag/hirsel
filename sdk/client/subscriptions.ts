@@ -21,7 +21,7 @@ export class Subscriptions {
     private readonly schedule: () => void, private readonly removed: (id: number) => void) {}
 
   stage(frame: BatchFrame) {
-    const [version, groups] = frame.values;
+    const [version, , , groups] = frame.values;
     const edits: {sub: Sub; wire: number; edit: ReturnType<typeof stageImageValue>}[] = [];
     const events: {handle: number; wire: number; occurrence: Occurrence<unknown>}[] = [];
     const initialized = new Set<Sub>();

@@ -20,7 +20,7 @@
  * @import {Codec} from './protocol/codec.js'
  */
 /**
- * @import {Frame, Want} from './protocol/frame.js'
+ * @import {Frame, StorePosition, Want} from './protocol/frame.js'
  */
 /**
  * @import {Outcome} from './outcome.js'
@@ -44,7 +44,7 @@
     payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> }} EventTransport
  */
 /**
- * @typedef {'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Closed'} State
+ * @typedef {'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'Incompatible' | 'Unbound' | 'CredentialNeeded' | 'Fenced' | 'StorageUnavailable' | 'SubjectTooLong' | 'Behind' | 'BookmarkReset' | 'Closed'} State
  */
 /**
  * @typedef {{ digest: Uint8Array; target: string; n_place: bigint }} Identity
@@ -140,6 +140,19 @@ export class SubjectTooLong extends ClientError {
         this.actual = actual;
     }
 }
+/**
+ * @extends {ClientError}
+ */
+export class Behind extends ClientError {
+    applied;
+    /**
+     * @param {StorePosition} applied
+     */
+    constructor(applied) {
+        super('Behind');
+        this.applied = applied;
+    }
+}
 // Browser storage of another client version that the client could not replace: a later version, or
 // an earlier one that another tab still holds open.
 /**
@@ -180,7 +193,9 @@ export class WindowRefused extends ClientError {
  * @returns {ClientError}
  */
 export function connectionError(phase, code) {
-    return phase.tag === 'SubjectTooLong'
-        ? new SubjectTooLong(phase.limit, phase.actual)
-        : new ClientError(code);
+    if (phase.tag === 'SubjectTooLong')
+        return new SubjectTooLong(phase.limit, phase.actual);
+    if (phase.tag === 'Behind')
+        return new Behind(phase.applied);
+    return new ClientError(code);
 }

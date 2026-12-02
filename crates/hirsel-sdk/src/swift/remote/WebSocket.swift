@@ -142,7 +142,14 @@ public actor RemoteSession {
     public func pending() -> [PendingIntent] { state.pending }
 
     public func submit(_ command: HostCommand) async throws {
-        if let refusal = state.handshakeRefusal { throw refusal }
+        let reconnecting: Bool
+        switch command {
+        case .reconnect: reconnecting = state.isOffline
+        default: reconnecting = false
+        }
+        if let refusal = state.handshakeRefusal, !reconnecting {
+            throw refusal
+        }
         let output = apply(.host(command))
         if let refusal = output.refusal { throw SessionError.refused(refusal) }
         if case .open = command, state.awaitingWelcome {

@@ -33,11 +33,11 @@ fn keyed(take outcomes: List[runner.Done]) -> List[runner.KeyedDone] {
 
 fn projected(take f: runner.Frame) -> runner.Down {
     match take f {
-        Batch(v, take groups, take outcomes, _) => Batched(runner.KeyedBatch(version: v,
+        Batch(v, _, _, take groups, take outcomes, _) => Batched(runner.KeyedBatch(version: v,
             complete: runner.complete_subs(groups), rows: runner.publication_rows(take groups),
             outcomes: keyed(take outcomes))),
         Ended(sub, take o) => Ended(sub, take o),
-        Reset(v, take outcomes, _) => KeyedReset(v, keyed(take outcomes)),
+        Reset(v, _, _, take outcomes, _) => KeyedReset(v, keyed(take outcomes)),
         _ => fail("calls: unexpected wire frame"),
     }
 }
@@ -73,7 +73,7 @@ fn subscribe(cn: Conn, sub: u32, take key: Bytes) -> () waits {
     result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     match cn {
         Socket(wire, _, _) => wire_client.send_frame(wire, Subscribe(sub, wire_client.slot(
-            client_keys(), key), take arg, None)),
+            client_keys(), key), take arg, None, None)),
         Held(owner) => runner.fixture_subscribe(owner, sub, take key, take arg),
     }
 }

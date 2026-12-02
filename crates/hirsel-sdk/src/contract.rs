@@ -29,8 +29,8 @@ pub const BAD_KIND: &[(&str, u32)] = &[
 /// CLIENT-SPEC section 7. `core/tools/client_corpus.py --check` recomputes this from the
 /// spec, the frame schema, the step schema and the executed corpus manifest.
 pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = Some([
-    0x39, 0x29, 0x9f, 0x25, 0xe0, 0xc9, 0xf2, 0x76, 0x33, 0x2e, 0xcd, 0x38, 0x51, 0x5e, 0x1a, 0xe8,
-    0x1c, 0x93, 0xc7, 0x42, 0x1d, 0x7d, 0xec, 0x99, 0x5c, 0x51, 0x98, 0xd2, 0x8b, 0x5b, 0xb8, 0x28,
+    0xf8, 0x1f, 0xae, 0x8f, 0x1f, 0x44, 0x44, 0x8b, 0x7b, 0x58, 0xc2, 0xdc, 0x49, 0x73, 0x4a, 0xc4,
+    0xe4, 0x99, 0x98, 0x65, 0xda, 0x0a, 0x6d, 0xe4, 0x65, 0x4e, 0x17, 0xd5, 0x2b, 0x43, 0xa3, 0x39,
 ]);
 
 pub struct ClientSchema {
@@ -39,14 +39,17 @@ pub struct ClientSchema {
 }
 
 pub(super) fn short_name(definition: &Value) -> &str {
-    nominal_name(definition["name"].as_str().unwrap())
+    match definition["name"].as_str().unwrap() {
+        "store.store.Position" => "StorePosition",
+        name => nominal_name(name),
+    }
 }
 
 pub(super) fn nominal_name(name: &str) -> &str {
     name.rsplit(['.', '/']).next().unwrap()
 }
 
-pub(super) const SUBPROTOCOL: &str = "hirsel.8";
+pub(super) const SUBPROTOCOL: &str = "hirsel.9";
 /// CLIENT-SPEC section 7, Row keys.
 pub(super) const ROW_KEY_TABLE_ID: u8 = 5;
 

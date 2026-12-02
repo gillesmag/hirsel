@@ -140,7 +140,7 @@ fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_si
         let stream: u32 = int.narrow(n)
         let recovered = w3c_send(mut rig, stream, 0, wire_slot, clone(raw))
         let local = argument_law_local(mut rig, wire_slot + 1u32, clone(raw))
-        let Batch(at, _, _, locals) = view local else {
+        let Batch(at, _, _, _, _, locals) = view local else {
             fail("missing local batch")
         }
         if list.len(locals) != 1 || locals[0].id != 7 {

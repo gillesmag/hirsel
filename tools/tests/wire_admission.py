@@ -120,14 +120,14 @@ HELLO_DEMAND = u32(256) + u64(262144 - 12) + u32(0)
 
 def hello(names=(), credential=CREDENTIAL):
     option = u32(0) if credential is None else u32(1) + blob(credential)
-    return u32(0) + option + u32(len(names)) + b''.join(map(want, names)) + HELLO_DEMAND
+    return u32(0) + option + u32(len(names)) + b''.join(map(want, names)) + HELLO_DEMAND + u32(0)
 
 
 def stand_in_welcome(caller, now):
     """A Welcome granting four calls and 1 MiB, with no launch identity to check."""
     credit = u64(4) + u64(1048576) + u32(4) + u64(1048576)
     return (u32(4) + caller + u64(0) + credit + u32(1048576) + u64(1048576) + blob(b'') + blob(b'')
-            + u64(0) + u64(now) + u64(5184000000))
+            + u64(0) + u64(now) + u64(5184000000) + bytes(20))
 
 
 def call(stream, p, slot=0, arg=b'', deadline=10000):
@@ -181,28 +181,27 @@ class Decode:
         assert tag in (3, 4)
         return ('abandoned' if tag == 3 else 'in_doubt',)
 
-    def no_local(self):
-        # These fixtures register no unrecovered entry, so no LocalDone may arrive.
-        assert self.word() == 0, 'unexpected local outcomes'
-
     def done(self):
         return ((self.word(8), self.word(8)), self.word(8), self.outcome())
 
     def read(self):
         tag = self.word()
+        if tag in (6, 8):
+            version = self.word(8)
+            assert (self.word(), self.word(8)) == (0, 0)
         if tag == 4:
             # Caller, epoch, CallCredit, frame limit, budget, launch digest, target,
-            # n_place, keyed time and retention (runner-wire-protocol.hirsel).
+            # n_place, keyed time, retention and the Store domain.
             out = ('welcome', (self.word(1), self.blob()), self.word(8),
                    (self.word(8), self.word(8), self.word(), self.word(8)), self.word(), self.word(8),
                    self.blob(), self.blob(), self.word(8), self.word(8), self.word(8))
+            self.word(20)
         elif tag == 5:
             entry = self.word()
             out = ('placed', entry) if entry == 2 else ('placed', entry, self.word())
             if entry == 1:
                 out += (self.blob(),)
         elif tag == 6:
-            version = self.word(8)
             groups = []
             for _ in range(self.word()):
                 kind, sub = self.word(), self.word()
@@ -222,15 +221,15 @@ class Decode:
                     groups.append(('delta', sub, value, rows, events))
             done = [self.done() for _ in range(self.word())]
             out = ('batch', version, groups, done)
-            self.no_local()
         elif tag == 7:
             out = ('ended', self.word(), self.outcome())
         elif tag == 13:
             out = ('credit', self.word(8), (self.word(8), self.word(8), self.word(), self.word(8)))
         else:
             assert tag == 8, tag
-            out = ('reset', self.word(8), [self.done() for _ in range(self.word())])
-            self.no_local()
+            out = ('reset', version, [self.done() for _ in range(self.word())])
+        if tag in (6, 8):
+            assert self.word() == 0, 'unexpected local outcomes'
         assert self.at == len(self.b), (out, self.at, len(self.b))
         return out
 
@@ -350,9 +349,9 @@ def resume_unknown():
     s, _ = welcomed(('read',))
     with s:
         for sub in (1, 2):
-            s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown')))
+            s.sendall(frame(2, u32(2) + u32(sub) + u32(0) + blob(u32(0)) + u32(1) + blob(b'unknown') + u32(0)))
             assert receive(s) == ('reset', 0, [])
-        s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(3) + u32(0) + blob(u32(0)) + u32(0) + u32(0)))
         assert receive(s) == ('batch', BASE, [('complete', 3, b'', [])], [])
 
 
@@ -363,7 +362,7 @@ def request_mismatch_wire():
         done(s, (0, 0, ('returned', u32(0) + u64(BASE + COMMIT))), BASE + COMMIT)
         s.sendall(frame(2, call(0, 0, arg=u32(8))))
         done(s, (0, 0, ('refused', 6)), BASE + COMMIT)
-        s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(1) + u32(1) + blob(u32(0)) + u32(0) + u32(0)))
         answer = receive(s)
         assert answer == ('batch', BASE + COMMIT, [('complete', 1, b'', [(0, data_key(0), u32(7))])], []), answer
 
@@ -372,7 +371,7 @@ def resend_same_p():
     def snapshot():
         reader, _ = welcomed(('read',), calls=False)
         with reader:
-            reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0)))
+            reader.sendall(frame(2, u32(2) + u32(1) + u32(0) + blob(u32(0)) + u32(0) + u32(0)))
             value = receive(reader)
             assert value[0] == 'batch' and [g[:2] for g in value[2]] == [('complete', 1)] and value[3] == [], value
             return value[1], [row[2] for row in value[2][0][3]]
@@ -422,7 +421,7 @@ def reply_over_done_max():
         # The compute reply records nothing and carries the session's last version.
         s.sendall(frame(2, call(2, 0, 1, u32(8157))))
         done(s, (2, 0, ('reply_max', 8192, 8193)), BASE + COMMIT)
-        s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0)))
+        s.sendall(frame(2, u32(2) + u32(1) + u32(2) + blob(u32(0)) + u32(0) + u32(0)))
         assert receive(s) == ('batch', BASE + COMMIT, [('complete', 1, b'', [])], [])
 
 
@@ -783,7 +782,7 @@ def supplied_id_never_rotates():
                 op, payload = read_frame(s, masked=True)
                 assert op == 2 and payload[:36] == u32(1) + u32(1) + u64(t) + u64(n) + u64(0) + u32(0), payload
                 done = u64(t) + u64(n) + u64(0) + u32(2) + u32(7)
-                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u32(1) + done + u32(0), masked=False))
+                s.sendall(frame(2, u32(6) + u64(0) + u32(0) + u64(0) + u32(0) + u32(1) + done + u32(0), masked=False))
                 assert read_frame(s, masked=True)[0] == 8
             out, err = process.communicate(timeout=10)
             assert process.returncode == 1 and json.loads(out) == {
@@ -917,7 +916,7 @@ def cli_dev_restores_subscription():
                     assert receive(client)[0] == 'welcome'
                     placed = receive(client)
                     assert placed == ('placed', 0, 0), placed
-                    client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0)))
+                    client.sendall(frame(2, u32(2) + u32(7) + u32(0) + blob(b'') + u32(0) + u32(0)))
                     before = receive(client)
                     assert before[0] == 'batch' and before[2:] == ([('complete', 7, u64(41), [])], []), before
                     source.write_text(source.read_text().replace('Answer[u64]', 'Answer[u32]').replace('41u64', '42u32'))

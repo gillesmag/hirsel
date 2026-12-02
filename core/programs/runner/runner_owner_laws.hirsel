@@ -113,13 +113,13 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
         list.push(mut entries, (http_law_key(reg.t.exported[1u64]), Registered))
     }
     let next = result.unwrap(wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00",
-        None))
+        None, None))
     if let PlannedSubscribe(..) = next {} else {
         return Error(2u64)
     }
     result.unwrap(wire_apply_plan(mut ctx, mut work, take next))
     let excess = result.unwrap(wire_plan_subscribe(mut ctx, reg, 9u32, 0u32, b"\x00\x00\x00\x00",
-        None))
+        None, None))
     if let SubscriptionRefusal(9u32, Refused(NotAllowed)) = excess {} else {
         return Error(3u64)
     }
@@ -138,7 +138,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     if !exact || list.len(ctx.deferred_subs) != 0u64 || !list.contains(ctx.pub_subs, 8u32) {
         return Error(6u64)
     }
-    if let Error(1002u16) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None) {} else {
+    if let Error(1002u16) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None, None) {} else {
         return Error(8u64)
     }
     if let Error(1002u16) = wire_step(mut ctx, mut work, WClient(Set(8u32, None), 0u64)) {} else {
@@ -352,7 +352,7 @@ fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fi
     let session = wire_defaults(262144u64, std.http_origin.native_origin())
     let peer = result.unwrap(wire_client.connect_for(tasks, client.worker_cost(SocketWorkers), net,
         address, c, random, keys, None, session.socket, 5000u64, 3000u64))
-    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None))
+    wire_client.send_frame(peer, Subscribe(0u32, 0u32, list.new(), None, None))
     take peer
 }
 
@@ -426,7 +426,7 @@ fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool wait
     wire_client.send_call(connection, stream, 0u64, 1u32, 2000u32, b"\x05\x00\x00\x00")
     for _ in 0u64 .. 8u64 {
         match wire_client.next(connection) {
-            Ok(Batch(_, _, done, _)) => {
+            Ok(Batch(_, _, _, _, done, _)) => {
                 for answer in done {
                     if answer.stream == stream && answer.p == 0u64 {
                         return match answer.outcome {

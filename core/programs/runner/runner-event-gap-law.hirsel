@@ -1,8 +1,8 @@
 fn gap_law_input(key: Bytes, who: u64, topic: u8) -> SubscriptionInput {
     let mut encoded_topic: Bytes = list.new()
     list.push(mut encoded_topic, topic)
-    SubscriptionInput(grants: None, room: None, key: clone(key), arg: take encoded_topic,
-        caller: law_caller(who))
+    SubscriptionInput(freshness: None, grants: None, room: None, key: clone(key),
+        arg: take encoded_topic, caller: law_caller(who))
 }
 
 fn gap_law_tail(letter: u8) -> Arc[Emission] {

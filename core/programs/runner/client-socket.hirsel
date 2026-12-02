@@ -3,7 +3,7 @@
 pub type Route = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
 
 /// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
-/// (TLS-9), then the hirsel.8 upgrade of `target` with `authority` as Host. The `Net` needs
+/// (TLS-9), then the hirsel.9 upgrade of `target` with `authority` as Host. The `Net` needs
 /// Connect and a Tls rule for the name.
 pub type TlsRoute {
     net: Net,
@@ -86,12 +86,15 @@ pub type OpenError =
     | Fenced
     | SubjectTooLong(u64, u64)
     | Underfunded(client.WorkerShortage)
+    | Behind(store.Position)
+    | BookmarkReset
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
 pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
-    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox], mut last_close_code: Option[u16],
-    take notes: Option[Receiver[Note]]) -> Result[Conn, OpenError] waits {
+    expired: bool, within_ms: u64, bookmark: Option[store.Position], mut mailbox: Option[Mailbox],
+    mut last_close_code: Option[u16], take notes: Option[Receiver[Note]]) -> Result[Conn,
+    OpenError] waits {
     if credential.fenced(auth) {
         return Error(Fenced)
     }
@@ -104,7 +107,7 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
         credential.current(mut auth)
     } ?=> |_| Unbound(None)
     loop {
-        let mut greeting = Greeting(welcomed: false, close_code: None)
+        let mut greeting = Greeting(welcomed: false, close_code: None, bookmark)
         let made = handshake(d, keys, take bytes_out, within_ms, mut greeting)
         if greeting.welcomed {
             credential.welcomed(mut auth) ?=> |_| Unbound(None)
@@ -112,6 +115,8 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
         match take made {
             Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
             Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
+            Error(Behind(applied)) => return Error(Behind(applied)),
+            Error(BookmarkReset) => return Error(BookmarkReset),
             Error(Transport(_)) if (!greeting.welcomed && greeting.close_code == Some(1008u16)) ||
                 greeting.close_code == Some(4401u16) => {
                 last_close_code = greeting.close_code

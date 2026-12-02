@@ -21,7 +21,7 @@ pub type HeadInput: send =
     | RecoveryTick
     | StoreUnhealthy
     | InboxEnded
-    | ReadStreamTime(Sender[StreamTime])
+    | ReadStreamTime(Sender[StreamTime], Option[store.Position])
     | ReadStreamLatest(LatestAsk)
     | BackupCommand(Box[BackupCommand])
     | ReleaseExport(Bytes, Sender[()])
@@ -241,10 +241,24 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 }
                 continue
             },
-            Some(ReadStreamTime(to)) => {
+            Some(ReadStreamTime(to, bookmark)) => {
+                let branch = store.main_branch(head.db)
+                // A plausible bound can name a commit still awaiting release. Order its
+                // admission after that release so the publisher cannot serve an older image.
+                if let Some(at) = bookmark {
+                    if at.store == branch.store && at.branch == branch.id && at.version <=
+                        store.main_commit_version(head.db) && unreleased(head) {
+                        gate(mut head)?
+                        if head.cut {
+                            return Ok(HeadDone(false))
+                        }
+                    }
+                }
                 let (stream_max, caller_max) = store.stream_caps(head.db)
                 let _ = channel.try_send(to, StreamTime(now_ms: store.keyed_time(head.db),
-                    retention_ms: store.stream_retention_ms(head.db), stream_max, caller_max))
+                    retention_ms: store.stream_retention_ms(head.db), stream_max, caller_max,
+                    position: store.Position(store: branch.store, branch: branch.id,
+                    version: store.main_commit_version(head.db))))
                 continue
             },
             // A read of the stream's latest completed position (STORE-SPEC §1.8): it admits,

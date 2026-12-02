@@ -1,4 +1,4 @@
-import type {Frame} from './protocol/frame.js';
+import type {Frame, StorePosition} from './protocol/frame.js';
 
 type Welcome = Extract<Frame, {tag: 'Welcome'}>;
 type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit' | 'LatestPosition'}>;
@@ -10,7 +10,9 @@ type Attempt = {tag: 'Idle' | 'Preparing' | 'WebSocket' | 'Retry'} | {tag: 'Http
 // One lane per leased stream. A successor waits for settlement of its predecessor (STORE §1.8 S7).
 interface Lane { readonly attempt: Attempt; readonly backoff: number }
 type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
-type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number});
+type OpenRefusal = {tag: 'Behind'; applied: StorePosition} | {tag: 'BookmarkReset'};
+type Reconnectable = (Dormant & ({tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'} | OpenRefusal)) |
+  (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number});
 type LostCall = 'LocallyUnknown';
 type Connection =
   | (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
@@ -51,7 +53,7 @@ export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'RecordLoss'; closeCode?: number}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | OpenRefusal['tag'] | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'BindWelcome'; frame: Welcome}
   | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
@@ -80,7 +82,7 @@ const change = (phase: Phase, ...actions: Action[]): Transition => ({phase, acti
 export const current = (phase: Phase, {epoch}: Epoch): boolean => phase.epoch === epoch;
 export const canReconnect = (phase: Phase): phase is Reconnectable =>
   phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' ||
-  phase.tag === 'Unbound' || phase.tag === 'BindingRevoked';
+  phase.tag === 'Unbound' || phase.tag === 'BindingRevoked' || phase.tag === 'Behind' || phase.tag === 'BookmarkReset';
 export const credential = (phase: Phase): Uint8Array | undefined =>
   'credential' in phase ? phase.credential?.bytes : undefined;
 const nextBackoff = (maxMs: number) => Math.min(10000, maxMs * 2);
@@ -247,6 +249,15 @@ export function transition(phase: Phase, event: Event, ctx: StepContext): Transi
     case 'Frame': {
       if (!connected(phase)) break;
       const {frame} = event;
+      if (phase.tag === 'AwaitWelcome') {
+        let refusal: OpenRefusal | undefined;
+        if (frame.tag === 'RefusedOpen' && frame.value.tag === 'Behind')
+          refusal = {tag: 'Behind', applied: frame.value.value};
+        if (frame.tag === 'Reset' && frame.values[3].length === 0 && frame.values[4].length === 0)
+          refusal = {tag: 'BookmarkReset'};
+        if (refusal) return change({...phase, ...refusal, epoch: phase.epoch + 1}, ...teardown,
+          {tag: 'State', state: refusal.tag}, {tag: 'RejectReady', code: refusal.tag});
+      }
       if (phase.tag === 'AwaitWelcome' && frame.tag === 'SubjectTooLong') {
         const [limit, actual] = frame.values;
         return change({tag: 'SubjectTooLong', epoch: phase.epoch + 1, limit, actual}, ...teardown,

@@ -19,9 +19,9 @@ KEY = b'dGhlIHNhbXBsZSBub25jZQ=='
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 REQUEST = (b'GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n'
            b'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
-           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n')
-EMPTY_RESET = struct.pack('<IQII', 8, 0, 0, 0)
-EMPTY_HELLO = struct.pack('<IIIIQI', 0, 0, 0, 0, 0, 0)
+           b'Sec-WebSocket-Key: ' + KEY + b'\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n')
+EMPTY_RESET = struct.pack('<IQIQII', 8, 0, 0, 0, 0, 0)
+EMPTY_HELLO = bytes(32)
 
 
 def exact(s, count):
@@ -77,10 +77,10 @@ def upgrade_response(request):
     key = next(line.split(b':', 1)[1].strip() for line in request.split(b'\r\n')
                if line.lower().startswith(b'sec-websocket-key:'))
     assert len(base64.b64decode(key, validate=True)) == 16
-    assert b'Sec-WebSocket-Protocol: hirsel.8' in request
+    assert b'Sec-WebSocket-Protocol: hirsel.9' in request
     accept = base64.b64encode(hashlib.sha1(key + GUID).digest())
     return (b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-            b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n')
+            b'Sec-WebSocket-Accept: ' + accept + b'\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n')
 
 
 def upgrade(port, tail=b''):
@@ -123,7 +123,7 @@ def concurrent_copies_own_bound_endpoints(first, first_port, executable, env, st
 def session_with_hello(port):
     s = connect(port)
     try:
-        hello = struct.pack('<III', 0, 1, 8) + b'deadline' + struct.pack('<IIQI', 0, 0, 0, 0)
+        hello = struct.pack('<III', 0, 1, 8) + b'deadline' + struct.pack('<IIQII', 0, 0, 0, 0, 0)
         s.sendall(REQUEST + frame(2, hello))
         assert b'HTTP/1.1 101 ' in head(s)
         assert read_frame(s) == (2, EMPTY_RESET)
@@ -149,10 +149,10 @@ def incomplete_deadline(port):
 
 def max_batch_exchange():
     # The transport fixture echoes Send as a Batch with one Done and no LocalDone rows.
-    # The Batch envelope is 24 bytes and the Returned row header is 32 bytes.
-    arg = b'a' * (262144 - 56)
+    # The Batch envelope is 36 bytes and the Returned row header is 32 bytes.
+    arg = b'a' * (262144 - 68)
     request = struct.pack('<IIII', 10, 7, 0, len(arg)) + arg
-    batch = (struct.pack('<IQII', 6, 0, 0, 1) +
+    batch = (struct.pack('<IQIQII', 6, 0, 0, 0, 0, 1) +
              struct.pack('<QQQII', 0, 7, 2, 0, len(arg)) + arg + struct.pack('<I', 0))
     assert len(batch) == 262144
     return request, batch

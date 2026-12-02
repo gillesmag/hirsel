@@ -1663,19 +1663,28 @@ and step accounting are computed from the run. Serving a built asset adds no fil
 ### B-13: Freshness and positions
 
 A one-shot read (B-11) and a B-9 subscription of a state query may carry one request header,
-following [RUNNER-SPEC §16](../../core/programs/runner/RUNNER-SPEC.md#16-readers-unbuilt):
+following [RUNNER-SPEC §16](../../core/programs/runner/RUNNER-SPEC.md#16-readers):
 
     Hirsel-Freshness: primary | stale=<ms> | at-least=<position>[,<position>]…
+
+A reader that receives an unbound request, or whose credential binding answers
+`Anonymous`, relays the whole exchange to the holder before sending a response head.
+It forwards the original credential and freshness headers, including SSE's
+`Last-Event-ID`. The holder binds the request and owns its session under §3 of
+RUNNER-SPEC. Loss of the relay ends the exchange.
 
 - `primary`: the holder answers. A reader forwards the request.
 - `stale=<ms>`: 1–20 decimal digits whose value fits u64. Answered from a state whose head
   observation began at most `min(ms, the entry's max_stale_ms)` before the read was taken.
   The holder always meets it.
 - `at-least=<p>,…`: answered at or above the highest listed position of this store and
-  branch. A well-formed position of another store or branch puts no bound (§16.3 R2). The
+  branch. This HTTP list can contain positions from several domains. Only positions of
+  the requested domain constrain it. Wire Hello carries a single bookmark under §16.3 R2. The
   holder answers below the bound with a Reset (§16.3 R5): 503 `{"refused":"reset"}` on a
   one-shot read or before the B-9 head, the `reset` event after it. A reader that cannot
-  reach the bound by the handler deadline (HTTP-5) forwards; with no holder reachable it
+  cover an SSE reconnect bookmark after one observation relays the whole request under
+  its remaining deadline (HTTP-5). Other bounded reads follow RUNNER-SPEC §16.2. If a
+  reader must forward a behind read and cannot reach the holder, it
   answers 503 `{"refused":"behind","applied":"<position>"}`.
 - absent: `stale=<max_stale_ms>` on an entry declared `Reads.Follower(max_stale_ms)`,
   `primary` on every other entry. The header only tightens the declaration; on an entry

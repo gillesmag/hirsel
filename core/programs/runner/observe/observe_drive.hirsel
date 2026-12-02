@@ -130,7 +130,7 @@ type Got {
 // number remains the observer's logical key across its shared-principal sockets.
 fn received(take incoming: runner.Frame) -> Got {
     match take incoming {
-        Batch(v, take rows, take outcomes, _) => {
+        Batch(v, _, _, take rows, take outcomes, _) => {
             if list.len(rows) != 0u64 || list.len(outcomes) != 1u64 {
                 fail("observe drive: one outcome per Batch")
             }
@@ -293,10 +293,11 @@ type HeadTime: send {
 fn answer_head_time(take seed: HeadTime) -> () waits {
     while let Ok(take input) = channel.receive(seed.from) {
         match take input {
-            ReadStreamTime(take to) => {
+            ReadStreamTime(take to, _) => {
                 let _ = channel.try_send(to, runner.StreamTime(now_ms: host.wall_ms(seed.clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64))
+                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
+                    lo: 0u64), branch: 0u32, version: 0u64)))
             },
             take request => {
                 let _ = channel.send(seed.forward, take request)

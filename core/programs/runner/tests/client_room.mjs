@@ -213,7 +213,7 @@ async function exchange() {
     const socket = new WebSocket(url, protocol);
     socket.addEventListener('message', event => {
       const frame = Frame.decode(new Uint8Array(event.data));
-      if (asks <= 3 && frame.tag === 'Batch' && frame.values[2].length) {
+      if (asks <= 3 && frame.tag === 'Batch' && frame.values[4].length) {
         withheld++;
         event.stopImmediatePropagation();
       }

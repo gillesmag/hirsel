@@ -5,7 +5,7 @@
 pub type Role: key + send = Server | Client
 
 /// `Revision(end, response)` answers an offer that names the revision-neutral `hirsel` but not
-/// the current `hirsel.8`: the 101 selects `hirsel`, and its owner must follow it with
+/// the current `hirsel.9`: the 101 selects `hirsel`, and its owner must follow it with
 /// Close 4405 `WireRevision` and no other frame (RUNNER-SPEC §3 "Frames").
 pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Revision(u64, Bytes) | Refused(u16)
 
@@ -174,7 +174,7 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if part(b, h.target) != b"/hirsel" {
         return Refused(404)
     }
-    let current = match require_protocol(b, h, "hirsel.8") {
+    let current = match require_protocol(b, h, "hirsel.9") {
         Ok(()) => true,
         Error(code) => match require_protocol(b, h, "hirsel") {
             Ok(()) => false,
@@ -189,7 +189,7 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
     accept(mut out, part(b, key))
     if current {
-        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n")
+        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.9\r\n\r\n")
         Upgraded(h.end, take out)
     } else {
         list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n")

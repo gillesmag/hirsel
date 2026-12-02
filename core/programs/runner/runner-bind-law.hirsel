@@ -401,7 +401,7 @@ fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Wri
 
 fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_keys: List[Bytes],
     socket: std.wsock.Config) -> Result[u64, String] waits {
-    let (take input, take output, take encoder, who, stream, window) = result.unwrap(
+    let (take input, take output, take encoder, who, stream, window, _) = result.unwrap(
         wire_client.open_dial(dialer, time, random, entry_keys, Some(b"admit"), socket))
     if who != subject_caller(3u8) {
         return Error("admitted caller changed")
@@ -418,7 +418,7 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     let id = loop {
         let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
             Never))
-        if let Batch(_, _, done, _) = view packet {
+        if let Batch(_, _, _, _, done, _) = view packet {
             if list.len(done) == 0u64 {
                 continue
             }
@@ -508,7 +508,7 @@ fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_k
         }
     })
     let hello: runner.Frame = Hello(Some(b"admit"), wire_client.wants(entry_keys),
-        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32))
+        runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32), None)
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut encoded, hello))
@@ -571,12 +571,12 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let entry_keys = result.unwrap(fixture.entry_keys(code.describe(denying_place)))
     let mut frames: List[runner.Frame] = list.new()
     list.push(mut frames, Hello(Some(b"client"), wire_client.wants(entry_keys), runner.WindowWant(
-        calls: 1u32, byte_count: 28u64, head_bytes: 28u32)))
+        calls: 1u32, byte_count: 28u64, head_bytes: 28u32), None))
     let mut items: List[runner.LocalItem] = list.new()
     list.push(mut items, runner.LocalItem(id: 1u64, slot: 0u32, deadline_ms: 1000u32, arg: u64_arg(
         13u64)))
     list.push(mut frames, Call(list.new(), take items))
-    list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None))
+    list.push(mut frames, Subscribe(1u32, 1u32, b"\x00\x00\x00\x00", None, None))
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     for packet in frames {
         let mut raw: Bytes = list.new()
@@ -706,10 +706,10 @@ fn observe_peer_loss(tasks: Tasks, net: Net, address: Addr, time: Clock, random:
     socket: std.wsock.Config, entry_keys: List[Bytes]) -> Result[(), String] waits {
     let observer = result.unwrap(wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
         address, time, random, entry_keys, Some(b"\x0b\0\0\0\0\0\0\0\0"), socket))
-    wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None))
+    wire_client.send_frame(observer, Subscribe(1u32, 1u32, u64_arg(2u64), None, None))
     loop {
         match wire_client.next(observer) {
-            Ok(Batch(_, take groups, _, _)) => {
+            Ok(Batch(_, _, _, take groups, _, _)) => {
                 for row in runner.publication_rows(take groups) {
                     if row.value != Some(u64_arg(2u64)) {
                         return Error("peer loss cleanup recorded the wrong cause")
@@ -786,7 +786,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
             0u64
         }
         std.codec.put_u64(mut token, expiry)
-        let (take input, take output, take encoder, _, stream, window) = result.unwrap(
+        let (take input, take output, take encoder, _, stream, window, _) = result.unwrap(
             wire_client.open(net, address, b"localhost", time, random, entry_keys, Some(take token),
             socket, 5000u64))
         let mut reader = take input
@@ -982,7 +982,7 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net, trace_si
     }
     std.codec.put_u64(mut token, expires)
     let hello: runner.Frame = Hello(Some(take token), list.new(), runner.WindowWant(calls: 1u32,
-        byte_count: 44u64, head_bytes: 44u32))
+        byte_count: 44u64, head_bytes: 44u32), None)
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[runner.Frame]), mut raw,
         hello))
@@ -1148,14 +1148,14 @@ fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: 
     }
     let entry_keys = result.unwrap(fixture.entry_keys(code.describe(watch_close_place)))
     let address = managed_address(latest.read(status))
-    let (take input, take output, take encoder, _, own_stream, own_window) = result.unwrap(
+    let (take input, take output, take encoder, _, own_stream, own_window, _) = result.unwrap(
         wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0c"), socket,
         5000u64))
     let mut reader = take input
     let mut writer = take output
     let mut outgoing = take encoder
     // Another session commits the revocation.
-    let (take other_in, take other_out, take other_encoder, _, stream, window) = result.unwrap(
+    let (take other_in, take other_out, take other_encoder, _, stream, window, _) = result.unwrap(
         wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0d"), socket,
         5000u64))
     let mut revoker_reader = take other_in

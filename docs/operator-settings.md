@@ -26,7 +26,7 @@ Commits the reserved terminal reply on this refusal. Changing the count leaves e
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in calls. The default is 4096 and the range is 1 through 4294967295.
 
-Caps outstanding call credit across the Place. Old grants keep their backing until returned. Refuses a value outside the range of usable call counts in hirsel.8 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
+Caps outstanding call credit across the Place. Old grants keep their backing until returned. Refuses a value outside the range of usable call counts in hirsel.9 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
 
 <a id="place-call-window-item-bytes"></a>
 
@@ -34,7 +34,7 @@ Caps outstanding call credit across the Place. Old grants keep their backing unt
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in bytes. The default is 786432 and the range is 32 through 1844674407370955.
 
-Caps outstanding encoded item bytes across the Place. Old grants keep their backing until returned. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.8 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
+Caps outstanding encoded item bytes across the Place. Old grants keep their backing until returned. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.9 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
 
 <a id="place-call-window-reclaim-delay-ms"></a>
 
