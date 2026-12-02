@@ -633,6 +633,7 @@ fn timed_out[T](r: Result[T, NetError]) -> bool {
 // gave; a half removed with its send outstanding leaves no wake for the next half of
 // that key; a read half takes what the server stages, then its end. Oracle: the
 // server's own counts (3 of "hello", 1 of "xy") and staged bytes ("hey").
+// test-native-only: host-capability: exercises the native shared-receive queue.
 // expect: run shared_receive_serves_a_provided_net(tasks) = true
 fn shared_receive_serves_a_provided_net(tasks: Tasks) -> bool waits {
     let (n, port) = provide.net(bytes 65536)
@@ -735,6 +736,7 @@ fn local_peer(take input: LocalPeer) -> u64 waits {
 // place; a forgotten reservation keeps nobody out and wakes nothing; cleaning the
 // inbox wakes the reservation and its send is Closed. Oracle: the connection's own
 // answers (capacity one item) and the values sent, 5, 7, 8 and 6.
+// test-native-only: host-capability: exercises the native shared-receive queue.
 // expect: run shared_receive_wakes_on_local_inboxes(tasks) = true
 fn shared_receive_wakes_on_local_inboxes(tasks: Tasks) -> bool waits {
     let (c, i): (Client[u64], Inbox[u64]) = result.unwrap(conn.new(1, bytes 64))
