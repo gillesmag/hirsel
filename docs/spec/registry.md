@@ -325,9 +325,12 @@ reserved in code or configuration: a scope under `hirsel.ai` needs a proof from 
 DNS or HTTPS, and `github.com/hirsel-lang` needs that organization's description line. The
 admission configuration's `namespaces` list restricts which scopes a registry accepts; a
 private registry uses it, and the public registry sets `["*"]`. Its `deny` rows refuse
-writes from named scopes or subjects with `denied`, change no history and leave existing
-releases verifiable. Names that look alike are a display concern of clients and the
-Directory, not an admission rule.
+publish and enroll requests from named scopes or subjects with `denied`. At startup the writer
+loads the policy from the bucket object `policy/deny.json`. Its rows are
+`["scope",scope,reason]` or `["subject",subject,reason]`. An absent object means empty policy.
+`GET /v1/deny/<scope>` returns that scope's rows and any subject rows matching its current
+grants. Denials change no history and leave existing releases verifiable. Clients and
+the Directory handle names that look alike.
 
 ### Admission order and quotas
 
