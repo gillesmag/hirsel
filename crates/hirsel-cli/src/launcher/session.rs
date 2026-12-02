@@ -110,24 +110,10 @@ pub(crate) enum HostCommand {
     /// One Store desk read frame (RUNNER-SPEC §14.13): the ask number, who asked, the pin
     /// (0 for a new one) and the `std.desk_frame.Request` bytes.
     Desk(u64, DeskAsker, u64, Vec<u8>),
-}
-
-/// `runner.DeskAsker`: the host's operator, or a Caller by issuer and subject.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DeskAsker {
-    Operator,
-    Caller(u8, Vec<u8>),
-}
-
-/// `runner.DeskNote`: what the host logs of one desk frame. `plan` is the codec tag of
-/// `runner.DeskPlan`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeskNote {
-    pub(crate) collection: String,
-    pub(crate) plan: u32,
-    pub(crate) rows: u64,
-    pub(crate) read_bytes: u64,
-    pub(crate) refused: bool,
+    /// Configures the `hirsel dev` Place's bounded session timeline byte budget.
+    DeskTimeline(u64),
+    /// One Store desk read frame targeting a specific timeline boundary when `pin == 0`.
+    DeskAt(u64, DeskAsker, u64, DeskTarget, Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -575,6 +561,7 @@ impl Wire for Launch {
 
 #[path = "session_host.rs"]
 mod session_host;
+pub(crate) use session_host::{DeskAsker, DeskNote, DeskTarget};
 
 #[path = "admission.rs"]
 mod admission;

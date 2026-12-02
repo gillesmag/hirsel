@@ -418,6 +418,14 @@ Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 10000
 
 Bounds the wait for a Place open reply. Only the expected reply proves readiness.
 
+<a id="host-dev-desk-timeline-bytes"></a>
+
+## `host.dev.desk.timeline_bytes`
+
+Accepts a `u64` in bytes from 0 through 1073741824. Defaults to 16777216 bytes.
+
+Bounds the bytes retained by a hirsel dev Place's in-memory session timeline across commits. Oldest entries evict first so retained bytes never exceed the bound. Zero disables the dev timeline; production hosts always retain zero timeline.
+
 <a id="host-compiler-cpu-seconds"></a>
 
 ## `host.compiler.cpu_seconds`

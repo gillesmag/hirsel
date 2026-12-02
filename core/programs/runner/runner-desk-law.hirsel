@@ -355,3 +355,290 @@ fn runner_desk_pages_alike(random: Random, tasks: Tasks, trace_sink: Telemetry) 
     store.Error] waits {
     desk_law_served(random, tasks, trace_sink, operator.desk_defaults(), desk_law_drive_pages)
 }
+
+fn desk_law_ask_at(to_head: Sender[HeadInput], asker: DeskAsker, pin: u64, target: store.DeskTarget,
+    request: std.desk_frame.Request) -> (u64, std.desk_frame.Reply, DeskNote) waits {
+    let mut sent: Bytes = list.new()
+    result.unwrap(std.desk_frame.put_request(mut sent, request))
+    desk_frame_at(to_head, asker, pin, target, list.slice(sent, 4, list.len(sent)))
+}
+
+fn desk_timeline_put(mut tx: store.Tx, table: store.Table[u64, Bytes], _author: Caller,
+    take input: (u64, Bytes)) -> Result[u64, u32] {
+    let (k, take v) = take input
+    if let Error(_) = store.put(mut tx, table, k, take v) {
+        return Error(1u32)
+    }
+    Ok(k)
+}
+
+fn desk_timeline_commit(to_head: Sender[HeadInput], key: Bytes, stream_n: u64, row_key: u64,
+    take payload: Bytes) -> Result[u64, String] waits {
+    let arg_codec: std.codec.Codec[(u64, Bytes)] = std.codec.of()
+    let mut arg: Bytes = list.new()
+    std.codec.encode(arg_codec, mut arg, (row_key, take payload)) ?=> |_| "encode arg"
+    let (reply_to, _reply_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
+    let author = store.Caller(issuer: 2u8, subject: b"dev")
+    let req = head_request(take author, store.StreamId(t: 100u64, n: stream_n), 0u64, clone(key),
+        take arg, wire_port(channel.sender(reply_to)))
+    result.unwrap(channel.send(to_head, RunRequests(take req)))
+    let _ = host_snapshot(to_head)
+    let (_, reply, _) = desk_law_ask_at(to_head, DeskOperator, 0u64, DeskLatest, Catalog)
+    match reply {
+        Cataloged(identity, _) => Ok(identity.head),
+        _ => Error("catalog after commit refused"),
+    }
+}
+
+fn desk_timeline_payload(tag: u8, size: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(size)
+    for _ in 0u64 .. size {
+        list.push(mut out, tag)
+    }
+    take out
+}
+
+fn desk_timeline_get_bytes(to_head: Sender[HeadInput], target: store.DeskTarget, k: u64) -> Result[
+    Option[Bytes], std.desk_frame.Refusal] waits {
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, desk_law_key(k))
+    let (_, reply, _) = desk_law_ask_at(to_head, DeskOperator, 0u64, target, Get(source: "items",
+        keys: take keys))
+    match reply {
+        Got(values) => {
+            if list.len(values) != 1u64 {
+                return Error(Malformed)
+            }
+            match values[0u64] {
+                Some(raw) => match std.codec.decode(std.codec.of_bytes(), list.slice(raw, 2,
+                    list.len(raw))) {
+                    Ok(take decoded) => Ok(Some(take decoded)),
+                    Error(_) => Error(Malformed),
+                },
+                None => Ok(None),
+            }
+        },
+        Refused(take r) => Error(take r),
+        _ => Error(Malformed),
+    }
+}
+
+fn desk_expect_payload(got: Result[Option[Bytes], std.desk_frame.Refusal], expected: Option[
+    Bytes]) -> bool {
+    match (view got, view expected) {
+        (Ok(Some(a)), Some(b)) => a == b,
+        (Ok(None), None) => true,
+        _ => false,
+    }
+}
+
+type TimelineDriveArg: send {
+    to_head: Sender[HeadInput],
+    entry_key: Bytes,
+    hand: ClockHand,
+}
+
+fn desk_law_run_timeline(random: Random, tasks: Tasks, trace_sink: Telemetry, drive: fn(
+    take TimelineDriveArg) -> Result[(), String] waits) -> Result[(), store.Error] waits {
+    let (time, take clock_ctl) = provide.clock(1000000000u64, 1000u64)
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
+    let mut d = store.declare(db, Migrate)?
+    let items_def = store.declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_bytes())?
+    let items = store.finish(mut d, take items_def)?
+    let wrapped_def = store.declare_table(mut d, "wrapped", std.codec.key_u64(),
+        std.codec.of_bytes())?
+    let wrapped = store.finish(mut d, take wrapped_def)?
+    let classes_def = store.declare_table(mut d, "platform.classes", std.codec.key_string(),
+        std.codec.of_bytes())?
+    let classes = store.finish(mut d, take classes_def)?
+    let _ = store.seal(mut db, take d)?
+    let wrote = store.run(mut db, None, (wrapped, classes), fn(mut tx, env) -> Result[(),
+        store.Error] {
+        store.put(mut tx, env.0, 0u64, desk_law_wrapped())?
+        store.put(mut tx, env.1, "tenant", desk_law_canary())?
+        Ok(())
+    })?
+    if let Committed(_) = wrote {} else {
+        fail("timeline fixture did not commit")
+    }
+    let _granted = result.unwrap(secret.seal(desk_law_canary(), "verify"))
+    let defn = code.describe(desk_timeline_put)
+    let arg_codec: std.codec.Codec[(u64, Bytes)] = std.codec.of()
+    let res_codec: std.codec.Codec[Result[u64, u32]] = std.codec.of()
+    let key = result.unwrap(transact_key(defn, Recovered, arg_codec, res_codec))
+    let mut entries: Registry[(), store.Table[u64, Bytes]] = registry()
+    result.unwrap(transact_recovered(mut entries, defn, 65536u64, DEFAULT_STEPS))
+    let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (out, _published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
+    let mut policy = operator.desk_defaults()
+    policy.pins_max = 64u64
+    let desk = head_desk_of(policy, db)
+    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
+        store.copy_env(items)), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: take desk, upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
+    let driving = task.spawn(tasks, bytes 16777216u64, TimelineDriveArg(to_head: take to_head,
+        entry_key: take key, hand: take clock_ctl), drive)
+    let mut no_triggers: Option[triggers.Tables] = None
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    if let Error(why) = result.unwrap(task.join(take driving)) {
+        fail("\(why)")
+    }
+    Ok(())
+}
+
+fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
+    let TimelineDriveArg(to_head: take to_head, entry_key: take key, hand: take hand_raw) = take arg
+    let mut clk = take hand_raw
+    let budget = 4096u64
+    desk_set_timeline(to_head, budget)
+    clock.set_wall(mut clk, 2000u64)
+    let v1 = desk_timeline_commit(to_head, key, 1u64, 1u64, desk_timeline_payload(11u8, 64u64))?
+    clock.set_wall(mut clk, 7000u64)
+    let v2 = desk_timeline_commit(to_head, key, 2u64, 1u64, desk_timeline_payload(22u8, 64u64))?
+    clock.set_wall(mut clk, 12000u64)
+    let v3 = desk_timeline_commit(to_head, key, 3u64, 2u64, desk_timeline_payload(33u8, 64u64))?
+    // Historical reads at v1, v2, and wall_ms=2000 see exact pre-update state while latest sees v3.
+    let at_v1 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64)
+    let at_v2 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v2), 1u64)
+    let at_latest = desk_timeline_get_bytes(to_head, DeskLatest, 2u64)
+    let v1_key2 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 2u64)
+    let at_t1 = desk_timeline_get_bytes(to_head, DeskAt(0u32, 2000u64), 1u64)
+    if !desk_expect_payload(at_v1, Some(desk_timeline_payload(11u8, 64u64))) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("dev timeline at v1 did not return commit 1 payload")
+    }
+    if !desk_expect_payload(at_t1, Some(desk_timeline_payload(11u8, 64u64))) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("dev timeline at wall_ms 2000 did not return commit 1 payload")
+    }
+    if !desk_expect_payload(at_v2, Some(desk_timeline_payload(22u8, 64u64))) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("dev timeline at v2 did not return commit 2 payload")
+    }
+    if !desk_expect_payload(v1_key2, None) || !desk_expect_payload(at_latest, Some(
+        desk_timeline_payload(33u8, 64u64))) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("dev timeline leaked newer key into older snapshot")
+    }
+    // Secret canary and credential-bearing reserved table never leak on historical reads either.
+    let (_, cls_reply, cls_note) = desk_law_ask_at(to_head, DeskOperator, 0u64, DeskVersion(0u32,
+        v1), Page(source: "platform.classes", lo: desk_law_all(), hi: desk_law_all(),
+        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+    match cls_reply {
+        Refused(Reserved(name)) if name == "platform.classes" && cls_note.refused => (),
+        _ => {
+            result.unwrap(channel.send(to_head, HeadFinish))
+            return Error("dev timeline did not refuse platform.classes as Reserved")
+        },
+    }
+    let mut seen: Bytes = list.new()
+    let (_, wrap_reply, wrap_note) = desk_law_ask_at(to_head, DeskOperator, 0u64, DeskVersion(0u32,
+        v2), Page(source: "wrapped", lo: desk_law_all(), hi: desk_law_all(),
+        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+    result.unwrap(std.desk_frame.put_reply(mut seen, wrap_reply))
+    let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
+    result.unwrap(std.codec.encode(note_codec, mut seen, wrap_note))
+    if desk_law_holds(seen, desk_law_canary()) || !desk_law_holds(seen, desk_law_wrapped()) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("dev timeline leaked canary or missed wrapped row")
+    }
+    // Drive commits past `budget` (4096 B) and assert oldest entries evict + bound holds.
+    let mut last_v = v3
+    for i in 4u64 .. 12u64 {
+        clock.set_wall(mut clk, 12000u64 + i * 1000u64)
+        last_v = desk_timeline_commit(to_head, key, i, 100u64 + i, desk_timeline_payload(int.narrow(
+            i), 1024u64))?
+        let Some((entries, retained, cap)) = desk_timeline_stats(to_head) else {
+            result.unwrap(channel.send(to_head, HeadFinish))
+            return Error("missing timeline stats")
+        }
+        if cap != budget || retained > budget || entries == 0u64 {
+            result.unwrap(channel.send(to_head, HeadFinish))
+            return Error("dev timeline exceeded budget: retained \(retained) > \(budget)")
+        }
+    }
+    // Oldest version v1 and wall_ms 2000 must now be evicted while latest retained version works.
+    match desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64) {
+        Error(Store(name)) if name == "BelowFloor" => (),
+        _ => {
+            result.unwrap(channel.send(to_head, HeadFinish))
+            return Error("evicted dev timeline version was not refused BelowFloor")
+        },
+    }
+    match desk_timeline_get_bytes(to_head, DeskAt(0u32, 2000u64), 1u64) {
+        Error(Store(name)) if name == "Past" => (),
+        _ => {
+            result.unwrap(channel.send(to_head, HeadFinish))
+            return Error("evicted dev timeline timestamp was not refused Past")
+        },
+    }
+    if !desk_expect_payload(desk_timeline_get_bytes(to_head, DeskVersion(0u32, last_v), 111u64),
+        Some(desk_timeline_payload(11u8, 1024u64))) {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("newest retained dev timeline version did not return its row")
+    }
+    // A single commit larger than `budget` leaves retained == 0 <= budget.
+    let _ = desk_timeline_commit(to_head, key, 12u64, 999u64, desk_timeline_payload(99u8, 6144u64))?
+    let Some((after_entries, after_retained, _)) = desk_timeline_stats(to_head) else {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("missing timeline stats after oversize commit")
+    }
+    result.unwrap(channel.send(to_head, HeadFinish))
+    if after_entries != 0u64 || after_retained != 0u64 {
+        return Error("oversize commit retained \(after_retained) bytes over budget")
+    }
+    Ok(())
+}
+
+fn drive_prod_zero_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
+    let TimelineDriveArg(to_head: take to_head, entry_key: take key, hand: take hand_raw) = take arg
+    let mut clk = take hand_raw
+    let mut v1 = 0u64
+    for i in 1u64 .. 6u64 {
+        clock.set_wall(mut clk, i * 1000u64)
+        let v = desk_timeline_commit(to_head, key, i, i, desk_timeline_payload(int.narrow(i),
+            256u64))?
+        if i == 1u64 {
+            v1 = v
+        }
+    }
+    let Some((entries, retained, budget)) = desk_timeline_stats(to_head) else {
+        result.unwrap(channel.send(to_head, HeadFinish))
+        return Error("missing production timeline stats")
+    }
+    let hist = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64)
+    let latest = desk_timeline_get_bytes(to_head, DeskLatest, 1u64)
+    result.unwrap(channel.send(to_head, HeadFinish))
+    if entries != 0u64 || retained != 0u64 || budget != 0u64 {
+        return Error(
+            "production desk retained non-zero timeline: (\(entries), \(retained), \(budget))")
+    }
+    match hist {
+        Error(Store(name)) if name == "NoArchive" => (),
+        _ => return Error("production desk did not refuse historical version with NoArchive"),
+    }
+    if !desk_expect_payload(latest, Some(desk_timeline_payload(1u8, 256u64))) {
+        return Error("production desk latest read failed")
+    }
+    Ok(())
+}
+
+@test
+fn runner_desk_dev_timeline_commits_and_eviction(random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
+    let drive: fn(take TimelineDriveArg) -> Result[(), String] waits = drive_dev_timeline
+    desk_law_run_timeline(random, tasks, trace_sink, drive)
+}
+
+@test
+fn runner_desk_production_retains_zero_timeline(random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), store.Error] waits {
+    let drive: fn(take TimelineDriveArg) -> Result[(), String] waits = drive_prod_zero_timeline
+    desk_law_run_timeline(random, tasks, trace_sink, drive)
+}

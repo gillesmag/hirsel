@@ -1,8 +1,34 @@
 use super::{
-    ClaimClass, DeskAsker, DeskNote, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady,
-    Reader, Wire, Writer, malformed,
+    ClaimClass, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer,
+    malformed,
 };
 use std::io;
+
+/// `store.DeskTarget`: snapshot target when taking a new served desk pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeskTarget {
+    Latest,
+    Version(u32, u64),
+    At(u32, u64),
+}
+
+/// `runner.DeskAsker`: the host's operator, or a Caller by issuer and subject.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DeskAsker {
+    Operator,
+    Caller(u8, Vec<u8>),
+}
+
+/// `runner.DeskNote`: what the host logs of one desk frame. `plan` is the codec tag of
+/// `runner.DeskPlan`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeskNote {
+    pub(crate) collection: String,
+    pub(crate) plan: u32,
+    pub(crate) rows: u64,
+    pub(crate) read_bytes: u64,
+    pub(crate) refused: bool,
+}
 
 impl Wire for HostCommand {
     fn put(&self, w: &mut Writer) {
@@ -71,6 +97,37 @@ impl Wire for HostCommand {
                 w.u64(*pin);
                 w.bytes(frame);
             }
+            Self::DeskTimeline(budget) => {
+                w.u32(10);
+                w.u64(*budget);
+            }
+            Self::DeskAt(ask, asker, pin, target, frame) => {
+                w.u32(11);
+                w.u64(*ask);
+                match asker {
+                    DeskAsker::Operator => w.u32(0),
+                    DeskAsker::Caller(issuer, subject) => {
+                        w.u32(1);
+                        w.0.push(*issuer);
+                        w.bytes(subject);
+                    }
+                }
+                w.u64(*pin);
+                match target {
+                    DeskTarget::Latest => w.u32(0),
+                    DeskTarget::Version(branch, version) => {
+                        w.u32(1);
+                        w.u32(*branch);
+                        w.u64(*version);
+                    }
+                    DeskTarget::At(branch, ms) => {
+                        w.u32(2);
+                        w.u32(*branch);
+                        w.u64(*ms);
+                    }
+                }
+                w.bytes(frame);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -100,6 +157,23 @@ impl Wire for HostCommand {
                     _ => return Err(malformed("desk asker tag")),
                 },
                 r.u64()?,
+                r.bytes()?,
+            ),
+            10 => Self::DeskTimeline(r.u64()?),
+            11 => Self::DeskAt(
+                r.u64()?,
+                match r.u32()? {
+                    0 => DeskAsker::Operator,
+                    1 => DeskAsker::Caller(r.u8()?, r.bytes()?),
+                    _ => return Err(malformed("desk asker tag")),
+                },
+                r.u64()?,
+                match r.u32()? {
+                    0 => DeskTarget::Latest,
+                    1 => DeskTarget::Version(r.u32()?, r.u64()?),
+                    2 => DeskTarget::At(r.u32()?, r.u64()?),
+                    _ => return Err(malformed("desk target tag")),
+                },
                 r.bytes()?,
             ),
             _ => return Err(malformed("host command tag")),

@@ -183,6 +183,190 @@ pub fn desk_pins_sweep(mut pins: DeskPins, db: Db) {
     }
 }
 
+/// Which snapshot a served desk frame selects when taking a new pin (pin == 0).
+pub type DeskTarget: codec + send = DeskLatest | DeskVersion(u32, u64) | DeskAt(u32, u64)
+
+// Minimum retained-byte charge per dev timeline entry so empty or overwrite-only commits
+// remain strictly bounded by `timeline_bytes`.
+const DESK_TIMELINE_ENTRY_OVERHEAD: u64 = 256u64
+
+type DeskTimelineEntry: send {
+    version: u64,
+    wall_ms: u64,
+    bytes_held: u64,
+    at: Snapshot,
+}
+
+/// Bounded in-memory session timeline for `hirsel dev` (RUNNER-SPEC §14.13). Production
+/// hosts bind `budget == 0`, retaining zero entries and pinning nothing per commit.
+pub opaque type DeskTimeline: send {
+    entries: List[DeskTimelineEntry],
+    budget: u64,
+    retained: u64,
+    recorded: bool,
+    last_version: u64,
+    last_resident: u64,
+}
+
+/// An empty dev timeline bounded by `budget` bytes. Zero disables retention.
+pub fn desk_timeline(budget: u64) -> DeskTimeline {
+    DeskTimeline(entries: list.new(), budget: budget, retained: 0u64, recorded: false,
+        last_version: 0u64, last_resident: 0u64)
+}
+
+/// A disabled timeline (production default): retains zero entries.
+pub fn desk_timeline_disabled() -> DeskTimeline {
+    desk_timeline(0u64)
+}
+
+pub fn desk_timeline_len(tl: DeskTimeline) -> u64 {
+    list.len(tl.entries)
+}
+
+pub fn desk_timeline_retained_bytes(tl: DeskTimeline) -> u64 {
+    tl.retained
+}
+
+pub fn desk_timeline_budget(tl: DeskTimeline) -> u64 {
+    tl.budget
+}
+
+/// Updates the dev timeline's byte bound, evicting oldest entries to stay within `budget`,
+/// and records the current head when `budget > 0`.
+pub fn desk_timeline_set_budget(mut tl: DeskTimeline, budget: u64, db: Db) {
+    tl.budget = budget
+    if budget == 0u64 {
+        tl.entries = list.new()
+        tl.retained = 0u64
+        tl.recorded = false
+        return
+    }
+    let limit_evict = list.len(tl.entries)
+    while list.len(tl.entries) > 0u64 && tl.retained > tl.budget limit limit_evict {
+        let evicted = list.remove(mut tl.entries, 0u64)
+        tl.retained -= evicted.bytes_held
+    }
+    desk_timeline_record(mut tl, db)
+}
+
+/// Records the current head snapshot into `tl` if `tl.budget > 0` and the head version has
+/// advanced since the last recorded entry. Evicts oldest entries so `retained <= budget`.
+pub fn desk_timeline_record(mut tl: DeskTimeline, db: Db) {
+    if tl.budget == 0u64 {
+        return
+    }
+    let ver = main_commit_version(db)
+    if tl.recorded && ver <= tl.last_version {
+        return
+    }
+    let resident = db.accounting.resident
+    let delta = if !tl.recorded {
+        resident
+    } else if resident >= tl.last_resident {
+        resident - tl.last_resident
+    } else {
+        tl.last_resident - resident
+    }
+    let charge = int.saturating_add(DESK_TIMELINE_ENTRY_OVERHEAD, delta)
+    tl.recorded = true
+    tl.last_version = ver
+    tl.last_resident = resident
+    if charge > tl.budget {
+        tl.entries = list.new()
+        tl.retained = 0u64
+        return
+    }
+    let limit_evict = list.len(tl.entries)
+    while list.len(tl.entries) > 0u64 && int.saturating_add(tl.retained, charge) >
+        tl.budget limit limit_evict {
+        let evicted = list.remove(mut tl.entries, 0u64)
+        tl.retained -= evicted.bytes_held
+    }
+    let at = snapshot(db)
+    let wall_ms = host.wall_ms(db.clock)
+    list.push(mut tl.entries, DeskTimelineEntry(version: ver, wall_ms: wall_ms, bytes_held: charge,
+        at: take at))
+    tl.retained += charge
+}
+
+fn desk_timeline_resolve(tl: DeskTimeline, target: DeskTarget) -> Result[Snapshot,
+    std.desk_frame.Refusal] {
+    if tl.budget == 0u64 {
+        return Error(Store("NoArchive"))
+    }
+    let total = list.len(tl.entries)
+    if total == 0u64 {
+        return Error(Store("NoData"))
+    }
+    match target {
+        DeskLatest => Ok(clone(tl.entries[total - 1u64].at)),
+        DeskVersion(br, v) => {
+            if br != 0u32 {
+                return Error(Store("NoData"))
+            }
+            if v < tl.entries[0u64].version {
+                return Error(Store("BelowFloor"))
+            }
+            if v > tl.entries[total - 1u64].version {
+                return Error(Store("Future"))
+            }
+            for i in 0u64 .. total {
+                if tl.entries[i].version == v {
+                    return Ok(clone(tl.entries[i].at))
+                }
+            }
+            Error(Store("VersionAbsent"))
+        },
+        DeskAt(br, ms) => {
+            if br != 0u32 {
+                return Error(Store("NoData"))
+            }
+            if ms < tl.entries[0u64].wall_ms {
+                return Error(Store("Past"))
+            }
+            if ms > tl.entries[total - 1u64].wall_ms {
+                return Error(Store("Future"))
+            }
+            let mut best = 0u64
+            for i in 0u64 .. total {
+                if tl.entries[i].wall_ms <= ms {
+                    best = i
+                } else {
+                    break
+                }
+            }
+            Ok(clone(tl.entries[best].at))
+        },
+    }
+}
+
+/// The pin a frame naming `number` and `target` is answered at, and its Snapshot.
+/// When `number != 0` or `target` is `DeskLatest`, behaves identically to `desk_lease`.
+/// Otherwise resolves `target` against `tl` (refusing `NoArchive` when `tl.budget == 0`)
+/// and leases a pin at that historical Snapshot.
+pub fn desk_lease_target(mut pins: DeskPins, tl: DeskTimeline, db: Db, number: u64,
+    target: DeskTarget) -> Result[(u64, Snapshot), std.desk_frame.Refusal] {
+    if number != 0u64 {
+        return desk_lease(mut pins, db, number)
+    }
+    if let DeskLatest = target {
+        return desk_lease(mut pins, db, 0u64)
+    }
+    let at = desk_timeline_resolve(tl, target)?
+    desk_pins_sweep(mut pins, db)
+    if list.len(pins.pins) >= pins.most || pins.next > DESK_PIN_COUNT {
+        return Error(Busy)
+    }
+    let now = host.mono_ns(db.clock)
+    let ends = int.saturating_add(now, pins.lease_ns)
+    let dies = int.saturating_add(now, pins.age_ns)
+    let taken = pins.tag | pins.next
+    pins.next += 1
+    list.push(mut pins.pins, DeskPin(number: taken, at: clone(at), ends: order.min(ends, dies),
+        dies: dies))
+    Ok((taken, take at))
+}
+
 /// The pin a frame naming `number` is answered at, and its Snapshot. 0 takes a new pin at
 /// db's head; any other number starts that pin's lease again, never past its age. Ended
 /// pins are dropped first. `SnapshotExpired`: no live pin has this number. `Busy`: the

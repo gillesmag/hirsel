@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,6 +25,8 @@ use std::{
 
 const RECEIPTS: usize = 64;
 const MESSAGE_BYTES: u64 = 8192;
+const DESK_PREFIX: &[u8] = b"desk ";
+const DESK_HEADER_BYTES: usize = 21;
 const IO_WAIT: Duration = Duration::from_secs(2);
 
 pub(super) fn edit(paths: &[PathBuf]) -> String {
@@ -42,11 +44,15 @@ pub(super) fn edit_state(paths: &[PathBuf], state: &[super::directory::SourceSta
     hirsel_core_ids::hex::encode(&hash.finalize())
 }
 
+type DeskEndpoint = Arc<Mutex<Option<crate::launcher::dev::DevEndpoint>>>;
+
 #[derive(Clone)]
 pub(super) struct State {
     session: Arc<Mutex<Session>>,
     link: Option<link::Control>,
     addresses: Arc<Value>,
+    desk: Arc<Mutex<Option<DeskEndpoint>>>,
+    desk_ask: Arc<AtomicU64>,
 }
 
 struct Session {
@@ -72,7 +78,13 @@ impl State {
             })),
             link,
             addresses: Arc::new(addresses),
+            desk: Arc::new(Mutex::new(None)),
+            desk_ask: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(super) fn set_desk(&self, endpoint: Option<DeskEndpoint>) {
+        *self.desk.lock().unwrap() = endpoint;
     }
 
     pub(super) fn session(&self) -> String {
@@ -208,7 +220,14 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     hirsel_host_tools::socket_option(peer.set_read_timeout(Some(IO_WAIT)))?;
     hirsel_host_tools::socket_option(peer.set_write_timeout(Some(IO_WAIT)))?;
     let mut request = Vec::new();
-    (&mut peer).take(MESSAGE_BYTES).read_to_end(&mut request)?;
+    let max_read = (crate::operator::MAX_FRAME as u64).max(MESSAGE_BYTES);
+    (&mut peer).take(max_read).read_to_end(&mut request)?;
+    if let Some(body) = request.strip_prefix(DESK_PREFIX) {
+        return serve_desk(peer, state, body);
+    }
+    if request.len() as u64 > MESSAGE_BYTES {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let link = state.link.clone();
     let mut reply = match request.as_slice() {
         b"status" => {
@@ -256,6 +275,127 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     reply["addresses"] = (*state.addresses).clone();
     serde_json::to_writer(&mut peer, &reply)?;
     Ok(())
+}
+
+fn serve_desk(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<()> {
+    use crate::launcher::session::DeskTarget;
+    if body.len() < DESK_HEADER_BYTES {
+        peer.write_all(&[1u8])?;
+        peer.write_all(b"Malformed: truncated dev desk request")?;
+        return Ok(());
+    }
+    let pin = u64::from_be_bytes(body[0..8].try_into().unwrap());
+    let branch = u32::from_be_bytes(body[9..13].try_into().unwrap());
+    let value = u64::from_be_bytes(body[13..21].try_into().unwrap());
+    let target = match body[8] {
+        0 => DeskTarget::Latest,
+        1 => DeskTarget::Version(branch, value),
+        2 => DeskTarget::At(branch, value),
+        _ => {
+            peer.write_all(&[1u8])?;
+            peer.write_all(b"Malformed: unknown dev desk target")?;
+            return Ok(());
+        }
+    };
+    let endpoint = state.desk.lock().unwrap().clone();
+    let Some(endpoint) = endpoint else {
+        peer.write_all(&[1u8])?;
+        peer.write_all(b"Conflict: no serving Place in dev session")?;
+        return Ok(());
+    };
+    let ask = state.desk_ask.fetch_add(1, Ordering::Relaxed) + 1;
+    let frame = body[DESK_HEADER_BYTES..].to_vec();
+    match crate::launcher::dev::desk_exchange(&endpoint, ask, pin, target, frame, IO_WAIT) {
+        Ok((answered, reply)) => {
+            peer.write_all(&[0u8])?;
+            peer.write_all(&answered.to_be_bytes())?;
+            peer.write_all(&reply)?;
+        }
+        Err(detail) => {
+            peer.write_all(&[1u8])?;
+            peer.write_all(detail.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends one `std.desk_frame` request to a live `hirsel dev` session's serving Place over
+/// its UID-verified control socket and returns `(pin, reply_bytes)`.
+pub(crate) fn desk_exchange(
+    directory: &str,
+    pin: u64,
+    target: crate::launcher::session::DeskTarget,
+    frame: &[u8],
+) -> Result<(u64, Vec<u8>), (String, i32)> {
+    use crate::launcher::session::DeskTarget;
+    const UNAVAILABLE: i32 = 75;
+    let project = fs::canonicalize(directory).map_err(|e| {
+        (
+            format!("refused: invalid dev directory {directory}: {e}"),
+            1,
+        )
+    })?;
+    let socket = socket_path(&project)
+        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
+    let mut stream = match at_socket(&socket, |p| UnixStream::connect(p)) {
+        Ok(stream) => stream,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Err((
+                format!(
+                    "temporarily unavailable: no live hirsel dev session for {}",
+                    project.display()
+                ),
+                UNAVAILABLE,
+            ));
+        }
+        Err(e) => return Err((format!("temporarily unavailable: {e}"), UNAVAILABLE)),
+    };
+    let peer = hirsel_host_tools::peer_uid(&stream)
+        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
+    if peer != crate::operator::operator_uid() {
+        return Err(("refused: dev socket has a different peer UID".into(), 1));
+    }
+    hirsel_host_tools::socket_option(stream.set_read_timeout(Some(IO_WAIT)))
+        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
+    hirsel_host_tools::socket_option(stream.set_write_timeout(Some(IO_WAIT)))
+        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
+    let (tag, branch, value) = match target {
+        DeskTarget::Latest => (0u8, 0u32, 0u64),
+        DeskTarget::Version(b, v) => (1u8, b, v),
+        DeskTarget::At(b, ms) => (2u8, b, ms),
+    };
+    let mut payload = Vec::with_capacity(DESK_PREFIX.len() + DESK_HEADER_BYTES + frame.len());
+    payload.extend_from_slice(DESK_PREFIX);
+    payload.extend_from_slice(&pin.to_be_bytes());
+    payload.push(tag);
+    payload.extend_from_slice(&branch.to_be_bytes());
+    payload.extend_from_slice(&value.to_be_bytes());
+    payload.extend_from_slice(frame);
+    let mut response = Vec::new();
+    let max_reply = (crate::operator::MAX_FRAME as u64) + 16;
+    (|| -> io::Result<()> {
+        stream.write_all(&payload)?;
+        stream.shutdown(std::net::Shutdown::Write)?;
+        stream.take(max_reply).read_to_end(&mut response)?;
+        Ok(())
+    })()
+    .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
+    match response.split_first() {
+        Some((0, rest)) if rest.len() >= 8 => {
+            let answered = u64::from_be_bytes(rest[..8].try_into().unwrap());
+            Ok((answered, rest[8..].to_vec()))
+        }
+        Some((1, detail)) => Err((format!("refused: {}", String::from_utf8_lossy(detail)), 1)),
+        _ => Err((
+            "temporarily unavailable: dev session closed the desk connection".into(),
+            UNAVAILABLE,
+        )),
+    }
 }
 
 fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
@@ -494,4 +634,135 @@ fn write_record(
     serde_json::to_writer(&mut stdout, &record)?;
     stdout.write_all(b"\n")?;
     stdout.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launcher::{
+        dev::DevEndpoint,
+        session::{DeskAsker, DeskNote, DeskTarget, HostCommand, HostReply, Wire, write_frame},
+    };
+
+    fn read_test_frame(stream: &mut UnixStream) -> Vec<u8> {
+        let mut header = [0u8; 4];
+        stream.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header) as usize;
+        let mut body = vec![0u8; size];
+        stream.read_exact(&mut body).unwrap();
+        body
+    }
+
+    #[test]
+    fn host_command_desk_timeline_and_at_round_trip() {
+        for cmd in [
+            HostCommand::DeskTimeline(4096),
+            HostCommand::DeskAt(
+                7,
+                DeskAsker::Operator,
+                0,
+                DeskTarget::Latest,
+                b"cat".to_vec(),
+            ),
+            HostCommand::DeskAt(
+                8,
+                DeskAsker::Operator,
+                42,
+                DeskTarget::Version(0, 19),
+                b"page".to_vec(),
+            ),
+            HostCommand::DeskAt(
+                9,
+                DeskAsker::Caller(2, b"sub".to_vec()),
+                0,
+                DeskTarget::At(0, 1_700_000_000_000),
+                b"stats".to_vec(),
+            ),
+        ] {
+            let encoded = cmd.encode();
+            let decoded = HostCommand::decode(&encoded).unwrap();
+            assert_eq!(decoded, cmd);
+        }
+    }
+
+    #[test]
+    fn dev_control_desk_ingress_relays_frames_and_refuses_when_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::new(None, json!({}));
+        let _server = Server::start(dir.path(), state.clone()).unwrap();
+        let path = dir.path().to_str().unwrap();
+
+        // No active serving Place yet -> Conflict refusal.
+        let err = desk_exchange(path, 0, DeskTarget::Latest, b"ping").unwrap_err();
+        assert_eq!(err.1, 1);
+        assert!(err.0.contains("Conflict"), "unexpected error: {}", err.0);
+
+        // Attach a simulated serving Place HostControl socketpair.
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let endpoint = Arc::new(Mutex::new(Some(DevEndpoint::new(ours).unwrap())));
+        state.set_desk(Some(endpoint));
+
+        let responder = thread::spawn(move || {
+            for expected_target in [DeskTarget::Version(0, 5), DeskTarget::Latest] {
+                let raw = read_test_frame(&mut theirs);
+                let HostCommand::DeskAt(ask, asker, pin, target, frame) =
+                    HostCommand::decode(&raw).unwrap()
+                else {
+                    panic!("expected DeskAt");
+                };
+                assert_eq!(asker, DeskAsker::Operator);
+                assert_eq!(target, expected_target);
+                let out_pin = if pin == 0 { 99 } else { pin };
+                let reply = HostReply::Desk(
+                    ask,
+                    out_pin,
+                    [b"reply:".as_slice(), frame.as_slice()].concat(),
+                    DeskNote {
+                        collection: "items".into(),
+                        plan: 1,
+                        rows: 1,
+                        read_bytes: 10,
+                        refused: false,
+                    },
+                );
+                write_frame(&mut theirs, &reply).unwrap();
+            }
+        });
+
+        let (pin, reply1) = desk_exchange(path, 0, DeskTarget::Version(0, 5), b"v5").unwrap();
+        assert_eq!(pin, 99);
+        assert_eq!(reply1, b"reply:v5");
+
+        let (pin2, reply2) = desk_exchange(path, pin, DeskTarget::Latest, b"p2").unwrap();
+        assert_eq!(pin2, 99);
+        assert_eq!(reply2, b"reply:p2");
+
+        responder.join().unwrap();
+        state.set_desk(None);
+    }
+
+    #[test]
+    fn dev_timeline_bytes_setting_resolves_defaults_and_overrides() {
+        use crate::launch_settings::{Assignments, DEV_DESK_TIMELINE_BYTES, DevTiming};
+        let mut empty = Assignments::default();
+        let default = DevTiming::resolve(&mut empty, None).unwrap();
+        assert_eq!(default.desk_timeline_bytes, 16 << 20);
+
+        let mut custom = Assignments::default();
+        custom
+            .insert(&format!("{}=8192", DEV_DESK_TIMELINE_BYTES.key))
+            .unwrap();
+        let resolved = DevTiming::resolve(&mut custom, None).unwrap();
+        assert_eq!(resolved.desk_timeline_bytes, 8192);
+
+        let mut zero = Assignments::default();
+        zero.insert(&format!("{}=0", DEV_DESK_TIMELINE_BYTES.key))
+            .unwrap();
+        assert_eq!(
+            DevTiming::resolve(&mut zero, None)
+                .unwrap()
+                .desk_timeline_bytes,
+            0
+        );
+    }
 }

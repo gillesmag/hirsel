@@ -1529,28 +1529,17 @@ fn host_reader(take reader: HostReader) -> () waits {
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostSnapshot => host_snapshot(head),
             HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
+            HostDeskTimeline(budget) => {
+                desk_set_timeline(head, budget)
+                continue
+            },
+            HostDeskAt(ask, asker, pin, target, frame) => host_desk_at(head, ask, asker, pin,
+                target, frame),
             HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
-                pause_ms) => {
-                let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
-                let (reply_to, replied): (Sender[HostReply], Receiver[HostReply]) = channel.new(
-                    1u64)
-                let asked = StageRequest(image: ReleaseImage(revision: clone(revision),
-                    digest: clone(digest), target: string.from(target)), store: (store_hi,
-                    store_lo), activation: activation, predecessor: clone(predecessor),
-                    pause_ms: pause_ms, published: take published, answer: take reply_to)
-                if let Error(_) = channel.send(life, StageRequested(box.new(take asked))) {
-                    return
-                }
-                // A stage task that ended without an answer found no staged registration.
-                let staged = match channel.receive(replied) {
-                    Ok(take reply) => take reply,
-                    Error(_) => PlaceInstallRefused(InstallPlace),
-                }
-                publishing = match staged {
-                    PlaceStaged(_, _) => Some(take publish_to),
-                    _ => None,
-                }
-                take staged
+                pause_ms) => match host_stage_command(life, revision, digest, target, store_hi,
+                store_lo, activation, predecessor, pause_ms, mut publishing) {
+                Some(take staged) => take staged,
+                None => return,
             },
             HostPublished => {
                 if let Some(take publish_to) = replace(mut publishing, None) {

@@ -2,8 +2,9 @@ use super::*;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
 use ingress::{Ingress, Notice};
-use session::{PlaceReady, write_frame};
+use session::{DeskAsker, DeskTarget, HostCommand, PlaceReady, write_frame};
 use std::io::Seek;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::launch_settings::DevTiming;
@@ -23,10 +24,51 @@ pub(crate) enum AttachFailure {
     Unavailable(&'static str),
 }
 
+pub(crate) struct DevEndpoint {
+    stream: UnixStream,
+    input: Vec<u8>,
+    closed: bool,
+}
+
+impl DevEndpoint {
+    pub(crate) fn new(stream: UnixStream) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            stream,
+            input: Vec::new(),
+            closed: false,
+        })
+    }
+
+    fn fill(&mut self) {
+        let mut buffer = [0; 1 << 16];
+        loop {
+            match self.stream.read(&mut buffer) {
+                Ok(0) => return self.closed = true,
+                Ok(n) => self.input.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return self.closed = true,
+            }
+        }
+    }
+
+    fn frame(&mut self) -> Option<Vec<u8>> {
+        let size = u32::from_le_bytes(self.input.get(..4)?.try_into().unwrap()) as usize;
+        if size > session::MAX_FRAME {
+            self.closed = true;
+            return None;
+        }
+        let body = self.input.get(4..4 + size)?.to_vec();
+        self.input.drain(..4 + size);
+        Some(body)
+    }
+}
+
 pub(crate) struct DevChild {
     timing: DevTiming,
     child: RunningChild,
-    endpoint: Option<Conn>,
+    endpoint: Arc<Mutex<Option<DevEndpoint>>>,
     tape: Option<PathBuf>,
     /// The Front end of a Place child's stream, held until the ingress has it.
     front: Option<UnixStream>,
@@ -181,8 +223,14 @@ impl DevChild {
         self.child.process.pid()
     }
 
+    pub(crate) fn endpoint(&self) -> Arc<Mutex<Option<DevEndpoint>>> {
+        Arc::clone(&self.endpoint)
+    }
+
     pub(crate) fn exited(&mut self) -> io::Result<Option<Status>> {
-        if let Some(endpoint) = &mut self.endpoint {
+        if let Ok(mut guard) = self.endpoint.try_lock()
+            && let Some(endpoint) = guard.as_mut()
+        {
             endpoint.fill();
             while endpoint.frame().is_some() {}
         }
@@ -196,6 +244,63 @@ impl DevChild {
     pub(crate) fn stop(&self) {
         let _ = self.child.signal(libc::SIGTERM);
     }
+}
+
+/// Sends one `HostCommand::DeskAt` frame over the live dev child's HostControl socketpair
+/// and waits for its matching `HostReply::Desk`.
+pub(crate) fn desk_exchange(
+    endpoint: &Arc<Mutex<Option<DevEndpoint>>>,
+    ask: u64,
+    pin: u64,
+    target: DeskTarget,
+    frame: Vec<u8>,
+    timeout: Duration,
+) -> Result<(u64, Vec<u8>), String> {
+    let mut guard = endpoint
+        .lock()
+        .map_err(|_| "Conflict: dev desk endpoint poisoned".to_owned())?;
+    let Some(conn) = guard.as_mut() else {
+        return Err("Conflict: no serving Place in dev session".to_owned());
+    };
+    if conn.closed {
+        return Err("Conflict: dev Place stopped".to_owned());
+    }
+    let deadline = Instant::now() + timeout;
+    let send = (|| -> io::Result<()> {
+        conn.stream.set_nonblocking(false)?;
+        hirsel_host_tools::socket_option(conn.stream.set_write_timeout(Some(timeout)))?;
+        write_frame(
+            &mut conn.stream,
+            &HostCommand::DeskAt(ask, DeskAsker::Operator, pin, target, frame),
+        )?;
+        conn.stream.set_nonblocking(true)?;
+        Ok(())
+    })();
+    if let Err(error) = send {
+        let _ = conn.stream.set_nonblocking(true);
+        return Err(format!("Conflict: dev desk send failed: {error}"));
+    }
+    while Instant::now() < deadline {
+        conn.fill();
+        while let Some(raw) = conn.frame() {
+            match HostReply::decode(&raw) {
+                Ok(HostReply::Desk(got_ask, answered, reply, _)) if got_ask == ask => {
+                    return Ok((answered, reply));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return Err(format!("Conflict: malformed dev desk reply: {error}"));
+                }
+            }
+        }
+        if conn.closed {
+            return Err("Conflict: dev Place stopped".to_owned());
+        }
+        std::thread::sleep(
+            Duration::from_millis(5).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+    Err("Busy: dev Place desk reply timed out".to_owned())
 }
 
 impl Drop for DevChild {
@@ -320,7 +425,7 @@ fn spawn_child(
             .env("HIRSEL_CONTROL_FD", "4")
             .env("HIRSEL_SCRATCH", scratch);
         front = Some(spawn::front_session_pair(&mut slots)?);
-        Some(Conn::new(&Readiness::new()?, ours)?)
+        Some(DevEndpoint::new(ours)?)
     } else {
         if ceiling.needed() {
             let control = ceiling.start(&mut command, None)?;
@@ -337,7 +442,7 @@ fn spawn_child(
             group: None,
             status: None,
         },
-        endpoint,
+        endpoint: Arc::new(Mutex::new(endpoint)),
         front,
         tape: tape.map(Path::to_owned),
     })
@@ -420,26 +525,39 @@ pub(crate) fn open(
     )?;
     let deadline = Instant::now() + timing.ready;
     while !stopped() && Instant::now() < deadline {
-        let endpoint = child.endpoint.as_mut().expect("serving endpoint");
-        endpoint.fill();
-        if let Some(frame) = endpoint.frame() {
+        let (frame, closed) = {
+            let mut guard = child.endpoint.lock().unwrap();
+            let endpoint = guard.as_mut().expect("serving endpoint");
+            endpoint.fill();
+            (endpoint.frame(), endpoint.closed)
+        };
+        if let Some(frame) = frame {
             return match HostReply::decode(&frame)? {
                 HostReply::Opened(ready) => {
                     let accepted = match ready.accept_with(validate) {
                         Ok(accepted) => accepted,
                         Err(why) => return Ok(Open::Unproved(why.to_string())),
                     };
-                    let endpoint = child.endpoint.as_mut().expect("serving endpoint");
-                    endpoint.stream.set_nonblocking(false)?;
-                    hirsel_host_tools::socket_option(
-                        endpoint.stream.set_write_timeout(Some(
-                            timing
-                                .poll
-                                .min(deadline.saturating_duration_since(Instant::now())),
-                        )),
-                    )?;
-                    write_frame(&mut endpoint.stream, &accepted)?;
-                    endpoint.stream.set_nonblocking(true)?;
+                    {
+                        let mut guard = child.endpoint.lock().unwrap();
+                        let endpoint = guard.as_mut().expect("serving endpoint");
+                        endpoint.stream.set_nonblocking(false)?;
+                        hirsel_host_tools::socket_option(
+                            endpoint.stream.set_write_timeout(Some(
+                                timing
+                                    .poll
+                                    .min(deadline.saturating_duration_since(Instant::now())),
+                            )),
+                        )?;
+                        write_frame(&mut endpoint.stream, &accepted)?;
+                        if timing.desk_timeline_bytes > 0 {
+                            write_frame(
+                                &mut endpoint.stream,
+                                &HostCommand::DeskTimeline(timing.desk_timeline_bytes),
+                            )?;
+                        }
+                        endpoint.stream.set_nonblocking(true)?;
+                    }
                     let front = child.front.take().expect("serving Front");
                     let poll = timing.poll;
                     if let Err(why) = ingress.attach(
@@ -465,7 +583,7 @@ pub(crate) fn open(
                 reply => Ok(Open::Unproved(format!("unexpected open reply: {reply:?}"))),
             };
         }
-        if endpoint.closed {
+        if closed {
             return Ok(Open::Unproved("place exited without an open reply".into()));
         }
         std::thread::sleep(

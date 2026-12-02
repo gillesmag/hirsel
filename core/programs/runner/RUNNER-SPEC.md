@@ -1729,7 +1729,7 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   the Place's grants, and no application code can call it, observe it or change its answer.
   It holds a `store.Reader` on the Place's open store and the Snapshots the head pins for it.
   It holds no `Tx` and no `Db`.
-- **Ingress.** There is one: `Desk(group, incarnation, pin, frame)` on the host's operator
+- **Ingress.** Production hosts have one: `Desk(group, incarnation, pin, frame)` on the host's operator
   socket (operator Ask 24, [launch.md](../../../docs/spec/launch.md) "The operator socket"),
   which `--state DIR` and `--context NAME` both reach. The host sends the Place
   `HostDesk(ask, asker, pin, frame)` (`HostCommand` tag 9) and relays its
@@ -1739,9 +1739,11 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   operator socket, so no Caller of the Place reaches the service. The Fleet link endpoint
   relays the network's requests, so it is not the operator: it connects to the host's Fleet
   link listener (launch.md "The Fleet link listener"), which answers a `Desk` frame
-  `Error(Denied)` and sends no Place a `HostDesk`. `hirsel dev` runs its Places without an
-  operator socket, so a dev session has no desk ingress and its store is read as a Directory
-  source.
+  `Error(Denied)` and sends no Place a `HostDesk`. A local `hirsel dev` session also exposes
+  a UID-checked desk ingress on its control socket (`dev[:DIR]` source in `hirsel store
+  rows|inspect|stats`) that relays `HostDeskAt(ask, DeskOperator, pin, target, frame)`
+  (`HostCommand` tag 11) directly to the serving dev Place under the same operator authority
+  and credential/reserved-table redaction.
 - **Authority (D2).** The asker is `DeskOperator` or `DeskCaller(Caller)`. The host stamps
   `DeskOperator` on a frame from its operator socket, whose listener admits only the
   operator's UID before it decodes a frame. That is the authority `hirsel store backup`
@@ -1774,9 +1776,15 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   refuses every pin, which turns the served source off for that Place. The read and the
   reply are charged to the host-control task's limit, so the desk takes no byte from the
   head's or a call's limit.
-- **Timeline.** A production host pins nothing but leased pins and keeps no timeline. The
-  `hirsel dev` session timeline within `desk.timeline_bytes` is specified, not built: a dev
-  session has no desk ingress to read it through.
+- **Timeline.** A production host pins nothing but leased pins and retains zero timeline
+  (never sends `HostDeskTimeline`; `version:` / `at:` targets refuse `NoArchive`). On
+  `hirsel dev`, when [`host.dev.desk.timeline_bytes`](../../../docs/launch-settings.md#host-dev-desk-timeline-bytes)
+  is nonzero (default 16 MiB), the dev launcher sends `HostDeskTimeline(budget)` (`HostCommand`
+  tag 10) after `HostStoreAccepted`; the head then records a `Snapshot` per committed version
+  and evicts oldest entries first so retained bytes never exceed `budget`. Historical
+  `--at version:BRANCH,V` and `--at at:BRANCH,MS` queries over the dev desk ingress resolve
+  against retained timeline snapshots (refusing evicted boundaries with `BelowFloor`/`Past`)
+  and lease a normal desk pin at that snapshot.
 - **Log.** `note` is `DeskNote(collection, plan, rows, read_bytes, refused)`: the frame's
   collection name, empty when it is longer than 128 bytes or the frame names none, the plan
   (`Catalog`, `Get`, `Page`, `Count`, `ChangesPage` or `Stats`, or none for a frame refused
@@ -1795,7 +1803,12 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   `runner_desk_reads_no_credential` (L-D8, and the reserved refusal) and
   `runner_desk_pages_alike` (E-L3: the rows and their order are the same at every page
   size; E-L7: a 10,000-row scan is at most 11 frames and 5,000 keys are 5 `Get` frames at
-  the default bounds). `host_desk_answers_only_the_operator_socket` (platform, L-D12): a
+  the default bounds), `runner_desk_dev_timeline_commits_and_eviction` (dev session timeline
+  retains commits within `timeline_bytes`, answers historical `version:`/`at:` frames, evicts
+  oldest entries cleanly on overflow, and redacts credentials/reserved tables on historical
+  reads) and `runner_desk_production_retains_zero_timeline` (production `head_desk_of` retains
+  zero timeline entries across commits and refuses historical targets `NoArchive`).
+  `host_desk_answers_only_the_operator_socket` (platform, L-D12): a
   `Desk` frame on the Fleet link listener is `Denied` and reaches no Place.
   `desk_pin_reads_its_snapshot` (Store, L-D9): pages of one pin are one Snapshot's rows
   under a concurrent writer, and a pin ends at its lease, its age and `pins_max`.

@@ -434,6 +434,15 @@ pub const DEV_READY: Number = Number {
     effect: "Bounds the wait for a Place open reply. Only the expected reply proves readiness.",
     ..PLACE_TIMEOUT
 };
+pub const DEV_DESK_TIMELINE_BYTES: Number = Number {
+    key: "host.dev.desk.timeline_bytes",
+    unit: "bytes",
+    min: 0,
+    max: 1 << 30,
+    default: Some(16 << 20),
+    omitted: "",
+    effect: "Bounds the bytes retained by a hirsel dev Place's in-memory session timeline across commits. Oldest entries evict first so retained bytes never exceed the bound. Zero disables the dev timeline; production hosts always retain zero timeline.",
+};
 pub const RESIDENT_IDLE: Number = Number {
     key: "host.compiler.resident.idle_exit",
     default: Some(600),
@@ -693,6 +702,7 @@ pub const NUMERIC: &[Number] = &[
     DEV_POLL,
     DEV_STOP_GRACE,
     DEV_READY,
+    DEV_DESK_TIMELINE_BYTES,
     MODULE_CPU,
     MODULE_MEMORY,
     MODULE_WALL,

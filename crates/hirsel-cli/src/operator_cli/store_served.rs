@@ -118,6 +118,40 @@ pub(crate) fn run(
     if name.is_empty() {
         return Err("expected group:NAME[@INCARNATION]".into());
     }
+    run_helper(argv, |pin, body| {
+        match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
+            Ok(Answer::Desk(group, answered, reply)) => {
+                if let Host::Context(target, _) = &host
+                    && let Err(failure) = target.check_group(&group)
+                {
+                    return Err(Stop(format!("refused: {failure}"), 1));
+                }
+                Ok((answered, reply))
+            }
+            Ok(Answer::Error(_, detail)) => Err(Stop(format!("refused: {detail}"), 1)),
+            Ok(other) => Err(Stop(format!("unexpected reply {other:?}"), 1)),
+            Err(stop) => Err(stop),
+        }
+    })
+}
+
+/// Runs `argv` (a `served-` verb and its arguments) against a live `hirsel dev` session's
+/// serving Place over its local UID-checked dev desk ingress.
+pub(crate) fn run_dev(
+    directory: &str,
+    target: crate::launcher::session::DeskTarget,
+    argv: &[String],
+) -> Result<i32, Error> {
+    run_helper(argv, |pin, body| {
+        crate::request::launch::dev::control::desk_exchange(directory, pin, target, &body)
+            .map_err(|(why, code)| Stop(why, code))
+    })
+}
+
+fn run_helper(
+    argv: &[String],
+    mut exchange: impl FnMut(u64, Vec<u8>) -> Result<(u64, Vec<u8>), Stop>,
+) -> Result<i32, Error> {
     let slot = empty_slot()?;
     let mut child = store_process::desk_command(&slot)?
         .args(argv)
@@ -145,25 +179,12 @@ pub(crate) fn run(
         match header[0] {
             RECORD_TEXT => io::stdout().write_all(&body)?,
             RECORD_ASK => {
-                let reply = match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
-                    Ok(Answer::Desk(group, answered, reply)) => {
-                        if let Host::Context(target, _) = &host
-                            && let Err(failure) = target.check_group(&group)
-                        {
-                            stopped = Some(Stop(format!("refused: {failure}"), 1));
-                            break;
-                        }
+                let reply = match exchange(pin, body) {
+                    Ok((answered, reply)) => {
                         if answered != 0 {
                             pin = answered;
                         }
                         reply
-                    }
-                    Ok(Answer::Error(_, detail)) => {
-                        stopped = Some(Stop(format!("refused: {detail}"), 1));
-                        break;
-                    }
-                    Ok(other) => {
-                        return Err(format!("hirsel store: unexpected reply {other:?}").into());
                     }
                     Err(stop) => {
                         stopped = Some(stop);
@@ -185,7 +206,10 @@ pub(crate) fn run(
     drop(from_helper);
     let status = child.wait()?;
     match stopped {
-        Some(Stop(why, code)) => refused(&why, code),
+        Some(Stop(why, code)) => {
+            eprintln!("hirsel store: {why}");
+            Ok(code)
+        }
         None => Ok(status.code().unwrap_or(1)),
     }
 }

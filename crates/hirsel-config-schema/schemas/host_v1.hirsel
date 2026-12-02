@@ -197,6 +197,11 @@ pub type DevSettings {
     poll: Option[u64],
     stop_grace: Option[u64],
     ready: Option[u64],
+    desk: Option[DevDeskSettings],
+}
+
+pub type DevDeskSettings {
+    timeline_bytes: Option[u64],
 }
 
 pub type ResidentSession {

@@ -132,6 +132,33 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         tail.extend(collection);
         tail.extend(flags);
     }
+    if source == "dev" || source.starts_with("dev:") {
+        if verb == "diff" || paired.is_some() || state.is_some() || context.is_some() {
+            return Err(misuse());
+        }
+        let dir = source
+            .strip_prefix("dev:")
+            .filter(|s| !s.is_empty())
+            .unwrap_or(".");
+        let target = match selectors[0][0].as_str() {
+            "latest" => crate::launcher::session::DeskTarget::Latest,
+            "version" => crate::launcher::session::DeskTarget::Version(
+                selectors[0][1].parse().map_err(|_| misuse())?,
+                selectors[0][2].parse().map_err(|_| misuse())?,
+            ),
+            "at" => crate::launcher::session::DeskTarget::At(
+                selectors[0][1].parse().map_err(|_| misuse())?,
+                selectors[0][2].parse().map_err(|_| misuse())?,
+            ),
+            _ => {
+                eprintln!("hirsel store: refused: NoArchive");
+                return Ok(1);
+            }
+        };
+        let mut argv = vec![format!("served-{verb}")];
+        argv.extend(tail);
+        return super::store_served::run_dev(dir, target, &argv);
+    }
     if let Some(written) = source.strip_prefix("group:") {
         // A served source has no archive and no second boundary.
         if verb == "diff" || paired.is_some() {

@@ -372,11 +372,13 @@ impl Supervisor<'_> {
             );
         }
         let pid = child.pid();
+        let desk_endpoint = proof.is_some().then(|| child.endpoint());
         self.active = Some(Serving {
             image,
             child,
             proof,
         });
+        self.control.set_desk(desk_endpoint);
         self.control.active(Some(image_ref_json(
             self.active.as_ref().unwrap().image.reference,
         )));
@@ -456,6 +458,7 @@ impl Supervisor<'_> {
 
     fn stop_place(&mut self) {
         self.current.lock().unwrap().publish(None);
+        self.control.set_desk(None);
         self.control.active(None);
         drop(self.active.take());
     }
