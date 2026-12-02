@@ -9,13 +9,33 @@ import tempfile
 
 CORPUS = Path(__file__).with_name("reference.json")
 CORPUS_DIR = Path(__file__).with_name("corpus")
-CORPUS_FILES = ("api.json", "prose.md", "source.txt")
+CORPUS_FILES = ("api.json", "prose.txt", "source.txt")
 # Reference-decoded frames produced by std.zstd.encode and verified with zstd 1.5.7 -d on bazelbox-03.
 ENCODED_FIXTURES = (
     (0, 1, "fixture-l1.zst"),
     (1, 3, "fixture-l3.zst"),
     (2, 9, "fixture-l9.zst"),
     (1, 19, "fixture-l19.zst"),
+)
+# Upstream facebook/zstd (a0f279f, BSD-3-Clause) tests/golden-{compression,decompression,decompression-errors}.
+GOLDEN_DIR = Path(__file__).with_name("golden")
+GOLDEN_COMPRESSION = (
+    "http",
+    "huffman-compressed-larger",
+    "large-literal-and-match-lengths",
+    "PR-3517-block-splitter-corruption-test",
+)
+# Decoded byte lengths and SHA-256 hashes measured with zstd 1.5.7 -d on bazelbox-03.
+GOLDEN_DECOMPRESSION = (
+    ("block-128k.zst", 131068, "672003418993584239ec5c79232de911699178ad820cd3ca9779abbfe7f7ba7d"),
+    ("empty-block.zst", 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    ("rle-first-block.zst", 1048576, "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"),
+    ("zeroSeq_2B.zst", 13, "03ba204e50d126e4674c005e04d82e84c21366780af1f43bd54a37816b6ab340"),
+)
+GOLDEN_DECOMPRESSION_ERRORS = (
+    "off0.bin.zst",
+    "truncated_huff_state.zst",
+    "zeroSeq_extraneous.zst",
 )
 
 
@@ -119,6 +139,27 @@ def emit():
         for at in range(0, len(raw), 4096):
             print(f"    list.append(mut {name}, {bytes_literal(raw[at:at + 4096])})")
         print(f"    list.push(mut items, ({corpus_idx}u64, {level}u8, take {name}))")
+    print("    take items\n}")
+    print("fn golden_compression() -> List[Bytes] {")
+    print("    let mut items: List[Bytes] = list.new()")
+    for idx, filename in enumerate(GOLDEN_COMPRESSION):
+        emit_chunked_bytes((GOLDEN_DIR / "compression" / filename).read_bytes(), f"gc_{idx}")
+    print("    take items\n}")
+    print("fn golden_decompression() -> List[(u64, String, Bytes)] {")
+    print("    let mut items: List[(u64, String, Bytes)] = list.new()")
+    for idx, (filename, dec_len, sha) in enumerate(GOLDEN_DECOMPRESSION):
+        raw = (GOLDEN_DIR / "decompression" / filename).read_bytes()
+        name = f"gd_{idx}"
+        print(f"    let mut {name}: Bytes = list.with_capacity({len(raw)})")
+        for at in range(0, len(raw), 4096):
+            print(f"    list.append(mut {name}, {bytes_literal(raw[at:at + 4096])})")
+        print(f'    list.push(mut items, ({dec_len}u64, string.from("{sha}"), take {name}))')
+    print("    take items\n}")
+    print("fn golden_decompression_errors() -> List[Bytes] {")
+    print("    let mut items: List[Bytes] = list.new()")
+    for filename in GOLDEN_DECOMPRESSION_ERRORS:
+        raw = (GOLDEN_DIR / "decompression-errors" / filename).read_bytes()
+        print(f"    list.push(mut items, {bytes_literal(raw)})")
     print("    take items\n}")
 
 

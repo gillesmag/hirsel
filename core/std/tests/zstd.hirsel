@@ -156,24 +156,50 @@ fn refunds(input: Bytes) -> bool {
     })
 }
 
-// libzstd's golden decompression errors and predecessor SEM-3 RFC 8878 cases.
+// facebook/zstd (a0f279f) tests/golden-decompression-errors/*, tests/invalidDictionaries.c,
+// and RFC 8878 entropy/block-header refusal vectors.
 fn entropy_edges() -> bool {
-    let off0 = b"(\xb5/\xfd\x00\x00E\x00\x00\x08\x00\x02\x00/C\x0b\xae"
-    let huff = b"(\xb5/\xfd\x00\x00U\x00\x00r\x80\x01\x04 ~\x1f\x02\xaa\x00"
-    let extra = b"(\xb5/\xfd\x00\x00\x95\x00\x00hHello World!\x0a\x80\x00\x00\x00"
+    let golden_errors = golden_decompression_errors()
+    if list.len(golden_errors) != 3 {
+        return false
+    }
+    for bad in golden_errors {
+        if !is_error(bad, 1024, 1024, Corrupt()) {
+            return false
+        }
+    }
+    // facebook/zstd tests/invalidDictionaries.c::invalidRepCode (repeat offset 0 in formatted dict).
+    let invalid_rep_dict =
+        b"\x37\xa4\x30\xec\x2a\x00\x00\x00\x39\x10\xc0\xc2\xa6\x00\x0c\x30\xc0\x00\x03\x0c\x30\x20\x72\xf8\xb4\x6d\x4b\x9f\xfc\x97\x29\x49\xb2\xdf\x4b\x29\x7d\x4a\xfc\x83\x18\x22\x75\x23\x24\x44\x4d\x02\xb7\x97\x96\xf6\xcb\xd1\xcf\xe8\x22\xea\x27\x36\xb7\x2c\x40\x46\x01\x08\x23\x01\x00\x00\x06\x1e\x3c\x83\x81\xd6\x18\xd4\x12\x3a\x04\x00\x80\x03\x08\x0e\x12\x1c\x12\x11\x0d\x0e\x0a\x0b\x0a\x09\x10\x0c\x09\x05\x04\x03\x06\x06\x06\x02\x00\x03\x00\x00\x02\x02\x00\x04\x06\x03\x06\x08\x24\x6b\x0d\x01\x10\x04\x81\x07\x00\x00\x04\xb9\x58\x18\x06\x59\x92\x43\xce\x28\xa5\x08\x88\xc0\x80\x88\x8c\x00\x01\x00\x00\x00\x00\x00\x04\x00\x00\x00\x08\x00\x00\x00"
+    let bad_dict = match zstd.dictionary(invalid_rep_dict) {
+        Error(Data(Corrupt())) => true,
+        _ => false,
+    }
     let endless =
         b"\x28\xb5\x2f\xfd\x00\x00\x5d\x00\x00\x12\xc0\x01\x05\x10\xf8\x01\x00\x04\x02\x00"
+    // Reserved block type (kind=3), missing repeat FSE table, reserved sequence mode bits,
+    // and unexpected dictionary ID without a dictionary.
+    let reserved_block = b"\x28\xb5\x2f\xfd\x20\x10\x07\x00\x00"
+    let repeat_missing = b"\x28\xb5\x2f\xfd\x20\x10\x2d\x00\x00\x08a\x01\xc0\x80"
+    let seq_reserved = b"\x28\xb5\x2f\xfd\x20\x10\x2d\x00\x00\x08a\x01\x03\x80"
+    let dict_id_missing = b"\x28\xb5\x2f\xfd\x21\x07\x00\x01\x00\x00"
     let single_symbol =
         b"\x28\xb5\x2f\xfd\x00\x00\x6d\x00\x00\x08\x61\x01\xa8\x10\xf8\x01\xf0\x03\xf0\x03\x00\x80"
     let mut actual: Bytes = list.new()
     result.unwrap(zstd.decode(mut actual, single_symbol, 4, 1024))
     let original = string.as_bytes("aaaa")
-    actual == original && same_outputs(single_symbol, original, 1024, true) && is_error(off0, 1024,
-        1024, Corrupt()) && is_error(huff, 1024, 1024, Corrupt()) && is_error(extra, 1024, 1024,
-        Corrupt()) && is_error(endless, 1024, 1024, Corrupt())
+    bad_dict && actual == original && same_outputs(single_symbol, original, 1024, true) && is_error(
+        endless, 1024, 1024, Corrupt()) && is_error(reserved_block, 1024, 1024, Corrupt()) &&
+        is_error(repeat_missing, 1024, 1024, Corrupt()) && is_error(seq_reserved, 1024, 1024,
+        ReservedBit()) && is_error(dict_id_missing, 1024, 1024, Corrupt())
 }
 
-// RFC 8878 framing, including vectors carried over from SEM-3-zstd-bounds-run.
+// RFC 8878 framing and 16+ decode refusal classes (including all upstream golden errors).
+// Hirsel-is-stricter divergences preserved and asserted here:
+// - Explicit max_output (TooLarge) and max_window (WindowTooLarge) caps.
+// - Sticky decoder error state (later decode_step calls repeat the first error).
+// - bound bytes refund on decode failure, and output sink left at entry length.
+// - Trailing non-frame bytes refused with TrailingData(offset) rather than silently ignored.
 // expect: run hostile_decode() = true
 fn hostile_decode() -> bool {
     let frame = b"\x28\xb5\x2f\xfd\x24\x05\x29\x00\x00hello\xa3\x6d\x9f\x88"
@@ -206,29 +232,151 @@ fn hostile_decode() -> bool {
         short_block, 1024, 1024, Truncated())
 }
 
-// Every level writes a checksummed frame that decodes to its original bytes.
-// expect: run encode_roundtrip() = true
-fn encode_roundtrip() -> bool {
-    let items = inputs()
-    for input in items {
-        let n = list.len(input)
-        for level in 1u8 .. 20 {
-            let mut output: Bytes = list.new()
-            zstd.encode(mut output, input, level)
-            let mut decoded: Bytes = list.new()
-            result.unwrap(zstd.decode(mut decoded, output, n, 8388608))
-            if decoded != input {
+fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
+    let alphabet = string.as_bytes("0123456789abcdef")
+    let expected = string.as_bytes(hex)
+    for i in 0u64 .. 32u64 {
+        if alphabet[int.widen(d[i] >> 4)] != expected[i * 2] || alphabet[int.widen(d[i] & 15)] !=
+            expected[i * 2 + 1] {
+            return false
+        }
+    }
+    true
+}
+
+// Independent RFC 8878 §3.1.1 frame & block-header walker returning block types
+// (0 = Raw, 1 = RLE, 2 = Compressed). Returns empty list if framing is invalid.
+fn frame_block_kinds(wire: Bytes) -> List[u64] {
+    let n = list.len(wire)
+    let mut kinds: List[u64] = list.new()
+    if n < 5 {
+        return take kinds
+    }
+    let magic: u32 = list.word_le(wire, 0)
+    if magic != 0xfd2fb528 {
+        return take kinds
+    }
+    let fhd: u64 = int.widen(wire[4])
+    let single = (fhd & 32) != 0
+    let checksum = (fhd & 4) != 0
+    let did_flag = fhd & 3
+    let did_size = if did_flag == 3 {
+        4u64
+    } else {
+        did_flag
+    }
+    let fcs_flag = fhd >> 6
+    let fcs_size = if fcs_flag == 0 && !single {
+        0u64
+    } else {
+        1u64 << fcs_flag
+    }
+    let mut pos: u64 = 5 + (if single {
+        0u64
+    } else {
+        1u64
+    }) + did_size + fcs_size
+    if pos > n {
+        return take kinds
+    }
+    let mut done = false
+    while !done {
+        if pos + 3 > n {
+            list.clear(mut kinds)
+            return take kinds
+        }
+        let b0: u64 = int.widen(wire[pos])
+        let b1: u64 = int.widen(wire[pos + 1])
+        let b2: u64 = int.widen(wire[pos + 2])
+        let hdr = b0 | (b1 << 8) | (b2 << 16)
+        pos += 3
+        done = (hdr & 1) != 0
+        let kind = (hdr >> 1) & 3
+        let size = hdr >> 3
+        list.push(mut kinds, kind)
+        let payload_len = if kind == 1 {
+            1u64
+        } else {
+            size
+        }
+        if pos + payload_len > n {
+            list.clear(mut kinds)
+            return take kinds
+        }
+        pos += payload_len
+    }
+    if checksum {
+        pos += 4
+    }
+    if pos != n {
+        list.clear(mut kinds)
+    }
+    take kinds
+}
+
+// Upstream facebook/zstd (a0f279f) tests/golden-decompression/*.zst:
+// block-128k.zst, empty-block.zst, rle-first-block.zst, zeroSeq_2B.zst.
+// Expected decoded lengths & SHA-256 hashes come from reference zstd 1.5.7 -d on bazelbox-03.
+// Hirsel-is-stricter divergence: rle-first-block.zst (1 MiB RLE) refuses TooLarge when
+// max_output < 1048576.
+// expect: run golden_decompression_law() = true
+fn golden_decompression_law() -> bool {
+    let cases = golden_decompression()
+    if list.len(cases) != 4 {
+        return false
+    }
+    for row in cases {
+        let (want_len, want_sha, wire) = row
+        let mut decoded: Bytes = list.new()
+        result.unwrap(zstd.decode(mut decoded, wire, want_len, 8388608))
+        if list.len(decoded) != want_len || !sha256_matches(sha256.hash(decoded), want_sha) {
+            return false
+        }
+        if want_len <= 1024 {
+            if !same_outputs(wire, decoded, 8388608, true) || !starved_outputs(wire, decoded,
+                8388608) {
+                return false
+            }
+        } else if want_len == 1048576 {
+            // Hirsel divergence: explicit max_output cap refuses 1 MiB RLE expansion before emitting.
+            if !is_error(wire, want_len - 1, 8388608, TooLarge()) {
                 return false
             }
         }
     }
-    let mut rle: Bytes = list.new()
-    list.fill(mut rle, 131073, b'Z')
-    let mut multiple: Bytes = list.new()
-    zstd.encode(mut multiple, rle, 19)
-    let mut decoded: Bytes = list.new()
-    result.unwrap(zstd.decode(mut decoded, multiple, 131073, 8388608))
-    decoded == rle
+    true
+}
+
+// Upstream facebook/zstd (a0f279f) tests/golden-compression/*:
+// http (1189 B, ref zstd -3: 447 B), huffman-compressed-larger (143 B, ref: 156 B),
+// large-literal-and-match-lengths (199998 B, ref: 70106 B),
+// PR-3517-block-splitter-corruption-test (262144 B, ref: 191579 B).
+// expect: run golden_compression_law() = true
+fn golden_compression_law() -> bool {
+    let cases = golden_compression()
+    if list.len(cases) != 4 {
+        return false
+    }
+    let ref_l3: Inline[u64, 4] =[447, 156, 70106, 191579]
+    let levels: Inline[u8, 4] =[1, 3, 9, 19]
+    for i in 0u64 .. 4 {
+        let data = cases[i]
+        let n = list.len(data)
+        for li in 0u64 .. 4 {
+            let mut packed: Bytes = list.new()
+            zstd.encode(mut packed, data, levels[li])
+            let sz = list.len(packed)
+            if levels[li] == 3 && sz * 100 > ref_l3[i] * 115 {
+                return false
+            }
+            let mut decoded: Bytes = list.new()
+            result.unwrap(zstd.decode(mut decoded, packed, n, 8388608))
+            if decoded != data {
+                return false
+            }
+        }
+    }
+    true
 }
 
 fn stream_encode_uneven(data: Bytes, level: u8) -> Bytes {
@@ -312,11 +460,14 @@ fn encode_corpus_roundtrip() -> bool {
     true
 }
 
-// Compression ratio law: catches silent degradation to raw blocks and level regressions.
+// Compression ratio & block-type law: catches silent degradation to raw/RLE blocks and level
+// regressions.
 // Reference zstd 1.5.7 CLI (`zstd -3 -c <file> | wc -c` on bazelbox-03):
 //   api.json (130760 B): 25557 B
-//   prose.md (43226 B): 15731 B
-//   source.hirsel (135947 B): 32360 B
+//   prose.txt (43226 B): 15731 B
+//   source.txt (135947 B): 32360 B
+// Also asserts that 4 KiB English and JSON inputs at levels 1, 6 and 19 emit Compressed blocks
+// (kind = 2, not Raw = 0 or RLE = 1), and that a 131,073-byte uniform input emits RLE blocks.
 // expect: run encode_ratio() = true
 fn encode_ratio() -> bool {
     let files = corpus()
@@ -345,7 +496,48 @@ fn encode_ratio() -> bool {
             }
         }
     }
-    totals[0] >= totals[1] && totals[1] >= totals[2] && totals[2] >= totals[3]
+    if !(totals[0] >= totals[1] && totals[1] >= totals[2] && totals[2] >= totals[3]) {
+        return false
+    }
+    // 4 KiB JSON (api.json) and 4 KiB English (prose.md) at levels 1, 6, 19 must emit
+    // Compressed blocks (kind == 2) rather than Raw (0) or RLE (1), compress well below
+    // raw size (<= 1.15x reference zstd -1 on each 4 KiB slice), and round-trip.
+    let block_levels: Inline[u8, 3] =[1, 6, 19]
+    let slice_max: Inline[u64, 2] =[1450, 2434]
+    for ci in 0u64 .. 2 {
+        let sample = list.slice(files[ci], 0, 4096)
+        for li in 0u64 .. 3 {
+            let mut packed: Bytes = list.new()
+            zstd.encode(mut packed, sample, block_levels[li])
+            let kinds = frame_block_kinds(packed)
+            if list.len(kinds) == 0 || list.len(packed) > slice_max[ci] {
+                return false
+            }
+            for k in kinds {
+                if k != 2 {
+                    return false
+                }
+            }
+            let mut decoded: Bytes = list.new()
+            result.unwrap(zstd.decode(mut decoded, packed, 4096, 8388608))
+            if decoded != sample {
+                return false
+            }
+        }
+    }
+    // Multi-block uniform input (131,073 'Z' bytes) must emit an RLE block (kind == 1) for the
+    // 128 KiB block and stay < 64 B overall.
+    let mut rle: Bytes = list.new()
+    list.fill(mut rle, 131073, b'Z')
+    let mut packed_rle: Bytes = list.new()
+    zstd.encode(mut packed_rle, rle, 19)
+    let rle_kinds = frame_block_kinds(packed_rle)
+    if list.len(packed_rle) >= 64 || list.len(rle_kinds) != 2 || rle_kinds[0] != 1 {
+        return false
+    }
+    let mut dec_rle: Bytes = list.new()
+    result.unwrap(zstd.decode(mut dec_rle, packed_rle, 131073, 8388608))
+    dec_rle == rle
 }
 
 // Bound law: catches uncompressed-block fallback regressions or frame overhead bloat.
