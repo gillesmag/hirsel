@@ -15,9 +15,10 @@ pub const KEY_SIGN: u8 = 4;
 pub const KEY_AEAD_SEAL: u8 = 5;
 pub const KEY_AEAD_OPEN: u8 = 6;
 pub const KEY_PUBLIC: u8 = 22;
+pub const KEY_TLS_SERVER_VERIFY: u8 = 23;
 
 pub fn is_key_mode(mode: u8) -> bool {
-    (KEY_WRAP..=KEY_AEAD_OPEN).contains(&mode) || mode == KEY_PUBLIC
+    (KEY_WRAP..=KEY_AEAD_OPEN).contains(&mode) || matches!(mode, KEY_PUBLIC | KEY_TLS_SERVER_VERIFY)
 }
 
 /// `KeyError` as an outcome's error tag: the case index plus one.
@@ -43,6 +44,12 @@ pub enum KeyOp<'a> {
         /// ML-DSA-65's `rnd`, drawn from a virtual Random before issue.
         drawn: Option<[u8; 32]>,
         msg: &'a [u8],
+    },
+    TlsServerVerify {
+        alg: SignAlg,
+        random: u64,
+        source: SigningRandom,
+        hash: &'a [u8],
     },
     Aead {
         alg: AeadAlg,
@@ -109,6 +116,9 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 msg,
                 ..
             } => key_wrap::sign(*alg, key, msg, *source, *drawn),
+            KeyOp::TlsServerVerify {
+                alg, source, hash, ..
+            } => key_wrap::sign_tls_server_verify(*alg, key, hash, *source),
             KeyOp::Public(alg) => hirsel_core_net::sign_key::public_key(*alg, key),
             KeyOp::Aead {
                 alg,
@@ -435,6 +445,69 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
             },
         };
         key_op(context, &args, KEY_SIGN, out, site)
+    }
+}
+
+/// `secret.sign_tls_server_verify`: sign RFC 8446 §4.4.3 server CertificateVerify
+/// content for a 32- or 48-byte TLS 1.3 transcript `hash` under a `tls_serve` key.
+/// # Safety
+/// The key is live, `hash` is pinned and `out` is a pinned exclusive carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_secret_sign_tls_server_verify(
+    context: *mut Context,
+    key: u64,
+    alg: u64,
+    random: u64,
+    hash: *const Buffer,
+    out: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        hirsel_rt_kernel::process::deny_describe_capability(context);
+        let key = resolve(context, key);
+        let Some(alg) = SignAlg::from_case(alg) else {
+            hirsel_rt_kernel::run_stop::stop_static(b"SignAlg")
+        };
+        if !key.policy.uses().permits(SecretUse::TLS_SERVE) {
+            return key_error(KEY_DENIED);
+        }
+        let provider = crate::entry::hirsel_core_capability_provider(context, random);
+        let source = if hirsel_rt_kernel::cell::owns(&*provider) {
+            SigningRandom::Virtual
+        } else {
+            SigningRandom::Host
+        };
+        if alg == SignAlg::P256 && source == SigningRandom::Virtual && key.origin.opaque() {
+            return key_error(KEY_DENIED);
+        }
+        let hash_bytes = crate::tls::bytes(&*hash);
+        if !matches!(alg, SignAlg::Ed25519 | SignAlg::P256) || !matches!(hash_bytes.len(), 32 | 48)
+        {
+            return key_error(KEY_INVALID);
+        }
+        let content_len = hirsel_core_net::key_wrap::TLS_SERVER_VERIFY_PREFIX.len() as u64
+            + hash_bytes.len() as u64;
+        if !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[content_len], site) {
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
+        }
+        #[cfg(feature = "record")]
+        let random_id = if hirsel_rt_kernel::recording::owns(&*provider) {
+            (crate::entry::hirsel_core_capability_handle(context, random) as u32) as u64
+        } else {
+            random
+        };
+        #[cfg(not(feature = "record"))]
+        let random_id = random;
+        let args = KeyRequest {
+            key: &key,
+            op: KeyOp::TlsServerVerify {
+                alg,
+                random: random_id,
+                source,
+                hash: hash_bytes,
+            },
+        };
+        key_op(context, &args, KEY_TLS_SERVER_VERIFY, out, site)
     }
 }
 

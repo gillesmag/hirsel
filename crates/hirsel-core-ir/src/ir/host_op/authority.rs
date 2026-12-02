@@ -5,7 +5,9 @@ impl HostOp {
     /// Grant kinds of the authority operands (packages.md section 11).
     pub const fn authority(self) -> &'static [GrantKind] {
         match self {
-            Self::SecretSign => &[GrantKind::Secret, GrantKind::Random],
+            Self::SecretSign | Self::SecretSignTlsServerVerify => {
+                &[GrantKind::Secret, GrantKind::Random]
+            }
             Self::SendSecret
             | Self::TlsAccept
             | Self::TlsAcceptVerified

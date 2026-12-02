@@ -119,6 +119,12 @@ impl HostSigner {
             .map_err(|_| KeyFailure::Provider("secret.sign: P-256 signing: ring Unspecified"))?;
         Ok(signature.as_ref().try_into().unwrap())
     }
+
+    /// The uncompressed public point of this loaded P-256 keypair.
+    pub fn public_key(&self) -> &[u8] {
+        use ring::signature::KeyPair;
+        self.0.public_key().as_ref()
+    }
 }
 
 #[cfg(test)]

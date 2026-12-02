@@ -3086,13 +3086,17 @@ of the platform host image that the launcher starts with the one argument `ingre
 and supervises apart from the catalog host. A catalog host restart leaves it running.
 For each start the launcher creates a fresh unnamed Unix datagram pair and a fresh Unix
 stream pair and passes one end of each through that child's descriptor table only (3
-and 4), named by `HIRSEL_INGRESS=PPID:3:4`. Before any guest code runs, the runtime
-checks the variable against its parent, checks that descriptor 3 is an unnamed
-connected Unix datagram socket whose peer is its parent under its own UID, reads one
-challenge naming its own PID with a fresh 16-byte receiver number, and answers it. A
-failed check ends the process. The launcher sends no right before that answer. The
-rights are Net sockets, so only a live run of an image granted Net answers. Any other
-image leaves the challenge unanswered and receives no right.
+and 4), named by `HIRSEL_INGRESS=PPID:3:4` (or `PPID:3:4:5:6:7` when the host has public
+edge listeners: TCP 443 on 5, TCP 80 on 6, and UDP 443 on 7, in one descriptor list). Before
+any guest code runs, the runtime checks the variable against its parent, checks that
+descriptor 3 is an unnamed connected Unix datagram socket whose peer is its parent under its
+own UID, then reads one challenge naming its own PID with a fresh 16-byte receiver number.
+When public edge descriptors are named, the runtime also checks that 5 and 6 are listening
+TCP sockets and 7 is a bound, unconnected UDP socket. Every check must pass before the
+runtime answers the challenge and makes those descriptors available to the ingress, each
+once. A failed check ends the process. The launcher sends no group attachment before that
+answer. The rights are Net sockets, so only a live run of an image granted Net answers.
+Any other image leaves the challenge unanswered and receives no right.
 
 One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bit
 transfer number, with these rights in this order: a duplicate of the group's
@@ -3604,10 +3608,12 @@ client and its address, and nothing in it is specific to TURN.
 
 ### The shape: the ingress terminates, and streams get a PROXY v2 header
 
-The launcher binds one listener for 443 and one for 80 on the host's public address and
-passes a duplicate of each to the ingress with its other rights. They are **shared
-listeners**: they belong to no group, and the launcher's copies keep their backlogs across
-an ingress restart. For each connection accepted on 443 the ingress does this:
+The launcher binds one TCP listener for 443, one UDP socket for 443 (QUIC / HTTP/3), and
+one TCP listener for 80 on the host's public address and passes a duplicate of each to the
+ingress in `HIRSEL_INGRESS` (`PPID:3:4:5:6:7`) under the same rights challenge. They are
+**shared listeners**: they belong to no group, and the launcher's copies keep their backlogs
+and UDP receive queue across an ingress restart. For each connection accepted on 443 the
+ingress does this:
 
 1. It calls `tls.hello` ([TLS-9](tls.md#tls-9-server-handshake)) and reads `server_name`
    and `alpn_offers`.

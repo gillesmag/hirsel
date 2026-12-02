@@ -108,7 +108,7 @@ fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
     if let Error(_) = std.file.read(d, mut cert, "cert.der") {
         return None
     }
-    let Ok(take key) = secret.seal(take raw, "sign(p256)") else {
+    let Ok(take key) = secret.seal(take raw, "tls_serve sign(p256)") else {
         return None
     }
     let mut chain: List[Bytes] = list.new()

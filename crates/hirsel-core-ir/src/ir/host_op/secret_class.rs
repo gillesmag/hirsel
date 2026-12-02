@@ -7,6 +7,7 @@ impl HostOp {
             Self::SecretWrap
                 | Self::SecretUnwrap
                 | Self::SecretSign
+                | Self::SecretSignTlsServerVerify
                 | Self::SecretSignKey
                 | Self::SecretPublicKey
                 | Self::SecretSignKeyFromSeed

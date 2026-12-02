@@ -55,6 +55,7 @@ pub enum HostOp {
     SecretWrap = 99,
     SecretUnwrap = 100,
     SecretSign = 101,
+    SecretSignTlsServerVerify = 263,
     SecretPublicKey = 199,
     SecretSignKeyFromSeed = 201,
     SecretAeadSeal = 120,
@@ -345,6 +346,7 @@ impl HostOp {
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,
         HostOp::SecretSign,
+        HostOp::SecretSignTlsServerVerify,
         HostOp::SecretSignKey,
         HostOp::SecretPublicKey,
         HostOp::SecretSignKeyFromSeed,
@@ -694,7 +696,9 @@ impl HostOp {
             HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => {
                 (vec![V(u64_), V(p), V(p), V(u64_)], outcome)
             }
-            HostOp::SecretSign => (vec![V(u64_), V(u64_), V(u64_), V(p), V(p)], outcome),
+            HostOp::SecretSign | HostOp::SecretSignTlsServerVerify => {
+                (vec![V(u64_), V(u64_), V(u64_), V(p), V(p)], outcome)
+            }
             // key, alg, the Nonce (kind, Public carrier, Sealed secret and seq), aad, input, out
             HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
                 let mut args = vec![V(u64_), V(u64_), V(u8_), V(p), V(u64_), V(u64_)];

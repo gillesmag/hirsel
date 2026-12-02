@@ -170,6 +170,7 @@ pub(super) unsafe fn canonical(r: &Request) -> Args {
                 r.mode,
                 hirsel_rt_host::secret::key::KEY_WRAP
                     | hirsel_rt_host::secret::key::KEY_SIGN
+                    | hirsel_rt_host::secret::key::KEY_TLS_SERVER_VERIFY
                     | hirsel_rt_host::secret::key::KEY_AEAD_SEAL
                     | hirsel_rt_host::secret::key::KEY_AEAD_OPEN
                     | hirsel_rt_host::secret::key::KEY_PUBLIC

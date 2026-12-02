@@ -192,3 +192,107 @@ fn dark_key_sign_replays() {
     let scalar = hex(P256_SCALAR);
     assert!(!store.file().windows(scalar.len()).any(|s| s == scalar));
 }
+
+#[test]
+fn tls_server_verify_replays_and_confines_key() {
+    use hirsel_rt_host::secret::hirsel_core_secret_narrow;
+    let mut store = Store::default();
+    let mut h = header(REVISION);
+    h.kind = KIND_RUN;
+    let hash32 = [0x5au8; 32];
+    let mut expected_msg = vec![0x20u8; 64];
+    expected_msg.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
+    expected_msg.extend_from_slice(&hash32);
+    let mut host_point = [0; 65];
+    let mut host_sig = [0; 64];
+    for mode in [Mode::Record, Mode::Replay] {
+        in_task(mode == Mode::Record, &mut |context| {
+            // SAFETY: the root task and all carriers are pinned through each call.
+            unsafe {
+                let (provider, handle) = store.dir();
+                let dir = Inner { provider, handle };
+                let input = match mode {
+                    Mode::Record => TapeInput::Record {
+                        dir,
+                        name: b"tv",
+                        header: &h,
+                    },
+                    Mode::Replay => TapeInput::Replay(ReplayInput::open(dir, b"tv").unwrap()),
+                };
+                let (tape, _) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
+                hirsel_rt_kernel::tasks::attach_tape(tape.group());
+                let files = &mut *host_file::files(context);
+                files.secret_mac_tape = Some(tape.secret_mac());
+                let host = files.registry.grant(secret::MAC_PROVIDER, 0);
+                let mut point = [0; 65];
+                let mut public = empty(&mut point);
+                let both_use = view(b"tls_serve sign(p256)");
+                let generated =
+                    hirsel_core_secret_sign_key(context, 1, host, &both_use, &mut public, 1);
+                assert_eq!((generated.error, public.len), (IoError::OK, 65));
+                let serve_use = view(b"tls_serve");
+                let serve_key = hirsel_core_secret_narrow(context, generated.value, &serve_use, 2);
+                assert_eq!(serve_key.error, IoError::OK);
+
+                // The narrowed tls_serve key signs CertificateVerify and replays identically.
+                let mut out = [0; 64];
+                let mut sig = empty(&mut out);
+                let hash_view = view(&hash32);
+                let signed = hirsel_core_secret_sign_tls_server_verify(
+                    context,
+                    serve_key.value,
+                    1,
+                    host,
+                    &hash_view,
+                    &mut sig,
+                    3,
+                );
+                assert_eq!((signed.error, sig.len), (IoError::OK, 64));
+                assert!(hirsel_core_net::verify_p256_fixed(
+                    &point,
+                    &expected_msg,
+                    &out
+                ));
+                assert!(!hirsel_core_net::verify_p256_fixed(&point, &hash32, &out));
+                if mode == Mode::Record {
+                    host_point = point;
+                    host_sig = out;
+                } else {
+                    assert_eq!(point, host_point);
+                    assert_eq!(out, host_sig);
+                }
+
+                // The same tls_serve key cannot sign an arbitrary message via secret.sign.
+                sig.len = 0;
+                let denied_sign = hirsel_core_secret_sign(
+                    context,
+                    serve_key.value,
+                    1,
+                    host,
+                    &view(b"arbitrary"),
+                    &mut sig,
+                    4,
+                );
+                assert_eq!((denied_sign.error.tag, sig.len), (1, 0));
+
+                // Opaque P-256 tls_serve key with a virtual Random is Denied.
+                let virtual_random = hirsel_core_provide_random(context, 7, 5).value;
+                sig.len = 0;
+                let denied_virtual = hirsel_core_secret_sign_tls_server_verify(
+                    context,
+                    serve_key.value,
+                    1,
+                    virtual_random,
+                    &hash_view,
+                    &mut sig,
+                    6,
+                );
+                assert_eq!((denied_virtual.error.tag, sig.len), (1, 0));
+
+                hirsel_core_secret_drop(context, serve_key.value);
+                hirsel_core_secret_drop(context, generated.value);
+                tape.end(&Ending::returned(&[])).unwrap();
+            }
+        });
+    }
+}

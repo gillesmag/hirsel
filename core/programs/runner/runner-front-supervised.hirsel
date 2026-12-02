@@ -1,6 +1,6 @@
 // Module runner (supervised ingress): the launcher's ingress Execution (docs/spec/launch.md
 // "Ingress rights"). The launcher keeps every group listener and sends a duplicate, with the
-// Front end of one serving child's stream, under a single-use transfer number. The four
+// Front end of one serving child's stream, under a single-use transfer number. These
 // getters bind only in the toolchain Runner and are absent from every loadable Place.
 fn ingress_session() -> Option[Socket] {
     None
@@ -14,9 +14,17 @@ fn ingress_place(transfer: u64) -> Option[Socket] {
     None
 }
 
-// The host's shared listener for 443 (`port` 0) or 80 (`port` 1), when the launcher
+// The host's shared TCP listener for 443 (`port` 0) or 80 (`port` 1), when the launcher
 // bound them (docs/spec/launch.md "The Front terminates public TLS"). Each is given once.
+// Returns None when no public edge is configured or the listener was already taken.
 fn ingress_edge(port: u64) -> Option[Listener] {
+    None
+}
+
+// The host's shared UDP 443 socket for QUIC / HTTP/3, bound alongside the TCP edge
+// listeners in `HIRSEL_INGRESS` (docs/spec/launch.md "The Front terminates public TLS").
+// Startup-only and given once; returns None when no UDP edge is configured or already taken.
+fn ingress_edge_udp() -> Option[UdpSocket] {
     None
 }
 
@@ -292,6 +300,8 @@ pub fn serve_ingress_with(tasks: Tasks, clock: Clock, n: Net, r: Random,
     let mut edge: Option[Edge] = None
     let mut pending_edge: Option[(Option[Listener], Listener)] = None
     let mut routes_serial = 0u64
+    // Hold the public UDP right in the ingress; the HTTP/3 endpoint will drive it.
+    let _edge_quic = ingress_edge_udp()
     if let Some(take http) = ingress_edge(1u64) {
         edge = Some(front_edge(take certs))
         pending_edge = Some((ingress_edge(0u64), take http))

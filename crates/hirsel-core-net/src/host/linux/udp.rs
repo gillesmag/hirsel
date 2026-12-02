@@ -2,7 +2,7 @@
 //! (`UDP_GRO`), and path-MTU probing that sets DF without trusting the cache.
 use std::{
     io,
-    os::fd::{FromRawFd, OwnedFd, RawFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
 };
 
 /// One message of a batch, with the byte count the kernel reports.
@@ -40,14 +40,13 @@ pub(crate) fn socket(
     })?;
     // SAFETY: the successful socket call transferred its ownership.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let option = |level, name, value| super::super::set_option(&fd, level, name, value);
     let set_buffer = |name, requested: u32| -> io::Result<()> {
         if requested == 0 {
             return Ok(());
         }
         let value =
             i32::try_from(requested).map_err(|_| io::Error::from_raw_os_error(libc::ENOBUFS))?;
-        option(libc::SOL_SOCKET, name, value)?;
+        super::super::set_option(&fd, libc::SOL_SOCKET, name, value)?;
         let actual = super::super::get_option(&fd, libc::SOL_SOCKET, name)?;
         if actual < 0 || (actual as u64) < u64::from(requested) * 2 {
             return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
@@ -57,7 +56,26 @@ pub(crate) fn socket(
     set_buffer(libc::SO_RCVBUF, recv_bytes)?;
     set_buffer(libc::SO_SNDBUF, send_bytes)?;
     if v6 {
-        option(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
+        super::super::set_option(&fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
+    }
+    configure(&fd, v6, coalesce)?;
+    Ok(fd)
+}
+
+/// Apply ECN, DF, optional GRO, close-on-exec and nonblocking mode to a UDP socket.
+pub(crate) fn configure(fd: &OwnedFd, v6: bool, coalesce: bool) -> io::Result<()> {
+    // SAFETY: integer fcntl requests on the owned descriptor.
+    unsafe {
+        super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))?;
+        let flags = super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_GETFL))?;
+        super::super::checked(libc::fcntl(
+            fd.as_raw_fd(),
+            libc::F_SETFL,
+            flags | libc::O_NONBLOCK,
+        ))?;
+    }
+    let option = |level, name, value| super::super::set_option(fd, level, name, value);
+    if v6 {
         option(libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS, 1)?;
         option(
             libc::IPPROTO_IPV6,
@@ -75,7 +93,7 @@ pub(crate) fn socket(
     if coalesce {
         option(libc::SOL_UDP, libc::UDP_GRO, 1)?;
     }
-    Ok(fd)
+    Ok(())
 }
 
 /// Linux addresses carry no length byte.

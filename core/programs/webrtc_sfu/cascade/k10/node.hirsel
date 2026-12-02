@@ -100,7 +100,7 @@ fn load_identity(dir: Dir) -> quic.handshake.Identity waits {
     result.unwrap(std.file.read(dir, mut cert, "cert.der"))
     let mut key_bytes: Bytes = list.new()
     result.unwrap(std.file.read(dir, mut key_bytes, "key.der"))
-    let key = result.unwrap(secret.seal(take key_bytes, "sign(p256)"))
+    let key = result.unwrap(secret.seal(take key_bytes, "tls_serve sign(p256)"))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take cert)
     Identity(chain: take chain, key: take key, alg: P256)

@@ -479,7 +479,7 @@ most once:
 | Use | Permits |
 | --- | --- |
 | `tls_send(<patterns>)` | `tls.send_secret` and `secret.scram_sha256` on a stream whose verified name one of the comma-separated TLS-3 patterns covers |
-| `tls_serve` | `tls.accept` with the secret as the server's private key ([TLS-9](#tls-9-server-handshake)) |
+| `tls_serve` | `tls.accept`, `tls.accept_verified`, and `secret.sign_tls_server_verify` with the secret as the server's private key ([TLS-9](#tls-9-server-handshake)) |
 | `mac` | the MAC signing and verification sinks below |
 | `verify` | the MAC verification sinks below |
 | `kdf` | `secret.derive_hmac_sha256`, `secret.derive_hkdf_sha256` and `secret.derive_argon2id` with the secret as parent (the derivation sinks, below) |
@@ -2786,8 +2786,36 @@ and P-256 a `sign(<alg>)` holder can already make every signature a TLS 1.3 serv
 For RSA it cannot, because `sign(rs256)` is PKCS#1 v1.5 and TLS 1.3 signs with PSS; there
 the pairing adds PSS signatures over the content below and nothing else. In each case a
 `tls_serve` holder obtains signatures only over RFC 8446 §4.4.3's server
-CertificateVerify content, which binds the provider's random and key share.
-The holder cannot choose arbitrary messages.
+CertificateVerify content; it cannot sign arbitrary messages.
+
+**Server CertificateVerify for QUIC (`secret.sign_tls_server_verify`).**
+
+```hirsel core
+pub fn sign_tls_server_verify(key: Secret, alg: SignAlg, r: Random, hash: Bytes, mut out: Bytes) ->
+    Result[u64, KeyError]
+```
+
+QUIC runs its TLS 1.3 handshake in Hirsel ([QUIC-3](quic.md#quic-3-the-tls-13-handshake)),
+so it signs its server CertificateVerify through `secret.sign_tls_server_verify` under the
+same `tls_serve` use and the same host signing path as `tls.accept`. The host itself builds
+the RFC 8446 §4.4.3 server CertificateVerify content: 64 `0x20` octets, the context string
+`"TLS 1.3, server CertificateVerify"`, one `0x00` octet, and the supplied transcript `hash`.
+The caller supplies only `hash`.
+
+- `alg` is `Ed25519` (64 raw bytes) or `P256` (64 raw `r ‖ s` bytes; the caller DER-encodes
+  it for RFC 8446 §4.2.3 `ecdsa_secp256r1_sha256`). `Rs256` and `MlDsa65` are `Invalid`.
+- `hash` must be a 32-byte (SHA-256) or 48-byte (SHA-384) TLS 1.3 transcript hash; any
+  other length is `Invalid`.
+- The results, in order: `Denied` before issue when `key` lacks `tls_serve` or when `alg`
+  is `P256`, `key` is opaque, and `r` is a virtual `Random` (TLS-8); `Invalid` before issue
+  for an unsupported `alg` or `hash` length; then `Invalid` when `key`'s bytes are not a
+  PKCS#8 key for `alg`, or `Capacity` when `out` has fewer than 64 spare bytes.
+- A key holding `tls_serve` alone is refused (`Denied`) by `secret.sign`, and a key holding
+  `sign(<alg>)` alone is refused (`Denied`) by `secret.sign_tls_server_verify`.
+- Recording and replay follow `secret.sign` under `SECRET_MAC` mode 23 (`KEY_TLS_SERVER_VERIFY`),
+  recording the designation, `alg`, `r`, spare and `hash` (never key bytes) and recomputing
+  sealed non-host-P256 calls on replay. The C entry is
+  `hirsel_core_secret_sign_tls_server_verify`.
 
 **Recording and replay.** `TLS_HELLO`'s delivery records the outcome and, on success, the
 normalised name and the ALPN offers. `TLS_ACCEPT`'s issue records the `Hello`'s ordinal, the chain's entries in

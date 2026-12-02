@@ -203,7 +203,11 @@ pub(crate) fn start(
     let mut program = prepared.program.clone();
     let mut image = None;
     let mut image_file = None;
-    if let Some(slot) = slots.iter_mut().find(|(_, target)| *target == IMAGE_FD) {
+    if prepared.verified_image {
+        let slot = slots
+            .iter_mut()
+            .find(|(_, target)| *target == IMAGE_FD)
+            .unwrap();
         let (private, file) = PrivateImage::of(slot.0)?;
         program = CString::new(private.path.as_os_str().as_bytes())?;
         slot.0 = file.as_raw_fd();

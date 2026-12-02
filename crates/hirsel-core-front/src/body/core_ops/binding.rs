@@ -470,6 +470,7 @@ operations! {
     ("secret", "wrap", Lane::Runtime(Kernel::Net(HostOp::SecretWrap)), "B", "secret-wrap-sign-1781", false),
     ("secret", "unwrap", Lane::Runtime(Kernel::Net(HostOp::SecretUnwrap)), "B", "secret-wrap-sign-1781", false),
     ("secret", "sign", Lane::Runtime(Kernel::Net(HostOp::SecretSign)), "B", "secret-wrap-sign-1781", false),
+    ("secret", "sign_tls_server_verify", Lane::Runtime(Kernel::Net(HostOp::SecretSignTlsServerVerify)), "B", "edge-quic-sign-a5-9113", false),
     ("secret", "sign_key", Lane::Runtime(Kernel::Net(HostOp::SecretSignKey)), "B", "sign-public-key-9046", false),
     ("secret", "public_key", Lane::Runtime(Kernel::Net(HostOp::SecretPublicKey)), "B", "sign-public-key-9046", false),
     ("secret", "sign_key_from_seed", Lane::Runtime(Kernel::Net(HostOp::SecretSignKeyFromSeed)), "B", "k2-mldsa65-sign-9069", false),
@@ -596,8 +597,8 @@ operations! {
 const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;
 /// The ingress rights sit below every installed Runner call.
 pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
-/// The secret rights follow the four ingress rights.
-pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 4;
+/// The secret rights follow the five ingress rights.
+pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 5;
 /// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
@@ -632,6 +633,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_listener" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
             "ingress_edge" => INGRESS_SESSION - 3,
+            "ingress_edge_udp" => INGRESS_SESSION - 4,
             "secret_right" => SECRET_RIGHT,
             "secret_right_label" => SECRET_RIGHT - 1,
             "adopt_bindings" => ADOPT_BINDINGS,

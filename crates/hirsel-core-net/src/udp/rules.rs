@@ -61,6 +61,23 @@ impl UdpRules {
         index
     }
 
+    /// Rules for an inherited public edge UDP socket: permits replying to any valid
+    /// unicast peer of the socket's address family (`0.0.0.0/0` or `::/0`, ports 1..=65535),
+    /// while `send_denial` still rejects unspecified, broadcast, mapped and link-local peers.
+    pub fn edge(v6: bool, measure_ingress: bool) -> Self {
+        let mut index = Self {
+            ingress_discards: measure_ingress.then(IngressCounter::default),
+            ..Self::default()
+        };
+        index.send[usize::from(v6)]
+            .entry(0)
+            .or_default()
+            .entry(0)
+            .or_default()
+            .push((1, 65535));
+        index
+    }
+
     pub fn permits_send(&self, addr: SocketAddr) -> bool {
         self.send_denial(addr).is_none()
     }

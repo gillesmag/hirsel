@@ -64,6 +64,8 @@ pub(crate) struct Prepared {
     pub(crate) program: CString,
     pub(crate) argv: Vec<CString>,
     pub(crate) env: Vec<CString>,
+    // A descriptor at IMAGE_FD need not be an executable (e.g. an ingress socket).
+    pub(crate) verified_image: bool,
 }
 
 fn cstring(word: &OsStr) -> io::Result<CString> {
@@ -73,9 +75,10 @@ fn cstring(word: &OsStr) -> io::Result<CString> {
 fn prepare(
     command: &Command,
     slots: &[(OwnedFd, RawFd)],
+    verified_image: Option<&OwnedFd>,
 ) -> io::Result<(Prepared, Vec<(RawFd, RawFd)>)> {
-    let image = std::path::absolute(command.get_program())?;
-    let program = cstring(image.as_os_str())?;
+    let path = std::path::absolute(command.get_program())?;
+    let program = cstring(path.as_os_str())?;
     let argv: Vec<_> = std::iter::once(Ok(program.clone()))
         .chain(command.get_args().map(cstring))
         .collect::<io::Result<_>>()?;
@@ -98,21 +101,17 @@ fn prepare(
     let raw: Vec<_> = slots
         .iter()
         .map(|(fd, slot)| (fd.as_raw_fd(), *slot))
+        .chain(verified_image.map(|fd| (fd.as_raw_fd(), IMAGE_FD)))
         .collect();
-    Ok((Prepared { program, argv, env }, raw))
-}
-
-/// Begin starting `command` in `workdir`: returns `Pending` on Linux until the
-/// exec error pipe closes, or `Started` synchronously on Darwin.
-pub(super) fn begin(
-    command: &Command,
-    workdir: &Path,
-    slots: &[(OwnedFd, RawFd)],
-    cgroup: Option<&std::fs::File>,
-    serving: bool,
-) -> io::Result<StartOutcome> {
-    let (prepared, raw) = prepare(command, slots)?;
-    platform::begin(&prepared, workdir, &raw, cgroup, serving)
+    Ok((
+        Prepared {
+            program,
+            argv,
+            env,
+            verified_image: verified_image.is_some(),
+        },
+        raw,
+    ))
 }
 
 /// Start `command` in `workdir` in a new session, with each slot's descriptor
@@ -124,7 +123,7 @@ pub(super) fn start(
     cgroup: Option<&std::fs::File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    let (prepared, raw) = prepare(command, slots)?;
+    let (prepared, raw) = prepare(command, slots, None)?;
     platform::start(&prepared, workdir, &raw, cgroup, serving)
 }
 
@@ -404,25 +403,26 @@ pub(super) fn spawn_child(
             .env_remove("HIRSEL_RECORD")
             .env_remove("HIRSEL_RECORD_ID");
     }
-    match file {
+    let verified_image = match file {
         ImageFile::Verified(file) => {
-            let slot = IMAGE_FD;
-            slots.push((above_launch_slots(file.as_raw_fd())?, slot));
             let parent = std::process::id();
             let digest = hex::encode(&image.digest);
-            command.env(LAUNCH_IMAGE_ENV, format!("{parent}:{slot}:{digest}"));
+            command.env(LAUNCH_IMAGE_ENV, format!("{parent}:{IMAGE_FD}:{digest}"));
+            Some(above_launch_slots(file.as_raw_fd())?)
         }
         #[cfg(test)]
         ImageFile::Script => {
             command.env_remove(LAUNCH_IMAGE_ENV);
+            None
         }
-    }
+    };
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        begin(&command, workdir, &slots, directory.as_ref(), false)
+        let (prepared, raw) = prepare(&command, &slots, verified_image.as_ref())?;
+        platform::begin(&prepared, workdir, &raw, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((

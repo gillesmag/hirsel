@@ -184,7 +184,7 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
     let creates = number_arg(a, 3, 100000)
     let mut key_der: Bytes = list.new()
     result.unwrap(std.file.read(dir, mut key_der, "key.der"))
-    let key = result.unwrap(secret.seal(take key_der, "sign(p256)"))
+    let key = result.unwrap(secret.seal(take key_der, "tls_serve sign(p256)"))
     let mut cert: Bytes = list.new()
     result.unwrap(std.file.read(dir, mut cert, "cert.der"))
     let mut chain: List[Bytes] = list.new()

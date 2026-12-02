@@ -66,7 +66,7 @@ fn client_pin_case(take required: List[handshake.Pin], with_identity: bool, expe
     let mut server = qs3_server(Some(take required))
     let mut client = qs3_client()
     let identity: Option[handshake.Identity] = if with_identity {
-        Some(p256_identity(true))
+        Some(p256_identity_for(true, "sign(p256)"))
     } else {
         None
     }
@@ -180,7 +180,7 @@ fn profile_dial(take offer: List[String], rotated: bool) -> ProfileDial {
     let mut t = transport_config(None)
     t.alpn = take offer
     let handle = result.unwrap(quic.connect(mut client, 0, SERVER_ADDR, "server", cert_pin(
-        old_digest()), Some(p256_identity(rotated)), take t))
+        old_digest()), Some(p256_identity_for(rotated, "sign(p256)")), take t))
     let mut at_server: List[quic.Event] = list.new()
     let mut at_client: List[quic.Event] = list.new()
     for now in 1u64 .. 8 {

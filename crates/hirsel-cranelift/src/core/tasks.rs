@@ -272,6 +272,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign
+                    | HostOp::SecretSignTlsServerVerify
                     | HostOp::SecretSignKey
                     | HostOp::SecretPublicKey
                     | HostOp::SecretSignKeyFromSeed

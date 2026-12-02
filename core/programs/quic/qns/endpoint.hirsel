@@ -92,7 +92,7 @@ fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
     }
     let mut key_der: Bytes = list.new()
     result.unwrap(std.file.read(hq, mut key_der, "key.der"))
-    let key = result.unwrap(secret.seal(take key_der, "sign(p256)"))
+    let key = result.unwrap(secret.seal(take key_der, "tls_serve"))
     Identity(chain: take chain, key: take key, alg: P256)
 }
 

@@ -44,23 +44,26 @@ pub fn send_attachment(
     }
 }
 
-/// `PPID:RIGHTS_FD:CONTROL_FD`, followed by `:EDGE_HTTPS_FD:EDGE_HTTP_FD` when the host
-/// has both public listeners or `:EDGE_HTTP_FD` when it has only 80, set only for the
-/// ingress child the launcher spawned.
+/// `PPID:RIGHTS_FD:CONTROL_FD`, followed by `:EDGE_HTTPS_FD:EDGE_HTTP_FD:EDGE_QUIC_FD` when
+/// the host has both public listeners or `:EDGE_HTTP_FD` when it has only 80, set only for
+/// the ingress child the launcher spawned.
 pub const INGRESS_ENV: &str = "HIRSEL_INGRESS";
 /// `PPID:RIGHTS_FD:CONTROL_FD`, set only for the Telemetry Unit the launcher spawned.
 pub const TELEMETRY_ENV: &str = "HIRSEL_TELEMETRY";
 pub const RIGHTS_FD: i32 = 3;
 pub const CONTROL_FD: i32 = 4;
-/// The shared 443 and 80 listeners (launch.md "The Front terminates public TLS").
+/// The shared 443 (TCP), 80 (TCP) and 443 (UDP) edge descriptors (launch.md "The Front terminates public TLS").
 pub const EDGE_HTTPS_FD: i32 = 5;
 pub const EDGE_HTTP_FD: i32 = 6;
+pub const EDGE_QUIC_FD: i32 = 7;
 
 /// The value of `INGRESS_ENV` for an ingress started by `parent`. `edge` is whether the
-/// host has public listeners, and then whether 443 is among them.
+/// host has public listeners, and then whether 443 (TCP and UDP) is among them.
 pub fn ingress_designation(parent: i32, edge: Option<bool>) -> String {
     match edge {
-        Some(true) => format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}:{EDGE_HTTPS_FD}:{EDGE_HTTP_FD}"),
+        Some(true) => format!(
+            "{parent}:{RIGHTS_FD}:{CONTROL_FD}:{EDGE_HTTPS_FD}:{EDGE_HTTP_FD}:{EDGE_QUIC_FD}"
+        ),
         Some(false) => format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}:{EDGE_HTTP_FD}"),
         None => format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}"),
     }

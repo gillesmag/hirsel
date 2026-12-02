@@ -276,6 +276,7 @@ impl Machine<'_> {
         let key = self.secret(a[0]).unwrap().clone();
         let needed = match op {
             HostOp::SecretSign => SignAlg::from_case(a[1]).expect("a SignAlg case").needed(),
+            HostOp::SecretSignTlsServerVerify => SecretUse::TLS_SERVE,
             _ => SecretUse::WRAP,
         };
         if !key.policy.uses().permits(needed) {
@@ -326,6 +327,33 @@ impl Machine<'_> {
                 }
                 (
                     key_wrap::sign(alg, &key.bytes, self.carrier_bytes(a[3]), source, drawn),
+                    a[4],
+                )
+            }
+            HostOp::SecretSignTlsServerVerify => {
+                let alg = SignAlg::from_case(a[1]).unwrap();
+                let source = if self.cell(a[2]).is_some() {
+                    SigningRandom::Virtual
+                } else {
+                    SigningRandom::Host
+                };
+                if alg == SignAlg::P256 && source == SigningRandom::Virtual && key.opaque {
+                    return Ok(fail(KeyFailure::Denied));
+                }
+                let hash_len = self.load(a[3] + 8, 8);
+                if !matches!(alg, SignAlg::Ed25519 | SignAlg::P256) || !matches!(hash_len, 32 | 48)
+                {
+                    return Ok(fail(KeyFailure::Invalid));
+                }
+                let content_len = key_wrap::TLS_SERVER_VERIFY_PREFIX.len() as u64 + hash_len;
+                self.take_work(t, alg.work(), &[content_len])?;
+                (
+                    key_wrap::sign_tls_server_verify(
+                        alg,
+                        &key.bytes,
+                        self.carrier_bytes(a[3]),
+                        source,
+                    ),
                     a[4],
                 )
             }

@@ -2,11 +2,11 @@
 //! process of the platform host image that holds the host-side Front of every attached
 //! serving child. The launcher keeps each group listener and sends a duplicate, with the
 //! Front end of one child's stream, under a transfer number it never reuses. A host with
-//! public listeners binds 443 and 80 once and passes a duplicate of each to every start;
-//! its own copies keep their backlogs across an ingress restart.
+//! public sockets binds TCP 443/80 and UDP 443 once and passes a duplicate of each to
+//! every start; its own copies keep their queues across an ingress restart.
 use std::fs::File;
 use std::io;
-use std::net::TcpListener;
+use std::net::{TcpListener, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_core_net::ingress::{
-    CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
+    CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, EDGE_QUIC_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
     ingress_designation,
 };
 
@@ -54,11 +54,13 @@ struct Running {
     _telemetry: Option<Lease>,
 }
 
-/// The host's shared public listeners: 443 for TLS and 80 for HTTP.
-/// The shared listeners: 80 always, and 443 unless TLS ends upstream.
+/// The host's shared public edge sockets: 80 (TCP) always, and 443 (TCP and UDP)
+/// unless TLS ends upstream.
 pub(crate) struct Edge {
     pub(crate) https: Option<TcpListener>,
     pub(crate) http: TcpListener,
+    /// UDP on the 443 address, present exactly when `https` is.
+    pub(crate) quic: Option<UdpSocket>,
 }
 
 pub(crate) struct Ingress {
@@ -133,6 +135,9 @@ impl Ingress {
                 slots.push((above_launch_slots(https.as_raw_fd())?, EDGE_HTTPS_FD));
             }
             slots.push((above_launch_slots(edge.http.as_raw_fd())?, EDGE_HTTP_FD));
+            if let Some(quic) = &edge.quic {
+                slots.push((above_launch_slots(quic.as_raw_fd())?, EDGE_QUIC_FD));
+            }
         }
         let lease = telemetry::inherit(
             self.sinks.as_ref(),

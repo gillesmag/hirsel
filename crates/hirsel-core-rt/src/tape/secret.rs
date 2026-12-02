@@ -59,6 +59,14 @@ pub(super) unsafe fn key_args(r: &Request) -> Args {
             put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);
             msg
         }
+        KeyOp::TlsServerVerify {
+            alg, random, hash, ..
+        } => {
+            head.push(alg.case());
+            put_varint(&mut head, *random);
+            put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);
+            hash
+        }
         KeyOp::Public(alg) => {
             head.push(alg.case());
             put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);

@@ -72,7 +72,10 @@ impl Cx<'_, '_, '_> {
                 operands.extend(self.aead_nonce(ty, at, n)?);
                 operands.extend([vals[3]?, vals[4]?, vals[5]?]);
             }
-            HostOp::SecretSign | HostOp::SecretPublicKey | HostOp::SecretKeyShare => {
+            HostOp::SecretSign
+            | HostOp::SecretSignTlsServerVerify
+            | HostOp::SecretPublicKey
+            | HostOp::SecretKeyShare => {
                 let alg = self.runtime_alg(f, 1, vals[1], n)?;
                 if matches!(op, HostOp::SecretKeyShare | HostOp::SecretPublicKey) {
                     operands.extend([alg, vals[2]?]);

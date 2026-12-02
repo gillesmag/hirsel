@@ -114,7 +114,10 @@ impl Machine<'_> {
             HostOp::SecretSignKeyFromSeed => return self.secret_sign_key_from_seed(t, a),
             HostOp::SecretKeyShare => return self.key_share(t, a),
             HostOp::SecretAgree => return self.secret_agree(t, a),
-            HostOp::SecretWrap | HostOp::SecretUnwrap | HostOp::SecretSign => {
+            HostOp::SecretWrap
+            | HostOp::SecretUnwrap
+            | HostOp::SecretSign
+            | HostOp::SecretSignTlsServerVerify => {
                 return self.secret_key(t, op, a);
             }
             HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => return self.secret_aead(t, op, a),
@@ -208,6 +211,7 @@ impl Machine<'_> {
             | HostOp::SecretWrap
             | HostOp::SecretUnwrap
             | HostOp::SecretSign
+            | HostOp::SecretSignTlsServerVerify
             | HostOp::SecretSignKey
             | HostOp::SecretPublicKey
             | HostOp::SecretSignKeyFromSeed

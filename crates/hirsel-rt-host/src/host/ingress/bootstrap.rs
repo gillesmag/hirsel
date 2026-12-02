@@ -1,8 +1,9 @@
 //! The receiver: the runtime of the ingress child, or of the Telemetry Unit, verifies
 //! its launcher and answers the challenge before any worker or guest code runs.
 use hirsel_core_net::ingress::{
-    CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV,
-    RIGHTS_FD, TELEMETRY_ENV, VERSION, challenge, ingress_designation, refusal, rights,
+    CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, EDGE_QUIC_FD,
+    INGRESS_ENV, RIGHTS_FD, TELEMETRY_ENV, VERSION, challenge, ingress_designation, refusal,
+    rights,
 };
 use std::{
     io,
@@ -17,8 +18,8 @@ pub struct Receiver {
     control: Option<OwnedFd>,
     latest: Option<u64>,
     place: Option<(u64, UnixStream)>,
-    /// The shared 443 and 80 listeners, each taken once.
-    edge: [Option<OwnedFd>; 2],
+    /// The shared 443 (TCP), 80 (TCP) and 443 (UDP) edge descriptors, each taken once.
+    edge: [Option<OwnedFd>; 3],
 }
 
 static RECEIVER: Mutex<Option<Receiver>> = Mutex::new(None);
@@ -31,15 +32,16 @@ impl Receiver {
             control: None,
             latest: None,
             place: None,
-            edge: [None, None],
+            edge: [None, None, None],
         }
     }
 
     /// Role 0 is the control session, role 1 the listener of a transfer newer than every
     /// earlier one (none for a group with no listener, whose stream it still receives),
-    /// role 2 the Place stream that arrived with that transfer, role 3 the
-    /// shared listener for 443 (`transfer` 0) or 80 (`transfer` 1). Each is taken once. A
-    /// datagram for any other receiver or transfer is consumed and closed.
+    /// role 2 the Place stream that arrived with that transfer, role 3 the shared TCP
+    /// listener for 443 (`transfer` 0) or 80 (`transfer` 1), and role 4 the shared UDP
+    /// socket for 443 (`transfer` 0). Each is taken once. A datagram for any other
+    /// receiver or transfer is consumed and closed.
     pub fn take(&mut self, transfer: u64, role: u64) -> Option<OwnedFd> {
         match role {
             0 => self.control.take(),
@@ -62,7 +64,10 @@ impl Receiver {
                 Some((held, stream)) if held == transfer => Some(stream.into()),
                 _ => None,
             },
-            3 => self.edge.get_mut(usize::try_from(transfer).ok()?)?.take(),
+            3 => (transfer < 2)
+                .then(|| self.edge[transfer as usize].take())
+                .flatten(),
+            4 => (transfer == 0).then(|| self.edge[2].take()).flatten(),
             _ => None,
         }
     }
@@ -119,7 +124,7 @@ impl Receiver {
 /// designations at once refuse the start. The Unit's control session is served by a
 /// host thread ([`super::unit`]); the ingress's is a right its guest takes.
 /// # Safety
-/// No other thread exists, and the launcher transferred both designated descriptors.
+/// No other thread exists, and the launcher transferred the designated descriptors.
 pub unsafe fn bootstrap() -> io::Result<()> {
     let designated = [INGRESS_ENV, TELEMETRY_ENV].map(std::env::var_os);
     for name in [INGRESS_ENV, TELEMETRY_ENV] {
@@ -150,24 +155,32 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     };
     let slot = crate::entry::take_inherited(RIGHTS_FD)?;
     let control = crate::entry::take_inherited(CONTROL_FD)?;
-    let mut receiver = Receiver::verify(slot)?;
     if hirsel_rt_kernel::host::sys::socket_domain(control.as_raw_fd())? != libc::AF_UNIX
         || rights::option(&control, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
     {
         return Err(refusal());
     }
     if unit {
-        return super::unit::start(receiver, control);
+        return super::unit::start(Receiver::verify(slot)?, control);
     }
     UnixStream::from(control.try_clone()?).set_nonblocking(true)?;
+    let edge = match edge {
+        Some(https) => [
+            https
+                .then(|| shared_listener(crate::entry::take_inherited(EDGE_HTTPS_FD)?))
+                .transpose()?,
+            Some(shared_listener(crate::entry::take_inherited(
+                EDGE_HTTP_FD,
+            )?)?),
+            https
+                .then(|| shared_udp(crate::entry::take_inherited(EDGE_QUIC_FD)?))
+                .transpose()?,
+        ],
+        None => [None, None, None],
+    };
+    let mut receiver = Receiver::verify(slot)?;
     receiver.control = Some(control);
-    if let Some(https) = edge {
-        for (slot, fd) in [EDGE_HTTPS_FD, EDGE_HTTP_FD].into_iter().enumerate() {
-            if slot == 1 || https {
-                receiver.edge[slot] = Some(shared_listener(crate::entry::take_inherited(fd)?)?);
-            }
-        }
-    }
+    receiver.edge = edge;
     *RECEIVER.lock().unwrap() = Some(receiver);
     Ok(())
 }
@@ -182,6 +195,32 @@ pub(super) fn shared_listener(fd: OwnedFd) -> io::Result<OwnedFd> {
         return Err(refusal());
     }
     std::net::TcpListener::from(fd.try_clone()?).set_nonblocking(true)?;
+    Ok(fd)
+}
+
+/// A bound, unconnected UDP socket, made non-blocking. Anything else ends the start.
+pub fn shared_udp(fd: OwnedFd) -> io::Result<OwnedFd> {
+    let domain = hirsel_rt_kernel::host::sys::socket_domain(fd.as_raw_fd())?;
+    if !matches!(domain, libc::AF_INET | libc::AF_INET6)
+        || rights::option(&fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_DGRAM
+    {
+        return Err(refusal());
+    }
+    if let Some(protocol) = hirsel_rt_kernel::host::sys::PROTOCOL
+        && rights::option(&fd, libc::SOL_SOCKET, protocol)? != libc::IPPROTO_UDP
+    {
+        return Err(refusal());
+    }
+    let udp = std::net::UdpSocket::from(fd.try_clone()?);
+    if udp.local_addr()?.port() == 0 {
+        return Err(refusal());
+    }
+    match udp.peer_addr() {
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => (),
+        Err(error) => return Err(error),
+        Ok(_) => return Err(refusal()),
+    }
+    udp.set_nonblocking(true)?;
     Ok(fd)
 }
 

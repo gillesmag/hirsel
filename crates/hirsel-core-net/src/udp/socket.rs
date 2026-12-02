@@ -35,6 +35,17 @@ impl Socket {
         })
     }
 
+    /// Adopt an already-bound UDP socket descriptor (e.g. an inherited edge socket),
+    /// applying the runtime's nonblocking, ECN, DF and GRO options.
+    pub fn adopt(fd: OwnedFd, v6: bool, options: Options) -> io::Result<Self> {
+        host::configure(&fd, v6, options.slot_bytes == FULL_SLOT_BYTES)?;
+        Ok(Self {
+            fd: Arc::new(fd),
+            v6,
+            gso: AtomicBool::new(host::SEGMENT.is_some()),
+        })
+    }
+
     pub fn descriptor(&self) -> Arc<OwnedFd> {
         self.fd.clone()
     }

@@ -35,6 +35,7 @@ impl HostOp {
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign
+                    | HostOp::SecretSignTlsServerVerify
                     | HostOp::SecretSignKey
                     | HostOp::SecretSignKeyFromSeed
                     | HostOp::SecretPublicKey

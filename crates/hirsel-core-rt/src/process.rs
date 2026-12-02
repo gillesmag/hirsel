@@ -93,7 +93,18 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
         return unsafe { hirsel_rt_host::secret::rights::right(context, transfer, what) };
     }
     let fd = hirsel_rt_host::host::ingress::take_right(transfer, role);
-    unsafe { adopt_startup_stream(context, fd) }
+    if role == 4 {
+        unsafe { adopt_startup_udp(context, fd) }
+    } else {
+        unsafe { adopt_startup_stream(context, fd) }
+    }
+}
+
+unsafe fn adopt_startup_udp(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {
+    let Some(fd) = fd else { return 0 };
+    // SAFETY: this worker owns the UDP socket registry through guest return.
+    unsafe { hirsel_rt_host::udp_net::adopt_udp(context, fd) }
+        .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
 }
 
 unsafe fn adopt_startup_stream(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {

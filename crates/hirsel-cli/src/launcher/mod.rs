@@ -756,7 +756,7 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Run the host-side Front in an ingress Execution of the platform host at `program`.
-    /// With an `edge`, the ingress also holds the host's shared 443 and 80 listeners.
+    /// With an `edge`, the ingress also holds the host's shared TCP 443/80 and UDP 443 sockets.
     pub(super) fn supervise_ingress(
         &mut self,
         program: PathBuf,

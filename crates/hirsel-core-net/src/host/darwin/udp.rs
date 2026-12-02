@@ -40,19 +40,13 @@ pub(crate) fn socket(
     })?;
     // SAFETY: the successful socket call transferred its ownership.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    // SAFETY: integer fcntl requests on the owned descriptor.
-    unsafe {
-        super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))?;
-        super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK))?;
-    }
-    let option = |level, name, value| super::super::set_option(&fd, level, name, value);
     let set_buffer = |name, requested: u32| -> io::Result<()> {
         if requested == 0 {
             return Ok(());
         }
         let value =
             i32::try_from(requested).map_err(|_| io::Error::from_raw_os_error(libc::ENOBUFS))?;
-        option(libc::SOL_SOCKET, name, value)?;
+        super::super::set_option(&fd, libc::SOL_SOCKET, name, value)?;
         let actual = super::super::get_option(&fd, libc::SOL_SOCKET, name)?;
         if actual < 0 || (actual as u64) < u64::from(requested) {
             return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
@@ -61,16 +55,35 @@ pub(crate) fn socket(
     };
     set_buffer(libc::SO_RCVBUF, recv_bytes)?;
     set_buffer(libc::SO_SNDBUF, send_bytes)?;
+    if v6 {
+        super::super::set_option(&fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
+    }
+    configure(&fd, v6, _coalesce)?;
+    Ok(fd)
+}
+
+/// Apply close-on-exec, nonblocking, SO_NOSIGPIPE, ECN and DF to a UDP socket.
+pub(crate) fn configure(fd: &OwnedFd, v6: bool, _coalesce: bool) -> io::Result<()> {
+    // SAFETY: integer fcntl requests on the owned descriptor.
+    unsafe {
+        super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))?;
+        let flags = super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_GETFL))?;
+        super::super::checked(libc::fcntl(
+            fd.as_raw_fd(),
+            libc::F_SETFL,
+            flags | libc::O_NONBLOCK,
+        ))?;
+    }
+    let option = |level, name, value| super::super::set_option(fd, level, name, value);
     option(libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     if v6 {
-        option(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
         option(libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS, 1)?;
         option(libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)?;
     } else {
         option(libc::IPPROTO_IP, libc::IP_RECVTOS, 1)?;
         option(libc::IPPROTO_IP, libc::IP_DONTFRAG, 1)?;
     }
-    Ok(fd)
+    Ok(())
 }
 
 /// BSD addresses lead with their length.

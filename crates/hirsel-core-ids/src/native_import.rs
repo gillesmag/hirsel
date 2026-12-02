@@ -316,6 +316,7 @@ macro_rules! native_imports {
             hirsel_core_secret_sign Provider,
             hirsel_core_secret_sign_key Provider,
             hirsel_core_secret_sign_key_from_seed Provider,
+            hirsel_core_secret_sign_tls_server_verify Provider,
             hirsel_core_secret_unwrap Provider,
             hirsel_core_secret_verify_hmac_sha1 Provider,
             hirsel_core_secret_verify_hmac_sha256 Provider,

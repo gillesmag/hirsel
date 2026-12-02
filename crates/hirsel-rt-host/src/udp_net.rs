@@ -40,6 +40,8 @@ pub(crate) fn is_socket(key: u64) -> bool {
     UdpHandles::is_socket(key)
 }
 
+pub use native::adopt_udp;
+
 #[derive(Default)]
 pub(crate) struct SocketLedger {
     handles: UdpHandles,

@@ -76,6 +76,9 @@ impl HostOp {
             Self::SecretWrap => native_import::hirsel_core_secret_wrap,
             Self::SecretUnwrap => native_import::hirsel_core_secret_unwrap,
             Self::SecretSign => native_import::hirsel_core_secret_sign,
+            Self::SecretSignTlsServerVerify => {
+                native_import::hirsel_core_secret_sign_tls_server_verify
+            }
             Self::SecretSignKey => native_import::hirsel_core_secret_sign_key,
             Self::SecretPublicKey => native_import::hirsel_core_secret_public_key,
             Self::SecretSignKeyFromSeed => native_import::hirsel_core_secret_sign_key_from_seed,

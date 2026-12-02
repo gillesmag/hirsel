@@ -128,7 +128,9 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::ZeroAt => &["u64", "u64", "u64"],
         HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => &["u64", "ptr", "ptr", "u64"],
         HostOp::SecretUnwrap => &["u64", "ptr", "ptr"],
-        HostOp::SecretSign => &["u64", "u64", "u64", "ptr", "ptr"],
+        HostOp::SecretSign | HostOp::SecretSignTlsServerVerify => {
+            &["u64", "u64", "u64", "ptr", "ptr"]
+        }
         HostOp::SecretAgree => &["u64", "ptr", "ptr"],
         HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => &["u64", "u64", "ptr", "ptr"],
         HostOp::ScheduleQuicInitial => &["u64", "ptr"],

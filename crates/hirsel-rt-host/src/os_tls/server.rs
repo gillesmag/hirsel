@@ -284,7 +284,7 @@ pub(crate) enum KeyLoad {
 
 enum Pair {
     Ed25519(ring::signature::Ed25519KeyPair),
-    P256(ring::signature::EcdsaKeyPair),
+    P256(hirsel_core_net::p256_key::HostSigner),
     Rsa(ring::signature::RsaKeyPair),
 }
 
@@ -319,19 +319,15 @@ impl ServerKey {
                 (Pair::Ed25519(pair), spki)
             }
             EC_OID => {
-                let pair = signature::EcdsaKeyPair::from_pkcs8(
-                    &signature::ECDSA_P256_SHA256_ASN1_SIGNING,
-                    document,
-                    &ring::rand::SystemRandom::new(),
-                )
-                .map_err(|error| {
-                    // ring 0.17.14 exposes the nonce-key RNG failure as a diagnostic.
-                    if error.to_string() == "RNG failed" {
-                        KeyLoad::Random("tls.accept: P-256 key loading: RNG failed")
-                    } else {
-                        KeyLoad::Invalid
-                    }
-                })?;
+                let pair =
+                    hirsel_core_net::p256_key::HostSigner::load(document).map_err(|error| {
+                        match error {
+                            hirsel_core_net::key_wrap::KeyFailure::Provider(_) => {
+                                KeyLoad::Random("tls.accept: P-256 key loading: RNG failed")
+                            }
+                            _ => KeyLoad::Invalid,
+                        }
+                    })?;
                 let spki = public_key_to_spki(&alg_id::ECDSA_P256, pair.public_key());
                 (Pair::P256(pair), spki)
             }
@@ -404,13 +400,17 @@ impl fmt::Debug for ServerSigner {
 
 impl Signer for ServerSigner {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        use hirsel_core_net::key_wrap;
         use ring::signature;
+        let hash = key_wrap::tls_server_verify_hash(message)
+            .ok_or_else(|| Error::General("tls.accept: invalid server CertificateVerify".into()))?;
         let random = ring::rand::SystemRandom::new();
         // Signing fails only when host randomness does: terminal (TLS-8).
         Ok(match &*self.pair {
-            Pair::Ed25519(pair) => pair.sign(message).as_ref().to_vec(),
-            Pair::P256(pair) => match pair.sign(&random, message) {
-                Ok(signature) => signature.as_ref().to_vec(),
+            Pair::Ed25519(pair) => key_wrap::sign_tls_server_verify_with_ed25519(pair, hash)
+                .map_err(|_| Error::General("tls.accept: Ed25519 signing failed".into()))?,
+            Pair::P256(pair) => match key_wrap::sign_tls_server_verify_with_p256_host(pair, hash) {
+                Ok(fixed) => key_wrap::p256_fixed_to_der(&fixed),
                 Err(_) => hirsel_rt_kernel::run_stop::raise(
                     hirsel_rt_kernel::run_stop::Stop::from_static(
                         b"tls.accept: P-256 signing: RNG failed",
@@ -418,13 +418,18 @@ impl Signer for ServerSigner {
                 ),
             },
             Pair::Rsa(pair) => {
+                let (content, len) = key_wrap::tls_server_verify_content(hash)
+                    .expect("validated server CertificateVerify hash");
                 let padding: &'static dyn signature::RsaEncoding = match self.scheme {
                     SignatureScheme::RSA_PSS_SHA512 => &signature::RSA_PSS_SHA512,
                     SignatureScheme::RSA_PSS_SHA384 => &signature::RSA_PSS_SHA384,
                     _ => &signature::RSA_PSS_SHA256,
                 };
                 let mut out = vec![0; pair.public().modulus_len()];
-                if pair.sign(padding, &random, message, &mut out).is_err() {
+                if pair
+                    .sign(padding, &random, &content[..len], &mut out)
+                    .is_err()
+                {
                     hirsel_rt_kernel::run_stop::raise(
                         hirsel_rt_kernel::run_stop::Stop::from_static(
                             b"tls.accept: RSA signing: RNG failed",

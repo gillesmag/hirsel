@@ -265,6 +265,98 @@ pub fn sign(
     }
 }
 
+/// RFC 8446 §4.4.3 server CertificateVerify prefix: 64 spaces, context string, 0x00.
+pub const TLS_SERVER_VERIFY_PREFIX: [u8; 98] = {
+    let mut prefix = [0x20; 98];
+    let context = b"TLS 1.3, server CertificateVerify";
+    let mut i = 0;
+    while i < context.len() {
+        prefix[64 + i] = context[i];
+        i += 1;
+    }
+    prefix[97] = 0;
+    prefix
+};
+
+/// Build RFC 8446 §4.4.3 server CertificateVerify signed content for a TLS 1.3
+/// transcript hash (32 bytes for SHA-256 suites, 48 bytes for SHA-384 suites).
+pub fn tls_server_verify_content(hash: &[u8]) -> Option<([u8; 146], usize)> {
+    if !matches!(hash.len(), 32 | 48) {
+        return None;
+    }
+    let mut buf = [0u8; 146];
+    let n = TLS_SERVER_VERIFY_PREFIX.len();
+    buf[..n].copy_from_slice(&TLS_SERVER_VERIFY_PREFIX);
+    buf[n..n + hash.len()].copy_from_slice(hash);
+    Some((buf, n + hash.len()))
+}
+
+/// Extract the 32- or 48-byte transcript hash from an RFC 8446 §4.4.3 server
+/// CertificateVerify message, returning `None` for any other content.
+pub fn tls_server_verify_hash(message: &[u8]) -> Option<&[u8]> {
+    let hash = message.strip_prefix(&TLS_SERVER_VERIFY_PREFIX)?;
+    matches!(hash.len(), 32 | 48).then_some(hash)
+}
+
+/// Encode a 64-byte fixed `r ‖ s` P-256 signature as strict ASN.1 DER
+/// (`Ecdsa-Sig-Value`, RFC 8446 §4.2.3 `ecdsa_secp256r1_sha256`).
+pub fn p256_fixed_to_der(raw: &[u8; 64]) -> Vec<u8> {
+    p256::ecdsa::Signature::from_slice(raw)
+        .expect("a 64-byte P-256 signature")
+        .to_der()
+        .as_bytes()
+        .to_vec()
+}
+
+/// Sign RFC 8446 §4.4.3 server CertificateVerify content for `hash` with a
+/// loaded Ed25519 keypair. Shared by TCP TLS (`tls.accept`) and QUIC (`secret.sign_tls_server_verify`).
+pub fn sign_tls_server_verify_with_ed25519(
+    pair: &signature::Ed25519KeyPair,
+    hash: &[u8],
+) -> Result<Vec<u8>, KeyFailure> {
+    let (content, len) = tls_server_verify_content(hash).ok_or(KeyFailure::Invalid)?;
+    Ok(pair.sign(&content[..len]).as_ref().to_vec())
+}
+
+/// Sign RFC 8446 §4.4.3 server CertificateVerify content for `hash` with a
+/// loaded host P-256 keypair, returning raw 64-byte `r ‖ s`. Shared by TCP TLS
+/// (`tls.accept`) and QUIC (`secret.sign_tls_server_verify`).
+pub fn sign_tls_server_verify_with_p256_host(
+    signer: &crate::p256_key::HostSigner,
+    hash: &[u8],
+) -> Result<[u8; 64], KeyFailure> {
+    let (content, len) = tls_server_verify_content(hash).ok_or(KeyFailure::Invalid)?;
+    signer.sign(&content[..len])
+}
+
+/// Sign RFC 8446 §4.4.3 server CertificateVerify content for a 32- or 48-byte
+/// TLS 1.3 transcript `hash` under a `tls_serve` key. Accepts `Ed25519` (64 raw
+/// bytes) and `P256` (64 raw `r ‖ s` bytes; the caller DER-encodes it for TLS 1.3).
+/// Refuses `Rs256`, `MlDsa65`, and any other hash length with `KeyFailure::Invalid`.
+pub fn sign_tls_server_verify(
+    alg: SignAlg,
+    pkcs8: &[u8],
+    hash: &[u8],
+    random: SigningRandom,
+) -> Result<Vec<u8>, KeyFailure> {
+    let (content, len) = tls_server_verify_content(hash).ok_or(KeyFailure::Invalid)?;
+    match alg {
+        SignAlg::Ed25519 => {
+            let pair = signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8)
+                .map_err(|_| KeyFailure::Invalid)?;
+            sign_tls_server_verify_with_ed25519(&pair, hash)
+        }
+        SignAlg::P256 if random == SigningRandom::Virtual => {
+            crate::p256_key::sign_virtual(pkcs8, &content[..len]).map(|sig| sig.to_vec())
+        }
+        SignAlg::P256 => {
+            let signer = crate::p256_key::HostSigner::load(pkcs8)?;
+            sign_tls_server_verify_with_p256_host(&signer, hash).map(|sig| sig.to_vec())
+        }
+        SignAlg::Rs256 | SignAlg::MlDsa65 => Err(KeyFailure::Invalid),
+    }
+}
+
 /// The public key of the Ed25519 PKCS#8 private key `pkcs8`.
 pub fn ed25519_public(pkcs8: &[u8]) -> Result<[u8; 32], KeyFailure> {
     use signature::KeyPair;
@@ -469,5 +561,91 @@ mod tests {
             sign(SignAlg::Ed25519, &pkcs8, b"", SigningRandom::Host, None),
             Err(KeyFailure::Invalid)
         );
+    }
+
+    #[test]
+    fn tls_server_verify_prepends_rfc8446_context_and_checks_hash_len() {
+        let ed_pkcs8 = hex(concat!(
+            "302e020100300506032b657004220420",
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+        ));
+        let ed_pub = ed25519_public(&ed_pkcs8).unwrap();
+        let p256_pkcs8 = hex(concat!(
+            "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420",
+            "59c22f6bd5d13c7d013e4a763c58c909b2e15f1c883a329c43139a3c54eb07a9a144034200",
+            "040ef3a7e79b1a04c1a1bdcefb8f7ec7129f73b2b8cd3a9d030efedf7cb5639cdbae621895",
+            "d9512640d18b7666a53ae59d710f91c0b9d34c3a3cf6efb2ae0b6fb4"
+        ));
+        let p256_pub = hex(concat!(
+            "040ef3a7e79b1a04c1a1bdcefb8f7ec7129f73b2b8cd3a9d030efedf7cb5639cdb",
+            "ae621895d9512640d18b7666a53ae59d710f91c0b9d34c3a3cf6efb2ae0b6fb4"
+        ));
+        for hash in [&[0x42u8; 32][..], &[0x24u8; 48][..]] {
+            let mut expected = vec![0x20u8; 64];
+            expected.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
+            expected.extend_from_slice(hash);
+            assert_eq!(tls_server_verify_hash(&expected), Some(hash));
+
+            let ed_sig =
+                sign_tls_server_verify(SignAlg::Ed25519, &ed_pkcs8, hash, SigningRandom::Host)
+                    .unwrap();
+            assert_eq!(ed_sig.len(), 64);
+            assert!(crate::verify_signature(
+                crate::SignatureAlgorithm::Ed25519,
+                &ed_pub,
+                &expected,
+                &ed_sig
+            ));
+            assert!(!crate::verify_signature(
+                crate::SignatureAlgorithm::Ed25519,
+                &ed_pub,
+                hash,
+                &ed_sig
+            ));
+
+            let p256_sig =
+                sign_tls_server_verify(SignAlg::P256, &p256_pkcs8, hash, SigningRandom::Virtual)
+                    .unwrap();
+            assert_eq!(p256_sig.len(), 64);
+            assert!(crate::verify_signature(
+                crate::SignatureAlgorithm::P256Fixed,
+                &p256_pub,
+                &expected,
+                &p256_sig
+            ));
+            let der = p256_fixed_to_der(p256_sig.as_slice().try_into().unwrap());
+            assert!(crate::verify_signature(
+                crate::SignatureAlgorithm::P256Der,
+                &p256_pub,
+                &expected,
+                &der
+            ));
+            assert!(!crate::verify_signature(
+                crate::SignatureAlgorithm::P256Fixed,
+                &p256_pub,
+                hash,
+                &p256_sig
+            ));
+        }
+        for bad_len in [0usize, 31, 33, 47, 49, 64] {
+            let bad = vec![0u8; bad_len];
+            assert_eq!(
+                sign_tls_server_verify(SignAlg::Ed25519, &ed_pkcs8, &bad, SigningRandom::Host),
+                Err(KeyFailure::Invalid)
+            );
+            assert_eq!(
+                sign_tls_server_verify(SignAlg::P256, &p256_pkcs8, &bad, SigningRandom::Virtual),
+                Err(KeyFailure::Invalid)
+            );
+        }
+        assert_eq!(
+            sign_tls_server_verify(SignAlg::Rs256, &p256_pkcs8, &[0; 32], SigningRandom::Host),
+            Err(KeyFailure::Invalid)
+        );
+        assert_eq!(
+            sign_tls_server_verify(SignAlg::MlDsa65, &p256_pkcs8, &[0; 32], SigningRandom::Host),
+            Err(KeyFailure::Invalid)
+        );
+        assert_eq!(tls_server_verify_hash(b"arbitrary"), None);
     }
 }

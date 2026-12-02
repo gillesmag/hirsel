@@ -91,17 +91,24 @@ pub(crate) fn run(
         (Some(_), Some(_)) if bootstrap_spec.is_none() => {
             return Err("--edge-https requires --operator-listen".into());
         }
-        (https, Some(http)) => Some(super::ingress::Edge {
-            https: match https {
-                Some(https) => Some(
-                    std::net::TcpListener::bind(&https)
-                        .map_err(|e| format!("--edge-https {https}: {e}"))?,
-                ),
-                None => None,
-            },
-            http: std::net::TcpListener::bind(&http)
-                .map_err(|e| format!("--edge-http {http}: {e}"))?,
-        }),
+        (https, Some(http)) => {
+            let (https, quic) = match https {
+                Some(https_addr) => {
+                    let https = std::net::TcpListener::bind(&https_addr)
+                        .map_err(|e| format!("--edge-https {https_addr}: {e}"))?;
+                    let quic_addr = https
+                        .local_addr()
+                        .map_err(|e| format!("--edge-https {https_addr}: {e}"))?;
+                    let quic = std::net::UdpSocket::bind(quic_addr)
+                        .map_err(|e| format!("--edge-https UDP {quic_addr}: {e}"))?;
+                    (Some(https), Some(quic))
+                }
+                None => (None, None),
+            };
+            let http = std::net::TcpListener::bind(&http)
+                .map_err(|e| format!("--edge-http {http}: {e}"))?;
+            Some(super::ingress::Edge { https, http, quic })
+        }
     };
     // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
     let fleet_listen = settings::merge(

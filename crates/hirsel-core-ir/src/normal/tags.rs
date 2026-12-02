@@ -711,6 +711,7 @@ tags!(HostOp {
     221 => SharedSend,
     222 => SharedCommit,
     223 => SharedWritable,
+    224 => SecretSignTlsServerVerify,
 });
 
 tags!(RaiseCause {

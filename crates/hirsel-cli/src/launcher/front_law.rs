@@ -418,3 +418,131 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
         all
     );
 }
+
+/// A stand-in edge ingress that receives the shared TCP 443, TCP 80 and UDP 443
+/// descriptors in one `HIRSEL_INGRESS` list (`PPID:3:4:5:6:7`), answers the rights
+/// challenge, and echoes one TCP request and one UDP datagram through the Place.
+const EDGE_INGRESS: &str = r#"#!/usr/bin/env python3
+import os, socket, struct
+parent, rights, control, https_fd, http_fd, quic_fd = map(int, os.environ["HIRSEL_INGRESS"].split(":"))
+assert parent == os.getppid() and (rights, control, https_fd, http_fd, quic_fd) == (3, 4, 5, 6, 7)
+rights = socket.socket(fileno=rights)
+control = socket.socket(fileno=control)
+challenge = rights.recv(64)
+assert challenge[:2] == b"\x01\x02" and len(challenge) == 22
+assert struct.unpack("<I", challenge[2:6])[0] == os.getpid()
+rights.send(b"\x01\x03" + challenge[2:])
+https = socket.socket(fileno=https_fd)
+http = socket.socket(fileno=http_fd)
+quic = socket.socket(fileno=quic_fd)
+assert https.type == http.type == socket.SOCK_STREAM
+assert quic.type == socket.SOCK_DGRAM and quic.getsockname() == https.getsockname()
+record, fds, _, _ = socket.recv_fds(rights, 64, 4)
+assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:] and len(fds) == 1
+size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
+order = control.recv(size, socket.MSG_WAITALL)
+assert order[:1] == b"\x01" and order[1:9] == record[18:]
+place = socket.socket(fileno=fds[0])
+control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
+data, peer = quic.recvfrom(64)
+quic.sendto(b"pong:" + data, peer)
+client, _ = https.accept()
+tcp_data = client.recv(4, socket.MSG_WAITALL)
+client.sendall(b"tcp:" + tcp_data)
+place.sendall(b"udp=" + data + b",tcp=" + tcp_data)
+"#;
+
+/// The edge UDP :443 socket travels in the same `HIRSEL_INGRESS` descriptor list beside
+/// the TCP listeners and reaches the Place under the same rights challenge.
+#[test]
+fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
+    use std::io::{self, Read as _, Write as _};
+    let mut rig = rig(&["cat opened >&4\ncat <&7 > front\nexec sleep 60"]);
+    let work = rig.work();
+    assert_eq!(
+        rig.ask(Request::Bind(group(), String::new())),
+        [Event::Bound(group())]
+    );
+    let mut opened = Vec::new();
+    let ready = PlaceReady {
+        version: 0,
+        store_hi: 0,
+        store_lo: 0,
+        release: vec![4; 32],
+        ready_ns: 1,
+        read: Vec::new(),
+        describe: Vec::new(),
+    };
+    write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
+    fs::write(work.join("opened"), opened).unwrap();
+
+    let https = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let https_addr = https.local_addr().unwrap();
+    let quic = std::net::UdpSocket::bind(https_addr).unwrap();
+    let http = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let edge = super::ingress::Edge {
+        https: Some(https),
+        http,
+        quic: Some(quic),
+    };
+
+    let ingress = work.join("ingress");
+    fs::write(&ingress, EDGE_INGRESS).unwrap();
+    fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher
+        .supervise_ingress(ingress, work.clone(), Some(edge));
+
+    let child = serving(7);
+    rig.ask(launch(0, &work, Mode::Serving(7, serve(0, None))));
+    rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &child))
+    });
+    rig.ask(Request::SelectServing(child.clone(), 7));
+    rig.ask(Request::Command(child.clone(), HostCommand::StoreAccepted));
+
+    let end = Instant::now() + Duration::from_secs(10);
+    // Queue one datagram on the shared socket. It must survive until the child proves
+    // its challenge and receives the Place attachment; resending could mask a lost queue.
+    let client_udp = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    client_udp
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    client_udp.send_to(b"quic", https_addr).unwrap();
+    let mut udp_reply = [0u8; 32];
+    loop {
+        assert!(Instant::now() < end, "edge UDP socket never answered");
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+        match client_udp.recv_from(&mut udp_reply) {
+            Ok((n, from)) => {
+                assert_eq!(
+                    (from, &udp_reply[..n]),
+                    (https_addr, b"pong:quic".as_slice())
+                );
+                break;
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                ()
+            }
+            Err(e) => panic!("edge UDP read: {e}"),
+        }
+    }
+    let mut client_tcp = TcpStream::connect_timeout(&https_addr, Duration::from_secs(2)).unwrap();
+    client_tcp
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client_tcp.write_all(b"http").unwrap();
+    let mut tcp_reply = [0u8; 8];
+    client_tcp.read_exact(&mut tcp_reply).unwrap();
+    assert_eq!(&tcp_reply, b"tcp:http");
+    while fs::read(work.join("front")).unwrap_or_default() != b"udp=quic,tcp=http" {
+        assert!(Instant::now() < end, "Place never received edge UDP+TCP");
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+}

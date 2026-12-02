@@ -88,3 +88,25 @@ fn each_right_is_taken_once_and_a_retired_transfer_is_refused() {
     closed(third);
     drop(second);
 }
+
+#[test]
+fn shared_udp_accepts_bound_unconnected_udp_and_refuses_others() {
+    use std::net::UdpSocket;
+    let bound = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let accepted = bootstrap::shared_udp(OwnedFd::from(bound)).unwrap();
+    drop(accepted);
+
+    // TCP listener is refused by shared_udp.
+    let tcp = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    assert!(bootstrap::shared_udp(OwnedFd::from(tcp)).is_err());
+
+    // Connected UDP socket is refused.
+    let connected = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let target = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    connected.connect(target.local_addr().unwrap()).unwrap();
+    assert!(bootstrap::shared_udp(OwnedFd::from(connected)).is_err());
+
+    // Unix datagram socket is refused.
+    let (u1, _u2) = UnixDatagram::pair().unwrap();
+    assert!(bootstrap::shared_udp(OwnedFd::from(u1)).is_err());
+}

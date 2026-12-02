@@ -341,10 +341,16 @@ RFC 8446 §4.2 governs unknown ClientHello extensions and unsolicited server ext
 (QUIC `0x0178`, RFC 9001 §8.1).
 
 CertificateVerify accepts `ecdsa_secp256r1_sha256` (strict DER) and `ed25519` (raw
-64-byte signature). TLS-5 signing authority and the endpoint's `Random` authorize
-signatures. The available RSA signing use produces PKCS#1 v1.5 signatures, which TLS
-1.3 forbids for CertificateVerify. RFC 8446 §4.4.3 defines the signed
-content and `decrypt_error` on failed verification.
+64-byte signature). The server signs CertificateVerify only through
+`secret.sign_tls_server_verify` under `tls_serve` authority ([TLS-9](tls.md#tls-9-server-handshake))
+and the endpoint's `Random`; general `secret.sign` is not used on the server handshake, so
+a server key narrowed to `tls_serve` cannot sign arbitrary messages. For `P256`,
+`secret.sign_tls_server_verify` returns 64 raw `r ‖ s` bytes, which the handshake DER-encodes
+for `ecdsa_secp256r1_sha256` (RFC 8446 §4.2.3). Client CertificateVerify for mutual
+authentication signs under TLS-5 `sign(<alg>)` authority. The available RSA signing use
+produces PKCS#1 v1.5 signatures, which TLS 1.3 forbids for CertificateVerify. RFC 8446 §4.4.3
+defines the signed content and `decrypt_error` on failed verification. `quic.set_identity`
+accepts a `certs@1` certificate chain (DER leaf first) with its `tls_serve` key.
 
 The client authenticates the server by matching any supplied SHA-256 pin against the
 leaf. `Cert` covers its entire DER certificate. `Spki` covers the DER SubjectPublicKeyInfo

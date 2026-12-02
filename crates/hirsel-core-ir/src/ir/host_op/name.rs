@@ -112,6 +112,7 @@ impl HostOp {
             HostOp::SecretWrap => "secret_wrap",
             HostOp::SecretUnwrap => "secret_unwrap",
             HostOp::SecretSign => "secret_sign",
+            HostOp::SecretSignTlsServerVerify => "secret_sign_tls_server_verify",
             HostOp::SecretSignKey => "secret_sign_key",
             HostOp::SecretPublicKey => "secret_public_key",
             HostOp::SecretSignKeyFromSeed => "secret_sign_key_from_seed",

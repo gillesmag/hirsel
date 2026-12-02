@@ -1,10 +1,69 @@
 use super::*;
 use hirsel_core_net::udp::Captured;
 
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    net::UdpSocket,
+    os::fd::OwnedFd,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+/// Adopt an inherited, bound edge UDP socket into this run's UDP socket table.
+/// # Safety
+/// The guest entry pins `context` and owns its host files on this worker.
+pub unsafe fn adopt_udp(context: *mut Context, fd: OwnedFd) -> io::Result<u64> {
+    let udp = UdpSocket::from(fd);
+    let v6 = udp.local_addr()?.is_ipv6();
+    let options = Options::new(64, 2048, 0, 0).expect("valid edge UDP options");
+    let measure_ingress = hirsel_core_net::udp_settings()?.ingress_measure;
+    let Some(kernel) = KernelAllowance::configured()?.reserve(options) else {
+        return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
+    };
+    // SAFETY: the run's worker owns `files` and pins `(*context).run`.
+    unsafe {
+        let files = &mut *host_file::files(context);
+        let ledger = run_state(files.registry.run_grants()).ledger.clone();
+        let bytes = options.charge(None) + 8;
+        let payer = (*context).current.payer();
+        if payer.admit(Some(bytes)).is_err() {
+            return Err(io::Error::from_raw_os_error(libc::ENOMEM));
+        }
+        let charge = Charge::new(payer, bytes);
+        let poller = files.sockets.udp_poller()?;
+        let socket = Socket::adopt(udp.into(), v6, options)?;
+        let pool = ReceivePool::new(options)?;
+        let Some(key) = ledger.handles.native(1) else {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        };
+        let Some(readiness) = files.sockets.insert_shared(socket.descriptor()) else {
+            return Err(io::Error::from_raw_os_error(libc::EMFILE));
+        };
+        hirsel_rt_kernel::tasks::attach_net(&mut files.sockets, poller);
+        files.udp_sockets.insert(
+            key,
+            Resource {
+                carrier: Carrier::Standalone(Standalone {
+                    socket,
+                    pool,
+                    readiness,
+                    _kernel: kernel,
+                    _charge: SocketCharge::new(ledger, key, charge),
+                }),
+                provider: *(*(*context).run).provider,
+                rules: Arc::new(UdpRules::edge(v6, measure_ingress)),
+                options,
+                v6,
+                bound: true,
+                receiving: true,
+                #[cfg(feature = "record")]
+                tape_id: None,
+            },
+        );
+        Ok(key)
+    }
+}
 
 pub struct KernelAllowance {
     limit: u64,

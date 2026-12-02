@@ -35,6 +35,10 @@ fn server_random_tape() -> Random {
 }
 
 fn p256_identity(rotated: bool) -> handshake.Identity {
+    p256_identity_for(rotated, "tls_serve")
+}
+
+fn p256_identity_for(rotated: bool, uses: String) -> handshake.Identity {
     let mut scalar: Bytes = list.with_capacity(32)
     for _ in 0u64 .. 31 {
         list.push(mut scalar, 0)
@@ -46,7 +50,8 @@ fn p256_identity(rotated: bool) -> handshake.Identity {
     })
     let random = provide.random_tape(take scalar)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.sign_key(P256, random, "sign(p256)", mut point))
+    let generated = result.unwrap(secret.sign_key(P256, random, "tls_serve sign(p256)", mut point))
+    let key = result.unwrap(secret.narrow(generated, uses))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, if rotated {
         cert_rotated()
@@ -208,7 +213,7 @@ fn check_ed_signing() {
     let mut seed: Bytes = list.new()
     assert(std.hex.decode(mut seed,
         b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
-    let key = result.unwrap(secret.seal(take seed, "sign(ed25519)"))
+    let key = result.unwrap(secret.seal(take seed, "tls_serve"))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, cert_ed25519())
     let id: handshake.Identity = Identity(chain: take chain, key: take key, alg: Ed25519)
@@ -306,8 +311,8 @@ fn pin_mismatch_refuses() -> Result[(), ()] {
     check_rotation(false)
     check_rotation(true)
     check_client_pins(None, Some(CertificateRequired))
-    check_client_pins(Some(p256_identity(false)), Some(PinMismatch))
-    check_client_pins(Some(p256_identity(true)), None)
+    check_client_pins(Some(p256_identity_for(false, "sign(p256)")), Some(PinMismatch))
+    check_client_pins(Some(p256_identity_for(true, "sign(p256)")), None)
     check_hello_retry()
     Ok(())
 }

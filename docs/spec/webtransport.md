@@ -264,9 +264,10 @@ buffering the whole frame.
 ## WT-7: Certificates for browsers
 
 Chromium and Firefox can authenticate the server through `serverCertificateHashes`.
-This profile uses QUIC-3 `Pin.Cert`, the SHA-256 digest of the DER leaf. Web PKI
-certificates are outside its scope. Hirsel chooses ECDSA P-256, which W3C WebTransport
-§6.9 requires browsers to support. `browser_identity` rejects a nonpositive validity
+This profile uses QUIC-3 `Pin.Cert`, the SHA-256 digest of the DER leaf, and `quic.set_identity`
+takes a `certs@1` certificate chain with its `tls_serve` key for public names. Hirsel chooses
+ECDSA P-256, which W3C WebTransport §6.9 requires browsers to support. `browser_identity`
+rejects a nonpositive validity
 interval or one over the W3C two-week limit with `Lifetime` before minting a key. It uses
 the caller's `Random` authority to issue a self-signed server leaf with the DNS name or IP
 address in subjectAltName.

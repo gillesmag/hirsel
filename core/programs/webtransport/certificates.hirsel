@@ -47,7 +47,7 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
         return Error(Rotation)
     }
     let mut public: Bytes = list.with_capacity(65)
-    let key = match secret.sign_key(P256, r, "sign(p256)", mut public) {
+    let key = match secret.sign_key(P256, r, "tls_serve sign(p256)", mut public) {
         Ok(take key) => take key,
         Error(err) => return Error(Key(err)),
     }
@@ -66,7 +66,8 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
         Ok(()) => (),
         Error(err) => return Error(Certificate(err)),
     }
-    let std.x509_build.Issuer(key: take identity_key, ..) = take issuer
+    let std.x509_build.Issuer(key: take issuing_key, ..) = take issuer
+    let identity_key = result.unwrap(secret.narrow(issuing_key, "tls_serve"))
     let digest = std.sha256.hash(der)
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, take der)
@@ -177,10 +178,14 @@ fn signs_probe_with(r: Random, chain: List[Bytes], key: Secret) -> Result[(),
     let mut probe: Bytes = list.with_capacity(32)
     host.random(r, mut probe)
     let mut signature: Bytes = list.with_capacity(64)
-    if let Error(_) = secret.sign(key, P256, r, probe, mut signature) {
-        return Error(Refused(string.from("identity key cannot sign")))
+    if let Error(_) = secret.sign_tls_server_verify(key, P256, r, probe, mut signature) {
+        return Error(Refused(string.from("identity key cannot sign CertificateVerify")))
     }
-    if p256.verify(point, probe, signature) {
+    let mut message: Bytes = list.with_capacity(130)
+    list.fill(mut message, 64, 0x20u8)
+    list.append(mut message, b"TLS 1.3, server CertificateVerify\x00")
+    list.append(mut message, probe)
+    if p256.verify(point, message, signature) {
         Ok(())
     } else {
         Error(Refused(string.from("probe signature does not verify under the leaf")))

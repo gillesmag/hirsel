@@ -250,7 +250,7 @@ pub(crate) fn begin(
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
         .open(workdir)?;
-    let image = raw.iter().any(|&(_, target)| target == IMAGE_FD);
+    let image = prepared.verified_image;
     let parent = std::process::id() as libc::pid_t;
     let (errors, report) = error_pipe()?;
     let mut child_fd = -1;
