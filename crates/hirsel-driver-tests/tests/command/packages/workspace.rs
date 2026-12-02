@@ -71,6 +71,26 @@ fn workspace_members_build_the_bytes_each_builds_alone() {
             std::fs::read(law.path(&program)).unwrap() == together,
             "{member}: the workspace's executable is not the one it builds alone"
         );
+        // A development `build -o` runs without the store that built it: an ELF
+        // image whose detached DWARF is `.hirsel-debug/DIGEST.debug` beside it
+        // (docs/spec/profiling.md). Bug: one delivered as a slab script that
+        // names the store's host, with no debug file.
+        match hirsel_core_driver::host::HOST_TARGET.os() {
+            hirsel_core_layout::Os::Linux => {}
+            hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => continue,
+        }
+        let image = std::fs::read(law.path(&program)).unwrap();
+        assert!(image.starts_with(b"\x7fELF"), "{member}: not an ELF image");
+        let debug: Vec<_> = std::fs::read_dir(law.path(&format!("{directory}/.hirsel-debug")))
+            .unwrap_or_else(|error| panic!("{member}: no .hirsel-debug: {error}"))
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert!(
+            matches!(&debug[..], [name] if name.len() == 70
+                && name.ends_with(".debug")
+                && name[..64].bytes().all(|b| b.is_ascii_hexdigit())),
+            "{member}: {debug:?}"
+        );
     }
 }
 

@@ -289,6 +289,8 @@ fn run_compiler_request(
         || replay_command
         || test_recording;
     let compiler = hirsel_compiler_id::IDENTITY;
+    let standalone =
+        recipe_command && !emit_recipe && dev.is_none() && output_kind == OutputKind::Executable;
     let stored_recipe = if let Some(root) = recipe_root {
         if dir.is_some()
             || manifest.is_some()
@@ -410,6 +412,7 @@ fn run_compiler_request(
         );
         options.output_kind = output_kind;
         options.require_entry_grants = output_kind == OutputKind::Executable;
+        options.standalone = standalone;
         options.remote = remote.clone();
         options.backend = match recipe.launch.backend {
             RecipeBackend::Cranelift => Backend::Cranelift,
@@ -677,6 +680,7 @@ fn run_compiler_request(
             options.output_kind = output_kind;
             options.require_entry_grants =
                 recipe_command && !emit_recipe && output_kind == OutputKind::Executable;
+            options.standalone = standalone;
             options.remote = remote.clone();
             if release {
                 options.backend = Backend::Llvm;
@@ -930,11 +934,7 @@ fn run_compiler_request(
             .as_ref()
             .ok_or("build/run requires an entry")?;
         let reached = reach.as_mut().unwrap();
-        let writes_bundle = recipe_command && !emit_recipe && !place_module && dev.is_none();
-        let bundle = debug_bundle::Beside::new(
-            writes_bundle && options.output_kind == OutputKind::Executable,
-            options,
-        );
+        let bundle = debug_bundle::Beside::new(options.standalone, options);
         let assembled = if use_recipe {
             let local_code = (!recipe_command && !grant_lines && !place_module)
                 .then(|| CodeStore::cache(&options.cas, "code"))

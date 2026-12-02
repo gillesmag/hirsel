@@ -177,6 +177,7 @@ fn module_options(
         target,
         output_kind: OutputKind::Module,
         require_entry_grants: false,
+        standalone: false,
         optimize: false,
         recording: false,
         store_teardown: false,

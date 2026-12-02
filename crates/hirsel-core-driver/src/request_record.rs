@@ -110,6 +110,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         output: _,
         output_kind,
         require_entry_grants,
+        standalone,
         module_exports,
         // An object is a function of its key alone, so where the content
         // store is does not change the executable; the store holds the record.
@@ -178,6 +179,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     }
     if *require_entry_grants {
         tuple.extend(encode(&"hirsel.require-entry-grants.v1")?);
+    }
+    if *standalone {
+        tuple.extend(encode(&"hirsel.standalone.v1")?);
     }
     Ok(tuple)
 }

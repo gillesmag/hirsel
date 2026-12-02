@@ -14,8 +14,10 @@
 //! collected directories: a stored script names its host by that path, so the
 //! path enters the script's key.
 //!
-//! Part 2 (ROC-R1) prelinks this host into a `hirsel build -o` executable and
-//! links foreign archives into it; [`runs`] is where those programs leave the
+//! A `hirsel build` executable (`NativeOptions::standalone`) is delivered to run
+//! without this store, so it keeps the executable link and its detached debug
+//! file. Part 2 (ROC-R1) prelinks this host into such an executable and links
+//! foreign archives into it; [`runs`] is where those programs leave the
 //! executable link.
 use super::{NativeOptions, NativeStop, link_input, object_product::ObjectProduct};
 use crate::Store;
@@ -63,14 +65,16 @@ fn hosts(target: Option<Target>) -> bool {
 }
 
 /// Whether the program `plan` enters runs in a slab host: a Cranelift
-/// development build for this host, without detached debug lines, of a program
-/// that links no foreign archive (`Plan::runs_in_slab`).
+/// development build for this host that is not a standalone `hirsel build`
+/// executable, without detached debug lines, of a program that links no
+/// foreign archive (`Plan::runs_in_slab`).
 pub(super) fn runs(
     options: &NativeOptions,
     plan: &crate::native_entry::Plan<'_>,
     archives: &crate::foreign_archive::LinkArchives,
 ) -> bool {
     options.output_kind == hirsel_core_layout::OutputKind::Executable
+        && !options.standalone
         && !options.optimize
         && !options.debug_lines
         && options.coverage.is_none()
