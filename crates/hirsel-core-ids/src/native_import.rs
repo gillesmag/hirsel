@@ -293,6 +293,7 @@ macro_rules! native_imports {
             hirsel_core_scram_final_len Provider,
             hirsel_core_scram_sha256 Provider,
             hirsel_core_scram_verify Provider,
+            hirsel_core_seat_right Provider Runner,
             hirsel_core_secret_aead_open Provider,
             hirsel_core_secret_aead_seal Provider,
             hirsel_core_secret_agree Provider,

@@ -676,7 +676,7 @@ module with an import whose class is outside the mask is refused at load with
 `pure | metered | task`. The classes `foreign`, `exec` and `launch` are in no pack host's
 mask: a release that reaches them runs in its own process.
 
-The serving pool admits five startup getters in the Provider class. The toolchain
+The serving pool admits Runner-private startup getters in the Provider class. The toolchain
 Runner may take the Front stream, the lifecycle control stream, the scoped scratch
 directory, the typed serving launch fields and the opaque handle to this Place’s
 installed bindings from this Execution. Each getter
@@ -692,11 +692,14 @@ completion witness, generation) comes from the typed serving fields, and a resid
 generation switch takes the same witness. A serving image therefore loads under the
 Provider mask, and a factory that reached a launch word would be refused `Import(row)`.
 
-The ingress right is platform ingress bootstrap only. It is in the `launch` class, so
-every loadable Place mask refuses it, and release admission refuses it outside the
-toolchain Runner module. Runner's ingress entry takes the control session once, and for
-each transfer number the launcher names it takes the listener and then the Place stream
-that arrived with it (launch.md "Ingress rights").
+The ingress import reads supervised ingress and process secret rights. It is in the
+`launch` class, so every loadable Place mask refuses it, and release admission refuses it
+outside the toolchain Runner module. Runner's ingress entry takes the control session once.
+For each transfer number the launcher names, it takes the listener and then the Place
+stream that arrived with it (launch.md "Ingress rights").
+
+Runner reads a Fleet seat through a separate Runner-only Provider import. It reads
+only this Execution's seat designations and text fields (fleet.md "The seat").
 
 The mask is checked on the import table, and PACK-2 leaves code no other way to reach the
 host, so a module cannot call a row its mask excludes. Admitting a root on the

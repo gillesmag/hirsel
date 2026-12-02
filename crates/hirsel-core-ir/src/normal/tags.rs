@@ -508,6 +508,7 @@ tags!(RtOp {
     136 => TelemetryDrain,
     137 => TelemetryCell,
     138 => Mldsa65Verify,
+    139 => SeatRight,
 });
 
 tags!(Wait {

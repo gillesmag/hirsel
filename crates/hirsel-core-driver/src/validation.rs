@@ -494,6 +494,7 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         | RtOp::DescribeEmit
         | RtOp::Flow(_)
         | RtOp::FrontSession
+        | RtOp::SeatRight
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
         | RtOp::DataDecode { .. } => "a launch, serving or decoding operation",

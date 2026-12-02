@@ -169,12 +169,9 @@ impl Cx<'_, '_, '_> {
             } else {
                 self.konst(integer, 0, n)?
             };
-            let role = self.konst(integer, 7 + u64::from(kind), n)?;
-            let [word, ..] = self.runtime_row(
-                RtOp::IngressRight,
-                &[Arg::Value(index), Arg::Value(role)],
-                n,
-            )?;
+            let role = self.konst(integer, u64::from(kind), n)?;
+            let [word, ..] =
+                self.runtime_row(RtOp::SeatRight, &[Arg::Value(index), Arg::Value(role)], n)?;
             return if kind >= 3 {
                 Some(Some(word))
             } else {

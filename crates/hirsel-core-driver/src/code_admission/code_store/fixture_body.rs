@@ -12,13 +12,19 @@ pub(super) fn replay_declaration() -> normal::ExportDeclaration {
 #[test]
 fn startup_getters_require_toolchain_runner() {
     let harness = Harness::new(LARGE);
-    for op in ["front_session", "lifecycle_session", "startup_scratch"] {
+    for (op, parameters, inputs) in [
+        ("front_session", "", ""),
+        ("lifecycle_session", "", ""),
+        ("startup_scratch", "", ""),
+        ("ingress_right", "u64, u64", "v0, v0"),
+        ("seat_right", "u64, u64", "v0, v0"),
+    ] {
         let mut fixture = Fixture::new("entry");
         let entry = fixture.body(
             "entry",
             "()",
-            "sig g1 = () -> (u64)",
-            &format!("v0: u64 = call rt.{op} g1 ()\nreturn"),
+            &format!("sig g1 = ({parameters}) -> (u64)"),
+            &format!("v0: u64 = const 0\nv1: u64 = call rt.{op} g1 ({inputs})\nreturn"),
         );
         fixture.recipe.exports[0].address = fixture.group(&[(entry, vec![])], 0);
         fixture.recipe.toolchain.push(crate::package("runner"));

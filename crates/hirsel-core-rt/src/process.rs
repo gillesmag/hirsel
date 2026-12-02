@@ -79,7 +79,7 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
 
 /// Take one right the launcher gave this process: a role of the supervised ingress Execution
 /// (docs/spec/launch.md "Ingress rights"), with role 5 or 6 the `Secret` or label of
-/// secret right `transfer`, or with roles 7 through 11 a Runner-private seat right.
+/// secret right `transfer`.
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
 #[unsafe(no_mangle)]
@@ -88,20 +88,28 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
-    if let Some(what @ 0..=1) = role.checked_sub(5) {
-        // SAFETY: the caller's contract is the secret rights reader's.
-        return unsafe { hirsel_rt_host::secret::rights::right(context, transfer, what) };
+    let take = || hirsel_rt_host::host::ingress::take_right(transfer, role);
+    match role {
+        0..=3 => unsafe { adopt_startup_stream(context, take()) },
+        4 => unsafe { adopt_startup_udp(context, take()) },
+        5..=6 => unsafe { hirsel_rt_host::secret::rights::right(context, transfer, role - 5) },
+        _ => 0,
     }
-    if let Some(what @ 0..=4) = role.checked_sub(7) {
-        // SAFETY: the caller's contract is the seat rights reader's.
-        return unsafe { hirsel_rt_host::secret::rights::seat(context, transfer, what) };
-    }
-    let fd = hirsel_rt_host::host::ingress::take_right(transfer, role);
-    if role == 4 {
-        unsafe { adopt_startup_udp(context, fd) }
-    } else {
-        unsafe { adopt_startup_stream(context, fd) }
-    }
+}
+
+/// Read a Runner-private seat right from this Execution. Roles 0 through 4
+/// select Net, Cred, Secret, text length and a text byte, respectively.
+///
+/// # Safety
+/// The guest entry pins the context and its host files on this worker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_seat_right(
+    context: *mut Context,
+    index: u64,
+    role: u64,
+) -> u64 {
+    // SAFETY: the caller's contract is the seat rights reader's.
+    unsafe { hirsel_rt_host::secret::rights::seat(context, index, role) }
 }
 
 unsafe fn adopt_startup_udp(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {

@@ -37,6 +37,7 @@ pub(crate) fn visit(
                 RtOp::ByteGrant { current: true } => require(Requirement::CurrentByteGrant)?,
                 RtOp::FrontSession
                 | RtOp::IngressRight
+                | RtOp::SeatRight
                 | RtOp::LifecycleSession
                 | RtOp::StartupScratch
                 | RtOp::ServingFields { .. }

@@ -289,7 +289,7 @@ impl Machine<'_> {
                 )?;
                 vec![]
             }
-            RtOp::IngressRight => vec![0],
+            RtOp::IngressRight | RtOp::SeatRight => vec![0],
             RtOp::FrontSession => vec![std::mem::take(&mut self.host.world.startup.front)],
             RtOp::LifecycleSession => vec![std::mem::take(&mut self.host.world.startup.control)],
             RtOp::StartupScratch => vec![std::mem::take(&mut self.host.world.startup.scratch)],

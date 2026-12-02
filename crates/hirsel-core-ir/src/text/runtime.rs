@@ -95,6 +95,7 @@ pub(super) fn parse_pack(
         }
         "front_session" => RtOp::FrontSession,
         "ingress_right" => RtOp::IngressRight,
+        "seat_right" => RtOp::SeatRight,
         "lifecycle_session" => RtOp::LifecycleSession,
         "startup_scratch" => RtOp::StartupScratch,
         "release_bindings" => RtOp::ReleaseBindings,
@@ -350,6 +351,7 @@ pub(super) fn rt(op: RtOp) -> String {
         ),
         RtOp::FrontSession => "rt.front_session".into(),
         RtOp::IngressRight => "rt.ingress_right".into(),
+        RtOp::SeatRight => "rt.seat_right".into(),
         RtOp::LifecycleSession => "rt.lifecycle_session".into(),
         RtOp::StartupScratch => "rt.startup_scratch".into(),
         RtOp::SecretShare => "rt.secret_share".into(),

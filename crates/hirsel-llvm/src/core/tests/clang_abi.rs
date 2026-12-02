@@ -205,6 +205,17 @@ fn hirsel_declarations(target: Target) -> BTreeMap<String, Decl> {
         .map(|p| std::fs::read_to_string(p).unwrap())
         .collect();
     sources.extend(HostOp::ALL.iter().map(|&op| host_abi::provider_source(op)));
+    sources.push(
+        "core v1
+sig g0 = (u64, u64) -> (u64)
+inst n0 = test@0/abi/seat_right [] []
+fn f0 = n0 g0 {
+b0(v0: u64, v1: u64):
+  v2: u64 = call rt.seat_right g0 (v0, v1)
+  return v2
+}"
+        .into(),
+    );
     let mut out = BTreeMap::new();
     for source in sources {
         let Ok(module) = text::parse(&source) else {
@@ -223,6 +234,7 @@ fn hirsel_declarations(target: Target) -> BTreeMap<String, Decl> {
         "{target:?}: only {} runtime declarations",
         out.len()
     );
+    assert!(out.contains_key("hirsel_core_seat_right"), "{target:?}");
     out
 }
 

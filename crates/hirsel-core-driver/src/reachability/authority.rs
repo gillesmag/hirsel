@@ -147,6 +147,7 @@ impl Node {
             | RtOp::Xxh3Stripes
             | RtOp::FrontSession
             | RtOp::IngressRight
+            | RtOp::SeatRight
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
             | RtOp::Crc32c

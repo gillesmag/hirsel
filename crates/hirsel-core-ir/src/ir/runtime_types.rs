@@ -183,6 +183,7 @@ pub enum RtOp {
     /// right `index` (launch.md "Secret rights"): a new holder of its `Secret`, or its
     /// label.
     IngressRight,
+    SeatRight,
     InstalledBindings {
         output: TypeId,
     },
@@ -751,7 +752,9 @@ impl RtOp {
             RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
                 (vec![], vec![u64_])
             }
-            RtOp::LaunchWord | RtOp::IngressRight => (vec![V(u64_), V(u64_)], vec![u64_]),
+            RtOp::LaunchWord | RtOp::IngressRight | RtOp::SeatRight => {
+                (vec![V(u64_), V(u64_)], vec![u64_])
+            }
             RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_)], vec![p]),
             RtOp::Transfer { x, .. } => (vec![take(x), V(p), V(u8_)], vec![bool_]),
@@ -945,6 +948,7 @@ impl RtOp {
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::IngressRight
+            | RtOp::SeatRight
             | RtOp::ReleaseBindings
             | RtOp::FrontSession
             | RtOp::LifecycleSession

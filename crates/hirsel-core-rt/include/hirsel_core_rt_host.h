@@ -190,6 +190,7 @@ uint8_t hirsel_core_place_leave(HirselCoreContext *);
 uint64_t hirsel_core_args_len(const HirselCoreContext *, uint64_t args);
 uint64_t hirsel_core_launch_word(const HirselCoreContext *, uint64_t field, uint64_t index);
 void hirsel_core_launch_target(const HirselCoreContext *, HirselCoreBuffer *output);
+uint64_t hirsel_core_seat_right(HirselCoreContext *, uint64_t index, uint64_t role);
 bool hirsel_core_describe_emit(const HirselCoreContext *, const HirselCoreBuffer *);
 /* Null means None; otherwise one pinned capacity-0 String carrier per argument,
    borrowed until the run ends. The caller never frees it or its bytes. */
