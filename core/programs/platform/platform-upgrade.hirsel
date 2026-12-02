@@ -14,27 +14,27 @@ fn upgrade_fates(raw: Bytes) -> Option[places.Fates] {
         2u8 => Some(Cancel),
         _ => return None,
     }
-    let mut at = PlaceCursor(at: 1u64, ok: true)
-    let count = place_word(raw, mut at)
-    if count > (list.len(raw) - at.at) / 9u64 {
+    let mut at = 1u64
+    let count = place_word(raw, mut at)?
+    if count > (list.len(raw) - at) / 9u64 {
         return None
     }
     let mut entries: List[places.EntryFate] = list.with_capacity(count)
     for _ in 0u64 .. count {
-        let path = place_field(raw, mut at)
-        if !at.ok || at.at >= list.len(raw) {
+        let path = place_field(raw, mut at)?
+        if at >= list.len(raw) {
             return None
         }
-        let fate: places.HeldFate = match raw[at.at] {
+        let fate: places.HeldFate = match raw[at] {
             1u8 => Release,
             2u8 => Cancel,
             _ => return None,
         }
-        at.at += 1u64
-        list.push(mut entries, places.EntryFate(path: take path, fate: fate))
+        at += 1u64
+        list.push(mut entries, places.EntryFate(path: clone(field_bytes(raw, path)), fate: fate))
     }
     let f = places.Fates(all: all, entries: take entries)
-    if at.at != list.len(raw) || !runner.fate.well_formed(f) {
+    if at != list.len(raw) || !runner.fate.well_formed(f) {
         return None
     }
     Some(take f)
@@ -201,12 +201,13 @@ fn bytes_with_move(moved: u8) -> Bytes {
 
 fn upgrade_asked(mut h: Host, class: ClassId, hub: GroupRow, c: launcher.Child, n: u64, key: Bytes,
     raw: Bytes, f: PlaceFrame, mut out: List[launcher.Request]) -> Option[Bytes] waits {
-    let Some(recipe) = view f.template else {
+    let Some(template) = f.template else {
         return Some(place_tag(PLACE_DENIED))
     }
-    if !in_scope(key, f.scope) || !is_none(hub.retiring) {
+    if !in_scope(key, f) || !is_none(hub.retiring) {
         return Some(place_tag(PLACE_DENIED))
     }
+    let recipe = field_bytes(f.raw, template)
     let Some(fates) = upgrade_fates(raw) else {
         return Some(publish_text(12u8, "invalid trigger fates"))
     }

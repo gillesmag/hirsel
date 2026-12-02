@@ -19,7 +19,7 @@ type PlaceField: send {
     end: u64,
 }
 
-type KeyedAsk: send = KeyEnsure(PlaceField) | KeyRemove | KeyUpgrade
+type KeyedAsk: send = KeyEnsure(PlaceField) | KeyRemove | KeyUpgrade(PlaceField)
 
 type PlaceAsk: send =
     AskKeyed(PlaceField, KeyedAsk)
@@ -110,8 +110,8 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
         5u8 => AskPublish(place_field(frame, mut at)?),
         6u8 => {
             let key = place_field(frame, mut at)?
-            let _ = place_field(frame, mut at)?
-            AskKeyed(key, KeyUpgrade)
+            let fates = place_field(frame, mut at)?
+            AskKeyed(key, KeyUpgrade(fates))
         },
         _ => AskUnknown,
     }
@@ -291,7 +291,7 @@ fn place_keyed(mut h: Host, class: ClassId, origin: String, key: Bytes, what: Ke
             },
             Error(why) => place_refused(why),
         },
-        KeyUpgrade => place_tag(PLACE_DENIED),
+        KeyUpgrade(_) => place_tag(PLACE_DENIED),
     }
 }
 
@@ -367,9 +367,9 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, take fram
                     return
                 }
                 take reply
-            } else if let AskKeyed(key, KeyUpgrade(raw)) = f.ask {
-                let Some(take reply) = upgrade_asked(mut h, class, row, c, n, key, raw, f,
-                    mut out) else {
+            } else if let AskKeyed(key, KeyUpgrade(fates)) = f.ask {
+                let Some(take reply) = upgrade_asked(mut h, class, row, c, n, field_bytes(f.raw,
+                    key), field_bytes(f.raw, fates), f, mut out) else {
                     return
                 }
                 take reply

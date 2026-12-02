@@ -1210,8 +1210,14 @@ fn open_child_key(r: Rig, hub: launcher.Child, reply: u64) -> String {
     }
     expect(list.len(body) >= 2u64 && body[0u64] == 0u8 && body[1u64] == 1u8,
         "ensure must create the child")
-    let mut at = PlaceCursor(at: 2u64, ok: true)
-    result.unwrap(string.from_utf8(place_field(body, mut at)))
+    let mut at = 2u64
+    let Some(field) = place_field(body, mut at) else {
+        fail("ensure reply is missing its child key")
+    }
+    let Some(key) = string.view_utf8(field_bytes(body, field)) else {
+        fail("ensure reply has a non-UTF-8 child key")
+    }
+    string.from(key)
 }
 
 fn open_prep_attempt(r: Rig, old: launcher.Child) -> launcher.Attempt {
