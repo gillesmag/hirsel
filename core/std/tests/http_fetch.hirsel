@@ -1729,3 +1729,77 @@ fn fetch_identity_not_redirected(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     }
     followed && uncertain && !handshake_refused(plain_seen) && absent
 }
+
+type IdlePeerJob: send {
+    listener: Listener,
+    clock: Clock,
+    exchanges: u64,
+    wait_ns: u64
+}
+
+// Accepts one connection, serves `exchanges` keep-alive responses, then waits for peer EOF
+// without receiving any further request and returns (saw_eof, elapsed_ns_since_last_reply).
+fn idle_expiry_peer(take job: IdlePeerJob) -> (bool, u64) waits {
+    let IdlePeerJob(listener: take site, clock, exchanges, wait_ns) = take job
+    let until = At(clock, host.mono_ns(clock) + 2000000000)
+    let mut accepting = take site
+    let (sock, _) = result.unwrap(host.accept(mut accepting, until))
+    let (rx, tx) = net.split(take sock)
+    let mut input = take rx
+    let mut output = take tx
+    for _i in 0u64 .. exchanges {
+        let row = wire_exchange("GET", "/idle", b"", false, false, reply(200, "", b"ok"))
+        if !request_matches(mut input, row, until) {
+            return (false, 0)
+        }
+        if let Error(_) = send_all(mut output, row.response, until) {
+            return (false, 0)
+        }
+    }
+    let parked_at = host.mono_ns(clock)
+    let mut sink: Bytes = list.with_capacity(64)
+    let closed = match host.recv_bounded(mut input, mut sink, 64, At(clock, parked_at + wait_ns)) {
+        Ok(0) => true,
+        _ => false,
+    }
+    (closed, host.mono_ns(clock) - parked_at)
+}
+
+// S12-F5: pooled idle connections must expire and close at `idle_ns` even when the pool
+// receives zero subsequent traffic; `idle_ns = 0` closes immediately without spinning.
+// expect: run fetch_idle_expires_while_quiet(network) = true
+fn fetch_idle_expires_while_quiet(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    // Part 1: idle_ns = 50 ms. Reuse works at 10 ms; staying quiet closes at ~50 ms.
+    let (site1, addr1) = bind_fixture(n)
+    let end = host.mono_ns(c) + 5000000000
+    let peer1 = task.spawn(tasks, bytes 131072, IdlePeerJob(listener: take site1, clock: c,
+        exchanges: 2, wait_ns: 200000000), idle_expiry_peer)
+    let mut cfg1 = http_client.limits(1024)
+    cfg1.conns_max = 2
+    cfg1.waiters_max = 2
+    cfg1.idle_ns = 50000000
+    let p1 = result.unwrap(http_client.pool(n, c, tasks, System, cfg1))
+    let cl1 = http_client.handle(p1)
+    let url1 = fixture_url(addr1.port, "/idle")
+    let first = fetched_body(cl1, url1, end)
+    host.sleep_until(c, host.mono_ns(c) + 10000000)
+    let second = fetched_body(cl1, url1, end)
+    // Keep pool p1 alive and issue zero further fetches while waiting for server EOF.
+    let (closed1, elapsed1) = result.unwrap(task.join(take peer1))
+    let _ = take p1
+    // Part 2: idle_ns = 0 closes immediately upon parking without waiting for pool traffic.
+    let (site2, addr2) = bind_fixture(n)
+    let peer2 = task.spawn(tasks, bytes 131072, IdlePeerJob(listener: take site2, clock: c,
+        exchanges: 1, wait_ns: 150000000), idle_expiry_peer)
+    let mut cfg2 = http_client.limits(1024)
+    cfg2.conns_max = 2
+    cfg2.waiters_max = 2
+    cfg2.idle_ns = 0
+    let p2 = result.unwrap(http_client.pool(n, c, tasks, System, cfg2))
+    let cl2 = http_client.handle(p2)
+    let zero_body = fetched_body(cl2, fixture_url(addr2.port, "/idle"), end)
+    let (closed2, elapsed2) = result.unwrap(task.join(take peer2))
+    let _ = take p2
+    first == b"ok" && second == b"ok" && closed1 && elapsed1 >= 50000000 && elapsed1 < 180000000 &&
+        zero_body == b"ok" && closed2 && elapsed2 < 50000000
+}

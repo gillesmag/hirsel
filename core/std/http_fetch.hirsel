@@ -397,8 +397,12 @@ fn absorb(mut co: Coordinator, mut dials: List[Dial]) waits {
     while let Ok(take item) = channel.try_receive(co.returns) {
         match take item {
             Park(take site, take conn) => {
-                list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(
-                    co.clock)))
+                if co.idle_ns == 0 {
+                    co.live -= 1
+                } else {
+                    list.push(mut co.idle, Idle(site: take site, conn: take conn,
+                        since: host.mono_ns(co.clock)))
+                }
             },
             Retire => {
                 co.live -= 1
@@ -450,7 +454,7 @@ fn lease_out(mut co: Coordinator, take site: Arc[Site], take conn: http_client.C
 fn restore(mut co: Coordinator, take grant: Grant) {
     if let Leased(take lease) = take grant {
         let Lease(site: take site, conn: take conn, reused: _, back: _, wake: _) = take lease
-        if http_client.drained(conn) {
+        if co.idle_ns != 0 && http_client.drained(conn) {
             list.push(mut co.idle, Idle(site: take site, conn: take conn, since: host.mono_ns(
                 co.clock)))
         } else {
@@ -460,7 +464,8 @@ fn restore(mut co: Coordinator, take grant: Grant) {
 }
 
 fn serve(mut co: Coordinator, mut dials: List[Dial], now: u64) waits {
-    while list.len(co.idle) != 0 && now - co.idle[0].since >= co.idle_ns {
+    while list.len(co.idle) != 0 && now >= co.idle[0].since && now - co.idle[0].since >=
+        co.idle_ns {
         let _ = list.remove(mut co.idle, 0)
         co.live -= 1
     }
@@ -549,9 +554,13 @@ fn alarm(take a: Alarm) waits {
     let _ = channel.try_send(a.wake, Wake)
 }
 
-// One timer for the earliest waiting deadline.
+// One timer for the earliest waiting or idle expiry deadline.
 fn rearm(co: Coordinator, mut timer: Option[Task[()]], mut timer_at: u64, now: u64) {
-    let mut earliest: Option[u64] = None
+    let mut earliest: Option[u64] = if list.len(co.idle) != 0 {
+        Some(int.saturating_add(co.idle[0].since, co.idle_ns))
+    } else {
+        None
+    }
     for w in co.waiters {
         earliest = match earliest {
             Some(at) => Some(order.min(at, w.deadline)),

@@ -1216,3 +1216,149 @@ fn http_partial_continue_and_cancel(n: Net, c: Clock, tasks: Tasks) -> bool wait
     sim.io.collect(take capture, mut log)
     wire == interim && list.len(log) == 0
 }
+
+fn keepalive_status(mut output: WriteHalf, mut input: ReadHalf, request: Bytes, until: Until) -> (
+    u16, bool) waits {
+    match host.send_pair(mut output, request, b"", until) {
+        Ok(n) if n == list.len(request) => {},
+        _ => return (0, false),
+    }
+    let mut wire: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    loop {
+        match http1.response(wire, mut head) {
+            Complete => break,
+            Partial => {},
+            _ => return (0, false),
+        }
+        let room = list.capacity(wire) - list.len(wire)
+        match host.recv_bounded(mut input, mut wire, room, until) {
+            Ok(0) => return (0, false),
+            Ok(_) => {},
+            Error(_) => return (0, false),
+        }
+    }
+    let closed = if head.status >= 400 {
+        let mut tail: Bytes = list.with_capacity(64)
+        match host.recv_bounded(mut input, mut tail, 64, until) {
+            Ok(0) => true,
+            _ => false,
+        }
+    } else {
+        true
+    }
+    (head.status, closed)
+}
+
+fn ingress_keepalive_and_mapped_prefix(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    // RFC 4291 §2.5.5.2 + RFC 5952: mapped IPv4 prefixes require bits in 96..=128
+    // and normalize to IPv4 /(bits - 96); bits < 96 must be rejected.
+    let p_slash8 = ingress_policy.parse_prefix("::ffff:10.0.0.0/104")
+    let p_host = ingress_policy.parse_prefix("::ffff:127.0.0.1/128")
+    let p_any = ingress_policy.parse_prefix("::ffff:0.0.0.0/96")
+    if p_slash8 != net.prefix(V4(10, 0, 0, 0), 8) || p_host != net.prefix(net.LOCALHOST_V4, 32) ||
+        p_any != net.prefix(net.UNSPECIFIED_V4, 0) {
+        return false
+    }
+    if ingress_policy.parse_prefix("::ffff:10.0.0.0/24") != None || ingress_policy.parse_prefix(
+        "::ffff:10.0.0.0/95") != None || ingress_policy.parse_prefix("::ffff:10.0.0.0/129") !=
+        None {
+        return false
+    }
+    if ingress_policy.parse_prefix("2001:db8::/32") != net.parse_prefix("2001:db8::/32") ||
+        ingress_policy.parse_prefix("::1/128") != net.parse_prefix("::1/128") {
+        return false
+    }
+    let mut mapped_net: List[net.Prefix] = list.with_capacity(1)
+    list.push(mut mapped_net, option.unwrap(p_slash8))
+    if !ingress_policy.trusted(V4(10, 1, 2, 3), mapped_net) || !ingress_policy.trusted(V6(0, 0, 0,
+        0, 0, 0xffff, 0x0a01, 0x0203), mapped_net) || ingress_policy.trusted(V4(11, 0, 0, 1),
+        mapped_net) {
+        return false
+    }
+    // Keep-alive requests from a trusted proxy must re-run ingress_policy on every head.
+    let mut cfg = request_config()
+    cfg.sockets_max = 6
+    cfg.http_max = 6
+    cfg.conns_max = 6
+    cfg.ip_sockets_max = 1
+    cfg.head_max = 1024
+    cfg.pipeline_max = 1024
+    cfg.body_inline = 256
+    cfg.out_cap = 512
+    list.push(mut cfg.ingress, option.unwrap(p_host))
+    let mut routes: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/ok", router.raw(skip_body)))
+    let (server, addr) = listen_requests(n, c, tasks, discard_diagnostics(), take cfg, take routes,
+        ())
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 1000))
+    let req_ip1 = b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n"
+    let req_ip2 = b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.2\r\n\r\n"
+    let req_ip3 = b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.3\r\n\r\n"
+    let req_missing = b"GET /ok HTTP/1.1\r\nHost: a\r\n\r\n"
+    let req_dup =
+        b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n\r\n"
+    let req_list = b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1, 192.0.2.2\r\n\r\n"
+    // (a) Missing XFF on keep-alive request #2 -> 400 and close.
+    {
+        let (take r, take w) = net.split(result.unwrap(host.connect(n, addr, until)))
+        let mut input = take r
+        let mut output = take w
+        let req_a = b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.10\r\n\r\n"
+        if keepalive_status(mut output, mut input, req_a, until) != (204u16, true) ||
+            keepalive_status(mut output, mut input, req_missing, until) != (400u16, true) {
+            let _ = task.cancel_join(take server)
+            return false
+        }
+    }
+    // (b) Duplicate and list-valued XFF on keep-alive request #2 -> 400 and close.
+    for (seed, bad) in[(b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.11\r\n\r\n",
+        req_dup), (b"GET /ok HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.12\r\n\r\n",
+        req_list)] {
+        let (take r, take w) = net.split(result.unwrap(host.connect(n, addr, until)))
+        let mut input = take r
+        let mut output = take w
+        if keepalive_status(mut output, mut input, seed, until) != (204u16, true) ||
+            keepalive_status(mut output, mut input, bad, until) != (400u16, true) {
+            let _ = task.cancel_join(take server)
+            return false
+        }
+    }
+    // (c) Per-IP cap accounting follows XFF changes across keep-alive requests.
+    // Connect each subsequent peer only after the previous peer's first request moves
+    // its source away from 127.0.0.1 (since ip_sockets_max == 1).
+    let (take r_a, take w_a) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_a = take r_a
+    let mut out_a = take w_a
+    if keepalive_status(mut out_a, mut in_a, req_ip1, until) != (204u16, true) {
+        let _ = task.cancel_join(take server)
+        return false
+    }
+    let (take r_b, take w_b) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_b = take r_b
+    let mut out_b = take w_b
+    let ok_1 = keepalive_status(mut out_b, mut in_b, req_ip2, until) == (204u16, true) &&
+        keepalive_status(mut out_a, mut in_a, req_ip1, until) == (204u16, true) && keepalive_status(
+        mut out_a, mut in_a, req_ip2, until) == (503u16, true) && keepalive_status(mut out_b,
+        mut in_b, req_ip3, until) == (204u16, true)
+    let (take r_c, take w_c) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_c = take r_c
+    let mut out_c = take w_c
+    if !ok_1 || keepalive_status(mut out_c, mut in_c, req_ip2, until) != (204u16, true) {
+        let _ = task.cancel_join(take server)
+        return false
+    }
+    let (take r_d, take w_d) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut in_d = take r_d
+    let mut out_d = take w_d
+    let ok_2 = keepalive_status(mut out_d, mut in_d, req_ip3, until) == (503u16, true)
+    let _ = task.cancel_join(take server)
+    ok_2
+}
+
+// S12-F3: keep-alive requests from trusted ingress re-validate XFF and update per-IP
+// accounting; mapped IPv4-in-IPv6 CIDRs normalize /96..=/128 and reject < /96.
+// expect: run http_ingress_keepalive_and_mapped_prefix(tasks) = true
+fn http_ingress_keepalive_and_mapped_prefix(tasks: Tasks) -> bool waits {
+    coalesced_wire(tasks, ingress_keepalive_and_mapped_prefix)
+}

@@ -836,34 +836,38 @@ pub fn read(mut c: Connection, mut into: Bytes) -> Result[u64, Error] waits {
             },
             NeedInput => {},
         }
-        if let Some(window) = http.body_payload(decoder) {
-            if window != 0 {
-                let received = receive_into(mut c.input, mut into, order.min(window, room), c.clock,
-                    c.deadline)
-                let n = match received {
-                    Ok(n) => n,
-                    Error(e) => {
+        let allowance = match http.body_payload(decoder) {
+            Some(window) => {
+                if window != 0 {
+                    let received = receive_into(mut c.input, mut into, order.min(window, room),
+                        c.clock, c.deadline)
+                    let n = match received {
+                        Ok(n) => n,
+                        Error(e) => {
+                            list.truncate(mut into, original_len)
+                            return Error(e)
+                        },
+                    }
+                    if let Error(e) = check_deadline(mut c) {
                         list.truncate(mut into, original_len)
                         return Error(e)
-                    },
+                    }
+                    if n == 0 {
+                        end_input(mut c.wire)
+                        continue
+                    }
+                    http.advance_body_payload(mut decoder, n)
+                    c.wire.body = Some(take decoder)
+                    c.phase = Download
+                    return Ok(n)
                 }
-                if let Error(e) = check_deadline(mut c) {
-                    list.truncate(mut into, original_len)
-                    return Error(e)
-                }
-                if n == 0 {
-                    end_input(mut c.wire)
-                    continue
-                }
-                http.advance_body_payload(mut decoder, n)
-                c.wire.body = Some(take decoder)
-                c.phase = Download
-                return Ok(n)
-            }
+                // At the close-delimited body limit, one byte already proves overflow.
+                1u64
+            },
+            // Buffer chunked framing and trailers instead of reading one byte at a time.
+            None => 4096u64,
         }
-        // A framing byte can open a payload window. Read it alone so no
-        // payload lands in staging. At the EOF limit it can only be overflow.
-        receive_staged(mut c, 1)?
+        receive_staged(mut c, allowance)?
     }
 }
 
@@ -966,53 +970,22 @@ pub fn gateway_status(e: Error) -> u16 {
 /// and any field the writer would refuse (HTTP-4 rule 11).
 pub fn relay_fields(c: Connection, mut out: List[(Bytes, Bytes)]) {
     let h = response_head(c.wire)
-    list.reserve(mut out, field_count(h))
-    for i in 0u64 .. field_count(h) {
-        let (name, value) = option.unwrap(field_at(h, i))
-        if hop_by_hop(name) || connection_names(h, name) {
+    let parsed = view h.parsed
+    let connections = http_connection_fields.connection_mask(h.raw, parsed)
+    list.reserve(mut out, h.parsed.count)
+    for i in 0u64 .. h.parsed.count {
+        let field = h.parsed.fields[i]
+        let name = list.slice(h.raw, field.name.start, field.name.end)
+        if http_connection_fields.is_hop_by_hop(name) || http1.equal_ascii(name,
+            b"content-length") || http1.equal_ascii(name, b"date") ||
+            http_connection_fields.connection_names(h.raw, parsed, connections, name) {
             continue
         }
+        let value = list.slice(h.raw, field.value.start, field.value.end)
         if let Ok(()) = http.check_response_field(name, value) {
             list.push(mut out, (http.copy_bytes(name), http.copy_bytes(value)))
         }
     }
-}
-
-fn hop_by_hop(name: Bytes) -> bool {
-    let hop = http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") ||
-        http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") ||
-        http1.equal_ascii(name, b"trailer") || http1.equal_ascii(name, b"transfer-encoding") ||
-        http1.equal_ascii(name, b"upgrade")
-    hop || http1.equal_ascii(name, b"content-length") || http1.equal_ascii(name, b"date")
-}
-
-fn connection_names(h: ResponseHead, name: Bytes) -> bool {
-    for i in 0u64 .. field_count(h) {
-        let (field, value) = option.unwrap(field_at(h, i))
-        if !http1.equal_ascii(field, b"connection") {
-            continue
-        }
-        let mut lo = 0u64
-        while lo <= list.len(value) {
-            let mut hi = lo
-            while hi < list.len(value) && value[hi] != b',' {
-                hi += 1
-            }
-            let mut from = lo
-            let mut to = hi
-            while from < to && (value[from] == b' ' || value[from] == b'\t') {
-                from += 1
-            }
-            while to > from && (value[to - 1] == b' ' || value[to - 1] == b'\t') {
-                to -= 1
-            }
-            if to > from && http1.equal_ascii(list.slice(value, from, to), name) {
-                return true
-            }
-            lo = hi + 1
-        }
-    }
-    false
 }
 
 /// A relayed body's producer (§2): the stream's seed, the upstream connection

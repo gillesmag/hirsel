@@ -41,18 +41,12 @@ fn ip_literal(b: Bytes) -> bool {
 
 /// Appends relayable fields from a complete request head and its source bytes.
 pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http1.Head]) {
-    let mut connections = 0u64
-    for i in 0u64 .. head.count {
-        let span = head.fields[i].name
-        if http1.equal_ascii(list.slice(input, span.start, span.end), b"connection") {
-            connections |= int.wrapping_shl(1u64, int.narrow(i))
-        }
-    }
+    let connections = connection_mask(input, head)
     list.reserve(mut out, head.count)
     for i in 0u64 .. head.count {
         let field = head.fields[i]
         let name = list.slice(input, field.name.start, field.name.end)
-        if http_request.reserved(name) || hop_by_hop(name) || connection_names(input, head,
+        if http_request.reserved(name) || is_hop_by_hop(name) || connection_names(input, head,
             connections, name) {
             continue
         }
@@ -61,14 +55,27 @@ pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http
     }
 }
 
-fn hop_by_hop(name: Bytes) -> bool {
-    http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") ||
-        http1.equal_ascii(name, b"proxy-connection") || http1.equal_ascii(name, b"te") ||
-        http1.equal_ascii(name, b"proxy-authenticate") || http1.equal_ascii(name,
-        b"proxy-authorization")
+pkg fn connection_mask(input: Bytes, head: View[http1.Head]) -> u64 {
+    let mut connections = 0u64
+    for i in 0u64 .. head.count {
+        let span = head.fields[i].name
+        if http1.equal_ascii(list.slice(input, span.start, span.end), b"connection") {
+            connections |= int.wrapping_shl(1u64, int.narrow(i))
+        }
+    }
+    connections
 }
 
-fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name: Bytes) -> bool {
+pkg fn is_hop_by_hop(name: Bytes) -> bool {
+    http1.equal_ascii(name, b"connection") || http1.equal_ascii(name, b"keep-alive") ||
+        http1.equal_ascii(name, b"proxy-authenticate") || http1.equal_ascii(name,
+        b"proxy-authorization") || http1.equal_ascii(name, b"proxy-connection") ||
+        http1.equal_ascii(name, b"te") || http1.equal_ascii(name, b"trailer") || http1.equal_ascii(
+        name, b"transfer-encoding") || http1.equal_ascii(name, b"upgrade")
+}
+
+pkg fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name: Bytes) ->
+    bool {
     let mut fields = connections
     while fields != 0 {
         let i: u64 = int.widen(int.trailing_zeros(fields))
@@ -86,7 +93,7 @@ fn connection_names(input: Bytes, head: View[http1.Head], connections: u64, name
             while lo < hi && whitespace(input[hi - 1]) {
                 hi -= 1
             }
-            if http1.equal_ascii(list.slice(input, lo, hi), name) {
+            if lo < hi && http1.equal_ascii(list.slice(input, lo, hi), name) {
                 return true
             }
             lo = comma + 1

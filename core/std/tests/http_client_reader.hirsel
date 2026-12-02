@@ -215,3 +215,160 @@ fn response_reader_sibling() -> bool {
     refused && result.unwrap(finished) && http_client.status(http_client.response_head(first)) ==
         204
 }
+
+type RecvStats: send {
+    recvs: u64,
+    one_byte_recvs: u64
+}
+
+type ScriptedNetJob: send {
+    port: Served[NetOp],
+    segments: List[List[Bytes]]
+}
+
+fn drive_scripted_clock(take world: sim.world.World) waits {
+    let mut driver = take world
+    sim.world.run(mut driver)
+}
+
+// Serves each connection's scripted recv segments and records exact Recv call counts.
+fn serve_scripted_net(take job: ScriptedNetJob) -> List[RecvStats] waits {
+    let ScriptedNetJob(port: take port, segments: take segments) = take job
+    let mut served = take port
+    let mut stats: List[RecvStats] = list.new()
+    let mut next_id: u64 = 1
+    let mut cur_seg: u64 = 0
+    let mut cur_at: u64 = 0
+    while let Some(take call) = provide.next(mut served) {
+        let mut c = take call
+        match provide.net_op(c) {
+            Connect(..) => {
+                let id = next_id
+                next_id += 1
+                cur_seg = 0
+                cur_at = 0
+                list.push(mut stats, RecvStats(recvs: 0, one_byte_recvs: 0))
+                let _ = provide.reply(mut served, take c, provide.net_reply(Socket(id, Addr(
+                    ip: net.LOCALHOST_V4, port: 80))))
+            },
+            Send(prefix: p, tail: t, ..) => {
+                let _ = provide.reply(mut served, take c, provide.net_reply(Count(p + t)))
+            },
+            Recv(socket: id, room: room, max: max) => {
+                let idx = id - 1
+                let mut st = stats[idx]
+                st.recvs += 1
+                if max == 1 {
+                    st.one_byte_recvs += 1
+                }
+                let _ = list.set(mut stats, idx, st)
+                let segs = segments[idx]
+                if cur_seg >= list.len(segs) {
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(0)))
+                } else {
+                    let seg = segs[cur_seg]
+                    let avail = list.len(seg) - cur_at
+                    let want = order.min(order.min(room, max), avail)
+                    let took = provide.fill(mut served, mut c, list.slice(seg, cur_at, cur_at +
+                        want))
+                    cur_at += took
+                    if cur_at == list.len(seg) {
+                        cur_seg += 1
+                        cur_at = 0
+                    }
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(took)))
+                }
+            },
+            Released(..) => {
+                let _ = provide.reply(mut served, take c, provide.net_reply(Done))
+            },
+            _ => {
+                let _ = provide.reply(mut served, take c, provide.net_reply(Failed(Refused)))
+            },
+        }
+    }
+    take stats
+}
+
+fn run_buffered_chunked_client(n: Net, c: Clock) -> bool waits {
+    let req = http_client.Request(method: "GET", target: "/", headers: list.new(), body: Fixed(0))
+    let end = clock.deadline_after_ms(host.mono_ns(c), 1000)
+    let mut client = result.unwrap(http_client.dial(n, net.localhost(80), "example.test", c, req,
+        end))
+    result.unwrap(http_client.finish_request(mut client, 65536))
+    let mut out1: Bytes = list.with_capacity(64)
+    while result.unwrap(http_client.read(mut client, mut out1)) != 0 {}
+    let resp1_ok = out1 == b"partsecondthirdlast" && http_client.reusable(client) &&
+        !http_client.drained(client)
+    // Pipelined response 2 starts cleanly from staged bytes without losing a byte.
+    result.unwrap(http_client.start(mut client, req, end))
+    result.unwrap(http_client.finish_request(mut client, 64))
+    let mut out2: Bytes = list.with_capacity(16)
+    while result.unwrap(http_client.read(mut client, mut out2)) != 0 {}
+    let resp2_ok = http_client.status(http_client.head(client)) == 202 && out2 == b"ok" &&
+        http_client.drained(client)
+    // Large 10,000-byte chunked response 3: framing buffered once, remaining payload direct.
+    result.unwrap(http_client.start(mut client, req, end))
+    result.unwrap(http_client.finish_request(mut client, 65536))
+    let mut out3: Bytes = list.with_capacity(10001)
+    while result.unwrap(http_client.read(mut client, mut out3)) != 0 {}
+    let mut expected3: Bytes = list.with_capacity(10000)
+    list.fill(mut expected3, 10000, b'a')
+    let resp3_ok = out3 == expected3 && http_client.drained(client)
+    http_client.close(take client)
+    // Close-delimited overflow probe keeps 1-byte recv at body_max.
+    let mut eof_client = result.unwrap(http_client.dial(n, net.localhost(80), "example.test", c,
+        req, end))
+    result.unwrap(http_client.finish_request(mut eof_client, 4))
+    let mut out4: Bytes = list.with_capacity(8)
+    let first4 = result.unwrap(http_client.read(mut eof_client, mut out4))
+    let overflow_refused = match http_client.read(mut eof_client, mut out4) {
+        Error(TooLarge) => true,
+        _ => false,
+    }
+    http_client.close(take eof_client)
+    resp1_ok && resp2_ok && resp3_ok && first4 == 4 && out4 == b"abcd" && overflow_refused
+}
+
+// S12-F4: RFC 9112 §7.1 chunked framing and trailer reads must buffer instead of issuing
+// one 1-byte recv per framing/trailer byte, while preserving keep-alive boundaries, direct
+// payload reads for large chunks, and the 1-byte EOF overflow probe on close-delimited bodies.
+// expect: run http_client_chunked_buffered_framing_recvs(tasks) = true
+fn http_client_chunked_buffered_framing_recvs(tasks: Tasks) -> bool waits {
+    // Connection 0: chunked response with extensions + 160-byte trailers + pipelined 202,
+    // followed by a 10,000-byte chunked response exceeding the 4096-byte framing read size.
+    let head1 = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let mut body1 =
+        b"4;ext=alpha\r\npart\r\n6;ext=beta\r\nsecond\r\n5;flag=1\r\nthird\r\n4\r\nlast\r\n0\r\nX-Trailer-One: "
+    list.fill(mut body1, 80, b't')
+    list.append(mut body1, b"\r\nX-Trailer-Two: ")
+    list.fill(mut body1, 80, b'u')
+    list.append(mut body1, b"\r\n\r\nHTTP/1.1 202 Accepted\r\nContent-Length: 2\r\n\r\nok")
+    let head3 = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    let mut body3 = b"2710\r\n"
+    list.fill(mut body3, 10000, b'a')
+    list.append(mut body3, b"\r\n0\r\n\r\n")
+    let mut conn0: List[Bytes] = list.with_capacity(4)
+    list.push(mut conn0, clone(head1))
+    list.push(mut conn0, take body1)
+    list.push(mut conn0, clone(head3))
+    list.push(mut conn0, take body3)
+    // Connection 1: close-delimited response that exceeds body_max=4 by one byte.
+    let mut conn1: List[Bytes] = list.with_capacity(2)
+    list.push(mut conn1, b"HTTP/1.1 200 OK\r\n\r\n")
+    list.push(mut conn1, b"abcdX")
+    let mut all_segs: List[List[Bytes]] = list.with_capacity(2)
+    list.push(mut all_segs, take conn0)
+    list.push(mut all_segs, take conn1)
+    let (take world, c) = sim.world.new(1, 0, 0)
+    let (n, take port) = provide.net(bytes 65536)
+    let driver = task.spawn(tasks, bytes 65536, take world, drive_scripted_clock)
+    let provider = task.spawn(tasks, bytes 262144, ScriptedNetJob(port: take port,
+        segments: take all_segs), serve_scripted_net)
+    let client_ok = run_buffered_chunked_client(n, c)
+    let stats = result.unwrap(task.join(take provider))
+    result.unwrap(task.join(take driver))
+    // Conn 0: head1 (1) + body1+pipelined2 (1) + head3 (1) + body3 framing+direct+trailer (<=4) <= 7.
+    // Before fix, body1+body3 framing/trailers issued >230 one-byte recvs.
+    client_ok && stats[0].one_byte_recvs == 0 && stats[0].recvs <= 7 && stats[1].one_byte_recvs == 1
+}

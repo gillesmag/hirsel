@@ -17,11 +17,17 @@ pub fn parse_prefix(s: String) -> Option[net.Prefix] {
     let Some((address, _)) = string.split_once(s, "/") else {
         return None
     }
-    let Some(ip) = parse_ip(address) else {
-        return None
-    }
+    let raw = net.parse_canonical_ip(string.as_bytes(address))?
+    let ip = normalize(raw)
     let p = net.parse_prefix(s)?
-    net.prefix(ip, net.prefix_length(p))
+    let bits = net.prefix_length(p)
+    if ip != raw {
+        if bits < 96 {
+            return None
+        }
+        return net.prefix(ip, bits - 96)
+    }
+    net.prefix(ip, bits)
 }
 
 fn literal(b: Bytes) -> Option[Ip] {

@@ -1980,6 +1980,14 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
         signal, request_done, take exchange_target, tasks, reports, run, notify, finish_route)
 }
 
+fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64, signal: Option[
+    DrainSignal], inbox: Sender[ConnectionSignal], slot: u64, first: bool) waits {
+    if write_succeeded(http_writer.reply_error_until(mut writer, status, c, clock.deadline_after_ms(
+        host.mono_ns(c), write_ms), signal)) && first {
+        let _ = channel.send(inbox, FirstResponse(slot))
+    }
+}
+
 fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Arc[Config],
     peer: Ip, accepted: u64, routes: Arc[router.Router[S]], take initial_state: E, inbox: Sender[
     ConnectionSignal], slot: u64, signal: Option[DrainSignal], request_done: Option[fn(S,
@@ -1995,6 +2003,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
     let mut out: Bytes = list.with_capacity(cfg.out_cap)
     let mut scratch: Bytes = list.new()
     let mut first = true
+    let mut current_source = source_key(peer)
     let mut start = accepted
     let mut batch: u64 = 0
     let mut completed_replies: u64 = 0
@@ -2008,10 +2017,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
             signal) {
             PeerClosed => break,
             Rejected(status) => {
-                if write_succeeded(http_writer.reply_error_until(mut writer, status, c,
-                    clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)) && first {
-                    let _ = channel.send(inbox, FirstResponse(slot))
-                }
+                reply_head_error(mut writer, status, c, cfg.write_ms, signal, inbox, slot, first)
                 break
             },
             Ready => {},
@@ -2025,33 +2031,29 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
             }
         }
         let completed = host.mono_ns(c)
-        if first && list.len(cfg.ingress) != 0 {
+        if list.len(cfg.ingress) != 0 {
             let source = match ingress_policy.source_for_head(input, head, peer, cfg.ingress) {
                 Ok(ip) => ip,
                 Error(status) => {
-                    if write_succeeded(http_writer.reply_error_until(mut writer, status, c,
-                        clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)) && first {
-                        let _ = channel.send(inbox, FirstResponse(slot))
-                    }
+                    reply_head_error(mut writer, status, c, cfg.write_ms, signal, inbox, slot,
+                        first)
                     break
                 },
             }
-            if source_key(source) != source_key(peer) && !change_source(inbox, slot, source) {
-                if write_succeeded(http_writer.reply_error_until(mut writer, 503, c,
-                    clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)) && first {
-                    let _ = channel.send(inbox, FirstResponse(slot))
+            let next_source = source_key(source)
+            if next_source != current_source {
+                if !change_source(inbox, slot, source) {
+                    reply_head_error(mut writer, 503, c, cfg.write_ms, signal, inbox, slot, first)
+                    break
                 }
-                break
+                current_source = next_source
             }
         }
         let parsed = view head
         let (policy, fields) = match http_connection_fields.request_policy(input, parsed) {
             Ok(p) => p,
             Error(status) => {
-                if write_succeeded(http_writer.reply_error_until(mut writer, status, c,
-                    clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)) && first {
-                    let _ = channel.send(inbox, FirstResponse(slot))
-                }
+                reply_head_error(mut writer, status, c, cfg.write_ms, signal, inbox, slot, first)
                 break
             },
         }
@@ -2071,10 +2073,7 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
         let frame = match wire {
             Ok(f) => f,
             Error(e) => {
-                if write_succeeded(http_writer.reply_error_until(mut writer, e.status, c,
-                    clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms), signal)) && first {
-                    let _ = channel.send(inbox, FirstResponse(slot))
-                }
+                reply_head_error(mut writer, e.status, c, cfg.write_ms, signal, inbox, slot, first)
                 break
             },
         }

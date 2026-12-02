@@ -477,3 +477,44 @@ fn http_relay_backpressure(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.fill(mut expected, 4096, b'x')
     dechunk(wire, head.end, mut body) && body == expected
 }
+
+// S12-F8: RFC 9110 §7.6.1 requires intermediaries to strip all hop-by-hop fields
+// (including Proxy-Authenticate and Proxy-Authorization) and every Connection-nominated
+// field on both relayed responses and relayed requests, while keeping end-to-end fields.
+// expect: run http_relay_strips_proxy_auth_and_hop_by_hop(network) = true
+fn http_relay_strips_proxy_auth_and_hop_by_hop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let upstream_wire =
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nWWW-Authenticate: Bearer realm=\"api\"\r\nPrOxY-AuThEnTiCaTe: Basic realm=\"upstream\"\r\nProxy-Authorization: Basic c2VjcmV0\r\nProxy-Connection: keep-alive\r\nTE: trailers\r\nTrailer: X-End\r\nUpgrade: h2c\r\nKeep-Alive: timeout=5\r\nConnection: keep-alive, X-Hop-A, , X-Hop-B\r\ncOnNeCtIoN: X-Hop-C\r\nX-Hop-A: drop1\r\nx-hop-b: drop2\r\nX-Hop-C: drop3\r\nX-Keep: yes\r\nContent-Length: 4\r\n\r\nbody"
+    let h = harness(n, c, tasks, send_steps(upstream_wire), 1000)
+    let wire = exchange(n, c, h.proxy, 500)
+    finish(take h)
+    let mut head = http1.head()
+    if http1.response(wire, mut head) != Complete || head.status != 200 {
+        return false
+    }
+    let kept = one_value(wire, head, b"Content-Type", b"text/plain") && one_value(wire, head,
+        b"WWW-Authenticate", b"Bearer realm=\"api\"") && one_value(wire, head, b"X-Keep", b"yes") &&
+        one_value(wire, head, b"Via", b"1.1 relay") && one_value(wire, head, b"Transfer-Encoding",
+        b"chunked") && one_value(wire, head, b"Connection", b"close")
+    let stripped = absent(wire, head, b"Proxy-Authenticate") && absent(wire, head,
+        b"Proxy-Authorization") && absent(wire, head, b"Proxy-Connection") && absent(wire, head,
+        b"TE") && absent(wire, head, b"Trailer") && absent(wire, head, b"Upgrade") && absent(wire,
+        head, b"Keep-Alive") && absent(wire, head, b"X-Hop-A") && absent(wire, head, b"X-Hop-B") &&
+        absent(wire, head, b"X-Hop-C") && absent(wire, head, b"Content-Length")
+    let mut body: Bytes = list.new()
+    list.reserve(mut body, 16)
+    let body_ok = dechunk(wire, head.end, mut body) && body == b"body"
+    // Request-side relay_fields uses the same RFC 9110 §7.6.1 hop-by-hop + Connection filter.
+    let req_wire =
+        b"GET /items HTTP/1.1\r\nHost: a\r\nAccept: */*\r\nProxy-Authenticate: Basic\r\nProxy-Authorization: Basic abc\r\nProxy-Connection: keep-alive\r\nTE: trailers\r\nTrailer: X-End\r\nUpgrade: h2c\r\nKeep-Alive: timeout=5\r\nConnection: , X-Drop-Req\r\nX-Drop-Req: no\r\nX-Trace: 42\r\n\r\n"
+    let mut req_head = http1.head()
+    if http1.request(req_wire, mut req_head) != Complete {
+        return false
+    }
+    let mut req_fields: List[(Bytes, Bytes)] = list.new()
+    http_connection_fields.relay_fields(mut req_fields, req_wire, view req_head)
+    let mut expected_req: List[(Bytes, Bytes)] = list.with_capacity(2)
+    list.push(mut expected_req, (b"Accept", b"*/*"))
+    list.push(mut expected_req, (b"X-Trace", b"42"))
+    kept && stripped && body_ok && req_fields == expected_req
+}
