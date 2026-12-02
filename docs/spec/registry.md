@@ -250,8 +250,9 @@ The scope's spelling selects its channels. There is no reserved list.
   evidence**, and the client reports the warning `login-key-proof`.
 
 **Forge profiles are data.** A forge profile row is operator configuration with the fields
-`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, and an optional read
-credential. `kind` is one of `github`, `gitlab` or `forgejo` (which also covers Gitea), and fixes
+`host`, `kind`, `api_base`, an `oidc` that is null or `{issuer, max_token_s}`, and an optional
+`org_credential` filename under the registry configuration directory. `kind` is one of
+`github`, `gitlab` or `forgejo` (which also covers Gitea), and fixes
 the URL shapes and JSON field names in one exhaustive match. The account record classifies
 TENANT as a user or an organization or group and supplies its numeric ID.
 
@@ -276,10 +277,12 @@ selects a route, a trust pin or content.
 
 **Fetches.** Every genesis fetch uses the public-only `Net` narrow with system-trust TLS, port
 443 only, no redirects, a 5 second deadline, at most one concurrent fetch per host, and a body
-cap of 64 KiB (16 KiB for key lists). A forge row with a read credential sends it; the
-credential is never archived. After a lookup finishes without a proof for a scope, the registry
-answers subsequent lookups for that scope from a negative cache for 10 minutes. These numbers
-are operator configuration with the defaults given.
+cap of 64 KiB (16 KiB for key lists). The registry seals the read credential for the
+configured API host, sends it only there, and omits it from archived evidence. A 429, or
+a 403 with explicit rate-limit headers, puts that host into backoff. The registry refuses
+during backoff without retrying the lookup. After a lookup finishes without a proof for a
+scope, the registry answers subsequent lookups for that scope from a negative cache for
+10 minutes.
 
 **Evidence.** The scope-bind entry's `enrollment_digest` is the SHA-256 of the canonical
 evidence array `[channel,list,account,enrollment,fetches]`, stored at `e/<digest>`:
