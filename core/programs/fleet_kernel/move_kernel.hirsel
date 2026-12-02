@@ -264,6 +264,12 @@ fn handle_request_move(policy: Policy, mut s: State, target_node: u64, target_in
         is_recovery: false,
     )
     list.push(mut s.open_permits, row)
+    // An authorized move is the Place's next desired placement: the generation it is
+    // signed at is the one every later order must exceed (FLT-2).
+    if generation > s.desired_generation {
+        s.desired_node = target_node
+        s.desired_generation = generation
+    }
     let auth = ClaimAuth(expect: Some(expect), attempt: attempt, class: Permit)
     let _ = push_outbox_bounded(policy, mut s, IssueClaim(target_node, target_incarnation,
         generation, auth), mut actions)

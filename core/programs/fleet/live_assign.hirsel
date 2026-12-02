@@ -207,8 +207,11 @@ pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_lin
     }
     let unread = fleet_kernel.move_kernel.HeadView(pair: fleet_kernel.move_kernel.HeadPair(epoch: 0,
         holder: fleet_kernel.move_kernel.id16_zero()), origin: None)
-    let row = PlaceRow(kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation,
-        unread), head_store: None)
+    // The kernel starts at the order's generation, so the first move is signed above it.
+    let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy,
+        fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread), DesiredEdit(node,
+        generation))
+    let row = PlaceRow(kernel: take kernel, head_store: None)
     let sent = Delivery(order: take order, signature: take signature, outcome: None)
     let ran = store.run(mut db, None, (store.copy_env(c.table), place, store.copy_env(row),
         store.copy_env(d.table), store.copy_env(sent)), fn(mut tx, input) -> Result[(),

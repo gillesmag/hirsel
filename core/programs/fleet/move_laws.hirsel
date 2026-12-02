@@ -18,6 +18,13 @@ type Ordered {
     signature: Bytes
 }
 
+// One signed move as host 1 received it from the controller.
+type MovedOrder {
+    order: live.Order,
+    claim: Bytes,
+    signature: Bytes
+}
+
 type MoveCluster {
     root: TestHost,
     b: TestHost,
@@ -29,6 +36,8 @@ type MoveCluster {
     // Every order host 1 received, and the answer it gives to each, if any.
     orders1: List[Ordered],
     answer1: Option[live.Outcome],
+    // Every signed move host 1 received.
+    moves1: List[MovedOrder],
     w1: live.Worker,
     w2: live.Worker,
     // Node 2's platform host, when it runs one. Worker 2 then opens a Place only under the
@@ -179,9 +188,9 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, at.port, key), 20000000)
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, deliveries: take deliveries, orders1: list.new(), answer1: None,
-        w1: take w1, w2: take w2, host2: None, child2: None, tasks, port: at.port, key: take key,
-        bucket: take bucket, replies: list.new(), nonce: 0, pump_moves: true, offline1: false,
-        spare_key: take spare_key, initial: take initial)
+        moves1: list.new(), w1: take w1, w2: take w2, host2: None, child2: None, tasks,
+        port: at.port, key: take key, bucket: take bucket, replies: list.new(), nonce: 0,
+        pump_moves: true, offline1: false, spare_key: take spare_key, initial: take initial)
     let reported = host.mono_ns(clock)
     while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
         cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
@@ -305,6 +314,11 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                     list.push(mut cl.orders1, Ordered(place, order: take order,
                         signature: take signature))
                 }
+                if let Some((_, take order, take claim, take signature)) = live.move_order(from, 0,
+                    data) {
+                    list.push(mut cl.moves1, MovedOrder(order: take order, claim: take claim,
+                        signature: take signature))
+                }
             }
         }
         result.unwrap(live.worker_poll(mut cl.w1, mut cl.b.hub, clock))
@@ -351,7 +365,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         }
     }
     result.unwrap(live.worker_poll(mut cl.w2, mut cl.c.hub, clock))
-    for place in 1u64 .. PLACES + 1 {
+    for (place, _) in cl.control.rows {
         if let Some(one) = live.holding(cl.w1, place) {
             if let Some(two) = live.holding(cl.w2, place) {
                 if one.epoch == two.epoch {
@@ -1030,6 +1044,97 @@ fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Rand
     if started1 != 0 || place_objects(cl, network, clock, random, 1) != objects || head_of(cl,
         network, clock, random, 1) != head {
         fail("the host the Place moved away from claimed it back")
+    }
+    move_done(take cl)
+}
+
+// The generation of the open move of `place` out of `node`, as the controller's drain
+// evidence reports it.
+fn moving_generation(cl: MoveCluster, node: u64, place: u64) -> u64 {
+    let Some(MovingOut(t)) = disposition_of(drain_of(cl, node), place) else {
+        fail("fixture: the Place has no open move out of its holder")
+    }
+    t.generation
+}
+
+/// bug: Every move of a Place is signed at one generation, so a move back to a host that held the Place carries a generation that host already recorded: its platform host answers `Stale` or nothing, never starts the group, and the Place is served by no host there (S16-F2).
+/// bug: The controller refuses a Place numbered above a fixed slot count `UnknownPlace` (S16-F1).
+/// oracle: FLT-2, FLT-10 and RUNNER-SPEC §14.12.2: a host takes an order for a group only above the generation it recorded for it, so every signed order for a Place carries a generation above each earlier one. Place 100, group `a`, is deployed to node 1 at generation 1, whose platform host starts the group and, once the Place has moved away, sees its child stop idle. The Place moves to node 2 at generation 2 and back to node 1 at generation 3; the move back settles with the Place routed to node 1 at head epoch 3, and node 1's platform host, given the signed move back, starts the group once with exactly that move's claim as its envelope.
+@test
+fn fleet_round_trip_move_returns_to_its_first_host(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let place = 100u64
+    let client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
+        cl.tasks, clock, random))
+    result.unwrap(live.control_attach(mut cl.control, place, take client))
+    let genesis = seed_group(mut cl, clock, random, place, "a")
+    let ordered = host.mono_ns(clock)
+    while list.len(cl.orders1) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, ordered, "the deploy order did not reach node 1")
+    }
+    let got: Ordered = clone(cl.orders1[0])
+    let Ordered(order: deployed, signature: signed, ..) = take got
+    let mut h1 = fleet_host(clock, random, 1, 6, "a")
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let (first1, _) = one_start(result.unwrap(platform.assign(mut h1, platform.Assignment(
+        group: clone(deployed.group), place: deployed.place, node: deployed.node,
+        incarnation: deployed.incarnation, generation: deployed.generation), signed)),
+        "node 1's host did not start the deployed group")
+    let _ = platform.event(mut h1, Launched(clone(first1), Started), now)
+    let _ = platform.event(mut h1, Placed(clone(first1), PlaceOpened(opened_at(genesis))), now)
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 2))
+    let out_generation = moving_generation(cl, 1, place)
+    let start = host.mono_ns(clock)
+    while routed(cl, place) != (2, 2) || !live.settled(cl.control, place) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move to node 2 did not settle from the head")
+    }
+    await_vacated(mut cl, clock, random, place)
+    let stopped = platform.event(mut h1, Ended(clone(first1), platform.launcher.End(status: Code(
+        0i32), report: Some(None), readable: false)), now)
+    if list.len(serving_starts(stopped)) != 0 {
+        fail("fixture: node 1's host started the group again after it stopped idle")
+    }
+    // Node 1's worker takes the Place without its platform host, so the claim can settle
+    // within the step that issues it: let the resend window of the move out lapse and send
+    // the signed move back before any step runs.
+    let idle = host.mono_ns(clock)
+    while host.mono_ns(clock) - idle < 60000000u64 {
+        move_step(mut cl, clock, random)
+    }
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 1))
+    result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
+    let back_generation = moving_generation(cl, 2, place)
+    let back = host.mono_ns(clock)
+    while routed(cl, place) != (1, 3) || !live.settled(cl.control, place) {
+        move_step(mut cl, clock, random)
+        check_time(clock, back, "the move back to node 1 did not settle from the head")
+    }
+    let mut sent: Option[MovedOrder] = None
+    for m in cl.moves1 {
+        if m.order.place == place && m.order.node == 1u64 {
+            sent = Some(clone(m))
+        }
+    }
+    let Some(take moved) = take sent else {
+        fail("the controller sent node 1 no signed move back")
+    }
+    let starts = match platform.assign_move(mut h1, platform.Assignment(group: clone(
+        moved.order.group), place: moved.order.place, node: moved.order.node,
+        incarnation: moved.order.incarnation, generation: moved.order.generation), clone(
+        moved.claim), clone(moved.signature)) {
+        Ok(requests) => serving_starts(requests),
+        Error(_) => list.new(),
+    }
+    if list.len(starts) != 1 || starts[0].1 != moved.claim {
+        fail("node 1's host did not start the group under the move back")
+    }
+    if deployed.generation != 1u64 || out_generation != 2u64 || back_generation != 3u64 ||
+        moved.order.generation != back_generation {
+        fail("the round trip's orders do not carry strictly increasing generations")
     }
     move_done(take cl)
 }
