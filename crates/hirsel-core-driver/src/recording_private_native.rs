@@ -118,21 +118,14 @@ fn u4d_helper_streams_replay_as_units() {
         let path = dir.path().join(format!("u4d-{backend}.tape"));
         let (code, out, err) = tape_run(&program, &[], Some(&path));
         assert_eq!((code, out.as_str()), (Some(0), "units"), "{backend}: {err}");
-        let tape = std::fs::read(&path).unwrap();
-        let file = std::fs::File::open(&path).unwrap();
-        let read = |at: u64, b: &mut [u8]| file.read_at(b, at);
-        let (mut index, header) = Index::open(read).unwrap();
-        let paths: std::collections::BTreeMap<String, u32> =
-            index.paths().map(|(s, n)| (n, s)).collect();
-        let names: Vec<_> = paths.keys().map(String::as_str).collect();
-        assert_eq!(names, ["root", "root.0", "root.0.0", "root.1"], "{backend}");
-
+        // Check for a lost helper entry through replay before reading the index.
+        // Replaying the helper alone also requires the link's spawn-table row.
         for unit in [
             None,
+            Some("root.1"),
             Some("root"),
             Some("root.0"),
             Some("root.0.0"),
-            Some("root.1"),
         ] {
             let (code, out, err) = u4_replay(&program, &path, unit);
             assert_eq!(
@@ -141,6 +134,14 @@ fn u4d_helper_streams_replay_as_units() {
                 "{backend} {unit:?}"
             );
         }
+        let tape = std::fs::read(&path).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let read = |at: u64, b: &mut [u8]| file.read_at(b, at);
+        let (index, header) = Index::open(read).unwrap();
+        let paths: std::collections::BTreeMap<String, u32> =
+            index.paths().map(|(s, n)| (n, s)).collect();
+        let names: Vec<_> = paths.keys().map(String::as_str).collect();
+        assert_eq!(names, ["root", "root.0", "root.0.0", "root.1"], "{backend}");
 
         // (c) inner's result, 21, taken by root.0 under ordinal 99.
         let streams = unit_streams(&path, &backend, &names);
@@ -175,18 +176,11 @@ fn u4d_helper_streams_replay_as_units() {
 
         // (d) root.1's descriptor with its last byte changed.
         let stream = paths["root.1"];
-        let mut blocks = index.take(stream).unwrap();
-        let mut decoder = blocks.decoder(read).unwrap();
-        let entry_frame = loop {
-            if let Some(entry) = decoder.take_entry() {
-                break entry;
-            }
-            let (flags, payload) = blocks.next(read).unwrap().expect("root.1's entry");
-            decoder
-                .block(payload, flags & hirsel_tape_format::END != 0)
-                .unwrap();
-        };
-        let descriptor = entry_frame.body().descriptor.to_vec();
+        let descriptor = streams[3].0.as_ref().unwrap().body().descriptor;
+        assert_eq!(
+            descriptor, b"\x02app@1/main/next(take u64)->u64",
+            "{backend}: root.1 records the PROG-9 identity of next"
+        );
         let unknown = u4_patched(&tape, &header.tape_id, stream, |payload| {
             let Some(at) = payload
                 .windows(descriptor.len())
@@ -233,10 +227,7 @@ fn u5_replays_at_another_worker_count() {
             Some(std::time::Duration::from_secs(120)),
         )
         .unwrap();
-        assert!(
-            !timed_out,
-            "{program:?} exceeded 120 seconds: {output:?}"
-        );
+        assert!(!timed_out, "{program:?} exceeded 120 seconds: {output:?}");
         (
             output.status.code(),
             String::from_utf8(output.stdout).unwrap(),

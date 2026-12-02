@@ -405,6 +405,22 @@ void list_compile_units(Module &p) {
         if (listed.insert(unit).second) units->addOperand(unit);
 }
 
+const GlobalValue *ptrtoint_symbol(const Value *value) {
+    auto *expr = dyn_cast<ConstantExpr>(value);
+    if (!expr || expr->getOpcode() != Instruction::PtrToInt) return nullptr;
+    return dyn_cast<GlobalValue>(expr->getOperand(0)->stripPointerCasts());
+}
+
+// Match `sub (ptrtoint a), (ptrtoint b)` under any integer width casts.
+std::pair<const GlobalValue *, const GlobalValue *> symbol_distance(const Value *value) {
+    auto *expr = dyn_cast<ConstantExpr>(value);
+    while (expr && expr->isCast() && expr->getType()->isIntegerTy() &&
+           expr->getOperand(0)->getType()->isIntegerTy())
+        expr = dyn_cast<ConstantExpr>(expr->getOperand(0));
+    if (!expr || expr->getOpcode() != Instruction::Sub) return {};
+    return {ptrtoint_symbol(expr->getOperand(0)), ptrtoint_symbol(expr->getOperand(1))};
+}
+
 // The code descriptors (`$static`, PROG-9) and spawnable markers
 // (`$spawnable$`) each defined function owns: a `weak_odr` descriptor whose
 // code word is the distance to the function, and each marker named after such a descriptor.
@@ -422,10 +438,9 @@ Owned owned_descriptors(Module &m) {
         if (!g.hasWeakODRLinkage() || !g.isConstant() || !g.getName().ends_with("$static")) continue;
         auto *init = dyn_cast_or_null<ConstantStruct>(g.hasInitializer() ? g.getInitializer() : nullptr);
         if (!init || init->getNumOperands() == 0) continue;
-        // The code word is `sub (ptrtoint f), (ptrtoint descriptor)`.
-        auto *distance = dyn_cast<ConstantExpr>(init->getOperand(0));
-        if (!distance || distance->getOpcode() != Instruction::Sub) continue;
-        auto *f = dyn_cast<Function>(distance->getOperand(0)->stripPointerCasts());
+        auto [code, base] = symbol_distance(init->getOperand(0));
+        if (base != &g) continue;
+        auto *f = dyn_cast_or_null<Function>(code);
         if (!f || f->isDeclaration()) continue;
         owner[g.getName()] = f;
         owned[f].push_back(&g);
@@ -709,24 +724,12 @@ void diagnose(const DiagnosticInfo *d, void *miss) {
     d->print(printer);
 }
 
-// Whether `c` is `sub (ptrtoint a), (ptrtoint b)` over two globals: how far
-// one symbol lies from another (a code descriptor's code and revision words).
-bool symbol_distance(const Constant *c) {
-    auto *e = dyn_cast<ConstantExpr>(c);
-    if (!e || e->getOpcode() != Instruction::Sub) return false;
-    for (const Use &op : e->operands()) {
-        auto *p = dyn_cast<ConstantExpr>(op.get());
-        if (!p || p->getOpcode() != Instruction::PtrToInt || !isa<GlobalValue>(p->getOperand(0))) return false;
-    }
-    return true;
-}
-
 // Whether `c` names globals, and only as words the link resolves: absolute
 // symbols (`!absolute_symbol`: site words) and distances between two symbols.
 // A load relocates no word of such a constant.
 bool link_resolved(const Constant *c, SmallPtrSetImpl<const Constant *> &seen, bool &named) {
     if (!seen.insert(c).second) return true;
-    if (symbol_distance(c)) {
+    if (auto [to, from] = symbol_distance(c); to && from) {
         named = true;
         return true;
     }
