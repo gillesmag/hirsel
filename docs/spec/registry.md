@@ -586,6 +586,13 @@ fingerprint, packages and actions, and its newest 100 releases. It marks a scope
 are all `ml-dsa-65` keys, and warns when the proof matched only a login key list.
 `/s/<scope>/feed.atom` is an Atom feed (RFC 4287) of the same releases in log order. `/enroll`
 teaches the enrollment sessions and `/policy` states the abuse, takedown and appeal process.
+Because `/enroll` and `/policy` render fixed build documentation rather than live Directory state,
+HTTP serves them directly (without querying the Directory snapshot or emitting
+`Hirsel-Release-Head`) with `Cache-Control: public, max-age=60, must-revalidate`, a deterministic
+quoted SHA-256 build ETag, conditional `If-None-Match` (`304 Not Modified`) handling, and no query
+parameters. Authenticated requests carrying `Authorization` still receive `Cache-Control: no-store`
+without an ETag. `/p/copy.js` follows the same `public, max-age=60, must-revalidate`, build ETag,
+conditional `304`, and query-rejection contract.
 The `scope`, `flags` and `guide` discovery tools return the data each page renders.
 
 Scope and Atom rendering reverse-scan a Store projection keyed by scope and release
@@ -621,9 +628,13 @@ of the writer's verified release log before the dispatcher accepts it.
 Before sending a successful content-bearing response, discovery verifies the current
 signed status checkpoint against the prepared snapshot. If either its size or tree
 hash differs, or verification fails, the response is temporarily unavailable. The
-read-only command performs the same check. Content-bearing responses use
-`Cache-Control: no-store`. A query that exhausts its read budget returns `query too broad`
-as a request error. Snapshot and checkpoint unavailability remain temporary failures.
+read-only command performs the same check. Live Directory HTML, JSON, Atom and MCP responses
+(`/`, `/search`, `/p/...` other than `/p/copy.js`, `/s/<scope>`, `/s/<scope>/feed.atom`,
+`/v1/discovery/...`, `/mcp`) use `Cache-Control: no-store` with no application ETag. Both the
+writer and discovery dispatchers skip queued calls whose request deadline has already expired so
+timed-out clients do not consume origin work. A query that exhausts its read budget returns
+`query too broad` as a request error. Snapshot and checkpoint unavailability remain temporary
+failures.
 
 ## 3. The two logs
 
@@ -675,18 +686,41 @@ At each prefix serve `checkpoint`, `tile/<level>/<index>[.p/<width>]` and
 `tile/entries/<index>[.p/<width>]`. Use the C2SP base-1000 three-digit grouping with an
 `x` on each nonfinal group, 256 hashes per full tile, partial widths 1–255 and levels spaced
 eight binary heights apart. A full entry bundle has 256 framed rows. Use C2SP content
-types and serve these resources without redirects. A full tile can supply the prefix
-of a historical partial. Release checkpoints, historical heads and version hints use
+types and serve these resources without redirects. A full tile can supply the prefix of a historical partial; when the origin synthesizes a partial
+tile or entry bundle by slicing a full object, it computes a representation-correct strong ETag
+over the sliced bytes rather than forwarding the full object's ETag. Release checkpoints,
+historical heads and version hints use
 [`host.registry.checkpoint_cache_s`](../operator-settings.md#host-registry-checkpoint-cache-s)
-with revalidation. Status checkpoints are not cacheable. Tiles, entry bundles and
-content-addressed evidence use [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s).
-The origin checks takedown status on every frame read. Frames carry
-`Cache-Control: public, max-age=0, must-revalidate`, so clients and downstream shared caches
-revalidate every request. With [`host.registry.purge`](../operator-settings.md#host-registry-purge)
-set, the origin adds `Cloudflare-CDN-Cache-Control: public, max-age=31536000, must-revalidate`
-for the purgeable edge. The origin omits that header when purge is unset. Verified use requires
-the complete status suffix described below. Requests carrying Authorization, POST responses
-and errors are not cacheable.
+with revalidation. Status checkpoints are not cacheable (`Cache-Control: no-store`, never `304`).
+Tiles, entry bundles and content-addressed evidence use
+[`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s).
+For anonymous cacheable GET/HEAD responses with an ETag (mutable checkpoints/heads/hints, tiles,
+synthesized partials, evidence, frames after status check, `/p/copy.js`, `/enroll`, and `/policy`),
+the origin evaluates RFC 9110 `If-None-Match` (weak comparison, tag lists, and `*`) and returns
+`304 Not Modified` with an empty body and matching `ETag` and `Cache-Control` (preserving
+`Cloudflare-CDN-Cache-Control` when present). All canonical static URLs (`/c/<P>.zst`,
+`/e/<digest>`, `/{log,status}/tile/...`, `/{log,status}/checkpoint`, `/{log,status}/heads/<size>`,
+`/versions/<name>`, `/p/copy.js`, `/assets/*`, `/.well-known/hirsel-registry.json`, `/enroll`,
+`/policy`) refuse stray query strings (`400`, `no-store`). The origin checks takedown status on
+every frame read. Frames carry `Cache-Control: public, max-age=0, must-revalidate`, so clients and
+downstream shared caches revalidate every request. With
+[`host.registry.purge`](../operator-settings.md#host-registry-purge) set, the origin adds
+`Cloudflare-CDN-Cache-Control: public, max-age=31536000, must-revalidate` for the purgeable edge.
+The origin omits that header when purge is unset. Verified use requires the complete status suffix
+described below. Requests carrying `Authorization` or session headers, `POST` responses,
+`Set-Cookie` responses, `410` takedowns, and errors are forced `Cache-Control: no-store` (and
+`Cloudflare-CDN-Cache-Control: no-store`).
+
+**Edge ingress.** The deployment ingress proxy (`deploy/pkg/nginx.conf`) serves registry traffic
+only over the private Cloudflare Tunnel Unix socket (`unix:/run/registry-tunnel/origin.sock`),
+trusting `CF-Connecting-IP` only from `unix:` while exposing Fly's internal readiness check on a
+separate `:8081` health listener (`/v1/discovery/ready` only). On the tunnel socket it refuses
+unknown hosts (`421`), unsupported methods (`405`), noncanonical paths (`400`), and unexpected or
+stray query parameters (`400`) before origin routing, strips `Cookie` headers on anonymous static
+routes before cache lookup and origin fetch, and enforces per-visitor and global rate and
+concurrency caps across `/`, `/search`, `/p/...`, `/s/...`, discovery, `/mcp`, `/v1/submit`, and
+the catch-all writer route while reserving dedicated capacity for `/v1/discovery/ready` and
+`/status/checkpoint`.
 [Tiles](https://c2sp.org/tlog-tiles) · [Checkpoints](https://c2sp.org/tlog-checkpoint) ·
 [Witness protocol](https://c2sp.org/tlog-witness)
 
