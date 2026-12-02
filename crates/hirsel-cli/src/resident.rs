@@ -45,9 +45,9 @@ use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::{self, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -201,21 +201,6 @@ enum Step {
     Finish,
 }
 
-/// Linux's fd path is short. A Darwin runtime directory can fill sun_path
-/// by itself, so name only the leaf on a thread rooted at the held directory.
-pub(crate) fn with_socket_path<T: Send>(
-    directory: &std::fs::File,
-    leaf: &Path,
-    operation: impl FnOnce(&Path) -> io::Result<T> + Send,
-) -> io::Result<T> {
-    let path = hirsel_host_tools::fd_path(directory)?.join(leaf);
-    if SocketAddr::from_pathname(&path).is_ok() {
-        operation(&path)
-    } else {
-        hirsel_core_net::unix::in_directory(directory.as_fd(), || operation(leaf))
-    }
-}
-
 struct Route {
     resident: bool,
     retryable: bool,
@@ -295,7 +280,7 @@ pub fn submit(args: &[String]) -> Option<i32> {
 
 fn connect(toolchain: Toolchain) -> io::Result<UnixStream> {
     let directory = std::fs::File::open(hirsel_host_tools::runtime_directory("hirsel")?)?;
-    with_socket_path(&directory, Path::new(&toolchain.file("sock")), |p| {
+    crate::host::with_socket_path(&directory, Path::new(&toolchain.file("sock")), |p| {
         UnixStream::connect(p)
     })
 }
@@ -553,7 +538,8 @@ pub(crate) fn run(
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
-        let listener = with_socket_path(&directory, Path::new(&leaf), |p| UnixListener::bind(p))?;
+        let listener =
+            crate::host::with_socket_path(&directory, Path::new(&leaf), |p| UnixListener::bind(p))?;
         (lock, listener, Vec::new())
     };
     let served =

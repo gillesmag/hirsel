@@ -102,7 +102,7 @@ impl Link {
             (above_launch_slots(libc::STDOUT_FILENO)?, 1),
             (above_launch_slots(libc::STDERR_FILENO)?, 2),
         ];
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         match poll.watch_exit(&process) {
             Ok(exit) => Ok(Running {
                 incarnation,

@@ -215,9 +215,8 @@ pub const FRONT_SESSION_FD: i32 = 7;
 pub const TELEMETRY_SINK_ENV: &str = "HIRSEL_TELEMETRY_SINK";
 /// The descriptor a process inherits its sink region on.
 pub const TELEMETRY_SINK_FD: i32 = 5;
-/// The ingress's sink descriptor: its 5 and 6 hold the edge listeners, and it has no
-/// Front session.
-pub const INGRESS_TELEMETRY_SINK_FD: i32 = FRONT_SESSION_FD;
+/// The ingress reserves 3 through 8 for rights, control, HTTPS, HTTP, QUIC and secret rights.
+pub const INGRESS_TELEMETRY_SINK_FD: i32 = 9;
 
 /// The descriptor of the first inherited slot. Directory slots come first in
 /// grant order, then each Exec binding's workdir; a slot sealed as a path

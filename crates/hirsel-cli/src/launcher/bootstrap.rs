@@ -161,7 +161,7 @@ impl Bootstrap {
             &mut command,
             &mut slots,
         )?;
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         let watch = match poll.watch_exit(&process) {
             Ok(watch) => watch,
             Err(error) => {

@@ -11,12 +11,10 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use crate::launcher::spawn::{Prepared, pointers};
+use crate::launcher::spawn::{IMAGE_FD, Prepared, pointers};
 
 #[cfg(test)]
 pub(crate) const PENDING_EXEC: bool = false;
-
-pub(crate) const IMAGE_FD: RawFd = 6;
 
 const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
 /// Exit watches share the launcher's token space with descriptors, which are
@@ -182,7 +180,7 @@ impl PendingSpawn {
 pub(crate) fn begin(
     prepared: &Prepared,
     workdir: &Path,
-    raw: &[(RawFd, RawFd)],
+    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
@@ -192,28 +190,22 @@ pub(crate) fn begin(
 pub(crate) fn start(
     prepared: &Prepared,
     workdir: &Path,
-    raw: &[(RawFd, RawFd)],
+    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
     if cgroup.is_some() {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    let mut slots = raw.to_vec();
-    let mut program = prepared.program.clone();
-    let mut image = None;
-    let mut image_file = None;
-    if prepared.verified_image {
-        let slot = slots
-            .iter_mut()
-            .find(|(_, target)| *target == IMAGE_FD)
-            .unwrap();
-        let (private, file) = PrivateImage::of(slot.0)?;
-        program = CString::new(private.path.as_os_str().as_bytes())?;
-        slot.0 = file.as_raw_fd();
-        image = Some(private);
-        image_file = Some(file);
-    }
+    let image = prepared
+        .verified_image
+        .as_ref()
+        .map(|fd| PrivateImage::of(fd.as_raw_fd()))
+        .transpose()?;
+    let program = match &image {
+        Some((private, _)) => CString::new(private.path.as_os_str().as_bytes())?,
+        None => prepared.program.clone(),
+    };
     let argv = pointers(&prepared.argv);
     // The child's PID does not exist until the spawn returns, so a serving
     // child's activation names its parent, the launcher (net.md, "Inherited listener").
@@ -226,12 +218,18 @@ pub(crate) fn start(
     }
     let cwd = hirsel_pkg::package_files::open_directory(workdir)?;
     let mut actions = Actions::new()?;
-    for &(source, target) in &slots {
+    // Change directory and install the clone before any target can overwrite their sources.
+    // SAFETY: both owned descriptors stay live through the spawn.
+    spawned(unsafe { libc::posix_spawn_file_actions_addfchdir(&mut actions.0, cwd.as_raw_fd()) })?;
+    if let Some((_, file)) = &image {
+        spawned(unsafe {
+            libc::posix_spawn_file_actions_adddup2(&mut actions.0, file.as_raw_fd(), IMAGE_FD)
+        })?;
+    }
+    for (source, target) in raw {
         // SAFETY: the actions object is initialized; the descriptor is live.
         spawned(unsafe { libc::posix_spawn_file_actions_adddup2(&mut actions.0, source, target) })?;
     }
-    // SAFETY: as above; the directory stays open through the spawn.
-    spawned(unsafe { libc::posix_spawn_file_actions_addfchdir(&mut actions.0, cwd.as_raw_fd()) })?;
     let attributes = Attributes::new()?;
     let mut pid: libc::pid_t = 0;
     // SAFETY: the program, argv and envp are NUL-terminated and pinned through
@@ -246,8 +244,10 @@ pub(crate) fn start(
             envp.as_ptr().cast(),
         )
     })?;
-    drop(image_file);
-    Ok(Spawned { pid, _image: image })
+    Ok(Spawned {
+        pid,
+        _image: image.map(|(private, _)| private),
+    })
 }
 
 /// `posix_spawn*` calls return their errno rather than setting it.

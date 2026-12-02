@@ -166,8 +166,8 @@ impl Ingress {
             &mut command,
             &mut slots,
         )?;
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
-        drop((slots, rights, theirs));
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        drop((rights, theirs));
         let kill = |process: &spawn::Spawned| {
             let _ = process.signal(libc::SIGKILL);
             let _ = wait_pid(process.pid());

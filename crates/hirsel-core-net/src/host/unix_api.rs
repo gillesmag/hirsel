@@ -25,7 +25,7 @@ pub fn open_beneath(
 
 /// Run a socket operation relative to an open directory. Only the temporary
 /// thread changes working directory, and its directory goes away on return.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub fn in_directory<T: Send>(
     dir: BorrowedFd<'_>,
     operation: impl FnOnce() -> io::Result<T> + Send,
@@ -43,10 +43,13 @@ pub fn in_directory<T: Send>(
 
 /// Bind `socket` at the empty slot `leaf` of the pinned directory `dir`. A
 /// slot that holds any node, a symbolic link included, gives `EADDRINUSE`, and
-/// no link is followed. The calling thread's working directory becomes `dir`,
-/// so the call runs on a thread made for it.
+/// no link is followed. On macOS the calling thread enters `dir` and must be
+/// dedicated to this operation.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn bind_in(socket: BorrowedFd<'_>, dir: BorrowedFd<'_>, leaf: &CStr) -> io::Result<()> {
+    if matches!(leaf.to_bytes(), b"" | b"." | b"..") || leaf.to_bytes().contains(&b'/') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     host::bind_in(socket, dir, leaf)
 }
 
@@ -100,6 +103,21 @@ pub fn probe() -> io::Result<()> {
     let root = File::open(&private.0).map_err(|e| requires("opening the probe directory", e))?;
     let parent =
         open_beneath(root.as_fd(), c".", host::DIRECTORY).map_err(|e| requires("openat2", e))?;
+    #[cfg(target_os = "linux")]
+    let listener = {
+        use std::os::fd::FromRawFd;
+        // SAFETY: socket returns a fresh descriptor on success.
+        let fd = super::checked(unsafe {
+            libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0)
+        })?;
+        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+        bind_in(socket.as_fd(), parent.as_fd(), c"socket")
+            .map_err(|e| requires("bind in the private directory", e))?;
+        // SAFETY: the socket is bound and live.
+        super::checked(unsafe { libc::listen(fd, 1) }).map_err(|e| requires("listen", e))?;
+        UnixListener::from(socket)
+    };
+    #[cfg(target_os = "macos")]
     let listener = in_directory(parent.as_fd(), || UnixListener::bind("socket"))
         .map_err(|e| requires("bind and listen in the private directory", e))?;
     let _client = host::connect_pinned(root.as_fd(), c"socket")
@@ -142,3 +160,7 @@ impl Drop for PrivateDir {
 pub fn probe() -> io::Result<()> {
     Err(io::Error::from_raw_os_error(libc::ENOTSUP))
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "linux/unix_laws.rs"]
+mod tests;

@@ -1,4 +1,4 @@
-//! AF_UNIX operations. Bind runs on a thread with a private cwd. Connect and
+//! AF_UNIX operations. Bind creates one leaf under the pinned parent. Connect and
 //! send-to keep the host's pin on the endpoint until the operation settles.
 use crate::{
     host::{
@@ -249,16 +249,20 @@ pub(crate) fn pinned_socket(root: BorrowedFd<'_>, path: &str) -> io::Result<Endp
 
 pub(crate) fn private_bind(fd: BorrowedFd<'_>, parent: OwnedFd, name: &str) -> Result<()> {
     let leaf = std::ffi::CString::new(name).map_err(|_| libc::EINVAL)?;
-    let fd = fd.as_raw_fd();
-    let bind = move || {
-        // SAFETY: fd remains borrowed by the caller until the bind returns.
-        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
-        hirsel_core_net::unix::bind_in(fd, parent.as_fd(), &leaf).map_err(host)
-    };
+    let bind = move || hirsel_core_net::unix::bind_in(fd, parent.as_fd(), &leaf).map_err(host);
     if hirsel_rt_kernel::units::in_unit() {
-        // Its own transient thread, since the bind changes that thread's cwd.
-        hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::PeerWait, bind)
-    } else {
+        return hirsel_rt_kernel::units::off_slot(
+            hirsel_rt_kernel::units::HostCall::PeerWait,
+            bind,
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        bind()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // The Darwin bind changes this helper thread's cwd.
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .spawn_scoped(scope, bind)

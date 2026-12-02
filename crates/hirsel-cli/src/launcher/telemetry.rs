@@ -454,7 +454,7 @@ impl Unit {
         command.args(&self.plan.build).arg("-o").arg(&part);
         Self::clean(&mut command);
         let slots = Self::slots(&[])?;
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         match poll.watch_exit(&process) {
             Ok(exit) => {
                 self.building = Some(Building {
@@ -486,8 +486,8 @@ impl Unit {
             (rights.as_raw_fd(), RIGHTS_FD),
             (theirs.as_raw_fd(), CONTROL_FD),
         ])?;
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
-        drop((slots, rights, theirs));
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        drop((rights, theirs));
         let prepared = (|| {
             start.challenge(process.pid() as u32)?;
             let exit = poll.watch_exit(&process)?;

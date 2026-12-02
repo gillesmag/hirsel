@@ -3335,8 +3335,8 @@ is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells
 `host.telemetry`. The same geometry serves every process of the host.
 
 The process inherits the region on one descriptor, named in
-`HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 7 for the ingress, whose 5 and 6 hold
-the edge listeners. Before any guest code runs, the runtime checks the
+`HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 9 for the ingress. The ingress uses 3 for rights,
+4 for control, 5 for HTTPS, 6 for HTTP and 7 for QUIC. It reserves 8 for secret rights. Before any guest code runs, the runtime checks the
 variable against its parent with its other rights, checks that the descriptor is a
 shared memory object of exactly the size its header states (sealed against resizing on
 Linux), maps it, closes the descriptor and removes the variable. A failed check ends the

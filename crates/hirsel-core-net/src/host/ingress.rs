@@ -56,6 +56,8 @@ pub const CONTROL_FD: i32 = 4;
 pub const EDGE_HTTPS_FD: i32 = 5;
 pub const EDGE_HTTP_FD: i32 = 6;
 pub const EDGE_QUIC_FD: i32 = 7;
+/// Reserved for ingress secret rights.
+pub const INGRESS_SECRET_RIGHTS_FD: i32 = 8;
 
 /// The value of `INGRESS_ENV` for an ingress started by `parent`. `edge` is whether the
 /// host has public listeners, and then whether 443 (TCP and UDP) is among them.

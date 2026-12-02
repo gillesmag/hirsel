@@ -82,12 +82,11 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         .create(socket.parent().unwrap())
         .unwrap();
     let directory = std::fs::File::open(socket.parent().unwrap()).unwrap();
-    let listener = crate::resident::with_socket_path(
-        &directory,
-        Path::new(socket.file_name().unwrap()),
-        |p| std::os::unix::net::UnixListener::bind(p),
-    )
-    .unwrap();
+    let listener =
+        crate::host::with_socket_path(&directory, Path::new(socket.file_name().unwrap()), |p| {
+            std::os::unix::net::UnixListener::bind(p)
+        })
+        .unwrap();
     let server = std::thread::spawn(move || {
         let (mut client, _) = listener.accept().unwrap();
         let request = crate::resident::read_test_request(&mut client);

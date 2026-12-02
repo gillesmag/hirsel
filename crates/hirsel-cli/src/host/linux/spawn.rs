@@ -9,13 +9,11 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use crate::launcher::spawn::{Prepared, pointers};
-use crate::launcher::{above_launch_slots, wait_pid};
+use crate::launcher::spawn::{IMAGE_FD, Prepared, pointers};
+use crate::launcher::{duplicate_from, wait_pid};
 
 #[cfg(test)]
 pub(crate) const PENDING_EXEC: bool = true;
-
-pub(crate) const IMAGE_FD: RawFd = 6;
 
 /// A started child, pinned by its pidfd until it is reaped.
 pub(crate) struct Spawned {
@@ -232,7 +230,7 @@ fn test_exec_delay_ms(program: &CString) -> u64 {
 pub(crate) fn begin(
     prepared: &Prepared,
     workdir: &Path,
-    raw: &[(RawFd, RawFd)],
+    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
@@ -250,9 +248,19 @@ pub(crate) fn begin(
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
         .open(workdir)?;
-    let image = prepared.verified_image;
+    let mut fds = raw;
+    if let Some(image) = &prepared.verified_image {
+        fds.push((image.as_raw_fd(), IMAGE_FD));
+    }
     let parent = std::process::id() as libc::pid_t;
-    let (errors, report) = error_pipe()?;
+    let report_slot = fds
+        .iter()
+        .map(|&(_, target)| target)
+        .max()
+        .unwrap_or(2)
+        .max(2)
+        + 1;
+    let (errors, report) = error_pipe(report_slot)?;
     let mut child_fd = -1;
     const CLONE_INTO_CGROUP: u64 = 0x2_0000_0000;
     // Linux clone_args version 2 ends with the cgroup directory descriptor.
@@ -291,12 +299,13 @@ pub(crate) fn begin(
                 program,
                 &arguments,
                 &mut envp,
-                raw,
+                &fds,
                 cwd.as_raw_fd(),
                 report.as_raw_fd(),
+                report_slot,
                 parent,
                 serving,
-                image,
+                prepared.verified_image.is_some(),
                 #[cfg(test)]
                 delay_ms,
             )
@@ -325,7 +334,7 @@ pub(crate) fn begin(
 pub(crate) fn start(
     prepared: &Prepared,
     workdir: &Path,
-    raw: &[(RawFd, RawFd)],
+    raw: Vec<(RawFd, RawFd)>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
@@ -335,7 +344,7 @@ pub(crate) fn start(
     }
 }
 
-fn error_pipe() -> io::Result<(File, OwnedFd)> {
+fn error_pipe(source_floor: RawFd) -> io::Result<(File, OwnedFd)> {
     let mut fds = [0; 2];
     // SAFETY: pipe2 initializes two descriptors and neither survives exec.
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 {
@@ -348,7 +357,7 @@ fn error_pipe() -> io::Result<(File, OwnedFd)> {
     if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((read, above_launch_slots(write.as_raw_fd())?))
+    Ok((read, duplicate_from(write.as_raw_fd(), source_floor)?))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -359,6 +368,7 @@ unsafe fn exec(
     fds: &[(RawFd, RawFd)],
     cwd: RawFd,
     report: RawFd,
+    report_slot: RawFd,
     parent: libc::pid_t,
     serving: bool,
     image: bool,
@@ -383,7 +393,6 @@ unsafe fn exec(
             }
         }
         // Keep the exec-error pipe above all inherited targets.
-        let report_slot = fds.iter().map(|&(_, target)| target).max().unwrap_or(2) + 1;
         if report != report_slot && libc::dup3(report, report_slot, libc::O_CLOEXEC) < 0 {
             failed(report, *libc::__errno_location());
         }
@@ -395,7 +404,7 @@ unsafe fn exec(
         }
         if libc::syscall(
             libc::SYS_close_range,
-            (report_slot + 1) as u32,
+            report_slot as u32 + 1,
             u32::MAX,
             0u32,
         ) < 0

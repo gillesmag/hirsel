@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use crate::host::spawn as platform;
-pub(super) use crate::host::spawn::{ExecPoll, IMAGE_FD, PendingSpawn, Spawned, StartOutcome};
+pub(super) use crate::host::spawn::{ExecPoll, PendingSpawn, Spawned, StartOutcome};
+
+/// Only verified application children receive the executable in this slot.
+pub(crate) const IMAGE_FD: RawFd = 6;
 
 pub(super) fn move_envelope(command: &mut Command, envelope: &[u8]) {
     if !envelope.is_empty() {
@@ -63,10 +66,10 @@ pub(super) fn launch_arguments(
 /// provider adds the activation's `LISTEN_PID` for a serving child.
 pub(crate) struct Prepared {
     pub(crate) program: CString,
+    // A descriptor at IMAGE_FD need not be an executable (e.g. an ingress socket).
+    pub(crate) verified_image: Option<OwnedFd>,
     pub(crate) argv: Vec<CString>,
     pub(crate) env: Vec<CString>,
-    // A descriptor at IMAGE_FD need not be an executable (e.g. an ingress socket).
-    pub(crate) verified_image: bool,
 }
 
 fn cstring(word: &OsStr) -> io::Result<CString> {
@@ -75,8 +78,8 @@ fn cstring(word: &OsStr) -> io::Result<CString> {
 
 fn prepare(
     command: &Command,
-    slots: &[(OwnedFd, RawFd)],
-    verified_image: Option<&OwnedFd>,
+    slots: &mut [(OwnedFd, RawFd)],
+    verified_image: Option<&File>,
 ) -> io::Result<(Prepared, Vec<(RawFd, RawFd)>)> {
     let path = std::path::absolute(command.get_program())?;
     let program = cstring(path.as_os_str())?;
@@ -99,17 +102,42 @@ fn prepare(
             cstring(&key)
         })
         .collect::<io::Result<_>>()?;
+    let mut targets = std::collections::BTreeSet::new();
+    if verified_image.is_some() {
+        targets.insert(IMAGE_FD);
+    }
+    for &(_, target) in slots.iter() {
+        if target < 0 || !targets.insert(target) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid or duplicate launch descriptor {target}"),
+            ));
+        }
+    }
+    let highest = targets
+        .last()
+        .copied()
+        .unwrap_or(2)
+        .max(hirsel_core_ids::launch::INGRESS_TELEMETRY_SINK_FD);
+    let source_floor = highest.checked_add(1).ok_or(io::ErrorKind::InvalidInput)?;
+    for (source, _) in slots.iter_mut() {
+        if source.as_raw_fd() < source_floor {
+            *source = super::duplicate_from(source.as_raw_fd(), source_floor)?;
+        }
+    }
+    let verified_image = verified_image
+        .map(|file| super::duplicate_from(file.as_raw_fd(), source_floor))
+        .transpose()?;
     let raw: Vec<_> = slots
         .iter()
         .map(|(fd, slot)| (fd.as_raw_fd(), *slot))
-        .chain(verified_image.map(|fd| (fd.as_raw_fd(), IMAGE_FD)))
         .collect();
     Ok((
         Prepared {
             program,
             argv,
             env,
-            verified_image: verified_image.is_some(),
+            verified_image,
         },
         raw,
     ))
@@ -120,12 +148,12 @@ fn prepare(
 pub(super) fn start(
     command: &Command,
     workdir: &Path,
-    slots: &[(OwnedFd, RawFd)],
+    mut slots: Vec<(OwnedFd, RawFd)>,
     cgroup: Option<&std::fs::File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    let (prepared, raw) = prepare(command, slots, None)?;
-    platform::start(&prepared, workdir, &raw, cgroup, serving)
+    let (prepared, raw) = prepare(command, &mut slots, None)?;
+    platform::start(&prepared, workdir, raw, cgroup, serving)
 }
 
 pub(crate) fn pointers(words: &[CString]) -> Vec<*const libc::c_char> {
@@ -412,7 +440,7 @@ pub(super) fn spawn_child(
             let parent = std::process::id();
             let digest = hex::encode(&image.digest);
             command.env(LAUNCH_IMAGE_ENV, format!("{parent}:{IMAGE_FD}:{digest}"));
-            Some(above_launch_slots(file.as_raw_fd())?)
+            Some(file)
         }
         #[cfg(test)]
         ImageFile::Script => {
@@ -420,13 +448,13 @@ pub(super) fn spawn_child(
             None
         }
     };
+    let (prepared, raw) = prepare(&command, &mut slots, verified_image)?;
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        let (prepared, raw) = prepare(&command, &slots, verified_image.as_ref())?;
-        platform::begin(&prepared, workdir, &raw, directory.as_ref(), false)
+        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((
@@ -465,3 +493,7 @@ pub(super) fn spawn_child(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "spawn_laws.rs"]
+mod tests;

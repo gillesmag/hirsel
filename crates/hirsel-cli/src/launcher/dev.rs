@@ -309,7 +309,7 @@ fn spawn_child(
         None
     };
     let listening = matches!(role, Role::Plain(_));
-    let process = spawn::start(&command, workdir, &slots, None, listening)?;
+    let process = spawn::start(&command, workdir, slots, None, listening)?;
     Ok(DevChild {
         timing,
         child: RunningChild {

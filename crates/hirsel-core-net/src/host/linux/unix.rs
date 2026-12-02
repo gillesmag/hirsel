@@ -1,10 +1,10 @@
 //! Confined opens and Unix socket naming on Linux: `openat2` resolves beneath
-//! a directory without symlinks, a bind runs on a thread with its own fs
-//! state, and a pinned endpoint is reached through `/proc/self/fd`.
+//! a directory without symlinks. A child binds relative to the pinned directory,
+//! and a client reaches a pinned endpoint through `/proc/self/fd`.
 use std::{
     ffi::CStr,
     fs::File,
-    io,
+    io::{self, Read, Write},
     os::{
         fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
         linux::fs::MetadataExt as _,
@@ -45,23 +45,58 @@ pub(crate) fn open_beneath(root: BorrowedFd<'_>, path: &CStr, flags: i32) -> io:
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
 }
 
-/// Give this thread its own working directory, `dir`.
-pub(crate) fn isolate_binding_thread(dir: BorrowedFd<'_>) -> io::Result<()> {
-    // SAFETY: the probe and the bind helper use only this thread's copied fs state.
-    unsafe {
-        if libc::unshare(libc::CLONE_FS) < 0 || libc::fchdir(dir.as_raw_fd()) < 0 {
-            return Err(io::Error::last_os_error());
+/// Bind only the leaf, so even the longest socket name fits in sun_path.
+/// The fork shares the socket with the caller but has a private cwd. Linux
+/// bind creates the final component exclusively, including against symlinks.
+pub(crate) fn bind_in(socket: BorrowedFd<'_>, dir: BorrowedFd<'_>, leaf: &CStr) -> io::Result<()> {
+    let (mut result, mut report) = io::pipe()?;
+    // SAFETY: the child only changes its cwd, binds the borrowed socket, writes
+    // one errno to the pipe and exits without running destructors.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if pid == 0 {
+        // SAFETY: each descriptor is live in this child's own descriptor table.
+        unsafe {
+            let errno = if libc::fchdir(dir.as_raw_fd()) < 0 {
+                *libc::__errno_location()
+            } else {
+                match crate::unix::bind_named(socket, leaf) {
+                    Ok(()) => 0,
+                    Err(error) => error.raw_os_error().unwrap_or(libc::EIO),
+                }
+            };
+            // A single pipe write fits atomically. write_all retries EINTR.
+            let reported = report.write_all(&errno.to_ne_bytes()).is_ok();
+            libc::_exit(i32::from(!reported));
         }
     }
-    Ok(())
-}
-
-/// Bind `socket` at the empty slot `leaf` of `dir`, from a thread made for the
-/// call: its working directory becomes `dir`. Linux's bind follows no link at
-/// the final component and refuses any node there with EADDRINUSE.
-pub(crate) fn bind_in(socket: BorrowedFd<'_>, dir: BorrowedFd<'_>, leaf: &CStr) -> io::Result<()> {
-    isolate_binding_thread(dir)?;
-    crate::unix::bind_named(socket, leaf)
+    drop(report);
+    loop {
+        let mut status = 0;
+        // SAFETY: wait for just our helper. Its report fits in the empty pipe.
+        if unsafe { libc::waitpid(pid, &mut status, 0) } >= 0 {
+            if status != 0 {
+                return Err(io::Error::other("Unix socket bind helper stopped"));
+            }
+            break;
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ECHILD) {
+            // A process that ignores SIGCHLD auto-reaps the helper.
+            break;
+        }
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    let mut bytes = [0; size_of::<i32>()];
+    result.read_exact(&mut bytes)?;
+    match i32::from_ne_bytes(bytes) {
+        0 => Ok(()),
+        errno => Err(io::Error::from_raw_os_error(errno)),
+    }
 }
 
 /// Connect to the socket named `leaf` in `dir`, pinning the endpoint first so a

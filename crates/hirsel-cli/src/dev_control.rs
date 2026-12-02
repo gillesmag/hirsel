@@ -139,7 +139,7 @@ fn at_socket<T: Send>(
     open: impl FnOnce(&Path) -> io::Result<T> + Send,
 ) -> io::Result<T> {
     let parent = std::fs::File::open(path.parent().expect("dev runtime directory"))?;
-    crate::resident::with_socket_path(
+    crate::host::with_socket_path(
         &parent,
         Path::new(path.file_name().expect("dev socket name")),
         open,

@@ -120,7 +120,7 @@ impl PackHost {
             &mut command,
             &mut slots,
         )?;
-        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         let watched = (|| {
             let exit = poll.watch_exit(&process)?;
             let mut orders = Conn::new(poll, ours)?;

@@ -277,15 +277,13 @@ fn readable(fd: RawFd) -> bool {
 }
 
 pub(crate) fn above_launch_slots(fd: RawFd) -> io::Result<OwnedFd> {
-    // SAFETY: fcntl returns a fresh close-on-exec descriptor above the
-    // reserved launch slots, including the ingress KEK and telemetry sink.
-    let raw = unsafe {
-        libc::fcntl(
-            fd,
-            libc::F_DUPFD_CLOEXEC,
-            hirsel_core_ids::launch::FIRST_INHERITED_FD + 2,
-        )
-    };
+    // Above the reserved launch slots, including the ingress KEK and telemetry sink.
+    duplicate_from(fd, hirsel_core_ids::launch::INGRESS_TELEMETRY_SINK_FD + 1)
+}
+
+pub(crate) fn duplicate_from(fd: RawFd, minimum: RawFd) -> io::Result<OwnedFd> {
+    // SAFETY: fcntl returns a fresh close-on-exec descriptor at or above minimum.
+    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, minimum) };
     if raw < 0 {
         return Err(io::Error::last_os_error());
     }
