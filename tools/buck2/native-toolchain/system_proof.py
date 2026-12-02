@@ -80,6 +80,26 @@ def version_binding(readelf, image, libraries, *, glibc_floor=None):
     print(f"ELF: linked version needs {compared}")
 
 
+def glibc_math_abi(clang, kit, work, targets):
+    manifest = json.loads((kit / "manifest.json").read_text())["targets"]
+    for triple, rows in targets.items():
+        target = manifest[triple]
+        loader = Path(target["interpreter"]).name
+        imports = [
+            ("libc.so.6", rows["libc.so.6"], {"_setjmp", "longjmp", "getauxval"}),
+            ("libm.so.6", rows["libm.so.6"], {"ceilf", "expf", "floorf", "logf", "sqrtf", "roundf", "llrint"}),
+            (loader, rows[loader], {"__tls_get_addr"}),
+        ]
+        obj = work / f"{triple}-glibc-math-abi.o"
+        image = obj.with_suffix(".so")
+        assembly = ".data\n" + "".join(f".quad {symbol}\n" for _, _, names in imports for symbol in sorted(names))
+        run(clang, f"--target={triple}", "-x", "assembler", "-c", "-", "-o", obj, input=assembly)
+        run(kit / "ld.lld", "-shared", "-z", "defs", obj,
+            *(kit / triple / library for library in target["libraries"]), "-o", image)
+        print(f"{triple}: glibc math and ABI imports")
+        version_binding("readelf", image, imports, glibc_floor=(2, 28))
+
+
 def sqlite_floor(kit, work, sqlite, glibc):
     libraries = kit / "x86_64-unknown-linux-gnu" / "lib"
     image = work / "sqlite-floor.so"
@@ -101,7 +121,7 @@ def linux_image(llvm, kit, work, source, sqlite, glibc, xkb):
     obj = work / "system-libraries.o"
     start = work / "system-runner.o"
     archive = work / "system-libraries.a"
-    run(clang, "-std=c11", "-O2", "-fno-pic", "-fno-pie", "-c", source, "-o", obj)
+    run(clang, "-x", "c", "-std=c11", "-O2", "-fno-pic", "-fno-pie", "-c", source, "-o", obj)
     run(clang, "-std=c11", "-O2", "-fno-pic", "-fno-pie", "-c", runner, "-o", start)
     run(ar, "rcsD", archive, obj)
     image = work / "system-libraries"
@@ -132,9 +152,11 @@ def main():
     os.environ["LD_LIBRARY_PATH"] = str(llvm / "lib")
     os.environ["LC_ALL"] = "C"
     darwin_symbols(llvm / "bin/clang", kit / "ld.lld", kit, work)
-    glibc = json.loads(glibc.read_text())["targets"]["x86_64-unknown-linux-gnu"]["libc.so.6"]
-    sqlite_floor(kit, work, sqlite, glibc)
-    linux_image(llvm, kit, work, source, sqlite, glibc, json.loads(xkb.read_text()))
+    glibc_targets = json.loads(glibc.read_text())["targets"]
+    glibc_math_abi(llvm / "bin/clang", kit, work, glibc_targets)
+    libc = glibc_targets["x86_64-unknown-linux-gnu"]["libc.so.6"]
+    sqlite_floor(kit, work, sqlite, libc)
+    linux_image(llvm, kit, work, source, sqlite, libc, json.loads(xkb.read_text()))
 
 
 if __name__ == "__main__":
