@@ -185,7 +185,8 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
             live.place_client(place_bucket(network, at.port, key, place), tasks, clock, random))
         result.unwrap(live.control_attach(mut control, place, take client))
     }
-    let deliveries = result.unwrap(live.delivery_open(db, take sent, fleet_signer(random)))
+    let deliveries = result.unwrap(
+        live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
     let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, at.port, key), 20000000)
     let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, at.port, key), 20000000)
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,

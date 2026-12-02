@@ -23,3 +23,75 @@ fn declare_genesis_history(mut d: store.Declare, before: store.Snapshot) -> Resu
     }
     Ok(())
 }
+
+pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
+
+pub type Removal: codec + send {
+    generation: u64,
+    phase: RemovalPhase,
+    outstanding: u64
+}
+
+fn begin_removal(mut c: Control, mut d: Deliveries, mut db: store.Db, place: u64) -> Result[
+    OperatorAnswer, MoveError] waits {
+    let answer = record_removal(mut db, c.tables, d.tables, place)?
+    if let RemovalRecorded(..) = answer {
+        let _ = map.remove(mut c.rows, place)
+        let _ = map.remove(mut d.rows, place)
+    }
+    Ok(take answer)
+}
+
+pub fn record_removal(mut db: store.Db, control: ControlTables, orders: DeliveryTables,
+    place: u64) -> Result[OperatorAnswer, MoveError] waits {
+    if place == 0u64 {
+        return Error(UnknownPlace)
+    }
+    let snap = store.snapshot(db)
+    if !(genesis_history_complete(snap) ?=> |_| Storage) {
+        return Ok(HistoryUnavailable)
+    }
+    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    if let Some(record) = store.get(reader, snap, control.removals, place) ?=> |_| Storage {
+        return Ok(RemovalRecorded(record.generation, record.phase, record.outstanding))
+    }
+    let active = store.get(reader, snap, control.places, place) ?=> |_| Storage
+    let order = store.get(reader, snap, orders.orders, place) ?=> |_| Storage
+    let mut highest = 0u64
+    if let Some(row) = active {
+        highest = row.kernel.desired_generation
+    }
+    if let Some(row) = order {
+        highest = std.order.max(highest, row.order.generation)
+    }
+    let first = GenesisRecipient(place, node: 0u64, incarnation: 0u64)
+    let last = GenesisRecipient(place, node: 18446744073709551615u64,
+        incarnation: 18446744073709551615u64)
+    let mut issued = store.scan(reader, snap, orders.genesis, Included(first), Included(
+        last)) ?=> |_| Storage
+    let mut count = 0u64
+    while let Some((_, generation)) = store.next(reader, mut issued) ?=> |_| Storage {
+        highest = std.order.max(highest, generation)
+        count += 1u64
+    }
+    let Some(generation) = int.checked_add(highest, 1u64) else {
+        return Error(Busy)
+    }
+    let phase: RemovalPhase = if count > 0u64 {
+        Fencing
+    } else if active != None || order != None {
+        return Ok(HistoryUnavailable)
+    } else {
+        Removed
+    }
+    let record = Removal(generation, phase, outstanding: count)
+    let ran = store.run(mut db, None, (store.copy_env(control.removals), place, take record), fn(
+        mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0, e.1, clone(e.2))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(RemovalRecorded(generation, phase, count))
+}

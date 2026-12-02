@@ -81,6 +81,11 @@ fn plan_placement(mut c: Control, d: Deliveries, mut db: store.Db, hub: host_lin
     if string.byte_len(command.group) == 0 || string.byte_len(command.group) > GROUP_BYTES {
         return Error(GroupName)
     }
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    if let Some(_) = store.get(reader, store.snapshot(db), c.tables.removals,
+        command.place) ?=> |_| Storage {
+        return Error(Busy)
+    }
     if command.move_existing {
         let Some(current) = row_of(c, command.place) else {
             return Error(UnknownPlace)

@@ -140,14 +140,17 @@ pub fn delivery_declare(mut d: store.Declare, before: store.Snapshot) -> Result[
 
 /// Load the committed delivery rows. A restarted controller resends the unanswered
 /// ones with the signatures it stored.
-pub fn delivery_open(db: store.Db, take tables: DeliveryTables, take signs: Signer) -> Result[
-    Deliveries, MoveError] waits {
+pub fn delivery_open(db: store.Db, removals: store.Table[u64, Removal], take tables: DeliveryTables,
+    take signs: Signer) -> Result[Deliveries, MoveError] waits {
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: Map[u64, Delivery] = map.new()
     let from: store.Bound[u64] = Unbounded
     let mut stored = store.scan(reader, snap, tables.orders, take from, Unbounded) ?=> |_| Storage
     while let Some((place, row)) = store.next(reader, mut stored) ?=> |_| Storage {
+        if let Some(_) = store.get(reader, snap, removals, place) ?=> |_| Storage {
+            continue
+        }
         map.insert(mut rows, place, clone(row))
     }
     Ok(Deliveries(signer: take signs, tables: take tables, rows: take rows, sent_at: map.new(),

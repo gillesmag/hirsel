@@ -124,6 +124,7 @@ fn row_places(c: Control) -> List[u64] {
 
 pub type ControlTables {
     places: store.Table[u64, PlaceRow],
+    removals: store.Table[u64, Removal],
     registrations: store.Table[Bytes, RegisteredRow]
 }
 
@@ -139,7 +140,11 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let places = store.finish(mut d, take decl)?
     let value: std.codec.Codec[RegisteredRow] = std.codec.of()
     let reg = store.declare_table(mut d, "fleet.registrations", std.codec.key_bytes(), take value)?
-    Ok(ControlTables(places, registrations: store.finish(mut d, take reg)?))
+    let removal_codec: std.codec.Codec[Removal] = std.codec.of()
+    let removals = store.declare_table(mut d, "fleet.removals", std.codec.key_u64(),
+        take removal_codec)?
+    Ok(ControlTables(places, removals: store.finish(mut d, take removals)?,
+        registrations: store.finish(mut d, take reg)?))
 }
 
 // Price the largest fixed row: both permits, both origins, the pending barrier and
@@ -172,6 +177,9 @@ pub fn control_open(db: store.Db, me: u64, take tables: ControlTables,
     let from: store.Bound[u64] = Unbounded
     let mut stored = store.scan(reader, snap, tables.places, take from, Unbounded) ?=> |_| Storage
     while let Some((place, entry)) = store.next(reader, mut stored) ?=> |_| Storage {
+        if let Some(_) = store.get(reader, snap, tables.removals, place) ?=> |_| Storage {
+            continue
+        }
         let mut saved: PlaceRow = clone(entry)
         if list.len(saved.kernel.outbox) > fleet_kernel.move_kernel.outbox_limit(policy) {
             return Error(MoveSetting("place.move.max_outbox"))
@@ -304,6 +312,11 @@ pub fn assign(mut c: Control, mut db: store.Db, place: u64, node: u64, incarnati
     (), MoveError] waits {
     if place == 0 {
         return Error(UnknownPlace)
+    }
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    if let Some(_) = store.get(reader, store.snapshot(db), c.tables.removals,
+        place) ?=> |_| Storage {
+        return Error(Busy)
     }
     if map.contains(c.rows, place) {
         return Error(Busy)
@@ -540,6 +553,7 @@ pub type OperatorAsk: codec + send =
     | DeployRecord(u64)
     | MintInvite(Option[u64])
     | Registered(u64, platform.operator.RegistrationKey)
+    | RemovePlace(u64)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -560,6 +574,8 @@ pub type OperatorAnswer: codec + send =
     | InviteDenied(JoinError)
     | RegisteredRecord(Option[platform.operator.RegistrationFacts])
     | RegistryUnavailable
+    | RemovalRecorded(u64, RemovalPhase, u64)
+    | HistoryUnavailable
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -572,6 +588,15 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
+        RemovePlace(place) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match begin_removal(mut c, mut d, mut db, place) {
+                Ok(take answer) => take answer,
+                Error(e) => DeployRefused(e),
+            }
+        },
         Registered(node, key) => {
             let Some(m) = host_links.member(hub, node) else {
                 return RegisteredRecord(None)

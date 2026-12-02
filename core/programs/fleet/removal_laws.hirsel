@@ -58,3 +58,76 @@ fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random
     }
     Ok(())
 }
+
+@test
+fn fleet_removal_closes_placement(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let Deployed(_, _) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a",
+        false))) else {
+        fail("fixture did not issue the signed assignment")
+    }
+    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21u64)) else {
+        fail("removal settled with an outstanding signed genesis assignment")
+    }
+    let RemovalRecorded(1u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(22u64)) else {
+        fail("removal waited for a nonexistent assignment")
+    }
+    let Deployed(1u64, 6u64) = operator_ask(mut cl,
+        PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
+        fail("removal changed the committed placement receipt")
+    }
+    for (id, p) in [(3u8, 21u64), (4u8, 22u64)] {
+        let DeployRefused(Busy) = operator_ask(mut cl,
+            PlaceCommand(placement(id, p, Some(2), "b", false))) else {
+            fail("removal allowed another signed assignment")
+        }
+    }
+    move_done(take cl)
+}
+
+@test
+fn fleet_removal_requires_complete_genesis_history(clock: Clock, random: Random) -> Result[(),
+    store.Error] waits {
+    for old in [true, false] {
+        let mut db = store.memory(clock, random,
+            store.writer_opening(Memory, 16777216u64, store.default_settings()))?
+        if old {
+            let mut first = store.declare(db, Migrate)?
+            let _ = live.control_declare(mut first)?
+            let _ = store.seal(mut db, take first)?
+        }
+        let mut decl = store.declare(db, Migrate)?
+        let control = live.control_declare(mut decl)?
+        let delivery = live.delivery_declare(mut decl, store.snapshot(db))?
+        let _ = store.seal(mut db, take decl)?
+        let a = live.GenesisRecipient(place: 21, node: 1, incarnation: 2)
+        let b = live.GenesisRecipient(place: 21, node: 3, incarnation: 5)
+        let ran = store.run(mut db, None, (store.copy_env(delivery.genesis), a, b), fn(mut tx, e) ->
+            Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, 7u64)?
+            store.put(mut tx, e.0, e.2, 4u64)
+        })?
+        let Committed(done) = ran else {
+            fail("fixture failed to record the two recipients")
+        }
+        let _ = store.durable(mut db, done.ticket)?
+        for _ in 0u64 .. 2 {
+            let occupied = result.unwrap(live.record_removal(mut db, control, delivery, 21))
+            let unused = result.unwrap(live.record_removal(mut db, control, delivery, 22))
+            if old {
+                let HistoryUnavailable = unused else {
+                    fail("an older catalog settled an apparently unused Place")
+                }
+            } else {
+                let RemovalRecorded(8u64, Fencing, 2u64) = occupied else {
+                    fail("removal lost a prior recipient or its highest generation")
+                }
+                let RemovalRecorded(1u64, Removed, 0u64) = unused else {
+                    fail("the unused Place did not settle on a fresh catalog")
+                }
+            }
+        }
+    }
+    Ok(())
+}

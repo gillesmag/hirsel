@@ -361,7 +361,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     } else {
         None
     }
-    let Ok(take opened_deliveries) = live.delivery_open(db, take sent, take signer) else {
+    let Ok(take opened_deliveries) = live.delivery_open(db, control.tables.removals, take sent,
+        take signer) else {
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries

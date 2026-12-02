@@ -1307,13 +1307,18 @@ the Fleet signed for that purpose.
   every assignment generation issued for P. A fresh controller seals a provenance
   marker with the ledger in its first catalog declaration. Opening an older catalog
   preserves the absence of that marker. A controller whose catalog lacks the marker
-  refuses settlement, even when its recipient table is empty.
+  refuses settlement, even when its recipient table is empty. The owner can submit
+  `RemovePlace(P)` on the controller's administrative `fleet.sock`. A repeated request
+  reads the durable removal generation, phase and outstanding recipient count.
 - **The genesis fence.** Before authorizing any erase, the controller sends each
   outstanding recipient a signed fence for P. The catalog durably rejects assignments
   below the removal generation for that Place, including after restart or group
-  re-creation. It stops or drains every in-flight genesis launch and conditional create.
-  Only then may it sign `FenceReceipt(place, node, incarnation, remove_gen)`. A missing
-  group or an absent Bucket head alone supplies no fence.
+  re-creation. The catalog may sign `FenceReceipt(place, node, incarnation, remove_gen)`
+  only if its durable history proves that no genesis launch for P could have issued a
+  conditional head create before the floor advanced. A launched or indeterminate
+  attempt requires eviction and Bucket credential revocation. A child exit, a
+  `PlaceOpened` event, or an absent head cannot rule out a delayed S3 retry
+  (STORE-SPEC §12.2).
 - **Attestation.** Enrollment binds a separate Ed25519 catalog public key to the NodeId.
   Only the platform or launcher holds the signing key, outside `STATE/fleet` and every
   directory the link helper can read. The controller verifies each receipt against that
