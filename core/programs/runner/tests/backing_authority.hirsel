@@ -22,3 +22,21 @@ pub fn streamed_bucket_backing(take bucket: runner.BucketBacking,
     take journal_slot: store.JournalSlot) -> runner.Backing {
     runner.streamed_bucket_backing(take bucket, take journal_slot)
 }
+
+fn place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
+    Ok(())
+}
+
+fn schema(mut d: store.Declare) -> Result[(), store.Error] {
+    Ok(())
+}
+
+fn factory(e: Env, out: Stdout) -> u64 {
+    env.len(e)
+}
+
+pub fn describe_place(c: Clock) -> Result[(), Exit] {
+    let _ = runner.launch_factory(c, code.describe(place), code.describe(schema), code.describe(
+        factory))?
+    Ok(())
+}

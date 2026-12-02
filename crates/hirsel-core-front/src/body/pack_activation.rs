@@ -120,7 +120,8 @@ impl Emitter {
         c.generated = true;
         c.entry = false;
         let n = c.header;
-        let (raw, row, result_ty, output) = c.activation_declaration(item, types, &args, helper)?;
+        let (raw, row, result_ty, activation) =
+            c.activation_declaration(item, types, &args, helper)?;
         let path = c.e.module.instances[c.e.module.functions[row.index()].instance.index()]
             .definition
             .clone();
@@ -149,7 +150,6 @@ impl Emitter {
             n,
         );
         let word = c.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n)?;
-        let (activator, _) = c.instance_row(helper, &args, n).ok()?;
         let result = c.emit_call(
             helper,
             &args,
@@ -178,7 +178,7 @@ impl Emitter {
             spelling: None,
             waits: false,
         };
-        Some((meta, PackActivation { activator, output }))
+        Some((meta, activation))
     }
 }
 
@@ -189,7 +189,7 @@ impl Cx<'_, '_, '_> {
         types: &[TyId],
         registry: &[TyId; 2],
         helper: usize,
-    ) -> Option<(FuncId, FuncId, TyId, TypeId)> {
+    ) -> Option<(FuncId, FuncId, TyId, PackActivation)> {
         let result = subst(&mut self.t, self.p.fns[helper].result, registry);
         let output = self.e.type_row(self.p, &mut self.t, result)?;
         let (raw, _) = self.instance_row(item, types, self.header).ok()?;
@@ -203,7 +203,8 @@ impl Cx<'_, '_, '_> {
         );
         let row = self.e.add_function(key, sig);
         self.e.module.functions[row.index()].pack_export = true;
-        Some((raw, row, result, output))
+        let (activator, _) = self.instance_row(helper, registry, self.header).ok()?;
+        Some((raw, row, result, PackActivation { activator, output }))
     }
 
     pub(in crate::body) fn check_placement_reference(
@@ -253,7 +254,8 @@ impl Cx<'_, '_, '_> {
         let helper = self
             .p
             .function_id(&DefPath::from_full("runner@1/runner/bound_place")?)?;
-        let (_, activation, _, _) = self.activation_declaration(item, &types, &registry, helper)?;
+        let (registration, activation, _, binding) =
+            self.activation_declaration(item, &types, &registry, helper)?;
 
         let (item, types) = self.selected_item(*factory)?;
         let callable = subst(&mut self.t, self.p.fns[item].callable, &types);
@@ -266,7 +268,11 @@ impl Cx<'_, '_, '_> {
         key.definition.0.name.push_str("$pack_export");
         let server = self.e.add_function(key, sig);
         self.e.module.functions[server.index()].pack_export = true;
-        for function in [activation, server] {
+        for (function, targets) in [
+            (activation, vec![registration, binding.activator]),
+            (server, vec![raw]),
+        ] {
+            self.e.module.placement_targets.insert(function, targets);
             let result = self.value(Ty::Ptr);
             self.inst(Inst::FunctionRef { result, function }, n);
         }

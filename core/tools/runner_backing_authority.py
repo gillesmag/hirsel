@@ -225,7 +225,7 @@ def audit(work):
         members: ["probe", "disk"], root_package: Some(Package(
         name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")],
         dependencies: [("probe", Path(package: "local/probe", major: 1, path: "probe",
-                                     authority: [{", ".join(BUCKET)}])),
+                                     authority: [{", ".join([*BUCKET, "Env"])}])),
                        ("disk", Path(package: "local/place_density", major: 1, path: "disk",
                                     authority: [{", ".join(DISK_PLACE)}]))])))
 ''')
@@ -242,6 +242,11 @@ def audit(work):
     report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=work))
     cards = {p['id']: p['card']['reached'] for p in report['packages']}
     assert cards.keys().isdisjoint({'hirsel.ai/runner_fixtures@1', 'hirsel.ai/checkbox@1'}), cards.keys()
+    # A describe-only caller still reaches the Env read in its named factory.
+    # The factory also takes Stdout, which it never uses (packages §11).
+    placement = cards['local/probe@1'].pop('probe/describe_place')
+    assert placement['unresolved'] is None, placement
+    assert set(placement['kinds']) & {'Env', 'Stdout'} == {'Env'}, placement
     for package, expected in [('local/probe@1', {f'probe/{k}': v for k, v in BACKINGS.items()}),
                               ('local/place_density@1', {'main/main': DISK_PLACE})]:
         reached = cards[package]

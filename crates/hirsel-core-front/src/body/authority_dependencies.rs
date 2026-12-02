@@ -134,7 +134,13 @@ pub fn dependencies(
     let mut types = BTreeSet::new();
     for func in reach.external_functions().chain(reach.finalizers()) {
         if !numeric.contains(&func) {
-            source.function(func, &mut body, &mut types);
+            let targets = module
+                .placement_targets
+                .get(&func)
+                .map_or(std::slice::from_ref(&func), Vec::as_slice);
+            for &target in targets {
+                source.function(target, &mut body, &mut types);
+            }
         }
     }
     // The normal planner reaches finalizers through the layouts it retains.

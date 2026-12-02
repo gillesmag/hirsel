@@ -925,16 +925,16 @@ pub const WRITER_DEST_STATE_SHAPE: &str = "$hirsel.writer.destination-state";
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Module {
     pub items: Vec<DefPath>,
-    /// Each declared type's shape (its `name` is its canonical text). `Shape`'s
-    /// `TypeRef` and `FuncRef` index this table and `functions`.
+    /// Named shapes. Their `TypeRef` and `FuncRef` index `types` and `functions`.
     pub types: Vec<Row>,
     pub statics: Vec<Static>,
     pub signatures: Vec<Signature>,
     pub instances: Vec<InstanceKey>,
     pub functions: Vec<Function>,
-    /// A native assembly with foreign grants passes caller sites to bodyless
-    /// functions. Ordinary bodies keep their own sites. This is a link-time
-    /// condition derived from the launch, outside the checked body encoding.
+    /// Source instances reached by PACK-17 adapters published as separate members.
+    pub placement_targets: std::collections::BTreeMap<FuncId, Vec<FuncId>>,
+    /// A native assembly with foreign grants passes caller sites to bodyless functions.
+    /// The launch determines this at link time. Ordinary bodies keep their own sites.
     #[serde(skip)]
     pub external_call_sites: bool,
     /// Revision roots of described functions whose executable bodies the closed link discarded.
