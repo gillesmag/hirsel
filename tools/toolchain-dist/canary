@@ -65,7 +65,9 @@ HOST = "x86_64-unknown-linux-gnu"
 SMOKE_IMAGE = "ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b"
 RUSTUP_INIT_VERSION = "1.29.3"
 RUSTUP_INIT_SHA256 = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
-TAGGED = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?")
+TAG_IDENTIFIER = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
+TAGGED = re.compile(rf"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                    rf"(?:-({TAG_IDENTIFIER}))?(?:\+{TAG_IDENTIFIER})?")
 TRUST = HERE / "release-trust"
 DIST = ["--target-platforms", "//tools/buck2:dist", "-c", "hirsel.dist_pgo=off", "-c", "hirsel.dist_bolt=off",
         "-c", "hirsel.dist_lto=thin", "-c", "hirsel.dist_link=host"]
@@ -139,16 +141,19 @@ def precedence(match):
 
 def rolling_tag(commit, instant):
     """`v<core>-canary.<YYYYMMDDHHMMSS>.g<commit7>`, `<core>` one patch above the newest
-    release tag reachable from `commit`."""
+    release tag by SemVer precedence, including releases cut outside main."""
     newest = None
-    for name in output("git", "-C", CHECKOUT, "tag", "--merged", commit, "--list", "v*").split():
+    for name in git("tag", "--list", "v*").splitlines():
         match = TAGGED.fullmatch(name)
-        if not match or (match[4] or "").split(".")[0] in ("canary", "nightly"):
+        if not match:
+            continue
+        parts = (match[4] or "").split(".")
+        if parts[0] in ("canary", "nightly") or any(p.isdigit() and len(p) > 1 and p[0] == "0" for p in parts):
             continue
         if newest is None or precedence(match) > precedence(newest):
             newest = match
     if newest is None:
-        raise Red(f"no release tag is reachable from {commit}")
+        raise Red("no stable or prerelease tag found")
     stamp = datetime.fromtimestamp(instant, timezone.utc).strftime("%Y%m%d%H%M%S")
     return f"v{newest[1]}.{newest[2]}.{int(newest[3]) + 1}-canary.{stamp}.g{commit[:7]}"
 

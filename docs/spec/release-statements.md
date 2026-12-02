@@ -319,7 +319,10 @@ The signing host runs the producer from a timer. One run does the following.
 
 1. Skip the build when main has not moved since the last attempt, or when the host is short
    of memory. A red commit is not rebuilt until main moves.
-2. Build and qualify a `canary` for the current commit of main, as above.
+2. Build and qualify a `canary` for the current commit of main, as above. Its version core
+   increments the patch of the highest stable or prerelease Git tag by SemVer precedence,
+   including releases cut outside main. The timer never starts a second build while the
+   service is active.
 3. Qualify any finished Nightly run that has no record yet.
 4. For each new record: upload its assets, then write the record at both addresses, then its
    commit pointer, then its channel pointer. A reader that sees a pointer can fetch

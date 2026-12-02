@@ -2,6 +2,7 @@
 Description=Run the Hirsel canary at twenty past every hour
 
 [Timer]
+# systemd leaves the oneshot service running if a calendar event arrives mid-build.
 OnCalendar=*:20
 Persistent=false
 Unit=hirsel-canary.service
