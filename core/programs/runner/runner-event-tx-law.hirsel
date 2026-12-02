@@ -18,8 +18,8 @@ fn draft_law_directory[H, K, R, P](definition: Feed[H, K, R, P]) -> EventDirecto
     let mut entries: Map[Bytes, EventDeclaration] = map.new()
     let mut schema: Bytes = list.new()
     result.unwrap(std.codec.schema(definition.payload, mut schema))
-    map.insert(mut entries, clone(code.identity(definition.admit)), EventDeclaration(number: 0u32,
-        schema: take schema))
+    map.insert(mut entries, clone(code.identity(definition.admit)),
+        EventDeclaration(number: 0u32, schema: take schema))
     arc.new(take entries)
 }
 
@@ -63,8 +63,8 @@ fn event_law_sequence(mut tx: EventTx, table: Option[store.Table[u64, u64]]) -> 
 
 @test
 fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let before = store.main_commit_version(db)
     let mut registered: Registry[(), ()] = registry()
     result.unwrap(event(mut registered, event_law_feed(), slots(), 65536u64, 1000000u64))
@@ -94,8 +94,8 @@ fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] wa
 
 @test
 fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let stream = store.StreamKey(caller: store.Caller(issuer: 2u8, subject: b"event-law"),
         id: store.StreamId(t: store.keyed_time(db), n: 0u64))
     let digest = store.request_digest(b"event-law", b"input")
@@ -106,8 +106,8 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
         }
         let decided = result.unwrap(store.serve_with_output(mut db, take token, plan, pos, fn(
             mut tx, position) -> Result[(Bytes, Option[Arc[Emission]]), Bytes] {
-            let (_, take tail) = event_attempt(mut tx, event_law_directory(), EventLimits(
-                count: 3u32, byte_count: 65536u64), event_law_body) ?=> |_| b"draft"
+            let (_, take tail) = event_attempt(mut tx, event_law_directory(),
+                EventLimits(count: 3u32, byte_count: 65536u64), event_law_body) ?=> |_| b"draft"
             if position == 1u64 {
                 return Error(b"domain")
             }
@@ -129,9 +129,10 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
                 }
                 result.unwrap(store.durable(mut db, receipt.ticket))
             },
-            WithoutOutput(Failed(take pending, OutOfBytes(_))) if pos == 2u64 => {
-                let Committed(receipt) = result.unwrap(store.conclude(mut db, take pending,
-                    b"fault", Resident)) else {
+            WithoutOutput(Failed(take pending, ReplyMax(over))) if pos == 2u64 && over.requested ==
+                19u64 && over.available == 16u64 => {
+                let Committed(receipt) = result.unwrap(
+                    store.conclude(mut db, take pending, b"fault", Resident)) else {
                     return Error("fault conclusion")
                 }
                 result.unwrap(store.durable(mut db, receipt.ticket))
@@ -158,8 +159,8 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
 
 @test
 fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let tables = result.unwrap(install_subs_data(mut db))
     let declared = event_law_directory()
     let row_env: (store.Table[u64, u64], EventDirectory) = (clone(tables.t), arc.share(declared))
@@ -176,8 +177,8 @@ fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
     result.unwrap(store.durable(mut db, ticket))
     let read_handle = result.unwrap(store.reader(db, 0u64))
     for letter in b"ABCDE" {
-        let row = result.unwrap(store.get(read_handle, store.snapshot(db), tables.t, int.widen(
-            letter)))
+        let row = result.unwrap(
+            store.get(read_handle, store.snapshot(db), tables.t, int.widen(letter)))
         if letter == 66u8 || letter == 67u8 {
             if !none(row) {
                 return Error("discarded child left a row")
@@ -209,8 +210,8 @@ fn cap_topic(n: u64) -> Bytes {
 
 @test
 fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
-        store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 67108864u64, store.default_settings())))
     let handles = result.unwrap(install_subs_data(mut db))
     let declarations = draft_law_directory(capacity_feed())
     let exact = option.unwrap(charge.shared(bytes[Emission])) + event_bytes_charge(1024u64)

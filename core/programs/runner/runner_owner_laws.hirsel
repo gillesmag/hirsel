@@ -1557,15 +1557,16 @@ fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
     take frame
 }
 
-// A Call of one item with no argument: 36 bytes and one call of credit.
+// The Call has a 12-byte envelope and a 40-byte item with an empty argument
+// and absent trace context. The caller can overstate the item count in its prefix.
 fn framed_law_call(count: u8) -> Bytes {
-    let mut item: Bytes = list.with_capacity(48u64)
+    let mut item: Bytes = list.with_capacity(52u64)
     list.push(mut item, 1u8)
     for _ in 0u64 .. 3u64 {
         list.push(mut item, 0u8)
     }
     list.push(mut item, count)
-    for _ in 0u64 .. 43u64 {
+    for _ in 0u64 .. 47u64 {
         list.push(mut item, 0u8)
     }
     take item
@@ -1665,18 +1666,18 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     let mut spender_reader = take spender_source
     let mut spender_writer = take spender_sink
     framed_law_hello(mut law, spender, mut spender_writer)
-    framed_law_send(mut law, Bound(spender, 1u64, 36u64))
+    framed_law_send(mut law, Bound(spender, 1u64, 40u64))
     framed_law_send(mut law, Credit(spender, 4u64))
     let one = framed_law_call(1u8)
     result.unwrap(host.send_pair(mut spender_writer, framed_law_frame(130u8, one), b"", Never))
     let Messages(take spans, take data) = framed_law_receive(mut law) else {
         return Error(5u64)
     }
-    if list.len(spans) != 1u64 || spans[0u64] != (spender, 48u64) || data != one {
+    if list.len(spans) != 1u64 || spans[0u64] != (spender, 52u64) || data != one {
         return Error(6u64)
     }
     // The same grant again, after the Call that spent it reached the Place.
-    framed_law_send(mut law, Bound(spender, 1u64, 36u64))
+    framed_law_send(mut law, Bound(spender, 1u64, 40u64))
     framed_law_send(mut law, ParkAccept(1u64))
     let AcceptParked(..) = framed_law_receive(mut law) else {
         return Error(7u64)
@@ -1696,7 +1697,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     let (quitter, _quitter_source, take quitter_sink) = framed_law_client(mut law, n)
     let mut quitter_writer = take quitter_sink
     framed_law_hello(mut law, quitter, mut quitter_writer)
-    framed_law_send(mut law, Bound(quitter, 1u64, 36u64))
+    framed_law_send(mut law, Bound(quitter, 1u64, 40u64))
     framed_law_send(mut law, Credit(quitter, 4u64))
     framed_law_send(mut law, ParkAccept(1u64))
     let AcceptParked(..) = framed_law_receive(mut law) else {
