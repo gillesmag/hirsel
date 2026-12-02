@@ -320,6 +320,34 @@ jobs:
           path: ${{ runner.temp }}/qualify/fault-worker
           if-no-files-found: error
 
+  frontend-fuzz:
+    name: Frontend fuzzing
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-${{ needs.plan.outputs.linux_target }}
+          path: ${{ runner.temp }}/release
+      - name: Extract the nightly compiler
+        id: extract
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.version }}
+          TARGET: ${{ needs.plan.outputs.linux_target }}
+        run: |
+          mkdir "$RUNNER_TEMP/frontend-toolchain"
+          tar -xzf "$RUNNER_TEMP/release/hirsel-$RELEASE_TAG-$TARGET.tar.gz" -C "$RUNNER_TEMP/frontend-toolchain"
+      - name: Preserve formatter comments across 10,000 seeds
+        run: |
+          python3 tools/fmt_fuzz.py --compiler "$RUNNER_TEMP/frontend-toolchain/hirsel" --seed 0 --count 10000 --jobs 4
+      - name: Check diagnostic recovery and fixes across 10,000 seeds
+        if: ${{ !cancelled() && steps.extract.outcome == 'success' }}
+        run: |
+          python3 tools/recovery_fuzz.py --compiler "$RUNNER_TEMP/frontend-toolchain/hirsel" --seed 0 --count 10000 --jobs 4
+
   assemble:
     needs: [plan, build-linux, build-darwin]
     runs-on: ubuntu-24.04
