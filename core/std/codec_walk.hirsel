@@ -51,65 +51,12 @@ pub fn skip_value(s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64)
     }
 }
 
-fn walk_atom(op: u8, b: Bytes, mut pos: u64) -> Result[(), codec.DecodeError] {
-    match op {
-        0 => Ok(()),
-        1 => {
-            codec.take_bool(b, mut pos)?
-            Ok(())
-        },
-        2 => {
-            codec.take_char(b, mut pos)?
-            Ok(())
-        },
-        11 => {
-            codec.take_f32(b, mut pos)?
-            Ok(())
-        },
-        12 => {
-            codec.take_f64(b, mut pos)?
-            Ok(())
-        },
-        // A String is checked in place, as decode's leaf checks it: skipping one copies nothing.
-        13 => {
-            let start = pos
-            let n: u64 = int.widen(codec.take_u32(b, mut pos)?)
-            if list.len(b) - pos < n {
-                return Error(Truncated(start))
-            }
-            if let Error(e) = utf8.validate(list.slice(b, pos, pos + n)) {
-                return Error(Utf8(pos + e.valid_up_to))
-            }
-            pos += n
-            Ok(())
-        },
-        _ => {
-            let n: u64 = if op == 3 || op == 7 {
-                1
-            } else {
-                if op == 4 || op == 8 {
-                    2
-                } else {
-                    if op == 5 || op == 9 {
-                        4
-                    } else {
-                        8
-                    }
-                }
-            }
-            codec.need(b, pos, n)?
-            pos += n
-            Ok(())
-        },
-    }
-}
-
 fn walk_at[E](s: codec.Schema, expr: Bytes, at: u64, b: Bytes, mut pos: u64, visit: scoped fn(
     Step) -> Result[(), E], depth: u64) -> Result[(), Walked[E]] {
     let op = expr[at]
     if op <= 13 {
         let start = pos
-        walk_atom(op, b, mut pos) ?=> Malformed
+        codec.skip_scalar(int.widen(op), b, mut pos) ?=> Malformed
         visit(Scalar(op, start)) ?=> Stopped
         return Ok(())
     }

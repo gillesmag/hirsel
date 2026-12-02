@@ -143,7 +143,9 @@ and `emit_result` with their element codecs. Decode with `take_X`, `take_with` a
 `removed_field`, `variant`, `removed_variant` and `close`.
 `record_was`, `sum_was` and `was_path` declare a definition's former paths, and `field_was`,
 `variant_was` and `was` an entry's earlier names (SEM-10); they add nothing to the schema's bytes.
-`need` checks that bytes remain, `take_count` bounds a count by the bytes left, `room`
+`need` checks that bytes remain, `skip_scalar` steps over a scalar or String of a schema
+opcode, checked as its take checks it and without allocating, `take_count` bounds a count by
+the bytes left, `room`
 returns an empty list with room for exactly n elements. Fixed-width scalar
 writers return unit. The encoder and schema-writer callbacks return
 `Result[(), EncodeError]`, and the decoder callback returns

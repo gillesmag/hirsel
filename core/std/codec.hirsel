@@ -2684,8 +2684,8 @@ fn push_frame(mut stack: List[Frame], take f: Frame) {
     list.push(mut stack, take f)
 }
 
-// One scalar or String at `at`, checked as its take does, copied to out.
-fn leaf(code: u64, b: Bytes, mut at: u64, mut out: Bytes) -> Result[(), DecodeError] {
+/// Steps `at` over the scalar or String of opcode `code`, checked as its take checks it; no alloc.
+pub fn skip_scalar(code: u64, b: Bytes, mut at: u64) -> Result[(), DecodeError] {
     let start = at
     if code == 0 {
         return Ok(())
@@ -2719,7 +2719,6 @@ fn leaf(code: u64, b: Bytes, mut at: u64, mut out: Bytes) -> Result[(), DecodeEr
         need(b, at, width)?
         at += width
     }
-    list.append(mut out, list.slice(b, start, at))
     Ok(())
 }
 
@@ -2751,8 +2750,9 @@ fn transcode(ops: List[u64], defaults: List[SchemaDefault], b: Bytes, start: u64
             if k >= EMPTY_NODE {
                 return Error(Invalid(at))
             } else if k == 0 {
-                let lo = list.len(o.raw)
-                leaf(ops[next + 1], b, mut at, mut o.raw)?
+                let (lo, from) = (list.len(o.raw), at)
+                skip_scalar(ops[next + 1], b, mut at)?
+                list.append(mut o.raw, list.slice(b, from, at))
                 grow(mut o, lo)
             } else if k == 1 || k == 2 {
                 let list_at = at
