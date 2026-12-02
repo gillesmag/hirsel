@@ -1,6 +1,7 @@
 """Offline Cargo metadata checks using the released Apple standard libraries."""
 
 load("@prelude//:artifacts.bzl", "ArtifactGroupInfo")
+load("//tools/buck2:platforms.bzl", "special_budget")
 
 def _registry(ctx):
     out = ctx.actions.declare_output("vendor", dir = True)
@@ -85,7 +86,7 @@ def apple_metadata_checks(targets):
                 "//crates/hirsel-llvm-lazy/bridge:compiler-source",
             ],
             sysroot = "toolchains//:" + name,
-            exec_compatible_with = ["//tools/buck2:pool_4_4194304"],
+            exec_compatible_with = [special_budget("apple_metadata_check")],
         )
         checks.append(":" + name)
     native.filegroup(name = "apple-check", srcs = {name: name for name in checks})

@@ -6365,6 +6365,10 @@
   },
   "schema": 1,
   "special_requests": {
+    "apple_metadata_check": {
+      "cpu_count": 4,
+      "memory_kb": 4194304
+    },
     "board_checkbox": {
       "cpu_count": 2,
       "cpu_seconds": 1396.5,
@@ -6372,6 +6376,10 @@
       "pss_peak_kb": 1742848,
       "samples": 2,
       "wall_seconds": 1174
+    },
+    "board_peer_build": {
+      "cpu_count": 2,
+      "memory_kb": 5046272
     },
     "board_store_journal": {
       "cpu_count": 1,
@@ -6412,6 +6420,10 @@
       "pss_peak_kb": 2818518,
       "samples": 140,
       "wall_seconds": 128389.054
+    },
+    "ios_gate_inputs": {
+      "cpu_count": 1,
+      "memory_kb": 4194304
     },
     "mixed_place_exe": {
       "cpu_count": 1,

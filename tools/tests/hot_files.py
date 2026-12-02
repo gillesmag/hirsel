@@ -118,6 +118,7 @@ class HotFiles(unittest.TestCase):
                         check_file_lengths=lambda root: True,
                         check_spec_narration=lambda root, blocking: True,
                         check_target=lambda root: True,
+                        check_pool_budgets=lambda root: True,
                         check_compiler_metadata=lambda changed_only, deadline: (0, 'no laws'),
                         check_runners=lambda root: True,
                         changed_cases=lambda: []), \

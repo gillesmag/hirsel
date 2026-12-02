@@ -17,7 +17,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
         "rust_binary", name="panic-fixture-bin", crate_root=panic_source, srcs=[panic_source],
         edition="2024", rustc_flags=["-Cpanic=abort", "-Copt-level=2", "-Cdebuginfo=2",
                                     "-Cforce-unwind-tables=yes", "-Clink-arg=-Wl,--build-id=sha1"],
-        exec_compatible_with=["//tools/buck2:pool_1_1048576"],
+        exec_compatible_with=Raw("[default_budget()]"),
     ))
     out.append("\n" + call("configured_alias", name="panic-fixture", actual=":panic-fixture-bin",
                             platform="//tools/buck2:runtime-x86_64"))
@@ -87,8 +87,8 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
     mixed = "crates/hirsel-pack/tests/pack_export_abi/mixed_place"
     for backend in ("cranelift", "llvm"):
         for kind in ("place", "callers", "starter", "exe"):
-            size = special_requests.get(f"mixed_place_{kind}")
-            sized = dict(exec_compatible_with=[f"//tools/buck2:pool_{size['cpu_count']}_{size['memory_kb']}"]) if size else {}
+            key = f"mixed_place_{kind}"
+            sized = dict(exec_compatible_with=Raw(f"[special_budget({key!r})]")) if key in special_requests else {}
             out.append("\n" + call(
                 "genrule", name=f"mixed-place-{backend}-{kind}", out=kind, remote=True,
                 srcs=Raw(f'{{p: p for p in glob(["{mixed}/*.hirsel", "{mixed}/hirsel.hcfg", "{mixed}/build_image.py"])}}'),

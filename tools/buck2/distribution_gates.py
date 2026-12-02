@@ -226,7 +226,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                             script="tools/ci/ios_gate/export.py",
                             sources=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/**", '
                                         '"core/programs/store/**", "tools/ci/ios_gate/*.hirsel"])'),
-                            exec_compatible_with=["//tools/buck2:pool_1_4194304"]))
+                            exec_compatible_with=Raw('[special_budget("ios_gate_inputs")]')))
     packages = toolchain_packages(reads, reads.root)
     for package in packages:
         archive, deps = toolchain_package(reads, package, packages)

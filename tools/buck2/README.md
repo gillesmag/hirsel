@@ -626,11 +626,21 @@ The perf canary's `native_tools`, `board_<kit>`, `packed_sdk` and
 `runner_inputs` rows, and the `mixed_place_starter` and `mixed_place_exe`
 genrules (both backends), are sized by hand from scheduler traces of their own
 runs (wall, cores, peak) with the same memory rule; the generator keeps them.
+`board_peer_build`, `apple_metadata_check` and `ios_gate_inputs` have no
+measurement and keep the reservations they had as literal budgets (two CPUs and
+the release driver's 4.8 GiB, four CPUs and 4 GiB, one CPU and 4 GiB).
 A genrule's worker category does not name it, so these cannot be sized per
 category. `native_tools` takes four CPUs: at one it
 spends 420-890 s, at four about 200-280 s, and it is on the critical path of
 every perf build and canary prebuild. A board kit run under tools/capped is
-not measurable this way: its new session hides the build from the sampler.
+not measurable this way: its new session hides the build from the sampler, so
+those kits fall back to `board_peer_build`.
+No `BUCK` or `.bzl` file or generator names a `pool_<cpu>_<kb>` budget: sync.py
+declares budgets from this file, so a refresh that drops a row would leave a
+literal name pointing at nothing. Ask with `special_budget(<request>)`,
+`default_budget()` or the compile and test tables; `fmt.py --check`
+(`tools/check_pool_budgets.py`) refuses a literal budget or an undeclared
+special request.
 
 Priority and lane attribution do not enter the action digest. An action keeps
 the first submitter's priority when a later invocation requests it. Dependency

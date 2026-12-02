@@ -4,6 +4,7 @@ load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load(":apple.bzl", "APPLE_TARGETS")
+load("@root//tools/buck2:platforms.bzl", "default_budget")
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":llvm.bzl", "linux_llvm_for_target", "llvm_cxx_tools", "llvm_tree", "source_files")
 load(":rust.bzl", "rust_toolchain", "trace_std")
@@ -62,7 +63,7 @@ trace_std(
         "prelude//os:iphoneos": "panic_image_darwin.rs",
         "DEFAULT": "panic_image.rs",
     }),
-    exec_compatible_with = ["root//tools/buck2:pool_1_1048576"],
+    exec_compatible_with = [default_budget()],
 )
 
 rust_toolchain(

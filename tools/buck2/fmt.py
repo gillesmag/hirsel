@@ -34,6 +34,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from check_boundaries import check as check_boundaries
+from check_pool_budgets import check as check_pool_budgets
 from check_file_lengths import check_changed as check_file_lengths
 from check_spec_narration import check as check_spec_narration
 from check_target import check as check_target
@@ -314,7 +315,7 @@ def run(argv):
         return check_darwin_import_law()
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
             or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)
-            or not check_notices()):
+            or not check_pool_budgets(ROOT) or not check_notices()):
         return 1
     flags = [arg for arg in argv if arg != '--full-tree']
     changed_only = '--check' in flags and '--full-tree' not in argv

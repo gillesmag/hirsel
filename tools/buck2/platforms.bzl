@@ -131,6 +131,14 @@ LOCAL = read_root_config("hirsel", "execution", "remote") == "local"
 def budget_constraint(name):
     return "root//tools/buck2:" + name
 
+def default_budget():
+    """The unmeasured compile/build pool budget (`DEFAULT_REQUEST`)."""
+    return budget_constraint(pool_budget_name(*DEFAULT_REQUEST))
+
+def special_budget(name):
+    """A declared `special_requests` pool budget from `action-sizes.json`."""
+    return budget_constraint(pool_budget_name(*SPECIAL_REQUESTS[name]))
+
 # `-c hirsel.dist_link=host` runs every action whose output binds the glibc of the
 # machine that runs it on the invoking host and leaves the rest on the pool: the
 # distribution binaries' links, the proc macros their compiler loads and the LLVM
@@ -204,10 +212,7 @@ _platforms_rule = rule(
 def declare_platforms(name, constraints):
     native.constraint_setting(name = "budget")
     budgets = {}
-    # Startup training peaks at 1.4 GiB. Valgrind serializes it onto about one
-    # core, but its pool fixture admits four workers (cpu.map_scoped width 4),
-    # which the runtime refuses unless four CPUs are physically permitted.
-    requests = [(4, 2097152, ""), (4, 4194304, "")] + [tuple(b) for b in POOL_BUDGETS] + [tuple(CLIPPY_REQUEST), tuple(PRECHECK_REQUEST), tuple(DIST_LINK_REQUEST)]
+    requests = [tuple(b) for b in POOL_BUDGETS] + [tuple(CLIPPY_REQUEST), tuple(PRECHECK_REQUEST), tuple(DIST_LINK_REQUEST)]
     if PROBE_CPUS:
         requests += [tuple(compile_request(profile, target)) for profile, targets in COMPILE_CLASSES.items() for target in targets]
     # The first platform is what a target without a budget (third-party
