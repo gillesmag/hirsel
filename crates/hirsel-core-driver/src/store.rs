@@ -36,6 +36,7 @@ mod check_records;
 #[path = "collect.rs"]
 pub mod collect;
 pub(crate) mod hpack;
+pub use packs::repro::compare_pack_stores;
 #[path = "store_keyed.rs"]
 mod keyed;
 #[path = "layer.rs"]
@@ -335,14 +336,13 @@ type OpenPacks = rustc_hash::FxHashMap<(PathBuf, Trust), std::sync::Weak<Shared>
 struct Shared {
     root: PathBuf,
     trust: Trust,
-    capacity: u64,
     packs: std::sync::Mutex<Option<packs::Packs>>,
 }
 
 impl Shared {
     /// The pack directory `root`, shared with every handle on it open in
     /// this process.
-    fn of(root: PathBuf, trust: Trust, capacity: u64) -> Arc<Self> {
+    fn of(root: PathBuf, trust: Trust) -> Arc<Self> {
         let mut open = Self::open().lock().unwrap();
         let at = (root, trust);
         if let Some(shared) = open.get(&at).and_then(std::sync::Weak::upgrade) {
@@ -352,7 +352,6 @@ impl Shared {
         let shared = Arc::new(Self {
             root: at.0.clone(),
             trust,
-            capacity,
             packs: Default::default(),
         });
         open.insert(at, Arc::downgrade(&shared));
@@ -370,13 +369,12 @@ impl Shared {
         let mut packs = self.packs.lock().unwrap();
         let packs = match &mut *packs {
             Some(packs) => packs,
-            None => {
-                let key = match self.trust {
-                    Trust::Cache => hpack::Key::user()?,
-                    Trust::Product => hpack::Key::product(),
-                };
-                packs.insert(packs::Packs::new(self.root.clone(), key, self.capacity))
-            }
+            None => packs.insert(match self.trust {
+                Trust::Cache => {
+                    packs::Packs::new(self.root.clone(), hpack::Key::user()?, packs::CAPACITY)
+                }
+                Trust::Product => packs::Packs::product(self.root.clone()),
+            }),
         };
         use_packs(packs).map_err(|error| store_io::failed(&self.root, &self.root, error))
     }
@@ -465,16 +463,11 @@ impl Store {
     }
 
     fn flat(root: &Path, records: Option<Arc<check_records::Records>>, trust: Trust) -> Self {
-        let capacity = match trust {
-            Trust::Cache => packs::CAPACITY,
-            // A product holds what it ships: it never flips a generation away.
-            Trust::Product => u64::MAX,
-        };
         Self {
             root: root.to_owned(),
             own: records
                 .is_none()
-                .then(|| Shared::of(root.join(PACKS), trust, capacity)),
+                .then(|| Shared::of(root.join(PACKS), trust)),
             records,
             image: false,
             shipped: None,

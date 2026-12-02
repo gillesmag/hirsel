@@ -91,7 +91,10 @@ jobs:
       - name: Check release std and compute archive reproducibility
         run: |
           compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
-          tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro"
+          compute_kit=$(.buck2/bin/buck2 build --show-simple-output //:wasm32-compute-kit)
+          llvm_source=$(.buck2/bin/buck2 build --show-simple-output //tools/buck2/native-toolchain:llvm-source)
+          tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro" \
+            --compute-archive "$compute_kit/compute-rt.a" --llvm-source "$llvm_source"
           python3 tools/tests/native_toolchain.py ComputeArchive
       - name: Run compiler, diagnostic catalogue, runtime, driver and standard library laws
         if: ${{ !inputs.release_cut }}

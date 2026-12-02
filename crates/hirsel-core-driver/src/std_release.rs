@@ -418,7 +418,7 @@ impl PrebuiltStd {
         let kin = generator.kin()?;
         let (_, key, _, _) = lower(&generator, kin, self.units, &self.store, self.modules, None)?;
         self.store.put_keyed(prebuilt_name(kin)?, &encode(&key)?)?;
-        Ok(())
+        Ok(self.store.commit()?)
     }
 }
 

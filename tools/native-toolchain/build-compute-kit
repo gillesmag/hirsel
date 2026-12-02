@@ -2,28 +2,18 @@
 """Install the pinned compiler tools and runtime for freestanding Wasm."""
 import argparse
 import configparser
-import hashlib
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import urllib.request
 
 from llvm_lock import parse_lock
-from wasm32.runtime_archive import build as build_guest_runtime
+from wasm32.runtime_archive import build as build_guest_runtime, extract_source, fetch, verify
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-RUNTIME_SOURCE_PREFIXES = ("libc/", "compiler-rt/lib/builtins/")
-RUNTIME_SOURCE_FILES = frozenset({
-    "llvm/LICENSE.TXT",
-    "lld/LICENSE.TXT",
-    "libc/LICENSE.TXT",
-    "compiler-rt/LICENSE.TXT",
-})
 HOSTS = {
     "x86_64-unknown-linux-gnu": "linux_x86_64",
     "aarch64-unknown-linux-gnu": "linux_aarch64",
@@ -34,26 +24,6 @@ BAZEL = {
     "Linux": ("linux-x86_64", "d7606e679b78067c811096fb3d6cf135225b528835ca396e3a4dddf957859544"),
     "Darwin": ("darwin-arm64", "575f20fb23955e02f73519befd180df635b4ed0960c60f0e70fcc8d74014a713"),
 }
-
-
-def fetch(path, url, checksum):
-    if not path.exists():
-        with tempfile.TemporaryDirectory(dir=path.parent) as staging:
-            candidate = Path(staging) / path.name
-            with urllib.request.urlopen(url, timeout=120) as response, candidate.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            verify(candidate, checksum)
-            candidate.replace(path)
-    else:
-        verify(path, checksum)
-
-
-def verify(path, checksum, size=None):
-    if size is not None and path.stat().st_size != size:
-        raise SystemExit(f"{path}: byte size differs from the pinned build input")
-    with path.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != checksum:
-            raise SystemExit(f"{path}: SHA-256 differs from the pinned build input")
 
 
 def kiln_config(path):
@@ -114,20 +84,6 @@ def linker(tree, host, work, local, jobs):
         raise
 
 
-def _extract_source(archive, extracted, *, full):
-    """Extract the full LLVM tree (for Bazel wasm-ld builds) or only the ~28 MiB
-    guest-runtime headers, builtins and licenses needed when wasm-ld is pinned."""
-    with tarfile.open(archive) as tar:
-        if full:
-            tar.extractall(extracted, filter="tar")
-            return
-        for member in tar:
-            parts = member.name.split("/", 1)
-            relative = parts[1] if len(parts) > 1 else ""
-            if relative in RUNTIME_SOURCE_FILES or relative.startswith(RUNTIME_SOURCE_PREFIXES):
-                tar.extract(member, extracted, filter="tar")
-
-
 def install(args):
     work = args.work.resolve()
     llvm = args.llvm.resolve()
@@ -149,7 +105,7 @@ def install(args):
         digest, size, _ = lock[LINUX_LINKERS[args.host]]
         verify(wasm_ld, digest, int(size))
     with tempfile.TemporaryDirectory(dir=work) as extracted, tempfile.TemporaryDirectory(dir=destination.parent) as staging:
-        _extract_source(archive, extracted, full=wasm_ld is None)
+        extract_source(archive, extracted, full=wasm_ld is None)
         tree, = Path(extracted).iterdir()
         kit = Path(staging) / "compute"
         for directory in ("bin", "include"):
@@ -169,7 +125,7 @@ def install(args):
             # The pinned Darwin clang loads only system libraries.
             subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
-        build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a")
+        build_guest_runtime(tree, llvm / "bin", kit / "compute-rt.a", args.jobs or 1)
         if wasm_ld is not None:
             shutil.copyfile(wasm_ld, kit / "bin/wasm-ld")
             (kit / "bin/wasm-ld").chmod(0o755)

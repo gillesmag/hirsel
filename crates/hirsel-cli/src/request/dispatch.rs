@@ -70,6 +70,12 @@ pub(super) fn run(
     if let Some(worker) = compiler_worker(compiler, &args) {
         return conclude(Outcome::Exit(worker));
     }
+    if let [command, left, right, stores @ ..] = args.as_slice()
+        && command == "--compare-pack-stores"
+    {
+        hirsel_core_driver::store::compare_pack_stores(Path::new(left), Path::new(right), stores)?;
+        return conclude(Outcome::Exit(0));
+    }
     let sdk_describe = args
         .first()
         .is_some_and(|arg| arg == crate::sdk_command::BUILD_DESCRIBE);

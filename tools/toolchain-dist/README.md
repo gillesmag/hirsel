@@ -286,13 +286,14 @@ member with the rebuild: paths, kinds, permission bits, link targets and bytes,
 reporting the first differing byte offset in each changed file, starting at zero.
 Two rebuilds that agree with each other say nothing about what ships, so the
 archive is always one side. Run it inside the release image, as the `repro` job does.
-It then builds the x86_64 release std with the rebuilt bundle at 1, 2 and 8 jobs
-and compares the three stores the same way:
-programs key their parts on the release std's bytes, so they must not depend on
-`HIRSEL_JOBS`.
-`check-repro --output DIR --std-jobs PREFIX` runs only that comparison, on
-an installed bundle. Linux CI passes its build-tree compiler in place of the prefix
-and compares two compute runtime archives compiled from different source paths.
+It then builds the host release std and compute runtime at 1, 2 and 8 jobs.
+It compares release std paths and bytes, checks each `compute-rt.a` against
+the shipped archive, and compares the scratch build stores by their visible
+keys and exact payload bytes.
+`check-repro --output DIR --std-jobs PREFIX` runs this jobs comparison with an
+installed bundle and the checkout's pinned LLVM tools. Linux CI passes its
+build-tree compiler and supplies the shipped archive with `--compute-archive`.
+Pass `--llvm-source` to reuse a local copy of the pinned source archive.
 
 Prior art: Rust release packaging at rust-lang/rust
 `a7c37f9f0ee5e93396106e9de20f4a86b4154e63`,

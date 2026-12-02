@@ -26,7 +26,7 @@ impl Store {
         let shipped = image
             .join(crate::native::recipe_build::LIBRARY_OBJECTS)
             .join(PACKS);
-        self.shipped = Some(Shared::of(shipped, Trust::Product, u64::MAX));
+        self.shipped = Some(Shared::of(shipped, Trust::Product));
         self
     }
     /// Whether `other` reads and writes exactly this store's entries: the

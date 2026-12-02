@@ -13,7 +13,7 @@
 //! - `FANO`: `2^k` u32 bucket ends over the top `k` bits of the name, with
 //!   `k = clamp(floor(log2 n) - 2, 0, 16)` for `n` rows, so a lookup reads
 //!   one bucket of about four rows.
-//! - `ORIG`: 32-byte origin ids. Row origin 0 is `LOCAL`.
+//! - `ORIG`: sorted 32-byte origin ids. Row origin 0 is `LOCAL`.
 //! - `TAIL` (`TAIL` bytes): the rows' offset (u64), the row and origin
 //!   counts (u32 each), `k` (u32) and four zero bytes; the index root; the
 //!   authenticator's kind (u8, seven zero bytes) and its 64 bytes; the
@@ -353,7 +353,7 @@ impl Size {
         let rows = self.rows + usize::from(replaced.is_none());
         let new_origin = origin != LOCAL && !self.foreign.contains(&origin);
         let foreign = self.foreign.len() + usize::from(new_origin);
-        if serialized_bytes(payload, rows, foreign) > limit {
+        if foreign > u16::MAX as usize || serialized_bytes(payload, rows, foreign) > limit {
             return false;
         }
         self.payload = payload;
@@ -526,10 +526,10 @@ impl Pack {
         }
     }
 
-    /// Whether a signed index keeps the format's invariants: rows strictly
+    /// Whether an index keeps the format's invariants: rows strictly
     /// sorted, the fan-out their buckets' ends, each origin in the table
     /// and each payload raw, aligned, between `HEAD` and `ROWS`.
-    fn well_formed(&self) -> bool {
+    pub(super) fn well_formed(&self) -> bool {
         let mut ends = vec![0u32; 1 << self.bits];
         let mut previous: Option<([u8; 32], u8, u16)> = None;
         for at in 0..self.rows {
@@ -541,7 +541,10 @@ impl Pack {
                 || row.raw != row.stored
                 || row.offset % ALIGN != 0
                 || row.offset < HEAD as u64
-                || row.offset + u64::from(row.stored) > self.rows_at as u64
+                || row
+                    .offset
+                    .checked_add(u64::from(row.stored))
+                    .is_none_or(|end| end > self.rows_at as u64)
             {
                 return false;
             }
@@ -734,14 +737,18 @@ pub(crate) fn write_sealed<B: AsRef<[u8]>>(
     seal: Seal<'_>,
     mut entries: Vec<Put<B>>,
 ) -> io::Result<u64> {
-    let mut origins = vec![LOCAL];
-    for entry in &entries {
-        if !origins.contains(&entry.origin) {
-            origins.push(entry.origin);
-        }
+    let mut origins: Vec<_> = entries.iter().map(|entry| entry.origin).collect();
+    origins.push(LOCAL);
+    origins.sort_unstable();
+    origins.dedup();
+    if origins.len() > u16::MAX as usize + 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "too many pack origins",
+        ));
     }
-    let origin_of = |id: &[u8; 32]| origins.iter().position(|o| o == id).unwrap() as u16;
-    entries.sort_by_key(|entry| (entry.name, entry.kind, origin_of(&entry.origin)));
+    let origin_of = |id: &[u8; 32]| origins.binary_search(id).unwrap() as u16;
+    entries.sort_by_key(|entry| (entry.name, entry.kind, entry.origin));
     entries.dedup_by_key(|entry| (entry.name, entry.kind, entry.origin));
     let signed = matches!(seal, Seal::Signed(_));
     let head = head(if signed { SIGNED_SECTIONS } else { SECTIONS });

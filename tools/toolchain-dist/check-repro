@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild a release tag once in a fresh checkout and compare the bundle with
-that tag's release archive, then build the release std at several job counts
-with the rebuilt bundle and compare those.
+that tag's release archive, then compare fresh release std products, compute
+runtime archives and scratch cache contents at several job counts.
 
 The rebuild uses the release's own pinned PGO and BOLT profiles. Two rebuilds
 that agree with each other say nothing about the archive that ships, so the
@@ -11,15 +11,20 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 
 from fixture_dist import stage
 
 ROOT = Path(__file__).resolve().parents[2]
+NATIVE = ROOT / 'tools/native-toolchain'
+sys.path.insert(0, str(NATIVE))
+from llvm_lock import parse_lock
+from wasm32 import runtime_archive
+
 CHUNK = 1024 * 1024
 # A release std is built once per target and shipped, and programs key their
 # parts on its bytes, so it must not depend on how many jobs built it.
@@ -53,12 +58,16 @@ def first_difference(a, b):
         offset += len(x)
 
 
-def tree(root):
-    """Every non-directory path under `root` with its kind and permission bits."""
+def tree(root, *, directories=False):
+    """Relative paths with their types and permission bits."""
     entries = {}
+    if directories:
+        entries['.'] = ('directory', stat.S_IMODE(root.stat().st_mode))
     for path in root.rglob('*'):
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
+            if directories:
+                entries[path.relative_to(root).as_posix()] = ('directory', stat.S_IMODE(info.st_mode))
             continue
         kind = 'symlink' if stat.S_ISLNK(info.st_mode) else 'file' if stat.S_ISREG(info.st_mode) else 'other'
         entries[path.relative_to(root).as_posix()] = (kind, stat.S_IMODE(info.st_mode))
@@ -107,58 +116,114 @@ def compare_archive(archive, rebuilt):
     return equal
 
 
-def files(root):
-    return {p.relative_to(root) for p in root.rglob('*') if p.is_file()}
+def compare_file(left, right):
+    with left.open('rb') as a, right.open('rb') as b:
+        offset = first_difference(a, b)
+    if offset is not None:
+        print(f'{left} <> {right}: first differing byte at offset {offset}')
+    return offset is None
 
 
-def compare(left, right):
-    left_files, right_files = files(left), files(right)
+def compare_product(left, right):
+    left_tree, right_tree = tree(left, directories=True), tree(right, directories=True)
     equal = True
-    for path in sorted(left_files | right_files):
+    for path in sorted(left_tree.keys() | right_tree.keys()):
         a, b = left / path, right / path
-        if path not in left_files or path not in right_files:
-            missing = a if path not in left_files else b
+        if path not in left_tree or path not in right_tree:
+            missing = a if path not in left_tree else b
             print(f'{a} <> {b}: missing {missing}')
             equal = False
-        else:
-            with a.open('rb') as x, b.open('rb') as y:
-                offset = first_difference(x, y)
-            if offset is not None:
-                print(f'{a} <> {b}: first differing byte at offset {offset}')
-                equal = False
+        elif left_tree[path] != right_tree[path]:
+            print(f'{a} <> {b}: different types or permissions')
+            equal = False
+        elif left_tree[path][0] == 'file':
+            equal &= compare_file(a, b)
+        elif left_tree[path][0] == 'symlink' and os.readlink(a) != os.readlink(b):
+            print(f'{a} <> {b}: different link targets')
+            equal = False
     if equal:
-        print(f'check-repro: {len(left_files)} files match byte for byte')
+        print(f'check-repro: release std trees match byte for byte ({len(left_tree)} paths)')
     return equal
 
 
-def std_at(source, run, jobs):
-    """Build a fresh store with an installed bundle or a build-tree compiler."""
+def std_at(compiler, run, jobs):
+    """Build into a fresh store with a fresh user cache and store key."""
     home = run / 'home'
     home.mkdir(parents=True)
-    copy = run / 'prefix'
-    compiler = source
-    if source.is_dir():
-        shutil.copytree(source, copy, symlinks=True)
-        compiler = copy / 'hirsel'
     env = dict(PATH=os.defpath, HOME=str(home), XDG_CACHE_HOME=str(home / 'cache'),
                XDG_STATE_HOME=str(home / 'state'), TMPDIR=str(home),
                HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G')
     subprocess.run([compiler, 'std-product', '--store', run / 'store', '--target', STD_TARGET],
                    cwd=run, env=env, stdout=subprocess.DEVNULL, check=True)
-    if source.is_dir():
-        shutil.rmtree(copy)
-    return run / 'store'
 
 
-def check_std_jobs(source, work):
-    """The release std store at each of STD_JOBS, byte for byte."""
-    print(f'check-repro: building the {STD_TARGET} release std at jobs {STD_JOBS}', flush=True)
-    with ThreadPoolExecutor(len(STD_JOBS)) as pool:
-        outputs = list(pool.map(lambda jobs: std_at(source, work / f'std-j{jobs}', jobs), STD_JOBS))
-    equal = True
-    for jobs, other in zip(STD_JOBS[1:], outputs[1:]):
-        print(f'check-repro: release std at jobs {STD_JOBS[0]} against jobs {jobs}', flush=True)
-        equal &= compare(outputs[0], other)
+def product(run):
+    products = list((run / 'store').glob('*/release-std'))
+    if len(products) != 1 or not any(products[0].rglob('*.hpack')):
+        raise SystemExit(f'check-repro: expected a populated release std product under {run}')
+    return products[0].relative_to(run)
+
+
+def scratch_stores(run, shipped):
+    # The explicit build store is the output under test. The private home
+    # also holds host-tool stat and clock observations.
+    return {path.parent.parent.relative_to(run) for path in (run / 'store').rglob('*.hpack')
+            if path.parent.name.startswith('g') and path.parent.name[1:].isdigit()
+            and not path.is_relative_to(run / shipped)}
+
+
+def check_std_jobs(source, work, llvm, llvm_source=None, compute_archive=None):
+    compiler = source / 'hirsel' if source.is_dir() else source
+    shipped_archive = compute_archive or source / 'compute/compute-rt.a'
+    if not shipped_archive.is_file():
+        raise SystemExit(f'check-repro: missing shipped compute archive {shipped_archive}')
+
+    runs = [work / f'std-j{jobs}' for jobs in STD_JOBS]
+    with tempfile.TemporaryDirectory(prefix='llvm-runtime-', dir=work) as scratch:
+        scratch = Path(scratch)
+        pin = parse_lock((NATIVE / 'llvm-23.lock').read_text())
+        url, = pin['source_url']
+        digest, = pin['source_sha256']
+        if llvm_source is None:
+            llvm_source = scratch / 'llvm.tar.xz'
+            runtime_archive.fetch(llvm_source, url, digest)
+        else:
+            runtime_archive.verify(llvm_source, digest)
+        extracted = scratch / 'source'
+        runtime_archive.extract_source(llvm_source, extracted, full=False)
+        llvm_tree, = extracted.iterdir()
+        def build_at(arm):
+            jobs, run = arm
+            print(f'check-repro: building {STD_TARGET} release std and compute runtime at -j{jobs}', flush=True)
+            std_at(compiler, run, jobs)
+            runtime_archive.build(llvm_tree, llvm, run / 'compute-rt.a', jobs)
+
+        with ThreadPoolExecutor(len(STD_JOBS)) as pool:
+            list(pool.map(build_at, zip(STD_JOBS, runs)))
+
+    first = runs[0]
+    first_product = product(first)
+    equal = compare_file(shipped_archive, first / 'compute-rt.a')
+    if equal:
+        print('check-repro: -j1 compute-rt.a matches the shipped archive')
+    for jobs, other in zip(STD_JOBS[1:], runs[1:]):
+        print(f'check-repro: -j{STD_JOBS[0]} against -j{jobs}', flush=True)
+        other_product = product(other)
+        if first_product != other_product:
+            print(f'check-repro: release std paths differ ({first_product} <> {other_product})')
+            equal = False
+        equal &= compare_product(first / first_product, other / other_product)
+        archive_equal = compare_file(first / 'compute-rt.a', other / 'compute-rt.a')
+        if archive_equal:
+            print('check-repro: compute-rt.a matches byte for byte')
+        equal &= archive_equal
+        stores = scratch_stores(first, first_product) | scratch_stores(other, other_product)
+        if not stores:
+            raise SystemExit('check-repro: no scratch cache packs to compare')
+        equal &= subprocess.run(
+            [compiler, '--compare-pack-stores', first, other, *sorted(stores)],
+            cwd=work, check=False,
+        ).returncode == 0
     return equal
 
 
@@ -173,16 +238,24 @@ def main():
                         help="the release's <sha256>.fdata, when its compiler is BOLTed")
     parser.add_argument('--num-threads', type=int, default=2, help='Buck2 execution threads for the rebuild')
     parser.add_argument('--std-jobs', type=Path, metavar='PREFIX_OR_COMPILER',
-                        help='only compare std stores using this installed bundle or build-tree compiler')
+                        help='run the jobs comparison with this installed bundle or build-tree compiler')
+    parser.add_argument('--compute-archive', type=Path,
+                        help='shipped compute-rt.a for a build-tree compiler')
+    parser.add_argument('--llvm-source', type=Path, help='reuse a local copy of the pinned LLVM source archive')
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or output.exists():
         parser.error('output must be a fresh directory outside the checkout')
     if args.std_jobs is not None:
         if args.tag or args.archive or args.pgo or args.bolt:
-            parser.error('--std-jobs takes only --output')
+            parser.error('--std-jobs takes --output and optional compute inputs')
         output.mkdir(parents=True)
-        return 0 if check_std_jobs(args.std_jobs.resolve(), output) else 1
+        equal = check_std_jobs(args.std_jobs.resolve(), output,
+                               ROOT / 'tools/buck2/toolchains/llvm-files/bin',
+                               args.llvm_source, args.compute_archive)
+        return 0 if equal else 1
+    if args.compute_archive is not None:
+        parser.error('--compute-archive requires --std-jobs with a build-tree compiler')
     if not (args.tag and args.archive and args.pgo):
         parser.error('give --tag, --archive, --pgo and (when the compiler is BOLTed) --bolt, or --std-jobs')
     if args.num_threads < 1:
@@ -196,16 +269,18 @@ def main():
         profiles = [args.pgo] + ([args.bolt] if args.bolt else [])
         print(f'check-repro: rebuilding {args.tag} with {" and ".join(p.name for p in profiles)}', flush=True)
         # A checkout's Buck2 state is about 18 GB; keep only the bundle.
-        build(args.tag, Path(scratch) / 'checkout', args.num_threads,
+        checkout = Path(scratch) / 'checkout'
+        build(args.tag, checkout, args.num_threads,
               ['--output', rebuilt, '--pgo', args.pgo.resolve(),
                *(['--bolt', args.bolt.resolve()] if args.bolt else [])])
         # pack-release writes the fixture pair record into the prefix before packing it.
         commit = subprocess.check_output(['git', 'rev-parse', f'refs/tags/{args.tag}^{{commit}}'],
                                          cwd=ROOT, text=True).strip()
         stage(rebuilt, Path(scratch) / 'fixtures', args.tag, STD_TARGET, commit)
-    equal = compare_archive(archive, rebuilt)
-    with tempfile.TemporaryDirectory(prefix='hirsel-std-jobs-', dir=output) as scratch:
-        equal &= check_std_jobs(rebuilt, Path(scratch))
+        equal = compare_archive(archive, rebuilt)
+        with tempfile.TemporaryDirectory(prefix='hirsel-std-jobs-', dir=output) as jobs:
+            equal &= check_std_jobs(rebuilt, Path(jobs), checkout / 'tools/buck2/toolchains/llvm-files/bin',
+                                    args.llvm_source)
     return 0 if equal else 1
 
 

@@ -1,6 +1,75 @@
 use super::Store;
 
 #[test]
+fn product_pack_paths_and_bytes_are_reproducible() {
+    use hirsel_core_ids::ContentHash;
+    use std::{collections::BTreeMap, fs};
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys: Vec<_> = (0u8..48)
+        .map(|index| ContentHash::of_parts("store-repro-law", [&[index][..]]))
+        .collect();
+    let pack_tree = |run: &str, order: Vec<usize>| {
+        let root = dir.path().join(run);
+        let store = Store::new(&root).unwrap();
+        for &index in &order {
+            let origin = store.side(keys[index % 3]);
+            origin.put_keyed(keys[index], &[index as u8; 19]).unwrap();
+        }
+        store.commit().unwrap();
+        store
+            .side(keys[0])
+            .put_keyed(keys[0], b"new value")
+            .unwrap();
+        store.commit().unwrap();
+        store.put_keyed(keys[0], b"local value").unwrap();
+        store.commit().unwrap();
+        drop(store);
+
+        let reader = Store::flat_reader(&root);
+        assert_eq!(
+            reader.get(keys[0]).unwrap().as_deref(),
+            Some(&b"local value"[..])
+        );
+        for index in 0..keys.len() {
+            let expected = if index == 0 {
+                b"new value".to_vec()
+            } else {
+                vec![index as u8; 19]
+            };
+            assert_eq!(
+                reader.side(keys[index % 3]).get(keys[index]).unwrap(),
+                Some(expected)
+            );
+        }
+        let mut tree = BTreeMap::new();
+        let mut directories = vec![root.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                let payload = if path.is_dir() {
+                    directories.push(path.clone());
+                    None
+                } else {
+                    Some(fs::read(&path).unwrap())
+                };
+                tree.insert(path.strip_prefix(&root).unwrap().to_owned(), payload);
+            }
+        }
+        tree
+    };
+    let first = pack_tree("forward", (0..keys.len()).collect());
+    let second = pack_tree("reverse", (0..keys.len()).rev().collect());
+    assert_eq!(
+        first.keys().collect::<Vec<_>>(),
+        second.keys().collect::<Vec<_>>()
+    );
+    for (name, bytes) in first {
+        assert!(bytes == second[&name], "pack {name:?} differs");
+    }
+}
+
+#[test]
 fn failed_archive_write_keeps_previous_root() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
