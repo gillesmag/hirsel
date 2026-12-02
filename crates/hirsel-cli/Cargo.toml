@@ -24,6 +24,7 @@ hirsel-client = { path = "../hirsel-client" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-http = { path = "../hirsel-http" }
 hirsel-launch = { path = "../hirsel-launch" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
 hirsel-bundled = { path = "../hirsel-bundled" }
@@ -59,6 +60,7 @@ hirsel-guard = { path = "../hirsel-guard" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
 sha2 = "0.11"
@@ -72,7 +74,6 @@ hirsel-build-inputs = { path = "../hirsel-build-inputs" }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }

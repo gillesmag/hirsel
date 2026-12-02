@@ -1155,6 +1155,7 @@ dependencies = [
  "hirsel-driver-fixtures",
  "hirsel-guard",
  "hirsel-host-tools",
+ "hirsel-http",
  "hirsel-intern",
  "hirsel-launch",
  "hirsel-llvm-lazy",

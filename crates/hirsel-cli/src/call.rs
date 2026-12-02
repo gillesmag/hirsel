@@ -161,7 +161,7 @@ fn run_with(
     };
     let url = url
         .as_ref()
-        .ok_or("call requires --url ws://HOST:PORT/PATH")?;
+        .ok_or("call requires --url with a ws:// or wss:// Place address")?;
     let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA)?;
     let request = session::EntryRequest {
         url,

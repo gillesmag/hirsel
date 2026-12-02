@@ -1060,7 +1060,7 @@ each Place its own context key.
 
 ## Calling an entry from the terminal
 
-`hirsel call [SERVER] --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]`
+`hirsel call [SERVER] --url URL [options] [-- ENTRY [--FLAG VALUE...]]`
 lists a running Place's entries, calls one of them or reads a query. SERVER is
 the optional built executable the Place runs. Without ENTRY, or with `-- --help`, the
 command prints every entry with its kind, flags and result type. `-- ENTRY
@@ -1093,7 +1093,8 @@ stream, sends on it whatever its age, and leaves HistoryUnavailable to the
 Place. The 32 hexadecimal digits
 encode the 64-bit birth stamp followed by the 64-bit nonce in most-significant
 digit first order. Repeat the command with the same Caller, ID and arguments
-to recover a retained outcome. `wss://` is refused as unsupported.
+to recover a retained outcome. A `wss://` URL uses TLS and fetches the Place
+manifest over HTTPS.
 
 **One call per line (`--each`).** `--each FILE` with `--stream ID` calls a
 recovered transact entry once per line of FILE, a JSONL file. No flags follow

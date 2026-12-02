@@ -68,12 +68,14 @@ impl Catalog {
     }
 
     pub fn fetch(url: &Url, timeout: Duration) -> Result<Self, Error> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .max_redirects(0)
             .timeout_global(Some(timeout))
-            .proxy(None)
-            .build()
-            .into();
+            .proxy(None);
+        if url.secure() {
+            config = config.tls_config(hirsel_http::native_tls());
+        }
+        let agent: ureq::Agent = config.build().into();
         let endpoint = url.manifest();
         let mut reply = agent
             .get(&endpoint)

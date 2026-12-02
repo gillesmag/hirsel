@@ -36,7 +36,7 @@ pub(crate) fn run(request: Request<McpOption>) -> Result<i32, Error> {
             }
         }
     }
-    let url = Url::parse(&url.ok_or("mcp requires --url ws://HOST:PORT/PATH")?)?;
+    let url = Url::parse(&url.ok_or("mcp requires --url with a ws:// or wss:// Place address")?)?;
     let credential =
         super::credential(&credential_env.ok_or("mcp requires --credential-env VAR")?)?;
     let timeout = Duration::from_millis(settings::CALL_TIMEOUT_MS);

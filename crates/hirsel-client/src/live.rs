@@ -1,6 +1,6 @@
-//! The WebSocket transport: an RFC 6455 client over TCP that never blocks once it is open.
+//! RFC 6455 framing over a TCP connection, with optional TLS supplied by the caller.
 use crate::protocol::SUBPROTOCOL;
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
@@ -101,8 +101,74 @@ impl Address {
     }
 }
 
-pub struct WebSocket {
+/// A TCP stream that shares one absolute deadline across all blocking I/O.
+pub struct TcpSocket {
     stream: TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl TcpSocket {
+    fn set_deadline(&mut self, deadline: Option<Instant>) -> io::Result<()> {
+        self.stream.set_nonblocking(deadline.is_none())?;
+        self.deadline = deadline;
+        Ok(())
+    }
+
+    fn remaining(&self) -> io::Result<Option<Duration>> {
+        self.deadline
+            .map(|deadline| {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    Err(ErrorKind::TimedOut.into())
+                } else {
+                    Ok(left)
+                }
+            })
+            .transpose()
+    }
+}
+
+impl io::Read for TcpSocket {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(timeout) = self.remaining()? {
+            self.stream.set_read_timeout(Some(timeout))?;
+        }
+        self.stream.read(buf)
+    }
+}
+
+impl io::Write for TcpSocket {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(timeout) = self.remaining()? {
+            self.stream.set_write_timeout(Some(timeout))?;
+        }
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// The byte stream WebSocket framing runs over. TLS implementations expose
+/// the TCP socket they use for readiness, deadlines and cancellation.
+pub trait Socket: io::Read + io::Write + Send {
+    fn tcp(&self) -> &TcpSocket;
+    fn tcp_mut(&mut self) -> &mut TcpSocket;
+}
+
+impl Socket for TcpSocket {
+    fn tcp(&self) -> &TcpSocket {
+        self
+    }
+
+    fn tcp_mut(&mut self) -> &mut TcpSocket {
+        self
+    }
+}
+
+pub struct WebSocket<S = TcpSocket> {
+    stream: S,
     input: Vec<u8>,
     /// Where the unread bytes of `input` begin.
     at: usize,
@@ -115,36 +181,63 @@ pub struct WebSocket {
 }
 
 impl WebSocket {
-    /// The connection, for a host that shuts it down from another thread.
-    pub fn stream(&self) -> &TcpStream {
-        &self.stream
-    }
-
-    /// Dials and upgrades, blocking until `deadline`. `capacity` is the largest message the
-    /// caller expects, so that reading one allocates nothing.
+    /// Dials and upgrades a plaintext WebSocket by the deadline.
     pub fn connect(
         address: &Address,
         deadline: Instant,
         capacity: usize,
     ) -> Result<Self, DialError> {
+        Self::connect_with(address, deadline, capacity, Ok)
+    }
+}
+
+impl<S: Socket> WebSocket<S> {
+    /// The connection, for a host that shuts it down from another thread.
+    pub fn stream(&self) -> &TcpStream {
+        &self.stream.tcp().stream
+    }
+
+    /// Dials, wraps the TCP stream, then upgrades by the deadline.
+    pub fn connect_with(
+        address: &Address,
+        deadline: Instant,
+        capacity: usize,
+        wrap: impl FnOnce(TcpSocket) -> Result<S, DialError>,
+    ) -> Result<Self, DialError> {
         let Address { host, port, path } = address;
-        let target = (host.trim_start_matches('[').trim_end_matches(']'), *port)
-            .to_socket_addrs()?
-            .next()
-            .ok_or_else(|| DialError::new("host has no address"))?;
-        let left = || {
+        let targets =
+            (host.trim_start_matches('[').trim_end_matches(']'), *port).to_socket_addrs()?;
+        let mut last = None;
+        let mut connected = None;
+        for target in targets {
             let left = deadline.saturating_duration_since(Instant::now());
-            Some(left.max(Duration::from_millis(1)))
-        };
-        let mut stream = TcpStream::connect_timeout(&target, left().unwrap())
-            .map_err(|e| DialError::new(format!("connect {host}:{port}: {e}")))?;
-        stream.set_nodelay(true)?;
+            if left.is_zero() {
+                return Err(DialError::new("timed out connecting to the server"));
+            }
+            match TcpStream::connect_timeout(&target, left) {
+                Ok(stream) => {
+                    connected = Some(stream);
+                    break;
+                }
+                Err(error) => last = Some(error),
+            }
+        }
+        let tcp = connected.ok_or_else(|| match last {
+            Some(error) => DialError::new(format!("connect {host}:{port}: {error}")),
+            None => DialError::new("host has no address"),
+        })?;
+        tcp.set_nodelay(true)?;
+        let mut stream = wrap(TcpSocket {
+            stream: tcp,
+            deadline: Some(deadline),
+        })?;
         let nonce = random::<24>()?;
         let key = base64(&nonce[..16]);
         let request = format!(
             "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}, {NEUTRAL_SUBPROTOCOL}\r\n\r\n"
         );
         stream.write_all(request.as_bytes())?;
+        stream.flush()?;
         let mut input = Vec::with_capacity(capacity.max(CHUNK) + CHUNK + HEADER);
         let end = loop {
             if let Some(end) = upgrade_head_end(&input) {
@@ -158,7 +251,6 @@ impl WebSocket {
             if deadline <= Instant::now() {
                 return Err(DialError::new("timed out waiting for the server"));
             }
-            stream.set_read_timeout(left())?;
             let old = input.len();
             input.resize(old + CHUNK, 0);
             let read = stream.read(&mut input[old..]);
@@ -204,7 +296,7 @@ impl WebSocket {
                 reason: format!("server did not select the {SUBPROTOCOL} subprotocol"),
             });
         }
-        stream.set_nonblocking(true)?;
+        stream.tcp_mut().set_deadline(None)?;
         Ok(Self {
             stream,
             input,
@@ -241,18 +333,38 @@ impl WebSocket {
         self.output.extend(masked);
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self) -> bool {
         while self.closed.is_none() && self.written < self.output.len() {
             match self.stream.write(&self.output[self.written..]) {
                 Ok(0) => self.closed = Some((1006, true)),
                 Ok(n) => self.written += n,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return false;
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(_) => self.closed = Some((1006, true)),
             }
         }
         self.output.clear();
         self.written = 0;
+        if self.closed.is_some() {
+            return false;
+        }
+        match self.stream.flush() {
+            Ok(()) => true,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                false
+            }
+            Err(_) => {
+                self.closed = Some((1006, true));
+                false
+            }
+        }
     }
 
     /// Reads what the socket has. False when it has no more for now.
@@ -279,7 +391,7 @@ impl WebSocket {
     }
 }
 
-impl Transport for WebSocket {
+impl<S: Socket> Transport for WebSocket<S> {
     fn read(&mut self, limit: usize) -> Read {
         self.flush();
         if !self.fragmented {
@@ -373,41 +485,18 @@ impl Transport for WebSocket {
         if frame_bounds(unread).is_some_and(|(header, length)| unread.len() - header >= length) {
             return;
         }
-        // One deadline bounds the write of what is queued and the look at the next byte.
-        // Each accepted write advances `written`, so a write the deadline cuts short resumes
-        // where it stopped and never resends a prefix.
-        let deadline = Instant::now() + limit;
+        // Flush the remaining frame and any buffered TLS ciphertext, then
+        // read more bytes under the same deadline. A partial write keeps its
+        // accepted byte count for the next round.
         let blocking = (|| {
-            self.stream.set_nonblocking(false)?;
-            while self.written < self.output.len() {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Ok(());
-                }
-                self.stream.set_write_timeout(Some(left))?;
-                match self.stream.write(&self.output[self.written..]) {
-                    Ok(0) => return Err(ErrorKind::WriteZero.into()),
-                    Ok(n) => self.written += n,
-                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                        return Ok(());
-                    }
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) => return Err(e),
-                }
+            let deadline = Instant::now() + limit;
+            self.stream.tcp_mut().set_deadline(Some(deadline))?;
+            if self.flush() {
+                self.fill();
             }
-            self.output.clear();
-            self.written = 0;
-            let left = deadline.saturating_duration_since(Instant::now());
-            if !left.is_zero() {
-                self.stream.set_read_timeout(Some(left))?;
-                let _ = self.stream.peek(&mut [0u8]);
-            }
-            Ok(())
+            self.stream.tcp_mut().set_deadline(None)
         })();
-        if blocking
-            .and_then(|()| self.stream.set_nonblocking(true))
-            .is_err()
-        {
+        if blocking.is_err() {
             self.closed = Some((1006, true));
         }
     }
@@ -417,7 +506,7 @@ impl Transport for WebSocket {
             self.frame(0x8, &1000u16.to_be_bytes());
             self.flush();
         }
-        let _ = self.stream.shutdown(Shutdown::Both);
+        let _ = self.stream().shutdown(Shutdown::Both);
         self.closed.get_or_insert((1000, false));
     }
 }

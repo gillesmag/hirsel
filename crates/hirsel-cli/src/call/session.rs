@@ -7,7 +7,7 @@ use hirsel_client::bindings::{EntryKind, EntryValidation, PlaceConfiguration, Sl
 use hirsel_client::codec::CodecError;
 use hirsel_client::frame::{Dial, Driver};
 use hirsel_client::kernel::HandshakeRefusal;
-use hirsel_client::live::{DialError, Transport, WebSocket};
+use hirsel_client::live::{Address, DialError, Socket, TcpSocket, Transport, WebSocket};
 use hirsel_client::protocol as wire;
 use hirsel_client::protocol::{Budget, EndReason, Fate, FateOutcome, HostCommand, Publication};
 use std::net::{Shutdown, TcpStream};
@@ -131,19 +131,17 @@ impl<'a> EntryRequest<'a> {
         let outcome = Schema::value(json!([19, outcome]), self.frame.definitions().to_vec());
         let deadline = Instant::now() + self.timeout;
         let (address, cancel) = (self.url.address(), self.cancel.clone());
+        let secure = self.url.secure();
         let dial: Dial = Arc::new(move || {
-            let socket = WebSocket::connect(&address, deadline, 262_144)?;
-            if let Some(cancel) = &cancel {
-                let mut state = cancel.0.lock().unwrap_or_else(|poison| poison.into_inner());
-                if state.0 {
-                    return Err(DialError {
-                        code: 1006,
-                        reason: "cancelled".into(),
-                    });
-                }
-                state.1 = Some(socket.stream().try_clone()?);
+            if secure {
+                let socket = WebSocket::connect_with(&address, deadline, 262_144, |tcp| {
+                    TlsSocket::new(&address, tcp)
+                })?;
+                register_socket(socket, cancel.as_ref())
+            } else {
+                let socket = WebSocket::connect(&address, deadline, 262_144)?;
+                register_socket(socket, cancel.as_ref())
             }
-            Ok(Box::new(socket) as Box<dyn Transport>)
         });
         let mut driver = Driver::new(place, u64::from_le_bytes(random()?), dial)
             .credential(self.credential.map(<[u8]>::to_vec));
@@ -479,4 +477,76 @@ impl Session<'_> {
 
 pub(super) fn locally_unknown(error: impl std::fmt::Display) -> Value {
     json!({"tag": "LocallyUnknown", "reason": error.to_string()})
+}
+
+fn register_socket(
+    socket: WebSocket<impl Socket + 'static>,
+    cancel: Option<&Cancel>,
+) -> Result<Box<dyn Transport>, DialError> {
+    if let Some(cancel) = cancel {
+        let mut state = cancel.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        if state.0 {
+            return Err(DialError {
+                code: 1006,
+                reason: "cancelled".into(),
+            });
+        }
+        state.1 = Some(socket.stream().try_clone()?);
+    }
+    Ok(Box::new(socket))
+}
+
+struct TlsSocket(rustls::StreamOwned<rustls::ClientConnection, TcpSocket>);
+
+impl TlsSocket {
+    fn new(address: &Address, tcp: TcpSocket) -> Result<Self, DialError> {
+        use rustls::pki_types::ServerName;
+        use std::sync::OnceLock;
+        static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+        let tls_error = |error: &dyn std::fmt::Display| DialError {
+            code: 1006,
+            reason: format!("TLS for {}: {error}", address.host),
+        };
+        let name = address.host.trim_start_matches('[').trim_end_matches(']');
+        let name = ServerName::try_from(name)
+            .map_err(|error| tls_error(&error))?
+            .to_owned();
+        let config = match CONFIG.get() {
+            Some(config) => config,
+            None => {
+                let config =
+                    hirsel_http::native_client_config().map_err(|error| tls_error(&error))?;
+                CONFIG.get_or_init(|| Arc::new(config))
+            }
+        };
+        let connection = rustls::ClientConnection::new(Arc::clone(config), name)
+            .map_err(|error| tls_error(&error))?;
+        Ok(Self(rustls::StreamOwned::new(connection, tcp)))
+    }
+}
+
+impl std::io::Read for TlsSocket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.0, buf)
+    }
+}
+
+impl std::io::Write for TlsSocket {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        std::io::Write::write(&mut self.0, buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::Write::flush(&mut self.0)
+    }
+}
+
+impl Socket for TlsSocket {
+    fn tcp(&self) -> &TcpSocket {
+        &self.0.sock
+    }
+
+    fn tcp_mut(&mut self) -> &mut TcpSocket {
+        &mut self.0.sock
+    }
 }

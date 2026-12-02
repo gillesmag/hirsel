@@ -162,13 +162,17 @@ fn put_result() -> Schema {
 
 /// Serves `place` on every connection until the test ends: Welcome and
 /// Placed(Ready(3)), then a LatestPosition per Latest and a Batch per Call.
-fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> Url {
+fn serve_stream_place(
+    place: std::sync::Arc<std::sync::Mutex<StreamPlace>>,
+    tls: Option<std::sync::Arc<rustls::ServerConfig>>,
+) -> (String, StreamPeer) {
     use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
     use hirsel_client::codec;
     use std::io::Read;
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
 
-    fn message(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    fn message(stream: &mut impl Read) -> Option<Vec<u8>> {
         let mut head = [0u8; 2];
         stream.read_exact(&mut head).ok()?;
         if head[0] & 0x0f == 0x8 {
@@ -196,110 +200,183 @@ fn serve_stream_place(place: std::sync::Arc<std::sync::Mutex<StreamPlace>>) -> U
         }
         Some(payload)
     }
-    fn send(stream: &mut TcpStream, frame: &wire::Frame) {
+    fn send(stream: &mut impl Write, frame: &wire::Frame) {
         let payload = codec::encode(frame).unwrap();
         assert!(payload.len() < 126);
         stream.write_all(&[0x82, payload.len() as u8]).unwrap();
         stream.write_all(&payload).unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn serve(mut stream: impl Read + Write, place: &Arc<Mutex<StreamPlace>>) {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0u8];
+            if stream.read_exact(&mut byte).is_err() {
+                return;
+            }
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        if head.starts_with("GET /place/manifest.json HTTP/1.1\r\n") {
+            let body = json!({
+                "version": 2,
+                "launch": {"digest": [], "target": "", "n_place": "0"},
+                "entries": [put_entry()],
+            })
+            .to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            return;
+        }
+        if head.starts_with("GET /place") {
+            assert!(head.starts_with("GET /place?from=test HTTP/1.1\r\n"));
+        }
+        let key = head
+            .split("\r\n")
+            .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+            .unwrap();
+        let accept = BASE64.encode(hirsel_client::live::sha1(
+            format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+        ));
+        write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n").unwrap();
+        stream.flush().unwrap();
+        message(&mut stream).unwrap();
+        let credit = wire::CallCredit {
+            calls: 1 << 20,
+            byte_count: 1 << 20,
+            share_calls: 1 << 20,
+            share_bytes: 1 << 20,
+        };
+        let caller = wire::Caller {
+            issuer: 2,
+            subject: vec![0xaa],
+        };
+        // An empty launch digest leaves the launch identity unchecked.
+        let welcome = wire::Frame::Welcome(
+            caller,
+            1,
+            credit,
+            262_144,
+            3,
+            vec![],
+            "t".into(),
+            4,
+            5,
+            6,
+            wire::StoreId { hi: 0, lo: 0 },
+            0,
+        );
+        send(&mut stream, &welcome);
+        send(&mut stream, &wire::Frame::Placed(wire::Entry::Ready(3)));
+        let mut version = 7;
+        while let Some(payload) = message(&mut stream) {
+            let mut place = place.lock().unwrap();
+            let reply = match codec::decode::<wire::Frame>(&payload).unwrap() {
+                wire::Frame::Latest(id) => {
+                    let latest = place
+                        .latest
+                        .get(&(id.t, id.n))
+                        .map(|(q, digest, _)| (*q, digest.clone()));
+                    wire::Frame::LatestPosition(id, latest)
+                }
+                wire::Frame::Call(items, _) => {
+                    let item = &items[0];
+                    let outcome = place.admit(&item.stream, item.p, &item.arg);
+                    version += 1;
+                    let done = wire::Done {
+                        stream: item.stream.clone(),
+                        p: item.p,
+                        outcome,
+                    };
+                    wire::Frame::Batch(version, wire::Server::Holder, 0, vec![], vec![done], vec![])
+                }
+                _ => continue,
+            };
+            send(&mut stream, &reply);
+        }
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    std::thread::spawn(move || {
+    let address = listener.local_addr().unwrap();
+    let port = address.port();
+    let url = if tls.is_some() {
+        format!("wss://localhost:{port}/place?from=test")
+    } else {
+        format!("ws://127.0.0.1:{port}/")
+    };
+    let (stop, closed) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut head = Vec::new();
-            while !head.ends_with(b"\r\n\r\n") {
-                let mut byte = [0u8];
-                stream.read_exact(&mut byte).unwrap();
-                head.push(byte[0]);
+            if closed.try_recv().is_ok() {
+                break;
             }
-            let head = String::from_utf8(head).unwrap();
-            let key = head
-                .split("\r\n")
-                .find_map(|line| line.strip_prefix("Sec-WebSocket-Key: "))
+            let stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            let accept = BASE64.encode(hirsel_client::live::sha1(
-                format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
-            ));
-            write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n").unwrap();
-            message(&mut stream).unwrap();
-            let credit = wire::CallCredit {
-                calls: 1 << 20,
-                byte_count: 1 << 20,
-                share_calls: 1 << 20,
-                share_bytes: 1 << 20,
-            };
-            let caller = wire::Caller {
-                issuer: 2,
-                subject: vec![0xaa],
-            };
-            // An empty launch digest leaves the launch identity unchecked.
-            let welcome = wire::Frame::Welcome(
-                caller,
-                1,
-                credit,
-                262_144,
-                3,
-                vec![],
-                "t".into(),
-                4,
-                5,
-                6,
-                wire::StoreId { hi: 0, lo: 0 },
-                0,
-            );
-            send(&mut stream, &welcome);
-            send(&mut stream, &wire::Frame::Placed(wire::Entry::Ready(3)));
-            let mut version = 7;
-            while let Some(payload) = message(&mut stream) {
-                let mut place = place.lock().unwrap();
-                let reply = match codec::decode::<wire::Frame>(&payload).unwrap() {
-                    wire::Frame::Latest(id) => {
-                        let latest = place
-                            .latest
-                            .get(&(id.t, id.n))
-                            .map(|(q, digest, _)| (*q, digest.clone()));
-                        wire::Frame::LatestPosition(id, latest)
-                    }
-                    wire::Frame::Call(items, _) => {
-                        let item = &items[0];
-                        let outcome = place.admit(&item.stream, item.p, &item.arg);
-                        version += 1;
-                        let done = wire::Done {
-                            stream: item.stream.clone(),
-                            p: item.p,
-                            outcome,
-                        };
-                        wire::Frame::Batch(
-                            version,
-                            wire::Server::Holder,
-                            0,
-                            vec![],
-                            vec![done],
-                            vec![],
-                        )
-                    }
-                    _ => continue,
-                };
-                send(&mut stream, &reply);
+            stream
+                .set_write_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            match &tls {
+                Some(config) => serve(
+                    rustls::StreamOwned::new(
+                        rustls::ServerConnection::new(Arc::clone(config)).unwrap(),
+                        stream,
+                    ),
+                    &place,
+                ),
+                None => serve(stream, &place),
             }
         }
     });
-    url
+    (
+        url,
+        StreamPeer {
+            stop,
+            address,
+            worker: Some(worker),
+        },
+    )
 }
 
-/// Runs `hirsel call --each` over `lines` (JSONL) against `url`, on one
-/// fixed stream. Returns the exit status, or the refusal text.
-fn call_each(url: &Url, lines: &str) -> Result<i32, String> {
-    let entry: Entry = serde_json::from_value(json!({
+struct StreamPeer {
+    stop: std::sync::mpsc::Sender<()>,
+    address: std::net::SocketAddr,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for StreamPeer {
+    fn drop(&mut self) {
+        if self.stop.send(()).is_ok() {
+            let _ = std::net::TcpStream::connect(self.address);
+        }
+        let joined = self.worker.take().unwrap().join();
+        if !std::thread::panicking() {
+            joined.unwrap();
+        }
+    }
+}
+
+fn put_entry() -> Value {
+    json!({
         "kind": "transact", "module": ["m"], "name": "put", "identity": [187],
         "args": Schema::value(json!([6]), vec![]),
         "result": put_result(),
         "args_fp": "1", "result_fp": "2", "slots": [],
         "recovery": hirsel_sdk::Recovery::Recovered,
-    }))
-    .unwrap();
+    })
+}
+
+/// Runs `hirsel call --each` over `lines` (JSONL) against `url`, on one
+/// fixed stream. Returns the exit status, or the refusal text.
+fn call_each(url: &Url, lines: &str) -> Result<i32, String> {
+    let entry: Entry = serde_json::from_value(put_entry()).unwrap();
     let launch = Launch {
         digest: Vec::new(),
         target: String::new(),
@@ -319,10 +396,14 @@ fn call_each(url: &Url, lines: &str) -> Result<i32, String> {
     each::run(request, &entry.result, (5, 6), &lines, std::io::sink()).map_err(|e| e.to_string())
 }
 
-fn stream_place() -> (std::sync::Arc<std::sync::Mutex<StreamPlace>>, Url) {
+fn stream_place() -> (
+    std::sync::Arc<std::sync::Mutex<StreamPlace>>,
+    Url,
+    StreamPeer,
+) {
     let place = std::sync::Arc::default();
-    let url = serve_stream_place(std::sync::Arc::clone(&place));
-    (place, url)
+    let (url, peer) = serve_stream_place(std::sync::Arc::clone(&place), None);
+    (place, Url::parse(&url).unwrap(), peer)
 }
 
 #[test]
@@ -332,13 +413,158 @@ fn call_each_rerun_applies_nothing() {
     // every line again. Oracle: STORE-SPEC §1.8: line i at position i of one
     // stream is a Duplicate on resend; the Store rows after the rerun equal the
     // rows after the first run.
-    let (place, url) = stream_place();
-    let file = "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 3}\n";
-    assert_eq!(call_each(&url, file), Ok(0));
+    // A wss:// Place serves both its manifest and its WebSocket over TLS.
+    // The certificate is valid for localhost, so the IP spelling must refuse.
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ca = dir.path().join("ca.pem");
+    std::fs::write(
+        &ca,
+        include_bytes!("../../../hirsel-core-rt/testdata/tls/sts-ca.pem"),
+    )
+    .unwrap();
+    let cert = CertificateDer::from_pem_slice(include_bytes!(
+        "../../../hirsel-core-rt/testdata/tls/sts.pem"
+    ))
+    .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(include_bytes!(
+        "../../../hirsel-core-rt/testdata/tls/sts.key.pem"
+    ))
+    .unwrap();
+    let tls = rustls::ServerConfig::builder_with_provider(
+        rustls::crypto::ring::default_provider().into(),
+    )
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![cert], key)
+    .unwrap();
+    let place = Arc::default();
+    let (url, _peer) = serve_stream_place(Arc::clone(&place), Some(Arc::new(tls)));
+    let file = dir.path().join("calls.jsonl");
+    std::fs::write(&file, "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 3}\n").unwrap();
+    let driver = std::env::var_os("HIRSEL_DEV_TEST_DRIVER").map_or_else(
+        || {
+            std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("../hirsel")
+        },
+        |path| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(path)
+        },
+    );
+    let call = |url: &str| {
+        Command::new(&driver)
+            .env("SSL_CERT_FILE", &ca)
+            .args([
+                "call",
+                "--url",
+                url,
+                "--stream",
+                "05000000000000000600000000000000",
+                "--each",
+            ])
+            .arg(&file)
+            .args(["--", "m/put"])
+            .output()
+            .unwrap()
+    };
+    let first = call(&url);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
     let after_first = place.lock().unwrap().rows.clone();
     assert_eq!(after_first, [1, 2, 3]);
-    assert_eq!(call_each(&url, file), Ok(0));
+    let second = call(&url);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
     assert_eq!(place.lock().unwrap().rows, after_first);
+
+    let mismatch = call(&url.replace("localhost", "127.0.0.1"));
+    assert!(!mismatch.status.success(), "accepted the wrong TLS name");
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("certificate"));
+    assert_eq!(place.lock().unwrap().rows, after_first);
+
+    let mut mcp = Command::new(&driver)
+        .env("SSL_CERT_FILE", &ca)
+        .env("HIRSEL_TEST_PLACE_CREDENTIAL", "aa")
+        .args([
+            "mcp",
+            "--url",
+            &url,
+            "--credential-env",
+            "HIRSEL_TEST_PLACE_CREDENTIAL",
+            "--allow",
+            "m/put",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25"}})
+    )
+    .unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    )
+    .unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "m.put", "arguments": {"arg": 4}}})
+    )
+    .unwrap();
+    let mut replies = BufReader::new(mcp.stdout.take().unwrap()).lines();
+    let mut tools = None;
+    let mut outcome = None;
+    while let Some(Ok(line)) = replies.next() {
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        match reply["id"].as_u64() {
+            Some(2) => tools = Some(reply),
+            Some(3) => outcome = Some(reply),
+            _ => {}
+        }
+        if tools.is_some() && outcome.is_some() {
+            break;
+        }
+    }
+    drop(input);
+    let response = mcp.wait_with_output().unwrap();
+    assert!(
+        response.status.success(),
+        "{}",
+        String::from_utf8_lossy(&response.stderr)
+    );
+    assert_eq!(tools.unwrap()["result"]["tools"][0]["name"], "m.put");
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome["result"]["isError"], false, "{outcome}");
+    assert_eq!(
+        outcome["result"]["structuredContent"]["tag"], "Returned",
+        "{outcome}"
+    );
+    assert_eq!(place.lock().unwrap().rows, [1, 2, 3, 4]);
 }
 
 #[test]
@@ -347,7 +573,7 @@ fn call_each_resumes_past_a_spent_line_without_rerunning_it() {
     // failure, or runs k again. Oracle: STORE-SPEC §1.8 P1: an Error spends
     // position k; the rerun reports it as already ran and applies k + 1 onward,
     // so every other line applies once and k's body ran once.
-    let (place, url) = stream_place();
+    let (place, url, _peer) = stream_place();
     let file = "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 0}\n{\"arg\": 4}\n{\"arg\": 5}\n";
     assert_eq!(call_each(&url, file), Ok(1));
     assert_eq!(place.lock().unwrap().rows, [1, 2]);
@@ -362,7 +588,7 @@ fn call_each_refuses_a_line_edited_after_it_ran() {
     // Bug: a rerun whose line at the stream's latest position changed carries
     // on past the RequestMismatch and applies later lines. Oracle: STORE-SPEC
     // §1.8 P2: the run is refused and applies nothing.
-    let (place, url) = stream_place();
+    let (place, url, _peer) = stream_place();
     assert_eq!(
         call_each(&url, "{\"arg\": 1}\n{\"arg\": 2}\n{\"arg\": 3}\n"),
         Ok(0)

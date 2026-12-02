@@ -5,7 +5,7 @@ the options accepted by a command.
 
 ## Calling Place entries
 
-`hirsel call [SERVER] --url ws://HOST:PORT/PATH -- ENTRY [--FLAG VALUE...]`
+`hirsel call [SERVER] --url URL -- ENTRY [--FLAG VALUE...]`
 calls or reads an entry using the Place's codec schemas. With SERVER, the
 command reads Describe from the built executable. Otherwise it fetches the
 published SDK manifest from `http://HOST:PORT/PATH/manifest.json`. Serve the
@@ -30,7 +30,7 @@ carries no reserved tables, schema numbers or index state, and Hirsel has no
 
 ## Driving a Place from an agent
 
-`hirsel mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]`
+`hirsel mcp --url URL --credential-env VAR [--allow ENTRY...]`
 serves one running Place to an agent as an MCP server on stdin and stdout.
 It reads the published SDK manifest the way `hirsel call` does. The process
 is one Drive session that holds only the credential in VAR. It never acts as
@@ -56,6 +56,10 @@ ends without an image is a JSON-RPC error with the Fate as its data.
 Subscribing holds the query open and sends `notifications/resources/updated`
 for each later change, until unsubscribe. `notifications/cancelled` stops a
 running tool call without a reply. Closing stdin ends every open session.
+
+For both commands, a `ws://` URL fetches the Place manifest over HTTP. A
+`wss://` URL fetches it over HTTPS and connects over TLS with the host's
+trusted roots and server name verification.
 
 ## Toolchain selection
 

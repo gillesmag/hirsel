@@ -70,7 +70,7 @@ flags! {
     EdgeHttps ["--edge-https"] "ADDRESS:PORT" => "Bind the host's public TLS listener (443) here and give it to the ingress.";
     EdgeHttp ["--edge-http"] "ADDRESS:PORT" => "Bind the host's public HTTP listener (80) here and give it to the ingress; alone, it serves the routes in plain HTTP behind a TLS-terminating upstream.";
     ReleaseManifest ["--manifest"] "PATH" => "Write a release manifest from an empty-list preview.";
-    Url ["--url"] "URL" => "The running server's ws:// address.";
+    Url ["--url"] "URL" => "The running server's ws:// or wss:// address.";
     CallStream ["--stream"] "32-HEX" => "Send at position zero on this saved stream ID, or with --each at each line's position; resends are answered from the Store until retention removes the stream.";
     CallEach ["--each"] "FILE" => "Call the entry once per JSONL line of FILE on --stream, line i at position i; a rerun resumes after the stream's latest position.";
     CredentialEnv ["--credential-env"] "VAR" => "Read the Place credential as hexadecimal bytes from VAR.";
