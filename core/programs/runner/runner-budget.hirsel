@@ -130,16 +130,14 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     add_place_bytes(fixed, c.n_service)
 }
 
-// Each idle seat owns a row, its step state and its service. The cap also funds the
-// owner, seat, deadline, ready and row tables. The pool funds the active step.
+// The cap funds the row pool and the owner, seat, deadline and ready tables.
+// Each idle seat owns its service. The pool funds the active step.
 fn session_rows_bytes(owners: u64, service_bytes: u64) -> Result[u64, Capacity] {
     let Some(service) = charge.boxed(service_bytes) else {
         return Error(Capacity(requested: service_bytes, available: 18446744073709551608u64))
     }
-    let each = add_place_bytes(option.unwrap(charge.boxed(bytes[WireRow[()]])) + option.unwrap(
-        charge.boxed(bytes[WireState])), service)?
-    let Some(seated) = int.checked_mul(owners, each) else {
-        return Error(Capacity(requested: each, available: 18446744073709551615u64 / owners))
+    let Some(seated) = int.checked_mul(owners, service) else {
+        return Error(Capacity(requested: service, available: 18446744073709551615u64 / owners))
     }
     // Map.reserve grows an empty map to the requested count, with four slots as its minimum.
     let map_capacity = if owners == 0u64 {

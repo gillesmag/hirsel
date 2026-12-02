@@ -495,6 +495,15 @@ fn copy_room_link(link: RoomLink) -> RoomLink {
         hooks: link.hooks, t: link.t)
 }
 
+fn wire_room_open(hooks: RoomHooks, take link: RoomLink, id: RoomSession, owner: WirePort) ->
+    Result[Box[RoomOwner], Capacity] {
+    let opened = (hooks.open)(take link, id, owner)?
+    let needed = option.unwrap(charge.boxed(bytes[RoomOwner]))
+    bound bytes needed {
+        box.new(take opened)
+    }
+}
+
 fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,
     take request: RoomRequest, take prepared: SubscriptionInput) -> Result[(), u16] {
     if let None = work.state.rooms {
@@ -506,7 +515,7 @@ fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: 
         let id = RoomSession(low: list.word_le(s.anonymous.subject, 0u64), high: list.word_le(
             s.anonymous.subject, 8u64))
         let hooks = (link.hooks)()
-        match (hooks.open)(take link, id, owner) {
+        match wire_room_open(hooks, take link, id, owner) {
             Ok(take room_owner_state) => {
                 work.state.rooms = Some(take room_owner_state)
             },
@@ -642,11 +651,11 @@ fn wire_room_done(take work: WireWork) -> () waits {
     let mut done = take work
     if let Some(take rooms) = replace(mut done.state.rooms, None) {
         let hooks = (rooms.link.hooks)()
-        (hooks.finish)(take rooms)
+        (hooks.finish)(box.unbox(take rooms))
     }
 }
 
-fn wire_room_sent[C: send](mut st: WireLoop[C], take buffer: Box[RoomLiveBuffer]) {
+fn wire_room_sent[C: send](mut st: WireRow[C], take buffer: Box[RoomLiveBuffer]) {
     st.busy = false
     st.room_pass = None
     if let Some(rooms) = st.work.state.rooms {
@@ -654,7 +663,7 @@ fn wire_room_sent[C: send](mut st: WireLoop[C], take buffer: Box[RoomLiveBuffer]
     }
 }
 
-fn wire_room_pass[C: send](mut st: WireLoop[C]) -> Option[WireEvent] {
+fn wire_room_pass[C: send](mut st: WireRow[C]) -> Option[WireEvent] {
     let left = st.room_pass?
     if left == 0u64 {
         return None
@@ -674,7 +683,7 @@ fn wire_room_pass[C: send](mut st: WireLoop[C]) -> Option[WireEvent] {
     }
 }
 
-fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
+fn wire_room_offer[C: send](mut st: WireRow[C]) -> bool waits {
     let held = match st.work.state.rooms {
         Some(rooms) => list.len(rooms.fills),
         None => 0u64

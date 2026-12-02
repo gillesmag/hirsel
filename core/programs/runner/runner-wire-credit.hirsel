@@ -237,7 +237,7 @@ type CreditPeer: send {
     reply_bounds: List[u64],
     maximum: u64,
     backing: u64,
-    caller: Bytes,
+    caller: Arc[Bytes],
     window: CallWindow,
     wait_since: Option[u64],
     fifo_age: u64,
@@ -256,7 +256,7 @@ type PlaceCredit: send {
     head_waiting: Deque[(u64, u64)],
     plain_waiting: Deque[(u64, u64)],
     waiters: u64,
-    callers: Map[Bytes, u64],
+    callers: Map[Arc[Bytes], u64],
     demand: CreditAmount,
     held: CreditAmount,
     limit: CreditAmount,
@@ -326,7 +326,7 @@ fn credit_join(mut book: PlaceCredit, take caller: Bytes, want: WindowWant, take
     let maximum = reply_slots_max(reply_bounds)
     let window = call_window(epoch, want)
     map.insert(mut book.peers, epoch, CreditPeer(reply_bounds: take reply_bounds, maximum,
-        backing: 0u64, caller: take caller, window: take window, wait_since: None,
+        backing: 0u64, caller: arc.new(take caller), window: take window, wait_since: None,
         fifo_age: opened_at, waits_for_head: false, live: true))
     let _ = credit_change_demand(mut book, epoch, NO_CREDIT, window_demand(want))
     epoch
@@ -388,12 +388,8 @@ fn credit_set_share(mut book: PlaceCredit, epoch: u64, share: CreditAmount) {
     credit_mark_waiting(mut book, epoch)
 }
 
-fn credit_caller_index(index: Map[Bytes, u64], caller: Bytes) -> Option[u64] {
-    option.copied(map.get(index, caller))
-}
-
 fn credit_divide(mut book: PlaceCredit) {
-    let mut index: Map[Bytes, u64] = map.new()
+    let mut index: Map[Arc[Bytes], u64] = map.new()
     let mut peers: List[List[u64]] = list.new()
     let mut wants_calls: List[u64] = list.new()
     let mut wants_bytes: List[u64] = list.new()
@@ -404,12 +400,12 @@ fn credit_divide(mut book: PlaceCredit) {
         if !peer.live {
             continue
         }
-        let lookup = credit_caller_index(index, peer.caller)
+        let lookup = option.copied(map.get(index, peer.caller))
         let at = match lookup {
             Some(i) => i,
             None => {
                 let i = list.len(peers)
-                map.insert(mut index, clone(peer.caller), i)
+                map.insert(mut index, arc.share(peer.caller), i)
                 list.push(mut peers, list.new())
                 list.push(mut wants_calls, 0u64)
                 list.push(mut wants_bytes, 0u64)
@@ -588,7 +584,7 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
                     book.backing += charged
                     book.held = credit_add(book.held, by)
                     if by.calls != 0u64 {
-                        map.insert(mut book.callers, clone(peer.caller), caller_held + by.calls)
+                        map.insert(mut book.callers, arc.share(peer.caller), caller_held + by.calls)
                     }
                     list.push(mut grants, (epoch, credit_totals(peer.window)))
                 }
@@ -607,14 +603,14 @@ fn credit_raises(mut book: PlaceCredit) -> List[(u64, CallCredit)] {
     take grants
 }
 
-fn credit_caller_held(book: PlaceCredit, caller: Bytes) -> u64 {
+fn credit_caller_held(book: PlaceCredit, caller: Arc[Bytes]) -> u64 {
     match map.get(book.callers, caller) {
         Some(held) => held,
         None => 0u64,
     }
 }
 
-fn credit_subtract(mut book: PlaceCredit, caller: Bytes, amount: CreditAmount) {
+fn credit_subtract(mut book: PlaceCredit, caller: Arc[Bytes], amount: CreditAmount) {
     book.held = credit_left(book.held, amount)
     if amount.calls == 0u64 {
         return
@@ -623,7 +619,7 @@ fn credit_subtract(mut book: PlaceCredit, caller: Bytes, amount: CreditAmount) {
     if caller_held == 0u64 {
         let _ = map.remove(mut book.callers, caller)
     } else {
-        map.insert(mut book.callers, clone(caller), caller_held)
+        map.insert(mut book.callers, arc.share(caller), caller_held)
     }
 }
 

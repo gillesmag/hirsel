@@ -124,15 +124,18 @@ type RoomGrantPublisher: send {
     hooks: fn() -> RoomHooks,
 }
 
-fn reserve_room_grants(take grants: RoomGrants) -> Result[RoomGrantPublisher, Capacity] {
+fn reserve_room_grants(take grants: RoomGrants) -> Result[Box[RoomGrantPublisher], Capacity] {
     let RoomGrants(root: take root, hooks: hooks) = take grants
     let mut spares: List[Arc[RoomGrantSet]] = list.with_capacity(4u64)
     for _ in 0u64 .. 4u64 {
         list.push(mut spares, arc.new(empty_room_grants()))
     }
     let current = latest.read(root)
-    Ok(RoomGrantPublisher(root: take root, current: take current, spares: take spares, wake: false,
-        hooks: hooks))
+    let needed = option.unwrap(charge.boxed(bytes[RoomGrantPublisher]))
+    bound bytes needed {
+        box.new(RoomGrantPublisher(root: take root, current: take current, spares: take spares,
+            wake: false, hooks: hooks))
+    }
 }
 
 fn publish_room_grants(mut grants: RoomGrantPublisher, next: Inline[Option[RoomGrant], 8],

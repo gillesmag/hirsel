@@ -22,9 +22,9 @@ fn enable_event_wire[G: send](mut service: Service[WireSession[G]]) {
 
 fn owner_output_budget[G: send](s: WireSession[G]) -> u64 {
     match s.subscription_room {
-        NoQuota => s.config.budget,
-        PlainQuota(_) => s.config.budget,
-        EventQuota(accounting) => int.saturating_sub(s.config.budget, accounting.held),
+        NoQuota => s.budget,
+        PlainQuota(_) => s.budget,
+        EventQuota(accounting) => int.saturating_sub(s.budget, accounting.held),
     }
 }
 
@@ -51,12 +51,12 @@ fn wire_event_step[G: send](mut s: WireSession[G], mut work: WireWork, take inpu
             charge_held_frame(mut accounting, 0u64)
         }
     }
-    let budget = s.config.budget
-    s.config.budget = owner_output_budget(s)
+    let budget = s.budget
+    s.budget = owner_output_budget(s)
     let mut selected: Option[Frame] = None
     let stepped = wire_step_input(mut s, mut work, mut input, mut selected)
     wire_offer_taken(mut s, work)
-    s.config.budget = budget
+    s.budget = budget
     stepped?
     if let Some(frame) = view selected {
         let size = wire_output_size(frame) + cached_groups_size(work.state.packing) +
@@ -110,12 +110,12 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
     Result[ServicePlan, u16] {
     fn(mut s: WireSession[G], take request: ServiceAllocation) -> Result[ServicePlan, u16] {
         wire_bind_generation(mut s, request, place_room, generation)?
-        let budget = s.config.budget
+        let budget = s.budget
         if let DeliverUpdate(_) = view request {
-            s.config.budget = owner_output_budget(s)
+            s.budget = owner_output_budget(s)
         }
         let plan = wire_service_allocate(mut s, installed, take request)
-        s.config.budget = budget
+        s.budget = budget
         take plan
     }
 }
@@ -123,7 +123,7 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
 // Both Batch and Reset start with the same FIN/binary octet, and the Front holds
 // only that public octet. Once the transport accepted it, the owner chooses which
 // frame to finish.
-fn finish_event_prefix[C: send](mut st: WireLoop[C], shared: WireShared[C], take held: Box[
+fn finish_event_prefix[C: send](mut st: WireRow[C], shared: WireShared[C], take held: Box[
     EventFrame], take report: Option[Sender[u64]]) -> Result[(), std.wsock.Error] waits {
     let (take original, take input) = event_prefix_input(box.unbox(take held))
     // A failed step leaves the original frame: its first octet is already written.

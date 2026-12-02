@@ -197,13 +197,13 @@ fn passing_held[C: send](owners: Map[u64, SessionTask[C]]) -> bool {
 
 // A row's place in the pool. The row is out of it while it runs.
 type RowSlot[C: send] {
-    row: Option[Box[WireRow[C]]],
+    row: Option[WireRow[C]],
     in_message_batch: bool
 }
 
-fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]]) -> Option[Box[
-    WireRow[C]]] {
-    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) -> Option[Box[WireRow[C]]] {
+fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]]) -> Option[
+    WireRow[C]] {
+    match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) -> Option[WireRow[C]] {
         cell.in_message_batch = false
         replace(mut cell.row, None)
     }) {
@@ -212,8 +212,8 @@ fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot
     }
 }
 
-fn row_put[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]], take row: Box[
-    WireRow[C]]) {
+fn row_put[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]],
+    take row: WireRow[C]) {
     let mut holder = Some(take row)
     let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) {
         cell.row = replace(mut holder, None)
@@ -229,7 +229,7 @@ fn deliver_row_event[C: send](owners: Map[u64, SessionTask[C]], mut rows: std.po
     let delivered = std.pool.update(mut rows, handle, fn(mut row_cell: RowSlot[C]) {
         if let Some(mut row) = row_cell.row {
             if let Some(take carried) = replace(mut holder, None) {
-                deque.push_back(mut row.st.mail, take carried)
+                deque.push_back(mut row.mail, take carried)
             }
         }
     })
@@ -483,14 +483,14 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         grant_local_members(members, registered, ports, pub_to, config)
     }
     let events_enabled = has_event_entries(registered)
+    let origin = wire_service_generation(config, clock, tasks, take target, take digest)
     let make: scoped[view] fn() -> Service[WireSession[G]] = fn() -> Service[WireSession[G]] {
         let grants = match session_grants {
             Some(grant) => Some(copy_call_grant(grant)),
             None => None
         }
-        let mut service = wire_service_with_head(random, copy_bind_grant(session_wire), take grants,
-            LifecycleHead(channel.sender(head_to)), clock, tasks, config, clone(target), arc.share(
-            digest))
+        let mut service = wire_service_in_generation(random, copy_bind_grant(session_wire),
+            take grants, LifecycleHead(channel.sender(head_to)), config.budget, arc.share(origin))
         if events_enabled {
             enable_event_wire(mut service)
         }
@@ -647,17 +647,17 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 Some(SessionTask(row: Some(h), ..)) => h,
                 _ => continue,
             }
-            let Some(take boxed) = row_take(mut rows, handle) else {
+            let Some(take seated_row) = row_take(mut rows, handle) else {
                 continue
             }
-            let mut row = take boxed
+            let mut row = take seated_row
             match wire_row_run(mut row, mut shared, mut effects) {
                 Waiting => {
-                    match wire_owner_due(mut row.st) {
+                    match wire_owner_due(mut row) {
                         Some((at, _)) => deadline_set(mut due, id, at),
                         None => deadline_remove(mut due, id),
                     }
-                    match row.st.auth_end {
+                    match row.auth_end {
                         Some(end) => deadline_set(mut wall_due, id, end),
                         None => deadline_remove(mut wall_due, id),
                     }
@@ -667,7 +667,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     deadline_remove(mut due, id)
                     deadline_remove(mut wall_due, id)
                     let _ = std.pool.remove(mut rows, handle)
-                    let count = wire_row_end(box.unbox(take row))
+                    let count = wire_row_end(take row)
                     deque.push_back(mut effects, RowEnded(id, count))
                 },
             }
@@ -845,7 +845,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     id, to), read_window), id, hooked, mut shared)
                 match take opened {
                     Ok(take row) => {
-                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some(box.new(take row)),
+                        let at_row = std.pool.insert(mut rows, RowSlot(row: Some(take row),
                             in_message_batch: false))
                         if let Some(take joined) = map.remove(mut owners, id) {
                             let mut seated_task = take joined
@@ -913,7 +913,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                             C]) -> bool {
                             if let Some(mut row) = cell.row {
                                 if let Some(take payload) = replace(mut holder, None) {
-                                    wire_row_message(mut row.st, mut shared, take payload)
+                                    wire_row_message(mut row, mut shared, take payload)
                                 }
                             }
                             let already = cell.in_message_batch
@@ -935,7 +935,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     }
                     let _ = std.pool.update(mut rows, handle, fn(mut cell: RowSlot[C]) {
                         if let Some(mut row) = cell.row {
-                            wire_row_signal(mut row.st, kind, payload)
+                            wire_row_signal(mut row, kind, payload)
                         }
                     })
                     deque.push_back(mut ready, id)

@@ -1234,7 +1234,7 @@ type Join: send {
     progress: Option[Receiver[()]],
     taken: Option[Latest[Taken]],
     first: Option[JoinSubscribe],
-    http_credit: Option[HttpBatchCredit]
+    http_credit: Option[Box[HttpBatchCredit]]
 }
 
 // v2.22: the owner's first Subscribe, with its instance, carried in its Join.
@@ -2046,7 +2046,7 @@ type Held =
 // v2.22: `handed` counts the `complete`s the owner's inbox took, and `taken` is the owner's
 // count of those it no longer holds unsent; a due session is repaired only when they agree.
 type Joiner {
-    grants: Option[RoomGrantPublisher],
+    grants: Option[Box[RoomGrantPublisher]],
     who: u64,
     to: WirePort,
     closed: Option[Receiver[()]],
@@ -2060,7 +2060,7 @@ type Joiner {
     progressed: bool,
     taken: Option[Latest[Taken]],
     handed: u64,
-    http_credit: Option[HttpBatchCredit]
+    http_credit: Option[Box[HttpBatchCredit]]
 }
 
 // One try_send to an owner: taken, bounced back by a full inbox, or shut.

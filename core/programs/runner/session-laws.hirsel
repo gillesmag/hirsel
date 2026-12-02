@@ -736,9 +736,20 @@ fn test_wire_session(tasks: Tasks, clock: Clock, random: Random, net: Net, sink:
     string.push(mut report, "\nServing reservation bytes per seat after the opening window ")
     string.push_u64(mut report, (full - initial) / (WIRE_OWNER_LIMIT - opening))
     string.push(mut report,
-        "\nWire row, step state, service, publisher slot, credit peer and update bytes ")
-    for size in[bytes[WireRow[()]], bytes[WireState], bytes[Service[WireSession[()]]],
+        "\nWire row, embedded progress, service, publisher slot, credit peer and update bytes ")
+    for size in[bytes[WireRow[()]], bytes[WireProgress], bytes[Service[WireSession[()]]],
         bytes[Joiner], bytes[CreditPeer], bytes[CreditUpdate]] {
+        string.push_u64(mut report, size)
+        string.push(mut report, " ")
+    }
+    string.push(mut report, "\n")
+    let fence_backing = option.unwrap(charge.latest()) + 3u64 * option.unwrap(charge.counted(
+        bytes[Fence])) + option.unwrap(charge.counted(bytes[RoundAt])) + bytes[Arc[RoundAt]]
+    let taken = option.unwrap(charge.latest()) + option.unwrap(charge.counted(bytes[Taken]))
+    let ledger = wire_round(bytes[CreditPeer]) + option.unwrap(charge.latest()) + option.unwrap(
+        charge.counted(bytes[CreditUpdate]))
+    string.push(mut report, "Fence and round backing, taken register, ledger row and root bytes ")
+    for size in[fence_backing, taken, ledger] {
         string.push_u64(mut report, size)
         string.push(mut report, " ")
     }

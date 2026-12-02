@@ -80,7 +80,7 @@ fn materialize_outcomes(take frame: Frame, take packed: List[EncodedDone]) -> Fr
 fn wire_encoded_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[
     Latest[Option[DrainWindow]]], take told: DeliveryRow, mut done: List[EncodedDone],
     mut marks: List[WireMark]) -> Result[(), u16] {
-    if wire_cut_at(drain, s.clock) {
+    if wire_cut_at(drain, s.origin.clock) {
         return Ok(())
     }
     let DeliveryRow(stream: take stream, p: p, outcome: EncodedOutcome(take raw), ..) =

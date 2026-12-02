@@ -49,7 +49,7 @@ fn argument_law_slot(n: u64) -> u32 {
 fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame waits {
     let item = LocalItem(id: 7, slot: wire_slot, deadline_ms: 10000, arg: take raw)
     let plan = result.unwrap(wire_plan_local(rig.owner, rig.head.r, take item, host.mono_ns(
-        rig.owner.clock)))
+        rig.owner.origin.clock)))
     result.unwrap(wire_apply_plan(mut rig.owner, mut rig.work, take plan))
     if let Some(take refusal) = transport_receive(mut rig.owner, mut rig.work) {
         return take refusal
@@ -119,7 +119,7 @@ fn law_call_argument_bounds(tasks: Tasks, clock: Clock, random: Random, trace_si
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let empty = argument_law_slots(mut rig, code.describe(empty_argument))
     let sized = argument_law_slots(mut rig, code.describe(argument_size))
-    rig.owner.config.budget = ARG_LAW_LIMIT
+    rig.owner.budget = ARG_LAW_LIMIT
     for n in[0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT, ARG_LAW_LIMIT + 1] {
         let raw = argument_law_bytes(n)
         argument_law_credit(raw, false)

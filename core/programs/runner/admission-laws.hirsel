@@ -126,7 +126,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             0u64, Budget(Room(requested: 9u64, available: 8u64))))
     }
     if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
-        epoch), s.config.frame_max) {} else {
+        epoch), s.origin.frame_max) {} else {
         return false
     }
     let mut retained = 0u64
@@ -146,7 +146,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     if let Error(1008u16) = wire_preflight(0x100000001u64, 8u64, 8u64, false, credit_available(book,
-        epoch), s.config.frame_max) {} else {
+        epoch), s.origin.frame_max) {} else {
         return false
     }
     // The unused head halves returned at refusal. The row halves survive Reset until Sent.
@@ -265,10 +265,10 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     work.state.window = Some(new_credit_update())
-    work.state.stream_time = Some(StreamTime(now_ms: host.wall_ms(clock),
+    work.state.stream_time = Some(box.new(StreamTime(now_ms: host.wall_ms(clock),
         retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64, caller_max: 256u64,
         position: store.Position(store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32,
-        version: 0u64)))
+        version: 0u64))))
     if let Ok(Some(Welcome(_, _, _, _, 1048576u64, _, _, _, _, _, _, _))) = wire_step(mut s,
         mut work, WPoll(true)) {} else {
         return false
@@ -479,7 +479,7 @@ fn w3c_arg(n: u32) -> Bytes {
 }
 
 fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Bytes) -> Frame waits {
-    let at = host.mono_ns(rig.owner.clock)
+    let at = host.mono_ns(rig.owner.origin.clock)
     let named = w3c_stream(rig, stream)
     result.unwrap(wire_call_ready(mut rig.owner, rig.head.r, mut rig.work, WirePending(
         stream: named, p: p, wire_slot: wire_slot, deadline: 10000u32, arg: take arg, at: at,

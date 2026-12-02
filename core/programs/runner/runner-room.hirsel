@@ -58,7 +58,7 @@ type RoomHooks {
     ring: fn(RoomOwner, RoomBell),
     live: fn(mut RoomOwner) -> Option[Box[RoomLiveBuffer]],
     finish: fn(take RoomOwner) waits,
-    reserve: fn(take RoomGrants) -> Result[RoomGrantPublisher, Capacity],
+    reserve: fn(take RoomGrants) -> Result[Box[RoomGrantPublisher], Capacity],
     stage: fn(Subscriptions, mut Joiner, u64),
     revoke: fn(mut Joiner),
 }
@@ -310,9 +310,9 @@ fn room_session_charge(per_sub: u64, message: u64, decode: u64, frame_limit: u64
         0u64))
     let block = option.unwrap(charge.boxed(bytes[RoomMsgBlock])) + option.unwrap(charge.seq(1u64,
         message))
-    let owner = option.unwrap(charge.seq(bytes[Option[Box[RoomPen]]], ROOMS_PER_SESSION)) +
-        option.unwrap(charge.seq(bytes[Box[RoomMsgBlock]], policy.blocks)) + policy.blocks * block +
-        room_decode_bytes(decode)
+    let owner = option.unwrap(charge.boxed(bytes[RoomOwner])) + option.unwrap(charge.seq(
+        bytes[Option[Box[RoomPen]]], ROOMS_PER_SESSION)) + option.unwrap(charge.seq(bytes[Box[
+        RoomMsgBlock]], policy.blocks)) + policy.blocks * block + room_decode_bytes(decode)
     desk + owner + ROOMS_PER_SESSION * per_sub
 }
 

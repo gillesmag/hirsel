@@ -1062,7 +1062,7 @@ fn auth_refusal(check: Option[std.stream_watch.Guard], c: Clock, end: Option[u64
 
 // Latches the end of the binding: once it is revoked or at its expiry the session
 // closes with 4402 or 4401 and no further data frame is admitted or written.
-fn wire_auth_lapsed[C: send](mut st: WireLoop[C]) -> bool waits {
+fn wire_auth_lapsed[C: send](mut st: WireRow[C]) -> bool waits {
     if st.closing {
         return false
     }

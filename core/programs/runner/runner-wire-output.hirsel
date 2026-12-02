@@ -399,7 +399,7 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
     }
     let WireOutput(frame: take pending_frame, encoded: take packed_done, tapes: take tapes,
         marks: take marks, check: check, generations: take instances, external: source) =
-        continue_outcomes(mut work.state.output, take selected, s.config.frame_max)?
+        continue_outcomes(mut work.state.output, take selected, s.origin.frame_max)?
     let f = if work.state.splice {
         work.state.packing = take tapes
         work.state.encoded = take packed_done
@@ -413,25 +413,28 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
             credit: None))
     }
     work.state.check = check
-    work.state.sending_done = list.new()
-    work.state.sending_local = list.new()
+    work.state.sending_rows = None
     let complete = wire_carries_complete(f, work.state.packing)
     work.state.sending_complete = complete
     if let Some(_) = check {
         if let Batch(_, _, _, _, done, local) = f {
-            if list.len(work.state.encoded) != 0u64 {
-                work.state.sending_done = materialize_done(clone(work.state.encoded))
-            } else if list.len(done) != 0u64 {
-                let copied: List[Done] = clone(done)
-                work.state.sending_done = take copied
+            let done_rows: List[Done] = if list.len(work.state.encoded) != 0u64 {
+                materialize_done(clone(work.state.encoded))
+            } else {
+                clone(done)
             }
-            if list.len(local) != 0u64 {
-                let copied: List[LocalDone] = clone(local)
-                work.state.sending_local = take copied
+            if list.len(done_rows) != 0u64 || list.len(local) != 0u64 {
+                work.state.sending_rows = Some(box.new(WireSendingRows(done: take done_rows,
+                    local: clone(local))))
             }
         }
     }
     Ok(Some(take f))
+}
+
+type WireSendingRows: send {
+    done: List[Done],
+    local: List[LocalDone],
 }
 
 // v2.19 (§3): the writer dropped the content unit it was handed. Every content component
@@ -439,8 +442,14 @@ fn wire_take_output[G: send](s: WireSession[G], mut work: WireWork) -> Result[Op
 // that never counts toward the protocol-error close.
 fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[(), u16] {
     let marks = replace(mut work.state.sending, list.new())
-    let done = replace(mut work.state.sending_done, list.new())
-    let local = replace(mut work.state.sending_local, list.new())
+    let (take done, take local) = match replace(mut work.state.sending_rows, None) {
+        Some(take rows) => {
+            let WireSendingRows(done: take stream_rows, local: take connection_rows) = box.unbox(
+                take rows)
+            (take stream_rows, take connection_rows)
+        },
+        None => (list.new(), list.new()),
+    }
     work.state.check = None
     work.state.sending_complete = false
     let version = s.last
@@ -450,8 +459,7 @@ fn wire_dropped[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[()
 fn wire_sent[G: send](mut s: WireSession[G], mut work: WireWork) {
     work.state.check = None
     work.state.sending_complete = false
-    work.state.sending_done = list.new()
-    work.state.sending_local = list.new()
+    work.state.sending_rows = None
     let marks = replace(mut work.state.sending, list.new())
     for take mark in take marks {
         let WireMark(kind: take kind, credit: take _returned) = take mark
@@ -582,7 +590,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             },
         }
     }
-    let allowance = wire_group_allowance(s.config.frame_max, s.session_reply_max)
+    let allowance = wire_group_allowance(s.origin.frame_max, s.session_reply_max)
     let requested = cached_groups_size(live_groups)
     if requested > allowance {
         if list.len(live_complete) == 0u64 {
@@ -621,9 +629,9 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
         } else {
             wire_done_bytes(done)
         })
-        if wire_queued_bytes(output) + charge > s.config.budget {
+        if wire_queued_bytes(output) + charge > s.budget {
             wire_prune_output(mut s, mut output, None)
-            if wire_queued_bytes(output) + charge > s.config.budget {
+            if wire_queued_bytes(output) + charge > s.budget {
                 if s.reset_seen {
                     return Error(1008u16)
                 }
@@ -656,7 +664,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
 fn wire_answer[G: send](mut s: WireSession[G], mut completed: List[u64], drain: Option[Latest[
     Option[DrainWindow]]], told: KeyedDone, mut done: List[Done], mut marks: List[WireMark]) ->
     Result[(), u16] {
-    if wire_cut_at(drain, s.clock) {
+    if wire_cut_at(drain, s.origin.clock) {
         return Ok(())
     }
     // A pre-W3c stored reply can exceed today's producer bound. Preserve its
