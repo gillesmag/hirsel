@@ -48,11 +48,11 @@ pub(super) struct Fronts {
 impl ChildSupervisor {
     pub(in crate::launcher) fn select_serving(&mut self, child: &Child, cut: u64) {
         if child.role == Role::Serving(cut)
-            && let Some(listener) = self.listeners.get_mut(&child.group)
+            && let Some(listener) = self.listener_mut(&child.group)
             && !listener.retiring
-            && listener.selected.is_none_or(|held| held <= cut)
+            && listener.selected().is_none_or(|held| held <= cut)
         {
-            listener.selected = Some(cut);
+            listener.set_selected(cut);
             self.sync_front(&child.group);
         }
     }
@@ -77,10 +77,14 @@ impl ChildSupervisor {
 
     /// Move the group's Front toward its selected child.
     pub(super) fn sync_front(&mut self, group: &Group) {
-        let Some(listener) = self.listeners.get(group).filter(|l| !l.retiring) else {
+        let Some(listener) = self
+            .listeners
+            .get(group.name.as_str())
+            .filter(|l| l.incarnation == group.incarnation && !l.retiring)
+        else {
             return;
         };
-        let Some(cut) = listener.selected else {
+        let Some(cut) = listener.selected() else {
             return;
         };
         let wanted = Child {
@@ -228,7 +232,15 @@ impl ChildSupervisor {
             self.sync_front(&group);
         }
         if ready && !was_ready {
-            let groups: Vec<Group> = self.listeners.keys().cloned().collect();
+            let groups: Vec<Group> = self
+                .listeners
+                .iter()
+                .filter(|(_, l)| !l.retiring && l.selected().is_some())
+                .map(|(name, l)| Group {
+                    name: name.to_string(),
+                    incarnation: l.incarnation,
+                })
+                .collect();
             for group in groups {
                 self.sync_front(&group);
             }

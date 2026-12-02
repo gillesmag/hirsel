@@ -33,7 +33,7 @@ impl ChildSupervisor {
         {
             return StartCheck::Pending;
         }
-        let refusal = match self.listeners.get(&launch.group) {
+        let refusal = match self.listener(&launch.group) {
             None => Some(Refusal::UnknownGroup),
             Some(listener) if listener.retiring => Some(Refusal::Retiring),
             Some(_) if launch.assembly.len() != 32 => Some(Refusal::Mismatch),
@@ -121,7 +121,7 @@ impl ChildSupervisor {
                 .insert(watch.token(), WatchTarget::ChildExit(child.clone()));
         }
         if matches!(child.role, Role::Serving(_))
-            && let Some(listener) = self.listeners.get_mut(&child.group)
+            && let Some(listener) = self.listener_mut(&child.group)
         {
             listener.reported = false;
         }

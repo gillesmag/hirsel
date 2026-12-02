@@ -8,8 +8,9 @@ use super::session::{
     Role, Status,
 };
 use super::spawn::{PreparedChild, RunningChild, cleanup_cgroup, spawn_child};
-use super::{Conn, Image, readable, spawn};
+use super::{Conn, Image, spawn};
 use hirsel_core_ids::hex;
+use listening::{Listening, Socket};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 use std::fs::File;
@@ -29,6 +30,7 @@ pub(super) enum GroupAdmitState {
 }
 
 mod front;
+mod listening;
 mod packed;
 mod places;
 mod start;
@@ -52,37 +54,6 @@ enum WatchTarget {
     ChildExit(Child),
     ExecPipe(Child),
     PendingExit(Child),
-}
-
-struct Listening {
-    /// None for a group with no listener (a class child): its only way in is its Place
-    /// route, and its wake causes come from the Front.
-    socket: Option<Socket>,
-    /// The host has been told this listener is readable, by `Arrived`, an inventory or an
-    /// end's sample; the watch stays off until a serving child has run again.
-    reported: bool,
-    retiring: bool,
-    selected: Option<u64>,
-}
-
-struct Socket {
-    watch: Watch,
-    listener: TcpListener,
-}
-
-impl Socket {
-    fn disarm(&mut self) {
-        let _ = self.watch.set(NONE);
-    }
-}
-
-impl Listening {
-    /// A connection waits in the backlog.
-    fn readable(&self) -> bool {
-        self.socket
-            .as_ref()
-            .is_some_and(|s| readable(s.listener.as_raw_fd()))
-    }
 }
 
 struct Process {
@@ -131,8 +102,7 @@ pub(super) struct ChildSupervisor {
     scratch: PathBuf,
     #[cfg(test)]
     pub(super) stderr: Option<File>,
-    listeners: FxHashMap<Group, Listening>,
-    listener_by_name: FxHashMap<String, Group>,
+    pub(super) listeners: FxHashMap<Box<str>, Listening>,
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
     queued_signals: FxHashMap<Child, Option<i32>>,
@@ -155,7 +125,6 @@ impl ChildSupervisor {
             #[cfg(test)]
             stderr: None,
             listeners: FxHashMap::default(),
-            listener_by_name: FxHashMap::default(),
             children: FxHashMap::default(),
             pending: FxHashMap::default(),
             queued_signals: FxHashMap::default(),
@@ -179,7 +148,7 @@ impl ChildSupervisor {
     }
 
     pub(super) fn group_admit_state(&self, group: &Group) -> GroupAdmitState {
-        match self.listeners.get(group) {
+        match self.listener(group) {
             None => GroupAdmitState::Unknown,
             Some(listener) if listener.retiring => GroupAdmitState::Retiring,
             Some(_) => GroupAdmitState::Active,
@@ -196,7 +165,7 @@ impl ChildSupervisor {
 
     fn sync_listener_watch(&mut self, group: &Group) -> io::Result<()> {
         let serving = self.group_serving_count(group) > 0;
-        if let Some(listener) = self.listeners.get_mut(group)
+        if let Some(listener) = self.listener_mut(group)
             && let Some(socket) = &mut listener.socket
         {
             let cold = !listener.reported && !listener.retiring && !serving;
@@ -234,7 +203,7 @@ impl ChildSupervisor {
     }
 
     pub(super) fn bind(&mut self, poll: &Readiness, group: Group, address: &str) -> Event {
-        if let Some(held) = self.listener_by_name.get(&group.name) {
+        if let Some(held) = self.listeners.get(group.name.as_str()) {
             return if held.incarnation != group.incarnation {
                 let held = held.incarnation;
                 Event::BindFailed(group, format!("the name is bound at incarnation {held}"))
@@ -259,26 +228,20 @@ impl ChildSupervisor {
             }
             self.tokens
                 .insert(watch.token(), WatchTarget::Listener(group.clone()));
-            Some(Socket { watch, listener })
+            Some(Box::new(Socket { watch, listener }))
         };
-        self.listener_by_name
-            .insert(group.name.clone(), group.clone());
         self.listeners.insert(
-            group.clone(),
-            Listening {
-                socket,
-                reported: false,
-                retiring: false,
-                selected: None,
-            },
+            group.name.clone().into_boxed_str(),
+            Listening::new(group.incarnation, socket),
         );
         Event::Bound(group)
     }
 
     pub(super) fn close(&mut self, group: Group) -> Event {
         self.withdraw_front(&group);
-        if let Some(listener) = self.listeners.remove(&group) {
-            self.listener_by_name.remove(&group.name);
+        if self.listener(&group).is_some()
+            && let Some(listener) = self.listeners.remove(group.name.as_str())
+        {
             if let Some(socket) = &listener.socket {
                 self.tokens.remove(&socket.watch.token());
             }
@@ -288,7 +251,7 @@ impl ChildSupervisor {
     }
 
     pub(super) fn retire(&mut self, group: &Group, notices: &mut Vec<ChildNotice>) {
-        if let Some(listener) = self.listeners.get_mut(group) {
+        if let Some(listener) = self.listener_mut(group) {
             listener.retiring = true;
             if let Some(socket) = &mut listener.socket {
                 socket.disarm();
@@ -299,9 +262,7 @@ impl ChildSupervisor {
     }
 
     fn check_retired(&self, group: &Group, notices: &mut Vec<ChildNotice>) {
-        if self.listeners.get(group).is_some_and(|l| l.retiring)
-            && self.group_live_count(group) == 0
-        {
+        if self.listener(group).is_some_and(|l| l.retiring) && self.group_live_count(group) == 0 {
             notices.push(ChildNotice::Event(Event::Retired(group.clone())));
         }
     }
@@ -353,7 +314,7 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) {
         let child = launch.child();
-        if !self.listeners.contains_key(&launch.group) {
+        if self.listener(&launch.group).is_none() {
             return self.fail_active_start(&child, Refusal::UnknownGroup, notices);
         }
         let Some((launch, image)) = self.start_packed(poll, launch, image, pending_signal, notices)
@@ -666,14 +627,21 @@ impl ChildSupervisor {
             .map(|kept| kept.state.clone())
             .collect();
         let mut cold = Vec::new();
-        for (group, listener) in &mut self.listeners {
-            let serving = self.group_serving.get(group).copied().unwrap_or(0) > 0;
+        for (name, listener) in &mut self.listeners {
+            if listener.socket.is_none() {
+                continue;
+            }
+            let group = Group {
+                name: name.to_string(),
+                incarnation: listener.incarnation,
+            };
+            let serving = self.group_serving.get(&group).copied().unwrap_or(0) > 0;
             if !serving && listener.readable() {
                 listener.reported = true;
                 if let Some(socket) = &mut listener.socket {
                     socket.disarm();
                 }
-                cold.push(group.clone());
+                cold.push(group);
             }
         }
         let mut replayed = Vec::new();
@@ -747,7 +715,7 @@ impl ChildSupervisor {
 
         for group in arrivals {
             let serving = self.group_serving_count(&group) > 0;
-            let arrived = self.listeners.get_mut(&group).is_some_and(|listener| {
+            let arrived = self.listener_mut(&group).is_some_and(|listener| {
                 if !listener.reported && !listener.retiring && !serving && listener.readable() {
                     listener.reported = true;
                     if let Some(socket) = &mut listener.socket {
@@ -913,7 +881,7 @@ impl ChildSupervisor {
         }
         let mut sample = false;
         if let Role::Serving(_) = child.role
-            && let Some(listener) = self.listeners.get_mut(&child.group)
+            && let Some(listener) = self.listener_mut(&child.group)
         {
             sample = listener.readable();
             listener.reported = sample;
@@ -947,8 +915,7 @@ impl ChildSupervisor {
 
     #[cfg(test)]
     pub(super) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
-        self.listeners
-            .get(group)
+        self.listener(group)
             .and_then(|l| l.socket.as_ref()?.listener.local_addr().ok())
     }
 

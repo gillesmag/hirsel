@@ -6,11 +6,11 @@ mod linux;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use darwin::*;
 #[cfg(target_os = "macos")]
-pub use darwin::{HOST_TARGET, link_sdk};
+pub use darwin::{HOST_TARGET, link_sdk, process_fd_count, process_resident_bytes};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use linux::*;
 #[cfg(target_os = "linux")]
-pub use linux::{HOST_TARGET, link_sdk};
+pub use linux::{HOST_TARGET, link_sdk, process_fd_count, process_resident_bytes};
 
 #[cfg(test)]
 pub(crate) const LINUX_LIVE_PROFILING: bool = cfg!(target_os = "linux");
