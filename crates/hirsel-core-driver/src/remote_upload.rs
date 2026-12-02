@@ -246,7 +246,10 @@ impl Remote {
             len += bytes;
         }
         let mut retained_bytes = 0;
-        for name in names(side.root(), super::super::collect::RECORDS) {
+        let Ok(keys) = side.record_keys() else {
+            return;
+        };
+        for name in keys {
             if let Ok(Some(payload)) = side.get(name) {
                 let bytes = payload.len() as u64;
                 if bytes > self.policy.record_bytes - retained_bytes {

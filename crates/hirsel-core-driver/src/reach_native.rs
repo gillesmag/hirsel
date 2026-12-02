@@ -72,9 +72,11 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             );
         }
         // The first build without a record, over the stored objects.
-        for (path, _) in reach_records(&options.cas) {
-            std::fs::remove_file(path).unwrap();
+        let store = Store::cas(&options.cas).unwrap();
+        for (key, _) in reach_records(&options.cas) {
+            store.forget(crate::store::kind::RECORD, key);
         }
+        drop(store);
         let (_, unrecorded, _) = reach_build(&product, &options);
         assert!(
             unrecorded == bytes,
@@ -312,13 +314,13 @@ fn reach_two_cores_release() {
             assert_eq!(built.compiled, 0, "core {n}: built before");
         }
         let mut units = 0;
-        for (path, key) in crate::store::collect::records(&options.cas) {
+        for key in store.record_keys().unwrap() {
             if store
                 .get(key)
                 .unwrap()
                 .is_some_and(|p| super::release::is_unit_record(&p))
             {
-                std::fs::remove_file(path).unwrap();
+                store.forget(crate::store::kind::RECORD, key);
                 units += 1;
             }
         }
@@ -450,15 +452,17 @@ fn release_part_alone_is_the_part_beside_other_misses() {
 
 include!("release_partition_native.rs");
 
-/// The reach records a native store holds: files named by an address whose
-/// checked record reads as one, with their payloads.
-fn reach_records(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+/// The reach records a native store holds: records whose checked payload
+/// reads as one, with their keys.
+fn reach_records(root: &Path) -> Vec<(ContentHash, Vec<u8>)> {
     let store = Store::cas(root).unwrap();
-    let mut records: Vec<_> = crate::store::collect::records(root)
+    let mut records: Vec<_> = store
+        .record_keys()
+        .unwrap()
         .into_iter()
-        .filter_map(|(path, key)| {
+        .filter_map(|key| {
             let record = store.get(key).ok()??;
-            crate::reach::Reach::read(record.clone()).map(|_| (path, record))
+            crate::reach::Reach::read(record.clone()).map(|_| (key, record))
         })
         .collect();
     records.sort();
@@ -468,11 +472,9 @@ fn reach_records(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 /// byte for byte.
 fn same_records(primed: &Path, fresh: &Path) -> bool {
     let primed = reach_records(primed);
-    reach_records(fresh).iter().all(|(path, bytes)| {
-        primed
-            .iter()
-            .any(|(p, b)| p.file_name() == path.file_name() && b == bytes)
-    })
+    reach_records(fresh)
+        .iter()
+        .all(|record| primed.contains(record))
 }
 const REACH_APP: &str = "fn get(x: u8) -> u8 { x + 1u8 }\nfn base() -> u8 { 5u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: get(base()))) }\n";
 
@@ -489,7 +491,19 @@ fn reach_damaged_record_walks_again() {
         let (_, first, _) = reach_build(&product, &options);
         let records = reach_records(&options.cas);
         assert_eq!(records.len(), 1, "{how:?}: one reach record");
-        damage(&records[0].0, how);
+        let store = Store::cas(&options.cas).unwrap();
+        assert!(store.damage(
+            crate::store::kind::RECORD,
+            records[0].0,
+            |bytes| match how {
+                Damage::Middle => {
+                    let at = bytes.len() / 2;
+                    bytes[at] ^= 1;
+                }
+                _ => bytes.truncate(bytes.len() / 2),
+            }
+        ));
+        drop(store);
         let (built, bytes, status) = reach_build(&product, &options);
         assert_eq!(status, Some(6), "{how:?}");
         assert!(bytes == first, "{how:?}: the first build's executable");

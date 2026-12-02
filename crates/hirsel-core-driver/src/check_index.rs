@@ -218,7 +218,7 @@ impl Publication {
         // Body records are already written, each as its body was checked
         // (`DefinitionProduct::publish_into`). A recheck after a damaged read
         // yields the same address and replaces the damaged bytes.
-        let mut writes: Vec<(ContentHash, Vec<u8>)> = Vec::new();
+        let mut writes: Vec<(ContentHash, crate::store::Framed)> = Vec::new();
         let mut files = Vec::with_capacity(self.files.len());
         for record in &self.files {
             let (hash, bytes) = Store::frame(&encode(record)?);
@@ -242,8 +242,8 @@ impl Publication {
         if changed {
             writes.push((root, bytes));
         }
-        for (hash, bytes) in &writes {
-            store.write_framed(*hash, bytes)?;
+        for (hash, framed) in writes {
+            store.write_framed(hash, framed)?;
         }
         // After the records they name.
         for (pointer, record) in &self.keyed {
@@ -258,7 +258,7 @@ impl Publication {
 fn children(
     rows: &[([u8; 32], DefPath, Row)],
     depth: usize,
-    writes: &mut Vec<(ContentHash, Vec<u8>)>,
+    writes: &mut Vec<(ContentHash, crate::store::Framed)>,
     prior: &ProgramIndex,
 ) -> io::Result<Vec<(u8, ContentHash)>> {
     let mut out = vec![];
@@ -305,13 +305,13 @@ pub(crate) fn forge(
         .into_iter()
         .map(|(n, rows)| {
             let (hash, bytes) = Store::frame(&encode(&Node::Leaf(rows)).unwrap());
-            store.write_framed(hash, &bytes).unwrap();
+            store.write_framed(hash, bytes).unwrap();
             (n, hash)
         })
         .collect();
     node.children.sort_unstable();
     let (root, bytes) = Store::frame(&encode(&node).unwrap());
-    store.write_framed(root, &bytes).unwrap();
+    store.write_framed(root, bytes).unwrap();
     store.select(SELECTION, root).unwrap();
 }
 

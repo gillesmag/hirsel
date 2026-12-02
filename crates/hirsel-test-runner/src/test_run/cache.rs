@@ -206,7 +206,7 @@ impl TestCache {
             .store
             .get_bounded(key, RECORD_LIMIT)
             .map_err(|_| Miss::Damaged)?
-            .ok_or_else(|| self.absent(key, Miss::Cold))?;
+            .ok_or(Miss::Cold)?;
         let record: Record = hirsel_core_driver::decode(&bytes).ok_or(Miss::Damaged)?;
         if record.schema != SCHEMA || record.key != key {
             return Err(Miss::Damaged);
@@ -237,7 +237,7 @@ impl TestCache {
             .store
             .get_bounded(blob.hash, blob.len)
             .map_err(|_| Miss::Damaged)?
-            .ok_or_else(|| self.absent(blob.hash, Miss::MissingEvidence))?;
+            .ok_or(Miss::MissingEvidence)?;
         if Blob::of(&bytes) != blob {
             return Err(Miss::Damaged);
         }
@@ -259,13 +259,6 @@ impl TestCache {
     pub(super) fn get(&self, key: ContentHash, observe: bool, coverage: bool) -> Option<Pass> {
         let _timing = hirsel_core_driver::meter::law_report::span("pass_cache");
         self.lookup(key, observe, coverage).ok()
-    }
-
-    fn absent(&self, key: ContentHash, missing: Miss) -> Miss {
-        match fs::symlink_metadata(self.store.path(key)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => missing,
-            _ => Miss::Damaged,
-        }
     }
 
     pub(super) fn lookup(

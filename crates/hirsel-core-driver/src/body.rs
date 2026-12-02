@@ -263,8 +263,8 @@ impl DefinitionProduct {
     /// drop the module it held: later reads decode it from the record, so
     /// checking a package never holds every checked body's module at once.
     pub(crate) fn publish_into(&mut self, store: &Store) -> io::Result<()> {
-        let bytes = self.frame()?;
-        store.write_framed(self.record, &bytes)?;
+        let framed = self.frame()?;
+        store.write_framed(self.record, framed)?;
         self.ir = std::sync::OnceLock::new();
         self.ir_source = Some(IrSource {
             store: store.clone(),
@@ -273,9 +273,9 @@ impl DefinitionProduct {
         Ok(())
     }
     /// The body record (`DiskCheck`): its head, then the serialization of
-    /// the module the emitter has, encoded once into the envelope, then the
-    /// module's debug rows. The module's hash is `ir_hash`.
-    fn frame(&mut self) -> io::Result<Vec<u8>> {
+    /// the module the emitter has, encoded once, then the module's debug
+    /// rows. The module's hash is `ir_hash`.
+    fn frame(&mut self) -> io::Result<crate::store::Framed> {
         let checked = DiskCheckRef::of(self)?;
         let mut head = encode(&checked)?;
         if !checked.columns.is_empty() {
@@ -387,7 +387,7 @@ impl DefinitionProduct {
             };
             return Err(io::Error::other(format!(
                 "the body record {} of `{}` is damaged behind its head; it is removed, and {next}",
-                source.store.path(self.record).display(),
+                source.store.describe(self.record),
                 self.definition
             )));
         };

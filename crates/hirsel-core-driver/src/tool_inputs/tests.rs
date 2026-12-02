@@ -449,16 +449,12 @@ fn a_rematerialised_toolchain_file_is_read_once() {
     assert_eq!(READS.get(), 4, "cc, linker, CRT and runtime, once each");
     CLOCK.set(Some(1 + WINDOW));
     assert_eq!(driver_toolchain(&cc, target, &runtime).unwrap().0, identity);
-    let manifest_path = recipes()
-        .unwrap()
-        .path(toolchain_key(target, &capture_key(&cc)).unwrap());
-    let written = std::fs::metadata(&manifest_path).unwrap().ino();
+    crate::store::WRITES.take();
     READS.set(0);
     assert_eq!(driver_toolchain(&cc, target, &runtime).unwrap().0, identity);
     assert_eq!(READS.get(), 0, "settled toolchain files are not read again");
-    assert_eq!(
-        std::fs::metadata(&manifest_path).unwrap().ino(),
-        written,
+    assert!(
+        crate::store::WRITES.take().is_empty(),
         "an unchanged toolchain record is not rewritten"
     );
     CLOCK.set(None);

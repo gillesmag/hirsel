@@ -27,7 +27,14 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     let store_root = fixture.path("timing-store");
     let store = Store::new(&store_root).unwrap();
     let slow = hirsel_core_ids::ContentHash([0; 32]);
-    let fifo = store.path(slow);
+    // A miss lists the store's pack directory again, opening each pack it
+    // does not hold. A FIFO named as a pack holds that open until a writer
+    // opens it, then reads as no pack. The first miss lists before the FIFO
+    // exists, so each timed miss opens it exactly once.
+    assert_eq!(store.get(slow).unwrap(), None);
+    let generation = store_root.join("packs/g0");
+    std::fs::create_dir_all(&generation).unwrap();
+    let fifo = generation.join(format!("{}.hpack", "0".repeat(32)));
     let fifo_name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
     // SAFETY: the name is an owned, NUL-terminated path in the test directory.
     assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
@@ -56,19 +63,26 @@ fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
     let slow_reads: Vec<_> = (0..32)
         .map(|_| {
             std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    // Opening the writer waits for the reader. Until this
-                    // writer closes, the reader cannot return its miss.
-                    let _writer = OpenOptions::new().write(true).open(&fifo).unwrap();
+                let (go, started) = std::sync::mpsc::channel();
+                let fifo = &fifo;
+                scope.spawn(move || {
+                    // The reader's open waits for a writer, so the miss
+                    // cannot return before this sleep, which starts after
+                    // the read's start time is taken.
+                    started.recv().unwrap();
                     std::thread::sleep(delay);
+                    OpenOptions::new().write(true).open(&fifo).unwrap();
                 });
                 let start = now();
+                go.send(()).unwrap();
                 assert_eq!(store.get(slow).unwrap(), None);
                 start..=now()
             })
         })
         .collect();
     drop(phase);
+    // The store's last handle commits, and a commit lists the packs again.
+    std::fs::remove_file(&fifo).unwrap();
 
     let rows: Vec<serde_json::Value> = std::fs::read_to_string(report)
         .unwrap()

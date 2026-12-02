@@ -204,7 +204,7 @@ impl Store {
     ) -> io::Result<Option<Signed>> {
         for builder in listed {
             let path = self.signed_path(builder.id, key);
-            if let Some(bytes) = self.read_whole(&path, true, None, Some(limit))?
+            if let Some(bytes) = read_at_most(&path, limit).map_err(|e| self.failed(&path, e))?
                 && let Some(signed) = verify(&bytes, kind, key, listed)
             {
                 return Ok(Some(signed));
@@ -224,7 +224,26 @@ impl Store {
         let Some(signed) = verify(bytes, kind, key, listed) else {
             return Ok(None);
         };
-        self.publish(&self.signed_path(signed.signer, key), "record", [bytes])?;
+        let path = self.signed_path(signed.signer, key);
+        self.publish_to(|file| {
+            use std::io::Write;
+            file.write_all(bytes)?;
+            Ok((path, ()))
+        })?;
         Ok(Some(signed))
     }
+}
+
+/// The file at `path` when it holds at most `limit` bytes; `None` when it is
+/// missing or longer.
+fn read_at_most(path: &std::path::Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }

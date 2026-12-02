@@ -87,6 +87,8 @@ pub(super) mod fleet_cli;
 pub(super) mod store_cli;
 
 pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) -> i32 {
+    // A failed request keeps the cache entries it did produce.
+    let _ = hirsel_core_driver::store::commit_all();
     if let Some(damage) = error
         .downcast_ref::<std::io::Error>()
         .and_then(std::io::Error::get_ref)
@@ -157,6 +159,10 @@ pub(super) fn conclude_with_remote(
     remote: Option<&hirsel_core_driver::store::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     hirsel_core_driver::meter::trace::finish_code_reads();
+    // A request's cache entries are committed before it answers or exits:
+    // `process::exit` drops no store. A cache that fails to commit is a
+    // later miss, never a wrong answer.
+    let _ = hirsel_core_driver::store::commit_all();
     let finish_uploads = || {
         if let Some(remote) = remote {
             remote.finish_uploads();

@@ -63,7 +63,7 @@ fn reach_flipped_section_byte_is_a_miss() {
     let options = native_options(Backend::Cranelift, dir.path());
     let product = record_check(REACH_APP, &core, dir.path(), "store");
     let (_, first, _) = reach_build(&product, &options);
-    let [(path, record)] = &reach_records(&options.cas)[..] else {
+    let [(key, record)] = &reach_records(&options.cas)[..] else {
         panic!("one reach record");
     };
     let sections = crate::reach::Reach::read(record.clone())
@@ -74,9 +74,9 @@ fn reach_flipped_section_byte_is_a_miss() {
             0 => crate::reach::HEAD_SECTIONS + i * 8 + 4,
             _ => offset + len / 2,
         };
-        let mut file = std::fs::read(path).unwrap();
-        file[crate::store::HEADER + at] ^= 0x10;
-        std::fs::write(path, &file).unwrap();
+        let store = Store::cas(&options.cas).unwrap();
+        assert!(store.damage(crate::store::kind::RECORD, *key, |b| b[at] ^= 0x10));
+        drop(store);
         let (built, bytes, status) = reach_build(&product, &options);
         assert_eq!(status, Some(6), "section {i}");
         assert!(bytes == first, "section {i}: the first build's executable");
@@ -85,7 +85,7 @@ fn reach_flipped_section_byte_is_a_miss() {
             "section {i}: the flipped record is not used"
         );
         assert!(
-            reach_records(&options.cas) == [(path.clone(), record.clone())],
+            reach_records(&options.cas) == [(*key, record.clone())],
             "section {i}: the record afresh"
         );
     }

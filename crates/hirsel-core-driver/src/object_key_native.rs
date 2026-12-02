@@ -389,7 +389,7 @@ fn a_body_record_with_another_module_part_misses_its_object() {
             .to_vec();
         let (forged, part, bytes) = Store::frame_body(&head, &other, &rows);
         assert_ne!(part, check(SHAPE, "store").definitions[&path].ir_hash());
-        store.write_framed(forged, &bytes).unwrap();
+        store.write_framed(forged, bytes).unwrap();
         check_index::forge(&store, |_, leaves| {
             for (_, rows) in leaves {
                 for (p, row) in rows {

@@ -978,11 +978,13 @@ mod open_tests {
         )
         .unwrap();
         assert_eq!(encode(&root).unwrap().len(), 160);
-        std::fs::write(
-            product.image.store.path(root.directory),
-            b"damaged unused directory",
-        )
-        .unwrap();
+        assert!(
+            product
+                .image
+                .store
+                .damage(crate::store::kind::RECORD, root.directory, |b| *b =
+                    b"damaged unused directory".to_vec())
+        );
         let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &root_path)
             .unwrap()
             .unwrap();

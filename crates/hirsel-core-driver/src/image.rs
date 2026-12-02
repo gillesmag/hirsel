@@ -314,11 +314,7 @@ pub struct CoreImage {
 }
 impl CoreImage {
     pub fn store_root(&self) -> PathBuf {
-        self.store
-            .path(ContentHash::default())
-            .parent()
-            .unwrap()
-            .to_owned()
+        self.store.root().to_owned()
     }
     /// O(1) in the package size: one selection and a fixed-size root.
     pub fn open(
@@ -626,7 +622,7 @@ impl CoreImage {
     fn body_miss(&self, record: ContentHash) -> io::Error {
         io::Error::other(format!(
             "core image cache miss: the body record {} is missing or damaged; rebuild the image",
-            self.store.path(record).display()
+            self.store.describe(record)
         ))
     }
 }
@@ -839,6 +835,8 @@ impl Driver {
         })?)?;
         indexed.publish(identity, sections, pages);
         store.select("image-root", identity)?;
+        // An image is a product: its packs are on disk before it is named.
+        store.commit()?;
         let image = Arc::new(CoreImage {
             store,
             identity,

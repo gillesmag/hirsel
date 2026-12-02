@@ -145,7 +145,7 @@ fn image_definition_requires_available_source() {
     let row = store
         .put(&hirsel_core_driver::encode(&text).unwrap())
         .unwrap();
-    fs::remove_file(store.path(row)).unwrap();
+    store.forget_record(row);
     let snapshot = build();
     assert!(
         snapshot

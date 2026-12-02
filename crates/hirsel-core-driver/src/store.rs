@@ -1,26 +1,27 @@
-//! Content-addressed records in one envelope, committed by atomic rename.
-//! Disk bytes are external input; a damaged record is a cache miss.
+//! Content-addressed records, kept as entries of a store's packs
+//! (`packs`, `hpack`) under `<root>/packs`. Disk bytes are external input;
+//! a damaged entry is a cache miss.
 //!
-//! A flat store (`Store::new`) keeps each file under its hex name in its
-//! root. A content store (`Store::cas`, the per-user compiler cache and an
-//! image's library objects) keeps records under `keys/<key>` and blobs under
-//! `o/<sha256>`, each in a two-hex shard: a record maps a key its caller
-//! derives to the blobs it names, and a blob is named by the SHA-256 of its
-//! own bytes, so equal bytes are stored once whichever key made them.
+//! An entry is named by its kind (`kind`) and a 32-byte key: a record's
+//! key is the digest of its payload or one its caller derives from the
+//! payload's inputs; a body is a head entry and an IR entry under the
+//! body's address; a selection is the address selected under a name's
+//! digest. Every entry carries its origin, the principal whose mapping it
+//! is: this machine's are `LOCAL`, and a reader takes no other.
 //!
-//! Every byte a read uses is covered by an xxh3-64 checksum it verifies:
-//! records and selections carry theirs in the frame, a blob's sits beside
-//! its name in the record that names it (`Bare`). SHA-256 is computed once,
-//! at write, only to name content; keyed records hash no bytes to be named.
-//! Every frame carries its origin, the principal whose mapping it is: this
-//! machine's are all zeros, and a reader takes no other. Nothing is synced: a torn,
-//! short, zero-filled or missing file after a power loss fails its check or
-//! is absent, so it is a miss and is rebuilt.
+//! A content store (`Store::cas`, the per-user compiler cache and an
+//! image's library objects) also keeps blobs under `o/<sha256>`, in a
+//! two-hex shard: a blob is named by the SHA-256 of its own bytes, so equal
+//! bytes are stored once whichever key made them, and its xxh3-64 read check
+//! sits beside its name in the record that names it (`Bare`).
+//!
+//! A cache's packs are vouched for by the user's store key, a product's by
+//! the public product key (`Trust`). What a process puts is held and
+//! committed as one pack (`Shared`); nothing is synced, so a pack torn by a
+//! power loss fails its Mac and is a miss.
 use hirsel_core_ids::{ContentHash, encoding};
-use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::hash::Hasher;
-use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
+use std::io::{self, IoSlice, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -102,35 +103,33 @@ pub(crate) fn write_bounded(out: &mut impl Write, parts: &[&[u8]]) -> io::Result
     }
 }
 
-const MAGIC: &[u8; 8] = b"HCORE\0\0\0";
-/// A body record's envelope: `BODY_MAGIC VERSION head_len ir_len head ir_hash
-/// ir prefix_check ir_check address`. The IR part is the module and then its
-/// debug rows. The address names everything before the IR part, and `ir_hash`
-/// names the module alone; a head read checks the prefix alone, a full read
-/// checks both parts.
-const BODY_MAGIC: &[u8; 8] = b"HBODY\0\0\0";
-/// `BODY_MAGIC`, `VERSION` and the two lengths.
-const BODY_HEADER: usize = 28;
+/// The domain of a record's address: its payload, framed as one part.
+const RECORD: &str = "hirsel.store-record.v1";
+/// The domain of a body's address: its head and its module's hash.
+const BODY: &str = "hirsel.store-body.v1";
+/// The domain of a selection's key: its name.
+const SELECTION: &str = "hirsel.store-selection.v1";
 /// The domain of a core module's hash: exactly its canonical serialization,
-/// framed as one part. A body record's IR part is hashed by it, and so is a
-/// module no record carries.
+/// framed as one part. A body's IR entry starts with it, and a module no
+/// body carries is hashed by it too.
 const IR: &str = "hirsel.core-ir.v1";
-// Every frame carries its origin; object records name content-addressed blobs;
-// a body head carries the body's authority links and whether it imports views.
-pub(crate) const VERSION: u32 = 49;
-/// `MAGIC`, `VERSION` and the frame's origin.
-pub(crate) const HEADER: usize = 44;
-/// The origin of a mapping this machine made. A record signed by another
-/// builder carries that builder's key id and lives apart from these
-/// (`signed`): a store reads only frames of its own origin.
-const LOCAL: [u8; 32] = [0; 32];
-/// The payload length, the checksum of everything before it, and the address.
-const TRAILER: usize = 48;
-/// A body's two checksums and its address.
-const BODY_TRAILER: usize = 48;
-/// A selection's fixed part: the selected address and the checksum of the
-/// address and the selection's name, which the file holds between them.
-const SELECTION: usize = 40;
+/// The format of what the store's entries hold, which a signed record names
+/// (`signed`).
+pub(crate) const VERSION: u32 = 50;
+/// A store's packs, beside its blobs and temporaries.
+const PACKS: &str = "packs";
+
+/// The kinds of a store's entries.
+pub(crate) mod kind {
+    /// A record: a payload under a key or its own address.
+    pub(crate) const RECORD: u8 = 1;
+    /// A body's head and its module's hash, under the body's address.
+    pub(crate) const HEAD: u8 = 2;
+    /// A body's module and debug rows, under the body's address.
+    pub(crate) const IR: u8 = 3;
+    /// A selection: the address selected under a name.
+    pub(crate) const SELECTION: u8 = 4;
+}
 /// Temporaries, beside the records on the same filesystem (`Store::new`).
 const TMP: &str = "tmp";
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -228,62 +227,49 @@ impl Record {
         archive.get(start..start.checked_add(len)?)
     }
 }
-/// A verified body record: its whole file and the range of its IR. The
-/// head is read by `Store::get_body_head`.
+/// An entry's bytes, read from a store's packs or its package check's
+/// spool.
+pub(crate) type Entry = packs::Entry;
+
+/// A body record read back whole: its IR entry and the module's hash its
+/// head carries. The head is read by `Store::get_body_head`.
 pub(crate) struct Body {
-    bytes: Vec<u8>,
-    ir: std::ops::Range<usize>,
+    ir: Entry,
     pub ir_hash: ContentHash,
 }
 impl Body {
-    fn split(
-        bytes: Vec<u8>,
-        key: ContentHash,
-        image: Option<&crate::meter::ImageRead>,
-    ) -> Option<Self> {
-        let size = bytes.len();
-        if size < BODY_HEADER || &bytes[..8] != BODY_MAGIC || bytes[8..12] != VERSION.to_le_bytes()
-        {
-            return None;
-        }
-        let length = |at: usize| {
-            usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).ok()
-        };
-        let (head_len, ir_len) = (length(12)?, length(20)?);
-        let hash_at = BODY_HEADER.checked_add(head_len)?;
-        let ir_at = hash_at.checked_add(32)?;
-        let end = ir_at.checked_add(ir_len)?;
-        if end.checked_add(BODY_TRAILER)? != size || bytes[end + 16..] != key.0 {
-            return None;
-        }
-        let check = |at: usize, part: &[u8]| {
-            let sum = || checksum(part);
-            word(&bytes, at) == image.map_or_else(sum, |image| image.digest(part.len(), sum))
-        };
-        if !check(end, &bytes[..ir_at]) || !check(end + 8, &bytes[ir_at..end]) {
-            return None;
-        }
-        let ir_hash = ContentHash(bytes[hash_at..ir_at].try_into().unwrap());
-        Some(Self {
-            bytes,
-            ir: ir_at..end,
-            ir_hash,
-        })
-    }
+    /// The module and then its debug rows.
     pub fn ir(&self) -> &[u8] {
-        &self.bytes[self.ir.clone()]
+        self.ir.as_ref()
     }
 }
-/// A body record's head, read without its IR (`Store::get_body_head`).
+/// A body record's head, read without its IR (`Store::get_body_head`): the
+/// head entry, which ends with the module's hash.
 pub(crate) struct Head {
-    bytes: Vec<u8>,
-    head: std::ops::Range<usize>,
+    entry: Entry,
     pub ir_hash: ContentHash,
 }
 impl Head {
-    pub fn head(&self) -> &[u8] {
-        &self.bytes[self.head.clone()]
+    fn of(entry: Entry) -> Option<Self> {
+        let at = entry.as_ref().len().checked_sub(32)?;
+        let ir_hash = ContentHash(entry.as_ref()[at..].try_into().unwrap());
+        Some(Self { entry, ir_hash })
     }
+    pub fn head(&self) -> &[u8] {
+        let bytes = self.entry.as_ref();
+        &bytes[..bytes.len() - 32]
+    }
+}
+/// What `Store::frame` and `Store::frame_body` make of a record, for
+/// `Store::write_framed`.
+pub(crate) enum Framed {
+    Record(Vec<u8>),
+    /// A body's head entry (the head and the module's hash) and its IR
+    /// entry (the module and its debug rows).
+    Body {
+        head: Vec<u8>,
+        ir: Vec<u8>,
+    },
 }
 pub(crate) struct ArchiveWriter {
     // The binary output arena is appended once and written as one request batch.
@@ -312,16 +298,96 @@ impl ArchiveWriter {
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
+    /// A package check's request-local spool, which takes every entry in
+    /// place of packs.
     records: Option<Arc<check_records::Records>>,
+    /// The store's own packs (`Shared`); `None` with a spool.
+    own: Option<Arc<Shared>>,
     image: bool,
     /// A content store's collection handle (`collect`); `None` for a flat one.
     cas: Option<collect::Cas>,
     /// The read-only layer reads try first (`layer`): an image's shipped
-    /// objects.
-    shipped: Option<Arc<Path>>,
-    /// The principal whose mappings this store's frames carry: `LOCAL`, or
+    /// objects' directory, and its packs.
+    shipped: Option<(Arc<Path>, Arc<Shared>)>,
+    /// The principal whose mappings this store's entries carry: `LOCAL`, or
     /// the key id of the builder a std side was received from.
     origin: [u8; 32],
+}
+
+/// Whose key vouches for a store's packs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Trust {
+    /// A cache: the user's store key, which no copy of the cache carries.
+    Cache,
+    /// A product, made to be copied and installed: the public product key,
+    /// so its trust is its filesystem's (`hpack::Key::product`).
+    Product,
+}
+
+type OpenPacks = rustc_hash::FxHashMap<(PathBuf, Trust), std::sync::Weak<Shared>>;
+
+/// One pack directory as this process uses it: every handle on the
+/// directory shares it, so an entry one handle puts is one every other
+/// reads. What was put is committed as one pack when the last handle drops
+/// (or at `Store::commit`).
+struct Shared {
+    root: PathBuf,
+    trust: Trust,
+    capacity: u64,
+    packs: std::sync::Mutex<Option<packs::Packs>>,
+}
+
+impl Shared {
+    /// The pack directory `root`, shared with every handle on it open in
+    /// this process.
+    fn of(root: PathBuf, trust: Trust, capacity: u64) -> Arc<Self> {
+        let mut open = Self::open().lock().unwrap();
+        let at = (root, trust);
+        if let Some(shared) = open.get(&at).and_then(std::sync::Weak::upgrade) {
+            return shared;
+        }
+        open.retain(|_, shared| shared.strong_count() > 0);
+        let shared = Arc::new(Self {
+            root: at.0.clone(),
+            trust,
+            capacity,
+            packs: Default::default(),
+        });
+        open.insert(at, Arc::downgrade(&shared));
+        shared
+    }
+
+    /// Every pack directory open in this process, by root and trust.
+    fn open() -> &'static std::sync::Mutex<OpenPacks> {
+        static OPEN: std::sync::LazyLock<std::sync::Mutex<OpenPacks>> =
+            std::sync::LazyLock::new(Default::default);
+        &OPEN
+    }
+
+    fn with<T>(&self, use_packs: impl FnOnce(&mut packs::Packs) -> io::Result<T>) -> io::Result<T> {
+        let mut packs = self.packs.lock().unwrap();
+        let packs = match &mut *packs {
+            Some(packs) => packs,
+            None => {
+                let key = match self.trust {
+                    Trust::Cache => hpack::Key::user()?,
+                    Trust::Product => hpack::Key::product(),
+                };
+                packs.insert(packs::Packs::new(self.root.clone(), key, self.capacity))
+            }
+        };
+        use_packs(packs).map_err(|error| store_io::failed(&self.root, &self.root, error))
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // A cache's commit is best effort; a product's writer commits
+        // (`Store::commit`) and sees its error.
+        if let Some(packs) = self.packs.get_mut().unwrap() {
+            let _ = packs.commit();
+        }
+    }
 }
 
 pub fn default_path(directory: &Path) -> PathBuf {
@@ -390,31 +456,48 @@ impl Drop for Scratch {
     }
 }
 impl Store {
+    /// The flat store at `root`, a product's (`Trust::Product`).
     pub fn new(root: &Path) -> io::Result<Self> {
-        let store = Self::flat(root, None);
+        Self::open(root, Trust::Product)
+    }
+
+    fn open(root: &Path, trust: Trust) -> io::Result<Self> {
+        let store = Self::flat(root, None, trust);
         fs::create_dir_all(root).map_err(|e| store.failed(root, e))?;
         store.sweep()?;
         Ok(store)
     }
 
-    fn flat(root: &Path, records: Option<Arc<check_records::Records>>) -> Self {
+    fn flat(root: &Path, records: Option<Arc<check_records::Records>>, trust: Trust) -> Self {
+        let capacity = match trust {
+            Trust::Cache => packs::CAPACITY,
+            // A product holds what it ships: it never flips a generation away.
+            Trust::Product => u64::MAX,
+        };
         Self {
             root: root.to_owned(),
+            own: records
+                .is_none()
+                .then(|| Shared::of(root.join(PACKS), trust, capacity)),
             records,
             image: false,
             cas: None,
             shipped: None,
-            origin: LOCAL,
+            origin: hpack::LOCAL,
         }
     }
 
     /// Open a flat record directory without creating it.
     pub fn flat_reader(root: &Path) -> Self {
-        Self::flat(root, None)
+        Self::flat(root, None, Trust::Product)
     }
 
     pub(super) fn for_package_check() -> Self {
-        Self::flat(Path::new(""), Some(Arc::new(check_records::Records::new())))
+        Self::flat(
+            Path::new(""),
+            Some(Arc::new(check_records::Records::new())),
+            Trust::Product,
+        )
     }
     pub(crate) fn image(root: &Path) -> io::Result<Self> {
         let mut store = Self::new(root)?;
@@ -523,31 +606,6 @@ impl Store {
             self.locked(|path| fs::create_dir(path), |path, ()| File::open(path))?;
         Ok(Scratch { path, _lock: lock })
     }
-    /// Write the byte slices to a temporary and rename it to `path`. Nothing is
-    /// synced (module documentation).
-    fn publish<const N: usize>(
-        &self,
-        path: &Path,
-        kind: &str,
-        parts: [&[u8]; N],
-    ) -> io::Result<()> {
-        let _timing = crate::meter::law_report::store_write();
-        if let Some(records) = &self.records {
-            return records.write(path, &parts);
-        }
-        if self.cas.is_none() && check_records::identical(path, &parts) {
-            return Ok(());
-        }
-        self.publish_to(|file| {
-            write_bounded(file, &parts)?;
-            Ok((path, ()))
-        })?;
-        if let Some(cas) = &self.cas {
-            cas.wrote(parts.iter().map(|part| part.len()).sum());
-        }
-        wrote(kind);
-        Ok(())
-    }
     /// Write a cache file to a locked temporary. The writer names the
     /// destination after it has written the payload.
     pub(crate) fn publish_to<P: AsRef<Path>, T>(
@@ -584,20 +642,74 @@ impl Store {
     }
     /// Whether `path` names a file of this store.
     pub(crate) fn holds(&self, path: &Path) -> bool {
-        path.starts_with(&self.root) || self.shipped.as_ref().is_some_and(|s| path.starts_with(s))
+        path.starts_with(&self.root)
+            || self
+                .shipped
+                .as_ref()
+                .is_some_and(|(shipped, _)| path.starts_with(shipped))
     }
-    /// The record under `key`: `keys/<shard>/<rest>` in a content store, the
-    /// hex name in a flat one.
-    pub fn path(&self, key: ContentHash) -> PathBuf {
-        self.named(collect::RECORDS, key)
+    /// Commit what this store's process put into its packs (`Shared`): a
+    /// product's writer does before it names what it wrote.
+    pub(crate) fn commit(&self) -> io::Result<()> {
+        match &self.own {
+            Some(own) => own.with(packs::Packs::commit),
+            None => Ok(()),
+        }
     }
-    /// Copy the record under `key` from `from`, if `from` holds it.
+    /// The `kind` entry under `key` of this store's origin: the shipped
+    /// layer's, else its own.
+    fn entry(&self, kind: u8, key: ContentHash) -> io::Result<Option<Entry>> {
+        if let Some(records) = &self.records {
+            return Ok(records.read((kind, key.0))?.map(Entry::Pending));
+        }
+        let layers = self.shipped.iter().map(|(_, shipped)| shipped);
+        for shared in layers.chain(&self.own) {
+            if let Some(entry) = shared.with(|packs| packs.get((kind, key.0), self.origin))? {
+                crate::meter::count(crate::meter::Count::FilesOpened, 1);
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    }
+    /// Put `bytes` as the `of` entry under `key`, replacing any.
+    fn put_entry(&self, of: u8, key: ContentHash, bytes: Arc<[u8]>) -> io::Result<()> {
+        let _timing = crate::meter::law_report::store_write();
+        if let Some(records) = &self.records {
+            return records.write((of, key.0), bytes);
+        }
+        #[cfg(test)]
+        if crashed(&self.root) {
+            return Err(io::Error::other("the test writer crashed"));
+        }
+        let own = self.own.as_ref().expect("a store with packs");
+        own.with(|packs| packs.put((of, key.0), self.origin, bytes))?;
+        // A body is one record: its head entry counts it.
+        match of {
+            kind::SELECTION => wrote("selection"),
+            kind::IR => {}
+            _ => wrote("record"),
+        }
+        Ok(())
+    }
+    /// The keys of every record this store holds of its origin.
+    pub(crate) fn record_keys(&self) -> io::Result<Vec<ContentHash>> {
+        let Some(own) = &self.own else {
+            return Ok(Vec::new());
+        };
+        let names = own.with(|packs| packs.names(kind::RECORD, self.origin))?;
+        Ok(names.into_iter().map(ContentHash).collect())
+    }
+    /// Where the record under `key` lives, for a message.
+    pub fn describe(&self, key: ContentHash) -> String {
+        format!("{} record {key}", self.root.join(PACKS).display())
+    }
+    /// Copy the record under `key` from `from`, if `from` holds it: a body's
+    /// head and IR, or a plain record.
     pub(crate) fn adopt(&self, from: &Store, key: ContentHash) -> io::Result<()> {
-        let (record, to) = (from.path(key), self.path(key));
-        if record.exists() {
-            let at = |e| self.failed(&to, e);
-            fs::create_dir_all(to.parent().unwrap()).map_err(at)?;
-            fs::copy(&record, &to).map_err(at)?;
+        for kind in [kind::RECORD, kind::HEAD, kind::IR] {
+            if let Some(entry) = from.entry(kind, key)? {
+                self.put_entry(kind, key, Arc::from(entry.as_ref()))?;
+            }
         }
         Ok(())
     }
@@ -614,14 +726,12 @@ impl Store {
             hex[i * 2 + 1] = HEX[(byte & 15) as usize];
         }
         let hex = std::str::from_utf8(&hex).expect("hex digits are ASCII");
-        if self.cas.is_some() {
-            self.root.join(directory).join(&hex[..2]).join(&hex[2..])
-        } else {
-            self.root.join(hex)
-        }
+        self.root.join(directory).join(&hex[..2]).join(&hex[2..])
     }
     pub fn put(&self, bytes: &[u8]) -> io::Result<ContentHash> {
-        self.archive(|writer| writer.write_all(bytes))
+        let (hash, framed) = Self::frame(bytes);
+        self.write_framed(hash, framed)?;
+        Ok(hash)
     }
     pub(crate) fn archive(
         &self,
@@ -629,25 +739,20 @@ impl Store {
     ) -> io::Result<ContentHash> {
         let mut writer = ArchiveWriter { buffer: Vec::new() };
         emit(&mut writer)?;
-        let (hash, bytes) = Self::frame(&writer.buffer);
-        self.write_framed(hash, &bytes)?;
+        let (hash, framed) = Self::frame_owned(writer.buffer);
+        self.write_framed(hash, framed)?;
         Ok(hash)
     }
-    /// The envelope of one payload and its address: the digest of the header,
-    /// payload and length bytes, computed once while framing.
-    pub(crate) fn frame(payload: &[u8]) -> (ContentHash, Vec<u8>) {
-        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
-        bytes.extend_from_slice(&header(LOCAL));
-        bytes.extend_from_slice(payload);
-        hirsel_core_front::cost_scope!("non-check", "archive write and digest");
-        bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-        let hash = ContentHash(Sha256::digest(&bytes).into());
-        let check = checksum(&bytes);
-        bytes.extend_from_slice(&check.to_le_bytes());
-        bytes.extend_from_slice(&hash.0);
-        (hash, bytes)
+    /// A record of one payload and its address, the payload's digest.
+    pub(crate) fn frame(payload: &[u8]) -> (ContentHash, Framed) {
+        Self::frame_owned(payload.to_vec())
     }
-    /// This store with its frames carrying `origin` (`signed`).
+    fn frame_owned(payload: Vec<u8>) -> (ContentHash, Framed) {
+        hirsel_core_front::cost_scope!("non-check", "archive write and digest");
+        let hash = ContentHash::of_parts(RECORD, [&payload[..]]);
+        (hash, Framed::Record(payload))
+    }
+    /// This store with its entries carrying `origin` (`signed`).
     pub(crate) fn origin(mut self, origin: ContentHash) -> Self {
         self.origin = origin.0;
         self
@@ -658,239 +763,223 @@ impl Store {
         ContentHash::of_parts(IR, [ir])
     }
     /// A body record: `head`, then the encoded module `ir` and its encoded
-    /// debug rows. Returns its address, the module's hash and the envelope.
+    /// debug rows. Returns its address, the module's hash and the entries.
+    /// The address covers the head and the module's hash, never the IR, so
+    /// a body's head names it whatever debug rows ride with its module.
     pub(crate) fn frame_body(
         head: &[u8],
         ir: &[u8],
         rows: &[u8],
-    ) -> (ContentHash, ContentHash, Vec<u8>) {
-        let size = BODY_HEADER + head.len() + 32 + ir.len() + rows.len() + BODY_TRAILER;
-        let mut bytes = Vec::with_capacity(size);
-        bytes.extend_from_slice(BODY_MAGIC);
-        bytes.extend_from_slice(&VERSION.to_le_bytes());
-        bytes.extend_from_slice(&(head.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(head);
-        let hash_at = bytes.len();
-        bytes.extend_from_slice(&[0; 32]);
-        let ir_at = bytes.len();
-        bytes.extend_from_slice(ir);
-        let ir_hash = Self::ir_hash(&bytes[ir_at..]);
-        bytes.extend_from_slice(rows);
-        let ir_len = (bytes.len() - ir_at) as u64;
-        bytes[20..28].copy_from_slice(&ir_len.to_le_bytes());
-        bytes[hash_at..ir_at].copy_from_slice(&ir_hash.0);
+    ) -> (ContentHash, ContentHash, Framed) {
+        let ir_hash = Self::ir_hash(ir);
+        let mut head_entry = Vec::with_capacity(head.len() + 32);
+        head_entry.extend_from_slice(head);
+        head_entry.extend_from_slice(&ir_hash.0);
         hirsel_core_front::cost_scope!("non-check", "archive write and digest");
-        let address = ContentHash(Sha256::digest(&bytes[..ir_at]).into());
-        let checks = [checksum(&bytes[..ir_at]), checksum(&bytes[ir_at..])];
-        for check in checks {
-            bytes.extend_from_slice(&check.to_le_bytes());
-        }
-        bytes.extend_from_slice(&address.0);
-        (address, ir_hash, bytes)
+        let address = ContentHash::of_parts(BODY, [&head_entry[..]]);
+        let mut ir_entry = Vec::with_capacity(ir.len() + rows.len());
+        ir_entry.extend_from_slice(ir);
+        ir_entry.extend_from_slice(rows);
+        (
+            address,
+            ir_hash,
+            Framed::Body {
+                head: head_entry,
+                ir: ir_entry,
+            },
+        )
     }
-    /// A body record read back under its address. Nothing escapes until both
-    /// its checksums check; a short, long, foreign or damaged file is `None`.
+    /// A body record read back under its address: its IR entry and the
+    /// module's hash its head entry carries. Either missing or damaged is
+    /// `None`.
     pub(crate) fn get_body(&self, key: ContentHash) -> io::Result<Option<Body>> {
         crate::meter::count(crate::meter::Count::BodyRecordsRead, 1);
         crate::meter::law_report::store_read(|| {
             let image = crate::meter::ImageRead::start(self.image);
-            let Some(bytes) = self.read_whole(&self.path(key), true, image.as_ref(), None)? else {
+            let Some(head) = self.get_body_head(key)? else {
                 return Ok(None);
             };
-            if self.image {
-                crate::meter::count(crate::meter::Count::ImageBodyBytes, bytes.len() as u64);
+            let Some(ir) = self.entry(kind::IR, key)? else {
+                return Ok(None);
+            };
+            if let Some(image) = &image {
+                image.opened();
+                image.bytes(ir.as_ref().len());
             }
-            Ok(Body::split(bytes, key, image.as_ref()))
+            if self.image {
+                crate::meter::count(
+                    crate::meter::Count::ImageBodyBytes,
+                    ir.as_ref().len() as u64,
+                );
+            }
+            Ok(Some(Body {
+                ir,
+                ir_hash: head.ir_hash,
+            }))
         })
     }
-    /// Remove a record whose IR failed its check behind a valid head, so the
-    /// next request misses it and checks the body again.
+    /// Retire a body whose IR failed its check behind a valid head, so the
+    /// next request misses it and checks the body again: pack entries are
+    /// never rewritten in place, so an empty head, which no read takes,
+    /// replaces its head.
     pub(crate) fn remove_damaged(&self, key: ContentHash) -> io::Result<()> {
         if let Some(records) = &self.records {
-            records.remove(&self.path(key));
-        } else if let Err(error) = fs::remove_file(self.path(key))
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            return Err(self.failed(&self.path(key), error));
+            records.remove((kind::HEAD, key.0));
+        } else {
+            self.put_entry(kind::HEAD, key, Arc::from(&[][..]))?;
         }
         DAMAGED_BODIES.fetch_add(1, Ordering::Release);
         Ok(())
     }
-    /// The whole file at `path`; `own` when it is this store's to touch.
-    fn read_whole(
-        &self,
-        path: &Path,
-        own: bool,
-        image: Option<&crate::meter::ImageRead>,
-        limit: Option<u64>,
-    ) -> io::Result<Option<Vec<u8>>> {
-        if let Some(records) = &self.records {
-            return records.read(path, limit);
+    /// Put one framed record under its address.
+    pub(crate) fn write_framed(&self, hash: ContentHash, framed: Framed) -> io::Result<()> {
+        match framed {
+            Framed::Record(payload) => self.put_entry(kind::RECORD, hash, Arc::from(payload)),
+            Framed::Body { head, ir } => {
+                self.put_entry(kind::IR, hash, Arc::from(ir))?;
+                self.put_entry(kind::HEAD, hash, Arc::from(head))
+            }
         }
-        let at = |e| self.failed(path, e);
-        let mut file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(at(e)),
-        };
-        crate::meter::count(crate::meter::Count::FilesOpened, 1);
-        if let Some(image) = image {
-            image.opened();
-        }
-        let size = file.metadata().map_err(at)?.len();
-        if limit.is_some_and(|limit| size > limit) {
-            return Ok(None);
-        }
-        let size = usize::try_from(size).map_err(io::Error::other)?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(size).map_err(io::Error::other)?;
-        if let Some(limit) = limit {
-            (&mut file)
-                .take(limit.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(at)?;
-        } else {
-            file.read_to_end(&mut bytes).map_err(at)?;
-        }
-        if own && self.cas.is_some() && bytes.len() == size {
-            collect::touch(&file);
-        }
-        if let Some(image) = image {
-            image.bytes(bytes.len());
-        }
-        Ok((bytes.len() == size).then_some(bytes))
-    }
-    /// Publish one framed record under its address.
-    pub(crate) fn write_framed(&self, hash: ContentHash, bytes: &[u8]) -> io::Result<()> {
-        self.publish(&self.path(hash), "record", [bytes])
     }
     pub fn get(&self, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
-        let Some((mut bytes, end)) = self.checked(key)? else {
-            return Ok(None);
-        };
-        bytes.truncate(end);
-        bytes.drain(..HEADER);
-        Ok(Some(bytes))
+        Ok(self.get_shared(key)?.map(|bytes| bytes.as_ref().to_vec()))
     }
-    /// Read and verify a record whose payload fits the supplied byte limit.
+    /// Read a record whose payload fits the supplied byte limit.
     pub fn get_bounded(&self, key: ContentHash, payload_limit: u64) -> io::Result<Option<Vec<u8>>> {
-        let limit = payload_limit.saturating_add((HEADER + TRAILER) as u64);
-        let checked = crate::meter::law_report::store_read(|| {
-            self.checked_at(&self.path(key), true, key, Some(limit))
-        })?;
-        Ok(checked.map(|(mut bytes, end)| {
-            bytes.truncate(end);
-            bytes.drain(..HEADER);
-            bytes
-        }))
-    }
-    /// A record's payload in one shared copy, never moved within its read
-    /// buffer first.
-    pub(crate) fn get_shared(&self, key: ContentHash) -> io::Result<Option<Arc<[u8]>>> {
         Ok(self
-            .checked(key)?
-            .map(|(bytes, end)| Arc::from(&bytes[HEADER..end])))
+            .get_shared(key)?
+            .filter(|bytes| bytes.as_ref().len() as u64 <= payload_limit)
+            .map(|bytes| bytes.as_ref().to_vec()))
     }
-    /// A framed record's bytes when they pass their check, and where its
-    /// payload ends.
-    fn checked(&self, key: ContentHash) -> io::Result<Option<(Vec<u8>, usize)>> {
+    /// A record's payload, read in place from its pack.
+    pub(crate) fn get_shared(&self, key: ContentHash) -> io::Result<Option<Entry>> {
         crate::meter::law_report::store_read(|| {
-            for (path, own) in self.layers(self.path(key)) {
-                if let Some(checked) = self.checked_at(&path, own, key, None)? {
-                    return Ok(Some(checked));
-                }
+            let image = crate::meter::ImageRead::start(self.image);
+            let entry = self.entry(kind::RECORD, key)?;
+            if let (Some(image), Some(entry)) = (&image, &entry) {
+                image.opened();
+                image.bytes(entry.as_ref().len());
             }
-            Ok(None)
+            Ok(entry)
         })
     }
-    fn checked_at(
-        &self,
-        path: &Path,
-        own: bool,
-        key: ContentHash,
-        limit: Option<u64>,
-    ) -> io::Result<Option<(Vec<u8>, usize)>> {
-        let image = crate::meter::ImageRead::start(self.image);
-        let Some(bytes) = self.read_whole(path, own, image.as_ref(), limit)? else {
-            return Ok(None);
-        };
-        let size = bytes.len();
-        if size < HEADER + TRAILER
-            || &bytes[..8] != MAGIC
-            || bytes[8..12] != VERSION.to_le_bytes()
-            || bytes[12..HEADER] != self.origin
-        {
-            return Ok(None);
-        }
-        let end = size - TRAILER;
-        let sum = || checksum(&bytes[..end + 8]);
-        if word(&bytes, end) != (end - HEADER) as u64
-            || bytes[end + 16..] != key.0
-            || word(&bytes, end + 8)
-                != image
-                    .as_ref()
-                    .map_or_else(sum, |image| image.digest(end + 8, sum))
-        {
-            return Ok(None);
-        }
-        Ok(Some((bytes, end)))
-    }
-    /// Where the selection `name` lives: at the root of a flat store, and
-    /// among a content store's records, where the collector sees it.
-    pub(crate) fn selection_path(&self, name: &str) -> PathBuf {
-        match self.cas {
-            Some(_) => self.path(ContentHash::of_parts(
-                "hirsel.store-selection.v1",
-                [name.as_bytes()],
-            )),
-            None => self.root.join(name),
-        }
-    }
     pub(crate) fn selection(&self, name: &str) -> io::Result<Option<ContentHash>> {
-        let path = self.selection_path(name);
-        let bytes = if let Some(records) = &self.records {
-            let Some(bytes) = records.read(&path, None)? else {
-                return Ok(None);
-            };
-            bytes
-        } else {
-            match fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(self.failed(&path, e)),
-            }
-        };
-        crate::meter::count(crate::meter::Count::FilesOpened, 1);
-        let end = 32 + name.len();
-        if bytes.len() != SELECTION + name.len()
-            || &bytes[32..end] != name.as_bytes()
-            || word(&bytes, end) != checksum(&bytes[..end])
-        {
+        let key = ContentHash::of_parts(SELECTION, [name.as_bytes()]);
+        let Some(entry) = self.entry(kind::SELECTION, key)? else {
             return Ok(None);
-        }
-        Ok(Some(ContentHash(bytes[..32].try_into().unwrap())))
+        };
+        Ok(<[u8; 32]>::try_from(entry.as_ref()).ok().map(ContentHash))
     }
-    /// Select `address` under `name`. The file holds its own name, so a
-    /// selection moved or copied under another name (another key's) is a
-    /// miss, never a hit of the record selected for that other key.
+    /// Select `address` under `name`: the entry's key is the name's digest,
+    /// so a selection is found only under its own name.
     pub(crate) fn select(&self, name: &str, address: ContentHash) -> io::Result<()> {
-        let mut bytes = Vec::with_capacity(SELECTION + name.len());
-        bytes.extend_from_slice(&address.0);
-        bytes.extend_from_slice(name.as_bytes());
-        let check = checksum(&bytes);
-        bytes.extend_from_slice(&check.to_le_bytes());
-        self.publish(&self.selection_path(name), "selection", [&bytes])
+        let key = ContentHash::of_parts(SELECTION, [name.as_bytes()]);
+        self.put_entry(kind::SELECTION, key, Arc::from(&address.0[..]))
     }
 }
 
-fn header(origin: [u8; 32]) -> [u8; HEADER] {
-    let mut header = [0; HEADER];
-    header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&VERSION.to_le_bytes());
-    header[12..].copy_from_slice(&origin);
-    header
+/// Commit every store's packs this process holds (`Shared`): a request
+/// does as it concludes, since a process may exit without dropping them.
+pub fn commit_all() -> io::Result<()> {
+    let open: Vec<_> = Shared::open()
+        .lock()
+        .unwrap()
+        .values()
+        .filter_map(std::sync::Weak::upgrade)
+        .collect();
+    let mut result = Ok(());
+    for shared in open {
+        if let Err(error) = shared.with(packs::Packs::commit)
+            && result.is_ok()
+        {
+            result = Err(error);
+        }
+    }
+    result
 }
+
+#[cfg(test)]
+impl Store {
+    /// Rewrite the `kind` entry under `key` in the newest pack holding it as
+    /// `change` makes it, under its old check, as damage on disk would leave
+    /// it. Whether the entry was found.
+    pub(crate) fn damage(
+        &self,
+        kind: u8,
+        key: ContentHash,
+        change: impl FnOnce(&mut Vec<u8>),
+    ) -> bool {
+        self.rewrite(kind, key, true, change)
+    }
+    /// Rewrite the `kind` entry under `key` as `change` makes it, under a
+    /// check of its new bytes: an entry that passes every check and still
+    /// holds what its key does not name.
+    pub(crate) fn forge(
+        &self,
+        kind: u8,
+        key: ContentHash,
+        change: impl FnOnce(&mut Vec<u8>),
+    ) -> bool {
+        self.rewrite(kind, key, false, change)
+    }
+    fn rewrite(
+        &self,
+        kind: u8,
+        key: ContentHash,
+        stale: bool,
+        change: impl FnOnce(&mut Vec<u8>),
+    ) -> bool {
+        let own = self.own.as_ref().expect("a store with packs");
+        own.with(|packs| {
+            packs.rewrite((kind, key.0), self.origin, stale, RESTALE, |bytes| {
+                let mut bytes = bytes.to_vec();
+                change(&mut bytes);
+                Some(bytes)
+            })
+        })
+        .unwrap()
+    }
+    /// The address every selection of this store selects.
+    pub(crate) fn selected(&self) -> Vec<ContentHash> {
+        let own = self.own.as_ref().expect("a store with packs");
+        let names = own
+            .with(|packs| packs.names(kind::SELECTION, self.origin))
+            .unwrap();
+        names
+            .into_iter()
+            .filter_map(|name| self.get_entry(kind::SELECTION, ContentHash(name)))
+            .filter_map(|bytes| <[u8; 32]>::try_from(&bytes[..]).ok().map(ContentHash))
+            .collect()
+    }
+    /// The bytes of the `kind` entry under `key`.
+    pub(crate) fn get_entry(&self, kind: u8, key: ContentHash) -> Option<Vec<u8>> {
+        Some(self.entry(kind, key).unwrap()?.as_ref().to_vec())
+    }
+}
+
+#[cfg(any(test, feature = "native-test-fixtures"))]
+impl Store {
+    /// Remove the record under `key` from every pack, as an evicted record
+    /// is gone.
+    pub fn forget_record(&self, key: ContentHash) {
+        self.forget(kind::RECORD, key);
+    }
+    /// Remove the `kind` entry under `key` from every pack.
+    pub(crate) fn forget(&self, kind: u8, key: ContentHash) {
+        let own = self.own.as_ref().expect("a store with packs");
+        while own
+            .with(|packs| packs.rewrite((kind, key.0), self.origin, false, RESTALE, |_| None))
+            .unwrap()
+        {}
+    }
+}
+
+/// How a rewritten pack gives a damaged entry its old check back; only this
+/// crate's tests can damage an entry.
+#[cfg(test)]
+const RESTALE: Option<packs::Restale> = Some(hpack::tests::stale);
+#[cfg(all(not(test), feature = "native-test-fixtures"))]
+const RESTALE: Option<packs::Restale> = None;
 
 #[cfg(test)]
 mod tests;

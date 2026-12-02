@@ -6,7 +6,7 @@
 //! by every later build over that image. A read tries the shipped layer, then
 //! the user's; every write goes to the user's. Object keys name no path, so
 //! one key finds the same object in either layer.
-use super::Store;
+use super::{PACKS, Shared, Store, Trust};
 use hirsel_core_ids::ContentHash;
 use std::fs;
 use std::io;
@@ -23,17 +23,15 @@ impl Store {
     /// This store read under `image`'s shipped objects, which are never
     /// written, swept or touched: a missing directory is an empty layer.
     pub(crate) fn over(mut self, image: &Path) -> Self {
-        self.shipped = Some(
-            image
-                .join(crate::native::recipe_build::LIBRARY_OBJECTS)
-                .into(),
-        );
+        let shipped = image.join(crate::native::recipe_build::LIBRARY_OBJECTS);
+        let packs = Shared::of(shipped.join(PACKS), Trust::Product, u64::MAX);
+        self.shipped = Some((shipped.into(), packs));
         self
     }
     /// The file of `own`, a path of this store's own layer, in its shipped
     /// layer: a function of the name alone.
     pub(super) fn shipped_path(&self, own: &Path) -> Option<PathBuf> {
-        let shipped = self.shipped.as_deref()?;
+        let (shipped, _) = self.shipped.as_ref()?;
         Some(shipped.join(own.strip_prefix(&self.root).ok()?))
     }
     /// The file a link reads for the blob `address`: the own layer's when it

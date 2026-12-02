@@ -639,6 +639,8 @@ impl Driver {
         })?)?;
         indexed.publish(identity, sections, pages);
         store.select("image-root", identity)?;
+        // An image is a product: its packs are on disk before it is named.
+        store.commit()?;
         meter.finish("package image publication");
         PackageImage::open(self.compiler, &store_path, key, vec![])
     }

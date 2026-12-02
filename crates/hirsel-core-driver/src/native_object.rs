@@ -399,8 +399,9 @@ mod tests {
             (dir, store)
         };
         type Part = fn(&Store, ContentHash, (Bare, Option<Bare>)) -> std::path::PathBuf;
-        let kinds: [(&str, Part); 3] = [
-            ("record", |s, k, _| s.path(k)),
+        // A record's bytes are bound to its key by its pack's Mac, so only
+        // blobs, named by their bytes alone, can be swapped on disk.
+        let kinds: [(&str, Part); 2] = [
             ("object blob", |s, _, (o, _)| s.blob_path(o.address)),
             ("debug blob", |s, _, (_, d)| s.blob_path(d.unwrap().address)),
         ];

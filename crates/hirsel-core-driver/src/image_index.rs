@@ -462,12 +462,12 @@ impl Publisher for Writer {
 
 /// A loaded page: its bytes, where its items end, and how many there are.
 struct Page {
-    bytes: Arc<[u8]>,
+    bytes: crate::store::Entry,
     end: usize,
     count: u32,
 }
 impl Page {
-    fn parse(bytes: Arc<[u8]>) -> Option<Self> {
+    fn parse(bytes: crate::store::Entry) -> Option<Self> {
         let at = bytes.len().checked_sub(2)?;
         let count = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
         let end = at.checked_sub(trailer(usize::from(count)) - 2)?;
@@ -558,7 +558,10 @@ impl DiskIndex {
             // A page that does not parse stays unloaded and reads as damaged.
             pages: written
                 .into_iter()
-                .map(|bytes| Page::parse(bytes).map_or_else(OnceLock::new, OnceLock::from))
+                .map(|bytes| {
+                    Page::parse(crate::store::Entry::Pending(bytes))
+                        .map_or_else(OnceLock::new, OnceLock::from)
+                })
                 .collect(),
             sections,
             image: image_name(identity),

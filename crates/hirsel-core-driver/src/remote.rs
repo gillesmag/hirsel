@@ -9,8 +9,8 @@
 //! (release parts and development unit objects), development instances and
 //! package images. A package image record is admitted only by
 //! `trusted_checkers`, a separate list: its signer and every contributor
-//! must be in it ([`Remote::package_image`]). A fetched record is never written to `keys/`, so the
-//! launcher and runner host, which read only `keys/` and open no session, reuse
+//! must be in it ([`Remote::package_image`]). A fetched record is never written to the store's
+//! packs, so the launcher and runner host, which read only the packs and open no session, reuse
 //! nothing this host did not produce (launch.md, "a cached mapping"). A link
 //! over remote content is keyed apart ([`bind`]).
 //!

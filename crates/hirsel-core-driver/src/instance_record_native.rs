@@ -41,9 +41,11 @@ fn copy_tree(from: &Path, to: &Path) {
 /// The entry records a native store holds.
 fn entry_records(root: &Path) -> usize {
     let store = Store::cas(root).unwrap();
-    crate::store::collect::records(root)
+    store
+        .record_keys()
+        .unwrap()
         .into_iter()
-        .filter(|(_, key)| entry_record(&store, *key).unwrap().is_some())
+        .filter(|key| entry_record(&store, *key).unwrap().is_some())
         .count()
 }
 fn executable_bytes(product: &CheckProduct, options: &NativeOptions) -> (Vec<u8>, Option<i32>) {
@@ -143,10 +145,10 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
         .unwrap()
         .live(&get)
         .unwrap();
-    let mut bytes = std::fs::read(store.path(record)).unwrap();
-    let last = bytes.len() - 33;
-    bytes[last] ^= 1;
-    std::fs::write(store.path(record), bytes).unwrap();
+    assert!(store.damage(crate::store::kind::IR, record, |b| {
+        *b.last_mut().unwrap() ^= 1
+    }));
+    drop(store);
     // Request 1: the head is intact, so check reuses `get`; an LLVM build
     // has no object in this store, so it reads `get`'s IR.
     let first = record_check(APP, &core, dir.path(), "store");
@@ -162,12 +164,18 @@ fn same_length_ir_damage_refuses_once_then_builds_fresh() {
     assert!(
         error.contains(&format!(
             "the body record {} of `{get}` is damaged behind its head",
-            store.path(record).display()
+            Store::new(&dir.path().join("store"))
+                .unwrap()
+                .describe(record)
         )),
         "{error}"
     );
     assert!(
-        !store.path(record).exists(),
+        Store::new(&dir.path().join("store"))
+            .unwrap()
+            .get_body_head(record)
+            .unwrap()
+            .is_none(),
         "request 1 removes the damaged record"
     );
     let second = record_check(APP, &core, dir.path(), "store");
@@ -319,13 +327,12 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
 }
 
 /// The instance records a store holds, with their addresses.
-fn instance_records(
-    store: &Store,
-    root: &Path,
-) -> Vec<(ContentHash, crate::native_object::Instance)> {
-    crate::store::collect::records(root)
+fn instance_records(store: &Store) -> Vec<(ContentHash, crate::native_object::Instance)> {
+    store
+        .record_keys()
+        .unwrap()
         .into_iter()
-        .filter_map(|(_, key)| {
+        .filter_map(|key| {
             Some((
                 key,
                 decode::<crate::native_object::Instance>(&store.get(key).ok()??)?,
@@ -351,7 +358,7 @@ fn a_forged_closure_misses_its_parent() {
     let primed = record_check(APP, &core, dir.path(), "store");
     assert_eq!(executable_bytes(&primed, &options).1, Some(7));
     let store = Store::cas(&options.cas).unwrap();
-    let records = instance_records(&store, &options.cas);
+    let records = instance_records(&store);
     let get = DefPath::from_full("app@1/main/get").unwrap();
     let echo = DefPath::from_full("app@1/main/echo").unwrap();
     let (_, mut parent) = records
@@ -404,7 +411,7 @@ fn a_forged_closure_misses_its_parent() {
         .key(&parent.identity, parent.own)
         .unwrap();
     store.put_keyed(key, &encode(&parent).unwrap()).unwrap();
-    std::fs::remove_file(store.path(child(p.hash).unwrap())).unwrap();
+    store.forget(crate::store::kind::RECORD, child(p.hash).unwrap());
     let rebuilt = executable_bytes(&record_check(APP, &core, dir.path(), "store"), &options);
     let fresh = executable_bytes(
         &record_check(APP, &core, dir.path(), "fresh"),

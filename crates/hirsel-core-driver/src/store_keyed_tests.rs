@@ -1,7 +1,10 @@
 use super::*;
 
+/// A value whose encoding fails part way puts nothing, so the previous
+/// record stays readable; an encoded value reads back as `crate::encode`
+/// writes it; and a reader of another origin takes none of it.
 #[test]
-fn encoded_keyed_frames_match_and_failed_writes_keep_the_previous_record() {
+fn encoded_keyed_records_match_and_failed_writes_keep_the_previous_record() {
     use hirsel_core_ids::ContentHash;
     use serde::ser::{SerializeSeq, Serializer};
 
@@ -20,11 +23,10 @@ fn encoded_keyed_frames_match_and_failed_writes_keep_the_previous_record() {
     let key = ContentHash([41; 32]);
     let value = (vec!["small".to_owned(), "large".repeat(100_000)], 7u64);
     let payload = crate::encode(&value).unwrap();
-    store.put_keyed(key, &payload).unwrap();
-    let frame = std::fs::read(store.path(key)).unwrap();
     store.put_keyed_value(key, &value).unwrap();
-    assert_eq!(std::fs::read(store.path(key)).unwrap(), frame);
+    assert_eq!(store.get(key).unwrap().unwrap(), payload);
     assert!(store.put_keyed_value(key, &Interrupted).is_err());
+    store.commit().unwrap();
     assert_eq!(store.get(key).unwrap().unwrap(), payload);
     assert!(
         store
@@ -34,8 +36,4 @@ fn encoded_keyed_frames_match_and_failed_writes_keep_the_previous_record() {
             .unwrap()
             .is_none()
     );
-    let mut damaged = frame;
-    damaged[super::HEADER + 1] ^= 1;
-    std::fs::write(store.path(key), damaged).unwrap();
-    assert!(store.get(key).unwrap().is_none());
 }

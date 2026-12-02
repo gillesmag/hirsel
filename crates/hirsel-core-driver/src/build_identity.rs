@@ -245,7 +245,19 @@ mod build_identity {
             assert!(!paths.is_empty(), "the release std published {subdir}");
             paths
         };
-        for subdir in ["keys", "o"] {
+        let records = |root: &Path| {
+            let store = crate::store::Store::cas_artifact(root).unwrap();
+            let keys = store.record_keys().unwrap();
+            assert!(!keys.is_empty(), "the release std published records");
+            keys.into_iter()
+                .map(|key| (key, store.get(key).unwrap()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert!(
+            records(&plain) == records(&measured),
+            "release std records differ with --metrics"
+        );
+        for subdir in ["o"] {
             let paths = files(&plain, subdir);
             assert!(
                 paths == files(&measured, subdir),
@@ -371,13 +383,13 @@ mod assembly_environment {
         // With only the exact image available, a late parts probe must miss.
         let store = Store::cas(&options.cas).unwrap();
         let mut removed = 0;
-        for (path, key) in crate::store::collect::records(&options.cas) {
+        for key in store.record_keys().unwrap() {
             if store
                 .get(key)
                 .unwrap()
                 .is_some_and(|p| release::is_unit_record(&p))
             {
-                std::fs::remove_file(path).unwrap();
+                store.forget(crate::store::kind::RECORD, key);
                 removed += 1;
             }
         }
@@ -625,11 +637,16 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
     assert_eq!(built8.compiled, 0);
 
     for (prog, expected) in [(&built1.executable, 1usize), (&built8.executable, 8usize)] {
-        let out = Command::new(prog).env("HIRSEL_XSTATS", "1").output().unwrap();
+        let out = Command::new(prog)
+            .env("HIRSEL_XSTATS", "1")
+            .output()
+            .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{stderr}");
         assert!(
-            stderr.lines().any(|line| line.starts_with(&format!("untied-stats workers={expected} "))),
+            stderr
+                .lines()
+                .any(|line| line.starts_with(&format!("untied-stats workers={expected} "))),
             "expected workers={expected} in:\n{stderr}"
         );
     }

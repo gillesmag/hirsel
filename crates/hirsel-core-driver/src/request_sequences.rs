@@ -391,12 +391,12 @@ fn fault(store: &Path, fault: Fault) {
                 .selection(crate::check_index::SELECTION)
                 .unwrap()
                 .unwrap();
-            std::fs::remove_file(store.path(root)).unwrap();
+            store.forget(crate::store::kind::RECORD, root);
         }
         Fault::TornTemp => {
             let tmp = store.join("tmp");
             std::fs::create_dir_all(&tmp).unwrap();
-            std::fs::write(tmp.join("unpublished"), b"HCORE\0").unwrap();
+            std::fs::write(tmp.join("unpublished"), b"HPACK\0").unwrap();
         }
     }
 }
@@ -418,11 +418,11 @@ struct LayerLaw {
     /// Declared-state records compared byte for byte across the two stores.
     records: usize,
 }
-/// The declared-state record a store selects: its key and its file's bytes.
+/// The declared-state record a store selects: its key and its payload.
 fn layer_record(store: &Path) -> Option<(ContentHash, Vec<u8>)> {
     let store = crate::store::Store::new(store).unwrap();
     let key = store.selection(crate::layers::SELECTION).unwrap()?;
-    Some((key, std::fs::read(store.path(key)).unwrap()))
+    Some((key, store.get(key).unwrap()?))
 }
 /// Run one sequence; return each step's failures of the law and, separately, the
 /// steps whose roots differ while everything else agrees.

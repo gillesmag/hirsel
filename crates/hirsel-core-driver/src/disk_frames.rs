@@ -1,15 +1,13 @@
 use super::*;
 
-/// Each stored kind of a content store against its hand-built frame: a record
-/// is `HCORE VERSION origin payload len check address`, a selection `address
-/// check`, and a blob its plain bytes under the checksum its referrer holds
-/// (each check the xxh3-64 of what precedes it). Every flipped byte, the
-/// checksum field's included, every power-loss shape (short, zero-filled,
-/// missing) and another blob's whole bytes at its name read as nothing; the
-/// whole frame reads back. An executable's link slot (`slots`) is checked
-/// the same way: its image damaged, or swapped for its own debug file's
-/// bytes, is a miss, so the build links again rather than run it. Bug: a read
-/// that skips the blob or slot check.
+/// Each blob of a content store against its plain bytes under the checksum
+/// its referrer holds: every flipped byte, every power-loss shape (short,
+/// zero-filled, missing) and another blob's whole bytes at its name read as
+/// nothing; the whole blob reads back. An executable's link slot (`slots`)
+/// is checked the same way: its image damaged, or swapped for its own debug
+/// file's bytes, is a miss, so the build links again rather than run it. Bug:
+/// a read that skips the blob or slot check. Records and selections are pack
+/// entries, refused by their pack's Mac and row checks (`store::hpack`).
 #[test]
 fn damaged_disk_bytes_are_a_miss() {
     use sha2::Digest;
@@ -17,22 +15,7 @@ fn damaged_disk_bytes_are_a_miss() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::cas(dir.path()).unwrap();
     let payload = b"published payload";
-    let mut record = b"HCORE\0\0\0".to_vec();
-    record.extend(crate::store::VERSION.to_le_bytes());
-    record.extend([0; 32]);
-    record.extend(payload);
-    record.extend((payload.len() as u64).to_le_bytes());
-    let key = ContentHash(sha2::Sha256::digest(&record).into());
-    record.extend(XxHash3_64::oneshot(&record).to_le_bytes());
-    record.extend(key.0);
-    assert_eq!(store.put(payload).unwrap(), key);
-    assert_eq!(std::fs::read(store.path(key)).unwrap(), record);
-    let mut selection = key.0.to_vec();
-    selection.extend(b"live");
-    selection.extend(XxHash3_64::oneshot(&selection).to_le_bytes());
-    store.select("live", key).unwrap();
-    let live = store.selection_path("live");
-    assert_eq!(std::fs::read(&live).unwrap(), selection);
+    let key = store.put(payload).unwrap();
     let object = b"\x7fELF object bytes".as_slice();
     let bare = store.put_blob(object).unwrap();
     assert_eq!(
@@ -53,13 +36,7 @@ fn damaged_disk_bytes_are_a_miss() {
         "executable" => Some(debug),
         _ => None,
     };
-    let kinds: [(&str, PathBuf, &[u8], &dyn Fn() -> bool); 4] = [
-        ("record", store.path(key), &record, &|| {
-            store.get(key).unwrap().is_some()
-        }),
-        ("selection", live, &selection, &|| {
-            store.selection("live").unwrap() == Some(key)
-        }),
+    let kinds: [(&str, PathBuf, &[u8], &dyn Fn() -> bool); 2] = [
         ("blob", store.blob_path(bare.address), object, &|| {
             store.get_blob(bare).unwrap().is_some()
         }),

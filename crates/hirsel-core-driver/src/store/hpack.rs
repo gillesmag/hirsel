@@ -110,6 +110,16 @@ impl Key {
         Self::at(&state.join("hirsel/store.key"))
     }
 
+    /// The key of a product's packs: a store made to be copied, installed
+    /// and read by other users, so no secret can vouch for it. Its key is
+    /// public, and its trust is its filesystem's; the Mac still refuses a
+    /// pack damaged or cut short.
+    pub(crate) fn product() -> Self {
+        static PRODUCT: LazyLock<Key> =
+            LazyLock::new(|| Key::of(&Sha256::digest(b"hirsel.product-packs.v1").into()));
+        PRODUCT.clone()
+    }
+
     pub(crate) fn of(bytes: &[u8; 32]) -> Self {
         Self(Arc::new(hmac::Key::new(hmac::HMAC_SHA256, bytes)))
     }
@@ -236,7 +246,7 @@ pub(crate) struct Row {
     offset: u64,
     stored: u32,
     raw: u32,
-    check: u64,
+    pub check: u64,
 }
 
 impl Row {
@@ -416,6 +426,14 @@ impl Pack {
             .find(|&at| admit(&self.origin(at)))
     }
 
+    /// Row `at`'s stored bytes, unchecked.
+    #[cfg(any(test, feature = "native-test-fixtures"))]
+    pub(crate) fn raw(&self, at: usize) -> Vec<u8> {
+        let row = self.row(at);
+        let start = row.offset as usize;
+        self.map.bytes()[start..start + row.stored as usize].to_vec()
+    }
+
     /// Row `at`'s bytes, `None` when its check fails. The check runs on the
     /// row's first use in this process.
     pub(crate) fn entry(&self, at: usize) -> Option<Bytes> {
@@ -580,7 +598,7 @@ pub(crate) mod tests {
     }
 
     /// The range of every row of the pack `bytes`.
-    fn rows(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    fn rows_of(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
         let tail = &bytes[bytes.len() - TAIL..];
         let rows_at = u64::from_le_bytes(tail[..8].try_into().unwrap()) as usize;
         let rows = u32::from_le_bytes(tail[8..12].try_into().unwrap()) as usize;
@@ -594,13 +612,47 @@ pub(crate) mod tests {
     /// the root and the pack's check. What someone without the store key
     /// can forge.
     pub(crate) fn forge(bytes: &mut Vec<u8>, start: usize, forged: &[u8]) {
-        let row = rows(bytes)
+        let row = rows_of(bytes)
             .into_iter()
             .find(|row| Row::decode(&bytes[row.clone()]).offset == start as u64)
             .unwrap();
         bytes[start..start + forged.len()].copy_from_slice(forged);
         bytes[row.start + 56..row.end].copy_from_slice(&xxh3(forged).to_le_bytes());
         reseal_keeping_mac(bytes);
+    }
+
+    /// Give the row of the entry `name` of `origin` in the pack `bytes` the
+    /// check `check` and seal the pack again under `key`: a pack whose index
+    /// vouches for bytes its payload no longer holds.
+    pub(crate) fn stale(
+        bytes: &mut Vec<u8>,
+        key: &Key,
+        (kind, name): (u8, [u8; 32]),
+        origin: [u8; 32],
+        check: u64,
+    ) {
+        let tail_at = bytes.len() - TAIL;
+        let tail = &bytes[tail_at..];
+        let rows_at = u64::from_le_bytes(tail[..8].try_into().unwrap()) as usize;
+        let rows = u32::from_le_bytes(tail[8..12].try_into().unwrap()) as usize;
+        let bits = u32::from_le_bytes(tail[16..20].try_into().unwrap());
+        let orig_at = rows_at + rows * ROW + (4 << bits);
+        let row = rows_of(bytes)
+            .into_iter()
+            .find(|range| {
+                let row = Row::decode(&bytes[range.clone()]);
+                let at = orig_at + 32 * usize::from(row.origin);
+                row.kind == kind && row.name == name && bytes[at..at + 32] == origin
+            })
+            .unwrap();
+        bytes[row.start + 56..row.end].copy_from_slice(&check.to_le_bytes());
+        let mut tail = bytes[tail_at..].to_vec();
+        let head = bytes[..HEAD].to_vec();
+        seal(&head, &bytes[rows_at..tail_at], &mut tail, |root| {
+            key.sign(root)
+        });
+        bytes.truncate(tail_at);
+        bytes.extend_from_slice(&tail);
     }
 
     /// Recompute the root and the check of the pack `bytes`, keeping its

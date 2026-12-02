@@ -9,7 +9,8 @@
 //! A stamp is the write's time in nanoseconds and 64 random bits, in fixed
 //! width hex, so stamps order packs by age. A process holds what it puts
 //! and commits it as one pack: written under `tmp/` and renamed into the
-//! active generation. A read lists both generations and probes the packs
+//! active generation. It commits early once it holds `HOLD` bytes, so a
+//! build's output never waits in memory whole. A read lists both generations and probes the packs
 //! newest first; an entry found only in the previous generation is copied
 //! forward into the active one at the process's next commit.
 //!
@@ -30,7 +31,7 @@
 //! Nothing is synced. A pack left short, torn or zero-filled by a power
 //! loss fails its checks and is not read; a missing pack is a miss. Either
 //! way the next build writes the entry again.
-use super::hpack::{self, Key, LOCAL, Pack, Put};
+use super::hpack::{self, Key, Pack, Put};
 use rustc_hash::FxHashMap;
 use std::fs::{self, File};
 use std::io;
@@ -51,9 +52,13 @@ const SUFFIX: &str = ".hpack";
 const TMP: &str = "tmp";
 /// A write under `tmp/` older than this was left by a process that died.
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
+/// The most put bytes a process holds before it commits them.
+const HOLD: u64 = 64 << 20;
 
 /// An entry's key: kind and name.
 pub(crate) type Name = (u8, [u8; 32]);
+/// An entry's key and its origin id.
+type Keyed = (Name, [u8; 32]);
 
 struct Listed {
     generation: u64,
@@ -70,9 +75,11 @@ pub(crate) struct Packs {
     listed: bool,
     /// Packs of the active and the previous generation, newest first.
     packs: Vec<Listed>,
-    pending: FxHashMap<Name, Arc<[u8]>>,
+    pending: FxHashMap<Keyed, Arc<[u8]>>,
+    /// The bytes `pending` holds.
+    held: u64,
     /// Entries read from the previous generation, to copy forward.
-    forward: FxHashMap<Name, hpack::Bytes>,
+    forward: FxHashMap<Keyed, hpack::Bytes>,
 }
 
 impl Packs {
@@ -84,6 +91,7 @@ impl Packs {
             listed: false,
             packs: Vec::new(),
             pending: FxHashMap::default(),
+            held: 0,
             forward: FxHashMap::default(),
         }
     }
@@ -173,19 +181,19 @@ impl Packs {
         self.generation(generation).join(format!("{stamp}{SUFFIX}"))
     }
 
-    /// The local entry `name`, newest first; one found only in the previous
-    /// generation is copied forward at the next commit.
-    fn lookup(&mut self, name: Name) -> io::Result<Option<hpack::Bytes>> {
+    /// The entry `name` of `origin`, newest first; one found only in the
+    /// previous generation is copied forward at the next commit.
+    fn lookup(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<hpack::Bytes>> {
         if !self.listed {
             self.list()?;
         }
         let active = self.packs.first().map(|listed| listed.generation);
         for listed in &self.packs {
-            if let Some(at) = listed.pack.find(name.0, &name.1, |origin| *origin == LOCAL)
+            if let Some(at) = listed.pack.find(name.0, &name.1, |id| *id == origin)
                 && let Some(bytes) = listed.pack.entry(at)
             {
                 if Some(listed.generation) != active {
-                    self.forward.insert(name, bytes.clone());
+                    self.forward.insert((name, origin), bytes.clone());
                 }
                 return Ok(Some(bytes));
             }
@@ -193,22 +201,53 @@ impl Packs {
         Ok(None)
     }
 
-    /// The entry `name`, put or committed; a miss lists the packs again to
-    /// find another process's commits.
-    pub(crate) fn get(&mut self, name: Name) -> io::Result<Option<Entry>> {
-        if let Some(bytes) = self.pending.get(&name) {
+    /// The entry `name` of `origin`, put or committed; a miss lists the
+    /// packs again to find another process's commits.
+    pub(crate) fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
+        if let Some(bytes) = self.pending.get(&(name, origin)) {
             return Ok(Some(Entry::Pending(bytes.clone())));
         }
-        if let Some(bytes) = self.lookup(name)? {
+        if let Some(bytes) = self.lookup(name, origin)? {
             return Ok(Some(Entry::Packed(bytes)));
         }
         self.list()?;
-        Ok(self.lookup(name)?.map(Entry::Packed))
+        Ok(self.lookup(name, origin)?.map(Entry::Packed))
     }
 
-    /// Hold `bytes` as the entry `name` until the next commit.
-    pub(crate) fn put(&mut self, name: Name, bytes: impl FnOnce() -> Arc<[u8]>) {
-        self.pending.entry(name).or_insert_with(bytes);
+    /// The names of every `kind` entry of `origin`, put or committed, each
+    /// once.
+    pub(crate) fn names(&mut self, kind: u8, origin: [u8; 32]) -> io::Result<Vec<[u8; 32]>> {
+        self.list()?;
+        let mut names: Vec<[u8; 32]> = self
+            .pending
+            .keys()
+            .filter(|((k, _), o)| *k == kind && *o == origin)
+            .map(|((_, name), _)| *name)
+            .collect();
+        for listed in &self.packs {
+            for at in 0..listed.pack.rows() {
+                let row = listed.pack.row(at);
+                if row.kind == kind && listed.pack.origin(at) == origin {
+                    names.push(row.name);
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
+    }
+
+    /// Hold `bytes` as the entry `name` of `origin` until the next commit,
+    /// in place of any entry of that name: the newest is the one read.
+    pub(crate) fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
+        self.held += bytes.len() as u64;
+        if let Some(replaced) = self.pending.insert((name, origin), bytes) {
+            self.held -= replaced.len() as u64;
+        }
+        if self.held >= HOLD {
+            self.commit()?;
+        }
+        Ok(())
     }
 
     /// Write what was put and what is copied forward as one pack of the
@@ -236,6 +275,7 @@ impl Packs {
         let stamp = stamp(SystemTime::now())?;
         self.write(active, &stamp, entries)?;
         self.pending.clear();
+        self.held = 0;
         self.forward.clear();
         self.listed = false;
         if self.allocated(active)? >= self.capacity / 2 {
@@ -393,8 +433,9 @@ pub(crate) enum Entry {
     Packed(hpack::Bytes),
 }
 
-impl AsRef<[u8]> for Entry {
-    fn as_ref(&self) -> &[u8] {
+impl std::ops::Deref for Entry {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
         match self {
             Self::Pending(bytes) => bytes,
             Self::Packed(bytes) => bytes.as_ref(),
@@ -402,11 +443,17 @@ impl AsRef<[u8]> for Entry {
     }
 }
 
-fn put((kind, name): Name, bytes: Entry) -> Put<Entry> {
+impl AsRef<[u8]> for Entry {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+fn put(((kind, name), origin): Keyed, bytes: Entry) -> Put<Entry> {
     Put {
         kind,
         name,
-        origin: LOCAL,
+        origin,
         bytes,
     }
 }
@@ -450,6 +497,90 @@ fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// Restamp a rewritten pack's entry with its old check: `(pack, key, name,
+/// origin, check)`.
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub(crate) type Restale = fn(&mut Vec<u8>, &hpack::Key, Name, [u8; 32], u64);
+
+#[cfg(any(test, feature = "native-test-fixtures"))]
+impl Packs {
+    /// Rewrite the newest pack holding the entry `name` of `origin` with
+    /// that entry's bytes replaced by what `change` makes of them, or
+    /// dropped on `None`. With `stale` its row keeps the old check, as
+    /// damage on disk would leave it; `restale` restamps such rows, and
+    /// without it every row is checked anew. The pack replaces the old one by a
+    /// rename, and every pack is read again. Whether the entry was found.
+    pub(crate) fn rewrite(
+        &mut self,
+        name: Name,
+        origin: [u8; 32],
+        stale: bool,
+        restale: Option<Restale>,
+        change: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+    ) -> io::Result<bool> {
+        self.commit()?;
+        self.list()?;
+        let Some((listed, at)) = self.packs.iter().find_map(|listed| {
+            let at = listed.pack.find(name.0, &name.1, |id| *id == origin)?;
+            Some((listed, at))
+        }) else {
+            return Ok(false);
+        };
+        let path = self.path(listed.generation, &listed.stamp);
+        // Rows whose bytes already fail their check keep it: a rewrite
+        // would otherwise re-check earlier damage into a valid entry.
+        let mut stale_rows: Vec<(Name, [u8; 32], u64)> = (0..listed.pack.rows())
+            .filter(|&row| row != at && listed.pack.entry(row).is_none())
+            .map(|row| {
+                let found = listed.pack.row(row);
+                (
+                    (found.kind, found.name),
+                    listed.pack.origin(row),
+                    found.check,
+                )
+            })
+            .collect();
+        if stale {
+            stale_rows.push((name, origin, listed.pack.row(at).check));
+        }
+        let mut change = Some(change);
+        let mut entries = Vec::new();
+        for row in 0..listed.pack.rows() {
+            let bytes = listed.pack.raw(row);
+            let bytes = match row == at {
+                true => match (change.take().unwrap())(&bytes) {
+                    Some(bytes) => bytes,
+                    None => continue,
+                },
+                false => bytes,
+            };
+            entries.push(Put {
+                kind: listed.pack.row(row).kind,
+                name: listed.pack.row(row).name,
+                origin: listed.pack.origin(row),
+                bytes,
+            });
+        }
+        let mut written = Vec::new();
+        let staged = self.root.join(TMP).join("rewritten");
+        let mut file = File::create(&staged)?;
+        hpack::write(&mut file, &self.key, entries)?;
+        if let Some(restale) = restale.filter(|_| !stale_rows.is_empty()) {
+            written = fs::read(&staged)?;
+            for (name, origin, check) in stale_rows {
+                restale(&mut written, &self.key, name, origin, check);
+            }
+        }
+        if !written.is_empty() {
+            fs::write(&staged, written)?;
+        }
+        fs::rename(&staged, path)?;
+        self.packs.clear();
+        self.listed = false;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,7 +596,16 @@ mod tests {
     }
 
     fn read(packs: &mut Packs, name: Name) -> Option<Vec<u8>> {
-        packs.get(name).unwrap().map(|got| got.as_ref().to_vec())
+        packs
+            .get(name, hpack::LOCAL)
+            .unwrap()
+            .map(|got| got.as_ref().to_vec())
+    }
+
+    fn put(packs: &mut Packs, (name, bytes): &(Name, Vec<u8>)) {
+        packs
+            .put(*name, hpack::LOCAL, Arc::from(bytes.as_slice()))
+            .unwrap();
     }
 
     /// Commits of varied sizes, each by a fresh process, with a hot set read
@@ -484,13 +624,13 @@ mod tests {
             .map(|at| sample(0, at, 4096 + at as usize))
             .collect();
         let mut first = Packs::new(root.clone(), key.clone(), capacity);
-        for (name, bytes) in &hot {
-            first.put(*name, || Arc::from(bytes.as_slice()));
+        for entry in &hot {
+            put(&mut first, entry);
         }
         first.commit().unwrap();
         let cold = sample(1, 0, 100);
         let mut second = Packs::new(root.clone(), key.clone(), capacity);
-        second.put(cold.0, || Arc::from(cold.1.as_slice()));
+        put(&mut second, &cold);
         second.commit().unwrap();
         let mut flips = 0;
         let mut last = 0;
@@ -504,7 +644,7 @@ mod tests {
                 );
             }
             let fresh = sample(round, 0, 1000 + (round as usize * 7919) % 300_000);
-            process.put(fresh.0, || Arc::from(fresh.1.as_slice()));
+            put(&mut process, &fresh);
             process.commit().unwrap();
             let generations = process.generations().unwrap();
             let active = *generations.last().unwrap();

@@ -1,4 +1,5 @@
 use super::{body::DiskCheck, *};
+use crate::store::kind::{HEAD, IR, RECORD, SELECTION};
 use hirsel_core_eval as eval;
 use hirsel_core_ir::FuncId;
 
@@ -141,101 +142,48 @@ fn publishes_a_checked_body_record_that_runs_like_the_checked_body() {
         .unwrap();
     assert_eq!(demanded.ir_hash(), full(demanded.ir().unwrap()), "image");
 }
-/// The body frame, against a hand-built envelope: `HBODY VERSION head_len
-/// ir_len head ir_hash ir prefix_check ir_check address`, the address the
-/// SHA-256 of everything before the IR and the checks the xxh3-64 of that
-/// prefix and of the IR. Any changed byte, a truncation, a trailing byte or
-/// an impossible length reads as nothing; a changed IR byte keeps the address,
-/// so only the IR check refuses it. The head read (`get_body_head`) refuses the
-/// same frames except a changed IR or IR-check byte, which it never reads: a
-/// same-length IR damage is found by the IR read. An ordinary read refuses a
-/// body frame and a body read an ordinary one, and neither accepts VERSION 31.
+/// A body record is a head entry (the head and its module's hash) and an IR
+/// entry (the module, then its debug rows) under the body's address, the
+/// digest of the head entry. Oracles: `ContentHash::of_parts` over the
+/// hand-built head entry and the IR alone. Bugs: an address over the debug
+/// rows would rename a body whenever its rows change; a damaged IR entry
+/// served behind a valid head would hand a check the wrong module; a body
+/// read taking an ordinary record, or an ordinary read a body, would decode
+/// one kind as the other.
 #[test]
 fn a_body_record_reads_back_only_whole() {
-    use sha2::Digest;
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let (head, ir) = (b"a head".as_slice(), b"the module bytes".as_slice());
     let ir_hash = ContentHash::of_parts("hirsel.core-ir.v1", [ir]);
-    // The IR part is the module and then its debug rows, which `ir_hash` leaves out.
     let rows = b"its rows".as_slice();
-    let part = [ir, rows].concat();
-    let part = part.as_slice();
-    let mut expected = b"HBODY\0\0\0".to_vec();
-    expected.extend(crate::store::VERSION.to_le_bytes());
-    expected.extend((head.len() as u64).to_le_bytes());
-    expected.extend((part.len() as u64).to_le_bytes());
-    expected.extend(head);
-    expected.extend(ir_hash.0);
-    let address = ContentHash(sha2::Sha256::digest(&expected).into());
-    let prefix_check = twox_hash::XxHash3_64::oneshot(&expected);
-    expected.extend(part);
-    expected.extend(prefix_check.to_le_bytes());
-    expected.extend(twox_hash::XxHash3_64::oneshot(part).to_le_bytes());
-    expected.extend(address.0);
-    let framed = Store::frame_body(head, ir, rows);
-    assert_eq!(framed, (address, ir_hash, expected.clone()));
-    let read = |bytes: &[u8]| {
-        std::fs::write(store.path(address), bytes).unwrap();
-        store.get_body(address).unwrap()
-    };
-    let read_head = |bytes: &[u8]| {
-        std::fs::write(store.path(address), bytes).unwrap();
-        store.get_body_head(address).unwrap()
-    };
-    let ir_at = expected.len() - 48 - part.len();
-    let ir_check = expected.len() - 40..expected.len() - 32;
-    let whole = read(&expected).unwrap();
+    let address = ContentHash::of_parts("hirsel.store-body.v1", [&[head, &ir_hash.0].concat()[..]]);
+    let (framed_address, framed_ir_hash, framed) = Store::frame_body(head, ir, rows);
+    assert_eq!((framed_address, framed_ir_hash), (address, ir_hash));
+    store.write_framed(address, framed).unwrap();
+    store.commit().unwrap();
+    let whole = store.get_body(address).unwrap().unwrap();
     assert_eq!(
         (
             store.get_body_head(address).unwrap().unwrap().head(),
             whole.ir(),
             whole.ir_hash
         ),
-        (head, part, ir_hash)
+        (head, &[ir, rows].concat()[..], ir_hash)
     );
-    for at in 0..expected.len() {
-        let mut flipped = expected.clone();
-        flipped[at] ^= 1;
-        assert!(read(&flipped).is_none(), "byte {at}");
-        let in_ir = (ir_at..ir_at + part.len()).contains(&at) || ir_check.contains(&at);
-        assert_eq!(read_head(&flipped).is_some(), in_ir, "head read, byte {at}");
-    }
-    for len in 0..expected.len() {
-        assert!(read(&expected[..len]).is_none(), "{len} bytes");
-        assert!(
-            read_head(&expected[..len]).is_none(),
-            "head read, {len} bytes"
-        );
-    }
-    let trailing = [&expected[..], &[0]].concat();
-    assert!(read(&trailing).is_none(), "trailing byte");
-    assert!(read_head(&trailing).is_none(), "head read, trailing byte");
-    for at in [12, 20] {
-        let mut long = expected.clone();
-        long[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert!(read(&long).is_none(), "length at {at}");
-        assert!(read_head(&long).is_none(), "head read, length at {at}");
-    }
-    let mut old = expected.clone();
-    old[8..12].copy_from_slice(&31u32.to_le_bytes());
-    assert!(read(&old).is_none(), "VERSION 31 body");
-    assert!(read_head(&old).is_none(), "head read, VERSION 31 body");
-    std::fs::write(store.path(address), &expected).unwrap();
-    assert_eq!(
-        store.get(address).unwrap(),
-        None,
-        "an ordinary read of a body"
-    );
+    assert_eq!(store.get(address).unwrap(), None, "a plain read of a body");
     let ordinary = store.put(b"an ordinary payload").unwrap();
     assert!(
         store.get_body(ordinary).unwrap().is_none(),
         "a body read of an ordinary record"
     );
-    let mut bytes = std::fs::read(store.path(ordinary)).unwrap();
-    bytes[8..12].copy_from_slice(&31u32.to_le_bytes());
-    std::fs::write(store.path(ordinary), bytes).unwrap();
-    assert_eq!(store.get(ordinary).unwrap(), None, "VERSION 31 record");
+    assert!(store.damage(IR, address, |ir| ir[0] ^= 1));
+    assert!(store.get_body(address).unwrap().is_none(), "a damaged IR");
+    assert_eq!(
+        store.get_body_head(address).unwrap().unwrap().head(),
+        head,
+        "the head reads without the IR"
+    );
 }
 #[test]
 fn refused_body_is_published_and_unreached_demand_is_explicit() {
@@ -417,8 +365,8 @@ fn damaged_disk_results_recompute() {
     // index root alone.
     let index = check_index::ProgramIndex::open(&store).unwrap();
     let record = index.rows().next().unwrap().1.body;
-    std::fs::write(store.path(record), b"damaged").unwrap();
-    std::fs::write(store.path(first.root), b"damaged").unwrap();
+    assert!(store.damage(HEAD, record, |b| *b = b"damaged".to_vec()));
+    assert!(store.damage(RECORD, first.root, |b| *b = b"damaged".to_vec()));
     let disk = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
@@ -601,12 +549,9 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
         let hash = image.directory().unwrap().definitions[&answer];
         let store = Store::new(&dir.path().join("store")).unwrap();
         if damage == "record" {
-            std::fs::write(store.path(hash), b"damaged").unwrap();
+            assert!(store.damage(HEAD, hash, |b| *b = b"damaged".to_vec()));
         } else {
-            let mut bytes = std::fs::read(store.path(hash)).unwrap();
-            let last = bytes.len() - 33;
-            bytes[last] ^= 1;
-            std::fs::write(store.path(hash), bytes).unwrap();
+            assert!(store.damage(IR, hash, |b| *b.last_mut().unwrap() ^= 1));
         }
         let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
             .unwrap()
@@ -625,15 +570,18 @@ fn corrupt_unused_image_body_is_a_miss_on_demand_only() {
             Ok(body) => {
                 assert_eq!(damage, "module part");
                 let error = body.ir().err().unwrap().to_string();
-                assert!(!store.path(hash).exists(), "the damaged record is removed");
+                assert!(
+                    store.get_body_head(hash).unwrap().is_none(),
+                    "the damaged record is removed"
+                );
                 error
             }
         };
         let expected = match damage {
-            "record" => format!("{} is missing or damaged", store.path(hash).display()),
+            "record" => format!("{} is missing or damaged", store.describe(hash)),
             _ => format!(
                 "the body record {} of `{answer}` is damaged behind its head",
-                store.path(hash).display()
+                store.describe(hash)
             ),
         };
         assert!(error.contains(&expected), "{damage}: {error}");
@@ -700,11 +648,8 @@ fn a_damaged_image_declaration_section_refuses_every_request_given_the_image() {
         .unwrap();
     let image = image.unwrap();
     let store = Store::new(&dir.path().join("store")).unwrap();
-    std::fs::write(
-        store.path(image.directory().unwrap().declarations),
-        b"damaged",
-    )
-    .unwrap();
+    let declarations = image.directory().unwrap().declarations;
+    assert!(store.damage(RECORD, declarations, |b| *b = b"damaged".to_vec()));
     let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
         .unwrap()
         .unwrap();
@@ -742,11 +687,8 @@ fn a_damaged_section_page_refuses_the_request_and_names_the_image() {
         hirsel_core_ids::published::decode_row(&store.get(root.sections).unwrap().unwrap())
             .unwrap();
     for page in &sections.pages {
-        // One payload byte, inside an intact envelope: only the hash tells.
-        let mut bytes = std::fs::read(store.path(*page)).unwrap();
-        let at = bytes.len() - 41;
-        bytes[at] ^= 1;
-        std::fs::write(store.path(*page), bytes).unwrap();
+        // One payload byte, its row check failing.
+        assert!(store.damage(RECORD, *page, |b| *b.last_mut().unwrap() ^= 1));
     }
     let opened = CoreImage::open(hirsel_compiler_id::IDENTITY, &dir.path().join("store"))
         .unwrap()
@@ -1333,17 +1275,19 @@ fn copied_indexed_image_reads_its_live_store() {
         )
         .unwrap();
     let original = image.unwrap();
-    let copy = |name: &str| {
-        let copied = dir.path().join(name);
-        std::fs::create_dir(&copied).unwrap();
-        for entry in std::fs::read_dir(original.store_root()).unwrap() {
+    fn copy_tree(from: &std::path::Path, to: std::path::PathBuf) -> std::path::PathBuf {
+        std::fs::create_dir(&to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
-            if entry.path().is_file() {
-                std::fs::copy(entry.path(), copied.join(entry.file_name())).unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), to.join(entry.file_name()));
+            } else {
+                std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
             }
         }
-        copied
-    };
+        to
+    }
+    let copy = |name: &str| copy_tree(&original.store_root(), dir.path().join(name));
     let answer = DefPath::from_full("core@1/lib/answer").unwrap();
     let reads = |image: &CoreImage| {
         image.resolve_name(&answer).unwrap().is_some() && image.demand_declaration(&answer).unwrap()
@@ -1642,17 +1586,6 @@ fn edit_kinds_publish_the_fresh_build() {
     }
 }
 
-/// An envelope with `payload` and a correct length, but the trailer (the
-/// checksum and address) of `old`: only the checksum tells it from the
-/// record it replaces.
-fn under_old_address(old: &[u8], payload: &[u8]) -> Vec<u8> {
-    let mut bytes = old[..crate::store::HEADER].to_vec();
-    bytes.extend_from_slice(payload);
-    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&old[old.len() - 40..]);
-    bytes
-}
-
 /// §2g record cases. Law: a damaged record, or a record of another toolchain,
 /// is a miss and a rebuild whose publication equals a fresh build's; never a
 /// different product. Oracle: a fresh build of the same sources in a new store.
@@ -1672,7 +1605,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
     for case in [
         "torn root",
         "torn body",
-        "truncated leaf, valid envelope",
+        "truncated leaf",
         "swapped body records",
         "corrupted body payload, valid envelope",
         "another toolchain",
@@ -1701,96 +1634,94 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
             .unwrap();
         let store = Store::new(&path).unwrap();
         let index = check_index::ProgramIndex::open(&store).unwrap();
-        let body = |p: &DefPath| store.path(index.live(p).unwrap().1);
+        let body = |p: &DefPath| index.live(p).unwrap().1;
         let pointer = |p: &DefPath| check_index::key_pointer(p, index.live(p).unwrap().0).unwrap();
+        let half = |b: &mut Vec<u8>| b.truncate(b.len() / 2);
+        let zeros = |b: &mut Vec<u8>| b.fill(0);
         // A row the index no longer yields is found by its key pointer, which
         // names a record whose own path and key are checked: damage to the
         // index alone rechecks nothing (README, d3428ec4).
         let expect: Vec<&str> = match case {
             "torn root" => {
-                let bytes = std::fs::read(store.path(base.root)).unwrap();
-                std::fs::write(store.path(base.root), &bytes[..bytes.len() / 2]).unwrap();
+                assert!(store.damage(RECORD, base.root, half));
                 vec![]
             }
             "torn body" => {
-                let bytes = std::fs::read(body(&dispatch)).unwrap();
-                std::fs::write(body(&dispatch), &bytes[..bytes.len() / 2]).unwrap();
+                assert!(store.damage(HEAD, body(&dispatch), half));
                 vec!["dispatch"]
             }
-            "truncated leaf, valid envelope" => {
-                // The leaf holding dispatch's row, cut to fewer rows: a valid
-                // envelope whose payload decodes, under the old address.
-                let leaf = std::fs::read_dir(&path)
+            "truncated leaf" => {
+                // The leaf holding dispatch's row, cut to fewer rows under its
+                // old check: a decodable leaf the read refuses.
+                let leaf_of = |bytes: &[u8]| {
+                    // Node::Leaf is the second variant of the node encoding.
+                    (bytes.len() > 4 && bytes[..4] == [1, 0, 0, 0])
+                        .then(|| decode::<Vec<(DefPath, check_index::Row)>>(&bytes[4..]))
+                        .flatten()
+                };
+                let leaf = store
+                    .record_keys()
                     .unwrap()
-                    .map(|e| e.unwrap().path())
-                    .find(|f| {
-                        let Some(bytes) = std::fs::read(f).ok().filter(|b| b.len() > 60) else {
-                            return false;
-                        };
-                        let payload = &bytes[crate::store::HEADER..bytes.len() - 48];
-                        // Node::Leaf is the second variant of the node encoding.
-                        payload[..4] == [1, 0, 0, 0]
-                            && decode::<Vec<(DefPath, check_index::Row)>>(&payload[4..])
-                                .is_some_and(|rows| rows.iter().any(|r| r.0 == dispatch))
+                    .into_iter()
+                    .find(|&key| {
+                        leaf_of(&store.get(key).unwrap().unwrap())
+                            .is_some_and(|rows| rows.iter().any(|r| r.0 == dispatch))
                     })
                     .unwrap();
-                let bytes = std::fs::read(&leaf).unwrap();
-                let payload = &bytes[crate::store::HEADER..bytes.len() - 48];
-                let mut rows: Vec<(DefPath, check_index::Row)> = decode(&payload[4..]).unwrap();
-                rows.retain(|r| r.0 != dispatch);
-                let mut cut = payload[..4].to_vec();
-                cut.extend(encode(&rows).unwrap());
-                std::fs::write(&leaf, under_old_address(&bytes, &cut)).unwrap();
+                assert!(store.damage(RECORD, leaf, |bytes| {
+                    let mut rows = leaf_of(bytes).unwrap();
+                    rows.retain(|r| r.0 != dispatch);
+                    bytes.truncate(4);
+                    bytes.extend(encode(&rows).unwrap());
+                }));
                 // Every row below a damaged node misses the index.
                 vec![]
             }
             "swapped body records" => {
-                std::fs::copy(body(&main), body(&dispatch)).unwrap();
+                for kind in [HEAD, IR] {
+                    let main = store.get_entry(kind, body(&main)).unwrap();
+                    assert!(store.forge(kind, body(&dispatch), |b| *b = main));
+                }
                 vec!["dispatch"]
             }
-            // A head byte, under the old address and lengths.
+            // A head byte, under a check that passes.
             "corrupted body payload, valid envelope" => {
-                let mut bytes = std::fs::read(body(&dispatch)).unwrap();
-                bytes[20] ^= 1;
-                std::fs::write(body(&dispatch), bytes).unwrap();
+                assert!(store.forge(HEAD, body(&dispatch), |b| b[0] ^= 1));
                 vec!["dispatch"]
             }
             "another toolchain" => names(&fresh),
-            "zero-filled root" | "zero-filled body" | "empty body" => {
-                let file = if case.ends_with("root") {
-                    store.path(base.root)
-                } else {
-                    body(&dispatch)
-                };
-                let len = if case == "empty body" {
-                    0
-                } else {
-                    std::fs::metadata(&file).unwrap().len() as usize
-                };
-                std::fs::write(&file, vec![0; len]).unwrap();
-                if case.ends_with("root") {
-                    vec![]
-                } else {
-                    vec!["dispatch"]
-                }
+            "zero-filled root" => {
+                assert!(store.damage(RECORD, base.root, zeros));
+                vec![]
+            }
+            "zero-filled body" => {
+                assert!(store.damage(HEAD, body(&dispatch), zeros));
+                vec!["dispatch"]
+            }
+            "empty body" => {
+                assert!(store.damage(HEAD, body(&dispatch), |b| b.clear()));
+                vec!["dispatch"]
             }
             "missing root" => {
-                std::fs::remove_file(store.path(base.root)).unwrap();
+                store.forget(RECORD, base.root);
                 vec![]
             }
             "missing body" => {
-                std::fs::remove_file(body(&dispatch)).unwrap();
+                store.forget(HEAD, body(&dispatch));
+                store.forget(IR, body(&dispatch));
                 vec!["dispatch"]
             }
             "zero-filled selection" => {
-                std::fs::write(path.join(check_index::SELECTION), [0; 40]).unwrap();
+                let name = ContentHash::of_parts(
+                    "hirsel.store-selection.v1",
+                    [check_index::SELECTION.as_bytes()],
+                );
+                assert!(store.damage(SELECTION, name, zeros));
                 vec![]
             }
             "missing root, torn key pointer" => {
-                let file = store.path(pointer(&dispatch));
-                let bytes = std::fs::read(&file).unwrap();
-                std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
-                std::fs::remove_file(store.path(base.root)).unwrap();
+                assert!(store.damage(RECORD, pointer(&dispatch), half));
+                store.forget(RECORD, base.root);
                 vec!["dispatch"]
             }
             // A well-formed pointer must still name the record of its own path.
@@ -1798,7 +1729,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
                 store
                     .put_keyed(pointer(&dispatch), &index.live(&main).unwrap().1.0)
                     .unwrap();
-                std::fs::remove_file(store.path(base.root)).unwrap();
+                store.forget(RECORD, base.root);
                 vec!["dispatch"]
             }
             // Valid body records referenced in each other's places: a body

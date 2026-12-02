@@ -1356,7 +1356,6 @@ fn link_objects(
                 UNIT.set(Some(tests::ImageUnitRead {
                     key: unit_key,
                     blob: image.object_path(_unit.address),
-                    record: image.path(unit_key),
                     prelinked: _prelinked,
                 }));
                 members.push(bytes.into());

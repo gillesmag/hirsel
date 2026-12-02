@@ -48,19 +48,20 @@ fn program_facts_source_changes(backend: Backend) {
             let ir = checked.demand(&caller).unwrap().ir().unwrap();
             let f = ir.functions.iter().position(|f| f.body.is_some()).unwrap();
             let code = ir.code_identity(hirsel_core_ir::FuncId(f as u32));
-            // A selection holds the address it selects, then its own name.
+            // The fresh selection whose record decodes as facts rows.
+            let store = Store::cas(&options.cas).unwrap();
             let fresh: Vec<_> = facts_selections(&options.cas)
                 .difference(&before)
-                .filter_map(|path| {
-                    let bytes = std::fs::read(path).ok()?;
-                    (bytes.get(32..38) == Some(b"facts-"))
-                        .then(|| ContentHash(bytes[..32].try_into().unwrap()))
+                .copied()
+                .filter(|address| {
+                    store.get(*address).unwrap().is_some_and(|bytes| {
+                        decode::<Vec<Vec<hirsel_core_ir::roles::BodyFacts>>>(&bytes).is_some()
+                    })
                 })
                 .collect();
             let [address] = fresh.as_slice() else {
                 panic!("one fresh facts selection, got {fresh:?}")
             };
-            let store = Store::cas(&options.cas).unwrap();
             let bytes = store.get(*address).unwrap().unwrap();
             let rows = decode::<Vec<Vec<hirsel_core_ir::roles::BodyFacts>>>(&bytes).unwrap();
             let caller_rows: Vec<_> = rows
@@ -93,11 +94,8 @@ fn program_facts_source_changes(backend: Backend) {
         );
     }
 }
-fn facts_selections(store: &Path) -> std::collections::BTreeSet<std::path::PathBuf> {
-    crate::store::collect::records(store)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect()
+fn facts_selections(store: &Path) -> std::collections::BTreeSet<ContentHash> {
+    Store::cas(store).unwrap().selected().into_iter().collect()
 }
 #[test]
 #[ignore = "explicit native integration target"]

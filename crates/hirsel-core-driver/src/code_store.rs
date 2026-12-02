@@ -242,7 +242,11 @@ impl CodeStore {
         crate::meter::law_report::lookup(
             || -> io::Result<Object> {
                 if let Some(packs) = &self.packs {
-                    let Some(entry) = packs.lock().unwrap().get((kind.code(), hash.0))? else {
+                    let Some(entry) = packs
+                        .lock()
+                        .unwrap()
+                        .get((kind.code(), hash.0), hpack::LOCAL)?
+                    else {
                         return Err(io::ErrorKind::NotFound.into());
                     };
                     crate::meter::trace::code_object(kind.code(), hash);
@@ -276,7 +280,7 @@ impl CodeStore {
             Some(packs) => Ok(packs
                 .lock()
                 .unwrap()
-                .get((kind.code(), object.hash.0))?
+                .get((kind.code(), object.hash.0), hpack::LOCAL)?
                 .is_some_and(|entry| entry.as_ref().len() as u64 == object.len)),
             None => self.path(kind, object.hash).try_exists(),
         }
@@ -409,7 +413,7 @@ impl CodeStore {
                 packs
                     .lock()
                     .unwrap()
-                    .put((kind.code(), object.hash.0), shared);
+                    .put((kind.code(), object.hash.0), hpack::LOCAL, shared())?;
             }
             return Ok(object);
         }

@@ -1,11 +1,12 @@
 //! The content stores' layout and their one collector.
 //!
-//! A content store (`Store::cas`) keeps records in `keys/`, blobs in `o/`,
-//! the fallback std sides in `sides/` and signed records in `signed/`, each
-//! under a two-hex shard. Linked executables are never stored: `links/`
-//! beside them holds a bounded set of link slots that this collector leaves
-//! alone (`native_debug::detached::slots`). A std side is
-//! a content store of its own, holding a lowering's deferred bitcode and
+//! A content store (`Store::cas`) keeps records in its packs (`packs`),
+//! which bound themselves, and blobs in `o/`, the fallback std sides in
+//! `sides/` and signed records in `signed/`, each under a two-hex shard.
+//! Linked executables are never stored: `links/` beside them holds a bounded
+//! set of link slots that this collector leaves alone
+//! (`native_debug::detached::slots`). A std side is a content store of its
+//! own, holding a lowering's deferred bitcode and
 //! lent bodies together; it is pinned by a shared lock on its shard's
 //! `.std-lock` while a build uses it, and is collected whole.
 //!
@@ -48,8 +49,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
-/// Records: key to the blobs they name.
-pub(crate) const RECORDS: &str = "keys";
 /// Blobs, named by the SHA-256 of their bytes.
 pub(crate) const BLOBS: &str = "o";
 /// Fallback std sides, each a content store.
@@ -104,7 +103,11 @@ impl Store {
     }
 
     fn content_store(root: &Path, collected: bool) -> io::Result<Self> {
-        let mut store = Self::new(root)?;
+        let trust = match collected {
+            true => super::Trust::Cache,
+            false => super::Trust::Product,
+        };
+        let mut store = Self::open(root, trust)?;
         store.cas = Some(Cas {
             cache: collected.then(|| {
                 Arc::new(Cache {
@@ -134,7 +137,7 @@ impl Store {
         let pin = lock_file(&lock, libc::LOCK_SH).map_err(|e| self.failed(&lock, e))?;
         let at = |e| self.failed(&path, e);
         cas.create_dir(&path).map_err(at)?;
-        let mut side = Self::new(&path)?;
+        let mut side = Self::open(&path, super::Trust::Cache)?;
         let _ = File::open(&path)
             .map_err(at)?
             .set_modified(SystemTime::now());
@@ -311,7 +314,6 @@ pub(crate) fn sweep(root: &Path, capacity: u64) -> io::Result<u64> {
     let mut size = 0;
     let [earlier_records, earlier_sides, earlier_signed] = EARLIER;
     let mut directories = vec![
-        (root.join(RECORDS), false),
         (root.join(BLOBS), false),
         (root.join(SIDES), true),
         (root.join(earlier_records), false),
@@ -437,10 +439,10 @@ fn hex_name(entry: &fs::DirEntry, length: usize) -> bool {
 }
 
 fn side_size(path: &Path, metadata: &Metadata) -> io::Result<u64> {
-    let mut size = allocated(metadata);
-    for directory in [RECORDS, BLOBS] {
-        let Some(shards) = present(fs::read_dir(path.join(directory)))? else {
-            continue;
+    let mut size = allocated(metadata) + tree_size(&path.join(super::PACKS))?;
+    {
+        let Some(shards) = present(fs::read_dir(path.join(BLOBS)))? else {
+            return Ok(size);
         };
         for shard in shards {
             let shard = shard?;
@@ -456,6 +458,25 @@ fn side_size(path: &Path, metadata: &Metadata) -> io::Result<u64> {
                     size += allocated(&metadata);
                 }
             }
+        }
+    }
+    Ok(size)
+}
+
+/// The bytes allocated to the files under `path`, none when it is absent.
+fn tree_size(path: &Path) -> io::Result<u64> {
+    let Some(entries) = present(fs::read_dir(path))? else {
+        return Ok(0);
+    };
+    let mut size = 0;
+    for entry in entries {
+        let entry = entry?;
+        let Some(metadata) = present(fs::symlink_metadata(entry.path()))? else {
+            continue;
+        };
+        size += allocated(&metadata);
+        if metadata.is_dir() {
+            size += tree_size(&entry.path())?;
         }
     }
     Ok(size)
@@ -495,12 +516,6 @@ fn named(root: &Path, directory: &str) -> Vec<(PathBuf, ContentHash)> {
     found
 }
 
-/// Each record in the content store at `root`: its path and key.
-#[cfg(test)]
-pub(crate) fn records(root: &Path) -> Vec<(PathBuf, ContentHash)> {
-    named(root, RECORDS)
-}
-
 /// Each blob in the content store at `root`: its path and address.
 #[cfg(test)]
 pub(crate) fn blobs(root: &Path) -> Vec<(PathBuf, ContentHash)> {
@@ -512,9 +527,11 @@ pub(crate) fn blobs(root: &Path) -> Vec<(PathBuf, ContentHash)> {
 #[cfg(test)]
 pub(crate) fn cached_objects(root: &Path) -> std::collections::BTreeMap<ContentHash, Vec<u8>> {
     let store = Store::cas(root).unwrap();
-    records(root)
+    store
+        .record_keys()
+        .unwrap()
         .into_iter()
-        .filter_map(|(_, key)| {
+        .filter_map(|key| {
             Some((
                 key,
                 crate::native_object::load(&store, key).unwrap()?.1.bytes,
@@ -539,7 +556,7 @@ mod tests {
             store.put_keyed_blob(key, b"artifact bytes").unwrap();
         }
         assert!(!root.join(".budget").exists());
-        let store = Store::cas(root).unwrap();
+        let store = Store::cas_artifact(root).unwrap();
         assert_eq!(
             store.get_keyed_blob(key).unwrap().map(|(_, bytes)| bytes),
             Some(b"artifact bytes".to_vec())

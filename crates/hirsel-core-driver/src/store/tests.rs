@@ -1,21 +1,22 @@
 use super::Store;
 
 #[test]
-fn store_paths_keep_two_lowercase_hex_digits_per_digest_byte() {
+fn blob_paths_keep_two_lowercase_hex_digits_per_digest_byte() {
     use hirsel_core_ids::ContentHash;
 
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path()).unwrap();
+    let store = Store::cas(dir.path()).unwrap();
     let pattern = [0, 1, 16, 127, 128, 254, 255, 170];
     let key = ContentHash(std::array::from_fn(|i| pattern[i % pattern.len()]));
+    let hex = "0001107f80feffaa".repeat(4);
     assert_eq!(
-        store.path(key),
-        dir.path().join("0001107f80feffaa".repeat(4))
+        store.blob_path(key),
+        dir.path().join("o").join(&hex[..2]).join(&hex[2..])
     );
 }
 
 #[test]
-fn failed_archive_write_keeps_previous_root_and_removes_temporary() {
+fn failed_archive_write_keeps_previous_root() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let old = store.put(b"previous complete result").unwrap();
@@ -33,12 +34,6 @@ fn failed_archive_write_keeps_previous_root_and_removes_temporary() {
     assert_eq!(
         store.get(old).unwrap().unwrap(),
         b"previous complete result"
-    );
-    // The record, the selection and `tmp`, which holds no temporary.
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
-    assert_eq!(
-        std::fs::read_dir(dir.path().join("tmp")).unwrap().count(),
-        0
     );
 }
 

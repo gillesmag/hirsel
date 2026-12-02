@@ -25,7 +25,6 @@ const UNIT_PROGRAMS: [(&str, &str); 3] = [
 pub(crate) struct ImageUnitRead {
     pub(super) key: ContentHash,
     pub(super) blob: PathBuf,
-    pub(super) record: PathBuf,
     pub(super) prelinked: bool,
 }
 
@@ -247,7 +246,7 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
     }
     let (first, _, first_unit) = build("bounds", bounds);
     let first_unit = first_unit.unwrap();
-    let (other, _, other_unit) = build("strings", strings);
+    let (_, _, other_unit) = build("strings", strings);
     let other_unit = other_unit.unwrap();
     assert_ne!(
         first_unit.key, other_unit.key,
@@ -268,23 +267,6 @@ fn a_damaged_or_misplaced_image_unit_is_prelinked_again() {
         "the damaged unit's program links its first executable"
     );
     assert_eq!(ran.status.code(), Some(101), "{ran:?}");
-
-    // The first unit's record placed under the second's key.
-    std::fs::copy(&first_unit.record, &other_unit.record).unwrap();
-    let (again, ran, unit) = build("strings-misplaced", strings);
-    assert!(
-        unit.is_some_and(|unit| unit.key == other_unit.key && unit.prelinked),
-        "a misplaced unit is a miss"
-    );
-    assert!(
-        again == other,
-        "the misplaced unit's program links its first executable"
-    );
-    assert_eq!(
-        (ran.status.code(), ran.stdout.as_slice()),
-        (Some(0), &b"right"[..]),
-        "{ran:?}"
-    );
 }
 
 /// One build of the strings program through the C driver `TOOL_ENV_DRIVER`,
@@ -566,9 +548,10 @@ fn run_and_build_share_the_release_unit() {
             "{command}: expected {stage} in {report}"
         );
         let store = Store::cas(&cas).unwrap();
-        crate::store::collect::records(&cas)
+        store
+            .record_keys()
+            .unwrap()
             .into_iter()
-            .map(|(_, key)| key)
             .filter(|&key| {
                 store
                     .get(key)
