@@ -696,8 +696,6 @@ pub fn decode(mut out: Bytes, format: Format, data: Bytes, max_output: u64) -> R
 // (tdefl_huffman_enforce_max_code_size).
 const BLOCK_BYTES: u64 = 32768
 
-const STAGED_BYTES: u64 = 36880
-
 // Chain hops, the match length that ends a search, and the longest match
 // whose inner positions are still entered into the chains, by level.
 const SEARCH: Inline[u64, 10] =[0, 4, 8, 16, 32, 64, 128, 256, 1024, 4096]
@@ -750,11 +748,22 @@ pub opaque type Encoder {
 /// block and staging buffers and, for levels above zero, the hash chains,
 /// token buffer and code tables.
 pub fn encoder(format: Format, level: u8) -> Encoder {
-    let mut e = Encoder(format: format, level: level, block: list.new(), pending: list.new(),
-        scanned: 0, heads: list.new(), links: list.new(), stamp: 0, tokens: list.new(),
-        counts: list.new(), lengths: list.new(), codes: list.new(), fixed: list.new(),
-        sorted: list.new(), work: list.new(), tally: list.new(), runs: list.new(), extra_bits: 0,
-        word: 0, bits: 0, crc: 0, adler_a: 1, adler_b: 0, size: 0, final_written: false)
+    make_encoder(format, level, BLOCK_BYTES)
+}
+
+/// Start a DEFLATE stream with one KiB blocks and smaller match tables.
+/// Use where the normal encoder's larger blocks do not fit the byte grant.
+pub fn compact_encoder(format: Format, level: u8) -> Encoder {
+    make_encoder(format, level, 1024u64)
+}
+
+fn make_encoder(format: Format, level: u8, block_bytes: u64) -> Encoder {
+    let mut e = Encoder(format: format, level: level, block: list.with_capacity(block_bytes),
+        pending: list.with_capacity(block_bytes * 9u64 / 8u64 + 16u64), scanned: 0,
+        heads: list.new(), links: list.new(), stamp: 0, tokens: list.new(), counts: list.new(),
+        lengths: list.new(), codes: list.new(), fixed: list.new(), sorted: list.new(),
+        work: list.new(), tally: list.new(), runs: list.new(), extra_bits: 0, word: 0, bits: 0,
+        crc: 0, adler_a: 1, adler_b: 0, size: 0, final_written: false)
     reset(mut e, format, level)
     take e
 }
@@ -764,14 +773,11 @@ pub fn encoder(format: Format, level: u8) -> Encoder {
 /// Alloc: none, unless e was made at level 0 and level is above it.
 pub fn reset(mut e: Encoder, format: Format, level: u8) {
     let depth = SEARCH[level]
-    if list.capacity(e.block) == 0 {
-        e.block = list.with_capacity(BLOCK_BYTES)
-        e.pending = list.with_capacity(STAGED_BYTES)
-    }
+    let block_bytes = list.capacity(e.block)
     if depth != 0 && list.len(e.heads) == 0 {
-        e.heads = list.with_capacity(BLOCK_BYTES)
-        e.links = list.with_capacity(BLOCK_BYTES)
-        e.tokens = list.with_capacity(BLOCK_BYTES)
+        e.heads = list.with_capacity(block_bytes)
+        e.links = list.with_capacity(block_bytes)
+        e.tokens = list.with_capacity(block_bytes)
         e.counts = list.with_capacity(SYMBOLS)
         e.lengths = list.with_capacity(SYMBOLS)
         e.codes = list.with_capacity(SYMBOLS)
@@ -780,8 +786,8 @@ pub fn reset(mut e: Encoder, format: Format, level: u8) {
         e.work = list.with_capacity(DISTANCES)
         e.tally = list.with_capacity(16)
         e.runs = list.with_capacity(HEADER_CODES)
-        list.fill(mut e.heads, BLOCK_BYTES, 0)
-        list.fill(mut e.links, BLOCK_BYTES, 0)
+        list.fill(mut e.heads, block_bytes, 0)
+        list.fill(mut e.links, block_bytes, 0)
         list.fill(mut e.counts, SYMBOLS, 0)
         list.fill(mut e.lengths, SYMBOLS, 0)
         list.fill(mut e.codes, SYMBOLS, 0)
@@ -948,7 +954,7 @@ fn longest(e: Encoder, at: u64, first: u64, end: u64, depth: u64, nice: u64) -> 
 fn enter(mut e: Encoder, at: u64, tag: u32) -> u64 {
     let quad: u32 = list.word_le(e.block, at)
     let wide: u64 = int.widen(quad)
-    let key = (((wide & 0xffffff) * 2654435761) >> 17) & (BLOCK_BYTES - 1)
+    let key = (((wide & 0xffffff) * 2654435761) >> 17) & (list.len(e.heads) - 1u64)
     let head = e.heads[key]
     let previous: u64 = if (head & 0xffff0000) == tag {
         int.widen(head & 0xffff)
@@ -971,7 +977,7 @@ fn scan(mut e: Encoder) {
     e.extra_bits = 0
     e.stamp += 1
     if e.stamp == 65536 {
-        list.fill_slice(mut e.heads, 0, BLOCK_BYTES, 0)
+        list.fill_slice(mut e.heads, 0, list.capacity(e.block), 0)
         e.stamp = 1
     }
     let tag = e.stamp << 16
@@ -1418,10 +1424,11 @@ pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u6
             NeedOutput()
         })
     }
+    let block_bytes = list.capacity(e.block)
     let mut drained = drain(mut e, mut out)
     while drained && at < end {
         let remain = end - at
-        let room = BLOCK_BYTES - list.len(e.block)
+        let room = block_bytes - list.len(e.block)
         let n = if room < remain {
             room
         } else {
@@ -1429,7 +1436,7 @@ pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u6
         }
         let _ = list.append(mut e.block, list.slice(source, at, at + n))
         at += n
-        if list.len(e.block) == BLOCK_BYTES {
+        if list.len(e.block) == block_bytes {
             encode_block(mut e, false)
         }
         drained = drain(mut e, mut out)

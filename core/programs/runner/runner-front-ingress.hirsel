@@ -9,6 +9,7 @@ type FrontClient {
     body_done: bool,
     can_upgrade: bool,
     close_after: bool,
+    gzip: bool,
 }
 
 type FrontRead = Part(Bytes) | EndOfRequest | Gone
@@ -77,8 +78,10 @@ fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
         can_upgrade, close: close_after) = take req
     let envelope = FrontHead(peer: host_front_peer(peer), method: take method, uri: take uri,
         route_key, accepted)
+    let gzip = head.version == 1u8 && front_accepts_gzip(data, head)
     Ok((take envelope, FrontClient(reader: take input, buffered: take data, head_left: head.end,
-        target_at: head.target.start, body: take body, body_done: false, can_upgrade, close_after)))
+        target_at: head.target.start, body: take body, body_done: false, can_upgrade, close_after,
+        gzip)))
 }
 
 // Return only the granted prefix of this exchange. The body decoder leaves the first
@@ -192,6 +195,8 @@ type ClientWriteOrder: send =
     | WriteUnit(u64, Option[u64], Bytes)
     | AnswerClose(Bytes, Sender[()])
     | ServeLeg(LegWriter)
+    | StartHttp1(Option[bool])
+    | FinishHttp1
     | LegSwitched
     | LegDone
     | Drain
@@ -478,6 +483,14 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 return true
             },
         }
+        let encoding = if opening.method == b"HEAD" || opening.method == b"CONNECT" {
+            None
+        } else {
+            Some(owned.gzip)
+        }
+        if let Error(_) = channel.send(writes, StartHttp1(encoding)) {
+            return true
+        }
         let ended = match place_target(opening.uri) {
             OwnTarget => {
                 if let Error(_) = channel.send(events, BeginExchange(connection, take opening)) {
@@ -527,12 +540,27 @@ fn write_front_client(take job: FrontWriteJob) waits {
     let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events,
         stop: take edge_stop) = take job
     let mut output = take sink
+    let mut encoding = FrontHttp1Pass
     while let Ok(take instruction) = channel.receive(orders) {
         let deadline = clamp_edge_deadline(edge_stop, std.clock.deadline_after_ms(host.mono_ns(
             clock), write_ms))
         match take instruction {
+            StartHttp1(gzip) => {
+                if !front_http1_reusable(encoding) {
+                    return
+                }
+                encoding = match gzip {
+                    Some(wanted) => front_http1_start(wanted),
+                    None => FrontHttp1Pass,
+                }
+            },
+            FinishHttp1 => {
+                front_http1_end(mut encoding, mut output, At(clock, deadline))
+                return
+            },
             WriteFrame(session, take data) => {
-                let count = match std.wsock.put(mut output, data, At(clock, deadline)) {
+                let count = match front_http1_write(mut encoding, mut output, data, At(clock,
+                    deadline)) {
                     Ok(n) if n > 0u64 => n,
                     _ => return,
                 }
@@ -581,9 +609,10 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 return
             },
             ServeLeg(take leg) => {
-                if !write_front_leg(mut output, take leg, clock, write_ms) {
+                if !write_front_leg(mut output, take leg, mut encoding, clock, write_ms) {
                     return
                 }
+                encoding = FrontHttp1Pass
             },
             LegSwitched => return,
             LegDone => return,

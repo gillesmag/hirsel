@@ -1012,6 +1012,16 @@ Store checkpoints leave the published version unchanged and preserve the changes
 
 `PlaceConfig.http: Option[PlaceHttp]` gives a Place under `runner.operate` app HTTP routes on its own listener. `PlaceHttp` carries the raw route builder, the managed handler routes, the `std.http.Config` limits, the relay bounds and the HTTP byte allowances. The Front keeps one route table for the Place: its Wire routes first (the upgrade at `/hirsel`, the status route and the site), then the app routes the Place publishes once its head has built the router, and under a launcher the `/place/<key>/` routes of other Places ([Place routes](../../../docs/spec/launch.md)). One listener and one Front stream serve all of them, so a page on one origin posts to an app route and upgrades the Wire of the same Place. The app router runs the Place's generated bindings and binds with the Place's bind mint, as the Wire does. App sockets are counted by `http.sockets_max` beside `max_sessions`, and the Front's byte reserve is funded for both. Generated routes check credentials with `PlaceConfig.wire` and take their bind and keyed-claim grants from `PlaceConfig.grants`; HTTP-admitted triggers run under `PlaceConfig.triggers` with the attempt mint. A stop closes app admission and drains app exchanges within the shorter of `http.drain_ms` and the Place's grace. There is no other operate entry for HTTP.
 
+The Front negotiates gzip on dynamic HTTP/1.1 and HTTP/2 replies from the origin's own
+Place or a Place reached by key. Eligibility, validators and framing follow
+[HTTP B-14](../../../docs/spec/http.md#b-14-dynamic-reply-content-coding). The writer
+holds one compact DEFLATE encoder and a bounded output buffer per active compressed
+reply. HTTP/2 admits at most one encoder per connection. If its slot is occupied or the
+encoder cannot fit the connection's remaining grant, the Front sends identity with
+`Vary: Accept-Encoding`. The arrival and write budgets cover the existing connection
+tasks. Compression reads bounded body fragments and leaves SSE events on their
+ordinary write path.
+
 An app route whose first path segment is `hirsel` or `place` is refused at start with `StartError::Route(BindError(check: Reserved))`, and so is a root catch-all when the Place serves a site. No Place serves in that case. A Place with app routes does not report serve-idle and needs a local registration.
 
 For generated subscriptions, Runner requires the eight-byte-rounded sum of `out_cap` and `state_max` to fit `handler_bytes`. A Place with an incompatible configuration is refused at start with `Exceeds(Bound(name: "http.handler_bytes", value, limit))`: `value` is the rounded sum and `limit` the configured `handler_bytes`. `runner.http_serve` reports the same refusal as `HandoffBudget`, which carries all three configured byte counts.

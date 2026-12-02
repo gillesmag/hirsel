@@ -275,107 +275,16 @@ fn name_kind(item: Entry, requested: List[String]) -> u8 {
     }
 }
 
-type Qualities {
-    identity: Option[u16],
-    gzip: Option[u16],
-    brotli: Option[u16],
-    wildcard: Option[u16]
-}
-
 fn ows(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
 
-fn trim(raw: Bytes) -> View[Bytes] in raw {
-    let mut from: u64 = 0
-    let mut end = list.len(raw)
-    while from < end && ows(raw[from]) {
-        from += 1
-    }
-    while from < end && ows(raw[end - 1]) {
-        end -= 1
-    }
-    list.slice(raw, from, end)
-}
-
-fn weight(parameter: Bytes) -> Option[u16] {
-    let p = trim(parameter)
-    let n = list.len(p)
-    if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] !=
-        b'1') {
-        return None
-    }
-    let whole = p[2] == b'1'
-    let mut value: u16 = if whole {
-        1000
-    } else {
-        0
-    }
-    if n == 3 {
-        return Some(value)
-    }
-    if p[3] != b'.' {
-        return None
-    }
-    let mut factor: u16 = 100
-    for i in 4u64 .. n {
-        let digit = p[i]
-        if !int.is_ascii_digit(digit) || whole && digit != b'0' {
-            return None
-        }
-        let d: u16 = int.widen(digit - b'0')
-        value += factor * d
-        factor /= 10
-    }
-    Some(value)
-}
-
-fn higher(current: Option[u16], proposed: u16) -> Option[u16] {
-    match current {
-        Some(existing) => Some(order.max(existing, proposed)),
-        None => Some(proposed),
-    }
-}
-
-fn accept(mut q: Qualities, raw: Bytes) {
-    let n = list.len(raw)
-    let mut from: u64 = 0
-    while from < n {
-        let mut end = from
-        while end < n && raw[end] != b',' {
-            end += 1
-        }
-        let mut semicolon = from
-        while semicolon < end && raw[semicolon] != b';' {
-            semicolon += 1
-        }
-        let coding = trim(list.slice(raw, from, semicolon))
-        let item = if semicolon == end {
-            Some(1000u16)
-        } else {
-            weight(list.slice(raw, semicolon + 1, end))
-        }
-        if let Some(amount) = item {
-            if http1.equal_ascii(coding, string.as_bytes("gzip")) {
-                q.gzip = higher(q.gzip, amount)
-            } else if http1.equal_ascii(coding, string.as_bytes("br")) {
-                q.brotli = higher(q.brotli, amount)
-            } else if http1.equal_ascii(coding, string.as_bytes("identity")) {
-                q.identity = higher(q.identity, amount)
-            } else if coding == string.as_bytes("*") {
-                q.wildcard = higher(q.wildcard, amount)
-            }
-        }
-        from = end + 1
-    }
-}
-
-fn qualities(req: http.Request) -> Qualities {
-    let mut q = Qualities(identity: None, gzip: None, brotli: None, wildcard: None)
+fn qualities(req: http.Request) -> http1.EncodingWeights {
+    let mut q = http1.encoding_weights()
     let name = string.as_bytes("Accept-Encoding")
     let mut i: u64 = 0
     while let Some(raw) = http.field_at(req, name, i) {
-        accept(mut q, raw)
+        http1.accept_encoding(mut q, raw)
         i += 1
     }
     q
@@ -388,7 +297,7 @@ fn assigned(q: Option[u16], fallback: u16) -> u16 {
     }
 }
 
-fn quality(q: Qualities, coding: Coding) -> (u16, u8) {
+fn quality(q: http1.EncodingWeights, coding: Coding) -> (u16, u8) {
     let any = assigned(q.wildcard, 0)
     match coding {
         Identity => (assigned(q.identity, if q.wildcard == Some(0u16) {
@@ -401,7 +310,7 @@ fn quality(q: Qualities, coding: Coding) -> (u16, u8) {
     }
 }
 
-fn choose(item: Entry, q: Qualities) -> Option[View[Representation]] in item {
+fn choose(item: Entry, q: http1.EncodingWeights) -> Option[View[Representation]] in item {
     let n = list.len(item.formats)
     let mut best = n
     let mut highest: u16 = 0
@@ -418,7 +327,7 @@ fn choose(item: Entry, q: Qualities) -> Option[View[Representation]] in item {
 }
 
 fn matches_tag(raw: Bytes, expected: Bytes) -> bool {
-    let input = trim(raw)
+    let input = http1.trim_ows(raw)
     if input == string.as_bytes("*") {
         return true
     }

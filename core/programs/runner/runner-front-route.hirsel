@@ -489,8 +489,7 @@ fn place_refusal(stopped: bool) -> Bytes {
 fn write_front_bytes(mut output: std.wsock.Out, data: Bytes, until: Until) -> bool waits {
     let mut at = 0u64
     while at < list.len(data) {
-        let rest: Bytes = clone(list.slice(data, at, list.len(data)))
-        match std.wsock.put(mut output, rest, until) {
+        match std.wsock.put(mut output, list.slice(data, at, list.len(data)), until) {
             Ok(n) if n > 0u64 => {
                 at += n
             },
@@ -581,8 +580,8 @@ fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
 // When the serving loop drops the exchange without finishing it, the client gets a
 // typed refusal if no response byte was written, or a named close between two frames
 // of an upgraded session.
-fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, clock: Clock, write_ms: u64) ->
-    bool waits {
+fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
+    clock: Clock, write_ms: u64) -> bool waits {
     let LegWriter(id, frames: take frames, port: take port, done: take done) = take leg
     let mut wrote = false
     let mut switched = false
@@ -592,7 +591,8 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, clock: Clock,
         let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), write_ms)
         match take arrived {
             Ok(WriteFrame(session, take data)) => {
-                let count = match std.wsock.put(mut output, data, At(clock, deadline)) {
+                let count = match front_http1_write(mut encoding, mut output, data, At(clock,
+                    deadline)) {
                     Ok(n) if n > 0u64 => n,
                     _ => {
                         // The reader is cancelled with this writer, so the serving loop
@@ -644,7 +644,15 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, clock: Clock,
             Ok(LegSwitched) => {
                 switched = true
             },
+            Ok(FinishHttp1) => {
+                front_http1_end(mut encoding, mut output, At(clock, deadline))
+                return false
+            },
             Ok(LegDone) => {
+                if !front_http1_reusable(encoding) {
+                    let _ = channel.send(port, RelayGone(id))
+                    return false
+                }
                 let _ = channel.try_send(done, ())
                 return true
             },

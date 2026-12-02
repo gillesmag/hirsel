@@ -505,6 +505,22 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
         return true
     }
     if none(front_row_state(group, session)) {
+        if code == 0u16 {
+            let finishing = match map.get(group.connections, id) {
+                Some(client) => match client.writes {
+                    Http1Write(tx) => match channel.try_send(tx, FinishHttp1) {
+                        Ok(()) => true,
+                        Error(_) => false,
+                    },
+                    H2Write(..) => false,
+                },
+                None => false,
+            }
+            if finishing && !front_leg_session(group, session) {
+                retire_front_exchange(mut group, id, session)
+                return true
+            }
+        }
         let _ = stop_front_client(mut group, id)
         return true
     }

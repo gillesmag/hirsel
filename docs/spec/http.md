@@ -1072,10 +1072,11 @@ with `Bad.kind`.
 ### B-5: Reply encoding and its bound
 
 Decode replies as `Result[R,E]` for transact, R for compute and the B-11 envelope for query
-reads. Write JSON with exact Content-Length, using `out_cap` and a depth stack
+reads. The Place writes JSON with exact Content-Length, using `out_cap` and a depth stack
 `J = 16 bytes × JSON depth limit` already in C. There is no per-reply allocation or
 `Capacity` failure. A reply exceeding that depth gives 500 `{"fault":"depth"}` over HTTP.
-The durable outcome and its WebSocket delivery are unaffected.
+The durable outcome and its WebSocket delivery are unaffected. The Front may replace the
+wire framing under B-14 after the Place has encoded the JSON.
 
 At bind the schema must bound JSON length by `a·n + b` for n consumed codec bytes. This
 sizes the write deadline and SSE length bound. Charge a bool at 5 bytes, integers by their
@@ -1705,6 +1706,39 @@ request that sent set `S` covers `S`, so the set becomes `(set − S) ∪ {p}`; 
 requests stay sound. A write adds its `Hirsel-Position`. A stream resumes with its newest
 batch id as `Last-Event-ID`. The client retries 503 `{"refused":"reset"}` on a subscription
 after jittered backoff, as after a Reset.
+
+### B-14: Dynamic reply content coding
+
+On HTTP/1.1 and HTTP/2, the Front can stream gzip for a dynamic reply relayed from a
+Place. A reply is eligible when all of these conditions hold.
+
+- The body is at least 512 bytes or its length is unknown.
+- The media type is `text/*` other than `text/event-stream`, `application/json`,
+  `application/javascript`, `application/xml`, `image/svg+xml` or `application/wasm`.
+- The reply carries no Content-Encoding.
+
+The Front passes these replies through.
+
+- Replies to HEAD.
+- 1xx, 204 or 304 replies.
+- A 206 reply, or a reply carrying `Accept-Ranges: bytes`.
+- Replies carrying Content-Range, Trailer or `Cache-Control: no-transform`.
+
+HTTP-14 controls static representations.
+
+The Front honors the request's Accept-Encoding quality weights. An explicit gzip
+weight overrides the wildcard. When Accept-Encoding does not list identity, the Front
+selects gzip whenever gzip's weight is positive. When it lists identity, the Front
+selects gzip if its weight is positive and at least as high as identity's. Without an
+Accept-Encoding field it sends identity. If the connection cannot admit another encoder
+within its budget, it sends identity.
+
+Every eligible reply varies on Accept-Encoding, including when sent as identity.
+The gzip representation carries `Content-Encoding: gzip` and a weak validator in
+place of any strong ETag. HTTP/1.1 carries it as chunked and HTTP/2 carries it in DATA
+frames, both without Content-Length. The Front streams bounded chunks. A successful
+decode yields the exact body bytes written by the Place. SSE events pass through as
+the Place writes them.
 
 ## Law references
 

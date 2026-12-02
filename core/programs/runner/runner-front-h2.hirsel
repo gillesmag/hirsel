@@ -290,6 +290,7 @@ type H2ParsedRequest {
     accept_events: bool,
     priority_header: Option[Bytes],
     has_content_length: bool,
+    gzip: bool,
     // Synthesized HTTP/1.1 request head bytes (excluding body).
     http1_head: Bytes,
 }
@@ -330,6 +331,7 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
     let mut has_content_length = false
     let mut accept_events = false
     let mut priority_header: Option[Bytes] = None
+    let mut weights = std.http1.encoding_weights()
     let mut cookie_joined: Bytes = list.new()
     let mut headers: Bytes = list.new()
     let count = h2.hpack.count(f)
@@ -354,6 +356,8 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
             if std.http1.contains(val, b"text/event-stream") {
                 accept_events = true
             }
+        } else if nm == b"accept-encoding" {
+            std.http1.accept_encoding(mut weights, val)
         } else if nm == b"priority" {
             priority_header = Some(clone(val))
         } else if nm == b"cookie" {
@@ -404,7 +408,7 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool, strip_prefix: u6
     list.append(mut head, b"\r\n")
     Ok(H2ParsedRequest(method: take method, path: take path, authority: take authority,
         accept_events, priority_header: take priority_header, has_content_length,
-        http1_head: take head))
+        gzip: front_wants_gzip(weights), http1_head: take head))
 }
 
 fn h2_is_hop_by_hop(lower_name: Bytes) -> bool {
@@ -418,8 +422,14 @@ fn h2_is_sensitive_response_header(lower_name: Bytes) -> bool {
 }
 
 // Convert a parsed HTTP/1.1 response head into RFC 9113 HPACK fields.
-fn h2_response_fields(raw: Bytes, head: std.http1.Head) -> Result[h2.hpack.Fields, Capacity] {
-    let mut fields = h2.hpack.fields(list.len(raw) + 64u64, head.count + 2u64)?
+fn h2_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding) -> Result[
+    h2.hpack.Fields, Capacity] {
+    let extra = if mode == Unchanged {
+        0u64
+    } else {
+        1u64
+    }
+    let mut fields = h2.hpack.fields(head.end + 64u64, head.count + 2u64 + extra)?
     let mut status_bytes: Bytes = list.with_capacity(4u64)
     h2_append_u16_decimal(mut status_bytes, head.status)
     h2.hpack.push(mut fields, b":status", status_bytes, false)
@@ -432,10 +442,24 @@ fn h2_response_fields(raw: Bytes, head: std.http1.Head) -> Result[h2.hpack.Field
         for b in nm {
             list.push(mut lower, ascii_lower_byte(b))
         }
-        if h2_is_hop_by_hop(lower) {
+        if h2_is_hop_by_hop(lower) || front_encoding_omit(mode, lower) {
             continue
         }
-        h2.hpack.push(mut fields, lower, val, h2_is_sensitive_response_header(lower))
+        let sensitive = h2_is_sensitive_response_header(lower)
+        if front_encoding_weakens(mode, lower, val) {
+            let mut weak: Bytes = list.with_capacity(list.len(val) + 2u64)
+            list.append(mut weak, b"W/")
+            list.append(mut weak, val)
+            h2.hpack.push(mut fields, lower, weak, sensitive)
+        } else {
+            h2.hpack.push(mut fields, lower, val, sensitive)
+        }
+    }
+    if mode == GzipEncoding {
+        h2.hpack.push(mut fields, b"content-encoding", b"gzip", false)
+    }
+    if mode != Unchanged && !front_encoding_has_vary(raw, head) {
+        h2.hpack.push(mut fields, b"vary", b"Accept-Encoding", false)
     }
     Ok(take fields)
 }
@@ -490,6 +514,8 @@ type H2Stream {
     resp_cursor: std.http1.Cursor,
     resp_decoder: std.http.Decoder,
     resp_body_done: bool,
+    gzip_wanted: bool,
+    gzip: Option[Box[FrontGzip]],
     // Decoded response body bytes waiting for H2 send window / out buffer.
     send_buf: Bytes,
     // Held Written(session, count) when send_buf exceeded H2_STREAM_OUT_MAX.
@@ -644,8 +670,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(),
                 resp_head: empty_head, resp_cursor: std.http1.response_cursor(),
                 resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, send_buf: list.new(), pending_written: None,
-                place_done: true)
+                resp_body_done: false, gzip_wanted: false, gzip: None, send_buf: list.new(),
+                pending_written: None, place_done: true)
             map.insert(mut m.streams, stream_id, take dummy)
             list.push(mut m.stream_order, stream_id)
             h2_send_direct_reply(mut m, stream_id, status, None, b"", None)
@@ -653,8 +679,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
         },
     }
     let H2ParsedRequest(method: take method, path: take path, authority: _, accept_events,
-        priority_header: take priority_header, has_content_length, http1_head: take http1_head) =
-        take parsed
+        priority_header: take priority_header, has_content_length, gzip,
+        http1_head: take http1_head) = take parsed
     // The engine took the stream's priority from its Priority header onto the RFC 9218
     // default, or from a PRIORITY_UPDATE sent before HEADERS (RFC 9218 §7.1), which wins.
     // Only the former is replaced by the route default overridden by the header.
@@ -681,8 +707,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(),
                 resp_head: empty_head, resp_cursor: std.http1.response_cursor(),
                 resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, send_buf: list.new(), pending_written: None,
-                place_done: true)
+                resp_body_done: false, gzip_wanted: false, gzip: None, send_buf: list.new(),
+                pending_written: None, place_done: true)
             map.insert(mut m.streams, stream_id, take dummy)
             list.push(mut m.stream_order, stream_id)
             match resolve_challenge(m.routing, take token) {
@@ -699,8 +725,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(),
                 resp_head: empty_head, resp_cursor: std.http1.response_cursor(),
                 resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, send_buf: list.new(), pending_written: None,
-                place_done: true)
+                resp_body_done: false, gzip_wanted: false, gzip: None, send_buf: list.new(),
+                pending_written: None, place_done: true)
             map.insert(mut m.streams, stream_id, take dummy)
             list.push(mut m.stream_order, stream_id)
             h2_send_direct_reply(mut m, stream_id, 404u16, Some(b"application/json"),
@@ -717,8 +743,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(),
                 resp_head: empty_head, resp_cursor: std.http1.response_cursor(),
                 resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
-                resp_body_done: false, send_buf: list.new(), pending_written: None,
-                place_done: false)
+                resp_body_done: false, gzip_wanted: gzip, gzip: None, send_buf: list.new(),
+                pending_written: None, place_done: false)
             map.insert(mut m.streams, stream_id, take s)
             list.push(mut m.stream_order, stream_id)
             let leg = H2RouteLeg(id: leg_id, stream: stream_id, opening: take opening,
@@ -745,8 +771,8 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
                 place_prefix: prefix, opening: Some(take opening), resp_head_done: false,
                 resp_headers_sent: false, resp_buf: list.new(), resp_head: empty_head,
                 resp_cursor: std.http1.response_cursor(), resp_decoder: std.http.decoder(Empty,
-                empty_head, 0u64, std.http1.HEAD_MAX), resp_body_done: false, send_buf: list.new(),
-                pending_written: None, place_done: false)
+                empty_head, 0u64, std.http1.HEAD_MAX), resp_body_done: false, gzip_wanted: gzip,
+                gzip: None, send_buf: list.new(), pending_written: None, place_done: false)
             map.insert(mut m.streams, stream_id, take s)
             list.push(mut m.stream_order, stream_id)
             let job = H2ResolveJob(stream_id, key: take key, routing: share_front_routing(
@@ -781,6 +807,7 @@ fn h2_on_wire_reset(mut m: H2FrontMachine, stream_id: u32) waits {
     // A4: the wire reset keeps the stream's credit until its work is released.
     let was_active = s.state == StreamActive
     s.state = StreamAborted
+    s.gzip = None
     list.clear(mut s.req_head)
     list.clear(mut s.req_body)
     list.clear(mut s.resp_buf)
@@ -881,7 +908,26 @@ fn h2_feed_chunk(mut m: H2FrontMachine, chunk: Bytes) -> bool waits {
 
 // Feed HTTP/1.1 response bytes from the Place into `s`'s response head/body decoder and
 // emit H2 HEADERS + queued DATA payload. Returns false when the stream must be reset.
-fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes) -> bool {
+fn h2_has_gzip(m: H2FrontMachine) -> bool {
+    for sid in m.stream_order {
+        if let Some(stream) = map.get(m.streams, sid) {
+            if !none(stream.gzip) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn h2_finish_gzip(mut s: H2Stream) -> bool waits {
+    if let Some(take gzip) = replace(mut s.gzip, None) {
+        let mut active = take gzip
+        return front_gzip_to_buffer(mut active, b"", true, mut s.send_buf)
+    }
+    true
+}
+
+fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes) -> bool waits {
     list.append(mut s.resp_buf, data)
     while !s.resp_head_done {
         match std.http1.resume(s.resp_buf, mut s.resp_head, mut s.resp_cursor) {
@@ -893,10 +939,10 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                 if status == 101u16 {
                     return false
                 }
-                let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head) else {
-                    return false
-                }
                 if status < 200u16 {
+                    let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, Unchanged) else {
+                        return false
+                    }
                     if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, false,
                         mut m.out) {
                         return false
@@ -914,6 +960,21 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                     Empty => true,
                     ContentLength(0u64) => true,
                     _ => false,
+                }
+                let wanted = front_encoding(s.resp_buf, s.resp_head, framing, s.gzip_wanted)
+                let mut mode = wanted
+                if wanted == GzipEncoding {
+                    if !h2_has_gzip(m) {
+                        if let Some(take encoder) = front_gzip() {
+                            s.gzip = Some(box.new(take encoder))
+                        }
+                    }
+                    if none(s.gzip) {
+                        mode = VaryEncoding
+                    }
+                }
+                let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, mode) else {
+                    return false
                 }
                 if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, empty_body,
                     mut m.out) {
@@ -938,13 +999,22 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                 break
             },
             Data(span) => {
-                list.append(mut s.send_buf, list.slice(s.resp_buf, span.start, span.end))
+                {
+                    let payload = list.slice(s.resp_buf, span.start, span.end)
+                    if let Some(mut gzip) = s.gzip {
+                        if !front_gzip_to_buffer(mut gzip, payload, false, mut s.send_buf) {
+                            return false
+                        }
+                    } else {
+                        list.append(mut s.send_buf, payload)
+                    }
+                }
                 list.drop_prefix(mut s.resp_buf, s.resp_decoder.used)
             },
             Done => {
                 list.drop_prefix(mut s.resp_buf, s.resp_decoder.used)
                 s.resp_body_done = true
-                break
+                return h2_finish_gzip(mut s)
             },
             Failed(_) => return false,
         }
@@ -1071,7 +1141,7 @@ fn h2_flush_writer(mut m: H2FrontMachine, writer_tx: Sender[H2WritePacket], unti
     }
 }
 
-fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) {
+fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) waits {
     let Some(take held) = map.remove(mut m.streams, sid) else {
         return
     }
@@ -1094,16 +1164,15 @@ fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) {
         return
     }
     if !s.resp_body_done {
-        match std.http.body_eof(mut s.resp_decoder) {
-            Ok(()) => {
-                s.resp_body_done = true
-            },
-            Error(_) => {
-                let _ = h2.engine.reset(mut m.c, sid, Internal, mut m.out)
-                h2_remove_stream_order(mut m, sid)
-                let _ = h2.engine.release_stream(mut m.c, sid)
-                return
-            },
+        if let Ok(()) = std.http.body_eof(mut s.resp_decoder) {
+            let finished = h2_finish_gzip(mut s)
+            s.resp_body_done = finished
+        }
+        if !s.resp_body_done {
+            let _ = h2.engine.reset(mut m.c, sid, Internal, mut m.out)
+            h2_remove_stream_order(mut m, sid)
+            let _ = h2.engine.release_stream(mut m.c, sid)
+            return
         }
     }
     let st = h2.engine.state(m.c, sid)
@@ -1219,6 +1288,7 @@ fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
                             None => None,
                         }
                         s.state = StreamAborted
+                        s.gzip = None
                         map.insert(mut m.streams, sid, take s)
                         if let Some(take port) = take target_port {
                             let _ = channel.send(port, H2LegAbort(leg_id, sid, channel.sender(

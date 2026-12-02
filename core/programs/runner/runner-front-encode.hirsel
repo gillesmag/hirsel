@@ -1,0 +1,396 @@
+fn front_wants_gzip(q: std.http1.EncodingWeights) -> bool {
+    let gzip = match q.gzip {
+        Some(weight) => weight,
+        None => match q.wildcard {
+            Some(weight) => weight,
+            None => 0u16,
+        },
+    }
+    gzip > 0u16 && match q.identity {
+        Some(weight) => gzip >= weight,
+        None => true,
+    }
+}
+
+fn front_accepts_gzip(raw: Bytes, head: std.http1.Head) -> bool {
+    let mut weights = std.http1.encoding_weights()
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"accept-encoding") {
+            std.http1.accept_encoding(mut weights, list.slice(raw, f.value.start, f.value.end))
+        }
+    }
+    front_wants_gzip(weights)
+}
+
+type FrontEncoding: key = Unchanged | VaryEncoding | GzipEncoding
+
+fn front_media_compressible(value: Bytes) -> bool {
+    let mut end = 0u64
+    while end < list.len(value) && value[end] != b';' {
+        end += 1u64
+    }
+    let media = std.http1.trim_ows(list.slice(value, 0u64, end))
+    if list.len(media) > 5u64 && std.http1.equal_ascii(list.slice(media, 0u64, 5u64), b"text/") {
+        return !std.http1.equal_ascii(media, b"text/event-stream")
+    }
+    std.http1.equal_ascii(media, b"application/json") || std.http1.equal_ascii(media,
+        b"application/javascript") || std.http1.equal_ascii(media, b"application/xml") ||
+        std.http1.equal_ascii(media, b"image/svg+xml") || std.http1.equal_ascii(media,
+        b"application/wasm")
+}
+
+fn front_encoding(raw: Bytes, head: std.http1.Head, framing: std.http.Framing, gzip: bool) ->
+    FrontEncoding {
+    match framing {
+        Empty => return Unchanged,
+        ContentLength(n) if n < 512u64 => return Unchanged,
+        _ => {},
+    }
+    if head.status == 206u16 {
+        return Unchanged
+    }
+    let mut content_type = false
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        let name = list.slice(raw, field.name.start, field.name.end)
+        let value = list.slice(raw, field.value.start, field.value.end)
+        if std.http1.equal_ascii(name, b"content-encoding") || std.http1.equal_ascii(name,
+            b"content-range") || std.http1.equal_ascii(name, b"trailer") || (std.http1.equal_ascii(
+            name, b"accept-ranges") && std.http1.equal_ascii(value, b"bytes")) ||
+            (std.http1.equal_ascii(name, b"cache-control") && std.http1.contains(value,
+            b"no-transform")) {
+            return Unchanged
+        }
+        if std.http1.equal_ascii(name, b"content-type") {
+            if content_type || !front_media_compressible(value) {
+                return Unchanged
+            }
+            content_type = true
+        }
+    }
+    if !content_type {
+        return Unchanged
+    }
+    if gzip {
+        GzipEncoding
+    } else {
+        VaryEncoding
+    }
+}
+
+fn front_encoding_omit(mode: FrontEncoding, name: Bytes) -> bool {
+    mode == GzipEncoding && (std.http1.equal_ascii(name, b"content-length") ||
+        std.http1.equal_ascii(name, b"transfer-encoding"))
+}
+
+fn front_encoding_has_vary(raw: Bytes, head: std.http1.Head) -> bool {
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"vary") {
+            let value = list.slice(raw, f.value.start, f.value.end)
+            if std.http1.contains(value, b"accept-encoding") || std.http1.contains(value, b"*") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn front_encoding_weakens(mode: FrontEncoding, name: Bytes, value: Bytes) -> bool {
+    mode == GzipEncoding && std.http1.equal_ascii(name, b"etag") && list.len(value) >= 2u64 &&
+        value[0u64] == b'"' && value[list.len(value) - 1u64] == b'"'
+}
+
+type FrontGzip {
+    encoder: std.flate.Encoder,
+    output: Bytes,
+}
+
+fn front_gzip() -> Option[FrontGzip] {
+    // Includes both codec buffers and room for the writer's transient storage.
+    if let Error(_) = (bound bytes 32768u64 {}) {
+        return None
+    }
+    Some(FrontGzip(encoder: std.flate.compact_encoder(Gzip(), 3u8), output: list.with_capacity(
+        1024u64)))
+}
+
+fn front_gzip_write(mut gzip: FrontGzip, data: Bytes, last: bool, flush: scoped fn(Bytes) ->
+    bool waits) -> bool waits {
+    let mut at = 0u64
+    loop {
+        let progress = if last {
+            std.flate.finish_step(mut gzip.encoder, mut gzip.output)
+        } else {
+            std.flate.encode_step(mut gzip.encoder, mut gzip.output, data, at, list.len(data))
+        }
+        if progress.produced != 0u64 {
+            if !flush(gzip.output) {
+                return false
+            }
+            list.clear(mut gzip.output)
+        }
+        at += progress.consumed
+        match progress.stop {
+            NeedOutput => {},
+            _ => return true,
+        }
+    }
+}
+
+fn front_gzip_to_buffer(mut gzip: FrontGzip, data: Bytes, last: bool, mut out: Bytes) ->
+    bool waits {
+    front_gzip_write(mut gzip, data, last, scoped fn(part: Bytes) -> bool {
+        if let Error(_) = list.try_reserve(mut out, list.len(part)) {
+            return false
+        }
+        list.append(mut out, part)
+        true
+    })
+}
+
+type FrontHttp1Head {
+    raw: Bytes,
+    fields: std.http1.Head,
+    cursor: std.http1.Cursor,
+    gzip: bool,
+}
+
+type FrontHttp1Body {
+    decoder: std.http.Decoder,
+    gzip: FrontGzip,
+}
+
+type FrontHttp1Encoding =
+    FrontHttp1Pass
+    | FrontHttp1Start(FrontHttp1Head)
+    | FrontHttp1Gzip(FrontHttp1Body)
+    | FrontHttp1Done
+
+fn front_http1_start(gzip: bool) -> FrontHttp1Encoding {
+    FrontHttp1Start(FrontHttp1Head(raw: list.new(), fields: std.http1.head(),
+        cursor: std.http1.response_cursor(), gzip))
+}
+
+fn front_http1_head(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, write: scoped fn(
+    Bytes) -> bool waits) -> bool waits {
+    let mut at = 0u64
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        let name = list.slice(raw, f.name.start, f.name.end)
+        let value = list.slice(raw, f.value.start, f.value.end)
+        if front_encoding_omit(mode, name) {
+            if at < f.name.start && !write(list.slice(raw, at, f.name.start)) {
+                return false
+            }
+            at = f.value.end
+            while raw[at] != b'\n' {
+                at += 1u64
+            }
+            at += 1u64
+        } else if front_encoding_weakens(mode, name, value) {
+            if !write(list.slice(raw, at, f.value.start)) || !write(b"W/") {
+                return false
+            }
+            at = f.value.start
+        }
+    }
+    let blank = if raw[head.end - 2u64] == b'\r' {
+        head.end - 2u64
+    } else {
+        head.end - 1u64
+    }
+    if at < blank && !write(list.slice(raw, at, blank)) {
+        return false
+    }
+    if mode == GzipEncoding && !write(b"Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n") {
+        return false
+    }
+    if !front_encoding_has_vary(raw, head) && !write(b"Vary: Accept-Encoding\r\n") {
+        return false
+    }
+    write(list.slice(raw, blank, head.end))
+}
+
+fn front_http1_chunk(data: Bytes, write: scoped fn(Bytes) -> bool waits) -> bool waits {
+    let mut prefix: Bytes = list.with_capacity(20u64)
+    std.http_writer.chunk_prefix(mut prefix, list.len(data))
+    write(prefix) && write(data) && write(b"\r\n")
+}
+
+fn front_http1_body(mut body: FrontHttp1Body, data: Bytes, write: scoped fn(Bytes) -> bool waits) ->
+    Option[bool] waits {
+    let mut at = 0u64
+    loop {
+        let input = list.slice(data, at, list.len(data))
+        let progress = std.http.decode(mut body.decoder, input)
+        at += body.decoder.used
+        match progress {
+            More => return Some(false),
+            Failed(_) => return None,
+            Data(span) => {
+                if !front_gzip_write(mut body.gzip, list.slice(input, span.start, span.end), false,
+                    scoped fn(part: Bytes) -> bool waits {
+                    front_http1_chunk(part, write)
+                }) {
+                    return None
+                }
+            },
+            Done => {
+                if at != list.len(data) || !front_http1_finish(mut body, write) {
+                    return None
+                }
+                return Some(true)
+            },
+        }
+    }
+}
+
+fn front_http1_finish(mut body: FrontHttp1Body, write: scoped fn(Bytes) -> bool waits) ->
+    bool waits {
+    if let Error(_) = std.http.body_eof(mut body.decoder) {
+        return false
+    }
+    front_gzip_write(mut body.gzip, b"", true, scoped fn(part: Bytes) -> bool waits {
+        front_http1_chunk(part, write)
+    }) && write(b"0\r\n\r\n")
+}
+
+fn front_http1_reusable(state: FrontHttp1Encoding) -> bool {
+    match state {
+        FrontHttp1Pass => true,
+        FrontHttp1Done => true,
+        _ => false,
+    }
+}
+
+fn front_http1_end(mut state: FrontHttp1Encoding, mut output: std.wsock.Out, until: Until) waits {
+    match state {
+        FrontHttp1Gzip(mut active) => {
+            let _ = front_http1_finish(mut active, scoped fn(data: Bytes) -> bool waits {
+                write_front_bytes(mut output, data, until)
+            })
+        },
+        FrontHttp1Start(h) => {
+            let _ = write_front_bytes(mut output, h.raw, until)
+        },
+        _ => {},
+    }
+}
+
+fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scoped fn(Bytes) ->
+    bool waits) -> bool waits {
+    let mut at = 0u64
+    let mut current = replace(mut state, FrontHttp1Done)
+    loop {
+        match take current {
+            FrontHttp1Start(take waiting) => {
+                let mut h = take waiting
+                let n = order.min(std.http1.HEAD_MAX - list.len(h.raw), list.len(data) - at)
+                if let Error(_) = list.try_reserve(mut h.raw, n) {
+                    state = FrontHttp1Pass
+                    return write(h.raw) && write(list.slice(data, at, list.len(data)))
+                }
+                list.append(mut h.raw, list.slice(data, at, at + n))
+                at += n
+                match std.http1.resume(h.raw, mut h.fields, mut h.cursor) {
+                    Partial => {
+                        state = FrontHttp1Start(take h)
+                        return true
+                    },
+                    Complete => {},
+                    _ => {
+                        state = FrontHttp1Pass
+                        return write(h.raw) && write(list.slice(data, at, list.len(data)))
+                    },
+                }
+                let status = h.fields.status
+                let end = h.fields.end
+                if status < 200u16 && status != 101u16 {
+                    if !write(list.slice(h.raw, 0u64, end)) {
+                        return false
+                    }
+                    list.drop_prefix(mut h.raw, end)
+                    h.fields = std.http1.head()
+                    h.cursor = std.http1.response_cursor()
+                    current = FrontHttp1Start(take h)
+                    continue
+                }
+                let framing = match std.http.response_framing(h.raw, view h.fields, false,
+                    0xffffffffffffffffu64) {
+                    Ok(f) => f,
+                    Error(_) => Empty,
+                }
+                let mode = front_encoding(h.raw, h.fields, framing, h.gzip && h.fields.version ==
+                    1u8)
+                let encoding_slot = if mode == GzipEncoding {
+                    front_gzip()
+                } else {
+                    None
+                }
+                if let Some(take gzip) = take encoding_slot {
+                    if !front_http1_head(h.raw, h.fields, GzipEncoding, write) {
+                        return false
+                    }
+                    let decoder = std.http.decoder(framing, h.fields, 0xffffffffffffffffu64,
+                        std.http1.HEAD_MAX)
+                    let mut active = FrontHttp1Body(decoder, gzip: take gzip)
+                    let finished = front_http1_body(mut active, list.slice(h.raw, end, list.len(
+                        h.raw)), write)
+                    match finished {
+                        Some(true) => return at == list.len(data),
+                        Some(false) => {
+                            current = FrontHttp1Gzip(take active)
+                        },
+                        None => return false,
+                    }
+                } else {
+                    if mode == Unchanged || front_encoding_has_vary(h.raw, h.fields) {
+                        if !write(h.raw) {
+                            return false
+                        }
+                    } else if !front_http1_head(h.raw, h.fields, VaryEncoding, write) || !write(
+                        list.slice(h.raw, end, list.len(h.raw))) {
+                        return false
+                    }
+                    current = FrontHttp1Pass
+                }
+            },
+            FrontHttp1Gzip(take body) => {
+                let mut active = take body
+                return match front_http1_body(mut active, list.slice(data, at, list.len(data)),
+                    write) {
+                    Some(done) => {
+                        if !done {
+                            state = FrontHttp1Gzip(take active)
+                        }
+                        true
+                    },
+                    None => false,
+                }
+            },
+            FrontHttp1Pass => {
+                state = FrontHttp1Pass
+                return write(list.slice(data, at, list.len(data)))
+            },
+            FrontHttp1Done => return false,
+        }
+    }
+}
+
+fn front_http1_write(mut state: FrontHttp1Encoding, mut output: std.wsock.Out, data: Bytes,
+    until: Until) -> Result[u64, NetError] waits {
+    match state {
+        FrontHttp1Pass => return std.wsock.put(mut output, data, until),
+        FrontHttp1Done => return Error(Reset),
+        _ => {},
+    }
+    if front_http1_transform(mut state, data, scoped fn(part: Bytes) -> bool waits {
+        write_front_bytes(mut output, part, until)
+    }) {
+        Ok(list.len(data))
+    } else {
+        Error(Reset)
+    }
+}

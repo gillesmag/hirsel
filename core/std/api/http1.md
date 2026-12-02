@@ -46,3 +46,10 @@ policies are intentionally excluded. Response coverage includes the upstream
 `token(c)` reports whether a byte is permitted in an HTTP field name.
 
 `decode_body` advances the decoder used by `http.decode` through a body fragment.
+
+`encoding_weights` starts with all content codings absent. Call
+`accept_encoding` with each Accept-Encoding field to collect the highest
+valid weight for gzip, Brotli, identity and the wildcard. Weights are in
+thousandths. An unweighted coding has weight 1000. The caller selects the
+coding for the representations it can serve. `trim_ows` returns the view
+after removing leading and trailing spaces and horizontal tabs.

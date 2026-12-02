@@ -69,6 +69,7 @@ pkg_v1.Package(
         ("runner-host-wire.hirsel", "runner"),
         ("runner-front-session.hirsel", "runner"),
         ("runner-front-ingress.hirsel", "runner"),
+        ("runner-front-encode.hirsel", "runner"),
         ("runner-front-rows.hirsel", "runner"),
         ("runner-front-start.hirsel", "runner"),
         ("runner-front-route.hirsel", "runner"),
@@ -368,6 +369,15 @@ pkg_v1.Package(
             ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_reader_prefix", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_bounded_stale_holds", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/front_dynamic_gzip_round_trip", TestRun(
+                grant_change: Some(ReplaceNonDir([
+                    Clock,
+                    Tasks,
+                    Stdout,
+                    Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                ])),
+            )),
             ("runner@1/runner/front_h2_edge_matches_http1_for_asset_call_and_error", TestRun(root_limit: Some(1342177280))),
             // E0: holds the 180 MiB edge acceptor beside std.sim.net's 20,000 pipes and 10,000 client sockets.
             ("runner@1/runner/edge_slim_idle_connections_and_cap", TestRun(root_limit: Some(536870912))),

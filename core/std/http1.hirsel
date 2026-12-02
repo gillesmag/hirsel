@@ -563,6 +563,110 @@ pub fn contains(b: Bytes, wanted: Bytes) -> bool {
     false
 }
 
+/// Quality weights in thousandths for the supported content codings.
+pub type EncodingWeights {
+    identity: Option[u16],
+    gzip: Option[u16],
+    brotli: Option[u16],
+    wildcard: Option[u16]
+}
+
+/// An empty set of Accept-Encoding weights.
+pub fn encoding_weights() -> EncodingWeights {
+    EncodingWeights(identity: None, gzip: None, brotli: None, wildcard: None)
+}
+
+fn ows(c: u8) -> bool {
+    c == b' ' || c == b'\t'
+}
+
+/// Trim HTTP optional whitespace (space or horizontal tab).
+pub fn trim_ows(raw: Bytes) -> View[Bytes] in raw {
+    let mut from: u64 = 0
+    let mut end = list.len(raw)
+    while from < end && ows(raw[from]) {
+        from += 1
+    }
+    while from < end && ows(raw[end - 1]) {
+        end -= 1
+    }
+    list.slice(raw, from, end)
+}
+
+fn weight(parameter: Bytes) -> Option[u16] {
+    let p = trim_ows(parameter)
+    let n = list.len(p)
+    if n < 3 || n > 7 || (p[0] != b'q' && p[0] != b'Q') || p[1] != b'=' || (p[2] != b'0' && p[2] !=
+        b'1') {
+        return None
+    }
+    let whole = p[2] == b'1'
+    let mut value: u16 = if whole {
+        1000
+    } else {
+        0
+    }
+    if n == 3 {
+        return Some(value)
+    }
+    if p[3] != b'.' {
+        return None
+    }
+    let mut factor: u16 = 100
+    for i in 4u64 .. n {
+        let digit = p[i]
+        if !int.is_ascii_digit(digit) || whole && digit != b'0' {
+            return None
+        }
+        let d: u16 = int.widen(digit - b'0')
+        value += factor * d
+        factor /= 10
+    }
+    Some(value)
+}
+
+fn higher(current: Option[u16], proposed: u16) -> Option[u16] {
+    match current {
+        Some(existing) => Some(order.max(existing, proposed)),
+        None => Some(proposed),
+    }
+}
+
+/// Accumulate one Accept-Encoding field. Invalid items are ignored and
+/// repeated codings keep their greatest quality.
+pub fn accept_encoding(mut q: EncodingWeights, raw: Bytes) {
+    let n = list.len(raw)
+    let mut from: u64 = 0
+    while from < n {
+        let mut end = from
+        while end < n && raw[end] != b',' {
+            end += 1
+        }
+        let mut semicolon = from
+        while semicolon < end && raw[semicolon] != b';' {
+            semicolon += 1
+        }
+        let coding = trim_ows(list.slice(raw, from, semicolon))
+        let item = if semicolon == end {
+            Some(1000u16)
+        } else {
+            weight(list.slice(raw, semicolon + 1, end))
+        }
+        if let Some(amount) = item {
+            if equal_ascii(coding, string.as_bytes("gzip")) {
+                q.gzip = higher(q.gzip, amount)
+            } else if equal_ascii(coding, string.as_bytes("br")) {
+                q.brotli = higher(q.brotli, amount)
+            } else if equal_ascii(coding, string.as_bytes("identity")) {
+                q.identity = higher(q.identity, amount)
+            } else if coding == string.as_bytes("*") {
+                q.wildcard = higher(q.wildcard, amount)
+            }
+        }
+        from = end + 1
+    }
+}
+
 pub type BodyState: key =
     Fixed
     | UntilEof

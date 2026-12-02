@@ -764,3 +764,252 @@ fn wire_route_reaches_a_keyed_place_through_the_front(n: Net, c: Clock, random: 
     let _ = task.join(take serving)
     Ok(())
 }
+
+fn front_gzip_law_json() -> Bytes {
+    let mut body: Bytes = clone(b"[")
+    for i in 0u64 .. 128u64 {
+        if i != 0u64 {
+            list.append(mut body, b",")
+        }
+        list.append(mut body, b"{\"ready\":true,\"route\":\"/hirsel/status\"}")
+    }
+    list.append(mut body, b"]")
+    take body
+}
+
+fn front_gzip_law_body(mut reader: ReadHalf, until: Until, chunked: bool, head_only: bool) ->
+    Result[(Bytes, Bytes), String] waits {
+    let mut raw: Bytes = list.with_capacity(8192u64)
+    let mut parsed = std.http1.head()
+    let mut cursor = std.http1.response_cursor()
+    loop {
+        match std.http1.resume(raw, mut parsed, mut cursor) {
+            Complete => break,
+            Partial => {},
+            _ => return Error("invalid reply head"),
+        }
+        let n = result.unwrap(host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw),
+            until))
+        if n == 0u64 {
+            return Error("missing reply head")
+        }
+    }
+    let head: Bytes = clone(list.slice(raw, 0u64, parsed.end))
+    let framing = result.unwrap(std.http.response_framing(raw, view parsed, head_only, 8192u64))
+    if chunked && framing != Chunked {
+        return Error("gzip reply kept its original length")
+    }
+    let mut decoder = std.http.decoder(framing, parsed, 8192u64, std.http1.HEAD_MAX)
+    list.drop_prefix(mut raw, parsed.end)
+    let mut body: Bytes = list.new()
+    loop {
+        match std.http.decode(mut decoder, raw) {
+            Done => return Ok((take head, take body)),
+            Failed(_) => return Error("invalid reply framing"),
+            Data(span) => {
+                list.append(mut body, list.slice(raw, span.start, span.end))
+                list.drop_prefix(mut raw, decoder.used)
+            },
+            More => {
+                list.drop_prefix(mut raw, decoder.used)
+                if result.unwrap(host.recv_bounded(mut reader, mut raw, 8192u64 - list.len(raw),
+                    until)) == 0u64 {
+                    return Error("short reply")
+                }
+            },
+        }
+    }
+}
+
+@test
+fn front_dynamic_gzip_round_trip(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(),
+    String] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
+    let mut lobby = route_law_place(n, c, tasks, directory, 31u64, None, HolderRoute)
+    let mut place = route_law_place(n, c, tasks, directory, 32u64, Some(clone(b"gzip")),
+        HolderRoute)
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let body = front_gzip_law_json()
+    let mut length = string.new()
+    string.push_u64(mut length, list.len(body))
+    let mut head: Bytes = clone(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nContent-Length: ")
+    list.append(mut head, string.as_bytes(length))
+    list.append(mut head, b"\r\n\r\n")
+    let names =[b"/hirsel/status", b"/place/gzip/hirsel/status", b"/hirsel/status"]
+    for i in 0u64 .. 3u64 {
+        let target = names[i]
+        let socket = result.unwrap(host.connect(n, lobby.address, until))
+        let (take source, take sink) = net.split(take socket)
+        let mut from = take source
+        let mut to = take sink
+        let mut req: Bytes = clone(b"GET ")
+        list.append(mut req, target)
+        let tail = b" HTTP/1.1\r\nHost: test\r\nAccept-Encoding: GZip;q=0.8\r\n\r\n"
+        list.append(mut req, tail)
+        route_law_send(mut to, req)
+        let mut place_request: Bytes = clone(b"GET /hirsel/status")
+        list.append(mut place_request, tail)
+        if i == 0u64 {
+            front_gzip_law_write(mut lobby, place_request, head, body)
+        } else if i == 1u64 {
+            let session = route_law_opened(mut place, place_request)
+            route_law_write(mut place, session,
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nTransfer-Encoding: chunked\r\n\r\n")
+            front_gzip_law_chunks(mut place, session, body)
+            swap_law_send(mut place.output, Reusable(session))
+        } else {
+            let session = route_law_opened(mut lobby, place_request)
+            route_law_write(mut lobby, session,
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"test\"\r\nConnection: close\r\n\r\n")
+            front_gzip_law_parts(mut lobby, session, body)
+            swap_law_send(mut lobby.output, Close(session, 0u16))
+        }
+        let (response, compressed) = front_gzip_law_body(mut from, until, true, false)?
+        if !edge_law_has(response, b"Content-Encoding: gzip\r\n") || !edge_law_has(response,
+            b"Vary: Accept-Encoding\r\n") || !edge_law_has(response, b"ETag: W/\"test\"\r\n") {
+            return Error("gzip reply metadata")
+        }
+        front_gzip_law_check(body, compressed, out)?
+    }
+    let mut oracle = string.new()
+    std.hex.encode(mut oracle, body)
+    string.push(mut oracle, "\n")
+    result.unwrap(stdout.write(out, oracle))
+    front_gzip_law_h2(n, c, mut lobby, until, head, body, out)?
+    route_law_crash(take lobby)
+    route_law_crash(take place)
+    let _ = task.cancel_join(take serving)
+    Ok(())
+}
+
+// Save each actual client stream for an independent gzip -d comparison via --test-outputs.
+fn front_gzip_law_check(body: Bytes, compressed: Bytes, out: Stdout) -> Result[(), String] waits {
+    let mut got: Bytes = list.new()
+    result.unwrap(std.flate.decode(mut got, Gzip(), compressed, list.len(body)))
+    if got != body || list.len(compressed) * 2u64 >= list.len(body) {
+        return Error("gzip reply bytes or compression ratio")
+    }
+    let mut hex_capture = string.new()
+    std.hex.encode(mut hex_capture, compressed)
+    string.push(mut hex_capture, "\n")
+    let _ = stdout.write(out, hex_capture)
+    Ok(())
+}
+
+fn front_gzip_law_write(mut place: RouteLawPlace, req: Bytes, head: Bytes, body: Bytes) waits {
+    let s = route_law_opened(mut place, req)
+    route_law_write(mut place, s, list.slice(head, 0u64, 15u64))
+    route_law_write(mut place, s, list.slice(head, 15u64, list.len(head)))
+    front_gzip_law_parts(mut place, s, body)
+    swap_law_send(mut place.output, Reusable(s))
+}
+
+fn front_gzip_law_parts(mut place: RouteLawPlace, session: u64, body: Bytes) waits {
+    let mut at = 0u64
+    while at < list.len(body) {
+        let end = order.min(at + 997u64, list.len(body))
+        route_law_write(mut place, session, list.slice(body, at, end))
+        at = end
+    }
+}
+
+fn front_gzip_law_chunks(mut place: RouteLawPlace, session: u64, body: Bytes) waits {
+    let mut chunk: Bytes = list.with_capacity(1280u64)
+    let mut at = 0u64
+    while at < list.len(body) {
+        let end = order.min(at + 997u64, list.len(body))
+        list.clear(mut chunk)
+        std.http_writer.chunk_prefix(mut chunk, end - at)
+        list.append(mut chunk, list.slice(body, at, end))
+        list.append(mut chunk, b"\r\n")
+        route_law_write(mut place, session, chunk)
+        at = end
+    }
+    route_law_write(mut place, session, b"0\r\n\r\n")
+}
+
+@test
+fn front_dynamic_gzip_preserves_identity(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks, None))
+    let mut place = route_law_place(n, c, tasks, directory, 33u64, None, HolderRoute)
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let cases =[
+        (b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"),
+        (b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: br\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"),
+        (b"HEAD",
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n"),
+        (b"GET", b"HTTP/1.1 204 No Content\r\nContent-Type: application/json\r\n\r\n"),
+        (b"GET",
+            b"HTTP/1.1 304 Not Modified\r\nContent-Type: application/json\r\nContent-Length: 5000\r\n\r\n"),
+        (b"GET",
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nAccept-Ranges: bytes\r\nVary: Accept-Encoding\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"),
+    ]
+    for (method, reply) in cases {
+        let socket = result.unwrap(host.connect(n, place.address, until))
+        let (take source, take sink) = net.split(take socket)
+        let mut from = take source
+        let mut to = take sink
+        let mut req: Bytes = clone(method)
+        list.append(mut req,
+            b" /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: gzip\r\n\r\n")
+        route_law_send(mut to, req)
+        let s = route_law_opened(mut place, req)
+        route_law_write(mut place, s, reply)
+        let mut received: Bytes = list.with_capacity(list.len(reply))
+        if !read_exact(mut from, mut received, list.len(reply), until) || received != reply {
+            return Error("ineligible reply changed")
+        }
+        swap_law_send(mut place.output, Close(s, 0u16))
+    }
+    let body = front_gzip_law_json()
+    let streamed =
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for accept in[b"gzip;q=0, *", b"gzip;q=0.1, identity;q=1"] {
+        let socket = result.unwrap(host.connect(n, place.address, until))
+        let (take source, take sink) = net.split(take socket)
+        let mut from = take source
+        let mut to = take sink
+        let mut req: Bytes = clone(
+            b"GET /hirsel/status HTTP/1.1\r\nHost: test\r\nAccept-Encoding: ")
+        list.append(mut req, accept)
+        list.append(mut req, b"\r\n\r\n")
+        route_law_send(mut to, req)
+        let s = route_law_opened(mut place, req)
+        route_law_write(mut place, s, streamed)
+        front_gzip_law_chunks(mut place, s, body)
+        let (response, received) = front_gzip_law_body(mut from, until, true, false)?
+        if received != body || !edge_law_has(response, b"Vary: Accept-Encoding\r\n") ||
+            edge_law_has(response, b"Content-Encoding:") {
+            return Error("identity negotiation changed the body or lost Vary")
+        }
+        swap_law_send(mut place.output, Close(s, 0u16))
+    }
+    let socket = result.unwrap(host.connect(n, place.address, until))
+    let (take source, take sink) = net.split(take socket)
+    let mut from = take source
+    let mut to = take sink
+    let req = b"GET /events HTTP/1.1\r\nHost: test\r\nAccept-Encoding: gzip\r\n\r\n"
+    route_law_send(mut to, req)
+    let s = route_law_opened(mut place, req)
+    let events =[
+        b"HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"d\r\ndata: first\n\n\r\n",
+        b"e\r\ndata: second\n\n\r\n",
+        b"0\r\n\r\n",
+    ]
+    for part in events {
+        route_law_write(mut place, s, part)
+        let mut received: Bytes = list.with_capacity(list.len(part))
+        if !read_exact(mut from, mut received, list.len(part), until) || received != part {
+            return Error("SSE bytes did not arrive before the next write")
+        }
+    }
+    swap_law_send(mut place.output, Close(s, 0u16))
+    route_law_crash(take place)
+    let _ = task.cancel_join(take serving)
+    Ok(())
+}

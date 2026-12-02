@@ -909,3 +909,72 @@ fn front_h2_priority_defaults_and_two_phase_goaway(tasks: Tasks) -> Result[(), S
     let _ = task.cancel_join(take ticker)
     Ok(())
 }
+
+fn front_gzip_law_h2(n: Net, c: Clock, mut place: RouteLawPlace, until: Until, head: Bytes,
+    body: Bytes, out: Stdout) -> Result[(), String] waits {
+    let (take listening, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let socket = result.unwrap(host.connect(n, addr, until))
+    let mut listener = take listening
+    let (take handed, peer) = result.unwrap(host.accept(mut listener, until))
+    let (take srv_r, take srv_w) = net.split(take handed)
+    {
+        let Some(control) = view place.control else {
+            return Error("missing h2 handoff")
+        }
+        if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(c), None,
+            None) {
+            return Error("h2 handoff refused")
+        }
+    }
+    let (take source, take sink) = net.split(take socket)
+    let mut from = take source
+    let mut to = take sink
+    let mut req: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut req, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    let mut request_fields = h2_law_get_block(b"/hirsel/status")
+    list.append(mut request_fields, b"\x00\x0faccept-encoding\x04gzip")
+    list.append(mut req, h2_law_raw_frame(1u8, 5u8, 1u32, request_fields))
+    if !h2_law_send(mut to, req) {
+        return Error("h2 request write failed")
+    }
+    front_gzip_law_write(mut place,
+        b"GET /hirsel/status HTTP/1.1\r\nhost: localhost\r\naccept-encoding: gzip\r\n\r\n", head,
+        body)
+    let mut packed = h2.hpack.decoder(4096u64)
+    let mut compressed: Bytes = list.new()
+    let mut has_gzip = false
+    let mut has_vary = false
+    let mut has_weak_etag = false
+    loop {
+        let f = h2_law_read_frame(mut from, until) ?=> |_| "h2 response did not end"
+        if f.stream != 1u32 {
+            continue
+        }
+        if f.kind == 1u8 && f.flags & 4u8 != 0u8 {
+            let mut fields = result.unwrap(h2.hpack.fields(4096u64, 16u64))
+            result.unwrap(h2.hpack.decode(mut packed, f.payload, 0u64, list.len(f.payload), 4096u64,
+                mut fields))
+            for i in 0u64 .. h2.hpack.count(fields) {
+                let name = h2.hpack.name(fields, i)
+                let value = h2.hpack.value(fields, i)
+                if name == b"content-length" || name == b"transfer-encoding" {
+                    return Error("h2 gzip reply carried HTTP/1 framing")
+                }
+                has_gzip = has_gzip || (name == b"content-encoding" && value == b"gzip")
+                has_vary = has_vary || (name == b"vary" && value == b"Accept-Encoding")
+                has_weak_etag = has_weak_etag || (name == b"etag" && value == b"W/\"test\"")
+            }
+        } else if f.kind == 0u8 {
+            list.append(mut compressed, f.payload)
+        } else {
+            return Error("unexpected h2 stream frame")
+        }
+        if f.flags & 1u8 != 0u8 {
+            break
+        }
+    }
+    if !has_gzip || !has_vary || !has_weak_etag {
+        return Error("h2 gzip reply metadata")
+    }
+    front_gzip_law_check(body, compressed, out)
+}

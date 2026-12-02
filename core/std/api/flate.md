@@ -45,6 +45,7 @@ pub type Step { consumed: u64, produced: u64, stop: Stop }
 pub fn flate.decoder(format: Format) -> Decoder
 pub fn flate.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step, FlateError]
 pub fn flate.encoder(format: Format, level: u8) -> Encoder
+pub fn flate.compact_encoder(format: Format, level: u8) -> Encoder
 pub fn flate.reset(mut e: Encoder, format: Format, level: u8)
 pub fn flate.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Step
 pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step
@@ -67,7 +68,10 @@ spare capacity is the step's window, the one exception to the
 
 `reset` starts another stream on an encoder and keeps its buffers, so a caller that writes
 many short streams makes one encoder and resets it for each. The new stream's bytes are those
-of a fresh encoder with the same format and level; an unfinished stream is dropped.
+of a fresh encoder with the same format, level and block size. Reset drops any
+unfinished stream. `compact_encoder` uses 1 KiB blocks and smaller match tables
+for callers with a smaller byte grant. It produces the same stream formats and
+uses the same step operations.
 
 Above level 0, each block of up to 32 KiB is written as stored bytes, fixed codes or dynamic
 codes, whichever is smallest.
@@ -78,7 +82,8 @@ consume header bytes and still need output room, and a full `out` is not the end
 - **Authority.** None. Compression is pure computation over bytes the caller holds.
 - **Charging.** `decoder` admits its 32 KiB window plus its code tables, and `encoder` its
   block and staging buffers and, above level 0, its hash chains, token buffer and code
-  tables (about 72 KiB at level 0 and 400 KiB above it). Both
+  tables (about 72 KiB at level 0 and 400 KiB above it). The compact encoder charges
+  2,192 B for buffer storage at level 0 and 22,208 B above level 0. Both constructors
   are under the current limit, and the state is refunded when it is dropped. The step
   operations admit nothing. `reset` admits nothing, except that an encoder made at level 0
   admits the chains, tokens and tables on its first reset to a higher level. The whole-buffer operations admit their state and their
