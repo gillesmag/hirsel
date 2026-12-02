@@ -199,7 +199,8 @@ fn stack_route(mut routes: StackRoutes, name: String, listen: String, front: Opt
     if let Some(f) = front {
         check_front(name, listen, f) ?=> |e| StackStore(FrontConfig(take e))
         for host in f.names {
-            let lower = lower_front_name(host)
+            let mut lower = string.from(host)
+            string.make_ascii_lower(mut lower)
             if let Some(_) = map.get(routes.names, lower) {
                 return Error(StackConflict("duplicate stack hostname \(host)"))
             }

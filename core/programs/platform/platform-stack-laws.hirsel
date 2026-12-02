@@ -62,7 +62,8 @@ fn stack_law_create(r: Rig, name: String, id: u64, listen: String, hostname: Str
     let target = must(subject_of(r.h, name), "read stack subject")
     let mut spec = registration(name, name)
     spec.listen = string.from(listen)
-    spec.front = Some(operator.Front(names: [string.from(hostname)], forward: Http))
+    spec.front = Some(operator.Front(names: [string.from(hostname)], forward: Http(
+        runner.edge_default_routes())))
     let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec, AttestedInput(
         image_two()), list.new(), list.new(), take target, false))
     let digest = digest_of(frame)
