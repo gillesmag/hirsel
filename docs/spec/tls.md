@@ -1068,11 +1068,12 @@ which RFC 9106 §3.4 designs in.
 
 ```hirsel core
 pub type AeadAlg = ChaCha20Poly1305 | Aes128Gcm | Aes256Gcm
+pub type Nonce = Public(Bytes) | Sealed(Secret, u64)
 pub fn aead_seal(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, plain: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, sealed: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 ```
 
-`Nonce` is defined under sealed nonces below.
+The sealed nonces section below describes both `Nonce` arms.
 
 `aead_seal` encrypts `plain` and authenticates it with `aad` under the secret as key, and
 appends to the spare of `out` the ciphertext followed by the 16-byte tag, answering
@@ -1146,12 +1147,6 @@ HKDF output is a prefix stream, so 12 bytes derived with a key's `salt` and `inf
 key's first 12 bytes. A derived nonce is therefore a sealed secret that only the AEAD sink
 takes. No `Bytes` nonce parameter remains, and a caller with a public nonce passes
 `Public(nonce)`.
-
-```hirsel core
-pub type Nonce = Public(Bytes) | Sealed(Secret, u64)
-pub fn aead_seal(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, plain: Bytes, mut out: Bytes) -> Result[u64, KeyError]
-pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, sealed: Bytes, mut out: Bytes) -> Result[u64, KeyError]
-```
 
 - **The two sources.** `Public(b)` is a nonce the program holds: one it drew, counted or
   read from the wire. Its bytes are `b`. `Sealed(s, seq)` is a nonce the program does not
@@ -2482,10 +2477,13 @@ SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
 pub opaque resource type Hello
 pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting) | Unrequested
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
+pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
 pub fn hello(take s: Socket, until: Until) -> Result[Hello, NetError] waits
 pub fn server_name(h: Hello) -> View[String] in h
 pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
+pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+pub fn verified_name(w: WriteHalf) -> View[String] in w
 ```
 
 `hello` pauses after the ClientHello so the program can use its SNI to select
@@ -2637,12 +2635,6 @@ and a `Secret` permitting `tls_serve`. `accept` takes no `Net` argument and need
 no `Tls` rule. A file grant supplies the PKCS#8 document in DER.
 
 **Client certificates.**
-
-```hirsel core
-pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
-pub fn verified_name(w: WriteHalf) -> View[String] in w
-pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
-```
 
 `tls.accept_verified` is `tls.accept` with one more requirement: the client must present a
 certificate, and the provider must verify it under a trust rule that `n` was granted. On

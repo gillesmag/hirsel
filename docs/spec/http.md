@@ -738,7 +738,7 @@ error is `Http(e)`.
 
 **Client identity.**
 
-```hirsel
+```hirsel signatures std/http_client
 pub type Identity { names: String, chain: List[Bytes], key: Secret }
 pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[Identity], cfg: Limits) -> Result[Pool, PoolError]
 pub type PoolError = Settings(LimitError) | Budget(Capacity) | PoolSize | Identity(u64)
