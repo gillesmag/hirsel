@@ -1,122 +1,158 @@
-//! A remote session's uploads: each offered name once, on a pool of up to
-//! half of `host.remote.requests` background threads, a blob hashed only
-//! when the remote lacks it, and writes stopped by a 401 or 403.
-use super::signed::{self, Kind};
-use super::{Answer, Remote, STD_MANIFEST_SCHEMA, Store, blob_path, portable, record_path};
-use crate::native_object;
+//! A remote session's uploads. Offers are queued, each name once; when the
+//! session ends one background thread writes them: the builder's own catalog
+//! is read, what it already lists is skipped, the rest is written as new
+//! packs of at most `host.remote.blob_bytes` of entries (or one entry), and
+//! the catalog is extended by a conditional write, read again and retried
+//! when another writer moved it first. A 401 or 403 stops the writes.
+use super::depot::{self, Catalog, Condition, Depot, Got, Listing, Wrote};
+use super::{Kind, Remote, Signer, blob_names};
+use crate::store::hpack::{self, Put};
+use crate::store::packs::Entry;
+use crate::store::{Bare, Store, kind};
 use hirsel_core_ids::ContentHash;
-use std::collections::{HashSet, VecDeque};
-use std::io::Read;
-use std::sync::atomic::Ordering;
+use hirsel_core_net::key_wrap::{self, SignAlg, SigningRandom};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// What an upload carries: a record of `kind` under `key` in `store`, or
-/// the std side under `key` whole.
+/// The most times a catalog write is retried after another writer moved it.
+const CATALOG_TRIES: usize = 8;
+
+/// What an upload carries: a record of `kind` under `key` in `store`, the
+/// std side under `key` whole, or a package image.
 pub(super) enum Offer {
     Record(Kind, Store, ContentHash),
     Side(Store, ContentHash),
     /// A package image this host's checker produced: its directory, its key
     /// and the builders of the received images its check rested on.
-    Image(std::path::PathBuf, ContentHash, Vec<ContentHash>),
+    Image(PathBuf, ContentHash, Vec<ContentHash>),
 }
 
 impl Offer {
-    /// The name an offer is uploaded under once per session.
-    pub(super) fn name(&self) -> (u8, ContentHash) {
+    /// The name an offer is written under once per session.
+    fn name(&self) -> (u8, ContentHash) {
         match self {
-            Self::Record(kind, _, key) => (*kind as u8, *key),
-            Self::Side(_, key) => (Kind::Std as u8, *key),
-            Self::Image(_, key, _) => (Kind::PackageImage as u8, *key),
+            Self::Record(Kind::Object, _, key) => (0, *key),
+            Self::Record(Kind::Instance, _, key) => (1, *key),
+            Self::Record(Kind::Image, _, key) | Self::Image(_, key, _) => (2, *key),
+            Self::Side(_, key) => (3, *key),
         }
     }
 }
 
-/// A session's uploads: a queue that up to `workers` background threads
-/// drain, each exiting when it finds the queue empty.
+/// One offer's entries to write: a std side's go in one pack (`whole`), any
+/// other's in order, each blob before the record naming it.
+pub(super) struct Unit {
+    pub(super) whole: bool,
+    pub(super) puts: Vec<Put<Entry>>,
+}
+
+/// An entry of `bytes`.
+pub(super) fn put(kind: u8, name: ContentHash, origin: [u8; 32], bytes: Entry) -> Put<Entry> {
+    Put {
+        kind,
+        name: name.0,
+        origin,
+        bytes,
+    }
+}
+
+pub(super) fn owned(bytes: Vec<u8>) -> Entry {
+    Entry::Pending(bytes.into())
+}
+
+/// A session's uploads: its offers, written by one background thread once
+/// the session ends.
 pub(super) struct Uploads {
     /// The session as an uploader sees it: no listed builders.
-    pub(super) remote: Remote,
-    pub(super) workers: usize,
-    pub(super) queue: Mutex<Queue>,
-    /// Signalled when the queue is empty and no worker runs.
-    pub(super) idle: Condvar,
+    remote: Remote,
+    queue: Mutex<Queue>,
+    /// Signalled when the writer stops.
+    idle: Condvar,
 }
 
 #[derive(Default)]
-pub(super) struct Queue {
-    offers: VecDeque<Offer>,
-    /// The std sides, released when the request ends: their parts are
-    /// generated as the program's link reads them.
-    sides: Vec<Offer>,
+struct Queue {
+    offers: Vec<Offer>,
     offered: HashSet<(u8, ContentHash)>,
-    running: usize,
+    running: bool,
 }
 
 impl Uploads {
-    pub(super) fn send(self: &Arc<Self>, offer: Offer) {
-        let mut queue = self.queue.lock().unwrap();
-        if !queue.offered.insert(offer.name()) {
-            return;
-        }
-        match offer {
-            Offer::Side(..) => queue.sides.push(offer),
-            offer => {
-                queue.offers.push_back(offer);
-                self.spawn(&mut queue);
-            }
+    pub(super) fn new(remote: Remote) -> Self {
+        Self {
+            remote,
+            queue: Mutex::default(),
+            idle: Condvar::new(),
         }
     }
 
-    /// Start workers for the queued offers, up to the bound.
-    pub(super) fn spawn(self: &Arc<Self>, queue: &mut Queue) {
-        while queue.running < self.workers.min(queue.offers.len()) {
-            queue.running += 1;
+    fn send(&self, offer: Offer) {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.offered.insert(offer.name()) {
+            queue.offers.push(offer);
+        }
+    }
+
+    /// Start the writer for the queued offers, unless it runs.
+    pub(super) fn release(self: &Arc<Self>) {
+        let mut queue = self.queue.lock().unwrap();
+        if !queue.running && !queue.offers.is_empty() {
+            queue.running = true;
             let uploads = Arc::clone(self);
             std::thread::spawn(move || uploads.work());
         }
     }
 
-    pub(super) fn work(&self) {
+    fn work(&self) {
         loop {
-            let offer = {
+            let offers = {
                 let mut queue = self.queue.lock().unwrap();
-                match queue.offers.pop_front() {
-                    Some(offer) => offer,
-                    None => {
-                        queue.running -= 1;
-                        if queue.running == 0 {
-                            self.idle.notify_all();
-                        }
-                        return;
-                    }
+                let offers = std::mem::take(&mut queue.offers);
+                if offers.is_empty() {
+                    queue.running = false;
+                    self.idle.notify_all();
+                    return;
                 }
+                offers
             };
-            match offer {
-                Offer::Record(kind, store, key) => self.remote.upload(kind, &store, key),
-                Offer::Side(side, key) => self.remote.upload_side(&side, key),
-                Offer::Image(image, key, contributors) => {
-                    self.remote.upload_image(&image, key, contributors)
-                }
-            }
+            self.remote.publish(offers);
         }
     }
 
-    /// Queue the std sides held back until the request ends.
-    pub(super) fn release(self: &Arc<Self>) {
-        let mut queue = self.queue.lock().unwrap();
-        let sides = std::mem::take(&mut queue.sides);
-        queue.offers.extend(sides);
-        self.spawn(&mut queue);
-    }
-
-    /// Release the sides and wait for the queue to drain, up to `bound`.
+    /// Release the offers and wait for the writer, up to `bound`.
     pub(super) fn drain(self: &Arc<Self>, bound: Duration) {
         self.release();
         let queue = self.queue.lock().unwrap();
-        let _ = self.idle.wait_timeout_while(queue, bound, |queue| {
-            !(queue.offers.is_empty() && queue.running == 0)
-        });
+        let _ = self
+            .idle
+            .wait_timeout_while(queue, bound, |queue| queue.running);
+    }
+}
+
+impl Signer {
+    fn sign(&self, message: &[u8]) -> io::Result<[u8; 64]> {
+        let signature = key_wrap::sign(
+            SignAlg::Ed25519,
+            &self.pkcs8,
+            message,
+            SigningRandom::Host,
+            None,
+        )
+        .map_err(|_| io::Error::other("the signing key did not sign"))?;
+        (signature.try_into()).map_err(|_| io::Error::other("an Ed25519 signature is 64 bytes"))
+    }
+
+    /// `puts` as one signed pack: its bytes and its listing.
+    fn pack(&self, puts: Vec<Put<Entry>>) -> io::Result<(Vec<u8>, Listing)> {
+        let mut bytes = Vec::new();
+        let len = hpack::write_sealed(&mut bytes, hpack::Seal::Signed(&|m| self.sign(m)), puts)?;
+        let index_at = hpack::index_start(&bytes).expect("a written pack has an index");
+        let name = Sha256::digest(&bytes).into();
+        Ok((bytes, (name, len, index_at)))
     }
 }
 
@@ -131,8 +167,7 @@ impl Remote {
         self.send(Offer::Side(side.clone(), key));
     }
 
-    /// Wait for this session's uploads, up to `host.remote.drain_s`; the
-    /// std sides held back go first to the pool.
+    /// Write this session's offers, waiting up to `host.remote.drain_s`.
     pub fn finish_uploads(&self) {
         if let Some(uploads) = &self.uploads {
             uploads.drain(self.policy.drain);
@@ -145,211 +180,178 @@ impl Remote {
         }
     }
 
-    /// Whether a write may still succeed: the remote refused none as
-    /// unauthorized.
-    pub(super) fn writable(&self) -> bool {
-        self.writes.load(Ordering::Relaxed)
-    }
-
-    /// Upload the record and every blob it names the remote lacks; a blob is
-    /// hashed only when it is sent.
-    pub(super) fn upload(&self, kind: Kind, store: &Store, key: ContentHash) {
-        if !self.writable() {
-            return;
-        }
-        let Ok(Some(payload)) = store.get(key) else {
-            return;
-        };
-        let Some(bares) = native_object::blobs(&payload, kind == Kind::Instance) else {
-            return;
-        };
-        if !self.policy.allows_record(bares.len(), payload.len() as u64) {
-            return;
-        }
-        let mut blobs = Vec::with_capacity(bares.len());
-        let mut files = Vec::with_capacity(bares.len());
-        let mut remaining = self.policy.work_bytes;
-        for bare in bares {
-            let held = self.sent.lock().unwrap().contains(&bare.address)
-                || self.has(&blob_path(bare.address));
-            let Ok(Some(bytes)) = store.entry(super::super::kind::BLOB, bare.address) else {
-                return;
-            };
-            let len = bytes.len() as u64;
-            if len > self.policy.blob_bytes.min(remaining)
-                || !held && super::Bare::of(&bytes).address != bare.address
-            {
-                return;
-            }
-            blobs.push((bare.address, len));
-            remaining -= len;
-            match held {
-                true => {
-                    self.sent.lock().unwrap().insert(bare.address);
-                }
-                false => files.push((bare.address, bytes, len)),
-            }
-        }
-        for (address, bytes, len) in files {
-            if !self.send_blob(address, &mut &bytes[..], len) {
-                return;
-            }
-        }
-        self.put_record(kind, key, &blobs, &payload);
-    }
-
-    /// Pack the side under `key` on disk, with the per-blob transfer limit
-    /// bounding the temporary file and the HTTP body in both directions.
-    pub(super) fn upload_side(&self, side: &Store, key: ContentHash) {
+    /// Write `offers` the signer's catalog does not list yet as new packs,
+    /// then list them.
+    fn publish(&self, offers: Vec<Offer>) {
         let signer = self.signer.as_ref().expect("an uploading session");
-        if !self.writable() || self.has(&record_path(signer.builder.id, key)) {
+        if !self.endpoint.writable() {
             return;
         }
-        let (mut pack, mut index, mut records) = (Vec::new(), Vec::new(), Vec::new());
-        let blob = super::super::kind::BLOB;
-        let Ok(addresses) = side.own.as_ref().map_or(Ok(Vec::new()), |own| {
-            own.with(|packs| packs.names(blob, side.origin))
-        }) else {
+        let Ok(depot) = Depot::open(self, std::slice::from_ref(&signer.builder)) else {
             return;
         };
-        for address in addresses.into_iter().map(ContentHash) {
-            let Ok(Some(bytes)) = side.entry(blob, address) else {
-                return;
-            };
-            let bytes_len = bytes.len() as u64;
-            if bytes_len > self.policy.blob_bytes - pack.len() as u64
-                || super::Bare::of(&bytes).address != address
-            {
-                return;
+        let mut packs = Vec::new();
+        let mut current: Vec<Put<Entry>> = Vec::new();
+        let mut filled = 0;
+        let mut flush = |current: &mut Vec<Put<Entry>>, filled: &mut u64| {
+            *filled = 0;
+            if current.is_empty() {
+                return true;
             }
-            index.push((address, bytes_len));
-            pack.extend_from_slice(&bytes);
-        }
-        let mut retained_bytes = 0;
-        let Ok(keys) = side.record_keys() else {
-            return;
+            let Ok((bytes, listing)) = signer.pack(std::mem::take(current)) else {
+                return false;
+            };
+            match self
+                .endpoint
+                .put(&depot::pack_path(listing.0), &bytes, Condition::Absent)
+            {
+                Wrote::Stored | Wrote::Conflict => {
+                    packs.push(listing);
+                    true
+                }
+                Wrote::Refused => false,
+            }
         };
-        for name in keys {
-            if let Ok(Some(payload)) = side.get(name) {
-                let bytes = payload.len() as u64;
-                if bytes > self.policy.record_bytes - retained_bytes {
+        let bound = self.policy.blob_bytes;
+        for offer in offers {
+            let Some(unit) = self.unit(offer, &depot) else {
+                continue;
+            };
+            let len = |put: &Put<Entry>| put.bytes.len() as u64;
+            if unit.whole {
+                let total = unit.puts.iter().map(len).sum::<u64>();
+                if total > bound {
+                    continue;
+                }
+                if filled + total > bound && !flush(&mut current, &mut filled) {
                     return;
                 }
-                retained_bytes += bytes;
-                records.push((name, payload));
+                filled += total;
+                current.extend(unit.puts);
+            } else {
+                for put in unit.puts {
+                    if filled + len(&put) > bound && !flush(&mut current, &mut filled) {
+                        return;
+                    }
+                    filled += len(&put);
+                    current.push(put);
+                }
             }
         }
-        let manifest = (STD_MANIFEST_SCHEMA, records, index);
-        let Ok(payload_bytes) = hirsel_core_ids::encoding::fixed_size(&manifest) else {
-            return;
-        };
-        if !self.policy.allows_record(1, payload_bytes) {
+        if !flush(&mut current, &mut filled) || packs.is_empty() {
             return;
         }
-        let Ok(payload) = crate::encode(&manifest) else {
-            return;
-        };
-        let (address, len) = (super::Bare::of(&pack).address, pack.len() as u64);
-        if self.put_blob(address, &mut &pack[..], len) {
-            self.put_record(Kind::Std, key, &[(address, len)], &payload);
+        self.list(signer, depot.catalog(&signer.builder), &packs);
+    }
+
+    /// Extend the signer's `catalog` by `packs`: a write conditional on the
+    /// catalog read, which, when another writer moved it first, is read again
+    /// and retried.
+    fn list(&self, signer: &Signer, mut catalog: Catalog, packs: &[Listing]) {
+        let path = depot::catalog_path(&signer.builder, self.scope);
+        for _ in 0..CATALOG_TRIES {
+            let mut rows = catalog.packs.clone();
+            rows.extend_from_slice(packs);
+            rows.sort();
+            rows.dedup_by_key(|row| row.0);
+            let puts = rows
+                .iter()
+                .map(|&(name, len, index_at)| {
+                    let bytes = [len.to_le_bytes(), index_at.to_le_bytes()].concat();
+                    put(kind::DEPOT, ContentHash(name), hpack::LOCAL, owned(bytes))
+                })
+                .collect();
+            let Ok((bytes, _)) = signer.pack(puts) else {
+                return;
+            };
+            let condition = match &catalog.etag {
+                Some(etag) => Condition::Matches(etag),
+                None => Condition::Absent,
+            };
+            match self.endpoint.put(&path, &bytes, condition) {
+                Wrote::Stored | Wrote::Refused => return,
+                Wrote::Conflict => {}
+            }
+            catalog = match self.endpoint.get(&path, self.policy.work_bytes, None) {
+                Got::Body(bytes, etag) => match depot::read_catalog(bytes, &signer.builder) {
+                    Some(packs) => Catalog { etag, packs },
+                    None => return,
+                },
+                Got::Missing => Catalog::default(),
+                Got::Unchanged | Got::Failed => return,
+            };
         }
     }
 
-    pub(super) fn put_record(
-        &self,
-        kind: Kind,
-        key: ContentHash,
-        blobs: &[(ContentHash, u64)],
-        payload: &[u8],
-    ) {
-        let signer = self.signer.as_ref().expect("an uploading session");
-        if !self.policy.allows_record(blobs.len(), payload.len() as u64) {
-            return;
-        }
-        let mut bytes = signed::unsigned(kind, key, signer.builder.id, blobs, payload);
-        let Ok(signature) = hirsel_core_net::key_wrap::sign(
-            hirsel_core_net::key_wrap::SignAlg::Ed25519,
-            &signer.pkcs8,
-            &signed::message(&bytes),
-            hirsel_core_net::key_wrap::SigningRandom::Host,
-            None,
-        ) else {
-            return;
-        };
-        bytes.extend(signature);
-        let name = record_path(signer.builder.id, key);
-        if let Some(dir) = portable::directory(&self.url) {
-            let _ = portable::write_file(&dir.join(name), &mut &bytes[..], bytes.len() as u64);
-        } else {
-            self.put(&name, &bytes[..], bytes.len() as u64);
-        }
-    }
-
-    /// Put the blob at `address` unless the remote holds it.
-    pub(super) fn put_blob(&self, address: ContentHash, file: &mut impl Read, len: u64) -> bool {
-        self.sent.lock().unwrap().contains(&address)
-            || self.has(&blob_path(address))
-            || self.send_blob(address, file, len)
-    }
-
-    /// Put the blob at `address`, the remote not holding it.
-    pub(super) fn send_blob(&self, address: ContentHash, file: &mut impl Read, len: u64) -> bool {
-        let path = blob_path(address);
-        let sent = match portable::directory(&self.url) {
-            Some(dir) => portable::write_file(&dir.join(path), file, len).is_ok(),
-            None => self.put(&path, ureq::SendBody::from_reader(&mut file.take(len)), len),
-        };
-        if sent {
-            self.sent.lock().unwrap().insert(address);
-        }
-        sent
-    }
-
-    /// Whether the remote holds `path`.
-    pub(super) fn has(&self, path: &str) -> bool {
-        if let Some(dir) = portable::directory(&self.url) {
-            return dir.join(path).is_file();
-        }
-        if self.down() {
-            return false;
-        }
-        let _slot = self.slots.take();
-        let head = self
-            .request(self.http().head(format!("{}/{path}", self.url)))
-            .call();
-        match Answer::of(head) {
-            (Answer::Status(status), _) => status == 200,
-            (Answer::Denied, _) => false,
-            (Answer::Failed, _) => {
-                self.trip();
-                false
+    /// The entries of `offer` the signer's packs in `depot` do not hold.
+    fn unit(&self, offer: Offer, depot: &Depot) -> Option<Unit> {
+        let builder = &self.signer.as_ref()?.builder;
+        let local = |origin: &[u8; 32]| *origin == hpack::LOCAL;
+        match offer {
+            Offer::Record(kind, store, key) => {
+                if depot.holds(builder, kind::RECORD, key, local) {
+                    return None;
+                }
+                let payload = store.get(key).ok()??;
+                let names = blob_names(kind, &payload)?;
+                let mut sizes = vec![(kind::RECORD, payload.len() as u64)];
+                let mut puts = Vec::new();
+                for name in names {
+                    let bytes = store.entry(kind::BLOB, name).ok()??;
+                    sizes.push((kind::BLOB, bytes.len() as u64));
+                    if depot.holds(builder, kind::BLOB, name, |_| true) {
+                        continue;
+                    }
+                    if Bare::of(&bytes).address != name {
+                        return None;
+                    }
+                    puts.push(put(kind::BLOB, name, hpack::LOCAL, bytes));
+                }
+                if !self.policy.allows(sizes) {
+                    return None;
+                }
+                puts.push(put(kind::RECORD, key, hpack::LOCAL, owned(payload)));
+                Some(Unit { whole: false, puts })
+            }
+            Offer::Side(side, key) => self.side_unit(depot, &side, key),
+            Offer::Image(image, key, contributors) => {
+                self.image_unit(depot, &image, key, contributors)
             }
         }
     }
 
-    pub(super) fn put(&self, path: &str, body: impl ureq::AsSendBody, len: u64) -> bool {
-        if !self.writable() || self.down() {
-            return false;
+    /// The std side under `key` in `side`, whole, unless the signer's packs
+    /// hold its record. A prebuilt std lives in the store's own origin,
+    /// which is no side, and does not travel.
+    fn side_unit(&self, depot: &Depot, side: &Store, key: ContentHash) -> Option<Unit> {
+        let builder = &self.signer.as_ref()?.builder;
+        if side.origin == hpack::LOCAL || depot.holds(builder, kind::RECORD, key, |o| *o == key.0) {
+            return None;
         }
-        let _slot = self.slots.take();
-        let put = self
-            .request(self.http().put(format!("{}/{path}", self.url)))
-            .header("Content-Length", len.to_string())
-            .send(body);
-        match Answer::of(put) {
-            (Answer::Status(status), _) if (200..300).contains(&status) => {
-                self.health(|h| h.missing.remove(path));
-                true
+        let own = side.own.as_ref()?;
+        let blobs = own
+            .with(|packs| packs.names(kind::BLOB, side.origin))
+            .ok()?;
+        let mut puts = Vec::new();
+        for address in blobs.into_iter().map(ContentHash) {
+            let bytes = side.entry(kind::BLOB, address).ok()??;
+            if Bare::of(&bytes).address != address {
+                return None;
             }
-            (Answer::Status(_), _) => false,
-            (Answer::Denied, _) => {
-                self.writes.store(false, Ordering::Relaxed);
-                false
-            }
-            (Answer::Failed, _) => {
-                self.trip();
-                false
+            puts.push(put(kind::BLOB, address, key.0, bytes));
+        }
+        let mut record = None;
+        for name in side.record_keys().ok()? {
+            let bytes = side.entry(kind::RECORD, name).ok()??;
+            match name == key {
+                true => record = Some(bytes),
+                false => puts.push(put(kind::RECORD, name, key.0, bytes)),
             }
         }
+        puts.push(put(kind::RECORD, key, key.0, record?));
+        let sizes = puts.iter().map(|p| (p.kind, p.bytes.len() as u64));
+        self.policy
+            .allows(sizes)
+            .then_some(Unit { whole: true, puts })
     }
 }

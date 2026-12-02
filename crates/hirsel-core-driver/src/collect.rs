@@ -1,22 +1,21 @@
 //! The content stores' layout.
 //!
 //! A content store (`Store::cas`) keeps its records, blobs and std sides as
-//! entries of its packs (`packs`), and signed records in `signed/`. A std
-//! side is a namespace of those packs: its entries carry the side's origin.
+//! entries of its packs (`packs`), and what it received from a depot under
+//! the builder's origin (`remote`). A std side is a namespace of those
+//! packs: its entries carry the side's origin.
 //! The packs bound themselves: collection is their generation flip, which
 //! keeps what builds read and drops what no build read for a generation, so
 //! nothing walks the store. A build that has begun reading a side keeps its
 //! packs mapped through any flip (`packs`), and copies forward what it read.
 //! Linked executables are never stored: `links/` beside the packs holds a
 //! bounded set of link slots (`native_debug::detached::slots`).
-use super::{Store, lock};
+use super::Store;
 use hirsel_core_ids::ContentHash;
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Signed records received from a remote cache, by signer (`signed`).
-pub(super) const REMOTE: &str = "signed";
 /// Link slots (`native_debug::detached::slots`): linked images, which are
 /// not entries of the store.
 pub(crate) const LINKS: &str = "links";
@@ -65,26 +64,6 @@ impl Store {
         let trash = self.scratch()?;
         present(fs::rename(path, trash.path().join("retired"))).map_err(at)?;
         Ok(())
-    }
-
-    /// The file `name` in the store's root, held under an exclusive lock
-    /// until dropped.
-    pub(crate) fn hold(&self, name: &str) -> io::Result<File> {
-        let path = self.root.join(name);
-        lock_file(&path, libc::LOCK_EX).map_err(|e| self.failed(&path, e))
-    }
-}
-
-fn lock_file(path: &Path, flags: libc::c_int) -> io::Result<File> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)?;
-    if lock(&file, flags)? {
-        Ok(file)
-    } else {
-        Err(io::ErrorKind::WouldBlock.into())
     }
 }
 

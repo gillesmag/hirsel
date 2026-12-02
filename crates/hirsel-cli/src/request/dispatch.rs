@@ -855,8 +855,12 @@ fn run_compiler(
         )?;
     }
     let cache = config.and_then(|c| c.cache);
-    let remote =
-        hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
+    let remote = hirsel_core_driver::store::remote::for_request(
+        &transport,
+        cache,
+        remote_settings,
+        compiler,
+    )?;
     let json = invocation.options.contains(&Opt::Json);
     let name = invocation.command.name;
     let store = |package_store, transport| {

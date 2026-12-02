@@ -750,31 +750,42 @@ user_v1.Config(
 )
 ```
 
-Every configured remote requires a transfer policy. [`host.remote.record_bytes`](../launch-settings.md#host-remote-record-bytes) bounds the
-whole signed envelope, including its signature. [`host.remote.blob_bytes`](../launch-settings.md#host-remote-blob-bytes) bounds each blob
-or std side pack, including temporary storage for that body. [`host.remote.work_bytes`](../launch-settings.md#host-remote-work-bytes)
-bounds the sum of blob lengths named by one record. All three are positive
-and `work_bytes` is at least `blob_bytes`. The same limits apply to reads and
-uploads. Blobs and packs stream through bounded buffers. A size refusal does
+Every configured remote requires a transfer policy. [`host.remote.record_bytes`](../launch-settings.md#host-remote-record-bytes) bounds each
+record. [`host.remote.blob_bytes`](../launch-settings.md#host-remote-blob-bytes) bounds each blob and the entries of each pack a
+request writes, so a whole std side. [`host.remote.work_bytes`](../launch-settings.md#host-remote-work-bytes) bounds the entries one
+lookup receives (a record and its blobs, or a whole std side) and each catalog
+and pack index. All three are positive and `work_bytes` is at least
+`blob_bytes`. The same limits apply to reads and uploads. A size refusal does
 not mark the endpoint down.
 
-An unknown field in the `Remote` record is an error. The remote is a plain HTTP
-store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
-`r/<key id>/<key>` signed records, where a key id is
-`hirsel.builder-key.v1` over the public key. The trust rules:
+An unknown field in the `Remote` record is an error. The remote is a depot of
+`.hpack` packs in their signed form: `p/<sha256>`, a pack named by the SHA-256
+of its bytes, and `c/<key id>/<scope>`, a builder's catalog of its packs,
+where a key id is `hirsel.builder-key.v1` over the public key and the scope
+binds the store version, the compiler identity and the host. The builder's
+Ed25519 key signs each pack's index, which carries every entry's SHA-256, and
+each catalog. An HTTP depot answers `GET` with `Range` (206), tags a catalog
+with an `ETag` and answers `If-None-Match` (304), and refuses with 412 a `PUT`
+whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
 
-- A blob is used only when its bytes hash (SHA-256) to the name it was fetched
-  under. Reads from the local store keep their xxh3 check.
-- A record is used only when it is signed by a key in `trusted`, names the
-  requested key and is of the requested kind. `trusted` is empty by default,
-  so a remote with no listed key is never read. A received record is kept in
-  the local store's `signed/<key id>/` and checked again on every read; removing a
-  key from `trusted` withdraws every record it signed.
-- Only four kinds travel: release std sides (one manifest record and one
-  pack of their blobs), object records (release program parts and the unit
-  objects of a development build), Cranelift development instances, and
-  package images. No kind exists for an executable, a test verdict, coverage
-  or a `.hirsel-mod` ([PACK-1](packing.md#pack-1-trust));
+- A catalog or pack index is used only when a key in `trusted` (or, for
+  package images, `trusted_checkers`) signed it, and a pack only when its
+  every entry is a record, or a blob named by its own SHA-256. `trusted` is
+  empty by default, so a remote with no listed key is never read. Every entry
+  is checked against its signed SHA-256 before it is kept. A received record is
+  kept in the local store under the builder's key id and checked again on every
+  read; removing a key from `trusted` withdraws every record it signed.
+- On its first local miss a request reads every listed builder's catalog at
+  once, asking with the tag of the copy it kept, then the index of each pack it
+  has not kept, by a ranged `GET`. A name no catalog lists then costs no
+  request, and a request whose catalogs are unchanged asks only for them. A hit
+  fetches its entries by ranged `GET`s, those of one pack close together in one
+  range.
+- Only four kinds travel: release std sides (the side's records and blobs, in
+  one pack), object records (release program parts and the unit objects of a
+  development build), Cranelift development instances, and package images. No
+  kind exists for an executable, a test verdict, coverage or a `.hirsel-mod`
+  ([PACK-1](packing.md#pack-1-trust));
   a coverage build and a program with foreign grants (FFI-8) neither read nor
   write the remote.
 - A package image record ([packages §10](packages.md#package-images)) is keyed
@@ -792,10 +803,11 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   every local result derived from one.
 - A builder signs only images its own checker produced. An image checked over
   a received image names that image's builder and contributors among its own.
-- Without `signing_key` the remote is read-only. With it, the request uploads
-  what it built itself in the background, each record once (the blobs the
-  remote lacks first, then the record signed with that key). A request that
-  exits waits for its uploads up to [`host.remote.drain_s`](../launch-settings.md#host-remote-drain-s)
+- Without `signing_key` the remote is read-only. With it, the request writes
+  what it built itself when it ends, in the background: the entries its own
+  catalog does not list yet, as new packs, then the catalog extended by a
+  conditional write, read again and retried when another writer moved it
+  first. A request that exits waits for its writes up to [`host.remote.drain_s`](../launch-settings.md#host-remote-drain-s)
   and drops the rest; a request `hirsel serve` answers never waits for them. A
   401 or 403 on a write stops the request's writes and none of its reads. A
   received record is never signed again.
@@ -807,10 +819,9 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
   one of them. Withdrawing a key, or an `--offline` or `--frozen` request that
   skips the HTTP endpoint, makes the request build again.
 - A transport failure or a 5xx answer pauses requests to that remote for [`host.remote.down_s`](../launch-settings.md#host-remote-down-s);
-  no other answer does. A missing name stays cached for [`host.remote.missing_s`](../launch-settings.md#host-remote-missing-s),
-  in a bounded cache that drops expired and then oldest names.
+  no other answer does.
   [`host.remote.requests`](../launch-settings.md#host-remote-requests) bounds the requests in flight to the remote:
-  a record's blobs and every listed builder's record are asked for at once.
+  the listed builders' catalogs, and the ranges of one lookup, are asked for at once.
   [`host.remote.connect_s`](../launch-settings.md#host-remote-connect-s) bounds connection setup and
   [`host.remote.read_s`](../launch-settings.md#host-remote-read-s) bounds each read. The request binds these settings
   before connecting. A scoped `--set KEY=VALUE` supplies a field omitted in the file.
@@ -819,41 +830,27 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
 
 A CI job can set the private user configuration's `cache.url` to
 `file:///absolute/path` under a job-private parent directory. The build reads
-and publishes the same signed records and blobs there as at an HTTP endpoint.
-A file endpoint makes no connection, so an `--offline` or `--frozen` request still reads and
-publishes there; such a request skips an HTTP endpoint.
+and writes the same packs and catalogs there as at an HTTP endpoint, reading
+ranges by `pread`; a write holds the directory's `.lock`. A file endpoint
+makes no connection, so an `--offline` or `--frozen` request still reads and
+writes there; such a request skips an HTTP endpoint.
 
-`hirsel cache info --json` reports the file endpoint location, bundle format,
-signed-record version, compiler identity, host, record kinds, transfer limits,
-trusted builder IDs, trusted checker IDs and export builder ID. `can_import` requires a configured
-file endpoint and at least one trusted Ed25519 builder. `can_export` requires
-a file endpoint and a builder signing key. The release and catalog keys have
-separate roles.
+To carry a cache between jobs, save and restore the depot directory whole
+(for example with the Actions cache). A runner whose configuration lists the
+builder in `trusted` reads it like any depot: every catalog, index and entry
+is checked against the builder's signature again, so a damaged or foreign
+directory only misses.
 
-After a successful trusted build, `hirsel cache export FILE --max-bytes N`
-writes a new bundle containing only that job signer's verified envelopes and
-the blobs they name. Start the build with a private endpoint scoped to data
-the cache's readers may receive. On a fresh runner, `hirsel cache import FILE
---max-bytes N` validates the entire bundle in private staging and publishes
-it at the configured, previously absent endpoint. Each command prints the
-number of transferred records as JSON. A missing signing or trust prerequisite,
-an empty bundle, an existing destination, or a bound exceeded refuses the
-transfer. Builds check the current builder policy and requested compilation key
-again on use.
+`hirsel cache info --json` reports the depot form (`hpack`), the `file://`
+depot directory, the store version, compiler identity and host that scope its
+catalogs, the trusted builder IDs, trusted checker IDs, the signer ID and the
+transfer limits.
 
-The bundle starts with the eight ASCII bytes `HBCACHE1`. A little-endian
-u64 gives each signed envelope's byte length. The envelope is followed by
-the exact bytes of its blobs in signed inventory order. A zero length ends
-the bundle. Import rejects duplicate (builder, key) pairs, trailing bytes,
-unknown kinds, or a signature, size or SHA-256 mismatch. The complete file
-must fit the caller's byte limit. The configured record, blob and per-record
-work limits apply in both directions.
-
-Use the `export_key` returned by `hirsel -C DIR cache info --json` verbatim
+Use the `cache_key` returned by `hirsel -C DIR cache info --json` verbatim
 as the Actions cache key. The command discovers the workspace containing DIR.
 It returns null when the workspace, its lock, or builder identity is absent.
-The lowercase SHA-256 digest binds the bundle format, signed-record version,
-sorted builder IDs (trusted keys plus the export signer), sorted trusted checker IDs, compiler identity,
+The lowercase SHA-256 digest binds the depot form, store version,
+sorted builder IDs (trusted keys plus the signer), sorted trusted checker IDs, compiler identity,
 host triple, installed receipt's archive SHA-256 (null for a local compiler),
 sorted target set, build-settings fingerprint, and SHA-256 of the exact
 workspace lock bytes. The default target is the host. Pass repeatable
@@ -861,18 +858,8 @@ workspace lock bytes. The default target is the host. Pass repeatable
 choices to describe the job. Settings cover the backend, release mode,
 root limit, stack reservation, Place allowance and recording, including
 the workspace members' declared launch settings. An ordinary source edit
-with unchanged lock and settings preserves the lookup key. The signed
-record's compilation key still decides each hit.
-
-| Cache import exit | Meaning |
-|---|---|
-| 0 | All records passed admission. |
-| 66 | The requested bundle file is missing. Treat this as a cache miss. |
-| 75 | The complete file or an individual transfer exceeds its configured byte bound. |
-| 65 | Bundle framing, record kind, signature, inventory or blob digest failed verification. |
-| 77 | A record names a builder outside the current trust list. |
-| 78 | The file endpoint or trusted builder required for import is absent. |
-| 2 | An argument, filesystem operation or other configuration failed. |
+with unchanged lock and settings preserves the lookup key. Each record's
+compilation key still decides each hit.
 
 Transfer package
 dependencies separately as a closure archive: `hirsel vendor info --json`

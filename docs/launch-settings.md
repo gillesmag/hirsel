@@ -330,14 +330,6 @@ Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 15 seconds.
 
 The build host binds this when opening a remote cache. Delays the next request after a failed request.
 
-<a id="host-remote-missing-s"></a>
-
-## `host.remote.missing_s`
-
-Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 30 seconds.
-
-The build host binds this when opening a remote cache. Delays another lookup of a missing name.
-
 <a id="host-remote-connect-s"></a>
 
 ## `host.remote.connect_s`
@@ -360,7 +352,7 @@ The build host binds this when opening a remote cache. Bounds each HTTP read.
 
 Accepts a `u64` in bytes from 1 through 9223372036854775807. Default: required.
 
-The build host binds this when opening a remote cache. Bounds one signed record including its signature, on download and upload.
+The build host binds this when opening a remote cache. Bounds each record received from or written to a depot.
 
 <a id="host-remote-blob-bytes"></a>
 
@@ -368,7 +360,7 @@ The build host binds this when opening a remote cache. Bounds one signed record 
 
 Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
 
-The build host binds this when opening a remote cache. Bounds each transferred blob, including a packed std side.
+The build host binds this when opening a remote cache. Bounds each blob received from or written to a depot, and the entries of each pack written, so a whole std side.
 
 <a id="host-remote-work-bytes"></a>
 
@@ -376,7 +368,7 @@ The build host binds this when opening a remote cache. Bounds each transferred b
 
 Accepts a `u64` in bytes from 1 through 18446744073709551615. Default: required.
 
-The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.
+The build host binds this when opening a remote cache. Bounds the entries one lookup receives (a record and its blobs, or a whole std side) and each catalog and pack index. Must cover host.remote.blob_bytes.
 
 <a id="host-remote-requests"></a>
 
@@ -384,7 +376,7 @@ The build host binds this when opening a remote cache. Bounds all blob bytes nam
 
 Accepts a `u64` in requests from 1 through 256. Defaults to 16 requests.
 
-The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together. Uploads use at most half of them, and at least one.
+The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together.
 
 <a id="host-remote-drain-s"></a>
 

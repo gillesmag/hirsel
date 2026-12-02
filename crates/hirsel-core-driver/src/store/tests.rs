@@ -63,8 +63,9 @@ fn bounded_writes_deliver_the_parts_in_order() {
     assert_eq!(out.bytes, parts.concat());
     assert!(out.largest <= super::WRITE_CHUNK);
 }
-/// Law: opening a store removes every temporary no writer holds, file or
-/// scratch directory, and keeps each one a live writer holds.
+/// Law: opening a store removes every temporary no writer holds, a
+/// leftover file or scratch directory, and keeps each one a live writer
+/// holds.
 #[test]
 fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
     let dir = tempfile::tempdir().unwrap();
@@ -78,7 +79,6 @@ fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
         names
     };
     let store = Store::new(dir.path()).unwrap();
-    let live = store.temporary().unwrap();
     let scratch = store.scratch().unwrap();
     std::fs::write(scratch.path().join("program"), b"linking").unwrap();
     // A crashed writer's file and scratch directory: nothing holds them.
@@ -87,16 +87,13 @@ fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
     std::fs::write(tmp.join("1-1/entry.o"), b"").unwrap();
     Store::new(dir.path()).unwrap();
     let name = |p: &std::path::Path| p.file_name().unwrap().to_str().unwrap().to_owned();
-    let mut live_names = vec![name(&live.path), name(scratch.path())];
-    live_names.sort();
     assert_eq!(
         left(),
-        live_names,
-        "the live writer's temporaries alone stay"
+        vec![name(scratch.path())],
+        "the live writer's temporary alone stays"
     );
     assert!(scratch.path().join("program").exists());
-    // Its writer gone without a rename, the temporary is a leftover.
-    drop(live);
+    // Its writer gone, the temporary is a leftover.
     drop(scratch);
     Store::new(dir.path()).unwrap();
     assert_eq!(left(), Vec::<String>::new());
@@ -105,8 +102,8 @@ fn opening_removes_leftover_temporaries_and_keeps_live_ones() {
 /// Law: a sweep that falls between a temporary's create and its lock
 /// (another opener of the store) never fails the writer: in either
 /// window, before the writer opens what it locks or between that open
-/// and the lock, it gets a live temporary, file or scratch directory,
-/// which a later sweep keeps. The sweep removes only what it holds
+/// and the lock, it gets a live scratch directory, which a later sweep
+/// keeps. The sweep removes only what it holds
 /// locked; the writer, once locked, checks the path still names what it
 /// locked and otherwise starts again. Bugs: the scratch directory,
 /// reopened by path, was gone (NotFound, seen as
@@ -120,14 +117,11 @@ fn a_sweep_before_the_lock_leaves_the_writer_a_live_temporary() {
         let store = Store::new(dir.path()).unwrap();
         super::SWEEP_BEFORE_LOCK.set(Some(window));
         let scratch = store.scratch().unwrap();
-        super::SWEEP_BEFORE_LOCK.set(Some(window));
-        let file = store.temporary().unwrap();
         Store::new(dir.path()).unwrap();
         assert!(
             scratch.path().is_dir(),
             "{window:?}: the scratch directory is live"
         );
-        assert!(file.path.is_file(), "{window:?}: the temporary is live");
     }
 }
 

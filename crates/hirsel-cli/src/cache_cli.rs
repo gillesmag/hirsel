@@ -1,21 +1,21 @@
-//! The Actions lookup key partitions candidate bundles. Record admission uses
+//! The Actions lookup key partitions candidate depot directories. Record admission uses
 //! the build's own compiler keys and the consumer's current builder policy.
 use hirsel_cli_args::{CacheOption, Request};
 use hirsel_core_driver::Backend;
-use hirsel_core_driver::store::remote::portable::{self, Capabilities, Refusal};
+use hirsel_core_driver::store::remote::{self, Capabilities};
 use hirsel_distribution::Digest;
 use hirsel_pkg::package_lock::Lock;
 use hirsel_pkg::package_workspace::Workspace;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type Error = Box<dyn std::error::Error>;
 
 #[derive(Clone, Serialize)]
-pub(crate) struct ExportKey<'a> {
+pub(crate) struct CacheKey<'a> {
     pub format: &'a str,
-    pub record_version: u32,
+    pub store_version: u32,
     pub builders: BTreeSet<String>,
     pub checkers: BTreeSet<String>,
     pub compiler: &'a str,
@@ -26,7 +26,7 @@ pub(crate) struct ExportKey<'a> {
     pub lock: Digest,
 }
 
-impl ExportKey<'_> {
+impl CacheKey<'_> {
     pub(crate) fn digest(&self) -> Result<Digest, serde_json::Error> {
         Ok(Digest::of(&serde_json::to_vec(self)?))
     }
@@ -54,7 +54,6 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
             CacheOption::Backend(engine) => backend = Some(engine.parse::<Backend>()?),
             CacheOption::Setting(value) => assignments.insert(&value)?,
             CacheOption::Json => {}
-            CacheOption::MaxBytes(_) => unreachable!(),
         }
     }
     if targets.is_empty() {
@@ -72,7 +71,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         .map(|(_, receipt)| receipt.archive_sha256);
     let workspace = Workspace::discover_for(&directory, false)?;
     let mut builders = cap.trusted_builders.clone();
-    builders.extend(cap.export_builder.iter().cloned());
+    builders.extend(cap.signer.iter().cloned());
     let mut key = None;
     if let Some(workspace) = workspace
         && !builders.is_empty()
@@ -96,9 +95,9 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         });
         let settings = Digest::of(&serde_json::to_vec(&(engine, release, overrides, members))?);
         key = Some(
-            ExportKey {
+            CacheKey {
                 format: cap.format,
-                record_version: cap.signed_record_version,
+                store_version: cap.store_version,
                 builders,
                 checkers: cap.trusted_checkers.clone(),
                 compiler: &cap.compiler,
@@ -113,7 +112,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     }
     let mut result = serde_json::to_value(&cap)?;
     result["host_archive_sha256"] = serde_json::to_value(archive)?;
-    result["export_key"] = serde_json::to_value(key)?;
+    result["cache_key"] = serde_json::to_value(key)?;
     Ok(result)
 }
 
@@ -122,37 +121,7 @@ pub(crate) fn run(
     request: Request<CacheOption>,
 ) -> Result<i32, Error> {
     let config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
-    if request.command.name == "cache info" {
-        let capabilities = portable::info(compiler, config)?;
-        println!("{}", info(capabilities, request.options)?);
-        return Ok(0);
-    }
-    let path = Path::new(
-        request
-            .positional
-            .as_deref()
-            .ok_or("expected bundle FILE")?,
-    );
-    let [CacheOption::MaxBytes(limit)] = request.options.as_slice() else {
-        return Err("cache transfer requires --max-bytes N".into());
-    };
-    let max_bytes = limit.parse::<u64>()?;
-    let result = match request.command.name {
-        "cache export" => portable::export(config, path, max_bytes),
-        "cache import" => portable::import(config, path, max_bytes),
-        _ => unreachable!(),
-    };
-    match result {
-        Ok(records) => {
-            println!("{}", serde_json::json!({"records":records}));
-            Ok(0)
-        }
-        Err(error) => match error.downcast_ref::<Refusal>() {
-            Some(refusal) => {
-                eprintln!("hirsel: {refusal}");
-                Ok(refusal.exit())
-            }
-            None => Err(error),
-        },
-    }
+    let capabilities = remote::info(compiler, config)?;
+    println!("{}", info(capabilities, request.options)?);
+    Ok(0)
 }

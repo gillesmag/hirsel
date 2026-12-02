@@ -216,14 +216,10 @@ commands! {
         Lean(LeanOption), One: HELP, Store as Once, Inputs as Once;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, HELP;
-    "cache", "cache <info|export|import>", "Inspect or transfer signed compilation records.";
+    "cache", "cache <info>", "Inspect the remote compilation cache.";
         Simple(NoOption), Namespace: HELP;
-    "cache info", "cache info --json [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the portable cache directory, signer and trusted builders.";
+    "cache info", "cache info --json [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the remote cache's scope, signer, trusted builders and cache key.";
         Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
-    "cache export", "cache export FILE --max-bytes N", "Export this job's signed compilation records.";
-        Cache(CacheOption), One: HELP, MaxBytes as Once;
-    "cache import", "cache import FILE --max-bytes N", "Verify a bundle and publish a fresh file cache.";
-        Cache(CacheOption), One: HELP, MaxBytes as Once;
     "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
         Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, HELP;
     "vendor info", "vendor info [DIR] --json", "Report the cache key of the locked package closure.";

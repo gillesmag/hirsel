@@ -20,7 +20,7 @@
 //! committed as one pack (`Shared`); nothing is synced, so a pack torn by a
 //! power loss fails its Mac and is a miss.
 use hirsel_core_ids::{ContentHash, encoding};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, IoSlice, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
@@ -43,8 +43,6 @@ mod layer;
 pub(crate) mod packs;
 #[path = "remote.rs"]
 pub mod remote;
-#[path = "signed.rs"]
-pub(crate) mod signed;
 #[path = "store_head.rs"]
 mod store_head;
 #[path = "store_io.rs"]
@@ -113,8 +111,8 @@ const SELECTION: &str = "hirsel.store-selection.v1";
 /// framed as one part. A body's IR entry starts with it, and a module no
 /// body carries is hashed by it too.
 const IR: &str = "hirsel.core-ir.v1";
-/// The format of what the store's entries hold, which a signed record names
-/// (`signed`).
+/// The format of what the store's entries hold, which a depot's catalogs are
+/// scoped by (`remote`).
 pub(crate) const VERSION: u32 = 50;
 /// A store's packs, beside its blobs and temporaries.
 const PACKS: &str = "packs";
@@ -131,6 +129,10 @@ pub(crate) mod kind {
     pub(crate) const SELECTION: u8 = 4;
     /// A blob: bytes under their SHA-256, checked by the record naming them.
     pub(crate) const BLOB: u8 = 5;
+    /// Depot metadata (`remote`): in a depot catalog, a row naming one of
+    /// the builder's packs; in a local store, under the builder's origin, a
+    /// catalog or a pack's index as received.
+    pub(crate) const DEPOT: u8 = 6;
 }
 /// Temporaries, beside the records on the same filesystem (`Store::new`).
 const TMP: &str = "tmp";
@@ -394,14 +396,6 @@ pub fn default_path(directory: &Path) -> PathBuf {
     directory.join(".hirsel-core")
 }
 
-/// A file in `<store>/tmp`, exclusively locked from its create until it is
-/// renamed into place or removed. Opening a store removes every temporary it
-/// can lock without blocking, so a crashed writer's leftovers go and a live
-/// writer's stay.
-struct Temporary {
-    path: PathBuf,
-    file: File,
-}
 fn lock(file: &File, flags: libc::c_int) -> io::Result<bool> {
     loop {
         // SAFETY: `file` owns an open descriptor for the whole call.
@@ -426,8 +420,10 @@ fn still_named(path: &Path, file: &File) -> io::Result<bool> {
         Err(e) => return Err(e),
     })
 }
-/// A scratch directory in `<store>/tmp`, locked like a `Temporary` and
-/// removed with everything in it when dropped.
+/// A scratch directory in `<store>/tmp`, exclusively locked from its
+/// create and removed with everything in it when dropped. Opening a store
+/// removes every temporary it can lock without blocking, so a crashed
+/// writer's leftovers go and a live writer's stay.
 pub struct Scratch {
     path: PathBuf,
     _lock: File,
@@ -586,54 +582,11 @@ impl Store {
             }
         }
     }
-    fn temporary(&self) -> io::Result<Temporary> {
-        let (path, file, _) = self.locked(
-            |path| {
-                OpenOptions::new()
-                    .create_new(true)
-                    .read(true)
-                    .write(true)
-                    .open(path)
-            },
-            |_, file| file.try_clone(),
-        )?;
-        Ok(Temporary { path, file })
-    }
     /// A locked scratch directory under `tmp`, removed when dropped.
     pub fn scratch(&self) -> io::Result<Scratch> {
         let (path, (), lock) =
             self.locked(|path| fs::create_dir(path), |path, ()| File::open(path))?;
         Ok(Scratch { path, _lock: lock })
-    }
-    /// Write a cache file to a locked temporary. The writer names the
-    /// destination after it has written the payload.
-    pub(crate) fn publish_to<P: AsRef<Path>, T>(
-        &self,
-        write: impl FnOnce(&mut File) -> io::Result<(P, T)>,
-    ) -> io::Result<T> {
-        let mut temporary = self.temporary()?;
-        let written = write(&mut temporary.file).map_err(|e| self.failed(&temporary.path, e));
-        #[cfg(test)]
-        if written.is_ok() && crashed(&self.root) {
-            return Err(io::Error::other("the test writer crashed"));
-        }
-        let result = written.and_then(|(path, value)| {
-            let path = path.as_ref();
-            let at = |e| self.failed(path, e);
-            match fs::rename(&temporary.path, path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    let parent = path.parent().expect("a file of the store");
-                    fs::create_dir_all(parent).map_err(|e| self.failed(parent, e))?;
-                    fs::rename(&temporary.path, path).map_err(at)?;
-                }
-                result => result.map_err(at)?,
-            }
-            Ok(value)
-        });
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary.path);
-        }
-        result
     }
     /// The store's directory.
     pub(crate) fn root(&self) -> &Path {
@@ -703,16 +656,6 @@ impl Store {
         }
         Ok(())
     }
-    fn named(&self, directory: &str, name: ContentHash) -> PathBuf {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut hex = [0; 64];
-        for (i, byte) in name.0.into_iter().enumerate() {
-            hex[i * 2] = HEX[(byte >> 4) as usize];
-            hex[i * 2 + 1] = HEX[(byte & 15) as usize];
-        }
-        let hex = std::str::from_utf8(&hex).expect("hex digits are ASCII");
-        self.root.join(directory).join(&hex[..2]).join(&hex[2..])
-    }
     pub fn put(&self, bytes: &[u8]) -> io::Result<ContentHash> {
         let (hash, framed) = Self::frame(bytes);
         self.write_framed(hash, framed)?;
@@ -737,7 +680,8 @@ impl Store {
         let hash = ContentHash::of_parts(RECORD, [&payload[..]]);
         (hash, Framed::Record(payload))
     }
-    /// This store with its entries carrying `origin` (`signed`).
+    /// This store with its entries carrying `origin`: a listed builder's key
+    /// id for what was received from it (`remote`).
     pub(crate) fn origin(mut self, origin: ContentHash) -> Self {
         self.origin = origin.0;
         self

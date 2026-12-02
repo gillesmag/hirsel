@@ -144,9 +144,14 @@ fn link_slots_keep_the_most_recently_used() {
     assert_eq!(kept, [0, 5, 6, 7, 8, 9, 10, 11]);
 }
 
-/// A loopback HTTP cache: `GET`, `HEAD` and `PUT` of the paths in `files`,
-/// one request per connection, each answered on its own thread after
-/// `serve.latency`, a `PUT` with `serve.put`. Its base URL.
+/// A loopback depot over HTTP, serving the paths in `files`. A path's tag is
+/// the quoted SHA-256 of its bytes.
+/// - `GET`: a `Range` is answered 206 with exactly those bytes, and an
+///   `If-None-Match` naming the path's tag is answered 304.
+/// - `PUT`: stores, answering `serve.put`, unless `serve.put` refuses it, or
+///   its `If-None-Match: *` or `If-Match` does not hold (412).
+/// One request per connection, each answered on its own thread after
+/// `serve.latency`. Returns its base URL and the count of requests answered.
 type Files = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>;
 #[derive(Clone, Copy)]
 struct Serve {
@@ -162,216 +167,348 @@ impl Default for Serve {
         }
     }
 }
-fn remote_fixture(files: Files, serve: Serve) -> String {
+type Requests = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Requests::default();
+    let counted = requests.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let files = files.clone();
-            std::thread::spawn(move || answer(stream.unwrap(), &files, serve));
+            let (files, counted) = (files.clone(), counted.clone());
+            std::thread::spawn(move || answer(stream.unwrap(), &files, serve, &counted));
         }
     });
-    fn answer(stream: std::net::TcpStream, files: &Files, serve: Serve) {
-        {
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut words = line.split_whitespace();
-            let (method, path) = (words.next().unwrap().to_owned(), words.next().unwrap());
-            let path = path.trim_start_matches('/').to_owned();
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    length = value.trim().parse().unwrap();
-                }
+    fn tag(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        format!("\"{}\"", ContentHash(sha2::Sha256::digest(bytes).into()))
+    }
+    fn answer(stream: std::net::TcpStream, files: &Files, serve: Serve, counted: &Requests) {
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut words = line.split_whitespace();
+        let (method, path) = (words.next().unwrap().to_owned(), words.next().unwrap());
+        let path = path.trim_start_matches('/').to_owned();
+        let (mut length, mut range, mut none_match, mut matches) = (0, None, None, None);
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).unwrap();
+            if header.trim().is_empty() {
+                break;
             }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            std::thread::sleep(serve.latency);
-            let mut files = files.lock().unwrap();
-            let (status, body) = match (method.as_str(), files.get(&path)) {
-                ("PUT", _) if serve.put != "200 OK" => (serve.put, Vec::new()),
-                ("PUT", _) => {
-                    files.insert(path, body);
-                    ("200 OK", Vec::new())
-                }
-                ("GET", Some(bytes)) => ("200 OK", bytes.clone()),
-                ("HEAD", Some(_)) => ("200 OK", Vec::new()),
-                _ => ("404 Not Found", Vec::new()),
+            let Some((name, value)) = header.split_once(':') else {
+                continue;
             };
-            drop(files);
-            let mut stream = reader.into_inner();
-            let head = format!(
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(head.as_bytes()).unwrap();
-            if method != "HEAD" {
-                stream.write_all(&body).unwrap();
+            let value = value.trim().to_owned();
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.parse().unwrap(),
+                "range" => {
+                    let (start, end) = value
+                        .strip_prefix("bytes=")
+                        .unwrap()
+                        .split_once('-')
+                        .unwrap();
+                    range = Some((
+                        start.parse::<usize>().unwrap(),
+                        end.parse::<usize>().unwrap(),
+                    ));
+                }
+                "if-none-match" => none_match = Some(value),
+                "if-match" => matches = Some(value),
+                _ => {}
             }
         }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        std::thread::sleep(serve.latency);
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut files = files.lock().unwrap();
+        let mut etag = None;
+        let (status, body) = match (method.as_str(), files.get(&path)) {
+            ("PUT", _) if serve.put != "200 OK" => (serve.put, Vec::new()),
+            ("PUT", current) => {
+                let holds = match (&none_match, &matches) {
+                    (Some(star), _) if star == "*" => current.is_none(),
+                    (_, Some(wanted)) => current.is_some_and(|bytes| tag(bytes) == *wanted),
+                    _ => true,
+                };
+                match holds {
+                    true => {
+                        files.insert(path, body);
+                        ("200 OK", Vec::new())
+                    }
+                    false => ("412 Precondition Failed", Vec::new()),
+                }
+            }
+            ("GET", Some(bytes)) => match range {
+                Some((start, end)) if start <= end && end < bytes.len() => {
+                    ("206 Partial Content", bytes[start..=end].to_vec())
+                }
+                Some(_) => ("416 Range Not Satisfiable", Vec::new()),
+                None if none_match.as_deref() == Some(tag(bytes).as_str()) => {
+                    ("304 Not Modified", Vec::new())
+                }
+                None => {
+                    etag = Some(tag(bytes));
+                    ("200 OK", bytes.clone())
+                }
+            },
+            _ => ("404 Not Found", Vec::new()),
+        };
+        drop(files);
+        let mut stream = reader.into_inner();
+        let etag = etag.map_or_else(String::new, |tag| format!("etag: {tag}\r\n"));
+        let head = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\n{etag}connection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
     }
-    url
+    (url, requests)
 }
 
-/// A remote cache's bytes and records against the signed-record frame
-/// (`store::signed`): a part record signed by a listed key, whose object
-/// blob the remote serves under its SHA-256, is a hit whose object is the
-/// builder's bytes. A blob whose bytes are another's (same length), a record
-/// with no signature or a zero one, one signed by a key the user did not
-/// list (under its own id, or claiming the listed key's), and one validly
-/// signed by the listed key for any kind tag but the requested one (no tag
-/// exists for an executable or a test verdict, so tags 4 and 5 are among
-/// them) are misses that keep no blob in `o/`, and no record in `r/` but
-/// the listed key's record whose blob was refused. Bug: a read that
-/// uses received bytes before hashing them, or a record before checking
-/// its signer, signature and kind.
-#[test]
-fn remote_bytes_and_records_are_used_only_when_they_check() {
-    use crate::store::remote::Remote;
-    use crate::store::signed::{self, Builder, Kind};
+/// A builder key written under `dir`: its PKCS#8 bytes, its path and its
+/// builder.
+fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::store::remote::Builder) {
     use hirsel_core_net::key_wrap;
-    let listed = key_wrap::ed25519_generate();
-    let unlisted = key_wrap::ed25519_generate();
-    let builder = |pkcs8: &[u8]| Builder::new(key_wrap::ed25519_public(pkcs8).unwrap());
-    let sign = |pkcs8: &[u8], signer: ContentHash, tag: u8, key, blobs: &[_], payload: &[u8]| {
-        let mut bytes = signed::unsigned(Kind::Object, key, signer, blobs, payload);
-        bytes[12] = tag;
-        let message = signed::message(&bytes);
-        let alg = key_wrap::SignAlg::Ed25519;
-        bytes.extend(
-            key_wrap::sign(alg, pkcs8, &message, key_wrap::SigningRandom::Host, None).unwrap(),
-        );
-        bytes
-    };
-    let source = tempfile::tempdir().unwrap();
-    let source = Store::cas(source.path()).unwrap();
-    let object = b"\x7fELF the builder's part".to_vec();
-    let other = b"\x7fELF a stranger's parts".to_vec();
-    assert_eq!(object.len(), other.len());
-    let native = |bytes: &[u8]| hirsel_core_ir::source::NativeObject {
+    let pkcs8 = key_wrap::ed25519_generate();
+    let path = dir.join(format!("{name}.pk8"));
+    std::fs::write(&path, &pkcs8).unwrap();
+    let builder = crate::store::remote::Builder::new(key_wrap::ed25519_public(&pkcs8).unwrap());
+    (pkcs8, path, builder)
+}
+
+/// A remote session over `url` trusting `trusted`, signing with `signer`,
+/// under the `RemoteSettings` fields `settings`, keeping its depot's
+/// catalogs and indexes in the content store at `cache`.
+fn remote_session(
+    url: &str,
+    trusted: &[&crate::store::remote::Builder],
+    signer: Option<&Path>,
+    settings: &str,
+    cache: &Path,
+) -> Result<Option<crate::store::remote::Remote>, String> {
+    let trusted = (trusted.iter())
+        .map(|b| format!("{:?}", hirsel_core_ids::hex::encode(&b.public)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
+    let config = hirsel_pkg::user_config::decode(format!(
+        "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
+    ).as_bytes())?
+    .cache
+    .unwrap();
+    let transport = hirsel_pkg::package_store::Transport::online();
+    let compiler = hirsel_compiler_id::IDENTITY;
+    crate::store::remote::Remote::new(config, &transport, Default::default(), compiler, cache)
+}
+
+fn native(bytes: &[u8]) -> hirsel_core_ir::source::NativeObject {
+    hirsel_core_ir::source::NativeObject {
         bytes: bytes.to_vec(),
         debug: None,
         coverage: None,
-    };
+    }
+}
+
+/// A depot's packs and catalogs against their signatures (`store::hpack`'s
+/// signed form). A listed builder's object, published by its own session or
+/// signed by hand, is a hit whose bytes are the builder's. It is a miss that
+/// keeps neither blob nor record when:
+/// - a byte of its blob or its record differs from what the pack's signed
+///   SHA-256 names;
+/// - a byte of the pack's index differs, its check recomputed so only the
+///   signature can catch it;
+/// - the pack is another key's signature over the same entries, or the
+///   catalog is another key's;
+/// - the listed key signed a pack that also holds a selection, or a blob
+///   under another blob's name.
+///
+/// Bug: a read that uses received bytes before checking their hash, or uses
+/// a pack or catalog before checking its signer, or admits a kind that does
+/// not travel.
+#[test]
+fn remote_bytes_and_records_are_used_only_when_they_check() {
+    use crate::store::remote::Kind;
+    use crate::store::{hpack, kind};
+    use hirsel_core_net::key_wrap;
+    use sha2::Digest;
+    use std::collections::HashMap;
+    let dir = tempfile::tempdir().unwrap();
+    let (listed_key, listed_path, listed) = builder_key(dir.path(), "listed");
+    let (_, unlisted_path, _) = builder_key(dir.path(), "unlisted");
+    let source = Store::cas(&dir.path().join("source")).unwrap();
+    let object = b"\x7fELF the builder's part".to_vec();
+    let other = b"\x7fELF a stranger's parts".to_vec();
+    assert_eq!(object.len(), other.len());
     let key = ContentHash::of_bytes(b"a release part's key");
     let bare = crate::native_object::publish(&source, key, &native(&object)).unwrap();
-    let payload = source.get(key).unwrap().unwrap();
-    let blobs = [(bare.address, object.len() as u64)];
-    let id = builder(&listed).id;
-    let good = sign(&listed, id, Kind::Object as u8, key, &blobs, &payload);
-    let unsigned = signed::unsigned(Kind::Object, key, id, &blobs, &payload);
-    // Each case is a fresh remote and a fresh local store: what the remote
-    // serves at the record's and the blob's paths, and whether it is a hit.
-    let case = |name: &str, signer: ContentHash, record: &[u8], blob: &[u8], hit: bool| {
-        let kept_record = hit || blob != object;
+    let payload = source.get(key).unwrap().unwrap().to_vec();
+    let settings = "record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536)";
+    // The depot `signer`'s own session writes for `key`.
+    let depot = |signer: &Path| {
         let files = Files::default();
-        let record_path = format!("r/{signer}/{key}");
-        files.lock().unwrap().insert(record_path, record.to_vec());
-        let blob_path = format!("o/{}", bare.address);
-        files.lock().unwrap().insert(blob_path, blob.to_vec());
-        let url = remote_fixture(files, Serve::default());
-        let trusted = hirsel_core_ids::hex::encode(&builder(&listed).public);
-        let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(1024))))))"
-        ).as_bytes()).unwrap().cache.unwrap();
-        let remote = Remote::new(
-            config,
-            &hirsel_pkg::package_store::Transport::online(),
-            Default::default(),
-        )
-        .unwrap()
-        .unwrap();
-        let local = tempfile::tempdir().unwrap();
-        let store = Store::cas(local.path()).unwrap();
+        let (url, _) = remote_fixture(files.clone(), Serve::default());
+        let cache = dir.path().join("writer-cache");
+        let writer = remote_session(&url, &[], Some(signer), settings, &cache);
+        let writer = writer.unwrap().unwrap();
+        writer.offer(Kind::Object, &source, key);
+        writer.finish_uploads();
+        files.lock().unwrap().clone()
+    };
+    let mine = depot(&listed_path);
+    let theirs = depot(&unlisted_path);
+    let path = |files: &HashMap<String, Vec<u8>>, prefix: &str| {
+        files
+            .keys()
+            .find(|path| path.starts_with(prefix))
+            .unwrap()
+            .clone()
+    };
+    let (pack, catalog) = (path(&mine, "p/"), path(&mine, "c/"));
+    let (their_pack, their_catalog) = (path(&theirs, "p/"), path(&theirs, "c/"));
+    // Each case is a fresh remote serving `files`, a fresh session and a
+    // fresh local store.
+    let case = |name: &str, files: HashMap<String, Vec<u8>>, hit: bool| {
+        let (url, _) = remote_fixture(Files::new(std::sync::Mutex::new(files)), Serve::default());
+        let scratch = tempfile::tempdir().unwrap();
+        let cache = scratch.path().join("cache");
+        let remote = remote_session(&url, &[&listed], None, settings, &cache);
+        let remote = remote.unwrap().unwrap();
+        let store = Store::cas(&scratch.path().join("store")).unwrap();
         let read = remote.object(&store, key).unwrap();
-        let kept = store.has_blob(bare.address).unwrap();
-        let records = std::fs::read_dir(local.path().join("signed")).map_or(0, |d| d.count());
-        assert_eq!(records, kept_record as usize, "{name}: records kept");
+        let kept_blob = store.has_blob(bare.address).unwrap();
+        let kept_record = store.clone().origin(listed.id).get(key).unwrap();
         match hit {
             true => {
                 let (read_bare, read) = read.unwrap_or_else(|| panic!("{name}: a miss"));
                 assert!(read_bare == bare && read.bytes == object, "{name}");
-                assert!(
-                    store
-                        .signed(Kind::Object, key, &[builder(&listed)], 4096)
-                        .unwrap()
-                        .is_some()
-                );
+                assert_eq!(kept_record.as_deref(), Some(&payload[..]), "{name}");
             }
-            false => assert!(read.is_none() && !kept, "{name}: used or kept"),
+            false => assert!(
+                read.is_none() && !kept_blob && kept_record.is_none(),
+                "{name}: used or kept"
+            ),
         }
     };
-    case("signed by the listed key", id, &good, &object, true);
-    case("another blob's bytes", id, &good, &other, false);
-    case("no signature", id, &unsigned, &object, false);
+    case("the listed builder's own depot", mine.clone(), true);
+    let flipped = |at: usize| {
+        let mut files = mine.clone();
+        files.get_mut(&pack).unwrap()[at] ^= 1;
+        files
+    };
+    let bytes = &mine[&pack];
+    let find = |needle: &[u8]| {
+        bytes
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap()
+    };
+    case("a byte of the blob", flipped(find(&object)), false);
     case(
-        "a zero signature",
-        id,
-        &[&unsigned[..], &[0; 64]].concat(),
-        &object,
+        "a byte of the record",
+        flipped(find(&payload) + payload.len() / 2),
         false,
     );
-    let stranger = builder(&unlisted).id;
-    let by_stranger = sign(
-        &unlisted,
-        stranger,
-        Kind::Object as u8,
-        key,
-        &blobs,
-        &payload,
-    );
-    case("an unlisted signer", stranger, &by_stranger, &object, false);
-    let claimed = sign(&unlisted, id, Kind::Object as u8, key, &blobs, &payload);
+    let mut resealed = mine.clone();
+    let tampered = resealed.get_mut(&pack).unwrap();
+    // The first row's xxh3: no reader checks it against a payload it lacks.
+    tampered[hpack::index_start(bytes).unwrap() as usize + 56] ^= 1;
+    hpack::tests::reseal_keeping_mac(tampered);
+    case("a byte of the index, its check recomputed", resealed, false);
+    let mut swapped = mine.clone();
+    // The same entries make the same pack but for its signature.
+    assert_eq!(theirs[&their_pack].len(), bytes.len());
+    swapped.insert(pack.clone(), theirs[&their_pack].clone());
     case(
-        "an unlisted key claiming the listed id",
-        id,
-        &claimed,
-        &object,
+        "another key's pack under the listed catalog",
+        swapped,
         false,
     );
-    for tag in (0..=u8::MAX).filter(|&tag| tag != Kind::Object as u8) {
-        let forbidden = sign(&listed, id, tag, key, &blobs, &payload);
-        case(&format!("kind tag {tag}"), id, &forbidden, &object, false);
-    }
+    let mut foreign = theirs.clone();
+    foreign.insert(catalog.clone(), theirs[&their_catalog].clone());
+    case("another key's catalog at the listed path", foreign, false);
+
+    let sign = |message: &[u8]| -> std::io::Result<[u8; 64]> {
+        let alg = key_wrap::SignAlg::Ed25519;
+        let random = key_wrap::SigningRandom::Host;
+        let signature = key_wrap::sign(alg, &listed_key, message, random, None).unwrap();
+        Ok(signature.try_into().unwrap())
+    };
+    let entry = |kind, name: ContentHash, bytes: &[u8]| hpack::Put {
+        kind,
+        name: name.0,
+        origin: hpack::LOCAL,
+        bytes: bytes.to_vec(),
+    };
+    // A depot of one pack of `entries` and a catalog listing it, both signed
+    // by the listed key.
+    let by_hand = |entries: Vec<hpack::Put<Vec<u8>>>| {
+        let mut pack = Vec::new();
+        let len = hpack::write_sealed(&mut pack, hpack::Seal::Signed(&sign), entries).unwrap();
+        let index_at = hpack::index_start(&pack).unwrap();
+        let name = ContentHash(sha2::Sha256::digest(&pack).into());
+        let listing = [len.to_le_bytes(), index_at.to_le_bytes()].concat();
+        let mut listed_catalog = Vec::new();
+        let row = vec![entry(kind::DEPOT, name, &listing)];
+        hpack::write_sealed(&mut listed_catalog, hpack::Seal::Signed(&sign), row).unwrap();
+        HashMap::from([
+            (format!("p/{name}"), pack),
+            (catalog.clone(), listed_catalog),
+        ])
+    };
+    let blob = || entry(kind::BLOB, bare.address, &object);
+    let record = || entry(kind::RECORD, key, &payload);
+    case(
+        "the same entries signed by hand",
+        by_hand(vec![blob(), record()]),
+        true,
+    );
+    let selection = entry(
+        kind::SELECTION,
+        ContentHash::of_bytes(b"a name"),
+        b"selected",
+    );
+    case(
+        "a selection beside them",
+        by_hand(vec![blob(), record(), selection]),
+        false,
+    );
+    let misnamed = entry(kind::BLOB, bare.address, &other);
+    case(
+        "another blob's bytes under its name",
+        by_hand(vec![misnamed, record()]),
+        false,
+    );
 }
 
+/// `host.remote` bounds. Each is refused when it is zero, absent, or a value
+/// its field cannot hold. Each holds at its exact edge in both directions:
+/// - A session whose record or blob bound is one byte under the object's
+///   uploads nothing.
+/// - A session whose record, blob or lookup bound is one byte under reads
+///   nothing and keeps no blob.
+/// - At the exact bounds the object travels and reads back as the builder's
+///   bytes.
+///
+/// Bug: an off-by-one bound, or a bound checked on one side only.
 #[test]
 fn remote_transfer_policy_bounds_both_directions() {
-    use crate::store::{
-        remote::Remote,
-        signed::{Builder, Kind},
-    };
-    use hirsel_core_net::key_wrap;
-
+    use crate::store::remote::Kind;
+    let dir = tempfile::tempdir().unwrap();
     let policy = |fields: &str| {
-        let text = format!(
-            r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "http://127.0.0.1", trusted: [], trusted_checkers: []{fields})))"#
-        );
-        let config = hirsel_pkg::user_config::decode(text.as_bytes())?
-            .cache
-            .unwrap();
-        Remote::new(
-            config,
-            &hirsel_pkg::package_store::Transport::online(),
-            Default::default(),
+        remote_session(
+            "http://127.0.0.1",
+            &[],
+            None,
+            fields,
+            &dir.path().join("cache"),
         )
     };
-    assert!(
-        policy("")
-            .err()
-            .unwrap()
-            .contains("host.remote.record_bytes")
-    );
-    let valid = ", settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)))";
+    let valid = "record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)";
     for key in ["record_bytes", "blob_bytes", "work_bytes"] {
         let field = format!("{key}: Some(1)");
         for bad in ["None", "Some(0)"] {
@@ -381,105 +518,76 @@ fn remote_transfer_policy_bounds_both_directions() {
             assert!(error.contains(&format!("host.remote.{key}")), "{error}");
         }
     }
-    assert!(
-        policy(&valid.replace(
-            "record_bytes: Some(1)",
-            "record_bytes: Some(18446744073709551615)"
-        ))
-        .err()
-        .unwrap()
-        .contains("host.remote.record_bytes")
+    let huge = valid.replace(
+        "record_bytes: Some(1)",
+        "record_bytes: Some(18446744073709551615)",
     );
-    for key in ["down_s", "missing_s", "connect_s", "read_s"] {
+    assert!(
+        policy(&huge)
+            .err()
+            .unwrap()
+            .contains("host.remote.record_bytes")
+    );
+    for key in ["down_s", "connect_s", "read_s"] {
         for value in [0, u64::MAX] {
-            let text = valid.replace(
-                "RemoteSettings(",
-                &format!("RemoteSettings({key}: Some({value}), "),
-            );
-            assert!(
-                policy(&text)
-                    .err()
-                    .unwrap()
-                    .contains(&format!("host.remote.{key}"))
-            );
+            let error = policy(&format!("{key}: Some({value}), {valid}"))
+                .err()
+                .unwrap();
+            assert!(error.contains(&format!("host.remote.{key}")), "{error}");
         }
     }
-    let dir = tempfile::tempdir().unwrap();
-    let pkcs8 = key_wrap::ed25519_generate();
-    let signing_key = dir.path().join("builder.pk8");
-    std::fs::write(&signing_key, &pkcs8).unwrap();
-    let builder = Builder::new(key_wrap::ed25519_public(&pkcs8).unwrap());
-    let trusted = hirsel_core_ids::hex::encode(&builder.public);
+
+    let (_, signing_key, builder) = builder_key(dir.path(), "builder");
     let source = Store::cas(&dir.path().join("source")).unwrap();
-    let object = b"\x7fELF object at its byte limit";
-    let native = hirsel_core_ir::source::NativeObject {
-        bytes: object.to_vec(),
-        debug: None,
-        coverage: None,
-    };
+    // An object larger than a pack's index, so the lookup bound, not the
+    // index, is what one byte less refuses.
+    let object: Vec<u8> = (0..65536u32).map(|i| (i * 7 % 251) as u8).collect();
     let key = ContentHash::of_bytes(b"one bounded remote object");
-    let bare = crate::native_object::publish(&source, key, &native).unwrap();
-    let payload = source.get(key).unwrap().unwrap();
-    let record_bytes = 193 + payload.len(); // Header, one blob row, lengths and signature.
-    let blob_bytes = object.len();
+    let bare = crate::native_object::publish(&source, key, &native(&object)).unwrap();
+    let record = source.get(key).unwrap().unwrap().len() as u64;
+    let blob = object.len() as u64;
+    let work = record + blob;
+    let settings = |record: u64, blob: u64, work: u64| {
+        format!("record_bytes: Some({record}), blob_bytes: Some({blob}), work_bytes: Some({work})")
+    };
+    assert!(policy(&settings(record, blob, blob - 1)).is_err());
     let files = Files::default();
-    let url = remote_fixture(files.clone(), Serve::default());
-    let remote = |record, blob, work| {
-        let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: Some({signing_key:?}), settings: Some(RemoteSettings(record_bytes: Some({record}), blob_bytes: Some({blob}), work_bytes: Some({work}))))))"
-        ).as_bytes()).unwrap().cache.unwrap();
-        Remote::new(
-            config,
-            &hirsel_pkg::package_store::Transport::online(),
-            Default::default(),
+    let (url, _) = remote_fixture(files.clone(), Serve::default());
+    let cache = dir.path().join("writer-cache");
+    for (record, blob) in [(record - 1, blob), (record, blob - 1)] {
+        let fields = settings(record, blob, work);
+        let writer = remote_session(&url, &[], Some(&signing_key), &fields, &cache);
+        let writer = writer.unwrap().unwrap();
+        writer.offer(Kind::Object, &source, key);
+        writer.finish_uploads();
+        assert!(files.lock().unwrap().is_empty(), "{fields}: uploaded");
+    }
+    let fields = settings(record, blob, work);
+    let writer = remote_session(&url, &[], Some(&signing_key), &fields, &cache);
+    let writer = writer.unwrap().unwrap();
+    writer.offer(Kind::Object, &source, key);
+    writer.finish_uploads();
+
+    let read = |record, blob, work| {
+        let scratch = tempfile::tempdir().unwrap();
+        let fields = settings(record, blob, work);
+        let reader = remote_session(&url, &[&builder], None, &fields, &scratch.path().join("c"));
+        let local = Store::cas(&scratch.path().join("store")).unwrap();
+        let read = reader.unwrap().unwrap().object(&local, key).unwrap();
+        (
+            read.map(|(_, object)| object.bytes),
+            local.has_blob(bare.address).unwrap(),
         )
     };
-    assert!(remote(record_bytes, blob_bytes, blob_bytes - 1).is_err());
-
-    for (record, blob) in [
-        (record_bytes - 1, blob_bytes),
-        (record_bytes, blob_bytes - 1),
+    for (record, blob, work) in [
+        (record - 1, blob, work),
+        (record, blob - 1, work),
+        (record, blob, work - 1),
     ] {
-        let remote = remote(record, blob, blob).unwrap().unwrap();
-        remote.offer(Kind::Object, &source, key);
-        remote.finish_uploads();
-        assert!(files.lock().unwrap().is_empty());
+        let fields = settings(record, blob, work);
+        assert_eq!(read(record, blob, work), (None, false), "{fields}: read");
     }
-    let exact = remote(record_bytes, blob_bytes, blob_bytes)
-        .unwrap()
-        .unwrap();
-    exact.offer(Kind::Object, &source, key);
-    exact.finish_uploads();
-    let record_path = format!("r/{}/{key}", builder.id);
-    let blob_path = format!("o/{}", bare.address);
-    let record = files.lock().unwrap()[&record_path].clone();
-    assert_eq!(record.len(), record_bytes);
-    assert_eq!(files.lock().unwrap()[&blob_path], object);
-
-    let local = Store::cas(&dir.path().join("reader")).unwrap();
-    let too_big = |bytes: &[u8]| [bytes, &[0]].concat();
-    files
-        .lock()
-        .unwrap()
-        .insert(record_path.clone(), too_big(&record));
-    assert!(exact.object(&local, key).unwrap().is_none());
-    files.lock().unwrap().insert(record_path, record);
-    files
-        .lock()
-        .unwrap()
-        .insert(blob_path.clone(), too_big(object));
-    assert!(exact.object(&local, key).unwrap().is_none());
-    assert!(!local.has_blob(bare.address).unwrap());
-    files.lock().unwrap().insert(blob_path, object.to_vec());
-    assert_eq!(exact.object(&local, key).unwrap().unwrap().1.bytes, object);
-
-    for (record, blob) in [
-        (record_bytes - 1, blob_bytes),
-        (record_bytes, blob_bytes - 1),
-    ] {
-        let remote = remote(record, blob, blob).unwrap().unwrap();
-        assert!(remote.object(&local, key).unwrap().is_none());
-    }
+    assert_eq!(read(record, blob, work), (Some(object), true));
 }
 
 #[test]
@@ -520,180 +628,138 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
     assert_eq!(after.primary.item, 1);
 }
 
-/// A remote session whose `PUT`s the remote refuses `403` (a read-only
-/// token) uploads nothing and still reads: a record already there is a hit
-/// after the refusal. A name the remote lacked is not asked for again until
-/// `host.remote.missing_s` passes, and is then received. Bug: a refused write
-/// trips the process-wide breaker and every read of the session misses; a
-/// negative cache entry that never expires, or that is evicted while fresh.
+/// A session whose `PUT`s the remote refuses with 403 (a read-only token)
+/// uploads nothing and still reads: a record already there is a hit after
+/// the refusal. Once its depot is open, a name that no listed builder's pack
+/// holds is a miss that asks the remote nothing. A later session that kept
+/// the depot's catalog and index asks for the catalog alone, by its tag.
+/// Bug: a refused write trips the process-wide breaker and every read of the
+/// session misses; a miss probes the remote; or every session fetches an
+/// index again.
 #[test]
-fn remote_refused_writes_keep_reads_and_missing_names_expire() {
-    use crate::store::{
-        remote::Remote,
-        signed::{Builder, Kind},
-    };
-    use hirsel_core_net::key_wrap;
+fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
+    use crate::store::remote::{Kind, Remote};
+    use std::sync::atomic::Ordering;
     let dir = tempfile::tempdir().unwrap();
-    let pkcs8 = key_wrap::ed25519_generate();
-    let signing_key = dir.path().join("builder.pk8");
-    std::fs::write(&signing_key, &pkcs8).unwrap();
-    let builder = Builder::new(key_wrap::ed25519_public(&pkcs8).unwrap());
-    let trusted = hirsel_core_ids::hex::encode(&builder.public);
-    let session = |url: &str| {
-        let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: Some({signing_key:?}), settings: Some(RemoteSettings(missing_s: Some(1), record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(1024))))))"
-        ).as_bytes()).unwrap().cache.unwrap();
-        let transport = hirsel_pkg::package_store::Transport::online();
-        Remote::new(config, &transport, Default::default())
-            .unwrap()
-            .unwrap()
+    let (_, signing_key, builder) = builder_key(dir.path(), "builder");
+    let settings = "record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(65536)";
+    let session = |url: &str, cache: &str| {
+        let cache = dir.path().join(cache);
+        let remote = remote_session(url, &[&builder], Some(&signing_key), settings, &cache);
+        remote.unwrap().unwrap()
     };
     let source = Store::cas(&dir.path().join("source")).unwrap();
     let object = |name: &str| format!("\x7fELF {name}").into_bytes();
     let publish = |name: &str| {
         let key = ContentHash::of_bytes(name.as_bytes());
-        let native = hirsel_core_ir::source::NativeObject {
-            bytes: object(name),
-            debug: None,
-            coverage: None,
-        };
-        let bare = crate::native_object::publish(&source, key, &native).unwrap();
-        (
-            key,
-            [
-                format!("r/{}/{key}", builder.id),
-                format!("o/{}", bare.address),
-            ],
-        )
+        crate::native_object::publish(&source, key, &native(&object(name))).unwrap();
+        key
     };
-    let (held, _) = publish("held");
-    let (refused, refused_paths) = publish("refused");
-    let (late, late_paths) = publish("late");
+    let (held, refused) = (publish("held"), publish("refused"));
+    let missing = ContentHash::of_bytes(b"never published");
     let published = Files::default();
-    let writer = session(&remote_fixture(published.clone(), Serve::default()));
+    let (url, _) = remote_fixture(published.clone(), Serve::default());
+    let writer = session(&url, "writer-cache");
     writer.offer(Kind::Object, &source, held);
-    writer.offer(Kind::Object, &source, late);
     writer.finish_uploads();
-    let files = Files::new(std::sync::Mutex::new(published.lock().unwrap().clone()));
-    let late_files = late_paths.map(|path| {
-        let bytes = files.lock().unwrap().remove(&path).unwrap();
-        (path, bytes)
-    });
+    let before = published.lock().unwrap().clone();
+    let files = Files::new(std::sync::Mutex::new(before.clone()));
     let read_only = Serve {
         put: "403 Forbidden",
         ..Serve::default()
     };
-    let remote = session(&remote_fixture(files.clone(), read_only));
+    let (url, requests) = remote_fixture(files.clone(), read_only);
+    let remote = session(&url, "reader-cache");
     remote.offer(Kind::Object, &source, refused);
     remote.finish_uploads();
-    for path in &refused_paths {
-        assert!(!files.lock().unwrap().contains_key(path), "{path} uploaded");
-    }
+    assert!(*files.lock().unwrap() == before, "a refused session wrote");
     let local = Store::cas(&dir.path().join("reader")).unwrap();
-    let read = |key| remote.object(&local, key).unwrap().map(|(_, o)| o.bytes);
+    let read = |remote: &Remote, key| remote.object(&local, key).unwrap().map(|(_, o)| o.bytes);
     assert_eq!(
-        read(held),
+        read(&remote, held),
         Some(object("held")),
         "a read after a refused write"
     );
-    assert_eq!(read(late), None);
-    files.lock().unwrap().extend(late_files);
-    assert_eq!(read(late), None, "a missing name asked for again at once");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let asked = requests.load(Ordering::SeqCst);
+    assert_eq!(read(&remote, missing), None);
     assert_eq!(
-        read(late),
-        Some(object("late")),
-        "a missing name never expires"
+        requests.load(Ordering::SeqCst),
+        asked,
+        "a miss asked the remote"
+    );
+    let warm = session(&url, "reader-cache");
+    assert_eq!(read(&warm, missing), None);
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        asked + 1,
+        "a warm session asked for more than its one catalog"
     );
 }
 
-/// Three listed builders, of which only the last signed a record naming 48
-/// blobs of distinct bytes and lengths, behind a remote that answers each
-/// request after 40 ms. With one request in flight and with sixteen, the
-/// record is a hit and every blob in `o/` is the bytes served under its own
-/// name. Bug: a pooled read that publishes one response under another
-/// request's name, or keeps a short or foreign body. The wall time of both
-/// arms is the cold-miss measurement; sixteen in flight must take under a
-/// quarter of one in flight, which waits ≥ 51 round trips.
+/// Three listed builders, of which only the last holds a record naming 48
+/// blobs of distinct bytes and lengths, written as several packs, behind a
+/// remote that answers each request after 5 ms. With one request in flight
+/// and with sixteen, the record is a hit and every blob kept is the bytes
+/// served under its own name. Bug: a pooled read that keeps one response
+/// under another request's name, or a short or foreign body.
 #[test]
 fn remote_request_pool_keeps_every_blob_under_its_own_name() {
-    use crate::store::{
-        remote::Remote,
-        signed::{self, Builder, Kind},
-    };
-    use hirsel_core_net::key_wrap;
-    use sha2::Digest;
-    let keys: Vec<Vec<u8>> = (0..3).map(|_| key_wrap::ed25519_generate()).collect();
-    let builders: Vec<Builder> = (keys.iter())
-        .map(|pkcs8| Builder::new(key_wrap::ed25519_public(pkcs8).unwrap()))
+    use crate::store::remote::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let keys: Vec<_> = (0..3)
+        .map(|i| builder_key(dir.path(), &format!("builder-{i}")))
         .collect();
-    let trusted = (builders.iter())
-        .map(|b| format!("{:?}", hirsel_core_ids::hex::encode(&b.public)))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let builders: Vec<_> = keys.iter().map(|(_, _, builder)| builder).collect();
+    let source = Store::cas(&dir.path().join("source")).unwrap();
     let bodies: Vec<Vec<u8>> = (0..48)
         .map(|i| format!("blob {i};").repeat(i + 1).into_bytes())
         .collect();
-    let blobs: Vec<(ContentHash, u64)> = (bodies.iter())
-        .map(|body| {
-            (
-                ContentHash(sha2::Sha256::digest(body).into()),
-                body.len() as u64,
-            )
+    let definitions = (bodies[1..].iter().enumerate())
+        .map(|(i, body)| {
+            let name = ContentHash::of_bytes(format!("definition {i}").as_bytes());
+            (name, source.put_blob(body).unwrap())
         })
         .collect();
     let key = ContentHash::of_bytes(b"a record naming many blobs");
-    let signer = builders[2].id;
-    let mut record = signed::unsigned(Kind::Object, key, signer, &blobs, b"payload");
-    let message = signed::message(&record);
-    record.extend(
-        key_wrap::sign(
-            key_wrap::SignAlg::Ed25519,
-            &keys[2],
-            &message,
-            key_wrap::SigningRandom::Host,
-            None,
-        )
-        .unwrap(),
-    );
-    let mut served: std::collections::HashMap<String, Vec<u8>> = (blobs.iter())
-        .zip(&bodies)
-        .map(|((address, _), body)| (format!("o/{address}"), body.clone()))
-        .collect();
-    served.insert(format!("r/{signer}/{key}"), record);
+    crate::native_object::publish_with(&source, key, &native(&bodies[0]), definitions).unwrap();
+    let files = Files::default();
+    let (url, _) = remote_fixture(files.clone(), Serve::default());
+    let packs = "record_bytes: Some(1048576), blob_bytes: Some(2048), work_bytes: Some(1048576)";
+    let cache = dir.path().join("writer-cache");
+    let writer = remote_session(&url, &[], Some(&keys[2].1), packs, &cache);
+    let writer = writer.unwrap().unwrap();
+    writer.offer(Kind::Object, &source, key);
+    writer.finish_uploads();
+    let served = files.lock().unwrap().clone();
+    // A precondition: the blobs span several packs, so reads fan over them.
+    assert!(served.keys().filter(|path| path.starts_with("p/")).count() > 2);
     let latency = Serve {
-        latency: std::time::Duration::from_millis(40),
+        latency: std::time::Duration::from_millis(5),
         ..Serve::default()
     };
-    let mut wall = Vec::new();
     for requests in [1, 16] {
-        let url = remote_fixture(Files::new(std::sync::Mutex::new(served.clone())), latency);
-        let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], settings: Some(RemoteSettings(requests: Some({requests}), record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
-        ).as_bytes()).unwrap().cache.unwrap();
-        let transport = hirsel_pkg::package_store::Transport::online();
-        let remote = Remote::new(config, &transport, Default::default())
-            .unwrap()
-            .unwrap();
-        let local = tempfile::tempdir().unwrap();
-        let store = Store::cas(local.path()).unwrap();
-        let start = std::time::Instant::now();
-        let signed = remote.signed(&store, Kind::Object, key).unwrap();
-        wall.push(start.elapsed());
-        assert_eq!(signed.unwrap().signer, signer, "{requests} in flight");
-        for (address, body) in blobs.iter().map(|b| b.0).zip(&bodies) {
-            let kept = store
-                .get_blob(crate::store::Bare::of(body))
-                .unwrap()
-                .unwrap();
-            assert_eq!(&*kept, &body[..], "{requests} in flight: o/{address}");
+        let files = Files::new(std::sync::Mutex::new(served.clone()));
+        let (url, _) = remote_fixture(files, latency);
+        let settings = format!(
+            "requests: Some({requests}), record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576)"
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let reader = remote_session(&url, &builders, None, &settings, &scratch.path().join("c"));
+        let store = Store::cas(&scratch.path().join("store")).unwrap();
+        let read = reader.unwrap().unwrap().object(&store, key).unwrap();
+        let read = read.unwrap_or_else(|| panic!("{requests} in flight: a miss"));
+        assert_eq!(read.1.bytes, bodies[0], "{requests} in flight");
+        for body in &bodies {
+            let bare = crate::store::Bare::of(body);
+            let kept = store.get_blob(bare).unwrap();
+            assert_eq!(
+                kept.as_deref(),
+                Some(&body[..]),
+                "{requests} in flight: {}",
+                bare.address
+            );
         }
     }
-    eprintln!(
-        "cold miss at 40 ms: 1 in flight {:?}, 16 in flight {:?}",
-        wall[0], wall[1]
-    );
-    assert!(wall[1] * 4 < wall[0], "{wall:?}");
 }
 
 #[path = "disk_frames/remote_trust.rs"]

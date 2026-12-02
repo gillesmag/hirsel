@@ -346,15 +346,6 @@ pub const REMOTE_DOWN_S: Number = Number {
     omitted: "",
     effect: "The build host binds this when opening a remote cache. Delays the next request after a failed request.",
 };
-pub const REMOTE_MISSING_S: Number = Number {
-    key: "host.remote.missing_s",
-    unit: "seconds",
-    min: 1,
-    max: TIME_S_MAX,
-    default: Some(30),
-    omitted: "",
-    effect: "The build host binds this when opening a remote cache. Delays another lookup of a missing name.",
-};
 pub const REMOTE_CONNECT_S: Number = Number {
     key: "host.remote.connect_s",
     unit: "seconds",
@@ -380,7 +371,7 @@ pub const REMOTE_RECORD_BYTES: Number = Number {
     max: isize::MAX as u64,
     default: None,
     omitted: "Default: required.",
-    effect: "The build host binds this when opening a remote cache. Bounds one signed record including its signature, on download and upload.",
+    effect: "The build host binds this when opening a remote cache. Bounds each record received from or written to a depot.",
 };
 pub const REMOTE_BLOB_BYTES: Number = Number {
     key: "host.remote.blob_bytes",
@@ -389,7 +380,7 @@ pub const REMOTE_BLOB_BYTES: Number = Number {
     max: u64::MAX,
     default: None,
     omitted: "Default: required.",
-    effect: "The build host binds this when opening a remote cache. Bounds each transferred blob, including a packed std side.",
+    effect: "The build host binds this when opening a remote cache. Bounds each blob received from or written to a depot, and the entries of each pack written, so a whole std side.",
 };
 pub const REMOTE_WORK_BYTES: Number = Number {
     key: "host.remote.work_bytes",
@@ -398,7 +389,7 @@ pub const REMOTE_WORK_BYTES: Number = Number {
     max: u64::MAX,
     default: None,
     omitted: "Default: required.",
-    effect: "The build host binds this when opening a remote cache. Bounds all blob bytes named by one record. Must cover host.remote.blob_bytes.",
+    effect: "The build host binds this when opening a remote cache. Bounds the entries one lookup receives (a record and its blobs, or a whole std side) and each catalog and pack index. Must cover host.remote.blob_bytes.",
 };
 pub const REMOTE_REQUESTS: Number = Number {
     key: "host.remote.requests",
@@ -407,7 +398,7 @@ pub const REMOTE_REQUESTS: Number = Number {
     max: 256,
     default: Some(16),
     omitted: "",
-    effect: "The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together. Uploads use at most half of them, and at least one.",
+    effect: "The build host binds this when opening a remote cache. Bounds the requests in flight to it at once, reads and uploads together.",
 };
 pub const REMOTE_DRAIN_S: Number = Number {
     key: "host.remote.drain_s",
@@ -687,7 +678,6 @@ pub const NUMERIC: &[Number] = &[
     PLACE_PUBLISH_WALL,
     RETENTION,
     REMOTE_DOWN_S,
-    REMOTE_MISSING_S,
     REMOTE_CONNECT_S,
     REMOTE_READ_S,
     REMOTE_RECORD_BYTES,

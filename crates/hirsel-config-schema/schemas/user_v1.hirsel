@@ -25,7 +25,6 @@ pub type Remote {
 
 pub type RemoteSettings {
     down_s: Option[u64],
-    missing_s: Option[u64],
     connect_s: Option[u64],
     read_s: Option[u64],
     record_bytes: Option[u64],

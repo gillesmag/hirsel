@@ -287,7 +287,7 @@ impl<G: serde::Serialize> Generation<'_, G> {
                     let object = made.next().expect("a missed part was generated");
                     let bare = crate::native_object::publish(self.shared, key, &object)?;
                     if let Some(remote) = self.remote {
-                        remote.offer(crate::store::signed::Kind::Object, self.shared, key);
+                        remote.offer(crate::store::remote::Kind::Object, self.shared, key);
                     }
                     (key, bare, object, true)
                 }

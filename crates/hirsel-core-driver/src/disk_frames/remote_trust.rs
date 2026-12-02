@@ -116,10 +116,13 @@ fn write_locked_app(hirsel: &Path, root: &Path) {
 /// built from it, including any cached request record (`docs/spec/cli.md`,
 /// "Remote cache"). Bug: `request_record::lookup` ignores remote trust state
 /// and serves the prior remote-built `native.identity`; slab links omit
-/// `remote::bind`.
+/// `remote::bind`. A reader's build warm from the builder's `file://` depot
+/// compiles nothing and links an executable byte-identical to the builder's
+/// cold one, in release and in development. Bug: a received object or std
+/// side whose bytes differ from what the builder linked.
 #[test]
 fn remote_withdrawn_builder_is_not_served_by_request_record() {
-    use crate::store::signed::Builder;
+    use crate::store::remote::Builder;
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -149,13 +152,25 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
         ),
     ];
     for (label, extra) in modes {
+        // An executable mode keeps each slot's executable at `<slot>/exe`.
+        let kept = |slot: &Path| -> Vec<String> {
+            let mut args: Vec<String> = extra.iter().map(|arg| arg.to_string()).collect();
+            if label != "dev-slab" {
+                args.extend(["-o".into(), slot.join("exe").display().to_string()]);
+            }
+            args
+        };
         let b_slot = root.join(format!("builder-{label}"));
+        let b_args = kept(&b_slot);
+        let b_args: Vec<&str> = b_args.iter().map(String::as_str).collect();
         write_remote_config(&b_slot.join("config"), &url, &[], &[], Some(&key_b_path));
-        run_json(&hirsel, root, &b_slot, extra);
+        run_json(&hirsel, root, &b_slot, &b_args);
 
         // Compute the local oracle at the reader's exact cache path (slab keys include it),
         // then clear its cache and store before the cold remote fetch.
         let r_slot = root.join(format!("reader-{label}"));
+        let r_args = kept(&r_slot);
+        let extra: &[&str] = &r_args.iter().map(String::as_str).collect::<Vec<_>>();
         let (local_id, _, _) = run_json(&hirsel, root, &r_slot, extra);
         let _ = std::fs::remove_dir_all(r_slot.join("cache"));
 
@@ -171,6 +186,13 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
             hit_id, local_id,
             "{label}: a link over B's objects is keyed apart"
         );
+        if label != "dev-slab" {
+            let exe = |slot: &Path| std::fs::read(slot.join("exe")).unwrap();
+            assert!(
+                exe(&r_slot) == exe(&b_slot),
+                "{label}: warm from the depot linked other bytes than the builder"
+            );
+        }
 
         let (warm_id, warm_compiled, warm_linked) = run_json(&hirsel, root, &r_slot, extra);
         assert_eq!(
@@ -217,7 +239,7 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
 /// without inserting `builder.id` into `self.used`.
 #[test]
 fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
-    use crate::store::{remote::Remote, signed::Builder};
+    use crate::store::remote::{Builder, Remote};
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -236,7 +258,8 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     source_side.put_keyed(std_key, record_payload).unwrap();
 
     let files = Files::default();
-    let url = remote_fixture(files.clone(), Serve::default());
+    let (url, _) = remote_fixture(files.clone(), Serve::default());
+    let cache = dir.path().join("depot-cache");
     let session = |url: &str, signer: Option<&Path>| {
         let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
         let config = hirsel_pkg::user_config::decode(
@@ -253,6 +276,8 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
                 config,
                 &hirsel_pkg::package_store::Transport::online(),
                 Default::default(),
+                hirsel_compiler_id::IDENTITY,
+                &cache,
             )
             .unwrap()
             .unwrap(),
@@ -303,7 +328,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         .unwrap();
 
     // Fresh session over an empty remote: MUST hit the unpacked local side.
-    let empty_url = remote_fixture(Files::default(), Serve::default());
+    let (empty_url, _) = remote_fixture(Files::default(), Serve::default());
     let warm_remote = session(&empty_url, None);
     let warm_side = warm_remote.std_side(&local_cas, std_key).unwrap().unwrap();
     assert_eq!(
@@ -332,7 +357,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
 /// the prior HTTP remote-built `native.identity` under `--frozen`.
 #[test]
 fn remote_frozen_request_never_serves_remote_request_record() {
-    use crate::store::signed::Builder;
+    use crate::store::remote::Builder;
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -347,7 +372,7 @@ fn remote_frozen_request_never_serves_remote_request_record() {
     let b_hex = hirsel_core_ids::hex::encode(&builder_b.public);
 
     let files = Files::default();
-    let http_url = remote_fixture(files, Serve::default());
+    let (http_url, _) = remote_fixture(files, Serve::default());
     let modes: [(&str, &[&str]); 2] = [
         ("dev-exe", &["--debug-lines", "on"]),
         (

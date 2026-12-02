@@ -132,11 +132,15 @@ fn package_l42_frozen_makes_no_connection() {
     }
 }
 
-/// A restored job must compile changed source, link its own executable and run
-/// its own tests. A partial or unauthorized bundle must leave the endpoint fresh.
+/// A copied `file://` depot is a portable cache. A runner that trusts the
+/// builder restores its compilation work and compiles nothing; one that
+/// trusts another key compiles everything. A restored job still compiles
+/// changed source, links its own executable and runs its own tests.
+/// Bug: a depot whose signer the runner did not list is used, or a received
+/// object stands in for changed source.
 #[test]
 fn portable_cache_restores_only_signed_compilation_work() {
-    use hirsel_core_net::key_wrap::{self, SignAlg, SigningRandom};
+    use hirsel_core_net::key_wrap;
     use hirsel_native_fixtures::process::tape_request_command;
 
     let builder = PackageLaw::new();
@@ -202,82 +206,53 @@ fn portable_cache_restores_only_signed_compilation_work() {
     project(&builder, 17);
     let cold = build(&builder, 17);
     assert!(cold > 0);
-    PackageLaw::pass(run(
-        &builder,
-        &["cache", "export", "bundle", "--max-bytes", "67108864"],
-    ));
-    let bytes = std::fs::read(builder.path("bundle")).unwrap();
-    // The only producer output this runner receives is the framed bundle.
-    let import = |data: &[u8], limit: usize| {
-        runner.write("bundle", data);
-        run(
-            &runner,
-            &[
-                "cache",
-                "import",
-                "bundle",
-                "--max-bytes",
-                &limit.to_string(),
-            ],
-        )
-    };
-    let refuse = |data: &[u8], limit, exit| {
-        let result = import(data, limit);
-        assert_eq!(result.0, Some(exit), "{result:?}");
-        assert!(!runner.path("endpoint").exists());
-    };
-    configure(&runner, "", false);
-    refuse(&bytes, bytes.len(), 78);
-    configure(&runner, &unlisted, false);
-    refuse(&bytes, bytes.len(), 77);
-    configure(&runner, &trusted, false);
-    refuse(&bytes, bytes.len() - 1, 75);
-    let mut trailing = bytes.clone();
-    trailing.push(1);
-    refuse(&trailing, trailing.len(), 65);
-    let len = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
-    let mut damaged = bytes.clone();
-    damaged[16 + len] ^= 1; // The first blob follows its signed record.
-    refuse(&damaged, bytes.len(), 65);
-    for tag in [4, 5] {
-        // An otherwise valid builder signature cannot authorize a verdict or executable.
-        let mut disallowed = bytes.clone();
-        let record = &mut disallowed[16..16 + len];
-        record[12] = tag;
-        let (body, sig) = record.split_at_mut(len - 64);
-        let message = [b"hirsel.signed-record.v1\0".as_slice(), body].concat();
-        sig.copy_from_slice(
-            &key_wrap::sign(
-                SignAlg::Ed25519,
-                &pkcs8,
-                &message,
-                SigningRandom::Host,
-                None,
-            )
-            .unwrap(),
-        );
-        refuse(&disallowed, bytes.len(), 65);
+    // The portable cache is the builder's depot directory, copied.
+    let copy = Command::new("cp")
+        .arg("-R")
+        .arg(builder.path("endpoint"))
+        .arg(runner.path("endpoint"))
+        .status()
+        .unwrap();
+    assert!(copy.success());
+    fn tree_bytes(dir: &std::path::Path) -> u64 {
+        (std::fs::read_dir(dir).unwrap())
+            .map(|entry| {
+                let entry = entry.unwrap();
+                match entry.file_type().unwrap().is_dir() {
+                    true => tree_bytes(&entry.path()),
+                    false => entry.metadata().unwrap().len(),
+                }
+            })
+            .sum()
     }
-    let receipt = PackageLaw::pass(import(&bytes, bytes.len()));
+    let depot_bytes = tree_bytes(&runner.path("endpoint"));
     project(&runner, 17);
+    configure(&runner, &unlisted, false);
+    assert_eq!(
+        build(&runner, 17),
+        cold,
+        "a depot signed by an unlisted key was used"
+    );
+    std::fs::remove_dir_all(runner.path("cache")).unwrap();
+    configure(&runner, &trusted, false);
     let restored = build(&runner, 17);
     assert_eq!(restored, 0);
     project(&runner, 29);
     let key = |job: &PackageLaw, options: &[&str]| {
         let args = [&["-C", "app", "cache", "info", "--json"][..], options].concat();
         let output = PackageLaw::pass(run(job, &args));
-        serde_json::from_str::<serde_json::Value>(&output).unwrap()["export_key"]
+        serde_json::from_str::<serde_json::Value>(&output).unwrap()["cache_key"]
             .as_str()
             .unwrap()
             .to_owned()
     };
     // These inputs are fixed in a single running compiler. A different build
     // must select another Actions entry even with the same project and lock.
-    use crate::cache_cli::ExportKey;
+    use crate::cache_cli::CacheKey;
     use hirsel_distribution::Digest;
-    let scope = ExportKey {
+    let scope = CacheKey {
         format: "format-a",
-        record_version: 1,
+        store_version: 1,
         builders: BTreeSet::from([trusted.clone()]),
         checkers: BTreeSet::new(),
         compiler: "compiler-a",
@@ -288,31 +263,31 @@ fn portable_cache_restores_only_signed_compilation_work() {
         lock: Digest::of(b"lock"),
     };
     for other in [
-        ExportKey {
+        CacheKey {
             format: "format-b",
             ..scope.clone()
         },
-        ExportKey {
-            record_version: 2,
+        CacheKey {
+            store_version: 2,
             ..scope.clone()
         },
-        ExportKey {
+        CacheKey {
             compiler: "compiler-b",
             ..scope.clone()
         },
-        ExportKey {
+        CacheKey {
             host: "host-b",
             ..scope.clone()
         },
-        ExportKey {
+        CacheKey {
             archive: Some(Digest::of(b"archive-b")),
             ..scope.clone()
         },
-        ExportKey {
+        CacheKey {
             archive: None,
             ..scope.clone()
         },
-        ExportKey {
+        CacheKey {
             checkers: BTreeSet::from([trusted.clone()]),
             ..scope.clone()
         },
@@ -352,7 +327,6 @@ fn portable_cache_restores_only_signed_compilation_work() {
     assert_eq!(report["tests"][0]["passed"], false);
     assert_eq!(report["tests"][0]["source"], "executed");
     eprintln!(
-        "portable cache {} bytes {receipt}objects compiled cold={cold} restored={restored} changed={changed}",
-        bytes.len()
+        "portable cache {depot_bytes} bytes, objects compiled cold={cold} restored={restored} changed={changed}"
     );
 }

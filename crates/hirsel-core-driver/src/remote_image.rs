@@ -1,21 +1,27 @@
-//! Package images on the remote (PKG L50): a `Kind::PackageImage` record
-//! under the image key, whose payload is the root and the contributors and
-//! whose blobs are the pages. Only `trusted_checkers` admit one.
-use super::signed::{Kind, Signed};
-use super::{Offer, Remote, digest_copy};
-use crate::store::Store;
+//! Package images on the remote (PKG L50): a record under the image key in
+//! a checker's own namespace, whose payload is the root, the contributors
+//! and each page's path and SHA-256, the pages travelling as blobs. Only
+//! `trusted_checkers` admit one.
+use super::upload::{Offer, Unit, owned, put};
+use super::{Kind, Remote, depot::Depot};
+use crate::store::{Bare, Store, hpack, kind};
 use hirsel_core_ids::ContentHash;
-use std::fs::{self, File};
-use std::io::{self, Seek};
-use std::path::Path;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
-/// A package image record's payload: the image root, the contributors and,
-/// for each blob in the record's order, the page's path in the image.
+/// A package image record's payload.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ImageRecord {
     root: ContentHash,
     contributors: Vec<ContentHash>,
-    pages: Vec<String>,
+    /// Each page's path in the image and its blob.
+    pages: Vec<(String, ContentHash)>,
+}
+
+/// The pages a package image record's `payload` names.
+pub(super) fn pages(payload: &[u8]) -> Option<Vec<(String, ContentHash)>> {
+    crate::decode::<ImageRecord>(payload).map(|record| record.pages)
 }
 
 /// A package image record a trusted checker signed: its root and the
@@ -23,76 +29,61 @@ struct ImageRecord {
 pub(crate) struct ImageOffer {
     pub root: ContentHash,
     pub builders: Vec<ContentHash>,
-    signed: Signed,
-    pages: Vec<String>,
+    pages: Vec<(String, ContentHash)>,
 }
 
 impl Remote {
-    /// The package image record under `key` that a key in
-    /// `trusted_checkers` signed, every contributor of which is in it too,
-    /// kept in `store` or received. A key in `trusted` alone grants nothing.
+    /// The package image record under `key` of a key in `trusted_checkers`,
+    /// every contributor of which is in it too, kept in `store` with its
+    /// pages or received. A key in `trusted` alone grants nothing.
     pub(crate) fn package_image(
         &self,
         store: &Store,
         key: ContentHash,
     ) -> io::Result<Option<ImageOffer>> {
-        self.first(
-            &self.checkers,
-            Kind::PackageImage,
-            key,
-            |_| store,
-            |_, signed| {
-                let Some(record) = crate::decode::<ImageRecord>(&signed.payload)
-                    .filter(|record| record.pages.len() == signed.blobs.len())
-                else {
-                    return Ok(None);
-                };
-                if !self.trusts_checkers(&record.contributors) {
-                    return Ok(None);
-                }
-                let mut builders = record.contributors;
-                builders.push(signed.signer);
-                builders.sort();
-                builders.dedup();
-                Ok(Some(ImageOffer {
-                    root: record.root,
-                    builders,
-                    signed,
-                    pages: record.pages,
-                }))
-            },
-        )
+        let Some((checker, payload)) = self.record(store, Kind::Image, key)? else {
+            return Ok(None);
+        };
+        let Some(record) = crate::decode::<ImageRecord>(&payload)
+            .filter(|record| record.pages.iter().all(|(page, _)| page_name(page)))
+            .filter(|record| self.trusts_checkers(&record.contributors))
+        else {
+            return Ok(None);
+        };
+        let mut builders = record.contributors;
+        builders.push(checker.id);
+        builders.sort();
+        builders.dedup();
+        Ok(Some(ImageOffer {
+            root: record.root,
+            builders,
+            pages: record.pages,
+        }))
     }
 
-    /// Write `offer`'s pages into a new image directory at `image`, each
-    /// checked against its digest; whether every page arrived and checked.
+    /// Write `offer`'s pages from `store` into a new image directory at
+    /// `image`, each checked against its digest; whether every page checked.
     pub(crate) fn receive_image(
         &self,
         store: &Store,
         offer: &ImageOffer,
         image: &Path,
     ) -> io::Result<bool> {
-        if !self.blobs(store, &offer.signed)? {
-            return Ok(false);
-        }
         let parent = image.parent().expect("an image directory has a parent");
         fs::create_dir_all(parent)?;
         let staging = tempfile::tempdir_in(parent)?;
-        for (page, &(address, len)) in offer.pages.iter().zip(&offer.signed.blobs) {
-            if !page_name(page) {
-                return Ok(false);
-            }
+        for (page, address) in &offer.pages {
             let target = staging.path().join(page);
             if let Some(dir) = target.parent() {
                 fs::create_dir_all(dir)?;
             }
-            let Some(bytes) = store.entry(crate::store::kind::BLOB, address)? else {
+            let Some(bytes) = store.entry(kind::BLOB, *address)? else {
                 return Ok(false);
             };
-            if bytes.len() as u64 != len || crate::store::Bare::of(&bytes).address != address {
+            if Bare::of(&bytes).address != *address {
                 return Ok(false);
             }
-            fs::write(&target, &bytes)?;
+            fs::write(&target, &*bytes)?;
         }
         match fs::rename(staging.keep(), image) {
             Ok(()) => Ok(true),
@@ -110,7 +101,7 @@ impl Remote {
     }
 
     /// Record that this session's results rest on `builders`' images, so a
-    /// link over them is keyed apart ([`bind`]).
+    /// link over them is keyed apart (`bind`).
     pub(crate) fn rests_on(&self, builders: &[ContentHash]) {
         (self.used.lock().unwrap().checkers).extend(builders.iter().copied());
     }
@@ -127,65 +118,58 @@ impl Remote {
         self.send(Offer::Image(image.to_owned(), key, contributors));
     }
 
-    pub(super) fn upload_image(
+    /// The image at `image` as entries to write: the pages the signer's
+    /// packs in `depot` do not hold, then its record.
+    pub(super) fn image_unit(
         &self,
+        depot: &Depot,
         image: &Path,
         key: ContentHash,
         contributors: Vec<ContentHash>,
-    ) {
-        if !self.writable() {
-            return;
+    ) -> Option<Unit> {
+        let builder = &self.signer.as_ref()?.builder;
+        let local = |origin: &[u8; 32]| *origin == hpack::LOCAL;
+        if depot.holds(builder, kind::RECORD, key, local) {
+            return None;
         }
-        let Ok(Some(root)) = Store::image(image).and_then(|store| store.selection("image-root"))
-        else {
-            return;
-        };
-        let mut pages = Vec::new();
-        if image_pages(image, image, &mut pages).is_err() {
-            return;
-        }
-        pages.sort();
-        let mut blobs = Vec::with_capacity(pages.len());
-        let mut remaining = self.policy.work_bytes;
-        for page in &pages {
-            let Ok(mut file) = File::open(image.join(page)) else {
-                return;
-            };
-            let Ok(len) = file.metadata().map(|m| m.len()) else {
-                return;
-            };
-            if len > self.policy.blob_bytes.min(remaining) {
-                return;
+        let root = Store::image(image).ok()?.selection("image-root").ok()??;
+        let mut paths = Vec::new();
+        image_pages(image, image, &mut paths).ok()?;
+        paths.sort();
+        let mut sizes = Vec::with_capacity(paths.len() + 1);
+        let mut puts = Vec::new();
+        let mut pages = Vec::with_capacity(paths.len());
+        for path in paths {
+            let len = fs::symlink_metadata(image.join(&path)).ok()?.len();
+            if len > self.policy.blob_bytes {
+                return None;
             }
-            let Ok(Some(address)) = digest_copy(&mut file, &mut io::sink(), len) else {
-                return;
-            };
-            if file.rewind().is_err() || !self.put_blob(address, &mut file, len) {
-                return;
+            let bytes = fs::read(image.join(&path)).ok()?;
+            let address = Bare::of(&bytes).address;
+            sizes.push((kind::BLOB, bytes.len() as u64));
+            pages.push((path.to_str()?.to_owned(), address));
+            if !depot.holds(builder, kind::BLOB, address, |_| true) {
+                puts.push(put(kind::BLOB, address, hpack::LOCAL, owned(bytes)));
             }
-            blobs.push((address, len));
-            remaining -= len;
         }
         let record = ImageRecord {
             root,
             contributors,
-            pages: pages
-                .iter()
-                .filter_map(|page| page.to_str().map(str::to_owned))
-                .collect(),
+            pages,
         };
-        if record.pages.len() != blobs.len() {
-            return;
+        let payload = crate::encode(&record).ok()?;
+        sizes.push((kind::RECORD, payload.len() as u64));
+        if !self.policy.allows(sizes) {
+            return None;
         }
-        if let Ok(payload) = crate::encode(&record) {
-            self.put_record(Kind::PackageImage, key, &blobs, &payload);
-        }
+        puts.push(put(kind::RECORD, key, hpack::LOCAL, owned(payload)));
+        Some(Unit { whole: false, puts })
     }
 }
 
 /// Each file of the image at `root` below `dir`, by its path in the image;
 /// a store's `tmp/` holds no page.
-fn image_pages(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>) -> io::Result<()> {
+fn image_pages(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();

@@ -116,7 +116,6 @@ pub enum CacheOption {
     Backend(String),
     Setting(String),
     Json,
-    MaxBytes(String),
 }
 
 #[derive(Clone, Debug)]
