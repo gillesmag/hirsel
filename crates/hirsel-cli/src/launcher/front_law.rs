@@ -751,7 +751,8 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
 /// pipe writes. The watchdog bounds a launcher blocked before spawning its reader.
 #[test]
 fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
-    use hirsel_config_schema::host_v1::EdgeSettings;
+    use hirsel_config_schema::Config;
+    use hirsel_config_schema::host_v1::{EdgeSettings, Host};
     use std::process::Command;
     use std::sync::Arc;
 
@@ -767,10 +768,21 @@ fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
     if let Some(work) = std::env::var_os(WORK) {
         let work = PathBuf::from(work);
         let state = super::private_dir(work.join("state")).unwrap();
-
+        let settings = Host::read(
+            br#"host_v1.Host(certs: Some(CertSettings(
+                directory: Some("https://acme-staging-v02.api.letsencrypt.org/directory"),
+                contact: Some("mailto:operator@example.org"), terms_agreed: Some(true))))"#,
+            Default::default(),
+        )
+        .unwrap();
+        crate::launch_settings::HostPolicy::resolve(&mut Default::default(), Some(&settings))
+            .unwrap();
         let script = r#"exec 2>rights.stderr
 exec python3 -c '
-import os, struct
+import os, struct, sys
+assert "--certs-directory=https://acme-staging-v02.api.letsencrypt.org/directory" in sys.argv
+assert "--certs-contact=mailto:operator@example.org" in sys.argv
+assert "--certs-terms-agreed" in sys.argv
 parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
 assert parent == os.getppid()
 with os.fdopen(descriptor, "rb") as f:
@@ -781,7 +793,7 @@ expected = b"\x01" + b"".join(
 )
 assert record == expected
 open("rights_received", "x").close()
-'
+' "$@"
 "#;
         let mut images = images(&work, &[script]);
         images.edge = Some(Arc::new(super::EdgeHost {
@@ -789,9 +801,8 @@ open("rights_received", "x").close()
             state: work.clone(),
             settings: EdgeSettings {
                 kek: (0..700).collect(),
-                dns: Vec::new(),
             },
-            arguments: Vec::new(),
+            certs: settings.certs,
         }));
         let mut launcher = Launcher::new(&state, Leader, || Ok(images)).unwrap();
         assert_eq!(

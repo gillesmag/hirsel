@@ -315,11 +315,8 @@ fn check_rights(state: &Path, phase: &str) {
         return;
     }
 
-    let edge = Edge {
-        kek: vec![4, 7],
-        dns: vec![],
-    };
-    let (rights, _) = edge_start(&edge, state).unwrap();
+    let edge = Edge { kek: vec![4, 7] };
+    let (rights, _) = edge_start(&edge, None, state).unwrap();
     let (fd, writer) = pipe().unwrap();
     std::fs::File::from(writer)
         .write_all(&hirsel_core_net::secret_rights::encode(&rights).unwrap())

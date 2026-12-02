@@ -31,7 +31,7 @@ pub const fn label(set: u32, number: u32) -> u64 {
 /// Label set of the host's edge KEK generations; the number is the generation.
 pub const EDGE_KEK: u32 = 1;
 /// Label set of the host's DNS provider credentials; the number is the provider's
-/// position in `host.edge.dns`.
+/// position in `host.certs.dns`.
 pub const EDGE_DNS: u32 = 2;
 /// Private records held by the Runner for a Fleet seat.
 pub const FLEET_SEAT: u32 = 3;

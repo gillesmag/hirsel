@@ -19,6 +19,7 @@ pub type Host {
     gc: Option[GcSettings],
     places: Option[PlacesSettings],
     edge: Option[EdgeSettings],
+    certs: Option[CertSettings],
     telemetry: Option[TelemetrySettings],
     fleet: Option[FleetSettings],
     bucket: Option[BucketCredentials],
@@ -60,8 +61,16 @@ pub type TelemetrySettings {
 pub type EdgeSettings {
     /// Sealed edge KEK generations provisioned for this host. A host with no generation does not start `certs@1`. Generations must be distinct; an unreadable source refuses the start.
     kek: List[u32],
+}
+
+/// ACME settings for the host's built-in certificate Place.
+pub type CertSettings {
+    /// Defaults to the Let's Encrypt production directory. Use an HTTPS directory URL for staging or another CA.
+    directory: Option[String],
+    contact: Option[String],
+    terms_agreed: Option[bool],
     /// The DNS provider entries a `dns` row of `certs@1` may name. Names must be distinct. An entry whose credential source cannot be read is not granted, and an order that names it fails Ungranted.
-    dns: List[DnsEntry],
+    dns: Option[List[DnsEntry]],
 }
 
 /// `credential` is a Cloudflare API token, or the secret access key of the Route 53 access key `key_id`. `zone` is the Cloudflare zone ID or the Route 53 hosted zone ID.
@@ -151,7 +160,10 @@ pub type PlaceClass =
 /// What the approved class does with a removed child's store after it drains.
 pub type Retire = Keep | Delete
 
-pub type Front = Http(List[String], List[EdgePolicy]) | Stream(List[String]) | Turn(List[String], u32)
+pub type Front =
+    Http(List[String], List[EdgePolicy])
+    | Stream(List[String])
+    | Turn(List[String], u32)
 
 pub type Tape {
     dir: String,

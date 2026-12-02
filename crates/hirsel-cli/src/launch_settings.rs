@@ -66,6 +66,8 @@ pub(crate) struct HostPolicy {
 /// `host.edge` as the launcher holds it: the sources it reads at every start of the
 /// `certs@1` host (launch.md "Secret rights").
 pub(crate) type Edge = hirsel_config_schema::host_v1::EdgeSettings;
+pub(crate) type CertSettings = hirsel_config_schema::host_v1::CertSettings;
+
 pub(crate) fn edge_kek_rights(
     generations: &[u32],
     state: &std::path::Path,
@@ -88,6 +90,7 @@ pub(crate) fn edge_kek_rights(
 /// source refuses the start; an unreadable DNS credential leaves that entry ungranted.
 pub(crate) fn edge_start(
     edge: &Edge,
+    certs: Option<&CertSettings>,
     state: &std::path::Path,
 ) -> std::io::Result<(
     Vec<hirsel_core_net::secret_rights::SecretRight>,
@@ -110,7 +113,12 @@ pub(crate) fn edge_start(
     };
     let mut rights = edge_kek_rights(&edge.kek, state)?;
     let mut words = Vec::new();
-    for (position, entry) in edge.dns.iter().enumerate() {
+    for (position, entry) in certs
+        .and_then(|certs| certs.dns.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
         match entry.api {
             DnsApi::Cloudflare => words.extend([
                 "--dns-cloudflare".to_owned(),
@@ -135,30 +143,55 @@ pub(crate) fn edge_start(
             });
         }
     }
+    if let Some(certs) = certs {
+        if let Some(directory) = &certs.directory {
+            words.push(format!("--certs-directory={directory}"));
+        }
+        if let Some(contact) = &certs.contact {
+            words.push(format!("--certs-contact={contact}"));
+        }
+        if certs.terms_agreed == Some(true) {
+            words.push("--certs-terms-agreed".into());
+        }
+    }
     Ok((rights, words))
 }
 
 fn check_edge(edge: &Edge) -> Result<(), String> {
-    use hirsel_config_schema::host_v1::DnsApi;
     let mut generations = std::collections::BTreeSet::new();
     if !edge.kek.iter().all(|kek| generations.insert(*kek)) {
         return Err("host.edge.kek: a generation is listed twice".into());
     }
+    Ok(())
+}
+
+fn check_certs(certs: &CertSettings) -> Result<(), String> {
+    use hirsel_config_schema::host_v1::DnsApi;
+    if certs.directory.as_deref().is_some_and(|url| {
+        url.strip_prefix("https://")
+            .is_none_or(|rest| rest.split('/').next().is_none_or(str::is_empty))
+            || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    }) {
+        return Err("host.certs.directory requires an HTTPS directory URL".into());
+    }
+    if certs.contact.as_deref().is_some_and(str::is_empty) {
+        return Err("host.certs.contact requires a contact URI".into());
+    }
     let mut names = std::collections::BTreeSet::new();
-    for entry in &edge.dns {
+    for entry in certs.dns.as_deref().unwrap_or_default() {
         let name = &entry.name;
         if name.is_empty() || name.starts_with("--") || !names.insert(name) {
             return Err(format!(
-                "host.edge.dns: entry name {name:?} is empty or repeated"
+                "host.certs.dns: entry name {name:?} is empty or repeated"
             ));
         }
         if entry.zone.is_empty() {
-            return Err(format!("host.edge.dns: {name} names no zone"));
+            return Err(format!("host.certs.dns: {name} names no zone"));
         }
         let keyed = entry.key_id.as_ref().is_some_and(|id| !id.is_empty());
         if keyed != matches!(entry.api, DnsApi::Route53) {
             return Err(format!(
-                "host.edge.dns: {name}: key_id goes with Route53 only"
+                "host.certs.dns: {name}: key_id goes with Route53 only"
             ));
         }
     }
@@ -182,6 +215,9 @@ impl HostPolicy {
         let edge = file.and_then(|f| f.edge.as_ref());
         if let Some(edge) = edge {
             check_edge(edge)?;
+        }
+        if let Some(certs) = file.and_then(|f| f.certs.as_ref()) {
+            check_certs(certs)?;
         }
         let publish = places.and_then(|p| p.publish.as_ref());
         let policy = Self {

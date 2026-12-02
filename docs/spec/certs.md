@@ -417,9 +417,9 @@ it does any group's serving child.
   | what | source | arrives as | becomes |
   |---|---|---|---|
   | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | a secret right of set 1, numbered by generation | `Seed.keks` |
-  | each DNS provider credential | `host.edge.dns` | a secret right of set 2, numbered by the entry's position | `Seed.dns`, under the entry name a `dns` row names |
-  | each DNS provider entry's name, zone and key id | `host.edge.dns` | arguments of the child, in the same order | the same `Seed.dns` entry |
-  | ACME account contact and terms acceptance | `place.certs.contact` and `place.certs.terms_agreed` | arguments of the child | `Seed.config` |
+  | each DNS provider credential | `host.certs.dns` | a secret right of set 2, numbered by the entry's position | `Seed.dns`, under the entry name a `dns` row names |
+  | each DNS provider entry's name, zone and key id | `host.certs.dns` | arguments of the child, in the same order | the same `Seed.dns` entry |
+  | ACME directory URL, account contact and terms acceptance | `host.certs.directory`, `host.certs.contact` and `host.certs.terms_agreed` | arguments of the child | `Seed.config` |
   | a `Net` that covers the CA directory and each provider's API, and the trust roots | the helper's Net grant | the helper's Net grant | the carrier's `Line` |
   | the Store's directory | the helper's Dir grant | the helper's Dir grant | the Place's backing |
 
@@ -458,12 +458,17 @@ it does any group's serving child.
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
 | `place.certs.dns_wait_s` | Place | 600 |
 | `host.edge.kek` | Host | none; a list of distinct u32 generation numbers provisioned under the host seal. With none, the host holds no `certs@1` |
-| `host.edge.dns` | Host | none; a list of `{ name, api, zone, key_id, credential }`, names distinct. `api` is `Cloudflare` or `Route53`, and `key_id` is set for Route 53 alone |
+| `host.certs.directory` | Host | Let's Encrypt production. Set an HTTPS directory URL to use staging or another CA. |
+| `host.certs.contact` | Host | none; required before any order |
+| `host.certs.terms_agreed` | Host | false; must be true before any order |
+| `host.certs.dns` | Host | none; a list of `{ name, api, zone, key_id, credential }`, names distinct. `api` is `Cloudflare` or `Route53`, and `key_id` is set for Route 53 alone |
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.
-For the built-in helper, pass `--set place.certs.contact=mailto:operator@example.org`
-and `--set place.certs.terms_agreed=true` to the service’s `hirsel host run` invocation.
+For the built-in helper, set `certs: Some(CertSettings(contact:
+Some("mailto:operator@example.org"), terms_agreed: Some(true)))` in the operator's
+`/etc/hirsel/host.hcfg` `Host` record. The catalog supplies the names for which the helper
+orders certificates.
 
 ## Build slices
 
@@ -476,7 +481,7 @@ and `--set place.certs.terms_agreed=true` to the service’s `hirsel host run` i
 | **A5** `std.rotate` | — | [TLS-10](tls.md#tls-10-rotation), with the object client, the WebTransport endpoint and the JWKS watch moved onto it |
 | **A6** DNS-01 | A3 | the `present` and `clear` seam, Route 53, then Cloudflare |
 | **A7** Fleet | A3 | [FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek): `certs@1` on `objects@1`, the KEK grant and its generations, status |
-| **A9** host start | A3 | CERT-9: the `certs_host` helper, its secret rights from `host.edge.kek` and `host.edge.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
+| **A9** host start | A3 | CERT-9: the `certs_host` helper, its secret rights from `host.edge.kek` and `host.certs.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
 | **A8** edge feed | A4, A9 | [Launch H1](launch.md#the-edge-feed): the `edge` query and its ingress grant, the ingress's session, and the KEK generations at ingress start |
 
 The Front directory selects a registered local reader for the rows subscription

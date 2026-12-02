@@ -432,9 +432,12 @@ pub(super) fn spawn_child(
             // as secret rights, read from their sources at this start, and each
             // provider's public words as arguments (launch.md "Secret rights").
             if let Some(edge) = &image.edge {
-                let (edge_rights, words) =
-                    crate::launch_settings::edge_start(&edge.settings, &edge.state)?;
-                command.args(words).args(&edge.arguments);
+                let (edge_rights, words) = crate::launch_settings::edge_start(
+                    &edge.settings,
+                    edge.certs.as_ref(),
+                    &edge.state,
+                )?;
+                command.args(words);
                 rights.extend(edge_rights);
             }
         }

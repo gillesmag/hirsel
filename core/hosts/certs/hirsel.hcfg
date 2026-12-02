@@ -5,6 +5,31 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("certs_host.hirsel", "certs_host")],
     dependencies: [
+        ("dns_cloudflare", Published(
+            package: "hirsel.ai/dns_cloudflare",
+            major: 1,
+            root: "sha256:6a4676e821e711362a4b4de044fc373f59fac76b8846128343ba513e4b6e04ea",
+            locator: Git(
+                url: "https://github.com/hirsel-lang/certs",
+                rev: "8fd041ffa4ce48729426b709c602e7182233e2a3",
+                reference: None,
+                dir: Some("dns_cloudflare"),
+            ),
+            authority: [Secret],
+        )),
+        ("dns_route53", Published(
+            package: "hirsel.ai/dns_route53",
+            major: 1,
+            root: "sha256:ed6644f849d24ac3dabdbe3397e2777e60dc7ed538e7ce9b4541b42bc823fa0f",
+            locator: Git(
+                url: "https://github.com/hirsel-lang/certs",
+                rev: "8fd041ffa4ce48729426b709c602e7182233e2a3",
+                reference: None,
+                dir: Some("dns_route53"),
+            ),
+            authority: [Clock, Secret],
+        )),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Toolchain(package: "store", major: 1, authority: [])),
         ("runner", Toolchain(package: "runner", major: 1, authority: [])),
         ("certs", Published(

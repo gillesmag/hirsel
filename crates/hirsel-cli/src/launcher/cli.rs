@@ -101,23 +101,6 @@ pub(crate) fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
-    let mut certs_arguments = Vec::new();
-    if production {
-        if let Some(contact) = settings.take("place.certs.contact") {
-            if contact.is_empty() {
-                return Err("place.certs.contact requires a contact URI".into());
-            }
-            certs_arguments.push(format!("--certs-contact={contact}"));
-        }
-        if let Some(terms) = settings.take("place.certs.terms_agreed") {
-            if terms
-                .parse::<bool>()
-                .map_err(|_| "place.certs.terms_agreed requires true or false")?
-            {
-                certs_arguments.push("--certs-terms-agreed".into());
-            }
-        }
-    }
     let bucket = super::seat::Credentials::resolve(
         &mut settings,
         file.as_mut().and_then(|host| host.bucket.take()),
@@ -157,7 +140,7 @@ pub(crate) fn run(
                 program,
                 state: state.clone(),
                 settings,
-                arguments: certs_arguments,
+                certs: file.as_mut().and_then(|host| host.certs.take()),
             })
         }
         _ => None,

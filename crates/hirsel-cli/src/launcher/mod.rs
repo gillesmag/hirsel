@@ -179,7 +179,7 @@ pub(crate) struct EdgeHost {
     /// The host state directory: the helper's working directory, with its Store in `certs`.
     pub(crate) state: PathBuf,
     pub(crate) settings: crate::launch_settings::Edge,
-    pub(crate) arguments: Vec<String>,
+    pub(crate) certs: Option<crate::launch_settings::CertSettings>,
 }
 
 /// The assembly name the catalog host starts `certs@1` under. It names no admitted
