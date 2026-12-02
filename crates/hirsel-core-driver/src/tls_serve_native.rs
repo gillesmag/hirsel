@@ -116,6 +116,13 @@ mod tls_serve_laws {
         std::fs::write(files.join("pad-over.pem"), pem).unwrap();
         std::fs::write(files.join("send"), "pencil").unwrap();
         std::fs::create_dir(files.join("sock")).unwrap();
+        // Secret sources sit outside the program's Dir grant.
+        let secrets = files.with_file_name("secrets");
+        std::fs::create_dir(&secrets).unwrap();
+        for (name, _) in FILES {
+            std::fs::copy(files.join(name), secrets.join(name)).unwrap();
+        }
+        std::fs::copy(files.join("send"), secrets.join("send")).unwrap();
     }
 
     /// The server program for `files`, with each key granted from a `file:`
@@ -162,8 +169,9 @@ mod tls_serve_laws {
         options
             .unix_roots
             .insert("sock".into(), files.join("sock").display().to_string());
+        let secrets = files.with_file_name("secrets");
         let grant = |parameter: &str, path: &str, policy: &str| {
-            let source = format!("file:{}", files.join(path).display());
+            let source = format!("file:{}", secrets.join(path).display());
             SecretGrant::new(parameter, &source, policy).unwrap()
         };
         options.secret_grants = vec![

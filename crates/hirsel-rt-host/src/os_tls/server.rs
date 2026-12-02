@@ -666,16 +666,34 @@ impl Handshake {
         }
     }
 
-    /// Writes the alert rustls queued with a failure, once, nonblocking.
+    /// Sends what rustls queued before it failed, ending with its fatal
+    /// alert: a failure after the ServerHello (no common ALPN protocol, RFC
+    /// 7301 §3.2) queues that flight ahead of the alert. rustls still holds
+    /// ranges into the records it was reading, so it reads the same window.
     fn try_alert(&mut self, socket: &mut SocketIo) {
-        let status = self
-            .connection
-            .process_tls_records(&mut self.rx.bytes[self.rx.start..self.rx.start + self.offered]);
-        if let Ok(ConnectionState::EncodeTlsData(mut alert)) = status.state
-            && encode(&mut self.tx, &mut alert).is_ok()
-        {
-            let _ = flush(&mut self.tx, &mut self.sent, socket);
+        loop {
+            let Self {
+                connection,
+                rx,
+                offered,
+                tx,
+                ..
+            } = self;
+            let status =
+                connection.process_tls_records(&mut rx.bytes[rx.start..rx.start + *offered]);
+            Slot::consume_cursor(&mut rx.start, &mut rx.end, status.discard);
+            *offered -= status.discard;
+            match status.state {
+                Ok(ConnectionState::EncodeTlsData(mut data)) => {
+                    if encode(tx, &mut data).is_err() {
+                        return;
+                    }
+                }
+                Ok(ConnectionState::TransmitTlsData(data)) => data.done(),
+                _ => break,
+            }
         }
+        let _ = flush(&mut self.tx, &mut self.sent, socket);
     }
 
     /// The finished handshake's stream, sealing and opening in the provider's
