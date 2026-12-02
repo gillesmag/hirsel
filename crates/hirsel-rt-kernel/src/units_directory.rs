@@ -42,9 +42,26 @@ pub(super) struct RootOwner {
 
 struct Claims {
     hosted: std::collections::HashMap<usize, RootOwner>,
+    /// Each execution's live Unit slots, so its stop wakes only its own.
+    members: std::collections::HashMap<usize, std::collections::HashSet<u32>>,
     admitting: bool,
     next: u32,
     spare: Vec<UnitKey>,
+}
+
+impl Claims {
+    fn join(&mut self, execution: usize, slot: u32) {
+        self.members.entry(execution).or_default().insert(slot);
+    }
+
+    fn leave(&mut self, execution: usize, slot: u32) {
+        if let Some(slots) = self.members.get_mut(&execution) {
+            slots.remove(&slot);
+            if slots.is_empty() {
+                self.members.remove(&execution);
+            }
+        }
+    }
 }
 
 impl UnitDirectory {
@@ -60,6 +77,7 @@ impl UnitDirectory {
             capacity,
             claims: Mutex::new(Claims {
                 hosted: Default::default(),
+                members: Default::default(),
                 admitting: false,
                 next: initial as u32,
                 spare: Vec::new(),
@@ -139,7 +157,7 @@ impl UnitDirectory {
         }
     }
 
-    fn claim_locked(&self, claims: &mut Claims) -> Result<UnitKey, usize> {
+    fn claim_locked(&self, claims: &mut Claims, execution: usize) -> Result<UnitKey, usize> {
         let live = LIVE.load(Ordering::SeqCst);
         let claim = if let Some(spare) = claims.spare.pop() {
             spare
@@ -151,6 +169,7 @@ impl UnitDirectory {
             return Err(live);
         };
         LIVE.fetch_add(1, Ordering::SeqCst);
+        claims.join(execution, claim.slot());
         Ok(claim)
     }
 
@@ -159,13 +178,11 @@ impl UnitDirectory {
         // the wake. A concurrently admitted Unit is already on its way to run.
         let claims = self.claims.lock().unwrap();
         // Both Generation and its RunEnd are offset-zero prefixes of Execution.
-        let owner = std::ptr::from_ref(end)
-            .cast::<crate::run_stop::Execution>()
-            .cast_mut();
-        for id in 0..claims.next {
-            if let Some(unit) = self.get(id)
-                && ptr::eq(unit.execution(), owner)
-            {
+        let owner = std::ptr::from_ref(end).addr();
+        for &id in claims.members.get(&owner).into_iter().flatten() {
+            // A claimed slot not yet installed is already on its way to run.
+            if let Some(unit) = self.get(id) {
+                debug_assert_eq!(ptr::from_ref(unit.execution()).addr(), owner);
                 wake(&unit);
             }
         }
@@ -189,6 +206,7 @@ impl UnitDirectory {
         // The retiring dispatch still owns the occupant through the index.
         let unit = unsafe { &*up.0 };
         let key = unit.key();
+        claims.leave(ptr::from_ref(unit.execution()).addr(), key.slot());
         let abandoned = unit.take_dispatch();
         let chunk = self.chunk(key.slot()).expect("retiring Unit");
         let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
@@ -345,9 +363,10 @@ pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
             drop(claims);
             crate::run_stop::stop_static(b"UnitAfterStop");
         }
-        match p.units.claim_locked(&mut claims) {
+        let owner = ptr::from_ref(execution).addr();
+        match p.units.claim_locked(&mut claims, owner) {
             Ok(claim) => {
-                if let Some(root) = claims.hosted.get_mut(&ptr::from_ref(execution).addr()) {
+                if let Some(root) = claims.hosted.get_mut(&owner) {
                     root.units += 1;
                 }
                 claim
@@ -383,7 +402,7 @@ pub fn admit_root(
         }
         let claim = p
             .units
-            .claim_locked(&mut claims)
+            .claim_locked(&mut claims, key)
             .map_err(|_| std::io::ErrorKind::WouldBlock)?;
         claims.hosted.insert(
             key,
@@ -442,8 +461,14 @@ pub fn spawn_language_job(job: Job) {
 }
 
 pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
+    let p = pool();
+    p.units
+        .claims
+        .lock()
+        .unwrap()
+        .join(ptr::from_ref(execution).addr(), id);
     publish_unit(
-        pool(),
+        p,
         UnitPin::dormant(Unit::unpublished()),
         UnitKey::new(id, 0),
         RunView::new(),
