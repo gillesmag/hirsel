@@ -20,6 +20,7 @@ BACKINGS = {
     'bucket_backing': BUCKET,
     'streamed_bucket_backing': BUCKET,
     'seat': BUCKET,
+    'managed_backing': BUCKET,
 }
 
 

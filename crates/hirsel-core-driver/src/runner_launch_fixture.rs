@@ -102,18 +102,18 @@ fn runner_describe_capture_matches_reply_schema() {
     let report = run_runner_launch(&product, "law_main", 1024 * 1024, true);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![0]));
     // The launch writer uses one layout whether or not the Place has hooks.
-    assert_eq!(&report.stdout[4..8], &7u32.to_le_bytes());
-    for old in [3u32, 4, 5, 6] {
+    assert_eq!(&report.stdout[4..8], &8u32.to_le_bytes());
+    for old in [3u32, 4, 5, 6, 7] {
         let mut raw = report.stdout.clone();
         raw[4..8].copy_from_slice(&old.to_le_bytes());
         assert_eq!(
             hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 7)")
+            format!("UnsupportedDescribeVersion({old}, 8)")
         );
     }
     let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);
     assert_eq!(hooked.outcome, eval::Outcome::Returned(vec![0]));
-    assert_eq!(&hooked.stdout[4..8], &7u32.to_le_bytes());
+    assert_eq!(&hooked.stdout[4..8], &8u32.to_le_bytes());
     let with_hooks = hirsel_sdk::Describe::read(&hooked.stdout).unwrap();
     let [connect] = with_hooks.hooks.as_slice() else {
         panic!("expected the registered connect hook");
@@ -172,7 +172,7 @@ fn runner_describe_capture_matches_reply_schema() {
 
     let projections = run_runner_launch(&product, "law_projections", 4 * 1024 * 1024, true);
     assert_eq!(projections.outcome, eval::Outcome::Returned(vec![0]));
-    assert_eq!(&projections.stdout[4..8], &7u32.to_le_bytes());
+    assert_eq!(&projections.stdout[4..8], &8u32.to_le_bytes());
     let projected = hirsel_sdk::Describe::read(&projections.stdout).unwrap();
     let [query, event, room] = projected.exported.as_slice() else {
         panic!("expected Query, Event and Room exports");

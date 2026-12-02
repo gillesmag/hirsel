@@ -17,8 +17,8 @@ fn dev_vector_description(which: u64) -> Describe {
     let result_schema = result.unwrap(encode_query_schema(b"value schema", take schemas))
     let result_fp = std.codec.fingerprint_of(result_schema)
     let entry_shape = Described(kind: Query, identity: b"example/query", args: b"request",
-        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX, reads: Some(
-        Primary))
+        result: take result_schema, recovery: None, reply_max: DEFAULT_REPLY_MAX,
+        reads: Some(Primary))
     let mut exported: List[Exported] = list.new()
     list.push(mut exported, Exported(described: take entry_shape, args_fp: 11u64,
         result_fp: result_fp, revision: dev_vector_bytes(3u8)))
@@ -41,7 +41,7 @@ fn dev_vector_description(which: u64) -> Describe {
     } else {
         16777216u64
     }, revision: dev_vector_bytes(7u8), exported: take exported, tables: list.new(),
-        bindings: take bindings, hooks: list.new())
+        bindings: take bindings, hooks: list.new(), bucket_cutover: false)
 }
 
 fn recovery_law_body(mut tx: store.Tx, unused: (), caller: Caller, take arg: u32) -> Result[u32,
@@ -86,17 +86,24 @@ fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
 fn describe_version_refuses() -> bool {
     let description = dev_vector_description(0u64)
     let empty_payload = result.unwrap(encode_describe(description))
-    let supported = 7u32
+    let supported = 8u32
     let mut at = 4u64
     let wire_version = result.unwrap(std.codec.take_u32(empty_payload, mut at))
     if wire_version != supported {
-        fail("Describe did not write layout 7")
+        fail("Describe did not write layout 8")
     }
     let Ok(empty) = decode_description(empty_payload) else {
         return false
     }
     if list.len(empty.hooks) != 0u64 {
         return false
+    }
+    let mut configurable: Describe = clone(description)
+    configurable.bucket_cutover = true
+    let restored = result.unwrap(decode_description(result.unwrap(encode_describe(configurable))))
+    if !restored.bucket_cutover || empty.bucket_cutover || result.unwrap(identity_digest(
+        restored)) == result.unwrap(identity_digest(empty)) {
+        fail("cutover capability absent from release identity")
     }
     let hook = HookContract(role: Connect, identity: b"example/connect", revision: list.new(),
         byte_limit: 1024u64, step_limit: 100u64)
@@ -110,7 +117,7 @@ fn describe_version_refuses() -> bool {
         identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
         return false
     }
-    for found in[3u32, 4u32, 5u32, 6u32, supported + 1u32] {
+    for found in [3u32, 4u32, 5u32, 6u32, 7u32, supported + 1u32] {
         match decode_description(describe_law_version(hooked_payload, found)) {
             Error(UnsupportedDescribeVersion(actual, expected)) if actual == found && expected ==
                 supported => (),
@@ -238,13 +245,14 @@ fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: W
     result.unwrap(channel.send(inbox, RunRequests(take recovered)))
     let local = LocalRequest(id: 1u64, clock: clock, deadline: 18446744073709551615u64,
         origin: Wire(None), caller: take caller, key: incident_request_key(
-        entries.t.exported[1u64]), arg: incident_request_arg(41u64), lease: latest.new(arc.new(
-        HeadLife(active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
+        entries.t.exported[1u64]), arg: incident_request_arg(41u64),
+        lease: latest.new(arc.new(HeadLife(active: true))),
+        identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
         seed: Some(arc.new(OwnerNumber(number: 0u64))))
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, LocalRequested(take local))
-    result.unwrap(channel.send(inbox, RunRequests(Requests(to: Some(copy_port(replies)),
-        items: take items))))
+    result.unwrap(
+        channel.send(inbox, RunRequests(Requests(to: Some(copy_port(replies)), items: take items))))
 }
 
 // CAC-5. Ordinary recovered and unrecovered calls commit their effects without
@@ -263,15 +271,15 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     let _ = take to
     let mail = result.unwrap(mailbox(4u64, RowsOnly))
     result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64,
-        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64, head_telemetry(
-        trace_sink, r, 1000000)))
+        code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64,
+        head_telemetry(trace_sink, r, 1000000)))
     let _ = take received
     options.settings.create = Some(false)
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
     let table = result.unwrap(store.bind_declaration(mut reopened, Open, incident_effects))
     let saved = store.snapshot(reopened)
     let read = result.unwrap(store.reader(reopened, store.READER_PIN_MIN))
-    for value in[40u64, 41u64] {
+    for value in [40u64, 41u64] {
         if result.unwrap(store.get(read, saved, table, value)) != Some(value) {
             fail("ordinary serving lost a committed write")
         }

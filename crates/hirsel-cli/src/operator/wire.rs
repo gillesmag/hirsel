@@ -139,6 +139,7 @@ list!(EdgePolicy);
 list!(super::Front);
 list!(EntryLine);
 list!(FrontName);
+list!(super::BucketSource);
 list!(NodeReservation);
 list!(NodeAssignment);
 list!(ClassCount);

@@ -270,6 +270,10 @@ pub fn asked(mut h: Host, conn: u64, principal: OperatorIdentity, body: Bytes, n
         NodeAsk => fleet_operator(mut h, conn, ask, now, mut out),
         AssignAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         MoveAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        BucketSourcesAsk => {
+            let observed = bucket_cutover_sources(h)
+            answer_observation(mut h, conn, take observed)
+        },
         CatalogAttestationAsk => {
             let observed: Result[operator.Answer, Refused] = match catalog_public_key(h) {
                 Ok(take key) => Ok(CatalogAttestationAnswer(take key)),

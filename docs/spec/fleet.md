@@ -1130,6 +1130,15 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   one, the group's `Continue` afterwards, and own-claim recovery as FLT-2 gives it. A
   seated launch with an empty envelope is a group's first deploy, and it creates the
   Store at the prefix by the head's `If-None-Match: *` write.
+- A release that can move from Directory to Bucket declares
+  `runner.allow_bucket_cutover` during registration and configures
+  `runner.managed_backing(directory, tuning)`. Runner opens the supplied Directory
+  until the launcher provides a seat. In a seated launch Runner uses the seat's
+  scoped Bucket authority. Cutover publishes and Runner opens the same history level,
+  `runner.FLEET_BUCKET_LEVEL` (`primary-copy`). The release can tune request lanes,
+  the request deadline and local caching. The release identity binds the
+  declaration. A cutover must check every retained release before copying data or
+  retiring any parent.
 - **Refusals.** In a seated launch, a `configure` that returns any other backing ends the
   child `Seated` before any Store is opened. In a launch with no seat, `runner.seat` ends
   it `NoSeat`. A host that holds no credential source refuses the order `NoCredentials`

@@ -67,8 +67,9 @@ fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, tak
 
 fn register(mut entries: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(),
     runner.RegisterError] {
-    runner.transact_emitting_recovered(mut entries, code.describe(write_note), runner.EventLimits(
-        count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
+    runner.allow_bucket_cutover(mut entries)
+    runner.transact_emitting_recovered(mut entries, code.describe(write_note),
+        runner.EventLimits(count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut entries, edit_feed(), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?
     let slots = runner.table_slot("notes", code.describe(note_table))?
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
@@ -99,7 +100,7 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
         return Some(std.wsock.Asset(name: "index.html", content_type: "text/html; charset=utf-8"))
     }
-    let assets =["app.js", "session.js"]
+    let assets = ["app.js", "session.js"]
     for name in assets {
         let mut route = string.from("/")
         string.push(mut route, name)
@@ -166,8 +167,9 @@ fn serving(take setup: runner.PlaceSetup[jwtbind.PublicGrant, Tables, ()], clock
     runner.MainError] {
     let mut config = take setup
     config.session.socket = std.wsock.defaults(websocket_origin(args) ?=> Usage)
-    Ok(runner.place_config(take config, Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES,
-        jwtbind.BIND_STEPS)), Some(grants(auth.local_verifier(clock)))))
+    Ok(runner.place_config(take config,
+        Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+        Some(grants(auth.local_verifier(clock)))))
 }
 
 // What an install and serving share.
@@ -177,11 +179,13 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
     let selected = runner.launch_selection(args) ?=> Usage
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, path: "dist", find: asset, sdk: true))
-    Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
+    Ok(runner.PlaceSetup(startup: None,
+        backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
         sizes: store.default_settings(), selection: take selected, place: code.describe(register),
         n_place: PLACE_BYTES, schema: code.describe(schema), session: take session,
-        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(
-        Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        triggers: None, idle: None, http: None, members: None))
+        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(8388608u64),
+        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: net, tasks: tasks,
+        clock: clock, random: random, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None, http: None,
+        members: None))
 }

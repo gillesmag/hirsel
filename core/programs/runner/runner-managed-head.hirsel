@@ -34,11 +34,11 @@ type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> Open
 pub opaque type Backing: send =
     Memory(fn(Clock, Random, store.Opening) -> Result[store.Db, store.Error])
     | Disk(Dir, fn(Tasks, Dir, Clock, Random, store.Opening) -> Result[store.Db, store.Error] waits,
-        fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits)
+        fn(Dir, Clock, store.Settings) -> Result[u64, store.Error] waits, bool)
     | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits)
     | Bucket(BucketBacking, OpenWith[BucketBacking])
     | StreamedBucket(BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)])
-    | Seat(SeatTuning, OpenWith[SeatTuning])
+    | Seat(SeatTuning, OpenWith[SeatTuning], bool)
     | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
@@ -46,7 +46,7 @@ pub fn memory_backing() -> Backing {
 }
 
 pub fn disk_backing(dir: Dir) -> Backing {
-    Disk(dir, store.open, store.directory_place_need)
+    Disk(dir, store.open, store.directory_place_need, false)
 }
 
 pub fn temp_backing(parent: Dir) -> Backing {
@@ -63,7 +63,32 @@ pub fn streamed_bucket_backing(take bucket: BucketBacking, take journal_slot: st
 }
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
-    Seat(take tuning, open_seat)
+    Seat(take tuning, open_seat, false)
+}
+
+/// The history level published by Fleet cutover and opened by its managed Places.
+pub const FLEET_BUCKET_LEVEL: String = "primary-copy"
+
+pub type ManagedSeatTuning: send {
+    lanes: s3.LaneConfig,
+    op_ms: u64,
+    cache: Option[(Dir, u64, u64)]
+}
+
+pub fn managed_seat_defaults() -> ManagedSeatTuning {
+    ManagedSeatTuning(lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        op_ms: 30000u64, cache: None)
+}
+
+/// Use the Directory until the host supplies a verified Fleet seat.
+pub fn managed_backing(directory: Dir, take tuning: ManagedSeatTuning) -> Backing {
+    if seat_text_len(0u64) == 0u64 {
+        Disk(directory, store.open, store.directory_place_need, true)
+    } else {
+        let ManagedSeatTuning(lanes, op_ms, cache: take cache) = take tuning
+        Seat(SeatTuning(lanes, level: FLEET_BUCKET_LEVEL, op_ms, cache: take cache), open_seat,
+            true)
+    }
 }
 
 pub fn sim_backing(take sim: SimBacking) -> Backing {
@@ -89,7 +114,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
         Temp(..) => Directory,
         Bucket(b, _) => Bucket(b.lanes),
         StreamedBucket(b, _, _) => Bucket(b.lanes),
-        Seat(tuning, _) => Bucket(tuning.lanes),
+        Seat(tuning, ..) => Bucket(tuning.lanes),
         Sim(b, _) => Bucket(s3.request_lanes(b.requests)),
     }
 }
@@ -199,7 +224,7 @@ fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks
     random: Random, managed_auth: bool) -> OpenedBacking waits {
     let db = match take backing {
         Memory(open) => open(clock, random, options) ?=> backing_store_error,
-        Disk(dir, open, _) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
+        Disk(dir, open, ..) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
         Temp(parent, open) => {
             let mut cleanup = match TemporaryBacking(dir: parent, name: string.with_capacity(
                 32u64)) {
@@ -209,7 +234,8 @@ fn open_selected_for(take backing: Backing, options: store.Opening, tasks: Tasks
             let db = open(parent, mut cleanup.name, options, tasks, clock, random)?
             return Ok((take db, Some(take cleanup)))
         },
-        Seat(take tuning, open) => open(take tuning, options, tasks, clock, random, managed_auth)?,
+        Seat(take tuning, open, _) => open(take tuning, options, tasks, clock, random,
+            managed_auth)?,
         Sim(take sim, open) => open(take sim, options, tasks, clock, random, managed_auth)?,
         Bucket(take bucket, open) => open(take bucket, options, tasks, clock, random,
             managed_auth)?,
@@ -352,6 +378,15 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](tak
         take job
     if let Some(check) = check_seat {
         check(backing)?
+    }
+    let managed = match backing {
+        Disk(_, _, _, configured) => configured,
+        Seat(_, _, configured) => configured,
+        _ => false,
+    }
+    if head_registry.bucket_cutover != managed {
+        return Error(
+            InapplicableSetting("managed Store backing disagrees with the release declaration"))
     }
     let mut tel = place_telemetry(telemetry, random, operator.sample_ppm(settings))
     let wake = open_wake(mut tel, fields.wake)

@@ -24,6 +24,39 @@ pub type RestoredLaunch: codec + send {
     accepted: bool
 }
 
+// Read the entire Catalog at one boundary before stopping any Directory writer.
+fn bucket_cutover_sources(h: Host) -> Result[operator.Answer, Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let snap = store.snapshot(h.db)
+    let mut groups = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
+    let mut sources: List[operator.BucketSource] = list.new()
+    while let Some((name, g)) = st(store.next(reader, mut groups))? {
+        if name == CERTS_GROUP {
+            continue
+        }
+        if !is_none(g.retiring) || !is_none(g.recovery) || !is_none(
+            st(store.get(reader, snap, h.t.active, name))?) {
+            return Error(Denied("group has an operation in progress: \(name)"))
+        }
+        let Some(binding) = view g.open_binding else {
+            return Error(Denied("missing admitted backing capability: \(name)"))
+        }
+        if !binding.bucket_cutover {
+            return Error(Denied("release cannot open a Fleet Bucket seat: \(name)"))
+        }
+        if g.activation == 0u64 {
+            return Error(Denied("group has no acknowledged Directory activation: \(name)"))
+        }
+        let Some((hi, lo)) = view g.store_id else {
+            return Error(Denied("group has no acknowledged Directory StoreId: \(name)"))
+        }
+        list.push(mut sources, operator.BucketSource(group: group_of(name, g.incarnation),
+            parent: operator.CatalogStore(hi, lo), activation: g.activation,
+            assembly: clone(g.assembly), directory: string.from(g.store)))
+    }
+    Ok(BucketSourcesAnswer(take sources))
+}
+
 pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: s3.Client, op_ms: u64,
     restored: store.Restored, description: runner.Describe) -> Result[List[launcher.Request],
     Refused] waits {
@@ -279,6 +312,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     for _ in 0u64 .. 16u64 {
         list.push(mut widest, 255u8)
     }
+    let mut identity: Bytes = list.with_capacity(32)
+    list.fill(mut identity, 32, 255u8)
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
         author: spec.author, listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
@@ -286,7 +321,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
         moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
         record: clone(spec.record), packages: list.new(), source: None, class: None,
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
+        class_template: None, class_root_limit: 0u64, class_binding: list.new(),
+        open_binding: Some(Binding(identity: take identity, n_place: max, bucket_cutover: true)),
         desired: list.new())
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()

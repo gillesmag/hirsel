@@ -171,7 +171,8 @@ type ReleaseManifest: codec + send { describe: Describe, release: Bytes, grants:
 `revision` is the launch's entry revision, empty when it is unavailable. A `Describe`'s
 **identity digest** is SHA-256 over `u8 18 ‖ "hirsel.identity.v1" ‖` the value codec's bytes of
 `ReleaseIdentity { revision, n_place, exported, bindings }` followed by the
-value codec's bytes of the session hook list, including an empty list (RUNNER-SPEC §6 "One identity").
+value codec's bytes of the session hook list (including an empty list) and the
+boolean declaring support for a managed Directory or Fleet Bucket seat (RUNNER-SPEC §6 "One identity").
 Entries are in registration order. `Described` has the fields `kind`, `identity`,
 `args` and `result`, in that order, with no separate error field. Its `result`
 is the schema of the value carried by `Returned`: `Result[R, E]` for transact,

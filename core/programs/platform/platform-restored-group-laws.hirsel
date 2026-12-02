@@ -290,3 +290,41 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     expect(readback, "genesis lost-reply schedule did not fire")
     Ok(())
 }
+
+fn report_cutover_backing(mut fixture: Rig, name: String, lo: u64, capable: bool) waits {
+    add(mut fixture, name, "t")
+    op_wake(mut fixture, name)
+    let child = last(fixture, name)
+    let mut description = describe_of(image())
+    description.bucket_cutover = capable
+    let report = runner.PlaceReady(version: 1u64, store_hi: 2u64, store_lo: lo,
+        release: result.unwrap(runner.described_release(description)), ready_ns: 0u64,
+        ingress_sockets: 0u64, read: list.new(),
+        describe: result.unwrap(runner.encode_describe(description)))
+    let replies = apply(mut fixture, Got(Placed(take child, PlaceOpened(take report))))
+    pump(mut fixture, take replies)
+}
+
+@test
+fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut fixture = rig(c, rnd, 3u64)
+    report_cutover_backing(mut fixture, "app", 1u64, true)
+    let BucketSourcesAnswer(sources) = observe_answer(mut fixture, BucketSourcesAsk) else {
+        fail("admitted managed release could not switch to a Bucket")
+    }
+    expect(list.len(sources) == 1u64 && sources[0].group.name == "app" && sources[0].parent.hi ==
+        2u64 && sources[0].parent.lo == 1u64 && sources[0].activation == 1u64 &&
+        sources[0].assembly == image(), "cutover preflight selected the wrong Directory release")
+    report_cutover_backing(mut fixture, "disk", 2u64, false)
+    let mut reopened = restart(take fixture, 3u64)
+    let ErrorAnswer(DeniedClass, why) = observe_answer(mut reopened, BucketSourcesAsk) else {
+        fail("cutover admitted a Directory-only release after Catalog restart")
+    }
+    expect(why == "release cannot open a Fleet Bucket seat: disk", "preflight refusal")
+    for name in ["app", "disk"] {
+        let subject = must(subject_of(reopened.h, name), "preflight retained group")
+        expect(!is_none(subject.store_id) && !is_none(subject.predecessor),
+            "preflight retired a Directory owner")
+    }
+    Ok(())
+}

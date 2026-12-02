@@ -364,7 +364,7 @@ fn backing_reservation(backing: Backing) -> (store.Kind, u64) {
 
 fn minimum_store_share(backing: Backing, clock: Clock, kind: store.Kind, sizes: store.Settings) ->
     Result[u64, StartError] waits {
-    if let Disk(d, _, quote) = backing {
+    if let Disk(d, _, quote, _) = backing {
         return Ok(quote(d, clock, sizes) ?=> |take problem| Open(Store(take problem)))
     }
     Ok(store.place_need(kind, sizes) ?=> |short| hosting_shortage(

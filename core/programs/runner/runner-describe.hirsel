@@ -65,6 +65,7 @@ pub type Describe: send {
     tables: List[store.DeclaredCollection],
     bindings: List[HttpDescribe],
     hooks: List[HookContract],
+    bucket_cutover: bool,
 }
 
 fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -> Result[Bytes,
@@ -225,6 +226,7 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
         description.bindings)?
     std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), mut out,
         description.hooks)?
+    std.codec.put_bool(mut out, description.bucket_cutover)
     Ok(take out)
 }
 
@@ -235,7 +237,7 @@ fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, 
     let description = Describe(digest: launch_bytes(launch.digest),
         target: owned_launch_target(launch.target), n_place: launch.n_place,
         revision: launch_bytes(launch.revision), exported: clone(r.t.exported), tables: take tables,
-        bindings: clone(r.t.bindings), hooks: take hooks)
+        bindings: clone(r.t.bindings), hooks: take hooks, bucket_cutover: r.bucket_cutover)
     if let Some(take answers) = take preview {
         return encode_preview(take description, take answers)
     }

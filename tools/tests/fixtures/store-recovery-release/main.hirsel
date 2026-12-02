@@ -31,6 +31,7 @@ fn write_row(mut tx: store.Tx, h: Handles, _caller: runner.Caller, take row: (u6
 }
 
 fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    runner.allow_bucket_cutover(mut registry)
     runner.transact_recovered(mut registry, code.describe(write_row), 65536u64,
         runner.DEFAULT_STEPS)
 }
@@ -155,11 +156,13 @@ fn configuration(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, stor
     Result[runner.PlaceSetup[(), Handles, ()], runner.MainError] {
     let selected = runner.launch_selection(a) ?=> Usage
     // The drills call one session at a time; a few sessions cover them.
-    Ok(runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
+    Ok(runner.PlaceSetup(startup: None,
+        backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
         sizes: store.default_settings(), selection: take selected, place: code.describe(place),
-        n_place: 1048576, schema: binding, session: runner.wire_defaults(65536,
-        std.http_origin.native_origin()), max_sessions: 4, proxies: list.new(),
-        publisher_bytes: Some(67108864), listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-        net: n, tasks, clock: c, random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0,
-        grace_ms: 5000), triggers: None, idle: None, http: None, members: None))
+        n_place: 1048576, schema: binding,
+        session: runner.wire_defaults(65536, std.http_origin.native_origin()), max_sessions: 4,
+        proxies: list.new(), publisher_bytes: Some(67108864),
+        listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks, clock: c, random,
+        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0, grace_ms: 5000), triggers: None,
+        idle: None, http: None, members: None))
 }

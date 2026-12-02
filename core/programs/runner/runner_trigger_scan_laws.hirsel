@@ -166,7 +166,7 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let preview = Describe(digest: launch_bytes(launch.digest),
         target: owned_launch_target(launch.target), n_place: n_place,
         revision: launch_bytes(launch.revision), exported: take shown, tables: take shown_tables,
-        bindings: take shown_bindings, hooks: list.new())
+        bindings: take shown_bindings, hooks: list.new(), bucket_cutover: false)
     let prepared = result.unwrap(store.validate_prepared(exported_store.dir))
     if !store.prepared_matches(prepared, result.unwrap(encode_describe(preview)), shown_release,
         launch_bytes(launch.digest)) {

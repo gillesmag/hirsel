@@ -1114,7 +1114,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.server.sockets.length,1,'no upgrade may carry the expired credential');assert.equal(c.asks.length,2);
     await c.give(1,fresh);await settle();
     assert.deepEqual(h.server.sockets[1].token,fresh);
-    assert.deepEqual(h.server.sent.filter(hello)[1].values[2],
+    assert.deepEqual(h.server.sent.filter(f=>f.tag==='Hello')[1].values[2],
       {tag:'Some',value:{store:{hi:0n,lo:0n},branch:0,version:1n}});
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],savedStream(h.storage.raw).id,0n,returned(7));await settle();

@@ -337,6 +337,7 @@ pub type Ask: codec + send =
     | RestorePlanAsk(Bytes, String, String, String)
     | RestoreGetAsk(Bytes)
     | RestoreDecideAsk(Bytes, Bytes, bool)
+    | BucketSourcesAsk
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -373,6 +374,15 @@ pub type NodeAssignment: codec + send {
     place: u64,
     incarnation: u64,
     generation: u64
+}
+
+// A Directory activation observed before Fleet Bucket cutover.
+pub type BucketSource: codec + send {
+    group: launcher.Group,
+    parent: CatalogStore,
+    activation: u64,
+    assembly: Bytes,
+    directory: String,
 }
 
 // Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at
@@ -767,6 +777,7 @@ pub type Answer: codec + send =
     | FenceReceiptAnswer(Bytes)
     | BoundsAnswer(Bounds)
     | RestoreAnswer(Bytes)
+    | BucketSourcesAnswer(List[BucketSource])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

@@ -1,6 +1,7 @@
 pub type Binding: codec + send {
     identity: Bytes,
-    n_place: u64
+    n_place: u64,
+    bucket_cutover: bool
 }
 
 pub type Recovery: codec + send =
@@ -147,10 +148,9 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 g.activation = call_env.3.version
             }
             if call_env.0 && g.activation == call_env.3.version {
-                if !is_none(g.class_template) {
-                    if let Ok(description) = runner.decode_description(call_env.3.describe) {
-                        g.open_binding = binding_of(description)
-                    }
+                g.open_binding = match runner.decode_description(call_env.3.describe) {
+                    Ok(description) => binding_of(description),
+                    Error(_) => None,
                 }
                 stack_genesis_receipt(mut tx, call_env.4, g, call_env.5)?
                 g.recovery = None
@@ -166,7 +166,8 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
 
 fn binding_of(description: runner.Describe) -> Option[Binding] {
     match runner.identity_digest(description) {
-        Ok(take identity) => Some(Binding(identity: take identity, n_place: description.n_place)),
+        Ok(take identity) => Some(Binding(identity: take identity, n_place: description.n_place,
+            bucket_cutover: description.bucket_cutover)),
         Error(_) => None,
     }
 }
@@ -329,12 +330,10 @@ fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, ac
     } else {
         clone(d.old_assembly)
     }
-    if !is_none(g.class_template) {
-        g.open_binding = if new {
-            clone(d.binding)
-        } else {
-            clone(d.old_binding)
-        }
+    g.open_binding = if new {
+        clone(d.binding)
+    } else {
+        clone(d.old_binding)
     }
     g.activation = activation
     // NEW's source becomes the installed manifest, which roots its blobs.
