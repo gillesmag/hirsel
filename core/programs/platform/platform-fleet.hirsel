@@ -476,6 +476,20 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                     return Ok(None)
                 }
             }
+            // Checked before anything is written: a move's `Permit` launches the group, which
+            // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
+            // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
+            // running group only records its generation.
+            let Some(w) = st(store.fetch(tx, call_env.3 .wake, call_env.0))? else {
+                return Error(Unknown)
+            }
+            let clean = match w.wake {
+                Clean(_) => true,
+                Dirty(_) => false,
+            }
+            if !clean && list.len(call_env.4) > 0u64 {
+                return Error(Busy(w.gen))
+            }
             st(store.put(mut tx, call_env.3 .assignments, call_env.0, call_env.1))?
             // The move this generation completes no longer needs its reservation.
             if let Some(held) = st(store.fetch(tx, call_env.3 .reservations, call_env.0))? {
@@ -483,10 +497,7 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
                     let _ = st(store.delete(mut tx, call_env.3 .reservations, call_env.0))?
                 }
             }
-            let Some(w) = st(store.fetch(tx, call_env.3 .wake, call_env.0))? else {
-                return Error(Unknown)
-            }
-            let Clean(_) = w.wake else {
+            if !clean {
                 return Ok(None)
             }
             let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?

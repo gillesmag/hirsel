@@ -248,6 +248,84 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+// RFC 8032 §7.1 TEST 1's secret key in PKCS#8: the signer of `fleet_key()`.
+const FLEET_PKCS8: String =
+    "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+
+// `message` signed by the Fleet key this host pins at enrollment.
+fn fleet_signed_by_key(rnd: Random, message: Bytes) -> Bytes {
+    let mut raw: Bytes = list.new()
+    expect(std.hex.decode(mut raw, string.as_bytes(FLEET_PKCS8)), "move: the Fleet key")
+    let key = result.unwrap(secret.seal(take raw, "sign(ed25519)"))
+    let mut out: Bytes = list.with_capacity(64u64)
+    let signed = match secret.sign(key, Ed25519, rnd, message, mut out) {
+        Ok(64u64) => true,
+        _ => false
+    }
+    expect(signed, "move: signing")
+    out
+}
+
+// A move's claim: a `Permit` over the Store pair (epoch 1, holder 0x11 x16), drawn as attempt
+// 0x22 x16.
+fn permit_claim() -> Bytes {
+    let mut holder: Bytes = list.new()
+    let mut attempt: Bytes = list.new()
+    for _ in 0u64 .. 16u64 {
+        list.push(mut holder, 17u8)
+        list.push(mut attempt, 34u8)
+    }
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(expect: Some(store.Claim(
+        epoch: 1u64, holder: take holder)), attempt: take attempt, class: Permit)))
+    raw
+}
+
+/// bug: a signed move to a group whose wake row is `Dirty` commits its assignment generation and drops its `Permit`, so every retry of that generation is a no-op and the group never launches under the move (S16-F3).
+/// oracle: RUNNER-SPEC §14.12.2 and fleet.md FLT-2: the move's claim commits on the group's row with the wake, and the launch it starts carries it as the move envelope. Group "a" on node 7 is woken by the operator (`Dirty(1)`); the move of "a" as Place 1 at generation 1 then commits nothing (`Busy`, the ledger holds no assignment), and once "a" stops `Clean` the same signed move starts one serving launch whose envelope is exactly the claim and the ledger holds "a" at generation 1.
+@test
+fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    add(mut r, "a", "t")
+    op_wake(mut r, "a")
+    expect(is_dirty(r, "a", 1u64), "move: the operator wake did not leave a Dirty(1)")
+    let before = launches(r, "a")
+    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64)
+    let claim = permit_claim()
+    let sig = fleet_signed_by_key(rnd, move_message(moved, claim))
+    let busy = match assigned(assign_move(mut r.h, moved, claim, sig)) {
+        Busy(_) => true,
+        _ => false
+    }
+    let NodeAnswer(held) = observe_answer(mut r, NodeAsk) else {
+        fail("move: no ledger")
+    }
+    expect(busy && list.len(held.assignments) == 0u64 && launches(r, "a") == before,
+        "move: a move onto a Dirty group was not Busy or committed its generation")
+    idle_stop(mut r, "a", None)
+    expect(is_clean(r, "a"), "move: the group did not stop Clean")
+    let reqs = must(assign_move(mut r.h, moved, claim, sig), "move after Clean")
+    pump(mut r, take reqs)
+    let mut envelope: Option[Bytes] = None
+    for l in r.sent {
+        if l.group.name == "a" {
+            if let ServingMode(_, mode) = l.mode {
+                envelope = Some(clone(mode.move_envelope))
+            }
+        }
+    }
+    expect(launches(r, "a") == before + 1u64 && envelope == Some(claim),
+        "move: the retry after Clean did not launch the group under the move's Permit")
+    let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
+        fail("move: no ledger after the move")
+    }
+    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "a" &&
+        ledger.assignments[0u64].generation == 1u64, "move: the ledger does not hold the move")
+    Ok(())
+}
+
 // Reserve 2 slots for "m" on node 7, incarnation 1, generation 1.
 fn reserve_m_1_2() -> Bytes {
     b"\xda\x09\x54\x6d\xaa\x40\x4e\xed\xb4\x92\xe8\x35\x86\xee\x20\x38\xd2\xd9\x09\x06\x94\x1c\x7f\x68\x51\x3d\x15\xf6\x38\xf4\xdd\xca\x86\x28\x34\xc5\x5f\x09\xdd\x94\x26\x83\xdf\x09\xe8\xd0\xf7\xef\x5b\xaf\x76\x45\x5f\xd2\xa6\x35\xb8\xa8\xa6\x46\x6e\x59\xf1\x05"
