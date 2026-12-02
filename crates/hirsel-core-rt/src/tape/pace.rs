@@ -3,7 +3,7 @@
 //! replay has a frame due, without the lock.
 use super::*;
 use hirsel_rt_kernel::recording::pace::Pace;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 impl Live {
     /// The pace a task keeps until this state is next locked. An event
@@ -85,6 +85,10 @@ pub struct Cell {
     pub(super) state: Mutex<State>,
     /// The tape's `Pace` since the state's last unlock.
     pub(super) pace: AtomicU64,
+    /// Number of entries currently in `state.delivering`. Zero lets `deliver`
+    /// return without taking the lock (always zero on replay and for sources
+    /// whose own `deliver` is the no-op stub).
+    pub(super) delivering: AtomicUsize,
     pub(super) provider: Provider,
     pub(super) hooks: &'static dyn dispatch::Hooks,
 }
@@ -129,17 +133,6 @@ impl Drop for Locked<'_> {
 impl Cell {
     pub(super) fn new_pace() -> AtomicU64 {
         AtomicU64::new(Pace::idle(0).0)
-    }
-
-    /// Whether `Live::turn` is the plain FIFO event, read on the pace: a
-    /// FIFO tape with slack left has no frame due at this event, and a
-    /// record has nothing to replay. So a poll needs no lock.
-    #[inline]
-    pub(super) fn plain_fifo(&self, generation: u32) -> bool {
-        let pace = self.pace.load(Ordering::Relaxed);
-        (pace >> Pace::GENERATION) as u32 == generation
-            && pace & Pace::FIFO != 0
-            && pace >> Pace::SLACK & Pace::SPAN != 0
     }
 
     pub(super) fn lock(&self) -> Locked<'_> {

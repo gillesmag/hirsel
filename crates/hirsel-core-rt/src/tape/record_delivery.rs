@@ -250,3 +250,56 @@ pub(super) unsafe fn record_out(
         },
     )
 }
+
+/// Store a pending source delivery only when the source's own `deliver` is not
+/// the no-op stub: otherwise `answer` is already the final outcome.
+pub(super) fn record_delivery(cell: &Cell, s: &mut State, key: usize, delivery: Delivery) {
+    const NOOP_DELIVER: unsafe extern "C" fn(*mut u8, *mut Request, Outcome) -> Outcome =
+        hirsel_rt_host::provider::deliver;
+    if ptr::fn_addr_eq(delivery.inner.provider.deliver, NOOP_DELIVER) {
+        return;
+    }
+    if s.delivering.insert(key, delivery).is_none() {
+        cell.delivering
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Record runs the source's own deliver on the source's outcome, then maps a
+/// handle it created to the substitute's; Replay delivers what it answered.
+pub(super) unsafe extern "C" fn deliver(
+    state: *mut u8,
+    r: *mut Request,
+    outcome: Outcome,
+) -> Outcome {
+    let cell = cell_of(state);
+    if cell.delivering.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        return outcome;
+    }
+    let pending = {
+        let mut s = cell.lock();
+        let entry = s.delivering.remove(&(r as usize));
+        if entry.is_some() {
+            cell.delivering
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        entry
+    };
+    let Some(d) = pending else {
+        return outcome;
+    };
+    // SAFETY: the source's deliver with its own handle, in the task.
+    unsafe {
+        let h = (*r).handle;
+        (*r).handle = source_handle(&*r, d.inner);
+        let mut o = (d.inner.provider.deliver)(d.inner.provider.state, r, d.outcome);
+        (*r).handle = h;
+        if d.refused {
+            return outcome;
+        }
+        if let Some(created) = d.created {
+            o.value = created;
+        }
+        o
+    }
+}

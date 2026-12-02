@@ -100,6 +100,13 @@ impl Pace {
         Self::of(word, generation).is_some_and(|pace| pace.0 & Self::FIFO != 0)
     }
 
+    /// Whether `turn` is the plain FIFO event: a FIFO tape with slack left has
+    /// no frame due at this event, and a record has nothing to replay.
+    #[inline]
+    pub(super) fn plain_fifo(word: &AtomicU64, generation: u32) -> bool {
+        Self::of(word, generation).is_some_and(|pace| pace.0 & Self::FIFO != 0 && pace.slack() != 0)
+    }
+
     /// Whether a poll of this replay has to read the stream at this event.
     /// False once the tape ended.
     #[inline]

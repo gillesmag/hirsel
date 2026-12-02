@@ -342,8 +342,10 @@ pub(crate) unsafe fn due_installed(
         layout,
         unsafe { files.as_ref() }.map(|f| &f.registry),
     );
-    // SAFETY: by the contract.
-    unsafe { install_arrived_sockets(Some(group), files) };
+    if due.is_some() {
+        // SAFETY: by the contract.
+        unsafe { install_arrived_sockets(Some(group), files) };
+    }
     due
 }
 
@@ -378,6 +380,9 @@ pub(in crate::tape) fn due(
     layout: impl Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
     registry: Option<&hirsel_rt_host::host_file::Registry>,
 ) -> Option<Due> {
+    if !group?.due_before_turn() {
+        return None;
+    }
     let into = group.map(|g| Receiver {
         registry,
         provider: g.cell().provider,
@@ -390,34 +395,37 @@ pub(in crate::tape) fn due(
         }
         let events = live.schedule.events;
         let own = super::stream(live);
-        let mut objects: Vec<u64> = super::conns(|c| {
-            c.values()
-                .filter(|e| e.stream == own && !e.stand_in)
-                .map(|e| e.ordinal)
-                .collect()
-        });
-        objects.extend(live.takes.clients.values().copied());
-        let created = live.objects.len() as u64;
-        let rep = live.replayer.as_mut().unwrap();
         let is_refund = matches!(
-            rep.peek(),
+            live.replayer.as_mut().unwrap().peek(),
             Ok(Frame::Take { body, .. }) if matches!(
                 body.arrival(),
                 Arrival::Refund(_) | Arrival::SharedReady(_) | Arrival::SharedTaken(..)
             )
         );
-        // A drop's `CLOSE` recorded before the take comes first.
-        if rep
-            .closes
-            .unmatched_before(rep.taken + 1, created, &objects)
-        {
-            return None;
-        }
         // Refund takes are consumed at mailbox drains (`refund_due`) and a
         // shared receive's at its own sites (`shared`), not unit pumps.
         if is_refund {
             return None;
         }
+        // A drop's `CLOSE` recorded before the take comes first.
+        if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+            let mut objects: Vec<u64> = super::conns(|c| {
+                c.values()
+                    .filter(|e| e.stream == own && !e.stand_in)
+                    .map(|e| e.ordinal)
+                    .collect()
+            });
+            objects.extend(live.takes.clients.values().copied());
+            let created = live.objects.len() as u64;
+            let rep = live.replayer.as_ref().unwrap();
+            if rep
+                .closes
+                .unmatched_before(rep.taken + 1, created, &objects)
+            {
+                return None;
+            }
+        }
+        let rep = live.replayer.as_mut().unwrap();
         let Ok(frame) = rep.next() else {
             unreachable!("the peeked TAKE")
         };
@@ -790,35 +798,41 @@ pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u6
 
 /// The next refund `TAKE` due at this mailbox drain, if any: `(limit, amount, frame)`.
 pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
+    if !group.due_before_turn() {
+        return None;
+    }
     let pump = hirsel_rt_kernel::recording::group::binding();
     replaying(Some(group), |live| {
         if !take_at(live, pump) {
             return None;
         }
         let events = live.schedule.events;
-        let own = super::stream(live);
-        let mut objects: Vec<u64> = super::conns(|c| {
-            c.values()
-                .filter(|e| e.stream == own && !e.stand_in)
-                .map(|e| e.ordinal)
-                .collect()
-        });
-        objects.extend(live.takes.clients.values().copied());
-        let created = live.objects.len() as u64;
-        let rep = live.replayer.as_mut().unwrap();
-        let (limit, amount) = match rep.peek() {
+        let (limit, amount) = match live.replayer.as_mut().unwrap().peek() {
             Ok(Frame::Take { body, .. }) => match body.arrival() {
                 Arrival::Refund(credit) => (credit.limit, credit.amount),
                 _ => return None,
             },
             _ => unreachable!("take_at checked the frame"),
         };
-        if rep
-            .closes
-            .unmatched_before(rep.taken + 1, created, &objects)
-        {
-            return None;
+        if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+            let own = super::stream(live);
+            let mut objects: Vec<u64> = super::conns(|c| {
+                c.values()
+                    .filter(|e| e.stream == own && !e.stand_in)
+                    .map(|e| e.ordinal)
+                    .collect()
+            });
+            objects.extend(live.takes.clients.values().copied());
+            let created = live.objects.len() as u64;
+            let rep = live.replayer.as_ref().unwrap();
+            if rep
+                .closes
+                .unmatched_before(rep.taken + 1, created, &objects)
+            {
+                return None;
+            }
         }
+        let rep = live.replayer.as_mut().unwrap();
         let Ok(frame) = rep.next() else {
             unreachable!("the peeked TAKE")
         };

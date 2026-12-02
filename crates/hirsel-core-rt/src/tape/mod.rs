@@ -64,7 +64,7 @@ use hirsel_rt_host::{
     provider::*,
     unix_net::{UnixOperation, UnixReply},
 };
-use record_delivery::record_out;
+use record_delivery::{deliver, record_delivery, record_out};
 use replay_delivery::{ReadSpace, replay_out};
 use std::{collections::BTreeMap, ptr, sync::Mutex};
 
@@ -284,6 +284,7 @@ fn cell() -> &'static Cell {
             delivering: BTreeMap::new(),
         }),
         pace: Cell::new_pace(),
+        delivering: std::sync::atomic::AtomicUsize::new(0),
         provider: Provider {
             state: ptr::null_mut(),
             wait: schedule::wait,
@@ -1367,7 +1368,7 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
         live.schedule.events += 1;
     }
     if denied.is_none() {
-        s.delivering.insert(key, delivery);
+        record_delivery(cell, &mut s, key, delivery);
     }
     done(answer)
 }
@@ -1529,7 +1530,9 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         if let Some(live) = s.live.as_mut().filter(|_| current) {
             live.pending.remove(&key);
         }
-        s.delivering.insert(
+        record_delivery(
+            cell,
+            &mut s,
             key,
             Delivery {
                 inner,
@@ -1643,33 +1646,9 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         out,
     });
     live.delivery(pending.task);
-    s.delivering.insert(key, delivery);
+    record_delivery(cell, &mut s, key, delivery);
     done(answer)
 }
-/// Record runs the source's own deliver on the source's outcome, then maps a
-/// handle it created to the substitute's; Replay delivers what it answered.
-unsafe extern "C" fn deliver(state: *mut u8, r: *mut Request, outcome: Outcome) -> Outcome {
-    let cell = cell_of(state);
-    let pending = cell.lock().delivering.remove(&(r as usize));
-    let Some(d) = pending else {
-        return outcome;
-    };
-    // SAFETY: the source's deliver with its own handle, in the task.
-    unsafe {
-        let h = (*r).handle;
-        (*r).handle = source_handle(&*r, d.inner);
-        let mut o = (d.inner.provider.deliver)(d.inner.provider.state, r, d.outcome);
-        (*r).handle = h;
-        if d.refused {
-            return outcome;
-        }
-        if let Some(created) = d.created {
-            o.value = created;
-        }
-        o
-    }
-}
-
 /// mc-units-untied: `HIRSEL_TAPE_ORDER_ONLY` records large payloads as their
 /// length only (a cost bound; such a tape cannot replay).
 fn order_only() -> bool {

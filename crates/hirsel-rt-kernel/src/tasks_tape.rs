@@ -60,13 +60,13 @@ pub fn group_index() -> u64 {
 }
 
 #[cfg(feature = "record")]
-#[inline(never)]
+#[inline(always)]
 pub fn replay_boundary(provider_entry: bool) {
     replay_boundary_for(crate::tasks::current_task(), provider_entry);
 }
 
 #[cfg(feature = "record")]
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
     // SAFETY: called with the active task. No scheduler reference survives a switch.
     unsafe {
@@ -74,52 +74,70 @@ pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
             return;
         }
         let group = (*task).running.group.unwrap();
-        use crate::recording::group::Turn;
-        // Nothing due but a later dispatch's TURN: `turn` is the plain event
-        // or that dispatch, which every arm below passes.
-        if !(*task).running.latest_pair && !group.due_before_turn() {
-            return;
-        }
         if (*task).running.latest_pair {
-            if !matches!(group.turn(), Turn::Fifo | Turn::Event(Some(_))) {
-                group.fail();
+            if !group.plain_fifo() {
+                replay_boundary_pair(group);
             }
             return;
         }
-        loop {
-            match group.turn() {
-                Turn::Fifo | Turn::Event(_) | Turn::Deadlock | Turn::Take | Turn::Dispatch(_) => {
+        // Nothing due but a later dispatch's TURN: `turn` is the plain event
+        // or that dispatch, which every arm below passes.
+        if !group.due_before_turn() {
+            return;
+        }
+        replay_boundary_slow(group, provider_entry);
+    }
+}
+
+#[cfg(feature = "record")]
+#[cold]
+#[inline(never)]
+fn replay_boundary_pair(group: crate::recording::group::Group) {
+    use crate::recording::group::Turn;
+    if !matches!(group.turn(), Turn::Fifo | Turn::Event(Some(_))) {
+        group.fail();
+    }
+}
+
+#[cfg(feature = "record")]
+#[cold]
+#[inline(never)]
+unsafe fn replay_boundary_slow(group: crate::recording::group::Group, provider_entry: bool) {
+    use crate::recording::group::Turn;
+    loop {
+        match group.turn() {
+            Turn::Fifo | Turn::Event(_) | Turn::Deadlock | Turn::Take | Turn::Dispatch(_) => {
+                return;
+            }
+            Turn::Retired(id) if id == group.task => return,
+            Turn::Wait(id) if id == group.task && provider_entry => return,
+            Turn::Wait(id) if id == group.task => {
+                group.fail();
+                return;
+            }
+            Turn::Grant | Turn::Finish if group.task == 0 => {
+                if provider_entry {
                     return;
                 }
-                Turn::Retired(id) if id == group.task => return,
-                Turn::Wait(id) if id == group.task && provider_entry => return,
-                Turn::Wait(id) if id == group.task => {
-                    group.fail();
-                    return;
-                }
-                Turn::Grant | Turn::Finish if group.task == 0 => {
-                    if provider_entry {
-                        return;
-                    }
-                    group.fail();
-                    return;
-                }
-                // A FIFO record takes an input only where its task leaves the
-                // processor by itself (poll_event), so this task runs on to that
-                // point; an event first passes the input's position and diverges.
-                Turn::Wake(..)
-                | Turn::Wait(_)
-                | Turn::Cancel(_)
-                | Turn::Done(_)
-                | Turn::Observe(..)
-                | Turn::Retired(_)
-                    if group.fifo() =>
-                {
-                    return;
-                }
-                _ => {
-                    checkpoint();
-                }
+                group.fail();
+                return;
+            }
+            // A FIFO record takes an input only where its task leaves the
+            // processor by itself (poll_event), so this task runs on to that
+            // point; an event first passes the input's position and diverges.
+            Turn::Wake(..)
+            | Turn::Wait(_)
+            | Turn::Cancel(_)
+            | Turn::Done(_)
+            | Turn::Observe(..)
+            | Turn::Retired(_)
+                if group.fifo() =>
+            {
+                return;
+            }
+            _ => {
+                // SAFETY: caller holds the active task; no scheduler borrow is live.
+                unsafe { checkpoint() };
             }
         }
     }

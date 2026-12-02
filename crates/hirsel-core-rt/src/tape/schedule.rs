@@ -69,12 +69,15 @@ impl Operations for Cell {
         group: Group,
         apply: &mut hirsel_rt_kernel::recording::group::ApplyCredit<'_>,
     ) {
-        if !group.replaying() {
+        if !group.replaying() || !group.due_before_turn() {
             return;
         }
         while let Some((limit, amount, frame)) = units::replay::refund_due(group) {
             if let Err(why) = apply(format::Credit { limit, amount }) {
                 units::replay::refund_mismatch(group, &frame, why);
+                return;
+            }
+            if !group.due_before_turn() {
                 return;
             }
         }
@@ -162,9 +165,6 @@ impl Operations for Cell {
     /// Only the active replay dispatcher asks for a turn. WAIT and GRANT
     /// are consumed at their own call sites, after the named fiber reaches them.
     fn turn(&self, group: Group) -> Turn {
-        if self.plain_fifo(group.generation) {
-            return Turn::Fifo;
-        }
         self.with(group.generation, Live::turn)
             .unwrap_or(Turn::Fifo)
     }

@@ -33,27 +33,33 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
         return None;
     }
     let events = live.schedule.events;
-    let own = super::super::stream(live);
-    let mut objects: Vec<u64> = super::super::conns(|c| {
-        c.values()
-            .filter(|e| e.stream == own && !e.stand_in)
-            .map(|e| e.ordinal)
-            .collect()
-    });
-    objects.extend(live.takes.clients.values().copied());
-    let created = live.objects.len() as u64;
-    let rep = live.replayer.as_mut().unwrap();
-    match rep.peek() {
-        Ok(Frame::Take { body, .. }) if wanted(&body.arrival()) => {}
-        _ => return None,
+    {
+        let rep = live.replayer.as_mut().unwrap();
+        match rep.peek() {
+            Ok(Frame::Take { body, .. }) if wanted(&body.arrival()) => {}
+            _ => return None,
+        }
     }
     // A drop's `CLOSE` recorded before the take comes first.
-    if rep
-        .closes
-        .unmatched_before(rep.taken + 1, created, &objects)
-    {
-        return None;
+    if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+        let own = super::super::stream(live);
+        let mut objects: Vec<u64> = super::super::conns(|c| {
+            c.values()
+                .filter(|e| e.stream == own && !e.stand_in)
+                .map(|e| e.ordinal)
+                .collect()
+        });
+        objects.extend(live.takes.clients.values().copied());
+        let created = live.objects.len() as u64;
+        let rep = live.replayer.as_ref().unwrap();
+        if rep
+            .closes
+            .unmatched_before(rep.taken + 1, created, &objects)
+        {
+            return None;
+        }
     }
+    let rep = live.replayer.as_mut().unwrap();
     let Ok(frame) = rep.next() else {
         unreachable!("the peeked TAKE")
     };
@@ -65,6 +71,9 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
 /// the shared receive it wakes.
 #[unsafe(export_name = "hirsel_rt_recording_shared_ready_due")]
 pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
+    if !group.due_before_turn() {
+        return None;
+    }
     replaying(Some(group), |live| {
         let frame = due(live, true, |a| matches!(a, Arrival::SharedReady(_)))?;
         let Frame::Take { body, .. } = &frame else {
@@ -83,6 +92,9 @@ pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
 /// found nothing, which the recording did not write.
 #[unsafe(export_name = "hirsel_rt_recording_shared_taken_due")]
 pub(crate) fn taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)> {
+    if !group.due_before_turn() {
+        return None;
+    }
     replaying(Some(group), |live| {
         let frame = due(
             live,

@@ -80,6 +80,12 @@ impl Group {
         Pace::fifo(self.pace, self.generation)
     }
 
+    /// Whether `turn` is the plain FIFO event without taking the tape lock.
+    #[inline]
+    pub fn plain_fifo(self) -> bool {
+        Pace::plain_fifo(self.pace, self.generation)
+    }
+
     /// Whether a replay's poll has to read the stream at this event: until
     /// then `turn` is the plain event and no credit or retirement is due.
     #[inline]
@@ -151,7 +157,11 @@ impl Group {
             self.owner.event(self, &index, ended);
         }
     }
+    #[inline]
     pub fn turn(self) -> Turn {
+        if Pace::plain_fifo(self.pace, self.generation) {
+            return Turn::Fifo;
+        }
         self.owner.turn(self)
     }
     pub fn take_turn(self, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool {

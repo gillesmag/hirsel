@@ -75,6 +75,7 @@ pub(super) struct Closes {
     stream: u32,
     scan: Scan,
     entries: BTreeMap<CloseKey, Entry>,
+    unmatched: usize,
 }
 
 impl Closes {
@@ -84,7 +85,12 @@ impl Closes {
             stream,
             scan: Scan::Unopened(dir, name),
             entries: BTreeMap::new(),
+            unmatched: 0,
         }
+    }
+
+    pub(super) fn has_unmatched(&self) -> bool {
+        self.unmatched != 0
     }
 
     /// A `CLOSE` of an uncreated object or one of `objects`, read before
@@ -125,6 +131,7 @@ impl Closes {
                     seen,
                     used: false,
                 });
+                self.unmatched += 1;
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 let recorded = entry.get_mut();
@@ -152,6 +159,7 @@ impl Closes {
             return Ok(None);
         }
         entry.used = true;
+        self.unmatched -= 1;
         Ok(Some(entry.out.clone()))
     }
 
