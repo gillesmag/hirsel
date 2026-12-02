@@ -131,18 +131,16 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
         answer: None,
     }));
     let result = completion.clone();
-    let helper = std::thread::Builder::new()
-        .name("hirsel-resolver-reply".into())
-        .spawn(move || {
-            let answer = lookup(&name, capacity);
-            let mut result = result.lock().unwrap();
-            if let Some(active) = result.active.take() {
-                result.answer = Some(answer);
-                active.complete(token);
-            }
-        });
+    let helper = hirsel_core_net::pool::submit(move || {
+        let answer = lookup(&name, capacity);
+        let mut result = result.lock().unwrap();
+        if let Some(active) = result.active.take() {
+            result.answer = Some(answer);
+            active.complete(token);
+        }
+    });
     match helper {
-        Ok(_) => {
+        Ok(()) => {
             resolve.job = Some(Job { completion });
             Outcome::default()
         }

@@ -3,6 +3,7 @@
 //! fresh reply stream, so overlapping and abandoned calls cannot exchange answers.
 use crate::resolver::{Answer, Binding, Failure};
 use std::{
+    ffi::{CStr, CString},
     io::{self, Read, Write},
     net::IpAddr,
     os::{
@@ -252,3 +253,106 @@ pub fn write_answer(out: &mut UnixStream, answer: Answer) -> io::Result<()> {
     }
     out.write_all(&bytes)
 }
+
+/// The launcher's side of one child's channel: what that child may look up.
+pub struct Broker {
+    instance: Instance,
+    rules: Vec<crate::ResolveRule>,
+    endpoints: std::collections::BTreeMap<String, String>,
+    lookup: fn(&CStr, usize) -> Answer,
+}
+
+impl Broker {
+    pub fn new(
+        instance: Instance,
+        rules: Vec<crate::ResolveRule>,
+        endpoints: std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            instance,
+            rules,
+            endpoints,
+            lookup: crate::resolver::getaddrinfo,
+        }
+    }
+
+    fn request(&self, service: u8, mut payload: &[u8]) -> io::Result<(CString, usize)> {
+        use crate::Name;
+        let denied = || io::Error::from_raw_os_error(libc::EACCES);
+        if read::<16>(&mut payload)? != self.instance {
+            return Err(denied());
+        }
+        let (name, capacity) = match service {
+            NET => {
+                let capacity = u64::from_le_bytes(read(&mut payload)?);
+                let [length] = read(&mut payload)?;
+                let mut bytes = vec![0; usize::from(length)];
+                payload.read_exact(&mut bytes)?;
+                let name = std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(Name::parse)
+                    .ok_or_else(denied)?;
+                if !matches!(name, Name::Dns(_))
+                    || !self.rules.iter().any(|rule| rule.permits(&name))
+                {
+                    return Err(denied());
+                }
+                (bytes, usize::try_from(capacity).map_err(|_| invalid())?)
+            }
+            STS => {
+                let key = read::<32>(&mut payload)?;
+                (
+                    self.endpoints
+                        .get(&hirsel_core_ids::hex::encode(&key))
+                        .ok_or_else(denied)?
+                        .as_bytes()
+                        .to_vec(),
+                    usize::MAX,
+                )
+            }
+            _ => return Err(invalid()),
+        };
+        if !payload.is_empty() {
+            return Err(invalid());
+        }
+        Ok((CString::new(name).map_err(|_| invalid())?, capacity))
+    }
+}
+
+/// Answer `host`'s lookups until the child closes it. Each admitted lookup
+/// runs on the host pool; one the pool refuses is answered `EAGAIN` at once.
+pub fn serve(mut host: UnixStream, broker: Broker) {
+    while let Ok((service, mut reply)) = receive_stream(&host) {
+        let Ok(length) = read(&mut host).map(u16::from_le_bytes) else {
+            break;
+        };
+        // instance + capacity + DNS length + the longest accepted spelling
+        let mut payload = [0u8; 16 + 8 + 1 + 255];
+        let Some(payload) = payload.get_mut(..usize::from(length)) else {
+            break;
+        };
+        if host.read_exact(payload).is_err() {
+            break;
+        }
+        let answer = match broker.request(service, payload) {
+            Ok((name, capacity)) => {
+                let lookup = broker.lookup;
+                match reply.try_clone().and_then(|mut destination| {
+                    crate::pool::submit(move || {
+                        let _ = write_answer(&mut destination, lookup(&name, capacity));
+                    })
+                }) {
+                    Ok(()) => continue,
+                    Err(error) => Failure::Transport(error.raw_os_error().unwrap_or(libc::EIO)),
+                }
+            }
+            Err(error) if error.raw_os_error() == Some(libc::EACCES) => Failure::Denied,
+            Err(_) => Failure::Transport(libc::EPROTO),
+        };
+        let _ = write_answer(&mut reply, Err(answer));
+    }
+}
+
+#[cfg(test)]
+#[path = "launcher_tests.rs"]
+mod tests;

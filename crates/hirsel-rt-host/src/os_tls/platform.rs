@@ -159,32 +159,30 @@ impl Job {
             answer: None,
         })));
         let completion = Arc::downgrade(&job.0);
-        std::thread::Builder::new()
-            .name("Hirsel SecTrust".into())
-            .spawn(move || {
-                let answer = host::trust::evaluate(&input);
-                let published = if let Some(completion) = completion.upgrade()
-                    && let mut state = completion.lock().unwrap()
-                    && let Some(waiter) = state.waiter.take()
-                {
-                    state.answer = Some(answer);
-                    waiter.complete(token);
-                    true
-                } else {
-                    false
-                };
-                #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
-                if let Some(hook) = input
-                    .test
-                    .as_ref()
-                    .and_then(|test| test.on_complete.as_ref())
-                {
-                    hook(published);
-                }
-                #[cfg(not(all(feature = "unit-check", target_vendor = "apple")))]
-                let _ = published;
-            })
-            .map_err(transport)?;
+        hirsel_core_net::pool::submit(move || {
+            let answer = host::trust::evaluate(&input);
+            let published = if let Some(completion) = completion.upgrade()
+                && let mut state = completion.lock().unwrap()
+                && let Some(waiter) = state.waiter.take()
+            {
+                state.answer = Some(answer);
+                waiter.complete(token);
+                true
+            } else {
+                false
+            };
+            #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
+            if let Some(hook) = input
+                .test
+                .as_ref()
+                .and_then(|test| test.on_complete.as_ref())
+            {
+                hook(published);
+            }
+            #[cfg(not(all(feature = "unit-check", target_vendor = "apple")))]
+            let _ = published;
+        })
+        .map_err(transport)?;
         Ok(Some(job))
     }
 
