@@ -186,6 +186,7 @@ pkg_v1.Package(
         sources: [
             ("fixtures/ingress.hirsel", "ingress_fixture"),
             ("runner-http-trigger-law.hirsel", "runner"),
+            ("runner-reader-wire-laws.hirsel", "runner"),
             ("runner-stream-route-law.hirsel", "runner"),
             ("tests/proof-entry.hirsel", "proof_entry"),
             ("runner-restore-trigger-law.hirsel", "runner"),
@@ -490,6 +491,8 @@ pkg_v1.Package(
             ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(root_limit: Some(
                 1342177280))),
             ("runner@1/runner/test_reader_prefix", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_rebases_idle_cuts", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_omission_fences_cached_content", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_reader_hint", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_bounded_stale_holds", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/front_dynamic_gzip_round_trip", TestRun(

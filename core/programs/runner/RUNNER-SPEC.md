@@ -1956,7 +1956,7 @@ JWT laws use independently signed tokens with known claims and expected results.
 
 A **reader** is a serving generation of a Place that answers declared queries from a Store follower. The holder's generation (§12.1) stays the only one that runs entry bodies that write.
 
-Built (`runner-reader.hirsel`): the factory `run_reader`, its tail task, the publisher on follower Snapshots with the re-base round, the decision of §16.2 for each read, and `ReadServed`. Built (`runner-front-route.hirsel`): the routes of §16.6, a reader registrant beside the key's holder (`RouteRole`), and the holder alone for a write leg opened on the reader's launcher stream. Built (Front): sending the hint after a durable release, routing it to the reader under its key, and waking `Observe` on the reader's connected Front (§16.5). Store supports one-cut capture requests and grants (STORE-SPEC §12.5 F12). Built (Front and holder): the launcher-stream control for reader capture holds (§16.6). Built (registration): query entries declare `Reads` in the exported contract (§16.2). Built (Wire and SDKs): the `hirsel.11` frames, the holder's bookmark check, client bookmarks across reconnects, and decoding terminal `Refusal::Behind` (§16.3). Text only: the reader session's choice of home and dispatch over the write leg (§16.6), and capture renewal and fencing on the reader's session path. Production reader placement belongs to B5.
+Built (`runner-reader.hirsel`): the factory `run_reader`, its tail task, the publisher on follower Snapshots with the re-base round, the decision of §16.2 for each read, and `ReadServed`. Built (`runner-front-route.hirsel`): the routes of §16.6, a reader registrant beside the key's holder (`RouteRole`), and the holder alone for a write leg opened on the reader's launcher stream. Built (Front): sending the hint after a durable release, routing it to the reader under its key, and waking `Observe` on the reader's connected Front (§16.5). Store supports one-cut capture requests and grants (STORE-SPEC §12.5 F12). Built (Front and holder): the launcher-stream control for reader capture holds (§16.6). The reader tail uses that control to renew holds, and its publisher checks capture membership before offering content. A failed membership check fences the affected subscriptions and sends a terminal Reader Reset. Built (registration): query entries declare `Reads` in the exported contract (§16.2). Built (Wire and SDKs): the `hirsel.11` frames, the holder's bookmark check, client bookmarks across reconnects, and decoding terminal `Refusal::Behind` (§16.3). The reader's choice of home, write-leg dispatch and the ordering of held replies remain open (§16.6). Production reader placement belongs to B5.
 
 ### 16.1 The reader generation and its tail task
 
@@ -1965,7 +1965,7 @@ A reader is started with a read-only Authority and a `store.Follower` of the Pla
 A reader has no head task. A **tail task** owns the `Follower`:
 
 1. On a hint (§16.5, `TailInput::Observe`) or on its poll interval (`ReaderConfig.poll_ms`) it calls `fresh`.
-2. After each advance `fresh` applied, it pushes `Released(snapshot, version)` with the Snapshot `fresh` returned to the publisher, as the head does after `durable` (G1). It pushes no `Staged`. An observation that advanced nothing pushes nothing, so a checkpoint with no commit after it is re-based in the round of the next commit.
+2. After `fresh` applies a different branch version or CHECKPOINT, the tail releases the Snapshot and its source CHECKPOINT to the publisher. A checkpoint at the same branch version starts a re-base round. The tail pushes no `Staged`.
 3. It answers each read (`ReadAsk`) with a `ReadAnswer` before the read's Subscribe is sent to the publisher. The publisher takes its inbox in order, so a Subscribe sent after `Serve(served)` is answered at or past `served.at`.
 
 A read whose bookmark or `AtLeast` is above the applied position makes the tail observe the head once. If the position is still not applied the read is parked, the tail observes every `wait_ms` while a read is parked, and the read is answered when the position is applied or its deadline passes. This is `at_least(f, p, deadline)` (STORE-SPEC §12.5) taken in steps, so one waiting read never stops the tail from answering the others.
@@ -1987,7 +1987,7 @@ pub type ReadAsk: send {
     to: Sender[ReadAnswer]
 }
 
-pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose
+pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose | HoldFront(Sender[Bytes])
 
 pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
 

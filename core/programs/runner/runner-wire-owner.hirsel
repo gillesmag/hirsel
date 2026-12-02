@@ -478,6 +478,10 @@ fn wire_row_turn[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut ef
                         if let Some(take sent) = replace(mut row.turn.output.credit_write, None) {
                             wire_credit_sent(mut row, mut shared, take sent)
                         }
+                        if row.work.state.writes.sending_reader_reset {
+                            row.work.state.writes.sending_reader_reset = false
+                            wire_owner_refuse(mut row, 1000u16)
+                        }
                         // Its answer is not read: it runs in the poll's isolate.
                         deque.push_back(mut row.turn.requests.queued, QOther(WSent))
                     },

@@ -10,7 +10,7 @@
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 2540,
+    "lines": 2358,
     "raise_revision": 15,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },

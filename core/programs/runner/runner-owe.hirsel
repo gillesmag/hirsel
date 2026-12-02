@@ -27,6 +27,7 @@ type OweContent: send {
 type OweReset: send {
     reasons: u8,
     over: Option[ReadOver],
+    reader_age_ms: Option[u64],
 }
 
 const GAP_RESET: u8 = 1u8
@@ -48,7 +49,7 @@ fn reset_with(gap: bool, failed: bool, over: Option[ReadOver]) -> OweReset {
     } else {
         0u8
     }
-    OweReset(reasons: gap_bit | read_bit, over: over)
+    OweReset(reasons: gap_bit | read_bit, over: over, reader_age_ms: None)
 }
 
 fn reset_gap(reason: OweReset) -> bool {
@@ -207,6 +208,18 @@ fn joiner_is_reset(j: Joiner) -> bool {
     }
 }
 
+fn reader_reset_age(o: Owe, j: Joiner) -> Option[u64] {
+    if let Reset(reset) = o.body {
+        if let Some(age) = reset.reader_age_ms {
+            return Some(age)
+        }
+    }
+    match joiner_reset(j) {
+        Some(reset) => reset.reader_age_ms,
+        None => None,
+    }
+}
+
 fn joiner_read_failed(j: Joiner) -> bool {
     match joiner_reset(j) {
         Some(reset) => reset_failed(reset),
@@ -220,7 +233,10 @@ fn merge_owe(mut into: Owe, take from: Owe) {
     into.body = match take prior {
         Reset(reset) => match take incoming {
             Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons,
-                over: first_over(reset.over, add.over))),
+                over: first_over(reset.over, add.over), reader_age_ms: match add.reader_age_ms {
+                Some(age) => Some(age),
+                None => reset.reader_age_ms,
+            })),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
@@ -285,7 +301,10 @@ fn rejoined_over(o: Owe, j: Joiner) -> Option[ReadOver] {
 
 // A bounced Reset keeps the joiner's waiting reasons and the first read-set refusal.
 fn bounced_reset(reset: OweReset, j: Joiner, failed: bool) -> OweReset {
-    reset_with(reset_gap(reset) || gap_waiting(j), failed, first_over(reset.over, joiner_over(j)))
+    let mut again = reset_with(reset_gap(reset) || gap_waiting(j), failed,
+        first_over(reset.over, joiner_over(j)))
+    again.reader_age_ms = reset.reader_age_ms
+    again
 }
 
 fn gap_owe(o: Owe) -> bool {

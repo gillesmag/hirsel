@@ -72,6 +72,7 @@ type WireWriteProgress: send {
     sending_rows: Option[Box[WireSendingRows]],
     join: Option[Box[Join]],
     sending_complete: bool,
+    sending_reader_reset: bool,
     encoded: List[EncodedDone],
     packing: List[OwedGroup],
     pong: Option[u64]
@@ -170,7 +171,8 @@ fn wire_request_progress() -> WireRequestProgress {
 
 fn wire_write_progress() -> WireWriteProgress {
     WireWriteProgress(output: list.new(), sending: list.new(), check: None, sending_rows: None,
-        join: None, sending_complete: false, encoded: list.new(), packing: list.new(), pong: None)
+        join: None, sending_complete: false, sending_reader_reset: false, encoded: list.new(),
+        packing: list.new(), pong: None)
 }
 
 // Empty step state is reconstructed for the turn. Only live work owns heap storage.
@@ -211,8 +213,9 @@ fn park_wire_work(take work: WireWork) -> WireParkedWork {
     }
     let writes = if list.len(write_work.output) != 0u64 || list.len(write_work.sending) != 0u64 ||
         !none(write_work.check) || !none(write_work.sending_rows) || !none(write_work.join) ||
-        write_work.sending_complete || list.len(write_work.encoded) != 0u64 || list.len(
-        write_work.packing) != 0u64 || !none(write_work.pong) {
+        write_work.sending_complete || write_work.sending_reader_reset || list.len(
+        write_work.encoded) != 0u64 || list.len(write_work.packing) != 0u64 || !none(
+        write_work.pong) {
         Some(box.new(take write_work))
     } else {
         None
@@ -310,7 +313,7 @@ fn wire_owner_credit(mut work: WireWork) -> Option[CreditPart] {
 // external item has no outcome units or subscription generations to retire.
 // `check` is a content unit's version, the oldest of its content components' (§3 "The release
 // check"); None for a unit that carries no content and passes unchecked.
-type OutputSource: key + send = Managed | External | EventRound
+type OutputSource: key + send = Managed | External | EventRound | ReaderReset
 
 type WireOutput: send {
     frame: Frame,

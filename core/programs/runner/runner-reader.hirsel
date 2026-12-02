@@ -40,7 +40,7 @@ pub type ReadAsk: send {
 }
 
 // `Observe` is the hint of §16.5: it carries no authority and costs one `fresh`.
-pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose
+pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose | HoldFront(Sender[Bytes])
 
 pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
 
@@ -60,6 +60,10 @@ type Tail {
     // §16.4 `t_obs`: the start of the last `fresh` whose result is applied and released.
     observed_ns: u64,
     released: u64,
+    checkpoint: store.CheckpointTuple,
+    needed: List[store.CheckpointTuple],
+    published: Latest[store.CheckpointTuple],
+    holder: Option[Sender[Bytes]],
     waiting: List[ParkedRead],
     stopped: Option[store.Error]
 }
@@ -84,17 +88,39 @@ fn tail_lost(problem: store.Error) -> bool {
 }
 
 // §16.1 step 2: an advance is pushed to the publisher as the head pushes a durable release.
-fn tail_release(mut t: Tail, take snapshot: store.Snapshot) -> bool waits {
+fn tail_release(mut t: Tail, take snapshot: store.Snapshot, observed_ns: u64) -> bool waits {
     let version = store.version(snapshot)
-    if version <= t.released {
+    let target = option.unwrap(store.follower_hold_scope(t.f))
+    if target.checkpoint != t.checkpoint {
+        list.push(mut t.needed, target.checkpoint)
+    }
+    tail_hold(mut t, target)
+    if version == t.released && target.checkpoint == t.checkpoint {
         return true
     }
-    if let Error(_) = send_input(t.out, Released(Release(version: Some(version), snapshot: Some(
-        take snapshot), owed: no_owed()))) {
+    if let Error(_) = send_input(t.out, ReaderReleased(
+        box.new(ReaderRelease(snapshot: take snapshot, checkpoint: target.checkpoint,
+        observed_ns)))) {
         return false
     }
     t.released = version
+    t.checkpoint = target.checkpoint
     true
+}
+
+fn tail_hold(mut t: Tail, target: store.ReaderHoldScope) {
+    let floor = latest.read(t.published).seq
+    std.list.retain(mut t.needed, scoped fn(item: store.CheckpointTuple) -> bool {
+        item.seq >= floor
+    })
+    if let Some(front) = t.holder {
+        if list.len(t.needed) <= store.READER_HOLD_MAX {
+            if let Some(take frame) = encode_front_output(
+                ReaderHold(store.ReaderHoldRequest(scope: target, captures: clone(t.needed)))) {
+                let _ = channel.try_send(front, take frame)
+            }
+        }
+    }
 }
 
 // One head observation. `t_obs` moves only when the result is applied and released, and it
@@ -104,7 +130,7 @@ fn tail_observe(mut t: Tail, deadline_ns: u64) waits {
     let due = order.min(deadline_ns, clock.deadline_after_ms(began, t.config.op_ms))
     match store.fresh(mut t.f, due) {
         Ok(take snapshot) => {
-            if tail_release(mut t, take snapshot) {
+            if tail_release(mut t, take snapshot, began) {
                 t.observed_ns = began
             } else {
                 t.stopped = Some(Retired)
@@ -183,8 +209,8 @@ fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
             if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
                 let _ = channel.try_send(to, Behind(tail_applied(t)))
             } else {
-                list.push(mut t.waiting, ParkedRead(version: wanted, bound_ms, deadline_ns,
-                    to: take to))
+                list.push(mut t.waiting,
+                    ParkedRead(version: wanted, bound_ms, deadline_ns, to: take to))
             }
             return
         }
@@ -232,6 +258,12 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
                 false
             },
             Ok(Observe) => true,
+            Ok(HoldFront(take to)) => {
+                t.holder = Some(take to)
+                let target = option.unwrap(store.follower_hold_scope(t.f))
+                tail_hold(mut t, target)
+                false
+            },
             Ok(TailClose) => return,
             Error(Closed) => return,
             Error(Empty) => true,
@@ -246,7 +278,7 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
 }
 
 fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
-    take at: store.Snapshot, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    take base: PublisherBase, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks, n_publisher: u64) ->
     Result[(PublisherPost, Task[()]), ReaderError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
@@ -255,8 +287,8 @@ fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
     let source = placed(place, n_place) ?=> |take problem| Registered(take problem)
     let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
         read_handle: (store.follower_reader(f, store.VALUE_LIMIT + 1048576u64) ?=> Follow),
-        base: RowsAt(take at), from: take from, rounds: take rounds, ready: take ready,
-        generations: None, waker: None)
+        base: take base, from: take from, rounds: take rounds, ready: take ready, generations: None,
+        waker: None)
     let funded = n_publisher
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -284,6 +316,10 @@ pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, 
     let mut follower = take f
     let began = host.mono_ns(c)
     let first = store.fresh(mut follower, clock.deadline_after_ms(began, config.op_ms)) ?=> Follow
+    let Some(take witness) = store.reader_hold_witness(follower) else {
+        return Error(Follow(Unsupported(1u64)))
+    }
+    let checkpoint = option.unwrap(store.follower_hold_scope(follower)).checkpoint
     let Some(trunk) = store.follower_branch(follower, "main") else {
         return Error(Follow(Missing("main")))
     }
@@ -294,10 +330,16 @@ pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, 
         take made
     }
     let released = store.version(first)
-    let (out, publishing) = reader_publisher(follower, take first, place, n_place, arc.new(take h),
-        take mail, tasks, n_publisher)?
+    let published = latest.new(arc.new(checkpoint))
+    let carrier = ReaderPublisher(witness: take witness, published: latest.handle(published),
+        clock: c, op_ms: config.op_ms, wait_ms: config.wait_ms, checkpoint, observed_ns: began)
+    let (out, publishing) = reader_publisher(follower, FollowerAt(take first, box.new(
+        take carrier)), place, n_place, arc.new(take h), take mail, tasks, n_publisher)?
+    let mut needed: List[store.CheckpointTuple] = list.with_capacity(1u64)
+    list.push(mut needed, checkpoint)
     let mut t = Tail(f: take follower, trunk: trunk, out: take out, clock: c, config: clone(config),
-        observed_ns: began, released, waiting: list.new(), stopped: None)
+        observed_ns: began, released, checkpoint, needed: take needed, published: take published,
+        holder: None, waiting: list.new(), stopped: None)
     tail_run(mut t, inbox)
     let _ = send_input(t.out, Halt)
     let _ = task.join(take publishing)

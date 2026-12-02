@@ -961,8 +961,12 @@ fn start_reader_front(take stream: FrontLink, tasks: Tasks, generation: u64, lim
     funding: FrontFunding, take tail: Sender[TailInput]) -> Result[(PlaceFront, FrontTasks),
     StartError] {
     let (to, incoming): (Sender[FrontAdmission], Receiver[FrontAdmission]) = channel.new(limit)
+    let tail_route = channel.sender(tail)
     let (take routes, take fence, take handles) = start_front_transport(take stream, tasks,
         generation, limit, funding, ReaderPlace(take to, take tail))?
+    if let Error(_) = channel.try_send(tail_route, HoldFront(channel.sender(fence.responses))) {
+        return Error(Missing("reader hold route"))
+    }
     Ok((PlaceFront(routes: take routes, app: None, incoming: take incoming, fence: take fence),
         take handles))
 }

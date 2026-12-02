@@ -1073,7 +1073,8 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
     let base = publisher_base(db, false)
     let initial = match base {
         VersionAt(n) => n,
-        RowsAt(_) => return Error("query-free publisher retained an image")
+        RowsAt(_) => return Error("query-free publisher retained an image"),
+        FollowerAt(..) => return Error("query-free publisher retained a reader capture"),
     }
     let Mailbox(to: take outbox, from: take inbox, rounds: take rounds) = result.unwrap(
         mailbox(8, RowsOnly))

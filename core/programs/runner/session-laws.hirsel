@@ -1356,6 +1356,68 @@ fn reader_law_stop(take rd: ReaderLawReader) waits {
     }
 }
 
+// A checkpoint can replace the publisher's capture without changing the branch version.
+// Observe two such cuts and keep each published round alive through reader shutdown.
+@test
+fn test_reader_rebases_idle_cuts(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
+    let mut spec = s3.bucket.spec(30158u64)
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    let s = s3.bucket.start(tasks, real, take spec)
+    let mut model = ReaderLawModel(values: list.new(), head: 0u64)
+    let mut holder = reader_law_holder(s, rnd, tasks, true, mut model)
+    let version = reader_law_commit(mut holder, 1u64, Some(41u64))
+    reader_law_witness(mut holder, mut model, s.time)
+    let reader = reader_law_start(s, rnd, tasks, 3600000u64)
+    let (to, from): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
+    result.unwrap(send_input(reader.outlet, RoomRounds(take to)))
+    let published = result.unwrap(channel.receive(from))
+    let mark = latest.read(published)
+    let mut earlier: List[Arc[RoundAt]] = list.new()
+    list.push(mut earlier, take mark)
+    let owner = fixture_owner(reader.outlet, law_caller(1u64))
+    fixture_subscribe(owner, 1u32, query_key(code.describe(reader_law_range)), no_arg())
+    let Some(first) = reader_law_batch(owner, s.time) else {
+        fail("idle cut: no initial reader image")
+    }
+    let mut image: Map[Bytes, Bytes] = map.new()
+    reader_law_rows(mut image, first)
+    if first.version != version || !reader_law_same(image, holder.image) {
+        fail("idle cut: reader and holder opened on different images")
+    }
+    for _ in 0u64 .. 2u64 {
+        let cut = result.unwrap(store.checkpoint(mut holder.db))
+        result.unwrap(store.durable(mut holder.db, cut))
+        result.unwrap(channel.send(reader.to, Observe))
+        let Serve(applied) = reader_law_ask(reader, s.time, None, None, 30000u64) else {
+            fail("idle cut: reader stopped after an idle checkpoint")
+        }
+        let (barrier, waited): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(
+            1u64)
+        result.unwrap(send_input(reader.outlet, RoomRounds(take barrier)))
+        let _ = result.unwrap(channel.receive(waited))
+        let publication = latest.read(published)
+        if applied.at.version != version || publication.at != version {
+            fail("idle cut: checkpoint advanced the branch version")
+        }
+        list.push(mut earlier, take publication)
+    }
+    fixture_close(take owner)
+    reader_law_stop(take reader)
+    reader_law_retire(take holder)
+    let _ = s3.bucket.finish(take s)
+    let current = option.unwrap(list.pop(mut earlier))
+    for take previous in take earlier {
+        if let Error(_) = arc.try_unwrap(take previous) {
+            fail("idle cut: the reader left its publisher on a prior capture")
+        }
+    }
+    if current.at != version {
+        fail("idle cut: the final publication changed the branch version")
+    }
+    Ok(())
+}
+
 fn reader_law_ask(rd: ReaderLawReader, time: Clock, take freshness: Option[Freshness],
     take bookmark: Option[store.Position], wait_ms: u64) -> ReadAnswer waits {
     let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
