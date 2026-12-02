@@ -528,8 +528,19 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     }
 }
 
-fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net,
+pub fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net,
     trace_sink: Telemetry) -> bool waits {
+    // The provided network is live until the simulated crash reaches quiescence.
+    let mut matrix_db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 201326592, store.default_settings())))
+    let (matrix_data, matrix_tables) = result.unwrap(
+        store.bind_declaration(mut matrix_db, Migrate, argument_schema))
+    let mut matrix_rig = w3c_rig_with_data(take matrix_db, take matrix_data, tasks, clock, random,
+        trace_sink)
+    reply_law_install(mut matrix_rig)
+    reply_law_http(mut matrix_rig, net, clock, random, tasks)
+    reply_law_matrix(mut matrix_rig, matrix_tables, tasks)
+    w3c_close(take matrix_rig)
     let (dir, server) = fate_crash_mount(tasks, clock, std.sim.fs.new(), std.sim.world.plan(3876))
     let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
     options.settings.resident_limit = Some(100663296)
@@ -559,16 +570,6 @@ fn law_call_reply_bounds(tasks: Tasks, clock: Clock, random: Random, net: Net,
     reply_law_redeploy(mut after, tasks, mut wall)
     w3c_close(take after)
     let _ = fate_crash_unmount(take reopened, take next_server)
-    let mut matrix_db = result.unwrap(store.memory(clock, random,
-        store.writer_opening(Memory, 201326592, store.default_settings())))
-    let (matrix_data, matrix_tables) = result.unwrap(
-        store.bind_declaration(mut matrix_db, Migrate, argument_schema))
-    let mut matrix_rig = w3c_rig_with_data(take matrix_db, take matrix_data, tasks, clock, random,
-        trace_sink)
-    reply_law_install(mut matrix_rig)
-    reply_law_http(mut matrix_rig, net, clock, random, tasks)
-    reply_law_matrix(mut matrix_rig, matrix_tables, tasks)
-    w3c_close(take matrix_rig)
     true
 }
 
