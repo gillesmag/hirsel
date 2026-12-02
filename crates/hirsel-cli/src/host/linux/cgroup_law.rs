@@ -30,8 +30,9 @@ fn cgroup_lifecycle() {
                 &[
                     "sleep 30 & printf '%s' \"$!\" > orphan; wait",
                     &format!(
-                        "{}\ntest \"$LISTEN_PID\" -eq \"$$\" || exit 24\nsleep 30 & printf '%s' \"$!\" > orphan; exit 0\n",
-                        crate::host::fixtures::SESSION_LEADER
+                        "{}\ntest -S /proc/$$/fd/{} || exit 24\nsleep 30 & printf '%s' \"$!\" > orphan; exit 0\n",
+                        crate::host::fixtures::SESSION_LEADER,
+                        hirsel_core_ids::launch::FRONT_SESSION_FD,
                     ),
                 ],
             ))
@@ -119,8 +120,8 @@ fn cgroup_lifecycle() {
 
     // A natural leader exit must kill and reap the left-behind grandchild.
     let work = rig.work();
-    rig.ask(launch(1, &work, Mode::Serving(3, serve(3, None))));
     let queue = TcpStream::connect(address).unwrap();
+    rig.ask(launch(1, &work, Mode::Serving(3, serve(3, None))));
     let events = rig.until(|events| ended(events, &serving(3)));
     assert!(
         events.iter().any(|event| matches!(

@@ -103,7 +103,7 @@ exec sleep 30",
     write_frame(&mut bytes, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), bytes).unwrap();
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
-    let program = work.join("ingress");
+    let program = work.join("ingress-host");
     fs::write(&program, super::laws::INGRESS).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let mut ingress = dev::DevIngress::start(Some(&program), work).unwrap();

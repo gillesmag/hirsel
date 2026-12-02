@@ -842,7 +842,7 @@ fn package_dev_takes_grants_from_program() {
             .replacen(
                 entry,
                 r#"Program(module: Some("runner"), function: Some("dev_fixture"),
-                grants: Some([Dir("."), Clock, Random, Tasks, Process, Stderr,
+                grants: Some([Dir("."), Clock, Random, Tasks, Process, Stderr, Telemetry,
                     Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535))]),"#,
                 1,
             ),
