@@ -337,6 +337,8 @@ fn serve_request(
         client,
         upstream,
         request,
+        bell,
+        wait,
     }) = incoming.forward(backend)?
     else {
         return Ok(());
@@ -351,13 +353,18 @@ fn serve_request(
             session.interrupted(&codec, &client)?;
             observed = release;
             if let Some(Release::Place(describe)) = observed.as_deref() {
-                let installed = Socket::open(backend, &request)?;
+                let installed = Socket::open(backend, &request, bell.clone())?;
                 session.rejoin(&codec, &installed, &client, describe)?;
                 upstream = Some(installed);
             }
         }
+        // A message that arrives after this rings the bell after it.
+        wait.clear();
+        let mut idle = true;
         if let Some(connected) = &upstream {
-            match connected.incoming.try_recv() {
+            let message = connected.incoming.try_recv();
+            idle &= matches!(message, Err(TryRecvError::Empty));
+            match message {
                 Ok(Incoming::Binary(raw)) => session.from_server(&codec, &raw, &client)?,
                 Ok(Incoming::Close(payload)) if authentication_close(&payload) => {
                     return client.close(&payload);
@@ -369,13 +376,17 @@ fn serve_request(
                 Err(TryRecvError::Empty) => {}
             }
         }
-        match client.incoming.recv_timeout(Duration::from_millis(10)) {
+        match client.incoming.try_recv() {
             Ok(Incoming::Binary(raw)) => {
+                idle = false;
                 session.from_client(&codec, &raw, upstream.as_ref(), &client)?;
             }
-            Ok(Incoming::Close(_)) => return Ok(()),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Incoming::Close(_)) | Err(TryRecvError::Disconnected) => return Ok(()),
+            Err(TryRecvError::Empty) => {}
+        }
+        // The timeout only bounds how late STOP and a new release are seen.
+        if idle {
+            wait.ring(Duration::from_millis(50));
         }
     }
     Ok(())

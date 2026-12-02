@@ -358,6 +358,67 @@ mod tests {
         assert!(trailing.is_empty(), "bytes after Close: {trailing:?}");
     }
 
+    /// Bug (S08-F3): the session loop polled the Place once per 10 ms wait on
+    /// the client, so while the page sent nothing the proxy forwarded at most
+    /// 100 Place frames a second. It waits on both sockets at once, so an idle
+    /// client receives a burst at socket speed, well over 1,000 frames a second.
+    #[test]
+    fn an_idle_client_receives_place_frames_faster_than_1000_a_second() {
+        use super::super::session;
+        use hirsel_sdk::Schema;
+        use std::time::Instant;
+
+        const FRAMES: u64 = 200;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (relay, _) = listener.accept().unwrap();
+        let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = backend.local_addr().unwrap();
+        let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+        let batches: Vec<Vec<u8>> = (1..=FRAMES)
+            .map(|version| {
+                let frame = json!({"tag":"Batch","values":[version,[],[],[]]});
+                crate::call::encode(&codec, &frame).unwrap()
+            })
+            .collect();
+        let serving = thread::spawn(move || {
+            session::serve(relay, address, session::Current::default(), codec)
+                .map_err(|error| error.to_string())
+        });
+
+        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
+        client.write_all(request).unwrap();
+        let (mut place, _) = backend.accept().unwrap();
+        for peer in [&client, &place] {
+            peer.set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+        }
+        place.read_exact(&mut vec![0; request.len()]).unwrap();
+        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
+        place.write_all(switching).unwrap();
+        client.read_exact(&mut vec![0; switching.len()]).unwrap();
+
+        let mut wire = Vec::new();
+        for batch in &batches {
+            wire.extend([0x82, u8::try_from(batch.len()).unwrap()]);
+            wire.extend(batch);
+        }
+        let started = Instant::now();
+        place.write_all(&wire).unwrap();
+        let mut forwarded = vec![0; wire.len()];
+        client.read_exact(&mut forwarded).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(forwarded, wire);
+        let rate = FRAMES as f64 / elapsed.as_secs_f64();
+        assert!(
+            rate > 1000.0,
+            "{rate:.0} frames/s ({FRAMES} in {elapsed:?})"
+        );
+
+        client.write_all(&[0x88, 0x80, 0, 0, 0, 0]).unwrap();
+        serving.join().unwrap().unwrap();
+    }
+
     /// Bug (6320): the dev session proxy refused every client frame outside a
     /// hand-kept list, so the SDK's first `Ping` ended the session with
     /// "unexpected frame from a development client" and the page's first call

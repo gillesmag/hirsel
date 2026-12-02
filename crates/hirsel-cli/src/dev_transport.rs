@@ -243,6 +243,26 @@ impl Sender {
     }
 }
 
+/// Rings when any socket of one session has a message or has stopped reading, so
+/// the session waits on every socket at once instead of polling each in turn.
+#[derive(Clone)]
+pub(super) struct Bell(mpsc::Sender<()>);
+
+/// Where a session waits for its bell.
+pub(super) struct Wait(mpsc::Receiver<()>);
+
+impl Wait {
+    /// Forget earlier rings, so a ring after this call means a socket changed after it.
+    pub(super) fn clear(&self) {
+        while self.0.try_recv().is_ok() {}
+    }
+
+    /// Wait until the bell rings or `timeout` passes.
+    pub(super) fn ring(&self, timeout: Duration) {
+        let _ = self.0.recv_timeout(timeout);
+    }
+}
+
 pub(super) struct Socket {
     sender: Arc<Sender>,
     pub(super) incoming: mpsc::Receiver<Incoming>,
@@ -333,10 +353,14 @@ impl Request {
             io::copy(&mut upstream.stream, &mut reader.stream)?;
             return Ok(None);
         }
+        let (bell, wait) = mpsc::channel();
+        let bell = Bell(bell);
         Ok(Some(Upgrade {
-            client: Socket::new(reader, false)?,
-            upstream: Socket::new(upstream, true)?,
+            client: Socket::new(reader, false, bell.clone())?,
+            upstream: Socket::new(upstream, true, bell.clone())?,
             request: head,
+            bell,
+            wait: Wait(wait),
         }))
     }
 }
@@ -345,6 +369,9 @@ pub(super) struct Upgrade {
     pub(super) client: Socket,
     pub(super) upstream: Socket,
     pub(super) request: Vec<u8>,
+    /// Rung by both sockets and by every upstream the session opens later.
+    pub(super) bell: Bell,
+    pub(super) wait: Wait,
 }
 
 fn upstream_upgrade(backend: SocketAddr, request: &[u8]) -> Result<(Reader, Vec<u8>), Error> {
@@ -357,7 +384,7 @@ fn upstream_upgrade(backend: SocketAddr, request: &[u8]) -> Result<(Reader, Vec<
 }
 
 impl Socket {
-    fn new(mut reader: Reader, mask: bool) -> Result<Self, Error> {
+    fn new(mut reader: Reader, mask: bool, bell: Bell) -> Result<Self, Error> {
         hirsel_host_tools::socket_option(reader.stream.set_read_timeout(None))?;
         let sender = Arc::new(Sender {
             stream: reader.stream.try_clone()?,
@@ -372,10 +399,14 @@ impl Socket {
                 if messages.send(message).is_err() {
                     break;
                 }
+                let _ = bell.0.send(());
                 if closing {
                     break;
                 }
             }
+            // The channel disconnects when this thread returns; ring after that.
+            drop(messages);
+            let _ = bell.0.send(());
         })?;
         Ok(Self {
             sender,
@@ -384,12 +415,12 @@ impl Socket {
         })
     }
 
-    pub(super) fn open(backend: SocketAddr, request: &[u8]) -> Result<Self, Error> {
+    pub(super) fn open(backend: SocketAddr, request: &[u8], bell: Bell) -> Result<Self, Error> {
         let (reader, response) = upstream_upgrade(backend, request)?;
         if !response.starts_with(b"HTTP/1.1 101 ") {
             return Err("the place refused the WebSocket upgrade".into());
         }
-        Self::new(reader, true)
+        Self::new(reader, true, bell)
     }
 
     pub(super) fn send(&self, raw: &[u8]) -> Result<(), Error> {
