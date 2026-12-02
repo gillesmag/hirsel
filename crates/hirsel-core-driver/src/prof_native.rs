@@ -363,6 +363,7 @@ fn profiler_times_provider_callbacks_separately_from_pending() {
         .unwrap();
     assert!(product.accepted());
     let mut options = native_options(Backend::Cranelift, dir.path());
+    options.standalone = true;
     options.runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
     options.grant_mask = 1 << grant_kind("Clock").unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();

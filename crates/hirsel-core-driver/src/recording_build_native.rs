@@ -4,10 +4,6 @@ mod record_only;
 mod replay_network_settings;
 use record_only::{assert_record_archive_defines_record_only_symbols, record_only_symbol};
 
-// REPLAY-SPEC v2.3 R10: every executable carries its entry's code revision as
-// the 32-byte symbol `hirsel_code_revision`, which a Run tape's header records
-// and a Replay open compares.
-
 fn env_observe_runtime() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -290,6 +286,8 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                             };
                             replay.extend(inputs);
                             replay.extend(link);
+                            // The revision oracle reads a symbol from the replay image.
+                            replay.extend(["--debug-lines", "on"]);
                             let other = if engine == "llvm" {
                                 "cranelift"
                             } else {
@@ -1736,6 +1734,7 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     );
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(Backend::Cranelift, dir.path());
+    options.standalone = true;
     options
         .net_rules
         .push(hirsel_core_net::GrantRule::parse("Resolve localhost,127.0.0.1").unwrap());

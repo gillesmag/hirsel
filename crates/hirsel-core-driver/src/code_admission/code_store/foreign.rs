@@ -127,13 +127,17 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     };
     // FFI-9 hand-encoded archive-set digest input: thread byte (0 = Any), target text,
     // 32-byte pin, byte length (3), system library count (1) and name ("vulkan").
-    let mut table = b"\x00\x18x86_64-unknown-linux-gnu".to_vec();
-    table.extend_from_slice(&archive.hash.0);
-    table.extend_from_slice(b"\x03\x01\x06vulkan");
-    let mut address_frame =
-        b"\x0eapp@1/native/f\0\0\x27(core@1/core/Foreign[app@1/main/I])->()\x05hfl_f".to_vec();
-    address_frame.extend_from_slice(&Sha256::digest(table));
-    let address = ContentHash::of_parts("hirsel.code-foreign.v1", [address_frame.as_slice()]);
+    let foreign_address = |system: &[u8]| {
+        let mut table = b"\x00\x18x86_64-unknown-linux-gnu".to_vec();
+        table.extend_from_slice(&archive.hash.0);
+        table.push(3);
+        table.extend_from_slice(system);
+        let mut frame =
+            b"\x0eapp@1/native/f\0\0\x27(core@1/core/Foreign[app@1/main/I])->()\x05hfl_f".to_vec();
+        frame.extend_from_slice(&Sha256::digest(table));
+        ContentHash::of_parts("hirsel.code-foreign.v1", [frame.as_slice()])
+    };
+    let address = foreign_address(b"\x01\x06vulkan");
 
     fixture.recipe.launch.grants = vec![grant.clone()];
     fixture.recipe.foreign_modules.push(leaf.clone());
@@ -147,33 +151,63 @@ fn foreign_archive_objects_follow_grant_inventory_and_raw_pins() {
     let body = fixture.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
     fixture.recipe.exports[0].address =
         fixture.group(&[(body, vec![Binding::External(address)])], 0);
-    // P3 checks the pinned closure before asking the sender for any object.
-    thread::scope(|scope| {
-        let host = scope.spawn(|| {
-            let mut connection = ControlConnection::accept(&harness.control).unwrap();
-            let limits = limits();
-            let admitted = harness.store.admit_for_runtime(
-                COMPILER,
-                &mut connection,
-                &limits,
-                deadline(&limits).unwrap(),
-                &NativeSemantics,
-                false,
-                None,
-                None,
-                None,
-                None,
-                &Verdicts::default(),
-            );
-            assert!(matches!(admitted, Err(AdmissionError::Refused(reason))
-                if reason.contains("no qualified late-load closure audit") && reason.contains(&archive.hash.to_string())));
-        });
-        let mut peer = UnixStream::connect(harness.root.path().join("control")).unwrap();
-        let bytes = fixture.recipe.encode();
-        request(&mut peer, Recipe::hash(&bytes), &bytes);
-        assert!(read_need(&mut peer).is_none());
-        host.join().unwrap();
-    });
+    // Both the system-library refusal and the archive audit precede object transfer.
+    let refuse_before_transfer = |fixture: &Fixture, expected: &str| {
+        thread::scope(|scope| {
+            let host = scope.spawn(|| {
+                let mut connection = ControlConnection::accept(&harness.control).unwrap();
+                let limits = limits();
+                let admitted = harness.store.admit_for_runtime(
+                    COMPILER,
+                    &mut connection,
+                    &limits,
+                    deadline(&limits).unwrap(),
+                    &NativeSemantics,
+                    false,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &Verdicts::default(),
+                );
+                assert!(
+                    matches!(admitted, Err(AdmissionError::Refused(reason))
+                if reason == expected),
+                    "expected {expected}"
+                );
+            });
+            let mut peer = UnixStream::connect(harness.root.path().join("control")).unwrap();
+            let bytes = fixture.recipe.encode();
+            request(&mut peer, Recipe::hash(&bytes), &bytes);
+            assert!(read_need(&mut peer).is_none());
+            host.join().unwrap();
+        })
+    };
+    refuse_before_transfer(
+        &fixture,
+        "FFI-3: Linux Place reaches native code that declares system library vulkan",
+    );
+    let mut unreviewed = Fixture::new("entry");
+    unreviewed.recipe.launch.grants = fixture.recipe.launch.grants.clone();
+    unreviewed.recipe.foreign_archives = vec![archive];
+    let mut leaf_without_system = leaf.clone();
+    let ForeignCode::Native { targets, .. } = &mut leaf_without_system.code else {
+        unreachable!()
+    };
+    targets[0].system.clear();
+    unreviewed.recipe.foreign_modules.push(leaf_without_system);
+    let body = unreviewed.foreign_entry("app@1/main/I", externs, "call f1 g0 (v0)\nreturn");
+    unreviewed.recipe.exports[0].address = unreviewed.group(
+        &[(body, vec![Binding::External(foreign_address(b"\0"))])],
+        0,
+    );
+    refuse_before_transfer(
+        &unreviewed,
+        &format!(
+            "FFI-3: P3 refuses native archive sha256 {} for {TARGET}: no qualified late-load closure audit",
+            archive.hash
+        ),
+    );
     let error = failure(admit(&fixture, b"abc")).to_string();
     assert!(error.ends_with("is not an indexed ar archive"), "{error}");
     let mut with_replay = Fixture {

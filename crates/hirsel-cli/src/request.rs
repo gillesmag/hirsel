@@ -311,8 +311,8 @@ fn run_compiler_request(
         || record_path.is_some()
         || replay_command
         || test_recording;
-    let standalone =
-        recipe_command && !emit_recipe && dev.is_none() && output_kind == OutputKind::Executable;
+    let standalone = (profile.is_some() || recipe_command && !emit_recipe && dev.is_none())
+        && output_kind == OutputKind::Executable;
     let stored_recipe = if let Some(root) = recipe_root {
         if dir.is_some()
             || manifest.is_some()

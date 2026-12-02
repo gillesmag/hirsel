@@ -9,7 +9,8 @@ fn cli_replays_resolution_without_resolver() {
 }
 pub fn main(n: Net) -> Result[(), Exit] waits {
     let child = result.unwrap(net.narrow(n, one_rule(Resolve(names: "dup.test"))))
-    let ips = result.unwrap(std.net.lookup(child, "DUP.TEST.", Never))
+    let mut ips: List[Ip] = list.with_capacity(4)
+    result.unwrap(std.net.lookup(child, mut ips, "DUP.TEST.", Never))
     if list.len(ips) != 2 {
         return Error(Exit(status: 31))
     }

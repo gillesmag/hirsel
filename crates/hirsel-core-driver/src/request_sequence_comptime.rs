@@ -77,8 +77,8 @@ fn constant_call_unrelated_body_is_fast_without_evaluations() {
         serde_json::from_slice::<serde_json::Value>(&metrics.unwrap()).unwrap()
     });
     assert_eq!(
-        measurements[0]["counters"]["constant_runs"], 2,
-        "the cold source check evaluates the app constant and core.int.DECIMAL_PAIRS"
+        measurements[0]["counters"]["constant_runs"], 5,
+        "the cold source check evaluates the app constant, core.int.DECIMAL_PAIRS and three core.ryu tables"
     );
     assert_eq!(measurements[2]["layer_class"], "fast");
     assert_eq!(measurements[2]["counters"]["constant_runs"], 0);

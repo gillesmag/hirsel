@@ -1,6 +1,6 @@
 use super::{Meter, Output, PathBuf};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::os::{
     fd::{AsFd, FromRawFd},
     unix::{fs::MetadataExt, process::ExitStatusExt},
@@ -89,16 +89,17 @@ pub(super) mod store_cli;
 pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) -> i32 {
     // A failed request keeps the cache entries it did produce.
     let _ = hirsel_core_driver::store::commit_all();
+    let mut stderr = io::stderr().lock();
     if let Some(damage) = error
         .downcast_ref::<std::io::Error>()
         .and_then(std::io::Error::get_ref)
         .and_then(|inner| inner.downcast_ref::<crate::tape_cli::ReplayDamage>())
     {
-        eprintln!("{damage}");
+        let _ = writeln!(stderr, "{damage}");
         1
     } else {
         let diagnostic = crate::toolchain::diagnostic(error);
-        eprintln!("hirsel: {diagnostic}");
+        let _ = writeln!(stderr, "hirsel: {diagnostic}");
         2
     }
 }
