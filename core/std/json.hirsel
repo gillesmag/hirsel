@@ -2944,10 +2944,12 @@ type Walking: key = WalkList | WalkTuple | WalkMap | WalkRecord | WalkWrap | Wal
 pub fn write_walked(s: codec.Schema, binary: Bytes, mut out: Bytes) -> Result[(), TypedWriteError] {
     let mut pos = 0u64
     let mut frames: List[(Walking, u64)] = list.new()
+    // The open JSON containers, counted as the typed writer counts them.
+    let mut depth = 0u64
     let mut length = 0u64
     let walked = codec_walk.walk(s, codec.schema_root(s), 0, binary, mut pos, scoped fn(
         step: codec_walk.Step) -> Result[(), TypedWriteError] {
-        walked_step(s, binary, step, mut frames, mut length, mut out)
+        walked_step(s, binary, step, mut frames, mut depth, mut length, mut out)
     })
     match walked {
         Ok(()) => {},
@@ -2961,7 +2963,7 @@ pub fn write_walked(s: codec.Schema, binary: Bytes, mut out: Bytes) -> Result[()
 }
 
 fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames: List[(Walking,
-    u64)], mut length: u64, mut out: Bytes) -> Result[(), TypedWriteError] {
+    u64)], mut depth: u64, mut length: u64, mut out: Bytes) -> Result[(), TypedWriteError] {
     let w = TypedWriter(byte: scoped fn(x: u8) {
         list.push(mut out, x)
     }, pass: CheckAndWrite)
@@ -2970,6 +2972,7 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
             let Some((open, _)) = list.pop(mut frames) else {
                 fail("a walk closes only what it opened")
             }
+            depth -= walked_containers(open)
             match open {
                 WalkList => output_byte(w, mut length, b']')?,
                 WalkTuple => output_byte(w, mut length, b']')?,
@@ -2978,7 +2981,7 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
                 WalkParts => output_literal(w, mut length, "]}")?,
                 _ => output_byte(w, mut length, b'}')?,
             }
-            return walked_end(mut frames, w, mut length)
+            return walked_end(mut frames, mut depth, w, mut length)
         },
         Field(def, name_at) => {
             let top = list.len(frames) - 1
@@ -3002,6 +3005,10 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
                 if written != 0 {
                     output_byte(w, mut length, b',')?
                 }
+                if depth == TYPED_DEPTH {
+                    return Error(DepthLimit)
+                }
+                depth += 1
                 output_byte(w, mut length, b'[')?
             } else {
                 output_byte(w, mut length, b',')?
@@ -3023,15 +3030,15 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
         Scalar(op, from) => {
             let mut p = from
             write_atom(Strict, op, binary, mut p, w, mut length)?
-            return walked_end(mut frames, w, mut length)
+            return walked_end(mut frames, mut depth, w, mut length)
         },
         Blob(lo, hi) => {
             write_base64(w, mut length, list.slice(binary, lo, hi))?
-            return walked_end(mut frames, w, mut length)
+            return walked_end(mut frames, mut depth, w, mut length)
         },
         Absent => {
             output_literal(w, mut length, "null")?
-            return walked_end(mut frames, w, mut length)
+            return walked_end(mut frames, mut depth, w, mut length)
         },
         Items(_) => {
             output_byte(w, mut length, b'[')?
@@ -3079,24 +3086,49 @@ fn walked_step(s: codec.Schema, binary: Bytes, step: codec_walk.Step, mut frames
         },
         _ => fail("Close and Field are written above"),
     }
-    if list.len(frames) == TYPED_DEPTH {
+    let opens = walked_containers(opened)
+    if depth + opens > TYPED_DEPTH {
         return Error(DepthLimit)
     }
+    depth += opens
     list.push(mut frames, (opened, 0))
     Ok(())
 }
 
+// The JSON containers a walked value opens: an Option's Some and a variant with no values
+// none, a variant of two or more values its object and array.
+fn walked_containers(open: Walking) -> u64 {
+    match open {
+        WalkWrap => 0,
+        WalkParts => 2,
+        _ => 1,
+    }
+}
+
 // A value ended: a map entry closes after its value.
-fn walked_end(mut frames: List[(Walking, u64)], w: TypedWriter, mut length: u64) -> Result[(),
-    TypedWriteError] {
+fn walked_end(mut frames: List[(Walking, u64)], mut depth: u64, w: TypedWriter, mut length: u64) ->
+    Result[(), TypedWriteError] {
     let n = list.len(frames)
     if n != 0 {
         let (open, written) = frames[n - 1]
         if open == WalkMap && written % 2 == 0 {
+            depth -= 1
             output_byte(w, mut length, b']')?
         }
     }
     Ok(())
+}
+
+// A String's bytes at pos, checked UTF-8 as write_atom checks them; pos moves past them.
+fn wire_text(binary: Bytes, mut pos: u64) -> Result[(u64, u64), TypedWriteError] {
+    let n: u64 = int.widen(binary_read(codec.take_u32(binary, mut pos))?)
+    let lo = pos
+    binary_read(codec.need(binary, lo, n))?
+    if let Error(e) = utf8.validate(list.slice(binary, lo, lo + n)) {
+        return Error(Binary(Utf8(lo + e.valid_up_to)))
+    }
+    pos += n
+    Ok((lo, pos))
 }
 
 fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, mut chunk: Bytes,
@@ -3104,21 +3136,15 @@ fn stream_piece(plan: JsonPlan, binary: Bytes, mut pos: u64, piece: WritePiece, 
     match piece {
         TextBytes(lo, hi) => Ok(stream_base64(list.slice(binary, lo, hi), mut chunk, flush)),
         Scalar(13u8) => {
-            let n: u64 = int.widen(binary_read(codec.take_u32(binary, mut pos))?)
-            let lo = pos
-            binary_read(codec.need(binary, lo, n))?
-            pos += n
-            Ok(stream_quoted(list.slice(binary, lo, lo + n), mut chunk, flush))
+            let (lo, hi) = wire_text(binary, mut pos)?
+            Ok(stream_quoted(list.slice(binary, lo, hi), mut chunk, flush))
         },
         InteropKey(comma) => {
+            let (lo, hi) = wire_text(binary, mut pos)?
             if comma && !stream_byte(b',', mut chunk, flush) {
                 return Ok(false)
             }
-            let n: u64 = int.widen(binary_read(codec.take_u32(binary, mut pos))?)
-            let lo = pos
-            binary_read(codec.need(binary, lo, n))?
-            pos += n
-            Ok(stream_quoted(list.slice(binary, lo, lo + n), mut chunk, flush) && stream_byte(b':',
+            Ok(stream_quoted(list.slice(binary, lo, hi), mut chunk, flush) && stream_byte(b':',
                 mut chunk, flush))
         },
         RecordKey(id, field, comma) => {

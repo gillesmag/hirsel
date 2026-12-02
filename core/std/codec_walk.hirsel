@@ -62,8 +62,25 @@ fn walk_atom(op: u8, b: Bytes, mut pos: u64) -> Result[(), codec.DecodeError] {
             codec.take_char(b, mut pos)?
             Ok(())
         },
+        11 => {
+            codec.take_f32(b, mut pos)?
+            Ok(())
+        },
+        12 => {
+            codec.take_f64(b, mut pos)?
+            Ok(())
+        },
+        // A String is checked in place, as decode's leaf checks it: skipping one copies nothing.
         13 => {
-            codec.take_string(b, mut pos)?
+            let start = pos
+            let n: u64 = int.widen(codec.take_u32(b, mut pos)?)
+            if list.len(b) - pos < n {
+                return Error(Truncated(start))
+            }
+            if let Error(e) = utf8.validate(list.slice(b, pos, pos + n)) {
+                return Error(Utf8(pos + e.valid_up_to))
+            }
+            pos += n
             Ok(())
         },
         _ => {
@@ -73,7 +90,7 @@ fn walk_atom(op: u8, b: Bytes, mut pos: u64) -> Result[(), codec.DecodeError] {
                 if op == 4 || op == 8 {
                     2
                 } else {
-                    if op == 5 || op == 9 || op == 11 {
+                    if op == 5 || op == 9 {
                         4
                     } else {
                         8

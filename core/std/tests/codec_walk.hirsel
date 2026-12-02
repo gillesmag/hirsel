@@ -1,0 +1,279 @@
+// Contract tests for `codec_walk` (core/std/codec_walk.hirsel) and `json.write_walked`
+// (core/std/json.hirsel). Expected errors follow codec.hirsel's legend: kind * 1000 + offset
+// (1 Truncated, 2 Invalid, 3 Utf8, 4 Duplicate, 5 Trailing, 6 Schema, 7 Value; 0 is success).
+fn unhex(s: String) -> Bytes {
+    let mut digits = string.new()
+    string.push_replaced(mut digits, s, " ", "")
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(digits)))
+    out
+}
+
+fn decode_code(e: codec.DecodeError) -> u64 {
+    match e {
+        Truncated(i) => 1000 + i,
+        Invalid(i) => 2000 + i,
+        Utf8(i) => 3000 + i,
+        Duplicate(i) => 4000 + i,
+        Trailing(i) => 5000 + i,
+        Schema(i) => 6000 + i,
+        Value(i) => 7000 + i,
+    }
+}
+
+fn decode_outcome[T](c: codec.Codec[T], b: Bytes) -> u64 {
+    match codec.decode(c, b) {
+        Ok(_) => 0,
+        Error(e) => decode_code(e),
+    }
+}
+
+fn skip_outcome(s: codec.Schema, b: Bytes) -> u64 {
+    let mut pos = 0u64
+    match codec_walk.skip_value(s, codec.schema_root(s), 0, b, mut pos) {
+        Ok(()) => if pos == list.len(b) {
+            0
+        } else {
+            5000 + pos
+        },
+        Error(e) => decode_code(e),
+    }
+}
+
+fn walk_outcome(s: codec.Schema, b: Bytes) -> u64 {
+    let mut pos = 0u64
+    match codec_walk.walk(s, codec.schema_root(s), 0, b, mut pos, scoped fn(
+        _step: codec_walk.Step) -> Result[(), ()] {
+        Ok(())
+    }) {
+        Ok(()) => if pos == list.len(b) {
+            0
+        } else {
+            5000 + pos
+        },
+        Error(Malformed(e)) => decode_code(e),
+        Error(Stopped(())) => 9999,
+    }
+}
+
+fn walked_binary_code(s: codec.Schema, b: Bytes) -> u64 {
+    let mut out: Bytes = list.new()
+    match json.write_walked(s, b, mut out) {
+        Ok(()) => 0,
+        Error(Binary(e)) => decode_code(e),
+        Error(DepthLimit) => 8000,
+        Error(LengthOverflow) => 8001,
+        Error(NonFinite) => 8002,
+    }
+}
+
+fn check_walk_parity[T](c: codec.Codec[T], b: Bytes, expected: u64) -> bool {
+    let s = result.unwrap(codec.describe(c))
+    decode_outcome(c, b) == expected && skip_outcome(s, b) == expected && walk_outcome(s, b) ==
+        expected && walked_binary_code(s, b) == expected
+}
+
+// S10-F3: codec_walk enforces canonical SEM-2 NaNs (matching codec.decode), skips Strings
+// with in-place UTF-8 validation under bound bytes 0, and rejects duplicate Map keys across
+// walk, skip_value, and json.write_walked.
+// expect: run walk_atom_nan_string_and_map_keys() = true
+fn walk_atom_nan_string_and_map_keys() -> bool {
+    let cf32: codec.Codec[f32] = codec.of()
+    let cf64: codec.Codec[f64] = codec.of()
+    let pair32: codec.Codec[(u8, f32)] = codec.of()
+    let pair64: codec.Codec[(u8, f64)] = codec.of()
+    let cstr: codec.Codec[String] = codec.of()
+    let pair_str: codec.Codec[(u8, String)] = codec.of()
+    let map_su: codec.Codec[Map[String, u64]] = codec.of()
+    let map_us: codec.Codec[Map[u64, String]] = codec.of()
+    // Canonical NaN, -0.0, and +Inf are accepted.
+    let valid_floats = check_walk_parity(cf32, unhex("0000c07f"), 0) && check_walk_parity(cf32,
+        unhex("00000080"), 0) && check_walk_parity(cf32, unhex("0000807f"), 0) && check_walk_parity(
+        cf64, unhex("000000000000f87f"), 0) && check_walk_parity(cf64, unhex("0000000000000080"),
+        0) && check_walk_parity(cf64, unhex("000000000000f07f"), 0)
+    // Non-canonical f32 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
+    let bad_f32 = check_walk_parity(cf32, unhex("0100807f"), 2000) && check_walk_parity(cf32, unhex(
+        "0000c0ff"), 2000) && check_walk_parity(cf32, unhex("0100c07f"), 2000) && check_walk_parity(
+        pair32, unhex("2a 0100807f"), 2001) && check_walk_parity(pair32, unhex("2a 0000c0ff"), 2001)
+    // Non-canonical f64 NaNs: signaling, negative quiet, payload quiet, at offsets 0 and 1.
+    let bad_f64 = check_walk_parity(cf64, unhex("010000000000f07f"), 2000) && check_walk_parity(
+        cf64, unhex("000000000000f8ff"), 2000) && check_walk_parity(cf64, unhex("010000000000f87f"),
+        2000) && check_walk_parity(pair64, unhex("2a 010000000000f07f"), 2001) && check_walk_parity(
+        pair64, unhex("2a 000000000000f8ff"), 2001)
+    // Large String skipped under bound bytes 0, plus zero-alloc UTF-8 and truncation refusals.
+    let s_str = result.unwrap(codec.describe(cstr))
+    let s_pair_str = result.unwrap(codec.describe(pair_str))
+    let mut text = string.new()
+    string.push_repeat(mut text, "héllo world! ", 300)
+    let mut str_wire: Bytes = list.new()
+    result.unwrap(codec.encode(cstr, mut str_wire, text))
+    let bad_utf8 = unhex("03000000 61 ff 62")
+    let trunc_str = unhex("10000000 616263")
+    let trunc_pair = unhex("07 10000000 616263")
+    let zero_alloc_str = match (bound bytes 0 {
+        skip_outcome(s_str, str_wire) == 0 && walk_outcome(s_str, str_wire) == 0 && skip_outcome(
+            s_str, bad_utf8) == 3005 && skip_outcome(s_str, trunc_str) == 1000 && skip_outcome(
+            s_pair_str, trunc_pair) == 1001
+    }) {
+        Ok(true) => decode_outcome(cstr, bad_utf8) == 3005 && decode_outcome(cstr, trunc_str) ==
+            1000 && decode_outcome(pair_str, trunc_pair) == 1001,
+        _ => false,
+    }
+    // Duplicate Map keys refused with Duplicate(key_offset) across decode, walk, skip, write_walked.
+    let dup_su = unhex("02000000 01000000 6b 0100000000000000 01000000 6b 0200000000000000")
+    let dup_us = unhex("02000000 0700000000000000 01000000 61 0700000000000000 01000000 62")
+    let dup_maps = check_walk_parity(map_su, dup_su, 4017) && check_walk_parity(map_us, dup_us,
+        4017)
+    // Valid 2-entry Map matches write_typed byte-for-byte.
+    let ok_su = unhex("02000000 01000000 61 0100000000000000 01000000 62 0200000000000000")
+    let s_map_su = result.unwrap(codec.describe(map_su))
+    let mut walked_map: Bytes = list.new()
+    let valid_map = check_walk_parity(map_su, ok_su, 0) && match json.write_walked(s_map_su, ok_su,
+        mut walked_map) {
+        Ok(()) => walked_map == b"[[\"a\",\"1\"],[\"b\",\"2\"]]",
+        _ => false,
+    }
+    valid_floats && bad_f32 && bad_f64 && zero_alloc_str && dup_maps && valid_map
+}
+
+type OptStep: codec {
+    next: Option[OptHop]
+}
+
+type OptHop: codec = Hop(List[OptStep])
+
+type LeafChain: codec = Link(List[LeafChain]) | Leaf
+
+type OneWrap: codec = Wrap(LeafChain)
+
+type ForkNode: codec = Pair(List[ForkNode], u64) | Step(List[ForkNode]) | Done
+
+type MapStep: codec = Node(Map[u64, MapStep])
+
+fn check_walked_vs_typed[T](c: codec.Codec[T], f: json.Format[T], value: T, expect_ok: bool) ->
+    bool {
+    let s = result.unwrap(codec.describe(c))
+    let mut wire: Bytes = list.new()
+    result.unwrap(codec.encode(c, mut wire, value))
+    let mut typed_out: Bytes = list.new()
+    let typed_res = json.write_typed(f, wire, scoped fn(b: u8) {
+        list.push(mut typed_out, b)
+    })
+    let mut walked_out: Bytes = list.new()
+    let walked_res = json.write_walked(s, wire, mut walked_out)
+    if expect_ok {
+        match (typed_res, walked_res) {
+            (Ok(n), Ok(())) => n == list.len(typed_out) && walked_out == typed_out,
+            _ => false,
+        }
+    } else {
+        match (typed_res, walked_res) {
+            (Error(DepthLimit), Error(DepthLimit)) => true,
+            _ => false,
+        }
+    }
+}
+
+fn build_opt_step(depth: u64) -> OptStep {
+    let mut cur = OptStep(next: None)
+    for _ in 0u64 .. depth {
+        let mut xs: List[OptStep] = list.new()
+        list.push(mut xs, take cur)
+        cur = OptStep(next: Some(Hop(take xs)))
+    }
+    take cur
+}
+
+fn build_leaf_chain(links: u64) -> LeafChain {
+    let mut cur = Leaf
+    for _ in 0u64 .. links {
+        let mut xs: List[LeafChain] = list.new()
+        list.push(mut xs, take cur)
+        cur = Link(take xs)
+    }
+    take cur
+}
+
+fn build_fork_pairs(pairs: u64, take leaf: ForkNode) -> ForkNode {
+    let mut cur = take leaf
+    for _ in 0u64 .. pairs {
+        let mut xs: List[ForkNode] = list.new()
+        list.push(mut xs, take cur)
+        cur = Pair(take xs, 1)
+    }
+    take cur
+}
+
+fn build_fork_steps(steps: u64, take leaf: ForkNode) -> ForkNode {
+    let mut cur = take leaf
+    for _ in 0u64 .. steps {
+        let mut xs: List[ForkNode] = list.new()
+        list.push(mut xs, take cur)
+        cur = Step(take xs)
+    }
+    take cur
+}
+
+fn build_map_step(layers: u64) -> MapStep {
+    let mut cur = Node(map.new())
+    for _ in 0u64 .. layers {
+        let mut m: Map[u64, MapStep] = map.new()
+        map.insert(mut m, 1u64, take cur)
+        cur = Node(take m)
+    }
+    take cur
+}
+
+// S10-F3: json.write_walked counts JSON containers identically to json.write_typed at the
+// TYPED_DEPTH = 64 boundary for Option (WalkWrap = +0), 0-arg Variant (WalkWrap = +0),
+// 2-arg Variant (WalkParts = +2), and Map (WalkMap = +1 outer, +1 per entry).
+// expect: run write_walked_depth_parity() = true
+fn write_walked_depth_parity() -> bool {
+    let c_opt: codec.Codec[OptStep] = codec.of()
+    let f_opt: json.Format[OptStep] = result.unwrap(json.typed())
+    let c_leaf: codec.Codec[LeafChain] = codec.of()
+    let f_leaf: json.Format[LeafChain] = result.unwrap(json.typed())
+    let c_wrap: codec.Codec[OneWrap] = codec.of()
+    let f_wrap: json.Format[OneWrap] = result.unwrap(json.typed())
+    let c_fork: codec.Codec[ForkNode] = codec.of()
+    let f_fork: json.Format[ForkNode] = result.unwrap(json.typed())
+    let c_map: codec.Codec[MapStep] = codec.of()
+    let f_map: json.Format[MapStep] = result.unwrap(json.typed())
+    let c_map2: codec.Codec[List[List[MapStep]]] = codec.of()
+    let f_map2: json.Format[List[List[MapStep]]] = result.unwrap(json.typed())
+    let c_map3: codec.Codec[List[List[List[MapStep]]]] = codec.of()
+    let f_map3: json.Format[List[List[List[MapStep]]]] = result.unwrap(json.typed())
+    // 1. Option (Present -> WalkWrap = +0): each layer {"next":{"Hop":[...]}} is 3 containers
+    //    and its Some none, over {"next":null}: 21 layers = 64 containers (Ok), 22 = 67.
+    let opt_64 = check_walked_vs_typed(c_opt, f_opt, build_opt_step(21), true)
+    let opt_67 = check_walked_vs_typed(c_opt, f_opt, build_opt_step(22), false)
+    // 2. 0-arg Variant (WalkWrap = +0): 32 Links (64 containers) wrapping Leaf (+0) vs Wrap (+1 = 65).
+    let unit_64 = check_walked_vs_typed(c_leaf, f_leaf, build_leaf_chain(32), true)
+    let unit_65 = check_walked_vs_typed(c_wrap, f_wrap, Wrap(build_leaf_chain(32)), false)
+    // 3. 2-arg Variant (WalkParts = +2):
+    //    20 Pairs (60) + 2 Steps (4) + Done (0) = 64 containers -> Ok.
+    //    21 Pairs (63) + 1 Step (2) + Done (0) = 65 containers -> DepthLimit.
+    //    21 Pairs (63) + Pair([], 0) (+2 at depth 63 = 65) -> DepthLimit.
+    let fork_64 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(20, build_fork_steps(2,
+        Done)), true)
+    let fork_65 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(21, build_fork_steps(1,
+        Done)), false)
+    let fork_63_plus_2 = check_walked_vs_typed(c_fork, f_fork, build_fork_pairs(21, Pair(list.new(),
+        0)), false)
+    // 4. Map (WalkMap = +1 outer, +1 per entry):
+    //    Each Node is {"Node":[...]} with its one entry's [...]: 20 outer + base = 20*3 + 2 = 62.
+    //    Wrapped in 2 Lists -> 64 containers (Ok); wrapped in 3 Lists -> 65 (DepthLimit);
+    //    21 outer MapSteps + base -> 65 (DepthLimit).
+    let mut wrap1: List[MapStep] = list.new()
+    list.push(mut wrap1, build_map_step(20))
+    let mut wrap2: List[List[MapStep]] = list.new()
+    list.push(mut wrap2, take wrap1)
+    let wrap2_copy: List[List[MapStep]] = clone(wrap2)
+    let map_64 = check_walked_vs_typed(c_map2, f_map2, take wrap2_copy, true)
+    let mut wrap3: List[List[List[MapStep]]] = list.new()
+    list.push(mut wrap3, take wrap2)
+    let map_65_list = check_walked_vs_typed(c_map3, f_map3, take wrap3, false)
+    let map_65_self = check_walked_vs_typed(c_map, f_map, build_map_step(21), false)
+    opt_64 && opt_67 && unit_64 && unit_65 && fork_64 && fork_65 && fork_63_plus_2 && map_64 &&
+        map_65_list && map_65_self
+}

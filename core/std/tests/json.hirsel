@@ -679,6 +679,72 @@ fn parse_tree_nesting() -> bool {
     arr_128_ok && obj_128_ok
 }
 
+fn wire_utf8_offset(plan: json.JsonPlan, binary: Bytes) -> Option[u64] waits {
+    let mut out: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(16)
+    let len_offset = match json.wire_length(plan, plan.root, binary) {
+        Error(Binary(Utf8(offset))) => Some(offset),
+        _ => None,
+    }
+    let write_offset = match json.write_wire(plan, plan.root, binary, mut chunk, scoped fn(
+        data: Bytes) -> bool {
+        list.append(mut out, data)
+        true
+    }) {
+        Error(Binary(Utf8(offset))) => Some(offset),
+        _ => None,
+    }
+    if len_offset == write_offset {
+        write_offset
+    } else {
+        None
+    }
+}
+
+// S10-F4: public json.write_wire validates UTF-8 on Scalar(13u8) strings and InteropKey
+// map keys (both first and subsequent entries), returning Error(Binary(Utf8(offset)))
+// matching wire_length and write_typed.
+// expect: run write_wire_validates_utf8() = true
+fn write_wire_validates_utf8() -> bool waits {
+    let str_codec: codec.Codec[String] = codec.of()
+    let map_codec: codec.Codec[Map[String, u64]] = codec.of()
+    let str_schema = result.unwrap(codec.describe(str_codec))
+    let map_schema = result.unwrap(codec.describe(map_codec))
+    let strict_str = result.unwrap(json.prepare_schema(clone(str_schema), Strict))
+    let interop_str = result.unwrap(json.prepare_schema(take str_schema, Interop))
+    let interop_map = result.unwrap(json.prepare_schema(clone(map_schema), Interop))
+    let strict_map = result.unwrap(json.prepare_schema(take map_schema, Strict))
+    let bad_ff = b"\x02\x00\x00\x00\xff\xfe"
+    let bad_mid = b"\x04\x00\x00\x00ab\x80c"
+    let bad_seq = b"\x02\x00\x00\x00\xc3\x28"
+    let map_bad_first = b"\x01\x00\x00\x00\x02\x00\x00\x00\xff\xfe\x00\x00\x00\x00\x00\x00\x00\x00"
+    let map_bad_second =
+        b"\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00x\xffy\x02\x00\x00\x00\x00\x00\x00\x00"
+    let refusals = wire_utf8_offset(strict_str, bad_ff) == Some(4) && wire_utf8_offset(interop_str,
+        bad_ff) == Some(4) && wire_utf8_offset(strict_str, bad_mid) == Some(6) && wire_utf8_offset(
+        strict_str, bad_seq) == Some(4) && wire_utf8_offset(interop_map, map_bad_first) == Some(
+        8) && wire_utf8_offset(interop_map, map_bad_second) == Some(22) && wire_utf8_offset(
+        strict_map, map_bad_first) == Some(8)
+    // Valid String and Interop Map[String, u64] still stream identically to push_typed.
+    let interop_fmt: json.Format[Map[String, u64]] = result.unwrap(json.interop())
+    let mut m: Map[String, u64] = map.new()
+    map.insert(mut m, string.from("hé"), 1u64)
+    map.insert(mut m, string.from("k"), 2u64)
+    let mut wire: Bytes = list.new()
+    let plan = result.unwrap(json.encode_wire(mut wire, interop_fmt, m))
+    let mut streamed: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(8)
+    let valid_ok = match json.write_wire(plan, plan.root, wire, mut chunk, scoped fn(data: Bytes) ->
+        bool {
+        list.append(mut streamed, data)
+        true
+    }) {
+        Ok(true) => streamed == string.as_bytes(typed_text(interop_fmt, m)),
+        _ => false,
+    }
+    refusals && valid_ok
+}
+
 type ProfileSum: codec = Empty | Single(char) | Multiple(u8, bool)
 
 type ProfileRow: codec {
