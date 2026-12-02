@@ -175,8 +175,7 @@ pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Conf
 }
 
 /// Start a local host's Front with no listener of its own: it serves only the connections
-/// an edge hands it through the returned control (`hand_front_client`,
-/// `hand_front_h2_client`). As with `local_http_front`, only the exchange receiver and the
+/// an edge hands it through `hand_front_edge_client`. Only the exchange receiver and
 /// route publication sender enter the HTTP Place.
 pub fn local_edge_front(tasks: Tasks, clock: Clock, config: std.http.Config,
     funding: FrontFunding) -> Result[(FrontControl, std.http_front.Front, LocalHttpFront),

@@ -917,3 +917,59 @@ fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result
         None => Error("directory never sought default group"),
     }
 }
+
+@test
+fn edge_tls_handoff_waits_for_room(watchdog: Clock, r: Random, tasks: Tasks) -> Result[(),
+    String] waits {
+    let (clock, take clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let mut time = take clock_hand
+    let hold_clock = task.spawn(tasks, bytes 1024u64, clock, fn(take c: Clock) waits {
+        host.sleep_until(c, 1000000000u64)
+    })
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 2u64)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(1u64)
+    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: take directory,
+        handoff: take handoff, limits, stop: None, n, r, clock, tasks), run_edge_law_https)
+    let Some((take first_read, take first_write)) = edge_law_dial_tls(n, addr, roots) else {
+        return Error("the first TLS connection did not open")
+    }
+    let mut first = take first_write
+    if !edge_law_send_all(mut first, b"GET /first HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("the edge did not accept the first request")
+    }
+    let _ = core.clock.idle(mut time)
+    let Some((take next_read, take next_write)) = edge_law_dial_tls(n, addr, roots) else {
+        return Error("the second TLS connection did not open")
+    }
+    let mut second = take next_write
+    if !edge_law_send_all(mut second, b"GET /second HTTP/1.1\r\nHost: web.test\r\n\r\n", Never) {
+        return Error("the full handoff did not keep the second request")
+    }
+    let _ = core.clock.idle(mut time)
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let reply = b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nok"
+    let mut peers: List[ReadHalf] = list.with_capacity(2u64)
+    list.push(mut peers, take first_read)
+    list.push(mut peers, take next_read)
+    for take source in take peers {
+        let Ok(take arrival) = channel.receive_until(arrivals, until) else {
+            return Error("an accepted TLS request disappeared when the handoff filled")
+        }
+        edge_law_answer_one(take arrival, None, clock)
+        let mut reader = take source
+        let mut received: Bytes = list.with_capacity(list.len(reply))
+        if !read_exact(mut reader, mut received, list.len(reply), until) || received != reply {
+            return Error("the edge reordered the handoff or changed the TLS response")
+        }
+    }
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    let _ = task.cancel_join(take hold_clock)
+    Ok(())
+}

@@ -297,6 +297,7 @@ type FrontIntake: send =
 type FrontEvent: send =
     AcceptedClient(FrontArrival, u64)
     | HandedClient(FrontArrival, u64)
+    | HandedEdge(EdgeArrival)
     | ListenerEnded
     | AcceptInterrupted
     | BeginExchange(u64, FrontHead)
@@ -333,20 +334,6 @@ pub opaque type FrontMailbox: send {
     inbox: Receiver[FrontEvent],
 }
 
-/// Hand the group a connection the edge accepted, as if its own listener had accepted it at
-/// `accepted` and already read `prior` from it. False when the group is gone or its command
-/// queue is full; the connection then closes.
-pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64, take stop: Option[EdgeStop], take alt_svc: Option[EdgeAltSvc],
-    take lease: Option[EdgeLease], take prior: Bytes) -> bool {
-    match channel.try_send(control.events, HandedClient(
-        EdgeClient(take reader, take writer, peer, take stop, take alt_svc, take lease, take prior),
-        accepted)) {
-        Ok(()) => true,
-        Error(_) => false,
-    }
-}
-
 /// Hand the group an HTTP/2 connection the edge accepted and decrypted. False when the
 /// group is gone or its command queue is full; the connection then closes.
 pub fn hand_front_h2_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
@@ -357,21 +344,6 @@ pub fn hand_front_h2_client(control: FrontControl, take reader: ReadHalf, take w
         accepted)) {
         Ok(()) => true,
         Error(_) => false,
-    }
-}
-
-/// Hand a routed connection to its receiving Front, with its transport state intact.
-pub fn hand_front_edge_client(control: FrontControl, take arrival: EdgeArrival) -> bool {
-    let EdgeArrival(transport: take transport, reader: take reader, writer: take writer, peer,
-        accepted, lease: take lease) = take arrival
-    match take transport {
-        EdgePlainHttp1(take stop, take prior) => hand_front_client(control, take reader,
-            take writer, peer, accepted, take stop, None, Some(take lease), take prior),
-        EdgeTlsHttp1(take stop, take alt_svc) => hand_front_client(control, take reader,
-            take writer, peer, accepted, take stop, Some(take alt_svc), Some(take lease),
-            list.new()),
-        EdgeTlsHttp2(take stop, take alt_svc) => hand_front_h2_client(control, take reader,
-            take writer, peer, accepted, take stop, Some(take alt_svc), Some(take lease)),
     }
 }
 
@@ -1847,6 +1819,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 pending = false
                 start_front_client(mut group, take arrival, accepted)
             },
+            HandedEdge(take arrival) => start_handed_edge(mut group, take arrival),
             HandedClient(take arrival, accepted) => match take arrival {
                 EdgeH2Client(take reader, take writer, peer, take stop, take alt_svc, take lease) =>
                     start_front_h2_client(mut group, take reader, take writer, peer, take stop,

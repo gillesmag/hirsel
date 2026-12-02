@@ -554,9 +554,9 @@ fn supervise_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random, take certs: 
                     EdgeTlsHttp1(take stop, take alt_svc) => (list.new(), take stop, Some(
                         take alt_svc)),
                     EdgeTlsHttp2(take stop, take alt_svc) => {
-                        if let Some(h2) = view edge_h2 {
-                            let _ = hand_front_h2_client(h2.control, take reader, take writer, peer,
-                                accepted, take stop, Some(take alt_svc), Some(take lease))
+                        if let Some(mut h2) = edge_h2 {
+                            let _ = start_front_h2_client(mut h2.group, take reader, take writer,
+                                peer, take stop, Some(take alt_svc), Some(take lease), false)
                         }
                         continue
                     },
