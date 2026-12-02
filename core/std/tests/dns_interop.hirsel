@@ -1,0 +1,416 @@
+// DI1 to DI7 port the verdicts of hirsel-lang/dns tools/interop/verify.py
+// (659706cf41a6585e527dfc16ec7ac62380b6a26c, MIT, copyright 2026 Samuel
+// Galanakis). That script serves tools/interop/db.fixture, plus a TXT record
+// "large" of twelve 250-byte strings "a"*250 to "l"*250, from CoreDNS and
+// requires each lookup to equal `dig +tcp +short` for the same question.
+//
+// The response bytes below were captured 2026-12-02 from CoreDNS 1.14.3 (the
+// release verify.py's install-oracles.sh pins) serving that zone, for queries
+// in std.dns's own form: ID 0, flags 0100, one question, OPT with payload 1232.
+// The UDP and TCP answers are identical except for "large", whose UDP answer
+// sets TC. The expected values are dig 9's +short lines for the same
+// questions, normalised as verify.py does:
+//   app.fixture.test. A                   192.0.2.42
+//   app.fixture.test. AAAA                2001:db8::42
+//   alias.fixture.test. A                 app.fixture.test. / 192.0.2.42
+//   fixture.test. MX                      40 backup.fixture.test. / 10 mail.fixture.test.
+//   _dmarc.fixture.test. TXT              "v=DMARC1; " "p=reject"
+//   _service._proto.fixture.test. SRV     20 3 8443 backup.fixture.test. / 10 1 443 app.fixture.test.
+//   large.fixture.test. TXT               "aaa...a" ... "lll...l"
+// verify.py also requires MX and SRV results in ascending priority; CoreDNS
+// sends both in the other order.
+//
+// Each answer reaches dns.a, dns.aaaa, dns.mx, dns.txt or dns.srv over a
+// simulated UDP network from a peer that, like CoreDNS, echoes the query ID.
+fn passed(outcome: Result[(), String]) -> bool {
+    match outcome {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn unhex(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, text))
+    take out
+}
+
+fn name(text: String) -> dns.Name {
+    result.unwrap(dns.name(text))
+}
+
+const RESOLVER: Addr = Addr(ip: V4(192, 0, 2, 53), port: 53)
+
+const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536)
+
+const DEADLINE: u64 = 250
+
+type Peer: send {
+    socket: UdpSocket,
+    clock: Clock,
+    response: Bytes,
+}
+
+fn send_one(mut socket: UdpSocket, to: Addr, body: Bytes, until: Until) -> Result[(),
+    NetError] waits {
+    let mut packets: List[UdpTx] = list.with_capacity(1)
+    list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0))
+    let _ = host.udp_send(mut socket, body, packets, until)?
+    Ok(())
+}
+
+// Answers every query with the captured response, its ID set to the query's.
+fn udp_peer(take p: Peer) waits {
+    let Peer(socket: take owned, clock, response: take captured) = take p
+    let mut server = take owned
+    let mut body = take captured
+    let until = At(clock, DEADLINE)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    let mut request: Bytes = list.with_capacity(1232)
+    loop {
+        match host.udp_recv(mut server, mut request, mut packets, until) {
+            Ok(1) => (),
+            Error(TimedOut) => return,
+            _ => fail("resolver expected one UDP query"),
+        }
+        let UdpPacket(peer: client, ..) = packets[0]
+        let id: u16 = list.word_be(request, 0)
+        list.set_word_be(mut body, 0, id)
+        result.unwrap(send_one(mut server, client, body, until))
+        list.clear(mut request)
+        list.clear(mut packets)
+    }
+}
+
+type Fixture {
+    net: Net,
+    clock: Clock,
+    cfg: dns.Config,
+    random: Random,
+    server: Task[()],
+    provider: Task[()],
+}
+
+fn serve(tasks: Tasks, take response: Bytes) -> Fixture waits {
+    let (take world, clock) = sim.world.new(0, 0, 0)
+    let (n, take provider) = sim.udp.start(tasks, sim.udp.defaults(), sim.world.plan(0), take world,
+        clock, list.new(), 1048576)
+    let (take listen, _) = result.unwrap(host.udp_bind(n, RESOLVER, UDP))
+    let server = task.spawn(tasks, bytes 262144, Peer(socket: take listen, clock: clock,
+        response: take response), udp_peer)
+    let mut endpoints: List[Addr] = list.new()
+    list.push(mut endpoints, RESOLVER)
+    let mut cfg = dns.defaults(take endpoints)
+    cfg.attempt_ns = 100
+    cfg.attempts = 1
+    Fixture(net: n, clock: clock, cfg: take cfg, random: provide.random_tape(b"\x5a\x17"),
+        server: take server, provider: take provider)
+}
+
+// Joins the peer and the network before the fixture's Net, Random and Config,
+// which the peer still needs, are dropped.
+fn finish(take server: Task[()], take provider: Task[()]) waits {
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take provider))
+}
+
+fn app_a() -> Bytes {
+    unhex(
+        b"00008500000100010001000103617070076669787475726504746573740000010001036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn app_aaaa() -> Bytes {
+    unhex(
+        b"000085000001000100010001036170700766697874757265047465737400001c0001036170700766697874757265047465737400001c00010000003c001020010db80000000000000000000000420766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn alias_a() -> Bytes {
+    unhex(
+        b"00008500000100020001000105616c69617307666978747572650474657374000001000105616c6961730766697874757265047465737400000500010000003c0012036170700766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn fixture_mx() -> Bytes {
+    unhex(
+        b"0000850000010002000100010766697874757265047465737400000f00010766697874757265047465737400000f00010000003c00170028066261636b757007666978747572650474657374000766697874757265047465737400000f00010000003c0015000a046d61696c07666978747572650474657374000766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn dmarc_txt() -> Bytes {
+    unhex(
+        b"000085000001000100010001065f646d617263076669787475726504746573740000100001065f646d6172630766697874757265047465737400001000010000003c00140a763d444d415243313b2008703d72656a6563740766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn service_srv() -> Bytes {
+    unhex(
+        b"000085000001000200010003085f73657276696365065f70726f746f076669787475726504746573740000210001085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c001b0014000320fb066261636b75700766697874757265047465737400085f73657276696365065f70726f746f0766697874757265047465737400002100010000003c0018000a000101bb0361707007666978747572650474657374000766697874757265047465737400000200010000003c0011026e730766697874757265047465737400036170700766697874757265047465737400000100010000003c0004c000022a036170700766697874757265047465737400001c00010000003c001020010db800000000000000000000004200002904d0000000000000")
+}
+
+// 192.0.2.42 as a host-order u32.
+const APP_V4: u32 = 0xc000022au32
+
+// DI1. app.fixture.test. A is dig's 192.0.2.42.
+// expect: run coredns_a(tasks) = true
+fn coredns_a(tasks: Tasks) -> bool waits {
+    passed(coredns_a_case(tasks))
+}
+
+fn coredns_a_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, app_a())
+    let got = dns.a(n, random, clock, cfg, name("app.fixture.test"), DEADLINE)
+    finish(take server, take provider)
+    let addresses = got ?=> |_| "dns.a refused the CoreDNS answer"
+    let mut want: List[u32] = list.new()
+    list.push(mut want, APP_V4)
+    if addresses != want {
+        return Error("A differs from dig")
+    }
+    Ok(())
+}
+
+// DI2. app.fixture.test. AAAA is dig's 2001:db8::42, high and low 64 bits.
+// expect: run coredns_aaaa(tasks) = true
+fn coredns_aaaa(tasks: Tasks) -> bool waits {
+    passed(coredns_aaaa_case(tasks))
+}
+
+fn coredns_aaaa_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, app_aaaa())
+    let got = dns.aaaa(n, random, clock, cfg, name("app.fixture.test"), DEADLINE)
+    finish(take server, take provider)
+    let addresses = got ?=> |_| "dns.aaaa refused the CoreDNS answer"
+    let mut want: List[(u64, u64)] = list.new()
+    list.push(mut want, (0x20010db800000000u64, 0x42u64))
+    if addresses != want {
+        return Error("AAAA differs from dig")
+    }
+    Ok(())
+}
+
+// DI3. alias.fixture.test. A follows the CNAME to app.fixture.test. and is
+// dig's 192.0.2.42; verify.py drops dig's CNAME line, as dns.a does.
+// expect: run coredns_cname_a(tasks) = true
+fn coredns_cname_a(tasks: Tasks) -> bool waits {
+    passed(coredns_cname_a_case(tasks))
+}
+
+fn coredns_cname_a_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, alias_a())
+    let got = dns.a(n, random, clock, cfg, name("alias.fixture.test"), DEADLINE)
+    finish(take server, take provider)
+    let addresses = got ?=> |_| "dns.a refused the CoreDNS CNAME answer"
+    let mut want: List[u32] = list.new()
+    list.push(mut want, APP_V4)
+    if addresses != want {
+        return Error("CNAME A differs from dig")
+    }
+    Ok(())
+}
+
+// DI4. fixture.test. MX is dig's two exchanges, preference 10 first although
+// CoreDNS sends 40 first.
+// expect: run coredns_mx(tasks) = true
+fn coredns_mx(tasks: Tasks) -> bool waits {
+    passed(coredns_mx_case(tasks))
+}
+
+fn coredns_mx_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, fixture_mx())
+    let got = dns.mx(n, random, clock, cfg, name("fixture.test"), DEADLINE)
+    finish(take server, take provider)
+    let exchanges = got ?=> |_| "dns.mx refused the CoreDNS answer"
+    let mut want: List[(u16, dns.Name)] = list.new()
+    list.push(mut want, (10u16, name("mail.fixture.test")))
+    list.push(mut want, (40u16, name("backup.fixture.test")))
+    if exchanges != want {
+        return Error("MX differs from dig or is out of preference order")
+    }
+    Ok(())
+}
+
+// DI5. _dmarc.fixture.test. TXT is dig's two strings joined, as verify.py
+// joins them: "v=DMARC1; p=reject".
+// expect: run coredns_txt(tasks) = true
+fn coredns_txt(tasks: Tasks) -> bool waits {
+    passed(coredns_txt_case(tasks))
+}
+
+fn coredns_txt_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, dmarc_txt())
+    let got = dns.txt(n, random, clock, cfg, name("_dmarc.fixture.test"), DEADLINE)
+    finish(take server, take provider)
+    let texts = got ?=> |_| "dns.txt refused the CoreDNS answer"
+    let mut want: List[Bytes] = list.new()
+    list.push(mut want, b"v=DMARC1; p=reject")
+    if texts != want {
+        return Error("TXT differs from dig")
+    }
+    Ok(())
+}
+
+// DI6. _service._proto.fixture.test. SRV is dig's two targets, priority 10
+// first although CoreDNS sends 20 first. Each priority holds one target, so the
+// weighted order has one outcome.
+// expect: run coredns_srv(tasks) = true
+fn coredns_srv(tasks: Tasks) -> bool waits {
+    passed(coredns_srv_case(tasks))
+}
+
+fn coredns_srv_case(tasks: Tasks) -> Result[(), String] waits {
+    let Fixture(net: n, clock, cfg: take cfg, random: take random, server: take server,
+        provider: take provider) = serve(tasks, service_srv())
+    let mut rng = rand.new(7, 11)
+    let got = dns.srv(n, random, clock, cfg, name("_service._proto.fixture.test"), DEADLINE,
+        mut rng)
+    finish(take server, take provider)
+    let services = got ?=> |_| "dns.srv refused the CoreDNS answer"
+    let mut want: List[(u16, u16, u16, dns.Name)] = list.new()
+    list.push(mut want, (10u16, 1u16, 443u16, name("app.fixture.test")))
+    list.push(mut want, (20u16, 3u16, 8443u16, name("backup.fixture.test")))
+    if services != want {
+        return Error("SRV differs from dig or is out of priority order")
+    }
+    Ok(())
+}
+
+// The large TXT answers. Over UDP with payload 1232 CoreDNS sends the bare
+// question with TC set; over TCP, 3130 bytes whose one record holds the twelve
+// strings. Between the head and the tail below sit the strings, each a length
+// byte fa (250) and 250 copies of one letter.
+fn large_query() -> Bytes {
+    unhex(
+        b"000001000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000")
+}
+
+fn large_udp() -> Bytes {
+    unhex(
+        b"000087000001000000000001056c6172676507666978747572650474657374000010000100002904d0000000000000")
+}
+
+fn large_tcp_head() -> Bytes {
+    unhex(
+        b"000085000001000100010001056c61726765076669787475726504746573740000100001056c617267650766697874757265047465737400001000010000003c0bc4")
+}
+
+fn large_tcp_tail() -> Bytes {
+    unhex(
+        b"0766697874757265047465737400000200010000003c0011026e73076669787475726504746573740000002904d0000000000000")
+}
+
+fn large_tcp() -> Bytes {
+    let mut out = large_tcp_head()
+    for letter in 0u8 .. 12 {
+        list.push(mut out, 250u8)
+        for _ in 0u64 .. 250 {
+            list.push(mut out, 97u8 + letter)
+        }
+    }
+    list.append(mut out, large_tcp_tail())
+    take out
+}
+
+type TcpProvider: send {
+    served: Served[NetOp],
+    clock: Clock,
+    plan: sim.world.Plan,
+}
+
+fn serve_tcp(take p: TcpProvider) waits {
+    let TcpProvider(served: take served, clock, plan: take source_plan) = take p
+    let mut schedule = take source_plan
+    let net = sim.net.new(sim.net.Config(queue_bytes: 4096, fragment_bytes: 512, latency_ns: 0))
+    let _ = sim.net.serve(net, mut schedule, clock, take served)
+}
+
+fn drive_world(take initial: sim.world.World) waits {
+    let mut world = take initial
+    sim.world.run(mut world)
+}
+
+// Reads one length-prefixed query and answers with the captured TCP response,
+// its ID set to the query's.
+fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
+    let mut l = take listener
+    let (take s, _) = result.unwrap(host.accept(mut l, Never))
+    let (take input, take output) = net.split(take s)
+    let mut r = take input
+    let mut w = take output
+    let mut request: Bytes = list.with_capacity(514)
+    while list.len(request) < 2 {
+        if result.unwrap(host.recv_bounded(mut r, mut request, 2 - list.len(request), Never)) == 0 {
+            return Error("client closed before the length prefix")
+        }
+    }
+    let length: u16 = list.word_be(request, 0)
+    let total: u64 = 2u64 + int.widen(length)
+    while list.len(request) < total {
+        if result.unwrap(host.recv_bounded(mut r, mut request, total - list.len(request), Never)) ==
+            0 {
+            return Error("client closed before the whole query")
+        }
+    }
+    let id: u16 = list.word_be(request, 2)
+    let mut body = large_tcp()
+    list.set_word_be(mut body, 0, id)
+    let mut response: Bytes = list.new()
+    list.put_word_be(mut response, 3130u16)
+    list.append(mut response, body)
+    let mut at: u64 = 0
+    while at < list.len(response) {
+        at += result.unwrap(host.send_pair(mut w, list.slice(response, at, list.len(response)), b"",
+            Never))
+    }
+    Ok(())
+}
+
+// DI7. large.fixture.test. TXT: verify.py requires the UDP answer to set TC
+// and the lookup to equal dig +tcp's twelve strings joined. The UDP answer
+// decodes as truncated with no records; the TCP answer, read through
+// dns.exchange_tcp, holds one record of exactly the twelve strings. The
+// TC-to-TCP step between them is DR1; std.sim has no network serving both.
+// expect: run coredns_truncated_txt_over_tcp(tasks) = true
+fn coredns_truncated_txt_over_tcp(tasks: Tasks) -> bool waits {
+    passed(coredns_truncated_txt_over_tcp_case(tasks))
+}
+
+fn coredns_truncated_txt_over_tcp_case(tasks: Tasks) -> Result[(), String] waits {
+    let udp = dns.decode(large_udp()) ?=> |_| "decode refused the truncated UDP answer"
+    if !udp.truncated || list.len(udp.records) != 0 || udp.rcode != (NoError : dns.Rcode) {
+        return Error("the UDP answer is not a bare truncated answer")
+    }
+    let (take initial, clock) = sim.world.new(0, 0, 0)
+    let mut world = take initial
+    let schedule = sim.world.detach(mut world)
+    let timer = task.spawn(tasks, bytes 65536, take world, drive_world)
+    let (network, take served) = provide.net(bytes 8192)
+    let provider = task.spawn(tasks, bytes 4194304, TcpProvider(served: take served, clock: clock,
+        plan: take schedule), serve_tcp)
+    let (take listener, addr) = result.unwrap(host.listen(network, RESOLVER, 1))
+    let server = task.spawn(tasks, bytes 262144, take listener, tcp_peer)
+    let mut reply: Bytes = list.with_capacity(65535)
+    let exchanged = dns.exchange_tcp(network, addr, large_query(), mut reply, At(clock, 100))
+    result.unwrap(task.join(take server))?
+    result.unwrap(task.join(take provider))
+    result.unwrap(task.join(take timer))
+    let _ = exchanged ?=> |_| "exchange_tcp refused the CoreDNS TCP answer"
+    let answer = dns.decode(reply) ?=> |_| "decode refused the CoreDNS TCP answer"
+    if answer.truncated || list.len(answer.records) != 1 || answer.records[0].owner != name(
+        "large.fixture.test") {
+        return Error("the TCP answer is not the one large record")
+    }
+    let mut want: List[Bytes] = list.new()
+    for letter in 0u8 .. 12 {
+        let mut part: Bytes = list.with_capacity(250)
+        for _ in 0u64 .. 250 {
+            list.push(mut part, 97u8 + letter)
+        }
+        list.push(mut want, take part)
+    }
+    match answer.records[0].data {
+        Txt(parts) if parts == want => Ok(()),
+        _ => Error("TXT strings differ from dig +tcp"),
+    }
+}

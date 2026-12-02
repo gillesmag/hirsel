@@ -1,0 +1,373 @@
+// test-vectors
+// Autobahn|Testsuite client cases, autobahntestsuite/autobahntestsuite/case/.
+// 5092f41aaf9243052047a4f0cd53dbe30e1ea3ec, Apache-2.0, copyright typedef int GmbH, see vectors/autobahn-LICENSE.
+// These are the 300 cases hirsel-lang/websocket tools/autobahn.py ran against
+// the fuzzing server (fixtures/autobahn/cases.json at 96fc240, Autobahn
+// 25.10.1), less the 76 whose frames and verdicts websocket.hirsel already
+// holds; vectors/websocket_autobahn/generate.py transcribes them and lists
+// those duplicates. No socket and no server: each case's server frames reach a
+// client decoder in the read groups the server wrote them in, and the decoder
+// events must be exactly the ones the echo client turns into the replies the
+// case expects. A Ping is answered with its payload, a Close is echoed, a
+// failure closes with its code, and the server's Close(1000) follows once the
+// case's expected replies are in. Any other event, a missing one or an event
+// after the case ends fails the case by id.
+// Op is one script token; Loop and Again bracket a repeated run.
+type Op =
+    Read(u64)
+    | Frame(Bytes, Bytes, u64)
+    | Loop(u64)
+    | Again
+    | WantText(Bytes, u64)
+    | WantBinary(Bytes, u64)
+    | WantPing(Bytes)
+    | WantPong(Bytes)
+    | WantClose(Bytes)
+    | WantReject(u16)
+
+type Cursor {
+    at: u64,
+    start: u64,
+    left: u64,
+}
+
+// The cases' largest message, the max_payload the upstream run allowed.
+const MAX_PAYLOAD: u64 = 16777216
+
+// An unchopped read group arrives in reads of at most this many bytes.
+const READ_BYTES: u64 = 65536
+
+type Run {
+    decoder: websocket.Decoder,
+    wants: List[Op],
+    expected: Cursor,
+    chunk: Bytes,
+    chop: u64,
+}
+
+fn token_end(b: Bytes, at: u64, end: u64) -> u64 {
+    let mut i = at
+    while i < end && b[i] != b' ' {
+        i += 1
+    }
+    i
+}
+
+fn colon(b: Bytes, at: u64, end: u64) -> u64 {
+    let mut i = at
+    while i < end && b[i] != b':' {
+        i += 1
+    }
+    assert(i < end)
+    i
+}
+
+fn hex_span(b: Bytes, start: u64, end: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, list.slice(b, start, end)))
+    take out
+}
+
+fn number(b: Bytes, start: u64, end: u64) -> u64 {
+    result.unwrap(int.parse_decimal_span(b, start, end, 0xffffffffffffffff))
+}
+
+// Reads the pattern and length of `<pattern>:<n>` in b[start .. end].
+fn repeated(b: Bytes, start: u64, end: u64) -> (Bytes, u64) {
+    let split = colon(b, start, end)
+    (hex_span(b, start, split), number(b, split + 1, end))
+}
+
+fn op(b: Bytes, start: u64, end: u64) -> Op {
+    let tag = b[start]
+    let body = start + 1
+    if tag == b'r' {
+        Read(number(b, body, end))
+    } else if tag == b'f' {
+        let first = colon(b, body, end)
+        let second = colon(b, first + 1, end)
+        Frame(hex_span(b, body, first), hex_span(b, first + 1, second), number(b, second + 1, end))
+    } else if tag == b'x' {
+        Loop(number(b, body, end))
+    } else if tag == b'y' {
+        Again
+    } else if tag == b't' {
+        let (pattern, n) = repeated(b, body, end)
+        WantText(pattern, n)
+    } else if tag == b'b' {
+        let (pattern, n) = repeated(b, body, end)
+        WantBinary(pattern, n)
+    } else if tag == b'p' {
+        WantPing(hex_span(b, body, end))
+    } else if tag == b'q' {
+        WantPong(hex_span(b, body, end))
+    } else if tag == b'k' {
+        WantClose(hex_span(b, body, end))
+    } else {
+        assert(tag == b'j')
+        WantReject(int.narrow(number(b, body, end)))
+    }
+}
+
+// The index of the next op past Loop and Again markers; list.len(ops) at the end.
+fn current(mut c: Cursor, ops: List[Op]) -> u64 {
+    loop {
+        if c.at == list.len(ops) {
+            return c.at
+        }
+        match ops[c.at] {
+            Loop(n) => {
+                assert(n != 0)
+                c.start = c.at + 1
+                c.left = n
+                c.at += 1
+            },
+            Again => {
+                c.left -= 1
+                if c.left == 0 {
+                    c.at += 1
+                } else {
+                    c.at = c.start
+                }
+            },
+            _ => return c.at,
+        }
+    }
+}
+
+fn repeats(b: Bytes, pattern: Bytes, n: u64) -> bool {
+    if list.len(b) != n {
+        return false
+    }
+    let k = list.len(pattern)
+    let mut j: u64 = 0
+    for i in 0u64 .. n {
+        if b[i] != pattern[j] {
+            return false
+        }
+        j += 1
+        if j == k {
+            j = 0
+        }
+    }
+    true
+}
+
+fn control_is(c: websocket.Control, expected: Bytes) -> bool {
+    let mut out: Bytes = list.new()
+    websocket.control(c, mut out)
+    out == expected
+}
+
+fn agrees(e: websocket.Event, want: Op) -> bool {
+    match e {
+        Text(b) => match want {
+            WantText(pattern, n) => repeats(b, pattern, n),
+            _ => false,
+        },
+        Message(b) => match want {
+            WantBinary(pattern, n) => repeats(b, pattern, n),
+            _ => false,
+        },
+        Ping(c) => match want {
+            WantPing(payload) => control_is(c, payload),
+            _ => false,
+        },
+        Pong(c) => match want {
+            WantPong(payload) => control_is(c, payload),
+            _ => false,
+        },
+        Closed(c) => match want {
+            WantClose(payload) => control_is(c, payload),
+            _ => false,
+        },
+        Reject(code) => match want {
+            WantReject(expected) => code == expected,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// Hands the chunk to the decoder as one read and checks every event it yields.
+fn deliver(mut r: Run) -> Result[(), String] {
+    let mut cursor: u64 = 0
+    loop {
+        let e = websocket.next(mut r.decoder, r.chunk, mut cursor)
+        match e {
+            Need => break,
+            Ended => break,
+            _ => {
+                let at = current(mut r.expected, r.wants)
+                if at == list.len(r.wants) {
+                    return Error("an event after the expected replies")
+                }
+                if !agrees(e, r.wants[at]) {
+                    return Error("an event other than the expected reply")
+                }
+                r.expected.at += 1
+            },
+        }
+    }
+    list.clear(mut r.chunk)
+    Ok(())
+}
+
+fn push(mut r: Run, x: u8) -> Result[(), String] {
+    list.push(mut r.chunk, x)
+    if list.len(r.chunk) == r.chop {
+        deliver(mut r)?
+    }
+    Ok(())
+}
+
+fn emit(mut r: Run, head: Bytes, pattern: Bytes, n: u64) -> Result[(), String] {
+    for x in head {
+        push(mut r, x)?
+    }
+    let k = list.len(pattern)
+    let mut j: u64 = 0
+    for _ in 0u64 .. n {
+        push(mut r, pattern[j])?
+        j += 1
+        if j == k {
+            j = 0
+        }
+    }
+    Ok(())
+}
+
+fn play(take reads: List[Op], take wants: List[Op]) -> Result[(), String] {
+    let mut r = Run(decoder: websocket.decoder(Client, MAX_PAYLOAD), wants: take wants,
+        expected: Cursor(at: 0, start: 0, left: 0), chunk: list.with_capacity(READ_BYTES),
+        chop: READ_BYTES)
+    let mut c = Cursor(at: 0, start: 0, left: 0)
+    loop {
+        let at = current(mut c, reads)
+        if at == list.len(reads) {
+            break
+        }
+        match reads[at] {
+            Read(chop) => {
+                if list.len(r.chunk) != 0 {
+                    deliver(mut r)?
+                }
+                r.chop = if chop == 0 {
+                    READ_BYTES
+                } else {
+                    chop
+                }
+            },
+            Frame(head, pattern, n) => emit(mut r, head, pattern, n)?,
+            _ => fail("a reply in the read script"),
+        }
+        c.at += 1
+    }
+    if list.len(r.chunk) != 0 {
+        deliver(mut r)?
+    }
+    if current(mut r.expected, r.wants) != list.len(r.wants) {
+        return Error("an expected reply never came")
+    }
+    Ok(())
+}
+
+// Runs every case whose id starts with the section and a dot; fails naming
+// the first case whose events differ.
+fn section(prefix: String) -> bool {
+    let data = autobahn_cases()
+    let b = string.as_bytes(data)
+    let mut ran: u64 = 0
+    let mut at: u64 = 0
+    while at < string.byte_len(data) {
+        let end = option.unwrap(string.find(data, at, "\n"))
+        let id_end = token_end(b, at, end)
+        let id = string.slice(data, at, id_end)
+        if string.starts_with(id, prefix) {
+            let mut reads: List[Op] = list.new()
+            let mut wants: List[Op] = list.new()
+            let mut replies = false
+            let mut i = id_end + 1
+            while i < end {
+                let stop = token_end(b, i, end)
+                if b[i] == b'|' {
+                    replies = true
+                } else if replies {
+                    list.push(mut wants, op(b, i, stop))
+                } else {
+                    list.push(mut reads, op(b, i, stop))
+                }
+                i = stop + 1
+            }
+            if let Error(reason) = play(take reads, take wants) {
+                let mut message = string.new()
+                string.push(mut message, "Autobahn case ")
+                string.push(mut message, id)
+                string.push(mut message, ": ")
+                string.push(mut message, reason)
+                fail(take message)
+            }
+            ran += 1
+        }
+        at = end + 1
+    }
+    ran != 0
+}
+
+// Section 1, cases 1.1.8 and 1.2.8: a 65536-byte text or binary frame in
+// 997-byte reads reassembles across header and payload boundaries.
+// expect: run autobahn_chopped_frames() = true
+fn autobahn_chopped_frames() -> bool {
+    section("1.")
+}
+
+// Section 2, cases 2.1 to 2.4 and 2.6 to 2.11: each Ping's payload comes back
+// for its Pong, in order, whole or one byte per read; an unsolicited Pong is
+// reported and needs no reply. Case 2.5 is rejects_large_control.
+// expect: run autobahn_ping_pong() = true
+fn autobahn_ping_pong() -> bool {
+    section("2.")
+}
+
+// Section 5, cases 5.2 to 5.8 and 5.10 to 5.20: fragments reassemble across
+// interleaved Pings and read boundaries; a fragmented control frame, a
+// continuation outside a message and a new message inside one fail with 1002,
+// after any message completed before them (5.15). Cases 5.1 and 5.9 are
+// rejects_fragmented_control and rejects_stray_continuation.
+// expect: run autobahn_fragmentation() = true
+fn autobahn_fragmentation() -> bool {
+    section("5.")
+}
+
+// Section 6, cases 6.5.1 to 6.23.7 less 6.11.5, 6.19.1 and 6.20.1: Markus
+// Kuhn's UTF-8 decoder test sequences in one text frame. Valid text is
+// delivered; invalid text, including a prefix that stops inside a code point,
+// fails with 1007. Cases 6.1 to 6.4 are in websocket.hirsel.
+// expect: run autobahn_utf8() = true
+fn autobahn_utf8() -> bool {
+    section("6.")
+}
+
+// Section 7, cases 7.1.1 to 7.1.6, 7.3.4 to 7.3.6, 7.13.1 and 7.13.2: after a
+// Close nothing more is reported, even a data frame completing a message
+// (7.1.5); a reason of 123 bytes is echoed and one of 124 makes a 126-byte
+// control frame, which fails with 1002.
+// 7.1.6 is INFORMATIONAL upstream (Autobahn accepts the Close before or after
+// the text): the 262144-byte and "Hello World!" messages that precede the
+// Close are delivered, then the Close.
+// 7.13.1 and 7.13.2 are INFORMATIONAL upstream, which accepts 1000, the code
+// sent or 1002: codes 5000 and 65535 are outside RFC 6455 section 7.4, so
+// the connection fails with 1002.
+// expect: run autobahn_closing() = true
+fn autobahn_closing() -> bool {
+    section("7.")
+}
+
+// Section 9, all 54 cases: messages up to 16 MiB in one frame, 4 MiB messages
+// in fragments of 64 bytes to 4 MiB, 1 MiB frames in reads of 64 to 2048
+// bytes, and 1000 messages in a row, each arrive whole and byte-exact.
+// test-native-only: section 9 moves about 400 MiB through the decoder, past the evaluator's budget.
+// expect: run autobahn_limits_and_performance() = true
+fn autobahn_limits_and_performance() -> bool {
+    section("9.")
+}
