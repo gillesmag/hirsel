@@ -83,13 +83,15 @@ pub(crate) fn run(
     context: Option<&str>,
     argv: &[String],
 ) -> Result<i32, Error> {
-    run_with_output(written, state, context, argv, |tag, body| {
-        if tag != RECORD_TEXT {
-            return Err("the desk helper wrote an unknown record".into());
-        }
-        io::stdout().write_all(body)?;
-        Ok(())
-    })
+    run_with_output(written, state, context, argv, write_text)
+}
+
+fn write_text(tag: u8, body: &[u8]) -> Result<(), Error> {
+    if tag != RECORD_TEXT {
+        return Err("the desk helper wrote an unknown record".into());
+    }
+    io::stdout().write_all(body)?;
+    Ok(())
 }
 
 pub(super) fn run_with_output(
@@ -97,7 +99,7 @@ pub(super) fn run_with_output(
     state: Option<&Path>,
     context: Option<&str>,
     argv: &[String],
-    mut output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
+    output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     let refused = |why: &dyn std::fmt::Display, status: i32| {
         eprintln!("hirsel store: {why}");
@@ -134,8 +136,9 @@ pub(super) fn run_with_output(
     if name.is_empty() {
         return Err("expected group:NAME[@INCARNATION]".into());
     }
-    run_helper(argv, |pin, body| {
-        match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
+    run_helper(
+        argv,
+        |pin, body| match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
             Ok(Answer::Desk(group, answered, reply)) => {
                 if let Host::Context(target, _) = &host
                     && let Err(failure) = target.check_group(&group)
@@ -147,8 +150,9 @@ pub(super) fn run_with_output(
             Ok(Answer::Error(_, detail)) => Err(Stop(format!("refused: {detail}"), 1)),
             Ok(other) => Err(Stop(format!("unexpected reply {other:?}"), 1)),
             Err(stop) => Err(stop),
-        }
-    })
+        },
+        output,
+    )
 }
 
 /// Runs `argv` (a `served-` verb and its arguments) against a live `hirsel dev` session's
@@ -158,15 +162,20 @@ pub(crate) fn run_dev(
     target: crate::launcher::session::DeskTarget,
     argv: &[String],
 ) -> Result<i32, Error> {
-    run_helper(argv, |pin, body| {
-        crate::request::launch::dev::control::desk_exchange(directory, pin, target, &body)
-            .map_err(|(why, code)| Stop(why, code))
-    })
+    run_helper(
+        argv,
+        |pin, body| {
+            crate::request::launch::dev::control::desk_exchange(directory, pin, target, &body)
+                .map_err(|(why, code)| Stop(why, code))
+        },
+        write_text,
+    )
 }
 
 fn run_helper(
     argv: &[String],
     mut exchange: impl FnMut(u64, Vec<u8>) -> Result<(u64, Vec<u8>), Stop>,
+    mut output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     let slot = empty_slot()?;
     let mut child = store_process::desk_command(&slot)?
