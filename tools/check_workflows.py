@@ -220,7 +220,10 @@ def check(root=ROOT):
     for issue in issues:
         print(f'check_workflows: {issue}', file=sys.stderr, flush=True)
     paths = workflows(root)
-    done = subprocess.run([str(actionlint()), '-no-color', *paths], cwd=root) if paths else subprocess.CompletedProcess([], 0)
+    if not paths:
+        print(f'check_workflows: no workflow files found in {WORKFLOWS}', file=sys.stderr, flush=True)
+        return False
+    done = subprocess.run([str(actionlint()), '-no-color', *paths], cwd=root)
     if done.returncode:
         print(f'check_workflows: actionlint {VERSION} refused {WORKFLOWS}', file=sys.stderr, flush=True)
     return not issues and done.returncode == 0

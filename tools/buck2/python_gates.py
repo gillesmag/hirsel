@@ -247,14 +247,23 @@ def python_gates(out, call, Raw, reads, root):
          + ["core/tests/decoder-corpus/{}.json".format(stem)
             for stem in ("json", "jwt", "quic-tls", "qpack", "store-format21")]),
         ("test-store-chaos", "tools/store-chaos/test_harness.py",
-         ["tools/store-chaos/history.py", "tools/store-chaos/log_writes.py",
+         ["tools/store-chaos/history.py", "tools/store-chaos/linux.py", "tools/store-chaos/log_writes.py",
           "tools/store-chaos/recover.py", "tools/store-chaos/relay.py"]),
+        ("test-mac-aggregate", "tools/ci/test_mac_aggregate.py",
+         [".github/workflows/mac-ci.yml", "tools/ci/mac_aggregate.py"]),
         ("test-redteam-ctf", "tools/redteam_ctf/test_oracle.py",
          ["tools/redteam_ctf/ctf.py", "tools/redteam_ctf/oracle.py", "tools/redteam_ctf/stub_host.py",
           "tools/redteam_ctf/challenges/control_benign.hirsel", "tools/redteam_ctf/challenges/mod_truncated.hirsel"]),
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+    out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",
+                           script="tools/doc_constants.py", args=["--self-test"],
+                           data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md", '
+                                    '"core/programs/search/*.hirsel", "core/programs/search/*.md", '
+                                    '"core/programs/vector/*.hirsel", "core/programs/vector/*.md", '
+                                    '"core/programs/doc/*.hirsel", "core/programs/doc/*.md"])'),
+                           needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
                             data=["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:product.py",
@@ -275,6 +284,7 @@ def python_gates(out, call, Raw, reads, root):
     for target, script in [
         ("test-capped", "tools/tests/capped.py"),
         ("test-event-logs", "tools/tests/event_logs.py"),
+        ("test-fmt-checkers", "tools/tests/fmt_checkers.py"),
         ("test-check-file-lengths", "tools/test_check_file_lengths.py"),
         ("test-check-boundaries", "tools/test_check_boundaries.py"),
         ("test-ignored-tests", "tools/tests/ignored_tests.py"),

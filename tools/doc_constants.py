@@ -381,7 +381,7 @@ def self_test():
             target.mkdir(parents=True)
             for file in source.iterdir():
                 if file.suffix in ('.hirsel', '.md'):
-                    shutil.copy2(file, target / file.name)
+                    shutil.copyfile(file, target / file.name)
         clean = list(check(copy))
         if clean:
             print('doc_constants --self-test: the unchanged copy already fails:', *clean,

@@ -146,6 +146,9 @@ def check(root, *, blocking=False):
     paths = spec_paths(root)
     if blocking:
         clean = set((root / CLEAN_LIST).read_text(encoding='utf-8').split())
+        if not clean:
+            print(f'{CLEAN_LIST}: empty blocking spec list', file=sys.stderr)
+            return False
         missing = clean - set(paths)
         for path in sorted(missing):
             print(f'{CLEAN_LIST}: {path} is not a spec file', file=sys.stderr)

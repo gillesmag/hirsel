@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the registry of gated documents, docs/gated-documents.txt.
 
-Each tracked Markdown file with a `hirsel` or untagged fence must be listed, as gated or
+Each tracked or untracked Markdown file with a `hirsel` or untagged fence must be listed, as gated or
 exempt with a reason; docs/spec/*.md and core/std/api/*.md are gated as directories. A
 listed file must exist, and an exempt one must still have such a fence. Each gated file
 must be a Buck input of the fence harness, which reads the same registry for its
@@ -75,11 +75,12 @@ def covered(path, patterns):
 
 def check(root):
     entries = registry(root)
-    tracked = subprocess.run(['git', 'ls-files', '-z', '*.md'], cwd=root, check=True,
-                             capture_output=True, text=True).stdout.split('\0')
+    files = subprocess.run(
+        ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.md'],
+        cwd=root, check=True, capture_output=True, text=True).stdout.split('\0')
     inputs = harness_inputs(root)
-    for path in tracked:
-        if not path or path.startswith(DIRECTORIES) or path in entries:
+    for path in sorted(set(files)):
+        if not path or path.startswith(DIRECTORIES) or path in entries or not (root / path).is_file():
             continue
         if fenced((root / path).read_text(encoding='utf-8')):
             yield f'{path}: has hirsel or untagged fences; list it in {REGISTRY} as gated or exempt'

@@ -664,6 +664,10 @@ def main() -> int:
     if not crates or any(crate not in DEFAULT_CRATES for crate in crates):
         parser.error(f"--crates expects a list drawn from {', '.join(DEFAULT_CRATES)}")
 
+    selected = [s for s in SUITES if s.tool in tools and s.crate in crates]
+    if not selected:
+        parser.error(f"no sanitizer suites match mode={args.mode!r} and crates={','.join(crates)}")
+
     ready, info = check_toolchain(tools)
     if args.check_toolchain:
         print(info if ready else f"missing: {info}")
@@ -672,7 +676,6 @@ def main() -> int:
         print(f"sanitizers deferred: {info}", file=sys.stderr)
         return EX_DEFERRED if args.defer_if_missing else 2
 
-    selected = [s for s in SUITES if s.tool in tools and s.crate in crates]
     results = []
     overall_ok = True
     tmp_root = Path(tempfile.mkdtemp(prefix="hirsel-san-"))
