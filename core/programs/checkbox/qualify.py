@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Run one checkbox law against a fresh loopback endpoint.
+"""Headless perf-board and wire-law helper for the checkbox fixture.
 
-The other modules here load the build and launch helpers from this file."""
+The canonical standalone One Million Checkboxes showcase lives at
+https://github.com/hirsel-lang/checkboxes. Benchmark runners (`bench/awfy/`,
+`bench/multicore/`, `bench/perf-canary/`) and `core/tools/sdk_events.py` load
+the build, SDK generation, and launch helpers from this file."""
 import argparse
 from pathlib import Path
-import shutil
 import socket
 import subprocess
 import sys
@@ -22,12 +24,10 @@ from wire_process import stop_process
 
 PROGRAMS = ROOT / "core/programs"
 
-BROWSER = {"box_click", "browser_ticks"}
 WIRE = {
     "bit_pixels", "toggle_smoke", "toggle_no_rerun", "owner_limit_503",
     "pending_limit_503",
 }
-SDK_MUTANTS = {"resend_new_p", "skip_resubscribe_after_reset", "clear_on_first_batch"}
 SERVER_EDITS = {
     "bit_order_msb": ("main", "1u8 << int.narrow(bit & 7u32)", "128u8 >> int.narrow(bit & 7u32)"),
     "unchecked_u32_arg": ("rules", "if i < 1000000 {", "if true {"),
@@ -35,16 +35,6 @@ SERVER_EDITS = {
                       "    let mut rows = result.unwrap(store.range(tx, h.chunks, Unbounded, Unbounded))\n"
                       "    while let Some(_) = result.unwrap(store.next_in(tx, mut rows)) {}\n"
                       '    runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)'),
-    "no_publish_to_others": ("runner", "        let has_content = next.reset",
-                             "        if list.len(rows) == 0u64 && list.len(next.complete) == 0u64 { next.rows = list.new() }\n"
-                             "        let has_content = next.reset"),
-    # Main projects one durable Release at a time. A Release can still group
-    # several commit keys, which must all appear in an observer's Batch.
-    "drop_row_on_coalesce": ("runner", "    let requested = wire_rows_size(live_rows)",
-                             "    if list.len(live_complete) == 0u64 && list.len(live_rows) > 1u64 && list.len(done) == 0u64 {\n"
-                             "        let _ = list.remove(mut live_rows, 0u64)\n"
-                             "    }\n"
-                             "    let requested = wire_rows_size(live_rows)"),
     "old_owner_limit": ("main", "max_sessions: runner.WIRE_OWNER_LIMIT,",
                         "max_sessions: 1024u64,"),
 }
@@ -52,8 +42,7 @@ SERVER_EDITS = {
 
 def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=None, stdout=None,
           entry="main"):
-    """Build the checkbox server into `work` and make the `data` and `web` directories its
-    hirsel.hcfg grants name. The server resolves them in the directory it starts in."""
+    """Build the checkbox fixture into `work` and create its `data` and `web` grant dirs."""
     for name in ("data", "web"):
         (work / name).mkdir(parents=True, exist_ok=True)
     executable = work / "checkbox"
@@ -66,7 +55,7 @@ def build(compiler, work, libraries=ROOT / "core", *, prefix=(), flags=(), env=N
 
 
 def generate(compiler, executable, work, *, prefix=(), env=None):
-    """Write the SDK where the page imports it and return that directory."""
+    """Write the generated TypeScript SDK under `work/web/sdk/board` and return that directory."""
     sdk = work / "web/sdk/board"
     subprocess.run([
         *prefix, compiler, "sdk", "ts", executable, "--output", sdk, "--set", f"place.n_place={N_PLACE}",
@@ -75,9 +64,9 @@ def generate(compiler, executable, work, *, prefix=(), env=None):
 
 
 def prepare_web(compiler, executable, work):
+    """Generate the SDK and write a minimal same-origin document for headless SDK checks."""
     sdk = generate(compiler, executable, work)
-    for name in ("index.html", "app.js"):
-        shutil.copyfile(PROGRAM / "web" / name, work / "web" / name)
+    (work / "web/index.html").write_text("<!doctype html><title>checkbox fixture</title>\n", encoding="utf-8")
     return sdk
 
 
@@ -119,10 +108,7 @@ MUTANT_CASES = {
     "bit_order_msb": "bit_pixels",
     "unchecked_u32_arg": "toggle_smoke",
     "range_in_board": "toggle_no_rerun",
-    "no_publish_to_others": "browser_ticks",
-    "drop_row_on_coalesce": "converge",
     "old_owner_limit": "owner_limit_503",
-    **dict.fromkeys(SDK_MUTANTS, "converge"),
 }
 
 
@@ -141,8 +127,6 @@ def scratch_libraries(work, case, mutant):
     }
     changed = {}
     if case == "toggle_no_rerun":
-        # Wire-only witness in the scratch server. An empty key cannot be a
-        # data-tree key. Count one marker after each query body returns a Cover.
         original = """    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
         at, prior, rows, old)"""
         marker = """    let answer = (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
@@ -161,7 +145,7 @@ def scratch_libraries(work, case, mutant):
                         {paths[module]: text for module, text in changed.items()})
 
 
-def qualify(compiler, work, case, mutant, clients, toggles, pace, seed):
+def qualify(compiler, work, case, mutant):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -169,14 +153,7 @@ def qualify(compiler, work, case, mutant, clients, toggles, pace, seed):
     origin = f"http://{listen}/"
     executable = build(compiler, work, scratch_libraries(work, case, mutant))
     sdk = prepare_web(compiler, executable, work)
-    if case in BROWSER:
-        law = ["browser-laws.mjs", case, origin]
-    elif case in WIRE:
-        law = ["wire-laws.mjs", case, origin, sdk]
-    else:
-        law = ["converge.mjs", origin, sdk, clients, toggles, pace, seed]
-        if mutant in SDK_MUTANTS:
-            law.append(mutant)
+    law = ["wire-laws.mjs", case, origin, sdk]
     with subprocess.Popen(command(executable, listen, []), cwd=work) as server:
         try:
             wait_for_listener(server, listen)
@@ -190,17 +167,12 @@ def main():
     parser.add_argument("--hirsel", type=Path, required=True)
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--mutant", choices=sorted(MUTANT_CASES))
-    parser.add_argument("--clients", default=64, type=int)
-    parser.add_argument("--toggles", default=1000, type=int)
-    parser.add_argument("--pace", default=10, type=float)
-    parser.add_argument("--seed", default=14059, type=int)
-    parser.add_argument("case", choices=sorted(BROWSER | WIRE | {"converge"}))
+    parser.add_argument("case", choices=sorted(WIRE))
     args = parser.parse_args()
     if args.mutant and args.case != MUTANT_CASES[args.mutant]:
         parser.error(f"{args.mutant} requires {MUTANT_CASES[args.mutant]}")
     with TemporaryDirectory(prefix="checkbox-", dir=args.scratch) as directory:
-        return qualify(args.hirsel.resolve(), Path(directory), args.case, args.mutant,
-                       args.clients, args.toggles, args.pace, args.seed)
+        return qualify(args.hirsel.resolve(), Path(directory), args.case, args.mutant)
 
 
 if __name__ == "__main__":

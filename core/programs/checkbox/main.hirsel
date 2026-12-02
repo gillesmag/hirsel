@@ -1,3 +1,6 @@
+// Minimal headless perf-board and SDK test fixture for the checkbox workload.
+// The canonical standalone One Million Checkboxes showcase lives at
+// https://github.com/hirsel-lang/checkboxes.
 const N_PLACE: u64 = 1048576
 
 type Handles: shareable + send {
@@ -97,9 +100,6 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
         return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(
             "text/html; charset=utf-8")))
-    }
-    if path == b"/app.js" {
-        return Some(std.wsock.Asset(name: "app.js", content_type: "text/javascript; charset=utf-8"))
     }
     None
 }
