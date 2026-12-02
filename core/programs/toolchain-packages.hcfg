@@ -30,7 +30,6 @@ toolchain_v1.Packages(
         "platform",
         "search",
         "mcp",
-        "cli",
         "acme",
         "dns_route53",
         "dns_cloudflare",

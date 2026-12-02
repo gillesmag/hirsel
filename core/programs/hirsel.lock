@@ -26,12 +26,6 @@ source = "member:certs"
 edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
-id = "cli@1"
-version = "1.0.0"
-source = "member:cli"
-edges = ["hirsel.ai/markdown@1", "std@1"]
-
-[[package]]
 id = "coordination@1"
 version = "1.0.0"
 source = "member:coordination"
@@ -108,13 +102,6 @@ id = "hirsel.ai/h2@4"
 version = "4.1.0"
 root = "sha256:bbf14fdc411a7a8e23323dfe9fb83a2794f6dda7efd66c0d4e1f439f31a977fc"
 source = "git:https://github.com/hirsel-lang/h2#07414a3aa4233640c3cd84220f0489bc469e1b22"
-edges = ["std@1"]
-
-[[package]]
-id = "hirsel.ai/markdown@1"
-version = "1.0.0"
-root = "sha256:52760b634e04938ec25978e5a726d4a2b60c98eddb57decc781889a631042d9f"
-source = "git:https://github.com/hirsel-lang/markdown#7fad57d9be0b9326bc8073dd9a51c8775a022529"
 edges = ["std@1"]
 
 [[package]]

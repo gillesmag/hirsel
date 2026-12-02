@@ -359,7 +359,7 @@ fn type_on(master: &OwnedFd, bytes: &[u8]) {
         .unwrap();
 }
 
-// cli@1's Prompts contract, via the real terminal port. The first CR in CRCRLF
+// The prompt contract, via the real terminal port. The first CR in CRCRLF
 // remains part of the line. An empty line and terminal EOF both decline.
 #[test]
 fn cli_prompts_follow_the_terminal_contract() {
