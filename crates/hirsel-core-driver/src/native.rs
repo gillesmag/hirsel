@@ -1153,13 +1153,12 @@ fn link_objects(
         options,
         link_mode,
     )?;
+    // Every link key is bound to the remote builders whose content it used.
+    let bind = |key| crate::store::remote::bind(options, key);
     let link_key = match (&assembly, &slab) {
         (Some(assembly), _) => assembly.key(options)?,
-        (None, Some(line)) => key("hirsel.core-slab.v1", &(build, entry_plan, line))?,
-        (None, None) => crate::store::remote::bind(
-            options,
-            key("hirsel.core-executable.v11", &(build, entry_plan))?,
-        ),
+        (None, Some(line)) => bind(key("hirsel.core-slab.v1", &(build, entry_plan, line))?),
+        (None, None) => bind(key("hirsel.core-executable.v11", &(build, entry_plan))?),
     };
     let slot_key = options.slot_key(link_key)?;
     let already_missed = assembly.as_ref().and_then(|a| a.early_miss) == Some(slot_key);

@@ -674,3 +674,6 @@ fn remote_request_pool_keeps_every_blob_under_its_own_name() {
     );
     assert!(wall[1] * 4 < wall[0], "{wall:?}");
 }
+
+#[path = "disk_frames/remote_trust.rs"]
+mod remote_trust;

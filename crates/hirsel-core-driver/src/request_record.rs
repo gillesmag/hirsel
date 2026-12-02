@@ -32,6 +32,9 @@ pub struct Request {
     cas: PathBuf,
     native: bool,
     workers: Option<u32>,
+    /// The build's remote session, which a recorded value's remote basis is
+    /// checked against: none for a check, or a request with no remote.
+    remote: Option<Arc<crate::store::remote::Remote>>,
 }
 /// The memory limits a request runs under.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -69,23 +72,36 @@ impl Request {
                     &options.runtime,
                 )?;
                 options.observed = Some(Arc::new(observed));
-                Some((options.cas.clone(), native_tuple(options)?))
+                Some((
+                    options.cas.clone(),
+                    native_tuple(options)?,
+                    options.remote.clone(),
+                ))
             }
             None => None,
         };
+        let (cas, tuple, remote) = match native {
+            Some((cas, tuple, remote)) => (Some(cas), Some(tuple), remote),
+            None => (None, None, None),
+        };
         Ok(Self {
-            tuple: encode(&(command, variant, native.as_ref().map(|(_, tuple)| tuple)))?,
-            native: native.is_some(),
+            tuple: encode(&(command, variant, tuple.as_ref()))?,
+            native: cas.is_some(),
             workers,
-            cas: native.map_or_else(crate::store::collect::user, |(cas, _)| Ok(cas))?,
+            cas: cas.map_or_else(crate::store::collect::user, Ok)?,
+            remote,
         })
     }
     /// The content store the record lives in.
     pub fn cas(&self) -> &Path {
         &self.cas
     }
+    /// The remote session the request reads, whose basis a value records.
+    pub fn remote(&self) -> Option<&crate::store::remote::Remote> {
+        self.remote.as_deref()
+    }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v5", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v6", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -138,7 +154,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // never recorded (`Request` is not made for one).
         logical_charge_report: _,
         observed,
-        // The link key incorporates any remote builders whose objects it used.
+        // The link key incorporates any remote builders whose objects it
+        // used, and the value records them: `lookup` serves it only while the
+        // request's session still trusts each one.
         remote: _,
     } = options;
     // The toolchain image holds the link recipe's identity and the runtime
@@ -286,6 +304,8 @@ pub struct Value {
     resources: Vec<ResourceRow>,
     reach: Option<Reach>,
     native: Option<Native>,
+    /// The remote builders and checkers the answer rests on.
+    remote: crate::store::remote::Basis,
 }
 /// A request the record answers: its value, the current names of the
 /// request's files, and a build's executable bytes, already checked.
@@ -306,6 +326,9 @@ pub(crate) enum Miss {
     Limits,
     /// Its executable's link slot is evicted or damaged.
     Executable,
+    /// It rests on a remote key this request does not trust: withdrawn, or
+    /// skipped by an `--offline` or `--frozen` request.
+    Withdrawn,
 }
 impl Miss {
     pub(crate) fn stage(self) -> &'static str {
@@ -313,6 +336,7 @@ impl Miss {
             Self::Absent => "request record/miss",
             Self::Limits => "request record/miss: limits",
             Self::Executable => "request record/miss: executable",
+            Self::Withdrawn => "request record/miss: withdrawn remote",
         }
     }
 }
@@ -327,6 +351,9 @@ pub(crate) fn lookup(
     };
     if !Limits::current().cover(value.limits) {
         return Ok(Err(Miss::Limits));
+    }
+    if !crate::store::remote::trusts(request.remote(), &value.remote) {
+        return Ok(Err(Miss::Withdrawn));
     }
     let executable = match &value.native {
         None => None,
@@ -345,9 +372,16 @@ pub(crate) fn lookup(
         executable,
     }))
 }
-/// Publish `value` under `key` by one atomic rename.
-pub fn publish(cas: &Path, key: ContentHash, value: &Value) -> io::Result<()> {
-    Store::cas(cas)?.put_keyed(key, &encode(value)?)
+/// Publish `value` under `key` by one atomic rename, resting on every remote
+/// key `remote`, the request's session, used.
+pub fn publish(
+    cas: &Path,
+    remote: Option<&crate::store::remote::Remote>,
+    key: ContentHash,
+    mut value: Value,
+) -> io::Result<()> {
+    value.remote = remote.map(|remote| remote.basis()).unwrap_or_default();
+    Store::cas(cas)?.put_keyed(key, &encode(&value)?)
 }
 
 /// The name a site's file is rendered with: its manifest-relative name, or
@@ -493,6 +527,7 @@ impl Value {
                     .collect(),
             }),
             native: None,
+            remote: Default::default(),
         };
         Some(value.with_native(answer.native))
     }

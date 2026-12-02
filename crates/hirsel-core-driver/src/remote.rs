@@ -238,8 +238,8 @@ pub struct Remote {
     /// The HTTP client; an offline request's `file://` endpoint has none.
     agent: Option<ureq::Agent>,
     policy: Policy,
-    /// The builders whose records this session used.
-    used: Mutex<BTreeSet<ContentHash>>,
+    /// The builders and checkers whose records this session used.
+    used: Mutex<Basis>,
     slots: Arc<Slots>,
     /// False once the remote refused a write as unauthorized.
     writes: AtomicBool,
@@ -279,7 +279,7 @@ pub(crate) fn for_build(options: &crate::native::NativeOptions) -> Option<Arc<Re
 /// over content it did not produce.
 pub(crate) fn bind(options: &crate::native::NativeOptions, key: ContentHash) -> ContentHash {
     let used = match options.remote.as_ref() {
-        Some(remote) => remote.used.lock().unwrap().clone(),
+        Some(remote) => remote.basis().ids(),
         None => return key,
     };
     if used.is_empty() {
@@ -325,6 +325,42 @@ pub(crate) fn publish(
     Ok(bare)
 }
 
+/// The remote keys a result rests on: the `trusted` builders whose records
+/// it used and the `trusted_checkers` whose package images it used. A local
+/// result is served only while every one is still listed in its own list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Basis {
+    builders: BTreeSet<ContentHash>,
+    checkers: BTreeSet<ContentHash>,
+}
+
+impl Basis {
+    pub fn is_empty(&self) -> bool {
+        self.builders.is_empty() && self.checkers.is_empty()
+    }
+    /// Every key, in order, as a link key is bound over them.
+    fn ids(&self) -> BTreeSet<ContentHash> {
+        self.builders.union(&self.checkers).copied().collect()
+    }
+}
+
+/// Whether `session` still trusts every key `basis` rests on: an empty basis
+/// rests on nothing; any other needs a session that lists each builder in
+/// `trusted` and each checker in `trusted_checkers`. With no session (none
+/// configured, or an `--offline` request skipping an HTTP endpoint) nothing
+/// remote is trusted.
+pub(crate) fn trusts(session: Option<&Remote>, basis: &Basis) -> bool {
+    if basis.is_empty() {
+        return true;
+    }
+    let Some(remote) = session else {
+        return false;
+    };
+    let listed = |list: &[Builder], id: &ContentHash| list.iter().any(|b| b.id == *id);
+    basis.builders.iter().all(|id| listed(&remote.trusted, id))
+        && basis.checkers.iter().all(|id| listed(&remote.checkers, id))
+}
+
 fn public_key(hex: &str) -> Result<[u8; 32], String> {
     let bad = || format!("trusted key `{hex}` is not 64 hex digits");
     if hex.len() != 64 {
@@ -352,6 +388,11 @@ impl Drop for Remote {
 }
 
 impl Remote {
+    /// The keys this session's results rest on so far.
+    pub(crate) fn basis(&self) -> Basis {
+        self.used.lock().unwrap().clone()
+    }
+
     /// The remote `config` describes, or none when it would read nothing
     /// and write nothing.
     pub(crate) fn new(
@@ -411,7 +452,7 @@ impl Remote {
             signer: signer.clone(),
             agent: agent.clone(),
             policy,
-            used: Mutex::new(BTreeSet::new()),
+            used: Mutex::new(Basis::default()),
             slots: Arc::clone(&slots),
             writes: AtomicBool::new(true),
             sent: Mutex::new(HashSet::new()),
@@ -495,7 +536,7 @@ impl Remote {
                 if !self.blobs(store, &signed)? {
                     return Ok(None);
                 }
-                self.used.lock().unwrap().insert(builder.id);
+                self.used.lock().unwrap().builders.insert(builder.id);
                 Ok(Some(signed))
             },
         )
@@ -584,6 +625,7 @@ impl Remote {
                 ContentHash::of_parts("hirsel.remote-side.v1", [&builder.id.0[..], &key.0[..]]);
             let side = cache.side(name)?.origin(builder.id);
             if side.get(key)?.is_some() {
+                self.used.lock().unwrap().builders.insert(builder.id);
                 return Ok(Some(side));
             }
             sides.push(side);
@@ -603,7 +645,7 @@ impl Remote {
                 if !self.blobs(side, &signed)? {
                     return Ok(None);
                 }
-                self.used.lock().unwrap().insert(builder.id);
+                self.used.lock().unwrap().builders.insert(builder.id);
                 Ok(unpack(side, &signed)?.then(|| side.clone()))
             },
         )

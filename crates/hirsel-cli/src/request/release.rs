@@ -121,7 +121,12 @@ impl Report {
                 },
             );
             if let Some((key, value)) = self.record.take() {
-                request_record::publish(&options.cas, key, &value.with_native(Some(build)))?;
+                request_record::publish(
+                    &options.cas,
+                    options.remote.as_deref(),
+                    key,
+                    value.with_native(Some(build)),
+                )?;
                 meter.finish("request record/publish");
             }
         }

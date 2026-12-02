@@ -802,7 +802,10 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
 - Received records never enter `keys/`. The launcher and the runner host open no
   remote, so they reuse only mappings this host produced, and an executable
   linked over received content is stored under a link key apart from one
-  linked over none.
+  linked over none. A recorded request answer names the builders and checkers
+  whose records it rests on and is reused only while the request trusts every
+  one of them. Withdrawing a key, or an `--offline` or `--frozen` request that
+  skips the HTTP endpoint, makes the request build again.
 - A transport failure or a 5xx answer pauses requests to that remote for [`host.remote.down_s`](../launch-settings.md#host-remote-down-s);
   no other answer does. A missing name stays cached for [`host.remote.missing_s`](../launch-settings.md#host-remote-missing-s),
   in a bounded cache that drops expired and then oldest names.

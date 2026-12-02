@@ -1117,7 +1117,7 @@ fn run_compiler_request(
             },
         )
     {
-        hirsel_core_driver::request_record::publish(record.cas(), key, &value)?;
+        hirsel_core_driver::request_record::publish(record.cas(), record.remote(), key, value)?;
         meter.finish("request record/publish");
     }
     finish(

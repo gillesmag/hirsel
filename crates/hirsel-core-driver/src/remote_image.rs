@@ -113,7 +113,7 @@ impl Remote {
     /// Record that this session's results rest on `builders`' images, so a
     /// link over them is keyed apart ([`bind`]).
     pub(crate) fn rests_on(&self, builders: &[ContentHash]) {
-        self.used.lock().unwrap().extend(builders.iter().copied());
+        (self.used.lock().unwrap().checkers).extend(builders.iter().copied());
     }
 
     /// Upload the package image this host's checker produced at `image`,
