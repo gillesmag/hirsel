@@ -14,8 +14,8 @@ checking that package's closure as for any package; the tool writes the bound ma
 `hirsel lock` records the pin in its workspace lock. Then the tool resolves every pin of the
 in-tree manifests in one scratch cohort, fetching through CACHE what
 HIRSEL does not vendor already, and replaces core/vendor with `hirsel vendor`'s store of that
-cohort. HIRSEL must be a compiler that runs without the new pins: an installed release, or one
-built before the pin changed. The vendored store holds library entries only: a commit record
+cohort. HIRSEL must support `lock` and `fetch` with `--libraries` and run without the new pins.
+The vendored store holds library entries only: a commit record
 names where a copy came from, and the toolchain trusts the copy by its root alone."""
 
 import argparse
@@ -119,13 +119,13 @@ def main(argv):
             shutil.copytree(PROGRAMS / package, alone)
             run([compiler, "add", *source, *store], cwd=alone)
             shutil.copyfile(alone / "hirsel.hcfg", PROGRAMS / package / "hirsel.hcfg")
-            run([compiler, "lock", PROGRAMS / package, *store])
+            run([compiler, "lock", PROGRAMS / package, "--libraries", ROOT / "core", *store])
         pinned = pins(compiler)
         if not pinned:
             shutil.rmtree(VENDOR, ignore_errors=True)
             return
         for workspace in (PROGRAMS, REGISTRY, DOC_CANARY):
-            run([compiler, "fetch", workspace, "--locked", *store])
+            run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
         work = scratch / "cohort"
         cohort(work, pinned)
         run([compiler, "lock", ".", *store], cwd=work)

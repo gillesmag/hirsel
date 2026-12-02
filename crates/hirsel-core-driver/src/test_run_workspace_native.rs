@@ -1,4 +1,126 @@
 #[test]
+fn published_toolchain_edge_unifies_with_trusted_workspace_member() {
+    use hirsel_pkg::package_content::{Binding, Content, Id, Library, PackageArchive, Source};
+    use std::collections::BTreeMap;
+
+    let law = PackageLaw::new();
+    let jwtbind = Id {
+        name: "jwtbind".into(),
+        major: 1,
+    };
+    let content = Content {
+        id: Id {
+            name: "fixture.test/mcp".into(),
+            major: 1,
+        },
+        version: hirsel_pkg::package_manifest::name::Version::parse("1.0.0").unwrap(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::new(0, 4, 4),
+        bindings: BTreeMap::from([("jwtbind".into(), (jwtbind, Binding::Toolchain))]),
+        files: BTreeMap::from([(
+            "mcp.hirsel".into(),
+            Source {
+                module: vec!["mcp".into()],
+                bytes: "pub fn proof() -> u64 { jwtbind.api.proof() }\n".into(),
+            },
+        )]),
+        foreign: BTreeMap::new(),
+    };
+    let (root, encoded) = content.inventory().unwrap().encode().unwrap();
+    let archive = PackageArchive::encode(
+        root,
+        &BTreeMap::from([(
+            root,
+            Library {
+                content,
+                encoded: encoded.into(),
+            },
+        )]),
+    )
+    .unwrap();
+    law.write("core/programs/mcp.hpkg", archive);
+    law.write(
+        "core/programs/hirsel.hcfg",
+        r#"pkg_v1.Workspace(members: ["app", "jwtbind"])"#,
+    );
+    law.write(
+        "core/programs/jwtbind/hirsel.hcfg",
+        r#"pkg_v1.Package(name: "jwtbind", version: "1.0.0", charge: ChargeV1,
+            sources: [("api.hirsel", "api")], dependencies: [])"#,
+    );
+    law.write(
+        "core/programs/jwtbind/api.hirsel",
+        "pub fn proof() -> u64 { 271u64 }\n",
+    );
+    law.manifest(
+        "core/programs/app",
+        "fixture.test/app",
+        "1.0.0",
+        &format!(
+            r#"sources: [("main.hirsel", "main")], dependencies: [
+                ("jwtbind", Path(package: "jwtbind", major: 1, path: "../jwtbind", authority: [])),
+                ("mcp", Published(package: "fixture.test/mcp", major: 1, root: "{root}",
+                    locator: Archive("../mcp.hpkg"), authority: [])),
+            ], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [], runs: [])),"#
+        ),
+    );
+    law.write(
+        "core/programs/app/main.hirsel",
+        r#"
+pub fn main() -> Result[(), ()] {
+    if jwtbind.api.proof() == 271u64 && mcp.proof() == 271u64 { Ok(()) } else { Error(()) }
+}
+
+@test
+fn same_member() -> Result[(), ()] { main() }
+"#,
+    );
+    let app = "core/programs/app";
+    PackageLaw::refuse(
+        law.run(&["check", app]),
+        "jwtbind@1 is bound both to the toolchain and to a member or published library",
+    );
+    std::os::unix::fs::symlink(law.libraries.join("core"), law.path("core/core")).unwrap();
+    PackageLaw::pass(law.run(&["lock", "core/programs", "--libraries", "core"]));
+    PackageLaw::pass(law.run(&["fetch", app, "--libraries", "core", "--frozen"]));
+    PackageLaw::pass(law.run(&[
+        "vendor",
+        "core/programs",
+        "--libraries",
+        "core",
+        "--output",
+        "vendor",
+    ]));
+    PackageLaw::pass(law.with_store(
+        &["check", app, "--libraries", "core", "--frozen"],
+        "core/programs/vendor",
+    ));
+    let row = package_test_row(
+        law.run(&[
+            "test",
+            app,
+            "--libraries",
+            "core",
+            "--frozen",
+            "--json",
+            "--exact",
+            "fixture.test/app@1/main/same_member",
+        ]),
+        0,
+    );
+    assert_eq!(row["source"], "executed");
+    assert_eq!(row["passed"], true);
+    PackageLaw::pass(law.run(&[
+        "pack",
+        app,
+        "--libraries",
+        "core",
+        "--frozen",
+        "--output",
+        "app.hpkg",
+    ]));
+}
+
+#[test]
 fn package_run_uses_explicit_checkout_std_source() {
     let mut law = PackageLaw::new();
     law.write(
@@ -751,6 +873,7 @@ fn package_foreign_sources_are_marked_in_both_origins() {
 
     let member = hirsel_pkg::package_resolve::open_directory(
         &law.path("native"),
+        None,
         crate::installation::installed_packages,
     )
     .unwrap();
@@ -804,6 +927,7 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     let checked = || {
         hirsel_pkg::package_resolve::open_directory(
             &law.path("math"),
+            None,
             crate::installation::installed_packages,
         )
         .unwrap()

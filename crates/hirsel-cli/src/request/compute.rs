@@ -204,10 +204,13 @@ fn prepare(
     ),
     Error,
 > {
+    if source && libraries.is_none() {
+        libraries = Some("core".into());
+    }
     let (mut app, pending_lock) = if let Some(workspace) = workspace {
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
-            workspace,
+            workspace.with_library_root(libraries.as_deref()),
             PackageStore::with_transport(packages, mode.transport())?,
             mode.offline,
         )?;
@@ -226,9 +229,6 @@ fn prepare(
     app.program_grants("build", &mut grants)?;
     if !grants.is_empty() || app.launch.recording == Some(true) {
         return Err("compute forbids launch grants and recording".into());
-    }
-    if source && libraries.is_none() {
-        libraries = Some("core".into());
     }
     let package = app.package.package.clone();
     // The package declares the profile. An omitted field takes its schema default.

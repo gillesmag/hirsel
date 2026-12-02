@@ -119,10 +119,15 @@ pub(super) fn run(
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let dir = Path::new(invocation.positional.as_deref().unwrap_or("."));
     let offline = mode.offline;
+    let libraries = invocation.options.iter().find_map(|option| match option {
+        Opt::Libraries(root) => Some(Path::new(root)),
+        _ => None,
+    });
     if invocation.command.name == "pack" {
         let output = output.ok_or("pack requires --output FILE")?;
         let workspace = Workspace::discover_pack(dir)?
-            .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
+            .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?
+            .with_library_root(libraries);
         let selected = workspace.selected()?.clone();
         let mut resolution = Resolution::resolve_pack(workspace, store, offline, &selected)?;
         let lock = Lock::compare(&resolution, mode)?;
@@ -188,7 +193,8 @@ pub(super) fn run(
         }
     } else {
         let workspace = Workspace::discover_for(dir, false)?
-            .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
+            .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?
+            .with_library_root(libraries);
         let resolution = Resolution::resolve(workspace, store, offline)?;
         Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
     }

@@ -62,12 +62,12 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
     )
     .unwrap();
     let runner = |store: &Path| {
-        let mut opened = hirsel_pkg::package_resolve::open_directory(
+        let opened = hirsel_pkg::package_resolve::open_directory(
             &programs.join("runner"),
+            Some(staged.path()),
             crate::installation::installed_packages,
         )
         .unwrap();
-        opened.trust_library_root(staged.path());
         let mut request = CheckRequest::from_app(opened, Some(&core), store).unwrap();
         request.entry = None;
         request

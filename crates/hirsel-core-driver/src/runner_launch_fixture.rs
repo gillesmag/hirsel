@@ -22,12 +22,12 @@ fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequ
     let mut request =
         CheckRequest::libraries(&root.join("core"), &directory.join("store")).unwrap();
     // Bind only the store and runner members exercised by the launch fixture.
-    let mut store = hirsel_pkg::package_resolve::open_directory(
+    let store = hirsel_pkg::package_resolve::open_directory(
         &root.join("core/programs/store"),
+        Some(&root.join("core")),
         crate::installation::installed_packages,
     )
     .unwrap();
-    store.trust_library_root(&root.join("core")); // Installed Store, as the driver binds it.
     let store = store.package;
     let directory = root.join("core/programs/runner");
     hirsel_core_eval::validate::install();
@@ -248,7 +248,7 @@ fn admission_derives_serving_placement_from_the_checked_root() {
         std::fs::write(path.join("hirsel.hcfg"), format!(
             r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#
         )).unwrap();
-        let mut app = hirsel_pkg::package_resolve::open_directory(&path, || Ok(None))
+        let mut app = hirsel_pkg::package_resolve::open_directory(&path, None, || Ok(None))
             .unwrap()
             .package;
         app.dependencies
@@ -407,11 +407,11 @@ fn crash_request(directory: &Path) -> CheckRequest {
             std::fs::write(destination, std::fs::read(original.join(file)).unwrap()).unwrap();
         }
     }
-    let mut app = hirsel_pkg::package_resolve::open_directory(
+    let app = hirsel_pkg::package_resolve::open_directory(
         &staged.join("store-crash"),
+        Some(directory),
         crate::installation::installed_packages,
     )
     .unwrap();
-    app.trust_library_root(directory);
     CheckRequest::from_app(app, Some(&core), &directory.join("store")).unwrap()
 }

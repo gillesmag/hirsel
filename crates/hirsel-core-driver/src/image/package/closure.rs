@@ -118,6 +118,9 @@ impl Images<'_> {
         let mut rests = BTreeSet::new();
         for (alias, child) in &bindings(&manifest) {
             if self.imaged(child).is_none() {
+                if !self.toolchain.directory()?.stamps.contains_key(child) {
+                    return Ok(false);
+                }
                 continue;
             }
             if !self.image(child, meter)? {
@@ -236,9 +239,9 @@ impl Images<'_> {
 /// `remote`, a build or test request's, does it read or produce an image
 /// resting on a received one: every other caller uses only images this host
 /// checked or its toolchain shipped. The reply is the number of source files
-/// checked to produce the images that missed. `None` leaves the request as
-/// it was: a refused package has no image, and the request reports the
-/// refusal from source.
+/// checked to produce the images that missed. A refused package or a package
+/// with a source dependency outside the toolchain image leaves the request
+/// to be checked from source.
 pub fn use_package_images(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: &mut CheckRequest,

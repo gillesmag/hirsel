@@ -162,6 +162,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         .unwrap();
         let mut package = hirsel_pkg::package_resolve::open_directory(
             &directory,
+            None,
             hirsel_core_driver::installation::installed_packages,
         )
         .unwrap();
@@ -663,14 +664,15 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
 "#,
     )
     .unwrap();
-    let mut store = hirsel_pkg::package_resolve::open_directory(
+    let store = hirsel_pkg::package_resolve::open_directory(
         &libraries.join("programs/store"),
+        Some(libraries),
         hirsel_core_driver::installation::installed_packages,
     )
     .unwrap();
-    store.trust_library_root(libraries);
     let mut app = hirsel_pkg::package_resolve::open_directory(
         &probe,
+        None,
         hirsel_core_driver::installation::installed_packages,
     )
     .unwrap();

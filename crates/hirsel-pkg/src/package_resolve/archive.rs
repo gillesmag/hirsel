@@ -12,8 +12,7 @@ pub(super) fn assemble(
     let head = member_root(members, encoded, id)?;
     let reached = archive_entries(published, encoded, libraries, head)?;
     let bytes = Bytes::from(PackageArchive::encode(head, &reached)?);
-    let toolchain = crate::package_manifest::name::identifier(&id.name);
-    let decoded = PackageArchive::decode_as(bytes.clone(), toolchain)?;
+    let decoded = PackageArchive::decode_as(bytes.clone(), members[id].toolchain)?;
     Ok((bytes, decoded))
 }
 

@@ -91,12 +91,14 @@ pub(crate) fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
     let mut output = None;
     let mut archive = None;
     let mut store = None;
+    let mut libraries = None;
     let mut json = false;
     for option in request.options {
         match option {
             VendorOption::Output(path) => output = Some(path),
             VendorOption::VendorArchive(path) => archive = Some(path),
             VendorOption::PackageStore(path) => store = Some(path),
+            VendorOption::Libraries(path) => libraries = Some(path),
             VendorOption::Json => json = true,
         }
     }
@@ -123,7 +125,8 @@ pub(crate) fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
         ),
         _ => {
             let workspace = Workspace::discover_for(directory, false)?
-                .ok_or_else(|| format!("{} has no workspace manifest", directory.display()))?;
+                .ok_or_else(|| format!("{} has no workspace manifest", directory.display()))?
+                .with_library_root(libraries.as_deref().map(Path::new));
             let store =
                 PackageStore::with_transport(store.map(Into::into), Mode::FROZEN.transport())?;
             let resolution = Resolution::resolve(workspace, store, true)?;

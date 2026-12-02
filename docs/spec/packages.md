@@ -334,6 +334,9 @@ refusal stops it:
    fixed by the manifests alone, and this step only checks it.
    - Toolchain packages bind to the toolchain. A toolchain package's published binding is an
      exact edge to the root the toolchain pins.
+     In a toolchain source workspace, a published pin's `Toolchain(X@1)` edge binds to
+     the matching bare-named member supplied by the invoker's library root. The closure
+     uses that member's own bindings.
    - A member binds to the member. Each published edge to its identity must accept the
      member's root (section 6) as an edge accepts a selected root, below.
    - An identity in `selections` binds to the selected root, and every edge to it must
@@ -416,8 +419,9 @@ bindings, each published root and each member's image stamp (§10). Ignore an
 unsuitable implicit image. For an explicit one, refuse with
 `hirsel: --image <path> does not hold exactly this request's packages`.
 This rule governs the toolchain image and an explicit `--image`. A published
-dependency outside that set is supplied by its own package image, selected by
-key (§10).
+dependency outside that set uses its own package image, selected by key (§10),
+when its dependencies are available as images. If its closure reaches a source
+member outside the toolchain image, check the request from source.
 
 ## 6. Publishing a library
 

@@ -49,12 +49,15 @@ pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
 }
 
 /// The toolchain packages, other than std, that `bound` reaches through toolchain bindings,
-/// `bound` included.
-pub fn toolchain_closure<'a>(bound: impl IntoIterator<Item = &'a Id>) -> BTreeSet<Id> {
+/// `bound` included. Stop at identities the workspace supplies from source.
+pub(crate) fn toolchain_closure<'a>(
+    bound: impl IntoIterator<Item = &'a Id>,
+    source_member: impl Fn(&Id) -> bool,
+) -> BTreeSet<Id> {
     let mut closure = BTreeSet::new();
     let mut pending: Vec<Id> = bound.into_iter().cloned().collect();
     while let Some(id) = pending.pop() {
-        if id.name == "std" || !closure.insert(id.clone()) {
+        if id.name == "std" || source_member(&id) || !closure.insert(id.clone()) {
             continue;
         }
         if let Some(bindings) = toolchain_bindings(&id) {
@@ -106,7 +109,7 @@ pub fn toolchain_supply(
 ) -> Result<(BTreeSet<Id>, BTreeMap<Root, Library>), String> {
     let mut pinned = BTreeMap::new();
     loop {
-        let toolchain = toolchain_closure(&bound);
+        let toolchain = toolchain_closure(&bound, |_| false);
         let mut pending: Vec<Root> = toolchain_pins(&toolchain)
             .into_iter()
             .map(|(_, root)| root)

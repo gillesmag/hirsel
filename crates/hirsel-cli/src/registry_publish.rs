@@ -108,7 +108,8 @@ pub(crate) fn run(
     let dir = Path::new(request.positional.as_deref().unwrap_or("."));
     let workspace = Workspace::discover_for(dir, !options.workspace)
         .map_err(|error| Refusal::refused("check-failed", error))?
-        .ok_or_else(|| Refusal::usage(format!("{} has no workspace manifest", dir.display())))?;
+        .ok_or_else(|| Refusal::usage(format!("{} has no workspace manifest", dir.display())))?
+        .with_library_root(options.libraries.as_deref().map(Path::new));
     let order = plan::order(&workspace, options.workspace).map_err(check_refusal)?;
     let scratch = (options.dry_run || options.no_recovery && !options.yes)
         .then(tempfile::tempdir)

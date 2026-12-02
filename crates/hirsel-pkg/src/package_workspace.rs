@@ -24,6 +24,8 @@ use cache::{Layout, MemberPlan, Trace};
 
 pub struct Member {
     pub directory: PathBuf,
+    pub(crate) directory_id: Option<FileId>,
+    pub(crate) toolchain: bool,
     pub manifest_path: PathBuf,
     pub package: Package,
     pub edges: BTreeMap<Id, Edge>,
@@ -254,6 +256,26 @@ fn discover(
 }
 
 impl Workspace {
+    /// Use the invoker's library root to identify source members supplied by the
+    /// toolchain. Match the directory captured during discovery, including when
+    /// the selected library root supplies a member through a symlink.
+    pub fn with_library_root(mut self, root: Option<&Path>) -> Self {
+        let held: BTreeSet<_> = root
+            .and_then(|root| std::fs::read_dir(root.join("programs")).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let directory = open_directory(&entry.ok()?.path()).ok()?;
+                identity(&directory).ok()
+            })
+            .collect();
+        for (id, member) in &mut self.members {
+            member.toolchain = member.directory_id.is_some_and(|id| held.contains(&id))
+                && crate::package_content::toolchain_major(&id.name) == Some(id.major);
+        }
+        self
+    }
+
     pub fn discover(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_for(dir, true)
     }
@@ -683,6 +705,7 @@ impl Workspace {
         let mut members = BTreeMap::new();
         let mut plans = BTreeMap::new();
         for (id, (dir, directory, manifest_path, package)) in drafts {
+            let directory_id = identity(&dir)?;
             let (content, tests, refusal_cases) =
                 capture_member(&dir, &manifest_path, &package, &mut inputs)?;
             if packed_members.contains(&id) {
@@ -692,6 +715,8 @@ impl Workspace {
             let (aliases, ceilings) = policies.remove(&id).unwrap();
             let member = Member {
                 directory,
+                directory_id: Some(directory_id),
+                toolchain: false,
                 manifest_path,
                 package,
                 edges,
@@ -702,7 +727,7 @@ impl Workspace {
                 refusal_cases,
             };
             if cache.is_some() {
-                plans.insert(id.clone(), MemberPlan::new(identity(&dir)?, &member));
+                plans.insert(id.clone(), MemberPlan::new(directory_id, &member));
             }
             members.insert(id, member);
         }

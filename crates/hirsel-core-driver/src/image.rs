@@ -90,6 +90,7 @@ impl CheckRequest {
         let mut request = Self::from_app(
             hirsel_pkg::package_resolve::open_directory(
                 dir,
+                None,
                 crate::installation::installed_packages,
             )?,
             None,

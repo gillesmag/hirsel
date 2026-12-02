@@ -219,7 +219,7 @@ fn foreign_place(libraries: &Path, dir: &Path, installed: &Path, runtime: &Path)
 }"#,
     )
     .unwrap();
-    let app = hirsel_pkg::package_resolve::open_directory(&app, || Ok(None)).unwrap();
+    let app = hirsel_pkg::package_resolve::open_directory(&app, None, || Ok(None)).unwrap();
     let mut app_package = app.package;
     app_package.dependencies.push(crate::package("runner"));
     let mut request = crate::CheckRequest::libraries(libraries, &dir.join("store")).unwrap();

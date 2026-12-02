@@ -86,6 +86,7 @@ impl CheckRequest {
         Self::from_app(
             hirsel_pkg::package_resolve::open_directory(
                 dir,
+                Some(libraries),
                 crate::installation::installed_packages,
             )?,
             Some(libraries),
@@ -94,13 +95,10 @@ impl CheckRequest {
     }
 
     pub fn from_app(
-        mut app: hirsel_pkg::package_dir::PackageDir,
+        app: hirsel_pkg::package_dir::PackageDir,
         libraries: Option<&Path>,
         store: &Path,
     ) -> io::Result<Self> {
-        if let Some(root) = libraries {
-            app.trust_library_root(root);
-        }
         let mut packages = Self::library_packages(libraries, app.needs_std())?;
         packages.extend(app.dependencies);
         packages.push(app.package);

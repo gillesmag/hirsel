@@ -283,13 +283,12 @@ mod tests {
             .file_name()
             .is_some_and(|file| file == hirsel_pkg::package_dir::MANIFEST)
         {
-            let mut directory = hirsel_pkg::package_resolve::open_directory(
+            let directory = hirsel_pkg::package_resolve::open_directory(
                 path.parent().unwrap(),
+                Some(&root.join("core")),
                 crate::installation::installed_packages,
             )
             .unwrap();
-            // The installed library root supplies its programs as the driver does.
-            directory.trust_library_root(&root.join("core"));
             assert_eq!(directory.package.package.name, name);
             return vec![directory.package];
         }

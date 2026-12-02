@@ -30,7 +30,7 @@ pub type Fetch<'a> = dyn FnMut(FetchRequest<'_>) -> Result<Libraries, Failure> +
 pub struct Resolution {
     pub workspace: Workspace,
     pub libraries: Libraries,
-    /// The toolchain packages other than std that the workspace's closure binds.
+    /// The installed toolchain packages other than std that the workspace's closure binds.
     pub toolchain: BTreeSet<Id>,
     pub published: BTreeMap<Id, Root>,
     pub store: PackageStore,
@@ -42,7 +42,7 @@ pub struct Resolution {
 enum Node {
     Member(Id),
     Published(Id, Root),
-    /// A toolchain package: its bindings are the toolchain's, and a published one among them
+    /// An installed toolchain package: its bindings are the toolchain's, and a published one among them
     /// is pinned (section 5).
     Toolchain(Id),
 }
@@ -90,7 +90,7 @@ impl Graph<'_> {
                 .edges
                 .iter()
                 .map(|(id, edge)| match edge {
-                    Edge::Toolchain => Node::Toolchain(id.clone()),
+                    Edge::Toolchain => self.bound(id.clone(), None),
                     Edge::Member => Node::Member(id.clone()),
                     Edge::Published(root, _) => self.destination(id, *root),
                 })
@@ -109,10 +109,16 @@ impl Graph<'_> {
         }
     }
 
-    /// A published package's or toolchain package's edge: to the toolchain without a root.
+    fn toolchain_member(&self, id: &Id) -> bool {
+        self.members.get(id).is_some_and(|member| member.toolchain)
+    }
+
+    /// A binding without a root uses the workspace source when the invoker's
+    /// library root supplies that identity.
     fn bound(&self, id: Id, root: Option<Root>) -> Node {
         match root {
             Some(root) => self.destination(&id, root),
+            None if self.toolchain_member(&id) => Node::Member(id),
             None => Node::Toolchain(id),
         }
     }
@@ -279,7 +285,8 @@ fn acquire(
         let mut pending = Vec::new();
         let mut seen = BTreeSet::new();
         let mut opened = false;
-        let reached: BTreeSet<_> = incoming(graph.members, &libraries)
+        let toolchain = toolchain_bound(graph, &libraries);
+        let reached: BTreeSet<_> = incoming(graph.members, &libraries, &toolchain)
             .into_iter()
             .map(|(id, root)| graph.destination(&id, root))
             .collect();
@@ -346,7 +353,6 @@ fn acquire(
         }
         if offline {
             if let Some((id, root, status)) = pending.first() {
-                let toolchain = toolchain_bound(graph.members, &libraries);
                 return Err(format!("{id} {root} {status} the package store, and --offline does not fetch (source {})",
                     source(&declared, &libraries, &toolchain, *root)).into());
             }
@@ -402,8 +408,8 @@ fn settle(
     let members = graph.members;
     let paths = best_paths(graph, libraries);
     let packed = packing.map(|id| graph.closure(id, libraries));
-    let toolchain = toolchain_bound(members, libraries);
-    let incoming = incoming(members, libraries);
+    let toolchain = toolchain_bound(graph, libraries);
+    let incoming = incoming(members, libraries, &toolchain);
     if let Some(id) = toolchain
         .iter()
         .find(|id| members.contains_key(id) || incoming.iter().any(|(bound, _)| bound == *id))
@@ -689,6 +695,12 @@ fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root
             continue;
         }
         let member = &members[current];
+        if crate::package_manifest::name::identifier(&current.name) && !member.toolchain {
+            return Err(format!(
+                "{}: {current} can only be packed from the invoker's library root",
+                member.manifest_path.display()
+            ));
+        }
         if !ready {
             pending.push((current, true));
             for (dep, edge) in &member.edges {
@@ -700,17 +712,13 @@ fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root
         }
         member.check_pins()?;
         let mut content = member.content.clone();
-        // `pack` writes every binding as exact (section 1). A member with a bare name is a
-        // toolchain package under development, which the toolchain supplies.
         content.bindings = member
             .aliases
             .iter()
             .map(|(alias, id)| {
                 let binding = match &member.edges[id] {
                     Edge::Toolchain => Binding::Toolchain,
-                    Edge::Member if crate::package_manifest::name::identifier(&id.name) => {
-                        Binding::Toolchain
-                    }
+                    Edge::Member if members[id].toolchain => Binding::Toolchain,
                     Edge::Member => Binding::Exact(encoded[id].0),
                     Edge::Published(pin, _) => Binding::Exact(*pin),
                 };
@@ -957,6 +965,7 @@ impl Resolution {
 
 pub fn open_directory(
     dir: &Path,
+    libraries: Option<&Path>,
     installed: impl Fn() -> std::io::Result<Option<crate::installed::InstalledPackages>>,
 ) -> std::io::Result<PackageDir> {
     let workspace =
@@ -964,6 +973,7 @@ pub fn open_directory(
     let Some(workspace) = workspace else {
         return PackageDir::convention(dir);
     };
+    let workspace = workspace.with_library_root(libraries);
     let selected = workspace.selected().map_err(std::io::Error::other)?.clone();
     let store = PackageStore::new(None).map_err(std::io::Error::other)?;
     let resolution = Resolution::resolve(workspace, store, false)

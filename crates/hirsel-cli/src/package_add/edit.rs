@@ -317,7 +317,7 @@ pub(crate) fn stage(
     if !ceilings.is_empty() {
         member.ceilings = ceilings;
         let store = PackageStore::with_transport(None, Transport::offline())?;
-        let resolution = Resolution::resolve(workspace, store, true)?;
+        let resolution = Resolution::resolve(workspace.with_library_root(libraries), store, true)?;
         let checked = crate::package_audit::check_with_libraries(
             compiler,
             &resolution,

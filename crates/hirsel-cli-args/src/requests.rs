@@ -106,6 +106,7 @@ pub enum VendorOption {
     Output(String),
     VendorArchive(String),
     PackageStore(String),
+    Libraries(String),
     Json,
 }
 

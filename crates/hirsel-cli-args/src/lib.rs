@@ -205,7 +205,7 @@ commands! {
     "lsp", "lsp", "Serve editor diagnostics over the Language Server Protocol on stdio.";
         Lsp(NoOption), None: HELP;
     "lock", "lock [package-dir] [options]", "Resolve a workspace and write or verify its lock.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;
     "lean", "lean <extract|status|probe>", "Extract checked functions for optional Lean proofs.";
         Simple(NoOption), Namespace: HELP;
     "lean extract", "lean extract MODULE [--coreir] --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...", "Generate Lean definitions or export a checked CoreIR closure.";
@@ -215,13 +215,13 @@ commands! {
     "lean probe", "lean probe DEFINITION --inputs MANIFEST --store DIRECTORY", "Report instructions the Lean extractor excludes.";
         Lean(LeanOption), One: HELP, Store as Once, Inputs as Once;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;
     "cache", "cache <info>", "Inspect the remote compilation cache.";
         Simple(NoOption), Namespace: HELP;
     "cache info", "cache info --json [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the remote cache's scope, signer, trusted builders and cache key.";
         Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
-    "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
-        Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, HELP;
+    "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE] [--libraries ROOT]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
+        Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, Libraries as Once, HELP;
     "vendor info", "vendor info [DIR] --json", "Report the cache key of the locked package closure.";
         Vendor(VendorOption), One: HELP, Json as Once;
     "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";

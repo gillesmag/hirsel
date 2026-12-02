@@ -1,37 +1,40 @@
 //! The published edges toolchain pins add to a closure, and the source a lock row names for
 //! a root (packages sections 5 and 8).
 
-use super::{Declarations, Members};
+use super::{Declarations, Graph, Members};
 use crate::package_content::{Id, Root};
 use crate::package_store::Libraries;
 use crate::package_workspace::Edge;
 use std::collections::BTreeSet;
 
-/// The toolchain packages other than std that the members and published libraries bind,
-/// through toolchain bindings.
-pub(super) fn toolchain_bound(members: &Members, libraries: &Libraries) -> BTreeSet<Id> {
-    let bound: Vec<Id> = members
+/// The installed toolchain packages other than std that the members and published libraries bind.
+pub(super) fn toolchain_bound(graph: &Graph<'_>, libraries: &Libraries) -> BTreeSet<Id> {
+    let bound = graph
+        .members
         .values()
         .flat_map(|member| {
             member
                 .edges
                 .iter()
-                .filter_map(|(id, edge)| matches!(edge, Edge::Toolchain).then(|| id.clone()))
+                .filter_map(|(id, edge)| matches!(edge, Edge::Toolchain).then_some(id))
         })
         .chain(libraries.values().flat_map(|library| {
             library
                 .content
                 .bindings
                 .values()
-                .filter_map(|(id, binding)| binding.root().is_none().then(|| id.clone()))
-        }))
-        .collect();
-    crate::package_content::toolchain_closure(&bound)
+                .filter_map(|(id, binding)| binding.root().is_none().then_some(id))
+        }));
+    crate::package_content::toolchain_closure(bound, |id| graph.toolchain_member(id))
 }
 
 /// Every published edge of the closure: the members', the published libraries' and the
 /// pins of the toolchain packages they bind.
-pub(super) fn incoming(members: &Members, libraries: &Libraries) -> BTreeSet<(Id, Root)> {
+pub(super) fn incoming(
+    members: &Members,
+    libraries: &Libraries,
+    toolchain: &BTreeSet<Id>,
+) -> BTreeSet<(Id, Root)> {
     let direct = members.values().flat_map(|member| {
         member
             .edges
@@ -48,7 +51,7 @@ pub(super) fn incoming(members: &Members, libraries: &Libraries) -> BTreeSet<(Id
             .values()
             .filter_map(|(id, binding)| binding.root().map(|root| (id.clone(), root)))
     });
-    let pinned = crate::package_content::toolchain_pins(&toolchain_bound(members, libraries));
+    let pinned = crate::package_content::toolchain_pins(toolchain);
     direct.chain(transitive).chain(pinned).collect()
 }
 

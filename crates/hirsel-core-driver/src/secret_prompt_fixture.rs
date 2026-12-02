@@ -396,6 +396,7 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     let mut request = CheckRequest::libraries(&libraries, &dir.path().join("store")).unwrap();
     let cli = hirsel_pkg::package_resolve::open_directory(
         &libraries.join("programs/cli"),
+        None,
         crate::installation::installed_packages,
     )
     .unwrap()

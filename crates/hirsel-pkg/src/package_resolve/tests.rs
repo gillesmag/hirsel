@@ -1,4 +1,181 @@
 #[test]
+fn published_toolchain_edge_reaches_the_source_workspace_member() {
+    use crate::package_content::{Binding, Content, Id, Source};
+    use crate::package_lock::make_rows;
+    use crate::package_store::PackageStore;
+    use crate::package_workspace::Workspace;
+    use hirsel_core_ids::hirsel_version::Core;
+    use std::{collections::BTreeMap, fs};
+
+    let dir = tempfile::tempdir().unwrap();
+    let programs = dir.path().join("programs");
+    let jwtbind = Id {
+        name: "jwtbind".into(),
+        major: 1,
+    };
+    let mcp = Content {
+        id: Id {
+            name: "fixture.test/mcp".into(),
+            major: 1,
+        },
+        version: crate::package_manifest::name::Version::parse("1.0.0").unwrap(),
+        min_hirsel: Core::new(0, 4, 4),
+        bindings: BTreeMap::from([("jwtbind".into(), (jwtbind.clone(), Binding::Toolchain))]),
+        files: BTreeMap::from([(
+            "mcp.hirsel".into(),
+            Source {
+                module: vec!["mcp".into()],
+                bytes: "pub fn proof() -> u64 { jwtbind.api.proof() }\n".into(),
+            },
+        )]),
+        foreign: BTreeMap::new(),
+    };
+    let (root, encoded) = mcp.inventory().unwrap().encode().unwrap();
+    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
+    store.install_entry(root, &encoded).unwrap();
+    let jwtbind_dir = programs.join("jwtbind");
+    let app = programs.join("app");
+    fs::create_dir_all(&jwtbind_dir).unwrap();
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        programs.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "jwtbind"])"#,
+    )
+    .unwrap();
+    fs::write(
+        jwtbind_dir.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "jwtbind", version: "1.0.0", charge: ChargeV1,
+            sources: [("api.hirsel", "api")], dependencies: [])"#,
+    )
+    .unwrap();
+    fs::write(
+        jwtbind_dir.join("api.hirsel"),
+        "pub fn proof() -> u64 { 271u64 }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("hirsel.hcfg"),
+        format!(
+            r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.4.4",
+                charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [
+                ("jwtbind", Path(package: "jwtbind", major: 1, path: "../jwtbind", authority: [])),
+                ("mcp", Published(package: "fixture.test/mcp", major: 1, root: "{root}",
+                    locator: Store, authority: [])),
+            ])"#
+        ),
+    )
+    .unwrap();
+    fs::write(app.join("main.hirsel"), "").unwrap();
+
+    let workspace = || Workspace::discover(&app).unwrap().unwrap();
+    let untrusted = super::Resolution::resolve(
+        workspace(),
+        PackageStore::new(Some(dir.path().join("store"))).unwrap(),
+        true,
+    )
+    .err()
+    .expect("an ordinary workspace cannot supply jwtbind for a toolchain edge");
+    assert_eq!(
+        untrusted.to_string(),
+        "jwtbind@1 is bound both to the toolchain and to a member or published library"
+    );
+    let workspace = workspace().with_library_root(Some(dir.path()));
+    let selected = workspace.selected().unwrap().clone();
+    let resolution = super::Resolution::resolve(workspace, store, true).unwrap();
+    let rows = make_rows(&resolution);
+    assert_eq!(rows[&jwtbind].source, "member:jwtbind");
+    assert_eq!(rows[&mcp.id].edges, [jwtbind.clone()]);
+    assert_eq!(
+        rows.into_keys().collect::<Vec<_>>(),
+        [selected.clone(), mcp.id, jwtbind.clone()]
+    );
+    let request = resolution
+        .package_dir(&selected, false, || {
+            panic!("the source member supplies jwtbind")
+        })
+        .unwrap();
+    let supplied = request
+        .dependencies
+        .iter()
+        .find(|package| package.package == jwtbind.compiler_id())
+        .unwrap();
+    assert!(supplied.toolchain);
+}
+
+#[test]
+fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
+    use crate::package_content::Binding;
+    use crate::package_lock::{Lock, Mode, make_rows};
+    use crate::package_resolve::Resolution;
+    use crate::package_store::PackageStore;
+    use crate::package_workspace::Workspace;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let programs = dir.path().join("programs");
+    let jwtbind = programs.join("jwtbind");
+    let app = programs.join("app");
+    fs::create_dir_all(&jwtbind).unwrap();
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        programs.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "jwtbind"])"#,
+    )
+    .unwrap();
+    fs::write(
+        jwtbind.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "jwtbind", version: "1.0.0", charge: ChargeV1,
+            sources: [("api.hirsel", "api")], dependencies: [])"#,
+    )
+    .unwrap();
+    fs::write(
+        jwtbind.join("api.hirsel"),
+        "pub fn proof() -> u64 { 271u64 }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.4.4",
+            charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [
+                ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
+            ])"#,
+    )
+    .unwrap();
+    fs::write(app.join("main.hirsel"), "").unwrap();
+
+    let libraries = dir.path().join("libraries");
+    fs::create_dir_all(libraries.join("programs")).unwrap();
+    std::os::unix::fs::symlink(&jwtbind, libraries.join("programs/jwtbind")).unwrap();
+    let workspace = Workspace::discover_pack(&app)
+        .unwrap()
+        .unwrap()
+        .with_library_root(Some(&libraries));
+    let selected = workspace.selected().unwrap().clone();
+    let jwtbind = workspace.members[&selected].aliases["jwtbind"].clone();
+    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
+    let mut resolution = Resolution::resolve_pack(workspace, store, false, &selected).unwrap();
+    let rows = make_rows(&resolution);
+    assert_eq!(rows[&jwtbind].source, "member:jwtbind");
+    assert_eq!(rows[&jwtbind].version.as_deref(), Some("1.0.0"));
+    assert_eq!(rows[&selected].edges, [jwtbind.clone()]);
+    assert_eq!(
+        rows.into_keys().collect::<Vec<_>>(),
+        [selected.clone(), jwtbind.clone()]
+    );
+    Lock::compare(&resolution, Mode::UPDATE)
+        .unwrap()
+        .commit(&resolution.workspace)
+        .unwrap();
+    Lock::compare(&resolution, Mode::FROZEN).unwrap();
+
+    let (_, archive) = resolution.make_archive(&selected).unwrap();
+    assert_eq!(
+        archive.entries[&archive.head].content.bindings["jwtbind"],
+        (jwtbind, Binding::Toolchain)
+    );
+}
+
+#[test]
 fn package_member_root_enforces_content_file_limit() {
     use crate::package_content::{Root, Source};
     use crate::package_resolve::Resolution;

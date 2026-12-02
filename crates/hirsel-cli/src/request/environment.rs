@@ -7,18 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn libraries(
-    explicit: Option<&Path>,
-    checkout_sources: bool,
-    bundled: bool,
-) -> Option<&Path> {
-    // Only `--source-core`/`--source-std` take sources from a checkout under
-    // the working directory. Installed compilers and `inspect --core`/`--std`
-    // use the bundled libraries: a checkout of another revision would feed
-    // core declarations this compiler's lowering was not built for.
+// The unbundled fallback can find core and std in the working directory. Workspace
+// provenance uses this with the invoker's explicit library or checkout selection.
+pub(super) fn libraries(explicit: Option<&Path>, checkout_sources: bool) -> Option<&Path> {
     explicit.or_else(|| {
-        ((checkout_sources || !bundled) && Path::new("core/std").is_dir())
-            .then_some(Path::new("core"))
+        (checkout_sources && Path::new("core/std").is_dir()).then_some(Path::new("core"))
     })
 }
 

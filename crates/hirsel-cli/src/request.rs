@@ -216,9 +216,11 @@ fn run_compiler_request(
                 packages::discover(directory, vector, dev.as_deref_mut())
             })? {
                 let selected = packages::selected(&workspace, dependency)?;
+                let library_root =
+                    environment::libraries(libraries.as_deref(), source_core || source_std);
                 let resolved = package_stages.measure("resolution", || {
                     hirsel_pkg::package_resolve::Resolution::resolve(
-                        workspace,
+                        workspace.with_library_root(library_root),
                         package_store?,
                         historical || package_mode.offline,
                     )
@@ -387,7 +389,7 @@ fn run_compiler_request(
     )?;
     let directory = dir.as_deref().unwrap_or(Path::new("."));
     let bundled = installed.is_some() || inspect_library.is_some();
-    let libraries = environment::libraries(libraries.as_deref(), checkout, bundled);
+    let libraries = environment::libraries(libraries.as_deref(), checkout || !bundled);
     let store = environment::store(store, install_root.as_deref(), directory);
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
     let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
@@ -548,9 +550,6 @@ fn run_compiler_request(
         manifest_runs = app.tests.take();
         refusal_cases = std::mem::take(&mut app.refusal_cases);
         app.program_grants(command, &mut grants)?;
-        if let Some(root) = libraries {
-            app.trust_library_root(root);
-        }
         let program = native_command
             || installed.is_some()
             || inspection.is_some()

@@ -72,12 +72,12 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
     .unwrap();
     let mut controlled = false;
     for app in ["store-crash", "wasm_laws"] {
-        let mut opened = hirsel_pkg::package_resolve::open_directory(
+        let opened = hirsel_pkg::package_resolve::open_directory(
             &staged.join(app),
+            Some(directory.path()),
             crate::installation::installed_packages,
         )
         .unwrap();
-        opened.trust_library_root(directory.path());
         let mut request =
             CheckRequest::from_app(opened, Some(&core), &directory.path().join("store")).unwrap();
         request.entry = None;

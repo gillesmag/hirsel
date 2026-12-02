@@ -164,6 +164,8 @@ impl WorkspaceCache {
                     id.clone(),
                     Member {
                         directory: plan.directory.clone(),
+                        directory_id: Some(plan.id),
+                        toolchain: false,
                         manifest_path: plan.manifest.clone(),
                         package: plan.package.clone(),
                         edges: plan.edges.clone(),
