@@ -340,9 +340,42 @@ fn tag_conditions(req: http.Request, name: Bytes, tag: Bytes, strong: bool) -> O
     }
 }
 
-fn source_ranges(req: http.Request, size: u64, tag: Bytes) -> Option[List[(u64, u64)]] {
-    if http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None || http.field_at(req,
-        b"if-range", 1) != None {
+/// Default maximum number of byte-range specs accepted in one `Range` header
+/// by `serve_source`.
+pub const DEFAULT_MAX_RANGES: u64 = 16
+
+fn merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
+    let mut spans = take raw
+    let n = list.len(spans)
+    for i in 1u64 .. n {
+        let key = spans[i]
+        let mut j = i
+        while j > 0 && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 >
+            key.1)) {
+            spans[j] = spans[j - 1]
+            j -= 1
+        }
+        spans[j] = key
+    }
+    let mut merged: List[(u64, u64)] = list.with_capacity(n)
+    for item in spans {
+        let m = list.len(merged)
+        if m != 0 && item.0 <= merged[m - 1].1 {
+            let cur = merged[m - 1]
+            if item.1 > cur.1 {
+                merged[m - 1] = (cur.0, item.1)
+            }
+        } else {
+            list.push(mut merged, item)
+        }
+    }
+    take merged
+}
+
+fn source_ranges(req: http.Request, size: u64, tag: Bytes, max_ranges: u64) -> Option[List[(u64,
+    u64)]] {
+    if max_ranges == 0 || http.method(req) != b"GET" || http.field_at(req, b"range", 1) != None ||
+        http.field_at(req, b"if-range", 1) != None {
         return None
     }
     if let Some(value) = http.field(req, b"if-range") {
@@ -356,9 +389,14 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes) -> Option[List[(u64, 
         return None
     }
     let mut spans: List[(u64, u64)] = list.new()
+    let mut specs = 0u64
     let mut start = 6u64
     for i in 6u64 .. n {
         if value[i] == b',' {
+            specs += 1
+            if specs > max_ranges {
+                return None
+            }
             let want = range_member(value, start, i)?
             if let Some(span) = object.range_span(want, size) {
                 list.push(mut spans, span)
@@ -366,11 +404,18 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes) -> Option[List[(u64, 
             start = i + 1
         }
     }
+    specs += 1
+    if specs > max_ranges {
+        return None
+    }
     let want = range_member(value, start, n)?
     if let Some(span) = object.range_span(want, size) {
         list.push(mut spans, span)
     }
-    Some(take spans)
+    if list.len(spans) <= 1 {
+        return Some(take spans)
+    }
+    Some(merge_spans(take spans))
 }
 
 /// Formats the Content-Range for a half-open span, or an unsatisfied range.
@@ -483,12 +528,20 @@ fn source_reply(status: u16, length: u64, fields: List[(Bytes, Bytes)], expires_
     Ok(Reply(take reply))
 }
 
-/// Serves an authorized, opened source. GET supports single and multipart byte
-/// ranges. HEAD exposes the full representation's metadata without reading it.
-/// The stream writer applies the expiration and optional revocation guard.
+/// Serves an authorized, opened source. GET supports bounded single and
+/// multipart byte ranges: `max_ranges` caps the number of range specs in one
+/// `Range` header (`None` uses `DEFAULT_MAX_RANGES`, 16; `Some(0)` ignores
+/// `Range`). Satisfiable ranges within the cap are sorted ascending and
+/// overlapping or adjacent spans are coalesced. Per RFC 9110 §14.2, if the
+/// range count exceeds `max_ranges`, the header is invalid, `If-Range` fails,
+/// or the multipart response length would exceed `source.size`, `Range` is
+/// ignored and the full representation is served as `200 OK`. A valid `Range`
+/// within the cap with no satisfiable bytes returns `416`. HEAD exposes the
+/// full representation's metadata without reading it. The stream writer applies
+/// the expiration and optional revocation guard.
 pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds, random: Random,
-    expires_at_ms: Option[u64], take guard: Option[stream_watch.Guard]) -> Result[http.Outcome,
-    http.HandlerError] {
+    expires_at_ms: Option[u64], take guard: Option[stream_watch.Guard], max_ranges: Option[u64]) ->
+    Result[http.Outcome, http.HandlerError] {
     let Source(size, etag: take etag, filename: take filename, pull: take pull) = take source
     if tag_end(etag, 0) != Some(list.len(etag)) {
         return Error(HeaderInvalid)
@@ -500,13 +553,17 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
     if tag_conditions(req, b"if-none-match", etag, false) == Some(true) {
         return source_reply(304, 0, fields, expires_at_ms, take guard)
     }
-    let selected = source_ranges(req, size, etag)
-    let status = if selected == None {
+    let range_cap = match max_ranges {
+        Some(n) => n,
+        None => DEFAULT_MAX_RANGES,
+    }
+    let selected = source_ranges(req, size, etag, range_cap)
+    let mut status = if selected == None {
         200u16
     } else {
         206u16
     }
-    let spans = match take selected {
+    let mut spans = match take selected {
         Some(take ranges) => take ranges,
         None => {
             let mut full: List[(u64, u64)] = list.with_capacity(1)
@@ -520,23 +577,41 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
         return source_reply(416, 0, fields, expires_at_ms, take guard)
     }
     let mut boundary: Bytes = list.new()
+    let mut length = 0u64
     if count > 1 {
         let mut entropy: Bytes = list.with_capacity(16)
         host.random(random, mut entropy)
         let mut text = string.new()
         hex.encode(mut text, entropy)
-        boundary = string.into_bytes(take text)
-        let mut value = http.copy_bytes(b"multipart/byteranges; boundary=")
-        list.extend(mut value, boundary)
-        list.push(mut fields, (b"Content-Type", take value))
+        let candidate = string.into_bytes(take text)
+        match range_length(size, spans, candidate) {
+            Some(total) if total <= size => {
+                boundary = take candidate
+                length = total
+                let mut value = http.copy_bytes(b"multipart/byteranges; boundary=")
+                list.extend(mut value, boundary)
+                list.push(mut fields, (b"Content-Type", take value))
+            },
+            _ => {
+                // RFC 9110 §14.2: ignore Range when multipart overhead exceeds
+                // the representation size and serve the full 200 representation.
+                status = 200u16
+                let mut full: List[(u64, u64)] = list.with_capacity(1)
+                list.push(mut full, (0u64, size))
+                spans = take full
+                length = size
+                list.push(mut fields, (b"Content-Type", b"application/octet-stream"))
+            },
+        }
     } else {
+        let Some(single_len) = range_length(size, spans, boundary) else {
+            return Error(InvalidStream)
+        }
+        length = single_len
         list.push(mut fields, (b"Content-Type", b"application/octet-stream"))
         if status == 206 {
             list.push(mut fields, (b"Content-Range", content_range(size, Some(spans[0]))))
         }
-    }
-    let Some(length) = range_length(size, spans, boundary) else {
-        return Error(InvalidStream)
     }
     if http.method(req) == b"HEAD" || length == 0 {
         return source_reply(status, length, fields, expires_at_ms, take guard)

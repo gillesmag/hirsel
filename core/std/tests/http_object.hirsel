@@ -328,7 +328,7 @@ fn source_route(req: http.Request, scratch: Region, mut out: http.Responder, s: 
     let source = http_object.Source(size: SIZE, etag: b"\"local\"", filename: None,
         pull: channel.sender(s.pull))
     let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
-    http_object.serve_source(req, take source, room, s.random, None, None)
+    http_object.serve_source(req, take source, room, s.random, None, None, None)
 }
 
 fn serve_local_source(take job: (Listener, Clock, Tasks)) waits {
@@ -366,6 +366,434 @@ fn http_object_source_range_length(n: Net, c: Clock, tasks: Tasks) -> bool waits
     assert(one_value(wire, head, b"Content-Range", b"bytes 500-999/10000"))
     assert(one_value(wire, head, b"Content-Length", b"500"))
     list.slice(wire, head.end, list.len(wire)) == slice_of(500, 1000)
+}
+
+type ReadMetrics: send {
+    reads: u64,
+    octets: u64
+}
+
+type MeteredSource: send {
+    size: u64,
+    pull: Sender[stream.Read],
+    random: Random,
+    max_ranges: Option[u64]
+}
+
+fn read_metered_source(take job: (Receiver[stream.Read], u64, Sender[ReadMetrics])) waits {
+    let (take pulls, size, take report) = take job
+    let data = shared.new(http.copy_bytes(list.slice(object_bytes(), 0, size)))
+    let mut reads = 0u64
+    let mut total = 0u64
+    while let Ok(stream.Read(offset, length, reply: take reply)) = channel.receive(pulls) {
+        let take_len = order.min(length, 512u64)
+        reads += 1
+        total += take_len
+        let item = option.unwrap(stream.slice(shared.share(data), offset, take_len))
+        if let Error(_) = channel.send(reply, Ok(take item)) {
+            break
+        }
+    }
+    let _ = channel.send(report, ReadMetrics(reads, octets: total))
+}
+
+fn metered_source_route(req: http.Request, scratch: Region, mut out: http.Responder,
+    s: MeteredSource) -> Result[http.Outcome, http.HandlerError] {
+    let source = http_object.Source(size: s.size, etag: b"\"local\"", filename: None,
+        pull: channel.sender(s.pull))
+    let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 1000000)
+    http_object.serve_source(req, take source, room, s.random, None, None, s.max_ranges)
+}
+
+fn serve_metered_source(take job: (Listener, Clock, Tasks, u64, Option[u64], Sender[ReadMetrics],
+    Receiver[u64])) waits {
+    let (take listener, c, tasks, size, max_ranges, take report, take stop) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut routes: router.Builder[MeteredSource] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/blob", router.Route(handler: metered_source_route,
+        body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
+    let (pull, pulls): (Sender[stream.Read], Receiver[stream.Read]) = channel.new(1)
+    let reader = task.spawn(tasks, bytes 65536, (take pulls, size, take report),
+        read_metered_source)
+    let random = provide.random(11)
+    let make: scoped[view] fn() -> MeteredSource = fn() -> MeteredSource {
+        MeteredSource(size, pull: channel.sender(pull), random, max_ranges)
+    }
+    let mut cfg = blob_config()
+    cfg.head_max = 16384
+    cfg.pipeline_max = 16384
+    cfg.write_ms = 4000
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, discard_diagnostics(), take cfg,
+        result.unwrap(router.build(take routes)), 4096, make, Some(take stop)))
+    let _ = take pull
+    let _ = task.join(take reader)
+}
+
+// Reads a response until EOF without truncating at 32 KiB, capping at cap bytes
+// so an unfixed amplification bug still finishes quickly and trips the oracle.
+fn exchange_capped(n: Net, c: Clock, addr: Addr, ask: Bytes, cap: u64) -> (Bytes, u64) waits {
+    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut input = take r
+    let mut output = take w
+    let until = At(c, after_ms(host.mono_ns(c), 4000))
+    send_all(mut output, ask, until)
+    let mut wire: Bytes = list.with_capacity(cap)
+    let mut total = 0u64
+    let mut drain: Bytes = list.with_capacity(4096)
+    loop {
+        if list.len(wire) < cap {
+            let room = cap - list.len(wire)
+            match host.recv_bounded(mut input, mut wire, room, until) {
+                Ok(0) => break,
+                Ok(k) => {
+                    total += k
+                },
+                Error(_) => break,
+            }
+        } else {
+            list.clear(mut drain)
+            match host.recv_bounded(mut input, mut drain, 4096, until) {
+                Ok(0) => break,
+                Ok(k) => {
+                    total += k
+                    if total > cap * 4 {
+                        break
+                    }
+                },
+                Error(_) => break,
+            }
+        }
+    }
+    (take wire, total)
+}
+
+fn repeat_range(spec: String, count: u64) -> String {
+    let mut header = string.from("Range: bytes=")
+    for i in 0u64 .. count {
+        if i != 0 {
+            string.push(mut header, ",")
+        }
+        string.push(mut header, spec)
+    }
+    string.push(mut header, "\r\n")
+    take header
+}
+
+// S12-F1 law: 1,000 overlapping ranges `bytes=0-,0-,0-...` must cost at most
+// the object size in bytes (oracle: SIZE) and bounded stream.Read count,
+// ignoring the abusive Range set per RFC 9110 §14.2 (200 OK full object).
+// expect: run http_object_source_range_amplification(network) = true
+fn http_object_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let (report_tx, report_rx): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, SIZE, None,
+        take report_tx, take stop_rx), serve_metered_source)
+    let (wire, total_wire) = exchange_capped(n, c, address, request("/blob", repeat_range("0-",
+        1000)), 32768)
+    let _ = channel.send(stop_tx, 0)
+    let _ = task.join(take server)
+    let metrics = result.unwrap(channel.receive(report_rx))
+    let mut head = http1.head()
+    assert(http1.response(wire, mut head) == Complete)
+    assert(head.status == 200)
+    assert(absent(wire, head, b"Content-Range"))
+    assert(one_value(wire, head, b"Content-Length", b"10000"))
+    let body_bytes = total_wire - head.end
+    assert(body_bytes == SIZE)
+    assert(metrics.octets <= SIZE)
+    assert(metrics.reads <= (SIZE + 511) / 512)
+    assert(list.slice(wire, head.end, list.len(wire)) == object_bytes())
+    // Also verify 1,000 tiny overlapping ranges `bytes=0-0,0-0,...` fall back to 200 OK.
+    let (listener2, address2) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let (report_tx2, report_rx2): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
+    let (stop_tx2, stop_rx2): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server2 = task.spawn(tasks, bytes 4194304, (take listener2, c, tasks, SIZE, None,
+        take report_tx2, take stop_rx2), serve_metered_source)
+    let (wire2, total_wire2) = exchange_capped(n, c, address2, request("/blob", repeat_range("0-0",
+        1000)), 32768)
+    let _ = channel.send(stop_tx2, 0)
+    let _ = task.join(take server2)
+    let metrics2 = result.unwrap(channel.receive(report_rx2))
+    let mut head2 = http1.head()
+    assert(http1.response(wire2, mut head2) == Complete)
+    assert(head2.status == 200)
+    assert(total_wire2 - head2.end == SIZE)
+    assert(metrics2.octets <= SIZE)
+    assert(metrics2.reads <= (SIZE + 511) / 512)
+    // 10 overlapping ranges within the default cap coalesce to one 206 span.
+    let (listener3, address3) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let (report_tx3, report_rx3): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
+    let (stop_tx3, stop_rx3): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server3 = task.spawn(tasks, bytes 4194304, (take listener3, c, tasks, SIZE, None,
+        take report_tx3, take stop_rx3), serve_metered_source)
+    let (wire3, total_wire3) = exchange_capped(n, c, address3, request("/blob", repeat_range("0-",
+        10)), 32768)
+    let _ = channel.send(stop_tx3, 0)
+    let _ = task.join(take server3)
+    let metrics3 = result.unwrap(channel.receive(report_rx3))
+    let mut head3 = http1.head()
+    assert(http1.response(wire3, mut head3) == Complete)
+    assert(head3.status == 206)
+    assert(one_value(wire3, head3, b"Content-Range", b"bytes 0-9999/10000"))
+    assert(total_wire3 - head3.end == SIZE)
+    assert(metrics3.octets == SIZE)
+    assert(metrics3.reads <= (SIZE + 511) / 512)
+    // Multipart response whose framing overhead exceeds object size falls back to 200 OK.
+    let (listener4, address4) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let (report_tx4, report_rx4): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
+    let (stop_tx4, stop_rx4): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server4 = task.spawn(tasks, bytes 4194304, (take listener4, c, tasks, 200u64, Some(2u64),
+        take report_tx4, take stop_rx4), serve_metered_source)
+    let (wire4, total_wire4) = exchange_capped(n, c, address4, request("/blob",
+        "Range: bytes=0-0,10-10\r\n"), 4096)
+    let (wire5, total_wire5) = exchange_capped(n, c, address4, request("/blob",
+        "Range: bytes=0-0,10-10,20-20\r\n"), 4096)
+    let _ = channel.send(stop_tx4, 0)
+    let _ = task.join(take server4)
+    let _ = result.unwrap(channel.receive(report_rx4))
+    let mut head4 = http1.head()
+    assert(http1.response(wire4, mut head4) == Complete)
+    assert(head4.status == 200 && total_wire4 - head4.end == 200)
+    let mut head5 = http1.head()
+    assert(http1.response(wire5, mut head5) == Complete)
+    assert(head5.status == 200 && total_wire5 - head5.end == 200)
+    true
+}
+
+// Independent reference merge oracle: sorts half-open spans and coalesces
+// overlapping or adjacent intervals.
+fn ref_merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
+    let mut spans = take raw
+    let n = list.len(spans)
+    for i in 1u64 .. n {
+        let key = spans[i]
+        let mut j = i
+        while j > 0 && (spans[j - 1].0 > key.0 || (spans[j - 1].0 == key.0 && spans[j - 1].1 >
+            key.1)) {
+            spans[j] = spans[j - 1]
+            j -= 1
+        }
+        spans[j] = key
+    }
+    let mut merged: List[(u64, u64)] = list.new()
+    for seg in spans {
+        let m = list.len(merged)
+        if m != 0 && seg.0 <= merged[m - 1].1 {
+            let cur = merged[m - 1]
+            if seg.1 > cur.1 {
+                merged[m - 1] = (cur.0, seg.1)
+            }
+        } else {
+            list.push(mut merged, seg)
+        }
+    }
+    take merged
+}
+
+fn find_bytes(haystack: Bytes, start: u64, needle: Bytes) -> Option[u64] {
+    let n = list.len(needle)
+    let h = list.len(haystack)
+    if n == 0 || start + n > h {
+        return None
+    }
+    for i in start .. h - n + 1 {
+        if list.slice(haystack, i, i + n) == needle {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn parse_u64_ascii(b: Bytes) -> Option[u64] {
+    if list.len(b) == 0 {
+        return None
+    }
+    let mut v = 0u64
+    for ch in b {
+        let Some(d) = int.ascii_digit(ch, 10) else {
+            return None
+        }
+        v = v * 10 + int.widen(d)
+    }
+    Some(v)
+}
+
+fn parse_content_range_span(val: Bytes, expected_size: u64) -> Option[(u64, u64)] {
+    if list.len(val) < 7 || list.slice(val, 0, 6) != b"bytes " {
+        return None
+    }
+    let dash = find_bytes(val, 6, b"-")?
+    let slash = find_bytes(val, dash + 1, b"/")?
+    let lo = parse_u64_ascii(list.slice(val, 6, dash))?
+    let hi_incl = parse_u64_ascii(list.slice(val, dash + 1, slash))?
+    let sz = parse_u64_ascii(list.slice(val, slash + 1, list.len(val)))?
+    if sz != expected_size || hi_incl < lo || hi_incl >= expected_size {
+        return None
+    }
+    Some((lo, hi_incl + 1))
+}
+
+fn next_rand(state: u64) -> u64 {
+    let mut s = state
+    s = s ^ (s << 13)
+    s = s ^ (s >> 7)
+    s = s ^ (s << 17)
+    s
+}
+
+// S12-F1 law: a random set of ranges is either served as their sorted, merged
+// union (206 single or multipart/byteranges with total body <= SIZE), 416 if
+// none are satisfiable, or falls back to 200 OK whole object when the range
+// count exceeds the cap or multipart overhead exceeds SIZE.
+// expect: run http_object_source_random_ranges(network) = true
+fn http_object_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 16))
+    let (report_tx, report_rx): (Sender[ReadMetrics], Receiver[ReadMetrics]) = channel.new(1)
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(tasks, bytes 4194304, (take listener, c, tasks, SIZE, None,
+        take report_tx, take stop_rx), serve_metered_source)
+    let mut seed = 0x9e3779b97f4a7c15u64
+    let full = object_bytes()
+    for trial in 0u64 .. 24 {
+        seed = next_rand(seed)
+        let count = if trial == 0 {
+            // Reversed overlapping + adjacent spans.
+            3u64
+        } else if trial == 1 {
+            // Over default cap (16).
+            20u64
+        } else if trial == 2 {
+            // All unsatisfiable.
+            3u64
+        } else {
+            1u64 + (seed % 18)
+        }
+        let mut header = string.from("Range: bytes=")
+        let mut raw_spans: List[(u64, u64)] = list.new()
+        for r in 0u64 .. count {
+            if r != 0 {
+                string.push(mut header, ",")
+            }
+            if trial == 0 {
+                if r == 0 {
+                    string.push(mut header, "5000-5999")
+                    list.push(mut raw_spans, (5000u64, 6000u64))
+                } else if r == 1 {
+                    string.push(mut header, "100-299")
+                    list.push(mut raw_spans, (100u64, 300u64))
+                } else {
+                    string.push(mut header, "250-400")
+                    list.push(mut raw_spans, (250u64, 401u64))
+                }
+            } else if trial == 2 {
+                string.push(mut header, "10000-10050")
+            } else {
+                seed = next_rand(seed)
+                let kind = seed % 5
+                seed = next_rand(seed)
+                if kind == 0 {
+                    let lo = seed % SIZE
+                    seed = next_rand(seed)
+                    let span_len = 1 + (seed % 400)
+                    let hi = order.min(lo + span_len - 1, SIZE + 50)
+                    string.push_u64(mut header, lo)
+                    string.push(mut header, "-")
+                    string.push_u64(mut header, hi)
+                    list.push(mut raw_spans, (lo, order.min(hi, SIZE - 1) + 1))
+                } else if kind == 1 {
+                    let lo = SIZE - 1 - (seed % 500)
+                    string.push_u64(mut header, lo)
+                    string.push(mut header, "-")
+                    list.push(mut raw_spans, (lo, SIZE))
+                } else if kind == 2 {
+                    let suf = 1 + (seed % 500)
+                    string.push(mut header, "-")
+                    string.push_u64(mut header, suf)
+                    list.push(mut raw_spans, (SIZE - order.min(suf, SIZE), SIZE))
+                } else if kind == 3 {
+                    // Unsatisfiable range mixed in.
+                    string.push(mut header, "12000-12010")
+                } else {
+                    let lo = seed % (SIZE - 10)
+                    let hi = lo + (seed % 8)
+                    string.push_u64(mut header, lo)
+                    string.push(mut header, "-")
+                    string.push_u64(mut header, hi)
+                    list.push(mut raw_spans, (lo, hi + 1))
+                }
+            }
+        }
+        string.push(mut header, "\r\n")
+        let expected = ref_merge_spans(take raw_spans)
+        let (wire, total_wire) = exchange_capped(n, c, address, request("/blob", take header),
+            32768)
+        let mut head = http1.head()
+        assert(http1.response(wire, mut head) == Complete)
+        let body_len = total_wire - head.end
+        assert(body_len <= SIZE)
+        if count > 16 {
+            assert(head.status == 200)
+            assert(body_len == SIZE)
+            assert(list.slice(wire, head.end, list.len(wire)) == full)
+        } else if list.len(expected) == 0 {
+            assert(head.status == 416)
+            assert(one_value(wire, head, b"Content-Range", b"bytes */10000"))
+        } else if head.status == 200 {
+            assert(body_len == SIZE)
+            assert(list.slice(wire, head.end, list.len(wire)) == full)
+        } else {
+            assert(head.status == 206)
+            let body = list.slice(wire, head.end, list.len(wire))
+            if list.len(expected) == 1 {
+                let cr = field_values(wire, head, b"Content-Range")
+                assert(list.len(cr) == 1)
+                assert(parse_content_range_span(cr[0], SIZE) == Some(expected[0]))
+                assert(body == list.slice(full, expected[0].0, expected[0].1))
+            } else {
+                let ct = field_values(wire, head, b"Content-Type")
+                assert(list.len(ct) == 1)
+                let prefix = b"multipart/byteranges; boundary="
+                assert(list.len(ct[0]) > list.len(prefix) && list.slice(ct[0], 0, list.len(
+                    prefix)) == prefix)
+                let boundary = list.slice(ct[0], list.len(prefix), list.len(ct[0]))
+                let mut delim = http.copy_bytes(b"--")
+                list.extend(mut delim, boundary)
+                let mut cursor = 0u64
+                for idx in 0u64 .. list.len(expected) {
+                    if idx != 0 {
+                        assert(list.slice(body, cursor, cursor + 2) == b"\r\n")
+                        cursor += 2
+                    }
+                    assert(list.slice(body, cursor, cursor + list.len(delim)) == delim)
+                    cursor += list.len(delim)
+                    assert(list.slice(body, cursor, cursor + 2) == b"\r\n")
+                    cursor += 2
+                    let hdr_end = option.unwrap(find_bytes(body, cursor, b"\r\n\r\n"))
+                    let cr_key = b"Content-Range: "
+                    let cr_at = option.unwrap(find_bytes(body, cursor, cr_key))
+                    let cr_end = option.unwrap(find_bytes(body, cr_at + list.len(cr_key), b"\r\n"))
+                    let seg = option.unwrap(parse_content_range_span(list.slice(body, cr_at +
+                        list.len(cr_key), cr_end), SIZE))
+                    assert(seg == expected[idx])
+                    cursor = hdr_end + 4
+                    let want_len = seg.1 - seg.0
+                    assert(list.slice(body, cursor, cursor + want_len) == list.slice(full, seg.0,
+                        seg.1))
+                    cursor += want_len
+                }
+                let mut closing = http.copy_bytes(b"\r\n--")
+                list.extend(mut closing, boundary)
+                list.extend(mut closing, b"--\r\n")
+                assert(list.slice(body, cursor, list.len(body)) == closing)
+            }
+        }
+    }
+    let _ = channel.send(stop_tx, 0)
+    let _ = task.join(take server)
+    let _ = channel.receive(report_rx)
+    true
 }
 
 // A ranged 206 carries exactly the object's bytes [first, last] and the

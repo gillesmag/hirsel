@@ -146,7 +146,8 @@ pub fn serve[K: send](req: std.http.Request, take reader: store.Reader,
     let (pull, pulls): (Sender[std.stream.Read], Receiver[std.stream.Read]) = channel.new(1)
     let src = std.http_object.Source(size: info.size, etag: tag(info), filename: take filename,
         pull: take pull)
-    let outcome = std.http_object.serve_source(req, take src, room, random, expiry, take guard)?
+    let outcome = std.http_object.serve_source(req, take src, room, random, expiry, take guard,
+        None)?
     if let Stream(_) = outcome {
         let job: ReadJob[K] = ReadJob(reader: take reader, snapshot: take snapshot,
             collection: clone(collection), info: take info, pulls: take pulls)

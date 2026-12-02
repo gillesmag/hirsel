@@ -55,7 +55,7 @@ fn blob(req: std.http.Request, scratch: Region, mut out: std.http.Responder, s: 
 
 ## Serving a local body source
 
-`serve_source(request, take source, room, random, expires_at_ms, take guard)`
+`serve_source(request, take source, room, random, expires_at_ms, take guard, max_ranges)`
 serves an authorized, opened representation. Supply its length, strong ETag,
 optional filename and pull endpoint in `Source`. Keep the same representation
 available for the lifetime of the endpoint. A pull requests a byte offset and
@@ -63,14 +63,21 @@ a maximum length. Reply with a nonempty prefix, as a `stream.Slice` of a
 shared backing that the writer sends without copying, or a failure. Treat closure of
 the endpoint as the end of the transfer.
 
+`max_ranges` caps the number of byte-range specs accepted in one `Range` header.
+`None` uses `DEFAULT_MAX_RANGES` (16), and `Some(0)` ignores `Range`.
+
 A matching strong `If-Match` permits the request. A false one returns 412.
 A matching `If-None-Match`, using weak comparison, returns 304. Both fields
-accept a tag list or `*`. A single satisfiable byte range returns 206 with
-`Content-Range`. Several satisfiable ranges return a fixed-length
-`multipart/byteranges` body in request order. A valid range set with no
-satisfiable bytes returns 416 with the representation size. Invalid ranges
-and ranges with a false `If-Range` receive the full representation. HEAD
-sends the full representation's metadata without requesting bytes.
+accept a tag list or `*`. Satisfiable ranges within the cap are sorted in
+ascending order and overlapping or adjacent spans are coalesced. A single
+merged span returns 206 with `Content-Range`. Several merged spans return a
+fixed-length `multipart/byteranges` body when its total length does not exceed
+the representation size. A valid range set within the cap with no satisfiable
+bytes returns 416 with the representation size. Per RFC 9110 §14.2, invalid
+ranges, ranges with a false `If-Range`, range headers exceeding `max_ranges`,
+and multipart responses whose total length would exceed the representation size
+are ignored and answered 200 with the full representation. HEAD sends the full
+representation's metadata without requesting bytes.
 
 Body-bearing responses carry `Content-Length`. Every response about the
 opened representation carries its ETag, `Accept-Ranges: bytes`,
