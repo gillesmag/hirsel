@@ -359,20 +359,36 @@ the last check passes**:
 
 1. Edge request budgets.
 2. Metadata size and decoding.
-3. Origin, `namespaces` and `deny`.
-4. The proof (signature or token), then the role rules of the grant set the intent's
-   generation selects.
-5. Quotas.
-6. Genesis lookups, for an unclaimed scope only.
-7. Frame sizes, P, and §2 compiler admission.
+3. Origin, `namespaces`, and the active deny policy.
+4. Verify the signed intent from metadata. For workload tokens, use the configured issuer's
+   current cached keys.
+5. Check the grant and committed quotas. Charge a separate attempt before a genesis lookup
+   or publish check, including attempts whose lookup or check later fails.
+6. Verify any required genesis proof. Unproved external claims use a bounded lookup lane.
+7. Reserve a scope position and body bytes, then read the frames and run §2 admission.
+8. Recheck the parent, grant, quotas, and deny snapshot before making any reservation or
+   writing evidence for the commit.
 
-Steps 1 to 3 make no outbound requests. The decoder refuses at step 3 before it processes
-frames. The HTTP handler can discard the remaining body within its byte and time limits
-to deliver the refusal to clients that send the entire request before reading the reply.
-**A submission whose proof fails at step 4 never reaches a genesis lookup or a compile.**
+Steps 1 to 3 make no outbound requests. The registry refuses invalid signatures without
+retaining compressed frames or assigning a scope position. It can discard the remaining body
+within the HTTP byte and time limits so clients that send the entire request can read the
+refusal.
 
-Quotas are admission policy derived from the committed logs. A count covers the committed
-entries whose `time` lies within the window ending at admission time, plus the submission:
+The self-certifying and external channels each have a check worker. The self-certifying
+channel can run one check at a time and the external channel has its own check opportunity.
+Each channel processes ready scopes in arrival order, with at most one position per authorized
+scope until the request finishes. External enrollment lookups, frame expansion, and PACK-3
+checks run outside the single writer. Status reads and withdrawals have capacity separate
+from the publication queues.
+
+The registry bounds pending requests per proof channel. The total funded body bytes are
+`host.registry.pending_bytes`, which defaults to twice the configured maximum request body
+size and is shared equally between the channels. Each admitted request reserves its declared
+body length or the maximum request body size when the length is unknown. A full queue or
+unavailable reservation returns 503 with `["busy"]` and `Retry-After`.
+
+Quotas count committed records whose `time` lies within the window ending at admission time,
+plus the proposed record.
 
 | Budget | Default |
 |---|---|
@@ -381,15 +397,17 @@ entries whose `time` lies within the window ending at admission time, plus the s
 | Declared compressed frame bytes per scope in total | 4 GiB |
 | Frame size, without a raised per-scope quota | 64 MiB |
 | `scope-bind` entries whose `auth` subject is the genesis signer, per 24 h | 3 |
-| `scope-bind` entries per hour, all scopes | 200 |
+| Self-certified `scope-bind` entries per hour | 20 |
+| Externally proved `scope-bind` entries per hour | 180 |
 
 The release row records `compressed_bytes`, the positive decimal string of the sum of the
 submitted Zstd frame lengths. The quota counts every submitted frame, including a frame
 already present in the bucket. A self-certifying scope gets half of each per-scope default.
 Operators set limits in `host.registry.quota`. The registry configuration's last field contains
 scope overrides `[scope,releases,bytes_day,bytes_total,frame]`. Each limit there is a decimal
-string or null to inherit the scope's default. Subject and global genesis limits apply across
-scopes. Changing a quota changes admission policy without altering log entries or clients.
+string or null to inherit the scope's default. The two hourly bind allocations cannot borrow
+from each other. The 24-hour signer limit spans both channels. Changing a quota changes
+admission policy without altering log entries or clients.
 
 Replay coalesces charges with the same principal and second. Admission expires buckets
 strictly older than the rolling window and checks the remaining totals. A release at the
@@ -397,12 +415,17 @@ oldest included second still counts. Lifetime scope bytes include every committe
 including expired buckets. If the admission clock is behind the relevant quota watermark,
 the writer returns temporary unavailability until it can evaluate an exact window.
 
-Quota admission uses the committed parent and the scope bind that the batch would log. A change
-to either requires readmission. A quota refusal writes nothing. Private objects from a previously
-admitted attempt may already exist if that attempt lost a race. A refusal returns
-429 with `["quota",budget,limit]`, where `budget` is `releases`, `bytes-day`, `bytes-total`,
-`frame`, `scopes-subject` or `scopes-global`. The compile queue gives each scope a fair share
-of PACK-3 seats. A full submission queue returns 503 with `["busy"]` and `Retry-After`.
+The writer keeps rolling attempt budgets in memory for self-certified work, unproved external
+claims, and established external scopes. Each budget allows 4,096 attempts in an hour, with
+`host.registry.attempts_per_subject` attempts per verified signer in that window (120 by
+default). Replaying the committed logs reconstructs bind and release quotas. A writer restart
+begins a new attempt window.
+
+A quota refusal writes nothing and returns 429 with `["quota",budget,limit]`. Budget names
+are `releases`, `bytes-day`, `bytes-total`, `frame`, `scopes-subject`, `scopes-self-certified`,
+`scopes-external`, `attempts-subject`, and `attempts-channel`. Queued work whose parent
+or deny snapshot changed must be submitted again. Private objects from an earlier admitted
+attempt may already exist if that attempt lost a commit race.
 
 ### Public records
 

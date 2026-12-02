@@ -586,6 +586,18 @@ Registry binds this `u64` at registry startup. Positive connections. Each reader
 
 Registry binds this `u64` at registry startup. Positive bytes. The decoder reservation must cover this request body. Defaults to 95436804.
 
+<a id="host-registry-pending-bytes"></a>
+
+## `host.registry.pending_bytes`
+
+Registry binds this `u64` at registry startup. Total admitted publication body bytes, half reserved for each proof channel. Defaults to twice the effective max_body.
+
+<a id="host-registry-attempts-per-subject"></a>
+
+## `host.registry.attempts_per_subject`
+
+Registry binds this `u64` at registry startup. Verified publish or enroll attempts per signer in a rolling hour, including refusals. Defaults to 120.
+
 <a id="host-registry-upload-frame-bytes"></a>
 
 ## `host.registry.upload.frame_bytes`
@@ -628,11 +640,17 @@ Registry binds this `u64` at registry startup. Compressed bytes per frame. Defau
 
 Registry binds this `u64` at registry startup. Scope-bind rows per signing subject in 24 hours. Defaults to 3.
 
-<a id="host-registry-quota-scopes-global"></a>
+<a id="host-registry-quota-scopes-self-certified"></a>
 
-## `host.registry.quota.scopes_global`
+## `host.registry.quota.scopes_self_certified`
 
-Registry binds this `u64` at registry startup. Scope-bind rows across all subjects in one hour. Defaults to 200.
+Registry binds this `u64` at registry startup. Self-certified scope-bind rows in one hour. Defaults to 20.
+
+<a id="host-registry-quota-scopes-external"></a>
+
+## `host.registry.quota.scopes_external`
+
+Registry binds this `u64` at registry startup. Externally proved scope-bind rows in one hour. Defaults to 180.
 
 <a id="host-registry-check-cpu-seconds"></a>
 
