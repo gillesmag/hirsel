@@ -231,7 +231,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     let record_payload = b"std-side-manifest-record";
     let blob_bytes = b"\x7fELF release std bitcode blob";
     let builder_cas = Store::cas(&dir.path().join("builder-cas")).unwrap();
-    let source_side = builder_cas.side(std_key).unwrap();
+    let source_side = builder_cas.side(std_key);
     let bare = source_side.put_blob(blob_bytes).unwrap();
     source_side.put_keyed(std_key, record_payload).unwrap();
 
