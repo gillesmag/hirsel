@@ -464,9 +464,6 @@ fn emit_prepared(
     release_sites: &mut Option<ReleaseSites>,
     sink: &mut dyn Sink,
 ) -> Result<Foreign> {
-    if module.has_stored_vectors() {
-        return Err(Error::Unsupported("stored vectors".into()));
-    }
     let member = |i: usize| members.is_none_or(|members| members[i]);
     // A partition's own bodies stay global for the others, never exported.
     let own = if members.is_some() {
@@ -644,7 +641,7 @@ fn emit_prepared(
         };
         let Some(body) = &f.body else {
             let signature = abi.signature(params);
-            if !versioned || !sig.has_vectors() {
+            if !versioned || versions::has_stub(sig) {
                 sink.declare(&name, &signature, &FnAttrs::default());
             }
             if versioned {
@@ -674,7 +671,7 @@ fn emit_prepared(
                     name: &name,
                     free: items.step_dispatch[i].is_some(),
                     versioned,
-                    stubs: versioned && !sig.has_vectors(),
+                    stubs: versioned && versions::has_stub(sig),
                     suffix,
                     private,
                     body: abi.signature(params),
@@ -691,7 +688,7 @@ fn emit_prepared(
             );
             continue;
         }
-        if versioned && !sig.has_vectors() {
+        if versioned && versions::has_stub(sig) {
             if private {
                 versions::stub(
                     sink,

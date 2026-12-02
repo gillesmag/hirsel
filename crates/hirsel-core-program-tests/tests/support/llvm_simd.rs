@@ -34,6 +34,7 @@ fn simd_llvm_matches_evaluator() {
     for source in [
         include_str!("../../../../core/front/fixtures/simd-operations.hirsel"),
         include_str!("../../../../core/front/fixtures/simd-differential.hirsel"),
+        include_str!("../../../../core/front/fixtures/simd-stored.hirsel"),
     ] {
         let (module, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
         let cases: Vec<_> = source

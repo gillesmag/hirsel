@@ -34,6 +34,20 @@ pub(super) fn program(modules: &[&Module]) -> Program {
     Program { versioned }
 }
 
+/// Whether one dispatch stub stands for every level body of a versioned
+/// function. A vector passed by value, as a parameter or a result, takes a
+/// different register ABI per level (two `xmm` halves at v2, one `ymm` at v3),
+/// so callers reach a level body directly. A vector held in a place crosses the
+/// stub as a pointer: indirect callables and stored vectors use this memory ABI,
+/// and a `FunctionRef` names the stub.
+pub(super) fn has_stub(signature: &Signature) -> bool {
+    !signature.results.iter().any(|t| matches!(t, Ty::Vector(_)))
+        && !signature
+            .params
+            .iter()
+            .any(|p| matches!(p, Param::Value(Ty::Vector(_))))
+}
+
 pub(super) fn symbol(name: &str, level: Level) -> String {
     format!("{name}.isa{}", level.number)
 }
