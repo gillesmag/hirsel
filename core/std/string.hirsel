@@ -25,6 +25,28 @@ pub fn is_boundary(s: String, i: u64) -> bool noalloc {
     b[i] & 0xc0 != 0x80
 }
 
+/// Greatest scalar boundary at or below n, clamped to byte_len(s).
+/// Alloc: nothing. Cost: O(1), at most three continuation bytes to skip.
+pub fn floor_boundary(s: String, n: u64) -> u64 noalloc {
+    let b = string.as_bytes(s)
+    let len = list.len(b)
+    if n >= len {
+        return len
+    }
+    let mut at = n
+    while b[at] & 0xc0 == 0x80 {
+        at -= 1
+    }
+    at
+}
+
+/// Keeps the longest prefix of s that fits within n bytes and ends on a scalar boundary.
+/// Keeps the storage. Alloc: nothing. Cost: O(1).
+pub fn truncate_fit(mut s: String, n: u64) noalloc {
+    let end = floor_boundary(s, n)
+    string.truncate(mut s, end)
+}
+
 /// Appends n in decimal, with '-' when negative. Fails: Error(c); s then holds a prefix
 /// of the text if the sign was appended before a refused magnitude.
 /// Alloc: GROWTH, at most twice. Ex: `string.push_i64(mut s, -3)`
@@ -47,7 +69,7 @@ pub fn push_i64(mut s: String, n: i64) {
 pub fn push_uint(mut s: String, n: u64, base: u32, width: u64, pad: char) {
     assert(base >= 2)
     assert(base <= 36)
-    let mut digits: Inline[u8, 64] =[0; 64]
+    let mut digits: Inline[u8, 64] = [0; 64]
     let start = int.radix_digits(n, base, mut digits)
     string.push_fill(mut s, pad, int.saturating_sub(width, 64 - start))
     for i in start .. 64 {
@@ -322,25 +344,33 @@ pub fn split_once(s: String, sep: String) -> Option[(View[String], View[String])
     Some((string.slice(s, 0, at), string.slice(s, at + string.byte_len(sep), n)))
 }
 
-/// The parts before and after the last start of sep, including overlapping matches.
-/// None when sep is absent. An empty sep splits at the end.
-/// View: both anchored to s; FREEZE s. Alloc: nothing. Cost: O(len(s) + len(sep)).
-pub fn rsplit_once(s: String, sep: String) -> Option[(View[String], View[String])] in s noalloc {
+/// The byte offset of the last start of pat, including overlapping matches, or None.
+/// An empty pat is found at byte_len(s). Matches start and end on scalar boundaries.
+/// Alloc: nothing. Cost: O(byte_len(s) + byte_len(pat)).
+pub fn rfind(s: String, pat: String) -> Option[u64] noalloc {
     let n = string.byte_len(s)
-    let m = string.byte_len(sep)
+    let m = string.byte_len(pat)
     if m > n {
         return None
     }
-    let at = if m == 0 {
-        n
-    } else {
-        let Some(found) = find_two_way(string.as_bytes(s), 0, string.as_bytes(sep), m, n - m,
-            true) else {
-            return None
-        }
-        n - m - found
+    if m == 0 {
+        return Some(n)
     }
-    Some((string.slice(s, 0, at), string.slice(s, at + m, n)))
+    let Some(found) = find_two_way(string.as_bytes(s), 0, string.as_bytes(pat), m, n - m,
+        true) else {
+        return None
+    }
+    Some(n - m - found)
+}
+
+/// The parts before and after the last start of sep, including overlapping matches.
+/// None when sep is absent. An empty sep splits at the end.
+/// View: both anchored to s; FREEZE s. Alloc: nothing. Cost: as rfind.
+pub fn rsplit_once(s: String, sep: String) -> Option[(View[String], View[String])] in s noalloc {
+    let Some(at) = rfind(s, sep) else {
+        return None
+    }
+    Some((string.slice(s, 0, at), string.slice(s, at + string.byte_len(sep), string.byte_len(s))))
 }
 
 /// The piece of s from at up to the next sep, and the cursor after that sep: the pieces of
@@ -447,13 +477,9 @@ pub fn trim(s: String) -> View[String] in s noalloc {
         }
         lo = next
     }
-    let b = string.as_bytes(s)
-    let mut hi = list.len(b)
+    let mut hi = string.byte_len(s)
     while hi > lo {
-        let mut at = hi - 1
-        while b[at] & 0xc0 == 0x80 {
-            at -= 1
-        }
+        let at = floor_boundary(s, hi - 1)
         let (c, _) = option.unwrap(string.next_scalar(s, at))
         if !char.is_whitespace(c) {
             break
@@ -613,8 +639,8 @@ fn push_converted(mut out: String, s: String, map_case: fn(char) -> CaseMapping,
         match map_case(c) {
             CaseIdentity => string.push(mut out, string.slice(s, at, next)),
             CaseScalar(mapped) => string.push_char(mut out, mapped),
-            CaseExpansion(start, width) => string.push(mut out, string.slice(expansions, start,
-                start + width)),
+            CaseExpansion(start, width) => string.push(mut out,
+                string.slice(expansions, start, start + width)),
         }
         at = next
     }
@@ -918,7 +944,7 @@ pub fn push_normalized(mut out: String, s: String, form: NormalizationForm) {
 // Unicode data is licensed under Unicode-3.0 (https://www.unicode.org/license.txt).
 const CASE_LIMIT: u32 = 0x1ea00
 
-const UPPER_L1: Inline[u64, 31] =[0x0303030303020100, 0x0706030303030504, 0x030a030303090308,
+const UPPER_L1: Inline[u64, 31] = [0x0303030303020100, 0x0706030303030504, 0x030a030303090308,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x03030c030b030303,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
@@ -927,7 +953,7 @@ const UPPER_L1: Inline[u64, 31] =[0x0303030303020100, 0x0706030303030504, 0x030a
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
     0x0303030303030303, 0x0303030303030303, 0x1303030303030303, 0x0000001403030303]
 
-const UPPER_L2: Inline[u64, 84] =[0x0000000000000000, 0x0403020001000000, 0x0805050706050505,
+const UPPER_L2: Inline[u64, 84] = [0x0000000000000000, 0x0403020001000000, 0x0805050706050505,
     0x0f050e0d0c0b0a09, 0x1514131211100505, 0x0000000000001716, 0x1900001800000000,
     0x1f051e1d1c1b1a00, 0x0505200303000000, 0x0505052205050521, 0x2423000000050505,
     0x0000000000000025, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
@@ -950,7 +976,7 @@ const UPPER_L2: Inline[u64, 84] =[0x0000000000000000, 0x0403020001000000, 0x0805
     0x0000000000006300, 0x0000000000000000, 0x0000000000000000, 0x0000006665640000,
     0x0000000000000000]
 
-const UPPER_L3: Inline[u64, 206] =[0x0000000000000000, 0x0000000000000000, 0x0000010000000000,
+const UPPER_L3: Inline[u64, 206] = [0x0000000000000000, 0x0000000000000000, 0x0000010000000000,
     0x0000000000000000, 0x0000000000000000, 0x6500000000000000, 0x0202020202020202,
     0x0202020202020202, 0x0002020202020202, 0x0302020202020202, 0x0400040004000400,
     0x0400040004000400, 0x0400040004000500, 0x0004000400040000, 0x0004000400040004,
@@ -1005,7 +1031,7 @@ const UPPER_L3: Inline[u64, 206] =[0x0000000000000000, 0x0000000000000000, 0x000
 
 const UPPER_EXPANSION_BASE: u8 = 101
 
-const UPPER_DATA: Inline[i32, 173] =[
+const UPPER_DATA: Inline[i32, 173] = [
     0,
     743,
     -32,
@@ -1184,7 +1210,7 @@ const UPPER_DATA: Inline[i32, 173] =[
 const UPPER_EXPANSIONS: String =
     "\u{53}\u{53}\u{2bc}\u{4e}\u{4a}\u{30c}\u{399}\u{308}\u{301}\u{3a5}\u{308}\u{301}\u{535}\u{552}\u{48}\u{331}\u{54}\u{308}\u{57}\u{30a}\u{59}\u{30a}\u{41}\u{2be}\u{3a5}\u{313}\u{3a5}\u{313}\u{300}\u{3a5}\u{313}\u{301}\u{3a5}\u{313}\u{342}\u{1f08}\u{399}\u{1f09}\u{399}\u{1f0a}\u{399}\u{1f0b}\u{399}\u{1f0c}\u{399}\u{1f0d}\u{399}\u{1f0e}\u{399}\u{1f0f}\u{399}\u{1f28}\u{399}\u{1f29}\u{399}\u{1f2a}\u{399}\u{1f2b}\u{399}\u{1f2c}\u{399}\u{1f2d}\u{399}\u{1f2e}\u{399}\u{1f2f}\u{399}\u{1f68}\u{399}\u{1f69}\u{399}\u{1f6a}\u{399}\u{1f6b}\u{399}\u{1f6c}\u{399}\u{1f6d}\u{399}\u{1f6e}\u{399}\u{1f6f}\u{399}\u{1fba}\u{399}\u{391}\u{399}\u{386}\u{399}\u{391}\u{342}\u{391}\u{342}\u{399}\u{1fca}\u{399}\u{397}\u{399}\u{389}\u{399}\u{397}\u{342}\u{397}\u{342}\u{399}\u{399}\u{308}\u{300}\u{399}\u{342}\u{399}\u{308}\u{342}\u{3a5}\u{308}\u{300}\u{3a1}\u{313}\u{3a5}\u{342}\u{3a5}\u{308}\u{342}\u{1ffa}\u{399}\u{3a9}\u{399}\u{38f}\u{399}\u{3a9}\u{342}\u{3a9}\u{342}\u{399}\u{46}\u{46}\u{46}\u{49}\u{46}\u{4c}\u{46}\u{46}\u{49}\u{46}\u{46}\u{4c}\u{53}\u{54}\u{544}\u{546}\u{544}\u{535}\u{544}\u{53b}\u{54e}\u{546}\u{544}\u{53d}"
 
-const LOWER_L1: Inline[u64, 31] =[0x0303030303020100, 0x0706030303030504, 0x030a030303090308,
+const LOWER_L1: Inline[u64, 31] = [0x0303030303020100, 0x0706030303030504, 0x030a030303090308,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x03030c030b030303,
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
@@ -1193,7 +1219,7 @@ const LOWER_L1: Inline[u64, 31] =[0x0303030303020100, 0x0706030303030504, 0x030a
     0x0303030303030303, 0x0303030303030303, 0x0303030303030303, 0x0303030303030303,
     0x0303030303030303, 0x0303030303030303, 0x1203030303030303, 0x0000001303030303]
 
-const LOWER_L2: Inline[u64, 80] =[0x0000000000000000, 0x0000020100000000, 0x0603030504030303,
+const LOWER_L2: Inline[u64, 80] = [0x0000000000000000, 0x0000020100000000, 0x0603030504030303,
     0x0d030c0b0a090807, 0x000000100f0e0303, 0x0000000000000000, 0x1100000000000000,
     0x1703161500141312, 0x0303000000010118, 0x0303031a03030319, 0x00001d1c1b030303,
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
@@ -1215,7 +1241,7 @@ const LOWER_L2: Inline[u64, 80] =[0x0000000000000000, 0x0000020100000000, 0x0603
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000535252,
     0x0000000000000000]
 
-const LOWER_L3: Inline[u64, 168] =[0x0000000000000000, 0x0000000000000000, 0x0101010101010101,
+const LOWER_L3: Inline[u64, 168] = [0x0000000000000000, 0x0000000000000000, 0x0101010101010101,
     0x0101010101010101, 0x0001010101010101, 0x0001010101010101, 0x0002000200020002,
     0x0002000200020002, 0x0002000200020000, 0x0200020002000200, 0x0200020002000200,
     0x0002000200020000, 0x0002000200020002, 0x0000020002000203, 0x0205000200020400,
@@ -1259,7 +1285,7 @@ const LOWER_L3: Inline[u64, 168] =[0x0000000000000000, 0x0000000000000000, 0x010
     0x0000000000000000, 0x5555555555555555, 0x5555555555555555, 0x0000000000005555,
     0x0000000000000000]
 
-const LOWER_DELTA: Inline[i32, 86] =[
+const LOWER_DELTA: Inline[i32, 86] = [
     0,
     32,
     1,

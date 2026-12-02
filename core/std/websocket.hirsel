@@ -650,8 +650,7 @@ fn decode_next(mut d: Decoder, b: Bytes, mut cursor: u64, check_admission: bool,
     }
 }
 
-pub opaque type Encoder: send {
-    role: Role,
+type EncoderState: send {
     max: u64,
     fragmented: bool,
     total: u64,
@@ -660,21 +659,47 @@ pub opaque type Encoder: send {
     closed: bool
 }
 
-/// Outgoing frame machine. Client masks are supplied by its entropy owner;
-/// each encode call requires a fresh four-byte mask. No allocation.
-/// Ex: `websocket.encoder(Client, 262144)`.
-pub fn encoder(role: Role, max_frame: u64) -> Encoder noalloc {
+pub opaque type ServerEncoder: send {
+    state: EncoderState
+}
+
+pub opaque type ClientEncoder: send {
+    state: EncoderState
+}
+
+/// Empty server encoder. max_frame caps each frame and the assembled message. No allocation.
+pub fn server_encoder(max_frame: u64) -> ServerEncoder noalloc {
+    ServerEncoder(state: encoder_state(max_frame))
+}
+
+/// Empty client encoder. max_frame caps each frame and the assembled message. No allocation.
+pub fn client_encoder(max_frame: u64) -> ClientEncoder noalloc {
+    ClientEncoder(state: encoder_state(max_frame))
+}
+
+fn encoder_state(max_frame: u64) -> EncoderState noalloc {
     check_max(max_frame)
-    Encoder(role, max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(),
+    EncoderState(max: max_frame, fragmented: false, total: 0, text: false, utf8: fresh_utf8(),
         closed: false)
 }
 
-/// Appends one frame to out; validates the opcode, fragmentation, close and
-/// size limits before writing. Error carries the close code. Refused allocation
-/// raises Capacity. Caller retains out and its send cursor until fully written.
-/// O(payload); max_frame + 14 output bytes. Ex: `websocket.encode(mut e, mut out, true, 2, payload, mask)?`.
-pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes, mask: Inline[
-    u8, 4]) -> Result[(), u16] {
+/// Validates and appends one unmasked frame. Error carries the close code.
+/// Refused allocation raises Capacity. O(payload); at most max_frame + 10 output bytes.
+pub fn encode_server(mut e: ServerEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes) ->
+    Result[(), u16] {
+    encode_frame(mut e.state, mut out, fin, opcode, payload, None)
+}
+
+/// Validates and appends one masked frame. Supply a fresh, unpredictable four-byte mask
+/// for each frame. Error carries the close code. Refused allocation raises Capacity.
+/// O(payload); at most max_frame + 14 output bytes.
+pub fn encode_client(mut e: ClientEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes,
+    mask: Inline[u8, 4]) -> Result[(), u16] {
+    encode_frame(mut e.state, mut out, fin, opcode, payload, Some(mask))
+}
+
+fn encode_frame(mut e: EncoderState, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes,
+    mask: Option[Inline[u8, 4]]) -> Result[(), u16] {
     if e.closed {
         return Error(1002)
     }
@@ -716,6 +741,33 @@ pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: By
             return Error(code)
         }
     }
+    if let Some(key) = mask {
+        write_head(mut out, n, fin, opcode, true)
+        for i in 0u64 .. 4u64 {
+            let _ = list.push(mut out, key[i])
+        }
+        append_masked(mut out, payload, key, 0)
+    } else {
+        write_head(mut out, n, fin, opcode, false)
+        list.append(mut out, payload)
+    }
+    if opcode < 8 {
+        e.fragmented = !fin
+        e.text = is_text
+        e.utf8 = utf
+        e.total = if fin {
+            0
+        } else {
+            e.total + n
+        }
+    }
+    if opcode == 8 {
+        e.closed = true
+    }
+    Ok(())
+}
+
+fn write_head(mut out: Bytes, n: u64, fin: bool, opcode: u8, masked: bool) {
     let wide: u64 = if n < 126 {
         0
     } else if n <= 65535 {
@@ -723,7 +775,6 @@ pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: By
     } else {
         8
     }
-    let masked = e.role == Client
     let head: u64 = 2 + wide + if masked {
         4
     } else {
@@ -752,30 +803,6 @@ pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: By
         let x: u8 = int.truncate(n >> ((wide - i - 1) * 8))
         let _ = list.push(mut out, x)
     }
-    if masked {
-        for i in 0u64 .. 4u64 {
-            let _ = list.push(mut out, mask[i])
-        }
-    }
-    if masked {
-        append_masked(mut out, payload, mask, 0)
-    } else {
-        list.append(mut out, payload)
-    }
-    if opcode < 8 {
-        e.fragmented = !fin
-        e.text = is_text
-        e.utf8 = utf
-        e.total = if fin {
-            0
-        } else {
-            e.total + n
-        }
-    }
-    if opcode == 8 {
-        e.closed = true
-    }
-    Ok(())
 }
 
 /// Appends the header of one whole unmasked binary frame of n payload bytes,
@@ -783,35 +810,14 @@ pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: By
 /// the frame must not interrupt a fragmented message. The encoder state is
 /// unchanged, as a whole binary frame leaves it. O(1); reserves n + header.
 /// Ex: `websocket.binary_head(e, mut out, n)?`.
-pub fn binary_head(e: Encoder, mut out: Bytes, n: u64) -> Result[(), u16] {
-    if e.closed || e.fragmented || e.role == Client {
+pub fn binary_head(e: ServerEncoder, mut out: Bytes, n: u64) -> Result[(), u16] {
+    if e.state.closed || e.state.fragmented {
         return Error(1002)
     }
-    if n > e.max {
+    if n > e.state.max {
         return Error(1009)
     }
-    let wide: u64 = if n < 126 {
-        0
-    } else if n <= 65535 {
-        2
-    } else {
-        8
-    }
-    let needed = n + 2 + wide
-    list.reserve(mut out, needed)
-    let _ = list.push(mut out, 130u8)
-    let tag: u8 = if wide == 0 {
-        int.narrow(n)
-    } else if wide == 2 {
-        126
-    } else {
-        127
-    }
-    let _ = list.push(mut out, tag)
-    for i in 0u64 .. wide {
-        let x: u8 = int.truncate(n >> ((wide - i - 1) * 8))
-        let _ = list.push(mut out, x)
-    }
+    write_head(mut out, n, true, 2, false)
     Ok(())
 }
 
@@ -1313,7 +1319,7 @@ fn retire(mut session: Session) noalloc {
     clear_input(mut session)
 }
 
-fn fresh_mask(random: Random) -> Inline[u8, 4] {
+pkg fn fresh_mask(random: Random) -> Inline[u8, 4] {
     let mut scratch: Bytes = list.with_capacity(4)
     host.random(random, mut scratch)
     [scratch[0], scratch[1], scratch[2], scratch[3]]
@@ -1333,9 +1339,9 @@ fn client_frame(mut state: Frames, kind: Kind, payload: Bytes, mask: Inline[u8, 
         PingFrame => 9,
         PongFrame => 10,
     }
-    let mut writer = encoder(Client, state.limit)
+    let mut writer = client_encoder(state.limit)
     let mut wire: Bytes = list.new()
-    encode(mut writer, mut wire, true, opcode, payload, mask)?
+    encode_client(mut writer, mut wire, true, opcode, payload, mask)?
     if kind == CloseFrame {
         state.close_written = true
     }

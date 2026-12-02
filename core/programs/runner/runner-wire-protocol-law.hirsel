@@ -6,17 +6,18 @@ fn protocol_asset(_path: Bytes) -> Option[std.wsock.Asset] {
 
 @test
 fn frame_sizer_matches_vectors() -> Result[(), u64] {
-    let outcome: Outcome = Refused(Budget(Room(requested: 0x4142434445464748u64,
-        available: 0x5152535455565758u64)))
+    let outcome: Outcome = Refused(
+        Budget(Room(requested: 0x4142434445464748u64, available: 0x5152535455565758u64)))
     let done_size = wire_done_size(outcome)
     if done_size != 48u64 {
         return Error(done_size)
     }
     let mut outcomes: List[Done] = list.new()
-    list.push(mut outcomes, Done(stream: store.StreamId(t: 0x0102030405060708u64,
-        n: 0x2122232425262728u64), p: 0x3132333435363742u64, outcome: take outcome))
-    let size = wire_output_size(Batch(0x6162636465666768u64, Holder, 0u64, list.new(),
-        take outcomes, list.new()))
+    list.push(mut outcomes, Done(
+        stream: store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
+        p: 0x3132333435363742u64, outcome: take outcome))
+    let size = wire_output_size(
+        Batch(0x6162636465666768u64, Holder, 0u64, list.new(), take outcomes, list.new()))
     // batch_one_refusal: the 36-byte Batch envelope and one 48-byte Done.
     if size != 84u64 {
         return Error(size)
@@ -76,8 +77,8 @@ fn protocol_stream_time(mut requests: Receiver[HeadInput], clock: Clock) -> () w
             ReadStreamTime(to, _) => {
                 let _ = channel.try_send(to, StreamTime(now_ms: host.wall_ms(clock),
                     retention_ms: store.STREAM_RETENTION_MS, stream_max: 4096u64,
-                    caller_max: 256u64, position: store.Position(store: store.StoreId(hi: 0u64,
-                    lo: 0u64), branch: 0u32, version: 0u64)))
+                    caller_max: 256u64, position: store.Position(
+                    store: store.StoreId(hi: 0u64, lo: 0u64), branch: 0u32, version: 0u64)))
             },
             RunRequests(_) => fail("a protocol refusal reached the head"),
             _ => (),
@@ -123,18 +124,18 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)
-    let (take listener, address) = result.unwrap(host.listen(network, std.net.localhost(0u16),
-        1u16))
-    let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
-        config.socket.upgrade_ms))
+    let (take listener, address) = result.unwrap(
+        host.listen(network, std.net.localhost(0u16), 1u16))
+    let deadline = At(clock,
+        std.clock.deadline_after_ms(host.mono_ns(clock), config.socket.upgrade_ms))
     let client = result.unwrap(host.connect(network, address, deadline))
     let (pub_input, published): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let time_answers = task.spawn(tasks, bytes 4096u64, ProtocolTimeAnswers(requests: take requests,
-        clock: clock), protocol_answer_time)
+    let time_answers = task.spawn(tasks, bytes 4096u64,
+        ProtocolTimeAnswers(requests: take requests, clock: clock), protocol_answer_time)
     // The serving bytes, plus room for the task's own registry and closures.
-    let allowance = result.unwrap(serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64,
-        0u64)) + 1048576u64
+    let allowance = result.unwrap(
+        serve_wire_bytes(config, bytes[Service[WireSession[()]]], 1u64, 0u64)) + 1048576u64
     let job = ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_input,
         head: take head, config: clone(config))
     let mut request: Bytes = clone(
@@ -145,7 +146,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         list.append(mut request, b"\r\n")
     }
     list.append(mut request, b"\r\n")
-    let mut encoder = std.websocket.encoder(Client, config.socket.max_frame)
+    let mut encoder = std.websocket.client_encoder(config.socket.max_frame)
     let mut hello: Bytes = list.with_capacity(32u64)
     for _ in 0u64 .. 32u64 {
         list.push(mut hello, 0u8)
@@ -158,22 +159,22 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         std.codec.put_u32(mut hello, 0u32)
         std.codec.put_u64(mut hello, 1u64)
     }
-    result.unwrap(std.websocket.encode(mut encoder, mut request, true, 2u8, hello,[1u8, 2u8, 3u8,
-        4u8]))
+    result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, hello, [1u8, 2u8,
+        3u8, 4u8]))
     if bad_call {
         let codec: std.codec.Codec[Frame] = std.codec.of()
         let mut call_payload: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, mut call_payload, single_call(store.StreamId(t: 0u64,
-            n: 0u64), 0u64, 0u32, 1000u32, b"x")))
-        result.unwrap(std.websocket.encode(mut encoder, mut request, true, 2u8, call_payload,[1u8,
-            2u8, 3u8, 4u8]))
+        result.unwrap(std.codec.encode(codec, mut call_payload,
+            single_call(store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 1000u32, b"x")))
+        result.unwrap(std.websocket.encode_client(mut encoder, mut request, true, 2u8, call_payload,
+            [5u8, 6u8, 7u8, 8u8]))
     }
     let (take input, take output) = net.split(take client)
     let mut writer = take output
     let mut sent = 0u64
     while sent < list.len(request) {
-        sent += result.unwrap(host.send_pair(mut writer, list.slice(request, sent, list.len(
-            request)), b"", deadline))
+        sent += result.unwrap(
+            host.send_pair(mut writer, list.slice(request, sent, list.len(request)), b"", deadline))
     }
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
@@ -293,13 +294,13 @@ fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Rando
 @test
 fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), (bool, u64)] waits {
-    let cases =[(b"hirsel.1, hirsel.10, hirsel.2", Current), (b"hirsel.10, hirsel.2", Current), (
+    let cases = [(b"hirsel.1, hirsel.10, hirsel.2", Current), (b"hirsel.10, hirsel.2", Current), (
         b"hirsel.2, hirsel.10", Current), (b"hirsel.10, hirsel", Current), (b"hirsel, hirsel.10",
         Current), (b"hirsel.9, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
         b"unrelated", BadRequest), (b"hirsel.3", BadRequest), (b"hirsel.1", BadRequest), (
         b"hirsel.5", BadRequest), (b"hirsel.6", BadRequest), (b"hirsel.7", BadRequest), (
         b"Hirsel, hirsel.11", BadRequest)]
-    for routed in[false, true] {
+    for routed in [false, true] {
         for i in 0u64 .. 15 {
             if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
                 false) {
@@ -335,11 +336,11 @@ fn conflict_call(mut tx: store.Tx, data: store.Table[u64, u32], caller: Caller, 
 @test
 fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry) -> Result[(),
     String] waits {
-    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
-        1074790400u64, store.default_settings())))
+    let mut db = result.unwrap(store.memory(clock, random,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let mut declarations = result.unwrap(store.declare(db, Migrate))
-    let mut data_def = result.unwrap(store.declare_table(mut declarations, "conflicts",
-        std.codec.key_u64(), std.codec.of_u32()))
+    let mut data_def = result.unwrap(
+        store.declare_table(mut declarations, "conflicts", std.codec.key_u64(), std.codec.of_u32()))
     let _ = result.unwrap(store.index(mut declarations, mut data_def, "unique_value", Unique,
         code.describe(conflict_key), std.codec.key_u32()))
     let data = result.unwrap(store.finish(mut declarations, take data_def))
@@ -363,16 +364,16 @@ fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry
         Recovered, std.codec.of_u32(), reply_codec))
     let (release_to, releases): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
-        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(clone(
-        data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
-        1000000))
+        publish_images: true, anonymous: anonymous_streams(), r: take entries,
+        h: arc.new(clone(data)), out: take release_to, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
-        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"),
-        wire_port(take to))
+    let request = head_request(store.Caller(issuer: 1u8, subject: list.new()),
+        store.StreamId(t: store.keyed_time(head.db), n: 1u64), 0u64, take key,
+        clone(b"\x07\x00\x00\x00"), wire_port(take to))
     result.unwrap(head_batch(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))

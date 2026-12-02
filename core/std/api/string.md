@@ -16,10 +16,22 @@ string over the same bytes on success and `None` for invalid UTF-8.
 It allocates nothing and takes O(remaining bytes + pattern bytes) in the worst case.
 `string.contains` uses the same search from byte zero. An empty pattern always matches.
 
+`string.rfind(s: String, pat: String) -> Option[u64]` returns the last matching
+start byte offset, including overlapping matches, or `None`. An empty pattern
+returns `Some(string.byte_len(s))`. Every match starts and ends at scalar
+boundaries. It allocates nothing and takes O(input bytes + pattern bytes).
+
 `string.split_once` splits at the first match and `string.rsplit_once` at the last
 matching start, including overlaps. An empty separator splits at the start or
 end respectively. Both views borrow the input string. `string.trim` borrows the
 span left after removing Unicode White_Space scalars from both ends.
+
+`string.truncate_fit(mut s: String, n: u64)` keeps the longest prefix that fits
+within `n` bytes. It clamps the limit to the string length and retreats to a
+UTF-8 scalar boundary. `string.floor_boundary(s: String, n: u64) -> u64`
+returns that offset for callers that need a view. Both take constant time and
+allocate nothing. Exact `string.truncate(mut s, n)` raises Bounds when `n` is
+past the end or inside a scalar.
 
 `string.each_line` visits the same spans as `string.next_line`. LF and CRLF end a
 line, a lone CR stays in its line, and a final line ending adds no empty line.

@@ -139,8 +139,8 @@ fn bounded[T](b: Bounds, name: String, call: scoped[view] fn() -> T) -> Result[T
     match take run {
         Error(_) => Error(handler_error(name, "Capacity")),
         Ok(Error(_)) => Error(handler_error(name, "Capacity")),
-        Ok(Ok(Error(causes))) => Error(HandlerError(name: string.from(name),
-            cause: task.causes_text(causes))),
+        Ok(Ok(Error(causes))) => Error(
+            HandlerError(name: string.from(name), cause: task.causes_text(causes))),
         Ok(Ok(Ok(Error(_)))) => Error(handler_error(name, "OutOfTime")),
         Ok(Ok(Ok(Ok(take value)))) => Ok(take value),
     }
@@ -205,15 +205,6 @@ fn follow[S: key, A](m: Model[S, A], b: Bounds, state: S, action: A, mut counts:
     Ok(Accepted(take next))
 }
 
-fn utf8_prefix(text: String, limit: u64) -> u64 noalloc {
-    let mut end = limit
-    let data = string.as_bytes(text)
-    while data[end] & 0xc0 == 0x80 {
-        end -= 1
-    }
-    end
-}
-
 fn append_path(mut path: String, text: String) -> bool {
     let used = string.byte_len(path)
     if string.byte_len(text) <= 1024 - used {
@@ -221,10 +212,9 @@ fn append_path(mut path: String, text: String) -> bool {
         return true
     }
     if used > 1021 {
-        let end = utf8_prefix(path, 1021)
-        string.truncate(mut path, end)
+        string.truncate_fit(mut path, 1021)
     } else {
-        string.push(mut path, string.slice(text, 0, utf8_prefix(text, 1021 - used)))
+        string.push(mut path, string.slice(text, 0, string.floor_boundary(text, 1021 - used)))
     }
     string.push(mut path, "…")
     false
@@ -337,15 +327,15 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
         let gathered = enabled(m, b, discovered(visited, from))
         let actions = match take gathered {
             Ok(take actions) => take actions,
-            Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler, Some(
-                take error))),
+            Error(take error) => return Failed(
+                make_failure(m.show, b, links, from, Handler, Some(take error))),
         }
         if list.len(actions) == 0 {
             let done = terminal(m, b, discovered(visited, from))
             match take done {
                 Ok(false) => return Failed(make_failure(m.show, b, links, from, Stuck, None)),
-                Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler,
-                    Some(take error))),
+                Error(take error) => return Failed(
+                    make_failure(m.show, b, links, from, Handler, Some(take error))),
                 Ok(true) => {},
             }
         }
@@ -360,8 +350,8 @@ pub fn explore[S: key, A](m: Model[S, A], b: Bounds) -> Outcome {
                     list.push(mut links, Action(from, index, take action))
                     return Failed(make_failure(m.show, b, links, tip, Violated(take label), None))
                 },
-                Error(take error) => return Failed(make_failure(m.show, b, links, from, Handler,
-                    Some(take error))),
+                Error(take error) => return Failed(
+                    make_failure(m.show, b, links, from, Handler, Some(take error))),
             }
             if stats.states == b.states {
                 if let None = map.index_of(visited, next) {
@@ -555,10 +545,10 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
     list.push(mut links, Initial(initial))
     let pseudo = violates(m, b, m.init[initial], m.start, m.init[initial])
     match take pseudo {
-        Ok(Some(take label)) => return Reproduced(make_failure(m.show, b, links, 0, Violated(
-            take label), None)),
-        Error(take error) => return Reproduced(make_failure(m.show, b, links, 0, Handler, Some(
-            take error))),
+        Ok(Some(take label)) => return Reproduced(
+            make_failure(m.show, b, links, 0, Violated(take label), None)),
+        Error(take error) => return Reproduced(
+            make_failure(m.show, b, links, 0, Handler, Some(take error))),
         Ok(None) => {},
     }
     let mut counts = witness_counts(m)
@@ -569,8 +559,8 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         })
         let mut actions = match take gathered {
             Ok(take actions) => take actions,
-            Error(take error) => return Reproduced(make_failure(m.show, b, links, i - 1, Handler,
-                Some(take error))),
+            Error(take error) => return Reproduced(
+                make_failure(m.show, b, links, i - 1, Handler, Some(take error))),
         }
         let index = tape[i]
         if index >= list.len(actions) {
@@ -586,8 +576,8 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
                 list.push(mut links, Action(i - 1, index, take action))
                 return Reproduced(make_failure(m.show, b, links, i, Violated(take label), None))
             },
-            Error(take error) => return Reproduced(make_failure(m.show, b, links, i - 1, Handler,
-                Some(take error))),
+            Error(take error) => return Reproduced(
+                make_failure(m.show, b, links, i - 1, Handler, Some(take error))),
             Ok(Accepted(take next)) => {
                 current = Some(take next)
                 list.push(mut links, Action(i - 1, index, take action))
@@ -601,8 +591,8 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
     })
     let actions = match take gathered {
         Ok(take actions) => take actions,
-        Error(take error) => return Reproduced(make_failure(m.show, b, links, tip, Handler, Some(
-            take error))),
+        Error(take error) => return Reproduced(
+            make_failure(m.show, b, links, tip, Handler, Some(take error))),
     }
     if list.len(actions) == 0 {
         let done = with_replay_state(m.init[initial], current, scoped fn(state: S) -> Result[bool,
@@ -612,8 +602,8 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         return match take done {
             Ok(true) => NoLongerFails,
             Ok(false) => Reproduced(make_failure(m.show, b, links, tip, Stuck, None)),
-            Error(take error) => Reproduced(make_failure(m.show, b, links, tip, Handler, Some(
-                take error))),
+            Error(take error) => Reproduced(
+                make_failure(m.show, b, links, tip, Handler, Some(take error))),
         }
     }
     // A failing handler on an outgoing edge has a path to this state.
@@ -625,8 +615,8 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         match take stepped {
             Ok(Accepted(_)) => {},
             Ok(Rejected(_)) => return NoLongerFails,
-            Error(take error) => return Reproduced(make_failure(m.show, b, links, tip, Handler,
-                Some(take error))),
+            Error(take error) => return Reproduced(
+                make_failure(m.show, b, links, tip, Handler, Some(take error))),
         }
     }
     NoLongerFails

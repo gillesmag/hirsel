@@ -166,7 +166,9 @@ For scalar object members, call `field_string`, `field_i64`, `field_u64`,
 key, colon and the value's JSON spelling. Compact output can reserve and
 append an unescaped key with its punctuation in one operation.
 
-`write_u64` appends an unsigned decimal. `write_raw` checks that its input
+`write_u64(w: json.Writer, mut out: String, value: u64) -> ()` appends an
+unsigned decimal. Like `write_i64`, it raises Capacity if output growth is
+refused. `write_raw` returns `Result[(), Error]`. It checks that its input
 contains one complete JSON value under the same checks as `size`, then
 appends it verbatim. A validation error leaves the output intact.
 

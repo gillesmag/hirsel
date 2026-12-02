@@ -423,9 +423,8 @@ pub fn write_i64(_w: json.Writer, mut out: String, n: i64) {
 }
 
 /// Appends an unsigned integer as JSON.
-pub fn write_u64(_w: json.Writer, mut out: String, value: u64) -> Result[(), Error] {
+pub fn write_u64(_w: json.Writer, mut out: String, value: u64) {
     string.push_u64(mut out, value)
-    Ok(())
 }
 
 /// Appends raw only after checking that it contains one complete JSON value.
@@ -531,7 +530,7 @@ pub fn field_string(w: json.Writer, mut out: String, mut items: Items, key: Stri
 /// Writes a u64 object member, escaping the key.
 pub fn field_u64(w: json.Writer, mut out: String, mut items: Items, key: String, value: u64) {
     field_key(w, mut out, mut items, key)
-    string.push_u64(mut out, value)
+    write_u64(w, mut out, value)
 }
 
 /// Writes a signed integer object member, escaping the key.

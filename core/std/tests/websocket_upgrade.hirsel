@@ -24,8 +24,8 @@ fn status(b: Bytes) -> u16 {
 }
 
 fn sample_offer(take protocols: List[String]) -> websocket.Offer {
-    result.unwrap(websocket.offer("example.com", "/hirsel", take protocols, list.new(),
-        b"the sample nonce"))
+    result.unwrap(
+        websocket.offer("example.com", "/hirsel", take protocols, list.new(), b"the sample nonce"))
 }
 
 fn client_status(b: Bytes) -> u16 {
@@ -82,20 +82,22 @@ fn server_response() -> bool {
 // expect: run upgrade_checks() = true
 fn upgrade_checks() -> bool {
     status(request_with("POST", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==",
-        "")) == 400 && status(request_with("GET", "/else", "upgrade", "websocket", "13",
-        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 404 && status(request_with("GET", "/hirsel",
-        "notupgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==", "")) == 400 && status(
+        "")) == 400 && status(
+        request_with("GET", "/else", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZQ==",
+        "")) == 404 && status(request_with("GET", "/hirsel", "notupgrade", "websocket", "13",
+        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 400 && status(
         request_with("GET", "/hirsel", "Upgrade", "wrong", "13", "dGhlIHNhbXBsZSBub25jZQ==", "")) ==
         400 && status(request_with("GET", "/hirsel", "upgrade", "websocket", "12",
-        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 426 && status(request_with("GET", "/hirsel", "upgrade",
-        "websocket", "13", "Zg==", "")) == 400 && status(request_with("GET", "/hirsel", "upgrade",
-        "websocket", "13", "dGhlIHNhbXBsZSBub25jZR==", "")) == 400
+        "dGhlIHNhbXBsZSBub25jZQ==", "")) == 426 && status(
+        request_with("GET", "/hirsel", "upgrade", "websocket", "13", "Zg==", "")) == 400 && status(
+        request_with("GET", "/hirsel", "upgrade", "websocket", "13", "dGhlIHNhbXBsZSBub25jZR==",
+        "")) == 400
 }
 
 // Mutant: protocol_case_fold, accept_duplicate_key, interpret_body_as_frames.
 // expect: run protocol_and_ambiguity() = true
 fn protocol_and_ambiguity() -> bool {
-    for refused in["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
+    for refused in ["Sec-WebSocket-Protocol: hirsel.1\r\n", "Sec-WebSocket-Protocol: HIRSEL.7\r\n",
         "Sec-WebSocket-Protocol: hirsel.10\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
         "Sec-WebSocket-Protocol: hirsel.10\r\nContent-Length: 3\r\n"] {
         if status(request_with("GET", "/hirsel", "upgrade", "websocket", "13",
@@ -202,18 +204,18 @@ fn rfc_opening_and_read_ahead() -> bool {
 // expect: run refuses_unoffered_or_invalid_response() = true
 fn refuses_unoffered_or_invalid_response() -> bool {
     let mut o = opening(protocol_list("chat", None))
-    let Refused(UnexpectedProtocol) = websocket.response(mut o, response_with(
-        b"Sec-WebSocket-Protocol: Chat\r\n")) else {
+    let Refused(UnexpectedProtocol) = websocket.response(mut o,
+        response_with(b"Sec-WebSocket-Protocol: Chat\r\n")) else {
         return false
     }
     o = opening(list.new())
-    let Refused(UnexpectedProtocol) = websocket.response(mut o, response_with(
-        b"Sec-WebSocket-Protocol: chat\r\n")) else {
+    let Refused(UnexpectedProtocol) = websocket.response(mut o,
+        response_with(b"Sec-WebSocket-Protocol: chat\r\n")) else {
         return false
     }
     o = opening(list.new())
-    let Refused(UnexpectedExtension(value)) = websocket.response(mut o, response_with(
-        b"Sec-WebSocket-Extensions: permessage-deflate\r\n")) else {
+    let Refused(UnexpectedExtension(value)) = websocket.response(mut o,
+        response_with(b"Sec-WebSocket-Extensions: permessage-deflate\r\n")) else {
         return false
     }
     if value != b"permessage-deflate" {
@@ -322,8 +324,9 @@ fn ingress_sanitized() -> bool {
     let a = ingress_request("X-Forwarded-For: 1.1.1.1\r\n")
     let b = ingress_request("X-Forwarded-For: 2.2.2.2\r\n")
     let outside = V4(3, 3, 3, 3)
-    let canonical_mapped = ingress_value(ingress_request(
-        "X-Forwarded-For: 0:0:0:0:0:ffff:1.1.1.1\r\n"), peer, trusted) == (400u16, 0u64, 0u64)
+    let canonical_mapped = ingress_value(
+        ingress_request("X-Forwarded-For: 0:0:0:0:0:ffff:1.1.1.1\r\n"), peer, trusted) == (400u16,
+        0u64, 0u64)
     let mixed_ipv6 = ingress_value(ingress_request("X-Forwarded-For: 2001:db8::1.1.1.1\r\n"), peer,
         trusted) == (400u16, 0u64, 0u64)
     let overlong = ingress_value(ingress_request(
@@ -334,17 +337,17 @@ fn ingress_sanitized() -> bool {
         ingress_value(a, outside, trusted) == (4u16, 0u64, 0x03030303u64) && ingress_value(
         ingress_request(""), peer, trusted) == (400u16, 0u64, 0u64) && ingress_value(
         ingress_request("X-Forwarded-For: 1.1.1.1\r\nX-Forwarded-For: 2.2.2.2\r\n"), peer,
+        trusted) == (400u16, 0u64, 0u64) && ingress_value(
+        ingress_request("X-Forwarded-For: 1.1.1.1, 2.2.2.2\r\n"), peer, trusted) == (400u16, 0u64,
+        0u64) && ingress_value(ingress_request("X-Forwarded-For: 1.1.1.01\r\n"), peer, trusted) == (
+        400u16, 0u64, 0u64) && ingress_value(ingress_request("X-Forwarded-For: ::ffff:1.1.1.1\r\n"),
+        peer, trusted) == (4u16, 0u64, 0x01010101u64) && ingress_value(
+        ingress_request("X-Forwarded-For: 2001:db8::1\r\n"), peer, trusted) == (6u16,
+        0x20010db800000000u64, 1u64) && ingress_value(
+        ingress_request("X-Forwarded-For: 2001:0db8::1\r\n"), peer, trusted) == (400u16, 0u64,
+        0u64) && ingress_value(ingress_request("X-Forwarded-For: 2001:db8:0:0:1::1\r\n"), peer,
         trusted) == (400u16, 0u64, 0u64) && ingress_value(ingress_request(
-        "X-Forwarded-For: 1.1.1.1, 2.2.2.2\r\n"), peer, trusted) == (400u16, 0u64, 0u64) &&
-        ingress_value(ingress_request("X-Forwarded-For: 1.1.1.01\r\n"), peer, trusted) == (400u16,
-        0u64, 0u64) && ingress_value(ingress_request("X-Forwarded-For: ::ffff:1.1.1.1\r\n"), peer,
-        trusted) == (4u16, 0u64, 0x01010101u64) && ingress_value(ingress_request(
-        "X-Forwarded-For: 2001:db8::1\r\n"), peer, trusted) == (6u16, 0x20010db800000000u64,
-        1u64) && ingress_value(ingress_request("X-Forwarded-For: 2001:0db8::1\r\n"), peer,
-        trusted) == (400u16, 0u64, 0u64) && ingress_value(ingress_request(
-        "X-Forwarded-For: 2001:db8:0:0:1::1\r\n"), peer, trusted) == (400u16, 0u64, 0u64) &&
-        ingress_value(ingress_request("X-Forwarded-For: ::\r\n"), peer, trusted) == (6u16, 0u64,
-        0u64)
+        "X-Forwarded-For: ::\r\n"), peer, trusted) == (6u16, 0u64, 0u64)
 }
 
 fn ingress_value(b: Bytes, peer: Ip, trusted: List[net.Prefix]) -> (u16, u64, u64) {
@@ -503,7 +506,7 @@ fn served_origin(take job: (Net, Clock, bool)) -> u16 waits {
 // RFC 6455 §10.2. A refused Origin sends 403 and yields no Upgraded socket.
 // expect: run socket_origin_admission(tasks) = true
 fn socket_origin_admission(tasks: Tasks) -> bool waits {
-    for (required, header, allowed) in[(true, "Origin: https://evil.example\r\n", false), (true,
+    for (required, header, allowed) in [(true, "Origin: https://evil.example\r\n", false), (true,
         "Origin: https://GAME.example\r\n", true), (true, "", false), (false, "", true)] {
         let (c, hand) = provide.clock(0, 0)
         let (n, served) = provide.net(bytes 256)
@@ -660,13 +663,13 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
     let (reply, replies): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
     result.unwrap(channel.send(world, take reply))
     let payload = result.unwrap(channel.receive(replies))
-    let mut encoder = websocket.encoder(Server, 64)
+    let mut encoder = websocket.server_encoder(64)
     let mut frame: Bytes = list.with_capacity(80)
-    result.unwrap(websocket.encode(mut encoder, mut frame, true, 2, payload,[0u8; 4]))
+    result.unwrap(websocket.encode_server(mut encoder, mut frame, true, 2, payload))
     let mut sent = 0u64
     while sent < list.len(frame) {
-        let n = result.unwrap(upgrade.write(mut session.socket, list.slice(frame, sent, list.len(
-            frame)), Never))
+        let n = result.unwrap(
+            upgrade.write(mut session.socket, list.slice(frame, sent, list.len(frame)), Never))
         assert(n != 0)
         sent += n
     }
@@ -725,8 +728,8 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
     let (take input, take output) = net.split(take socket)
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = result.unwrap(wsock.client(take input, take output, b"localhost", "/hirsel",
-        cfg, c, provide.random(1)))
+    let mut client = result.unwrap(
+        wsock.client(take input, take output, b"localhost", "/hirsel", cfg, c, provide.random(1)))
     let Ok(Message(reply)) = wsock.read(mut client.reader, until) else {
         return Error(Exit(status: 1))
     }

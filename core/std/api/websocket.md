@@ -27,10 +27,25 @@ binary messages are distinct events. Text UTF-8 state spans fragments and
 control frames. A Close event contains a validated payload to echo. Reject and
 Close terminate decoding and release partial assembly.
 
-`encode` validates and appends one wire frame. `binary_head` appends the header
-of an unmasked binary frame. Both return `Result[(), u16]` and raise Capacity
-on refused allocation. The encoder tracks
-fragmentation and close state. The owner retains that frame and its send
+## Frame encoding
+
+```hirsel
+pub opaque type ServerEncoder: send
+pub opaque type ClientEncoder: send
+pub fn server_encoder(max_frame: u64) -> ServerEncoder noalloc
+pub fn client_encoder(max_frame: u64) -> ClientEncoder noalloc
+pub fn encode_server(mut e: ServerEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes) -> Result[(), u16]
+pub fn encode_client(mut e: ClientEncoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes, mask: Inline[u8, 4]) -> Result[(), u16]
+pub fn binary_head(e: ServerEncoder, mut out: Bytes, n: u64) -> Result[(), u16]
+```
+
+`encode_server` appends an unmasked frame. `encode_client` appends a masked
+frame and takes a fresh, unpredictable four-byte mask for each call. Both
+validate the frame before writing and track fragmentation and close state.
+`binary_head` appends an unmasked binary header for a caller that writes the
+payload in place. It requires a server encoder with no open fragment or sent
+Close. These operations return a close code on validation error and raise
+Capacity if output growth is refused. The owner retains the frame and its send
 cursor until it is fully written, and flushes any Close under one absolute
 close deadline. The driver also owns the composite upgrade deadline and idle
 Ping/Pong timers. The runner applies its binary-only policy above this module.

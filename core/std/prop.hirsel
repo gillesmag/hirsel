@@ -718,11 +718,7 @@ fn push_excerpt(mut out: String, text: String) {
         string.push(mut out, text)
         return
     }
-    let data = string.as_bytes(text)
-    let mut end: u64 = 1021
-    while data[end] & 0xc0 == 0x80 {
-        end -= 1
-    }
+    let end = string.floor_boundary(text, 1021)
     string.push(mut out, string.slice(text, 0, end))
     string.push(mut out, "…")
 }

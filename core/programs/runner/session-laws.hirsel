@@ -557,16 +557,16 @@ fn fragmented_credit_at_floor() -> bool {
     }
     std.codec.put_u32(mut payload, 0u32)
     std.codec.put_u32(mut payload, 0u32)
-    let mut encoder = std.websocket.encoder(Client, max)
+    let mut encoder = std.websocket.client_encoder(max)
     let mut input: Bytes = list.new()
-    let mask: Inline[u8, 4] = [6u8, 9u8, 4u8, 7u8]
-    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 2u8,
-        list.slice(payload, 0u64, 3u64), mask))
-    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 0u8,
-        list.slice(payload, 3u64, 7u64), mask))
-    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 9u8, b"x", mask))
-    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 0u8,
-        list.slice(payload, 7u64, max), mask))
+    result.unwrap(std.websocket.encode_client(mut encoder, mut input, false, 2u8,
+        list.slice(payload, 0u64, 3u64), [6u8, 9u8, 4u8, 7u8]))
+    result.unwrap(std.websocket.encode_client(mut encoder, mut input, false, 0u8,
+        list.slice(payload, 3u64, 7u64), [5u8, 3u8, 2u8, 1u8]))
+    result.unwrap(std.websocket.encode_client(mut encoder, mut input, true, 9u8, b"x", [11u8, 8u8,
+        6u8, 4u8]))
+    result.unwrap(std.websocket.encode_client(mut encoder, mut input, true, 0u8,
+        list.slice(payload, 7u64, max), [4u8, 2u8, 5u8, 7u8]))
     let mut decoder = std.websocket.decoder(Server, max)
     let mut at = 0u64
     let available = CreditAmount(calls: 1u64, byte_count: item_bytes)

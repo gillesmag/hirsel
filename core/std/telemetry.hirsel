@@ -77,7 +77,7 @@ const EVENT_HEAD: u64 = 28
 /// Alloc: nothing. Ex: `let parent = telemetry.context(hi, lo, span, 1)?`
 pub fn context(trace_hi: u64, trace_lo: u64, span: u64, bits: u8) -> Result[Context,
     ContextError] noalloc {
-    let mut b: Inline[u8, 25] =[0; 25]
+    let mut b: Inline[u8, 25] = [0; 25]
     inline.set_word_be(mut b, 0, trace_hi)
     inline.set_word_be(mut b, 8, trace_lo)
     inline.set_word_be(mut b, 16, span)
@@ -260,14 +260,8 @@ fn put(mut out: Inline[u8, 240], at: u64, f: Field) -> (u64, bool) noalloc {
                 return (0, false)
             }
             let b = string.as_bytes(d.text)
-            let mut len = list.len(b)
-            let whole = len <= room - 2
-            if !whole {
-                len = room - 2
-                while len > 0 && (b[len] & 0xC0) == 0x80 {
-                    len -= 1
-                }
-            }
+            let len = string.floor_boundary(d.text, room - 2)
+            let whole = len == list.len(b)
             out[at] = if whole {
                 5
             } else {
@@ -327,14 +321,14 @@ pkg fn pack(mut out: Inline[u8, 240], level: Level, at: Option[Context], fields:
 /// marked failed. Nothing reports whether the sink kept the record. Alloc: nothing.
 /// Ex: `telemetry.event(s, Warn, slow, fields)`
 pub fn event(s: Scope, level: Level, id: telemetry.Name, fields: View[List[Field]]) noalloc {
-    let mut full: Inline[u8, 240] =[0; 240]
+    let mut full: Inline[u8, 240] = [0; 240]
     let used = pack(mut full, level, s.at, fields)
     let named = match level {
         Error => failed(id),
         _ => id,
     }
     if used <= SHORT_BYTES {
-        let mut short: Inline[u8, 64] =[0; 64]
+        let mut short: Inline[u8, 64] = [0; 64]
         for i in 0u64 .. used {
             short[i] = full[i]
         }
@@ -351,7 +345,7 @@ pub fn event(s: Scope, level: Level, id: telemetry.Name, fields: View[List[Field
 /// A scope with no context adds nothing to any span, and its record carries zeros.
 /// Alloc: nothing. Ex: `telemetry.annotate(runner.scope(tx), items, Uint(n))`
 pub fn annotate(s: Scope, key: telemetry.Name, value: Field) noalloc {
-    let mut full: Inline[u8, 240] =[0; 240]
+    let mut full: Inline[u8, 240] = [0; 240]
     full[0] = 4
     if let Some(x) = s.at {
         let b = w3c(x)
@@ -372,7 +366,7 @@ pub fn annotate(s: Scope, key: telemetry.Name, value: Field) noalloc {
     }
     let used = EVENT_HEAD + wrote
     if used <= SHORT_BYTES {
-        let mut short: Inline[u8, 64] =[0; 64]
+        let mut short: Inline[u8, 64] = [0; 64]
         for i in 0u64 .. used {
             short[i] = full[i]
         }

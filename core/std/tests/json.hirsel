@@ -1292,7 +1292,7 @@ fn cursor_writer() -> bool {
         json.array(w, mut w_out, 0, fn(array: json.Writer, mut array_out: String,
             mut items: json.Items) {
             json.element(array, mut array_out, mut items)
-            result.unwrap(json.write_u64(array, mut array_out, 18446744073709551615))
+            json.write_u64(array, mut array_out, 18446744073709551615)
             json.element(array, mut array_out, mut items)
             result.unwrap(json.write_raw(array, mut array_out, " {\"x\":true} "))
             json.element(array, mut array_out, mut items)
@@ -1308,6 +1308,22 @@ fn cursor_writer() -> bool {
     })
     refused && other == "other:\"abcdefgh\\n\\\"é\\\\tail\"" && out ==
         "prefix[18446744073709551615, {\"x\":true} ,{\"a\\\"b\":-42,\"line\\n\":-0.5,\"\":18446744073709551615,\"é\":\"one\\ntwo\",\"on\":true}]"
+}
+
+// expect: run write_u64_returns_unit() = true
+fn write_u64_returns_unit() -> bool {
+    let mut out = string.new()
+    json.write(mut out, false, fn(w: json.Writer, mut body: String) {
+        json.object(w, mut body, 0, fn(object: json.Writer, mut fields_out: String,
+            mut fields: json.Items) {
+            json.write_member(object, mut fields_out, mut fields, "zero")
+            let _zero: () = json.write_u64(object, mut fields_out, 0)
+            json.write_member(object, mut fields_out, mut fields, "max")
+            let _max: () = json.write_u64(object, mut fields_out, 18446744073709551615)
+            json.field_bool(object, mut fields_out, mut fields, "end", true)
+        })
+    })
+    out == "{\"zero\":0,\"max\":18446744073709551615,\"end\":true}"
 }
 
 // expect: run json_streaming_contract() = true
