@@ -309,7 +309,7 @@ mod tests {
                 return n;
             }
             assert!(Instant::now() < end, "send failed to complete");
-            drop(poller.poll(10).unwrap());
+            drop(poller.poll(Some(10_000_000)).unwrap());
         }
     }
 
@@ -338,7 +338,7 @@ mod tests {
         let mut got = Vec::new();
         while got.len() < 4 {
             assert!(Instant::now() < end);
-            drop(poller.poll(0).unwrap());
+            drop(poller.poll(Some(0)).unwrap());
             if let Ok(n) = peer.read(&mut bytes) {
                 got.extend_from_slice(&bytes[..n]);
             }
@@ -372,11 +372,11 @@ mod tests {
             }
         }
         let mut blocked = registry.start_send(key, b"x", &[]).unwrap();
-        drop(poller.poll(0).unwrap());
+        drop(poller.poll(Some(0)).unwrap());
         blocked.cancel();
         assert_eq!(take(&poller, &mut blocked), -libc::ECANCELED);
         let mut abandoned = registry.start_send(key, b"y", &[]).unwrap();
-        drop(poller.poll(0).unwrap());
+        drop(poller.poll(Some(0)).unwrap());
         assert_eq!(abandoned.take_result(), None);
         drop(abandoned);
         #[cfg(target_os = "linux")]
@@ -384,7 +384,7 @@ mod tests {
             let end = Instant::now() + Duration::from_secs(5);
             while ring.busy_tx_slots() != 0 {
                 assert!(Instant::now() < end, "abandoned send still owns its buffer");
-                drop(poller.poll(10).unwrap());
+                drop(poller.poll(Some(10_000_000)).unwrap());
             }
         }
         let mut drained = vec![0; filled];

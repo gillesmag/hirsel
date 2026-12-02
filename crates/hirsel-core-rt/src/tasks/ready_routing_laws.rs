@@ -182,7 +182,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         // Registration queues writable edges even though every arm waits
         // for a read. Drain these before making the selected socket ready.
         while sockets
-            .poll(0, |_| panic!("readable before a peer wrote"))
+            .poll(Some(0), |_| panic!("readable before a peer wrote"))
             .unwrap()
             != 0
         {}
@@ -194,7 +194,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
         ROUTE_WAKES.set(0);
         // SAFETY: task/operation frames and callback storage are pinned; no fiber runs.
         unsafe {
-            run.take_wakes(0);
+            run.take_wakes(Some(0));
         }
         let work = ROUTE_WORK.get();
         println!(
@@ -235,7 +235,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 run.readies.push(token);
             }
             unsafe {
-                run.take_wakes(0);
+                run.take_wakes(Some(0));
             }
             assert_eq!(ROUTE_WAKES.get(), 3, "dedup_dropped");
             assert_eq!(counters[0], 3);
@@ -265,13 +265,13 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 run.readies.push(token)
             });
             unsafe {
-                run.take_wakes(0);
+                run.take_wakes(Some(0));
             }
             assert_eq!(ROUTE_WAKES.get(), 3, "route_ignores_generation");
             assert_eq!(run.parked.len(), 1);
             peer.write_all(b"new").unwrap();
             unsafe {
-                run.take_wakes(0);
+                run.take_wakes(Some(0));
             }
             assert_eq!(ROUTE_WAKES.get(), 4);
             assert_eq!(counters[0], 4);
@@ -284,7 +284,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 run.readies.push(token);
             }
             unsafe {
-                run.take_wakes(0);
+                run.take_wakes(Some(0));
             }
             println!(
                 "ready_dedup tokens={} route_key_operations={}",

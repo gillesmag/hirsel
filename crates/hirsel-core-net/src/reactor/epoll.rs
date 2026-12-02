@@ -2,7 +2,7 @@
 //! and the epoll backend of a [`Poller`]. Each watched descriptor has one
 //! edge-triggered interest; a poller's wake is an eventfd it watches
 //! edge-triggered and never reads.
-use super::{Backend, POLL_BATCH, PollEvents, PollOperations, Poller, Turn, WAKE, checked};
+use super::{Backend, POLL_BATCH, PollEvents, PollOperations, Poller, TIMER, Turn, WAKE, checked};
 use crate::ready::{Event, Trigger};
 use std::{
     io,
@@ -12,12 +12,21 @@ use std::{
 };
 
 pub(crate) type RawEvent = libc::epoll_event;
+/// A readiness handle carries the epoll descriptor and its per-poller timerfd
+/// (`-1` for a stateless `Selector`).
+pub(crate) type HandleId = (RawFd, RawFd);
 /// A wake is an eventfd: woken by an eight-byte add, reported by its set.
 pub(crate) type WakerId = RawFd;
 pub(crate) type WakeSource = OwnedFd;
 /// The child a selector watches for exit: its pidfd.
 pub type Child<'a> = BorrowedFd<'a>;
 
+pub(crate) fn selector_handle(fd: RawFd) -> HandleId {
+    (fd, -1)
+}
+pub(crate) fn handle_fd(handle: HandleId) -> RawFd {
+    handle.0
+}
 pub(crate) fn waker_id(source: &WakeSource) -> WakerId {
     source.as_raw_fd()
 }
@@ -57,30 +66,124 @@ impl crate::ready::Ready {
     }
 }
 
-fn timeout_ms(timeout_ns: Option<u64>) -> i32 {
-    timeout_ns.map_or(-1, |ns| {
-        i32::try_from(ns.div_ceil(1_000_000)).unwrap_or(i32::MAX)
+const ZERO_TIMESPEC: libc::timespec = libc::timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
+
+const DISARM_TIMER: libc::itimerspec = libc::itimerspec {
+    it_interval: ZERO_TIMESPEC,
+    it_value: ZERO_TIMESPEC,
+};
+
+fn timespec(timeout_ns: u64) -> libc::timespec {
+    // Kernel ktime_t is signed 64-bit nanoseconds (~292 years).
+    let clamped = timeout_ns.min(i64::MAX as u64);
+    libc::timespec {
+        tv_sec: (clamped / 1_000_000_000) as libc::time_t,
+        tv_nsec: (clamped % 1_000_000_000) as libc::c_long,
+    }
+}
+
+fn timerfd() -> io::Result<OwnedFd> {
+    // SAFETY: creates a new, uniquely owned CLOEXEC nonblocking monotonic timerfd.
+    Ok(unsafe {
+        OwnedFd::from_raw_fd(checked(libc::timerfd_create(
+            libc::CLOCK_MONOTONIC,
+            libc::TFD_CLOEXEC | libc::TFD_NONBLOCK,
+        ))?)
     })
+}
+
+fn set_timer(fd: RawFd, timeout_ns: Option<u64>) -> io::Result<()> {
+    let spec = match timeout_ns {
+        Some(ns) => libc::itimerspec {
+            it_interval: ZERO_TIMESPEC,
+            it_value: timespec(ns.max(1)),
+        },
+        None => DISARM_TIMER,
+    };
+    // SAFETY: live timerfd and initialized itimerspec.
+    checked(unsafe { libc::timerfd_settime(fd, 0, &spec, std::ptr::null_mut()) })?;
+    Ok(())
+}
+
+fn drain_timer(fd: RawFd) {
+    let mut expirations = 0u64;
+    // SAFETY: nonblocking timerfd reads an eight-byte expiration counter.
+    unsafe { libc::read(fd, (&raw mut expirations).cast(), 8) };
+}
+
+fn wait_pwait2(epoll: RawFd, events: &mut [Event], max: i32, timeout_ns: u64) -> io::Result<usize> {
+    let ts = timespec(timeout_ns);
+    // SAFETY: Event is a transparent epoll_event, and the timespec lives through the syscall.
+    let count = unsafe {
+        libc::syscall(
+            libc::SYS_epoll_pwait2,
+            epoll,
+            events.as_mut_ptr().cast::<libc::epoll_event>(),
+            max,
+            &raw const ts,
+            std::ptr::null::<libc::sigset_t>(),
+            0usize,
+        ) as i32
+    };
+    Ok(checked(count)? as usize)
 }
 
 #[inline(always)]
 pub(crate) fn wait(
-    epoll: RawFd,
+    (epoll, timer): HandleId,
     events: &mut [Event],
     timeout_ns: Option<u64>,
 ) -> io::Result<usize> {
     let max = i32::try_from(events.len()).unwrap_or(i32::MAX);
-    // SAFETY: Event is a transparent epoll_event, and epoll writes at most
-    // `max` of them.
-    let count = unsafe {
-        libc::epoll_wait(
-            epoll,
-            events.as_mut_ptr().cast(),
-            max,
-            timeout_ms(timeout_ns),
-        )
-    };
-    Ok(checked(count)? as usize)
+    match timeout_ns {
+        None => {
+            // SAFETY: Event is a transparent epoll_event, and epoll writes at most `max` of them.
+            let count = unsafe { libc::epoll_wait(epoll, events.as_mut_ptr().cast(), max, -1) };
+            Ok(checked(count)? as usize)
+        }
+        Some(0) => {
+            // SAFETY: Event is a transparent epoll_event, and epoll writes at most `max` of them.
+            let count = unsafe { libc::epoll_wait(epoll, events.as_mut_ptr().cast(), max, 0) };
+            Ok(checked(count)? as usize)
+        }
+        Some(ns) if timer >= 0 && max > 0 => {
+            // Arm the per-poller one-shot monotonic timerfd (zero kernel slack)
+            // rather than epoll_pwait2's select_estimate_accuracy slack.
+            set_timer(timer, Some(ns))?;
+            // SAFETY: Event is a transparent epoll_event, and epoll writes at most `max` of them.
+            let count = unsafe { libc::epoll_wait(epoll, events.as_mut_ptr().cast(), max, -1) };
+            if count < 0 {
+                let err = io::Error::last_os_error();
+                let _ = set_timer(timer, None);
+                return Err(err);
+            }
+            let len = count as usize;
+            let mut kept = 0usize;
+            let mut fired = false;
+            for i in 0..len {
+                if events[i].token() == TIMER {
+                    fired = true;
+                } else {
+                    if kept != i {
+                        events[kept] = events[i];
+                    }
+                    kept += 1;
+                }
+            }
+            if fired {
+                drain_timer(timer);
+            } else {
+                // Disarming resets kernel ticks to zero so no late expiration can
+                // wake a subsequent idle wait that has no pending deadline.
+                let _ = set_timer(timer, None);
+            }
+            Ok(kept)
+        }
+        Some(ns) => wait_pwait2(epoll, events, max, ns),
+    }
 }
 
 /// Write one to an eventfd counter, retrying an interrupted write.
@@ -167,6 +270,7 @@ impl Poller {
             backend: Backend::Epoll {
                 epoll: selector()?,
                 wake: eventfd()?,
+                timer: timerfd()?,
                 sends: ManuallyDrop::new(Mutex::default()),
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
@@ -191,6 +295,12 @@ impl Poller {
             poller.wake_fd(),
             READABLE | libc::EPOLLET as u32,
             WAKE,
+        )?;
+        poller.epoll_ctl(
+            libc::EPOLL_CTL_ADD,
+            poller.timer_fd(),
+            READABLE | libc::EPOLLET as u32,
+            TIMER,
         )?;
         Ok(poller)
     }
@@ -222,7 +332,7 @@ impl Poller {
         mut events: Turn<'a>,
         timeout_ns: Option<u64>,
     ) -> io::Result<Option<PollEvents<'a>>> {
-        let Backend::Epoll { epoll, .. } = &self.backend else {
+        let Backend::Epoll { epoll, timer, .. } = &self.backend else {
             unreachable!()
         };
         let timeout_ns = if self.readiness_sends_due() {
@@ -232,20 +342,15 @@ impl Poller {
         };
         events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
         crate::note_poll_wait();
-        // SAFETY: epoll owns its descriptor and events has POLL_BATCH spare
-        // slots; Event is a transparent epoll_event.
-        let count = unsafe {
-            libc::epoll_wait(
-                epoll.as_raw_fd(),
-                events.as_mut_ptr().cast(),
-                POLL_BATCH,
-                timeout_ms(timeout_ns),
-            )
+        let len = match wait(
+            (epoll.as_raw_fd(), timer.as_raw_fd()),
+            &mut events[..POLL_BATCH as usize],
+            timeout_ns,
+        ) {
+            Ok(len) => len,
+            Err(err) if err.raw_os_error() == Some(libc::EINTR) => return Ok(None),
+            Err(err) => return Err(err),
         };
-        if count < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-            return Ok(None);
-        }
-        let len = checked(count)? as usize;
         let visible = self.finish_readiness_turn(&mut events, len);
         Ok(Some(PollEvents(events, visible)))
     }
@@ -255,6 +360,14 @@ impl Poller {
         match &self.backend {
             Backend::Epoll { wake, .. } => wake.as_raw_fd(),
             Backend::Uring(_) => unreachable!("a ring is woken by MSG_RING"),
+        }
+    }
+
+    /// The deadline timerfd, registered edge-triggered under `TIMER`.
+    fn timer_fd(&self) -> i32 {
+        match &self.backend {
+            Backend::Epoll { timer, .. } => timer.as_raw_fd(),
+            Backend::Uring(_) => unreachable!("a ring times out via EXT_ARG"),
         }
     }
 

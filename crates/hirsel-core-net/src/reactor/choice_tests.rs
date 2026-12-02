@@ -77,7 +77,7 @@ fn the_reactor_this_process_chose() {
     socket.set_nonblocking(true).unwrap();
     let key = sockets.insert(socket.into()).unwrap();
     sockets.arm(key, false, 3).unwrap();
-    sockets.poll(0, |_| {}).unwrap();
+    sockets.poll(Some(0), |_| {}).unwrap();
     peer.write_all(b"x").unwrap();
     sockets.arm(key, false, 4).unwrap();
     assert!(readied(&mut sockets, 4));

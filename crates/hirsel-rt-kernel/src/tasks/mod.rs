@@ -377,8 +377,8 @@ impl Scheduler {
         }
     }
 
-    unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout: i32) {
-        self.poll_net(net_timeout);
+    unsafe fn poll_arrivals_and_cancels(&mut self, net_timeout_ns: Option<u64>) {
+        self.poll_net(net_timeout_ns);
         if !self.lang.is_null() {
             self.readies.begin_port_drain();
             // SAFETY: the run pins its unit; no task runs.
@@ -529,12 +529,12 @@ impl Scheduler {
         self.readies.set_thread_poller(Some(poller));
     }
 
-    fn net_idle_wait(&self, timeout: i32) -> (i32, Option<u64>) {
-        if timeout != 0 {
+    fn net_idle_wait(&self, timeout_ns: Option<u64>) -> (Option<u64>, Option<u64>) {
+        if timeout_ns != Some(0) {
             crate::code::worker_park();
         }
         crate::task_heap::executing::idle_wait(
-            timeout,
+            timeout_ns,
             self.stacks.has_warm_kept() || !self.warm.is_null(),
         )
     }
@@ -645,32 +645,15 @@ impl Scheduler {
         crate::code::worker_park();
         // The scheduler thread waits here, never in a provider: readiness from
         // any thread unparks it (hirsel_core_ready).
-        let release = match deadline {
-            Some(deadline) => {
-                if !self.net.is_null() {
-                    let (timeout, release) =
-                        self.net_idle_wait(HostDeadline::poll_timeout(Some(deadline)));
-                    self.poll_net(timeout);
-                    release.is_some_and(HostDeadline::expired)
-                } else {
-                    // SAFETY: the serial dispatcher is about to park.
-                    unsafe { release_idle(self, root) };
-                    crate::host::park::park(Some(deadline));
-                    false
-                }
-            }
-            None => {
-                if !self.net.is_null() {
-                    let (timeout, release) = self.net_idle_wait(-1);
-                    self.poll_net(timeout);
-                    release.is_some_and(HostDeadline::expired)
-                } else {
-                    // SAFETY: the serial dispatcher is about to park.
-                    unsafe { release_idle(self, root) };
-                    crate::host::park::park(None);
-                    false
-                }
-            }
+        let release = if !self.net.is_null() {
+            let (timeout, release) = self.net_idle_wait(HostDeadline::poll_timeout(deadline));
+            self.poll_net(timeout);
+            release.is_some_and(HostDeadline::expired)
+        } else {
+            // SAFETY: the serial dispatcher is about to park.
+            unsafe { release_idle(self, root) };
+            crate::host::park::park(deadline);
+            false
         };
         self.active();
         if release && !self.readies.has_pending() {
@@ -684,7 +667,7 @@ impl Scheduler {
     fn after_idle_park(&mut self) {
         self.active();
         if !self.net.is_null() {
-            self.poll_net(0);
+            self.poll_net(Some(0));
         }
     }
 
@@ -1832,7 +1815,7 @@ unsafe fn poll_event(task: *mut Task, kind: u8, value: u64) {
             (*run).probes_left -= 1;
             if (*run).probes_left == 0 {
                 (*run).probes_left = LIVE_PROBE_INTERVAL;
-                (*run).poll_net(0);
+                (*run).poll_net_now();
             }
             // Readiness another thread already queued is taken at every event.
             if (&(*run).readies).tokens_pending() {
@@ -2541,7 +2524,7 @@ impl RunPtr {
                     let run = &mut *run;
                     let (wait_for_net, release) = if resumed == Resume::Net {
                         resumed = Resume::Fresh;
-                        run.take_wakes(0);
+                        run.take_wakes(Some(0));
                         (true, None)
                     } else {
                         #[cfg(feature = "record")]
@@ -2563,11 +2546,11 @@ impl RunPtr {
                         } else if wait_for_net {
                             run.net_idle_wait(HostDeadline::poll_timeout(run.timers.deadline()))
                         } else {
-                            (0, None)
+                            (Some(0), None)
                         };
                         // mc-units-proto: HIRSEL_XSPIN busy-polls instead of sleeping.
-                        let timeout = if crate::units::spin() { 0 } else { timeout };
-                        if untied && timeout != 0 {
+                        let timeout = crate::units::spin().then_some(Some(0)).unwrap_or(timeout);
+                        if untied && timeout != Some(0) {
                             // mc-units-untied: the unit parks; any worker resumes it.
                             if run.mounted == 0
                                 && let Some(resume) = &mut resume
@@ -2576,7 +2559,7 @@ impl RunPtr {
                                 return Turn::Parked(run.timers.deadline());
                             }
                             crate::units::park(run.timers.deadline());
-                            run.take_wakes(0);
+                            run.take_wakes(Some(0));
                         } else {
                             if untied {
                                 crate::units::maybe_yield();

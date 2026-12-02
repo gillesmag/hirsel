@@ -653,7 +653,10 @@ mod tests {
         assert_eq!(context.available(), 0);
         free(first);
         assert_eq!(count_resident(&pages), SLABS);
-        assert!(matches!(idle_wait(-1, false), (RELEASE_DELAY_MS, Some(_))));
+        assert!(matches!(
+            idle_wait(None, false),
+            (Some(ns), Some(_)) if ns == RELEASE_DELAY_MS as u64 * 1_000_000
+        ));
         let second = burst();
         assert_eq!(probes(&second), pages);
         assert_eq!(count_resident(&pages), SLABS);

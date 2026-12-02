@@ -17,7 +17,7 @@ fn pair() -> (TcpStream, TcpStream) {
 /// One nonblocking turn of the registry's own poller.
 fn turn(sockets: &mut Sockets) {
     let poller = sockets.poller().unwrap();
-    if let Some(events) = poller.poll(1).unwrap() {
+    if let Some(events) = poller.poll(Some(1_000_000)).unwrap() {
         sockets.dispatch_polled(events, |_| {});
     }
 }

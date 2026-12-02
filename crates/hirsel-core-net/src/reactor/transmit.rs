@@ -660,7 +660,7 @@ mod tests {
                 .queue_send(tag, &message[sent..sent + 1], &message[sent + 1..], true)
                 .unwrap();
             let count = loop {
-                sockets.poll(10, |_| {}).unwrap();
+                sockets.poll(Some(10_000_000), |_| {}).unwrap();
                 if let Some(count) = slot.take_result() {
                     break count;
                 }

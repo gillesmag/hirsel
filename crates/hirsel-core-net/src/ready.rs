@@ -98,7 +98,7 @@ impl std::fmt::Debug for Event {
 /// A readiness set's kernel handle (an epoll or kqueue descriptor), for a
 /// thread that waits on a set another value owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Handle(pub(crate) RawFd);
+pub struct Handle(pub(crate) sys::HandleId);
 
 impl Handle {
     /// Wait up to `timeout_ns` (None: until an event; Some(0): not at all)
@@ -138,24 +138,29 @@ impl Selector {
         sys::selector().map(Selector)
     }
     pub fn handle(&self) -> Handle {
-        Handle(std::os::fd::AsRawFd::as_raw_fd(&self.0))
+        Handle(sys::selector_handle(std::os::fd::AsRawFd::as_raw_fd(
+            &self.0,
+        )))
+    }
+    fn fd(&self) -> RawFd {
+        sys::handle_fd(self.handle().0)
     }
     /// Watch `fd` for `interest` under `token`.
     pub fn add(&self, fd: RawFd, token: u64, interest: Ready, trigger: Trigger) -> io::Result<()> {
-        sys::add(self.handle().0, fd, token, interest.0, trigger)
+        sys::add(self.fd(), fd, token, interest.0, trigger)
     }
     /// Replace the interest of a watched `fd`.
     pub fn modify(&self, fd: RawFd, token: u64, interest: Ready) -> io::Result<()> {
-        sys::modify(self.handle().0, fd, token, interest.0)
+        sys::modify(self.fd(), fd, token, interest.0)
     }
     /// Stop watching `fd`.
     pub fn remove(&self, fd: RawFd) -> io::Result<()> {
-        sys::remove(self.handle().0, fd)
+        sys::remove(self.fd(), fd)
     }
     /// Report the exit of the child `process` (a pidfd on Linux, a process
     /// id on Darwin) once, under `token`.
     pub fn add_exit(&self, process: Child<'_>, token: u64) -> io::Result<()> {
-        sys::add_exit(self.handle().0, process, token)
+        sys::add_exit(self.fd(), process, token)
     }
     pub fn wait(&self, events: &mut [Event], timeout: Option<Duration>) -> io::Result<usize> {
         let timeout_ns = timeout.map(|t| u64::try_from(t.as_nanos()).unwrap_or(u64::MAX));
@@ -168,7 +173,7 @@ pub struct Wake(sys::WakeSource);
 
 impl Wake {
     pub fn new(selector: &Selector, token: u64) -> io::Result<Wake> {
-        sys::wake_source(selector.handle().0, token).map(Wake)
+        sys::wake_source(selector.fd(), token).map(Wake)
     }
     pub fn wake(&self) {
         sys::wake(sys::waker_id(&self.0))

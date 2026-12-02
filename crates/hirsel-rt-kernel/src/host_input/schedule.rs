@@ -34,12 +34,12 @@ impl Scheduler {
     /// already woken the operation, and a later request applies at the task's
     /// next cancellation point (CONC-7). Readiness before timers is the network
     /// rule that readiness wins a tie with a deadline (net-proposal-999 D3).
-    pub unsafe fn take_wakes(&mut self, net_timeout: i32) {
+    pub unsafe fn take_wakes(&mut self, net_timeout_ns: Option<u64>) {
         // SAFETY: this scheduler owns its tasks and their parked operation frames for the turn.
         unsafe {
             #[cfg(feature = "record")]
             self.take_tape_inputs(WakePhase::Cancellation);
-            self.poll_arrivals_and_cancels(net_timeout);
+            self.poll_arrivals_and_cancels(net_timeout_ns);
             #[cfg(feature = "record")]
             self.take_tape_inputs(WakePhase::Readiness);
             // NET-20: a shared receive's note is published here, after the

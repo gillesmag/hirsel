@@ -3,7 +3,12 @@ use crate::tasks::clock::HostDeadline;
 use crate::tasks::{Readies, Scheduler, stop};
 
 impl Scheduler {
-    pub(in crate::tasks) fn poll_net(&mut self, timeout: i32) {
+    #[inline(never)]
+    pub(in crate::tasks) fn poll_net_now(&mut self) {
+        self.poll_net(Some(0));
+    }
+
+    pub(in crate::tasks) fn poll_net(&mut self, timeout_ns: Option<u64>) {
         if !self.net.is_null() && crate::units::on_unit() {
             let readies = &self.readies;
             let net = self.net;
@@ -18,7 +23,7 @@ impl Scheduler {
             let readies = &self.readies;
             // SAFETY: the run pins its shared registry; no task runs during
             // polling, and the only dispatcher is already awake.
-            if unsafe { (*self.net).poll(timeout, |token| readies.enqueue(token)) }.is_err() {
+            if unsafe { (*self.net).poll(timeout_ns, |token| readies.enqueue(token)) }.is_err() {
                 stop::record_static(b"HostPoll");
             }
         }
@@ -45,7 +50,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
                 unsafe {
                     let sockets = &mut (*files);
                     sockets
-                        .poll(0, |token| readies.push(token))
+                        .poll(Some(0), |token| readies.push(token))
                         .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostPoll"));
                     crate::units::take_xready(|id, flags| {
                         sockets.dispatch(id, flags, |token| readies.push(token))
@@ -63,7 +68,7 @@ pub(in crate::tasks) unsafe fn wait_alone(
         }
         if !files.is_null() {
             // SAFETY: direct ABI caller pins its registry through this wait.
-            unsafe { (*files).poll(0, |token| readies.push(token)) }
+            unsafe { (*files).poll(Some(0), |token| readies.push(token)) }
                 .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostPoll"));
         }
         if readies.take_if_pending(token) {

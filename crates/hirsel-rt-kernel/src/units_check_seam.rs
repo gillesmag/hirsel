@@ -77,12 +77,14 @@ pub(crate) fn wait(
     let Some(m) = me() else {
         return handle.wait(evs, timeout_ns).unwrap_or(0);
     };
-    let timeout = timeout_ns.map_or(-1, |ns| ns.div_ceil(1_000_000).min(i32::MAX as u64) as i32);
     let max = evs.len();
     point(
         m,
         Wait::Run,
-        |_| format!("epoll_wait timeout {timeout}ms"),
+        |_| match timeout_ns {
+            None => "epoll_wait timeout none".into(),
+            Some(ns) => format!("epoll_wait timeout {ns}ns"),
+        },
         at,
     );
     let mut deadline = None;
@@ -119,12 +121,14 @@ pub(crate) fn wait(
             st.log(m, format!("epoll_wait returns {n}: {}", got.join(", ")));
             return n;
         }
-        if timeout == 0 {
+        if timeout_ns == Some(0) {
             st.log(m, "epoll_wait returns 0".into());
             return 0;
         }
-        if deadline.is_none() && timeout > 0 {
-            deadline = Some(st.time + timeout as u64 * 1_000_000);
+        if deadline.is_none()
+            && let Some(ns) = timeout_ns
+        {
+            deadline = Some(st.time.saturating_add(ns));
         }
         if let Some(d) = deadline
             && st.time >= d

@@ -91,28 +91,32 @@ impl Sockets {
     }
     /// Poll only returned registrations while holding the driver token
     /// and exclusive access to the socket registry.
-    pub fn poll(&mut self, timeout_ms: i32, mut ready: impl FnMut(u64)) -> io::Result<usize> {
+    pub fn poll(
+        &mut self,
+        timeout_ns: Option<u64>,
+        mut ready: impl FnMut(u64),
+    ) -> io::Result<usize> {
         if self.shared.is_some() {
             return Ok(0);
         }
         let Some(poller) = self.poller.as_ref() else {
             return Ok(0);
         };
-        if timeout_ms == 0 && self.waiting == 0 && !poller.has_udp_groups() {
+        if timeout_ns == Some(0) && self.waiting == 0 && !poller.has_udp_groups() {
             return Ok(0);
         }
         let poller = poller.clone();
-        (poller.operations.poll_registry)(&poller, self.edges(), timeout_ms, &mut ready)
+        (poller.operations.poll_registry)(&poller, self.edges(), timeout_ns, &mut ready)
     }
 
     /// A live backend brings the private registry's turn and socket dispatch.
     pub(super) fn poll_registry(
         poller: &Poller,
         edges: Edges<'_>,
-        timeout_ms: i32,
+        timeout_ns: Option<u64>,
         ready: &mut dyn FnMut(u64),
     ) -> io::Result<usize> {
-        let Some(events) = poller.poll(timeout_ms)? else {
+        let Some(events) = poller.poll(timeout_ns)? else {
             return Ok(0);
         };
         Ok(Self::dispatch_batch(edges, events, ready))

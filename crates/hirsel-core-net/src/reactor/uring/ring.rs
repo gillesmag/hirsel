@@ -422,9 +422,12 @@ impl Ring {
         if want > 0 && self.no_iowait {
             flags |= ENTER_NO_IOWAIT;
         }
-        let ts = timeout_ns.map(|ns| KernelTimespec {
-            tv_sec: (ns / 1_000_000_000) as i64,
-            tv_nsec: (ns % 1_000_000_000) as i64,
+        let ts = timeout_ns.map(|ns| {
+            let clamped = ns.min(i64::MAX as u64);
+            KernelTimespec {
+                tv_sec: (clamped / 1_000_000_000) as i64,
+                tv_nsec: (clamped % 1_000_000_000) as i64,
+            }
         });
         let arg = ts.as_ref().map(|ts| GetEventsArg {
             sigmask: 0,

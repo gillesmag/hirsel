@@ -49,19 +49,19 @@ fn a_busy_driver_turn_leaves_readiness_for_the_next_worker() {
     peer.write_all(b"x").unwrap();
     let busy = std::thread::scope(|scope| {
         scope
-            .spawn(|| driver.poll(0).unwrap().is_none())
+            .spawn(|| driver.poll(Some(0)).unwrap().is_none())
             .join()
             .unwrap()
     });
     drop(held);
     assert!(busy);
-    let events = driver.poll(0).unwrap().unwrap();
-    assert!(driver.poll(0).unwrap().is_none());
+    let events = driver.poll(Some(0)).unwrap().unwrap();
+    assert!(driver.poll(Some(0)).unwrap().is_none());
     let mut tokens = Vec::new();
     sockets.dispatch_polled(events, |token| tokens.push(token));
     assert_eq!(tokens, [17]);
 
-    let events = driver.poll(0).unwrap().unwrap();
+    let events = driver.poll(Some(0)).unwrap().unwrap();
     assert_eq!(sockets.dispatch_polled(events, |_| unreachable!()), 0);
 }
 
@@ -70,7 +70,9 @@ fn readied(sockets: &mut Sockets, token: u64) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
         let mut found = false;
-        sockets.poll(20, |t| found |= t == token).unwrap();
+        sockets
+            .poll(Some(20_000_000), |t| found |= t == token)
+            .unwrap();
         if found {
             return true;
         }
@@ -106,7 +108,7 @@ fn refused_submit_keeps_a_closed_socket_until_consumed() {
     assert!(owner.upgrade().is_some(), "closed before SQ consumption");
 
     ring.refuse_submit.store(false, Relaxed);
-    poller.poll(0).unwrap();
+    poller.poll(Some(0)).unwrap();
     assert!(owner.upgrade().is_none(), "retained after SQ consumption");
 }
 
@@ -129,7 +131,7 @@ fn a_socket_registered_by_an_exited_thread_still_reports_readiness() {
     });
     let mut sockets = sockets;
     // The registration's first report, before any byte arrived.
-    sockets.poll(0, |_| {}).unwrap();
+    sockets.poll(Some(0), |_| {}).unwrap();
     peer.write_all(b"x").unwrap();
     sockets.arm(key, false, 6).unwrap();
     assert!(readied(&mut sockets, 6), "{:?}", reactor());
@@ -173,7 +175,7 @@ fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
         let key = sockets.insert(fd.into()).unwrap();
         sockets.arm(key, false, 1).unwrap();
         // Let any first report settle so the reader's wait is in the kernel.
-        sockets.poll(0, |_| {}).unwrap();
+        sockets.poll(Some(0), |_| {}).unwrap();
         sockets.arm(key, false, 1).unwrap();
         // The writer parks only after its write would block.
         let chunk = [0u8; 4096];
@@ -184,7 +186,9 @@ fn a_writer_parked_beside_a_waiting_reader_is_woken_alone() {
         let mut woken = Vec::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while !woken.contains(&2) && std::time::Instant::now() < deadline {
-            sockets.poll(20, |token| woken.push(token)).unwrap();
+            sockets
+                .poll(Some(20_000_000), |token| woken.push(token))
+                .unwrap();
         }
         assert_eq!(woken, [2], "{backend:?}");
     }
@@ -208,7 +212,7 @@ fn cross_home_release(make: fn() -> io::Result<Arc<Poller>>) -> (bool, bool, boo
     let mut sockets = Sockets::default();
     let mut woken = Vec::new();
     let turn = |sockets: &mut Sockets, woken: &mut Vec<u64>| {
-        if let Some(events) = pollers[0].poll(20).unwrap() {
+        if let Some(events) = pollers[0].poll(Some(20_000_000)).unwrap() {
             sockets.dispatch_polled(events, |token| woken.push(token));
         }
     };
@@ -390,7 +394,7 @@ fn readiness_beyond_the_completion_queue_is_all_reported() {
     // reactor must settle: no readiness is reported while nothing changes.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut woken = Vec::new();
-    while sockets.poll(0, |token| woken.push(token)).unwrap() != 0 {
+    while sockets.poll(Some(0), |token| woken.push(token)).unwrap() != 0 {
         for token in woken.drain(..) {
             sockets.arm(keys[token as usize], false, token).unwrap();
         }
@@ -408,7 +412,7 @@ fn readiness_beyond_the_completion_queue_is_all_reported() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while left != 0 && std::time::Instant::now() < deadline {
         sockets
-            .poll(20, |token| {
+            .poll(Some(20_000_000), |token| {
                 let seen = &mut seen[token as usize];
                 left -= usize::from(!*seen);
                 *seen = true;
@@ -513,7 +517,7 @@ fn reap_until(sockets: &mut Sockets, mut done: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "no completion");
-        sockets.poll(10, |_| {}).unwrap();
+        sockets.poll(Some(10_000_000), |_| {}).unwrap();
     }
 }
 
@@ -593,7 +597,7 @@ fn a_completion_overflow_burst_loses_no_completion() {
         );
         // A turn that sleeps while completions wait in the overflow list
         // spends this whole second.
-        sockets.poll(1000, |_| {}).unwrap();
+        sockets.poll(Some(1_000_000_000), |_| {}).unwrap();
     }
     assert!(calls.iter().all(|c| c.load(Ordering::Acquire) == 1));
     assert_eq!(poller.tx_notifications().0, SENDS as u64);
@@ -623,7 +627,7 @@ fn cancelled_send(sockets: &mut Sockets, poller: &Arc<Poller>, tag: u64) -> TxSl
     slot.send(tag, 0..SLOT).unwrap();
     // The send takes what the window allows and then waits.
     std::thread::sleep(std::time::Duration::from_millis(20));
-    sockets.poll(0, |_| {}).unwrap();
+    sockets.poll(Some(0), |_| {}).unwrap();
     assert_eq!(slot.state(), TxState::Sending);
     slot
 }
@@ -695,7 +699,7 @@ fn a_cancelled_send_keeps_its_slot_until_the_notification() {
     // The answer, and not yet the notification, which waits for the peer.
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
     while std::time::Instant::now() < deadline {
-        sockets.poll(10, |_| {}).unwrap();
+        sockets.poll(Some(10_000_000), |_| {}).unwrap();
     }
     assert_eq!(poller.tx_notifications().0, notified);
     let _next = refill(&poller);
@@ -762,7 +766,7 @@ fn a_ring_that_stopped_sending_frees_its_slots() {
     read_all_a(&mut peer, 1024);
     assert!(ring.tx_kept());
     let start = std::time::Instant::now();
-    let long = (3 * transmit::TRIM).as_millis() as i32;
+    let long = Some((3 * transmit::TRIM).as_nanos() as u64);
     while ring.tx_kept() && start.elapsed() < 3 * transmit::TRIM {
         sockets.poll(long, |_| {}).unwrap();
     }
@@ -977,6 +981,9 @@ fn reactor_plan_single_source_and_memlock_fallback() {
             .all(|event| event.token() >> SHARED_UNIT_SHIFT == 0x10_000)
     );
 }
+
+#[path = "timer_tests.rs"]
+mod timer_tests;
 
 #[cfg(target_os = "linux")]
 #[path = "unit_tag_tests.rs"]

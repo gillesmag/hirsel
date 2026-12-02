@@ -42,11 +42,7 @@ impl HostDeadline {
         monotonic_ns() >= at
     }
 
-    pub fn poll_timeout(deadline: Option<u64>) -> i32 {
-        deadline.map_or(-1, |at| {
-            at.saturating_sub(monotonic_ns())
-                .div_ceil(1_000_000)
-                .min(i32::MAX as u64) as i32
-        })
+    pub fn poll_timeout(deadline: Option<u64>) -> Option<u64> {
+        deadline.map(|at| at.saturating_sub(monotonic_ns()))
     }
 }

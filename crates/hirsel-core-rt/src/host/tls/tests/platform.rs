@@ -279,9 +279,14 @@ fn held_evaluation(reason: u8, expected: u8) {
                 );
                 run.files
                     .sockets
-                    .poll(remaining.as_millis().max(1) as i32, |id| {
-                        ready |= id == token
-                    })
+                    .poll(
+                        Some(
+                            u64::try_from(remaining.as_nanos())
+                                .unwrap_or(u64::MAX)
+                                .max(1),
+                        ),
+                        |id| ready |= id == token,
+                    )
                     .unwrap();
             }
             step = unsafe { operations(&mut request, token, false) };

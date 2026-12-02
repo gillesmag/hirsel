@@ -15,6 +15,8 @@ use std::{
 };
 
 pub(crate) type RawEvent = libc::kevent;
+/// A readiness handle is the kqueue descriptor.
+pub(crate) type HandleId = RawFd;
 /// A wake is a user event: the queue that holds it and the token it reports
 /// under. User events have their own identifier space, and the token is the
 /// event's identifier there.
@@ -38,6 +40,12 @@ impl Child<'_> {
     }
 }
 
+pub(crate) fn selector_handle(fd: RawFd) -> HandleId {
+    fd
+}
+pub(crate) fn handle_fd(handle: HandleId) -> RawFd {
+    handle
+}
 pub(crate) fn waker_id(source: &WakeSource) -> WakerId {
     (source.kq, source.token)
 }
@@ -95,37 +103,92 @@ pub(crate) fn ready(event: &RawEvent) -> u32 {
         }
 }
 
+/// Reserved `EVFILT_TIMER` identifier for one-shot high-resolution deadline waits.
+const TIMER_IDENT: usize = usize::MAX - 4;
+
 fn timespec(timeout_ns: u64) -> libc::timespec {
+    let clamped = timeout_ns.min(i64::MAX as u64);
     libc::timespec {
-        tv_sec: (timeout_ns / 1_000_000_000).min(i64::MAX as u64) as libc::time_t,
-        tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
+        tv_sec: (clamped / 1_000_000_000) as libc::time_t,
+        tv_nsec: (clamped % 1_000_000_000) as libc::c_long,
     }
 }
 
-/// Wait up to `timeout_ns` on `kq`, filling a prefix of `out`. kqueue waits
-/// on `CLOCK_UPTIME_RAW`, the runtime's monotonic clock.
-fn wait_raw(kq: RawFd, out: *mut RawEvent, max: usize, timeout_ns: Option<u64>) -> i32 {
-    let timeout = timeout_ns.map(timespec);
-    let max = i32::try_from(max).unwrap_or(i32::MAX);
-    // SAFETY: `out` has room for `max` events, and the timeout lives
-    // through the call.
-    unsafe {
-        libc::kevent(
-            kq,
-            std::ptr::null(),
-            0,
-            out,
-            max,
-            timeout.as_ref().map_or(std::ptr::null(), |t| t),
-        )
-    }
+fn disarm_timer(kq: RawFd) {
+    let del = libc::kevent {
+        ident: TIMER_IDENT,
+        filter: libc::EVFILT_TIMER,
+        flags: libc::EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one initialized change and no output; kevent does not block.
+    unsafe { libc::kevent(kq, &del, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
 }
 
+/// Wait up to `timeout_ns` on `kq`, filling a prefix of `events`.
+/// Positive timeouts arm a one-shot `EVFILT_TIMER` with `NOTE_NSECONDS | NOTE_CRITICAL`
+/// in the same `kevent` call so XNU honors the nanosecond deadline without default
+/// timer-coalescing leeway, and disarm it on early wake so an idle wait (`None`)
+/// never wakes spuriously.
 #[inline(always)]
 pub(crate) fn wait(kq: RawFd, events: &mut [Event], timeout_ns: Option<u64>) -> io::Result<usize> {
-    // Event is a transparent kevent.
-    let count = wait_raw(kq, events.as_mut_ptr().cast(), events.len(), timeout_ns);
-    Ok(checked(count)? as usize)
+    let max = i32::try_from(events.len()).unwrap_or(i32::MAX);
+    // SAFETY: Event is a transparent kevent.
+    let out: *mut RawEvent = events.as_mut_ptr().cast();
+    match timeout_ns {
+        None => {
+            let count =
+                unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, std::ptr::null()) };
+            Ok(checked(count)? as usize)
+        }
+        Some(0) => {
+            let zero = timespec(0);
+            let count = unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, &zero) };
+            Ok(checked(count)? as usize)
+        }
+        Some(ns) if max > 0 => {
+            let arm = libc::kevent {
+                ident: TIMER_IDENT,
+                filter: libc::EVFILT_TIMER,
+                flags: libc::EV_ADD | libc::EV_ONESHOT,
+                fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+                data: ns.min(isize::MAX as u64) as isize,
+                udata: std::ptr::without_provenance_mut(TIMER_IDENT),
+            };
+            let count = unsafe { libc::kevent(kq, &arm, 1, out, max, std::ptr::null()) };
+            if count < 0 {
+                let err = io::Error::last_os_error();
+                disarm_timer(kq);
+                return Err(err);
+            }
+            let len = count as usize;
+            let mut kept = 0usize;
+            let mut fired = false;
+            // SAFETY: kernel wrote `len <= events.len()` RawEvents into `out`.
+            let slice = unsafe { std::slice::from_raw_parts_mut(out, len) };
+            for i in 0..len {
+                if slice[i].filter == libc::EVFILT_TIMER && slice[i].ident == TIMER_IDENT {
+                    fired = true;
+                } else {
+                    if kept != i {
+                        slice[kept] = slice[i];
+                    }
+                    kept += 1;
+                }
+            }
+            if !fired {
+                disarm_timer(kq);
+            }
+            Ok(kept)
+        }
+        Some(ns) => {
+            let ts = timespec(ns);
+            let count = unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, &ts) };
+            Ok(checked(count)? as usize)
+        }
+    }
 }
 
 /// Apply `changes` with `EV_RECEIPT`, so each change reports its own result,
@@ -325,16 +388,11 @@ impl Poller {
         };
         events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
         crate::note_poll_wait();
-        let count = wait_raw(
-            self.kq(),
-            events.as_mut_ptr().cast(),
-            POLL_BATCH as usize,
-            timeout_ns,
-        );
-        if count < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-            return Ok(None);
-        }
-        let len = checked(count)? as usize;
+        let len = match wait(self.kq(), &mut events[..POLL_BATCH as usize], timeout_ns) {
+            Ok(len) => len,
+            Err(err) if err.raw_os_error() == Some(libc::EINTR) => return Ok(None),
+            Err(err) => return Err(err),
+        };
         let visible = self.finish_readiness_turn(&mut events, len);
         Ok(Some(PollEvents(events, visible)))
     }

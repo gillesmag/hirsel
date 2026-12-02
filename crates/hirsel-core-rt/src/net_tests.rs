@@ -966,7 +966,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     revents: 0,
                 };
                 assert_eq!(libc::poll(&mut readable, 1, -1), 1);
-                sockets.poll(0, |t| tokens.push(t)).unwrap();
+                sockets.poll(Some(0), |t| tokens.push(t)).unwrap();
                 tokens.sort();
                 assert_eq!(
                     tokens,

@@ -104,6 +104,8 @@ mod host_ops_tests;
 mod net_idle_tests;
 #[cfg(test)]
 mod net_tests;
+#[cfg(test)]
+mod sleep_subms_tests;
 
 #[cfg(test)]
 mod retry_tests;

@@ -308,12 +308,14 @@ pub struct Poller {
 }
 
 enum Backend {
-    /// The epoll fd and its wake eventfd, watched edge-triggered and never
-    /// read: each write is a fresh edge.
+    /// The epoll fd, its wake eventfd (watched edge-triggered and never read:
+    /// each write is a fresh edge), and its one-shot monotonic timerfd for
+    /// nanosecond deadline waits.
     #[cfg(target_os = "linux")]
     Epoll {
         epoll: OwnedFd,
         wake: OwnedFd,
+        timer: OwnedFd,
         sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
     },
     /// Dropped by `PollOperations::release`.
@@ -331,7 +333,7 @@ enum Backend {
 /// never builds a ring links none of its code, though it may still drop a
 /// `Sockets` or a poller handle.
 struct PollOperations {
-    poll_registry: fn(&Poller, Edges<'_>, i32, &mut dyn FnMut(u64)) -> io::Result<usize>,
+    poll_registry: fn(&Poller, Edges<'_>, Option<u64>, &mut dyn FnMut(u64)) -> io::Result<usize>,
     poll: for<'a> fn(&'a Poller, Turn<'a>, Option<u64>) -> io::Result<Option<PollEvents<'a>>>,
     wake: fn(&Poller),
     add: fn(&Poller, &Arc<OwnedFd>, u64, bool) -> io::Result<()>,
@@ -357,9 +359,6 @@ fn checked(rc: i32) -> io::Result<i32> {
     } else {
         Ok(rc)
     }
-}
-fn timeout_ns(timeout_ms: i32) -> Option<u64> {
-    u64::try_from(timeout_ms).ok().map(|ms| ms * 1_000_000)
 }
 impl Poller {
     fn new() -> io::Result<Arc<Self>> {
@@ -472,9 +471,10 @@ impl Poller {
     }
 
     /// Try the driver token. A busy token returns immediately while another
-    /// thread polls or dispatches. A zero timeout is a nonblocking turn.
-    pub fn poll(&self, timeout_ms: i32) -> io::Result<Option<PollEvents<'_>>> {
-        self.wait(timeout_ms, || false)
+    /// thread polls or dispatches. `Some(0)` is a nonblocking turn; `None`
+    /// waits until an event or wake.
+    pub fn poll(&self, timeout_ns: Option<u64>) -> io::Result<Option<PollEvents<'_>>> {
+        self.wait(timeout_ns, || false)
     }
 
     /// Poll with `woken` checked once the turn is held. A waker that sets its
@@ -482,18 +482,18 @@ impl Poller {
     /// already taken the wake: that turn ended before this one began.
     pub fn wait(
         &self,
-        timeout_ms: i32,
+        timeout_ns: Option<u64>,
         woken: impl FnOnce() -> bool,
     ) -> io::Result<Option<PollEvents<'_>>> {
         let Some(events) = self.try_turn() else {
             return Ok(None);
         };
-        let timeout_ms = if woken() || self.udp_due() {
-            0
+        let timeout_ns = if woken() || self.udp_due() {
+            Some(0)
         } else {
-            timeout_ms
+            timeout_ns
         };
-        (self.operations.poll)(self, events, timeout_ns(timeout_ms))
+        (self.operations.poll)(self, events, timeout_ns)
     }
 
     /// Wake this poller's owner from any thread: an eventfd edge on epoll, a
@@ -507,9 +507,9 @@ impl Poller {
     pub fn handle(&self) -> Handle {
         match &self.backend {
             #[cfg(target_os = "linux")]
-            Backend::Epoll { epoll, .. } => Handle(epoll.as_raw_fd()),
+            Backend::Epoll { epoll, timer, .. } => Handle((epoll.as_raw_fd(), timer.as_raw_fd())),
             #[cfg(target_os = "linux")]
-            Backend::Uring(ring) => Handle(ring.ring.as_raw_fd()),
+            Backend::Uring(ring) => Handle((ring.ring.as_raw_fd(), -1)),
             #[cfg(target_vendor = "apple")]
             Backend::Kqueue { kq, .. } => Handle(kq.as_raw_fd()),
         }
@@ -528,7 +528,7 @@ impl Poller {
     }
     #[cfg(target_os = "linux")]
     fn wake_ring(&self) {
-        let _ = msg_ring_wake(self.handle().0);
+        let _ = msg_ring_wake(sys::handle_fd(self.handle().0));
     }
 }
 
@@ -561,6 +561,9 @@ struct SlotPollers {
 /// stay below it.
 const COMPLETION_READY: u64 = u64::MAX - 2;
 const FILE_READY: u64 = u64::MAX - 3;
+/// Epoll's per-poller one-shot deadline timerfd token.
+#[cfg(target_os = "linux")]
+pub(super) const TIMER: u64 = u64::MAX - 4;
 static SHARED: Mutex<Option<Arc<SlotPollers>>> = Mutex::new(None);
 /// Bits of a shared tag below the unit.
 pub const SHARED_UNIT_SHIFT: u32 = 40;

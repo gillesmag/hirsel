@@ -714,7 +714,17 @@ Outcome: success.
   allocating, or checking cancellation. `std.clock.boot_ns` exposes the same reading.
   The recording stores each live reading in a clock frame, and replay delivers that value.
   `host.sleep_until(c, deadline_ns)` returns once
-  `host.mono_ns(c) >= deadline_ns`, at once for a deadline already reached; it is a
+  `host.mono_ns(c) >= deadline_ns`, at once for a deadline already reached. On a
+  native host clock the runtime arms a one-shot high-resolution wakeup directly at
+  the earliest pending nanosecond deadline (Linux `io_uring` `IORING_ENTER_EXT_ARG`
+  timeout, per-poller one-shot `CLOCK_MONOTONIC` `timerfd` on `epoll`, or
+  `FUTEX_WAIT_BITSET` without a poller; macOS one-shot `EVFILT_TIMER` with
+  `NOTE_NSECONDS | NOTE_CRITICAL`, or `os_sync_wait_on_address_with_timeout`
+  without a poller) with no millisecond rounding and no periodic tick: an idle
+  runtime with no pending deadlines arms no timer and does not wake, and on an
+  idle host live deadline wakeups complete well under 1 ms past `deadline_ns`
+  (median overshoot below 500 µs, bounded by host high-resolution timer slack and
+  dispatch). It is a
   cancellation point at its entry and while it waits
   ([CONC-7](tasks.md#conc-7-cancellation-points)), and its completion passes the replay
   point ([CAP-8](capabilities.md#cap-8-the-replay-point)). A relative sleep is

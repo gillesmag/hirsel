@@ -53,14 +53,14 @@ fn socket_crosses_pending_readiness() {
     let stale = sender.arm(key, false, 1).unwrap();
     sender.disarm(key, false);
     let source = sender.poller().unwrap();
-    sender.dispatch_polled(source.poll(0).unwrap().unwrap(), |_| unreachable!());
+    sender.dispatch_polled(source.poll(Some(0)).unwrap().unwrap(), |_| unreachable!());
     peer.write_all(b"x").unwrap();
 
     let moving = sender.detach(key).unwrap();
     // epoll's removal drops the queued edge; an io_uring batch may still
     // carry it from the retired watch (net.md, Watch identity). Either way
     // it must not ready the socket that reuses the slot.
-    let old = source.poll(0).unwrap().unwrap();
+    let old = source.poll(Some(0)).unwrap().unwrap();
 
     let (replacement, _peer) = UnixStream::pair().unwrap();
     let replacement = sender.insert(replacement.into()).unwrap();
@@ -74,7 +74,7 @@ fn socket_crosses_pending_readiness() {
     let key = receiver.attach(moving).unwrap();
     receiver.arm(key, false, 3).unwrap();
     let mut ready = Vec::new();
-    receiver.poll(0, |token| ready.push(token)).unwrap();
+    receiver.poll(Some(0), |token| ready.push(token)).unwrap();
     assert_eq!(ready, [3]);
     // SAFETY: dup creates a new descriptor, which the test alone owns.
     let fd = unsafe { libc::dup(receiver.fd(key)) };
