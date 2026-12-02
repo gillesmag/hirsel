@@ -70,7 +70,7 @@ A subject's **fingerprint** is `SHA256:` followed by the unpadded base64 SHA-256
 OpenSSH public key blob for `ed25519` and `sk-ed25519` (the value `ssh-keygen -l` prints), of
 the 1952 key bytes for `ml-dsa-65`, and of the canonical wire bytes for `oidc`. Output names
 the kind before it, as `MLDSA65`, `ED25519`, `SK-ED25519` or `OIDC`. A fingerprint selects
-and displays a subject; the protocol never carries one.
+and displays a subject. Signed write intents carry the subject itself.
 
 ### Grants and roles
 
@@ -579,6 +579,22 @@ accepts either `depends_on` for an exact tested root or `depends_on_identity` ac
 versions. Its `authority` filter requires a reached kind. Searches without text
 can seek the indexed lifecycle, authority facet and scope prefix before applying
 the remaining filters.
+
+`POST /v1/discovery/subject_scopes` accepts `{"fingerprint":"SHA256:..."}`. The fingerprint
+uses the canonical unpadded base64 form from §1. The endpoint returns HTTP 200 with
+`{"fingerprint":"SHA256:...","scopes":[{"scope":"example.org","role":"owner","bind_leaf_index":12}]}`.
+Each scope appears once, in ascending scope-name order. The role is `owner` or `publisher`.
+If more than one grant shares a fingerprint in a scope, `owner` takes precedence.
+`bind_leaf_index` is the zero-based release-log index of the scope's latest bind or rebind.
+The response carries `Cache-Control: no-store` and `hirsel-release-head` for the served
+projection. An unknown fingerprint returns an empty `scopes` array. Malformed or missing
+fingerprints return HTTP 422. A subject with more than 100 candidate scopes returns
+HTTP 422 with `"query too broad"`.
+
+The Directory seeks to the fingerprint's key range in its fingerprint-and-scope index.
+Each bind or rebind updates that index. A rebind removes revoked grants.
+Clients use the result to find candidate scopes and verify current authority against the
+signed release log.
 
 **Directory scope pages.** `/s/<scope>` shows a scope's genesis proof (`channel`, the matched
 key `list` and the forge `account`), its current grant set with each grant's role, kind,
