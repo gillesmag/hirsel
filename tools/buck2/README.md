@@ -61,8 +61,9 @@ runs an optional hook, the executable named by `$HIRSEL_BUCK2_REMOTE_CONFIG`
 or `~/.config/hirsel/buck2-remote-config`, with the checkout's root. The hook
 writes the gitignored `.buckconfig.local` (only when its content changes):
 the `[buck2_re_client]` endpoint, instance and TLS identity, and
-`hirsel.remote_properties`, the `key=value,...` platform properties the
-pool's workers match. When the hook is missing or fails, an existing remote
+`hirsel.remote_properties`, the additional `key=value,...` platform properties
+the pool's workers match. The execution budget supplies `cpu_count` and
+`memory_kb`. When the hook is missing or fails, an existing remote
 `.buckconfig.local` is kept; without one `prepare.py` fails and names the
 missing hook. Only `prepare.py --local` writes `hirsel.execution = local`,
 which runs every action on this host.
@@ -621,7 +622,9 @@ exceeded the former 256 MiB reservation repeatedly. There is no fixed
 sizes precheck, Clippy, native observation and the compiler-run product actions
 (`dev_fixture_cache`, `place_test_install`, `std_release_prebuild`,
 `toolchain_base`, `toolchain_helper`; their peaks sit above the 1 GiB default)
-from their own measured peaks, per worker category.
+from their own measured peaks, per worker category. The compiler-run actions
+use their reserved CPU count as `HIRSEL_JOBS`. The generator updates their
+memory requests and keeps their calibrated CPU counts.
 The perf canary's `native_tools`, `board_<kit>`, `packed_sdk` and
 `runner_inputs` rows, and the `mixed_place_starter` and `mixed_place_exe`
 genrules (both backends), are sized by hand from scheduler traces of their own

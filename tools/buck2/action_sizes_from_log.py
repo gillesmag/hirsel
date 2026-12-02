@@ -182,15 +182,14 @@ def measured_commands(commands, traces, records, since, until):
                 yield a, records[op] | {'pss_peak_bytes': peaks[op]}
 
 
-# Single-threaded (HIRSEL_JOBS=1) actions sized per worker category rather than
-# per target: the std precheck, Clippy twins, native observation, and the
-# compiler-run product actions (defs.bzl) whose peaks sit above the 1 GiB
-# default request.
+# Actions sized per worker category rather than per target: the std precheck,
+# Clippy twins, native observation, and the compiler-run product actions
+# (defs.bzl) whose peaks sit above the 1 GiB default request.
 SPECIAL_CATEGORIES = ('precheck', 'native_observation', 'clippy', 'dev_fixture_cache',
                       'place_test_install', 'std_release_prebuild', 'toolchain_base', 'toolchain_helper')
 
 
-def special_requests(traces, paths, since, until):
+def special_requests(traces, paths, since, until, previous):
     identities = {}
     for path in traces:
         with path.open() as source:
@@ -209,7 +208,8 @@ def special_requests(traces, paths, since, until):
                 if row.get('category') in SPECIAL_CATEGORIES and op in identities and op not in seen and row.get('exit') == '0':
                     groups[row['category']].append(identities[op])
                     seen.add(op)
-    return {name: dict(cpu_count=1, memory_kb=max(131072, math.ceil(max(e['peak_memory_kb'] for e in samples) * 1.2 / 65536) * 65536),
+    return {name: dict(cpu_count=previous.get(name, {}).get('cpu_count', 1),
+                       memory_kb=max(131072, math.ceil(max(e['peak_memory_kb'] for e in samples) * 1.2 / 65536) * 65536),
                        samples=len(samples), pss_peak_kb=max(e['peak_memory_kb'] for e in samples),
                        cpu_seconds=sum(e.get('cpu_time_ms', 0) for e in samples) / 1000,
                        wall_seconds=sum(e['wall_time_ms'] for e in samples) / 1000)
@@ -233,13 +233,12 @@ def main():
         missing[(a['profile'], a['target'], a['phase'])] += 1
     result['unmatched'] = [dict(profile=p, target=t, phase=phase, samples=n)
                            for (p, t, phase), n in sorted(missing.items())]
-    result['special_requests'] = special_requests(args.pss, args.usage, args.since, args.until)
     # Compile rows come from this window alone: a target it did not see takes
     # the unmeasured default. Special rows the window did not measure (the
-    # hand-sized perf canary kits, on-demand native observation) are kept.
-    if args.output.exists():
-        previous = json.loads(args.output.read_text())
-        result['special_requests'] = previous.get('special_requests', {}) | result['special_requests']
+    # hand-sized perf canary kits, on-demand native observation) are kept, as
+    # are calibrated CPU counts for special rows whose memory is measured.
+    previous = json.loads(args.output.read_text()).get('special_requests', {}) if args.output.exists() else {}
+    result['special_requests'] = previous | special_requests(args.pss, args.usage, args.since, args.until, previous)
     result['event_logs'] = [p.name for p in args.commands]
     result['measurement_window'] = [args.since, args.until]
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')

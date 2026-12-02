@@ -6498,7 +6498,7 @@
       "wall_seconds": 1287.4
     },
     "std_release_prebuild": {
-      "cpu_count": 1,
+      "cpu_count": 4,
       "cpu_seconds": 306961.04,
       "memory_kb": 1966080,
       "pss_peak_kb": 1631853,

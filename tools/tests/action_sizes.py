@@ -22,7 +22,7 @@ def sample(cores, peak, target='hirsel-foo'):
 
 
 class Sizes(unittest.TestCase):
-    def test_refresh_drops_stale_compiles_and_keeps_unmeasured_special_classes(self):
+    def test_refresh_drops_stale_compiles_and_keeps_calibrated_special_cpus(self):
         # A compile row the window did not see is stale, not small: it must not
         # outlive the refresh (Nov 10 rows sized Dec 1 compiles). A feature
         # variant is sized under the base name compile_request looks up.
@@ -34,18 +34,27 @@ class Sizes(unittest.TestCase):
             trace.write_text('\n'.join(map(json.dumps, [
                 dict(event='dispatch', action_digest='abc-10', start_s=100, operation='op'),
                 dict(event='usage', operation='op', sampled=True, outcome='COMPLETED', peak_memory_kb=200000),
+                dict(event='usage', operation='std', sampled=True, outcome='COMPLETED', peak_memory_kb=1600000,
+                     end_s=101, wall_time_ms=1000, identity='repo:hirsel-lang|build'),
             ])))
             usage.write_text('101\top=op\tcategory=rustc\texit=0\twall_ms=1000\tcpu_usec=1000000\t'
-                             'peak_bytes=100000000\trequested_cpu=1\trequested_kb=262144\n')
+                             'peak_bytes=100000000\trequested_cpu=1\trequested_kb=262144\n'
+                             '101\top=std\tcategory=std_release_prebuild\texit=0\n')
             retained = dict(cpu_count=1, memory_kb=1048576)
             output.write_text(json.dumps(dict(profiles=dict(dev={'hirsel-foo': retained},
-                release={'hirsel-bar': retained}), special_requests={'native_observation': retained})))
+                release={'hirsel-bar': retained}), special_requests={
+                    'native_observation': retained, 'std_release_prebuild': dict(cpu_count=4, memory_kb=2097152),
+                })))
             with patch.object(sys, 'argv', ['sizes', '--commands', str(commands), '--pss', str(trace),
                                             '--usage', str(usage), '-o', str(output)]):
                 sizing.main()
             result = json.loads(output.read_text())
             self.assertEqual(result['profiles']['release'], {})
             self.assertEqual(result['special_requests']['native_observation'], retained)
+            # Refreshing the 1.6 million KiB measured peak gives 30 x 64 MiB,
+            # while the four-CPU calibration must still drive the action.
+            std = result['special_requests']['std_release_prebuild']
+            self.assertEqual((std['cpu_count'], std['memory_kb']), (4, 1966080))
             # 200000 KiB PSS * 1.2, rounded up to 64 MiB.
             self.assertEqual(list(result['profiles']['dev']), ['hirsel-foo'])
             self.assertEqual(result['profiles']['dev']['hirsel-foo']['memory_kb'], 262144)

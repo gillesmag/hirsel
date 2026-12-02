@@ -8,7 +8,7 @@ Two rules over every BUCK and .bzl file and the generators under tools/buck2/:
   refresh that drops a row deletes its constraint value, and a literal name then fails
   only when someone configures that target. Ask through special_budget(<request>),
   default_budget() or the measured compile/test tables instead.
-* undeclared-request: special_budget, _product_exec and SPECIAL_REQUESTS[...] name a
+* undeclared-request: special_budget, _product_rule and SPECIAL_REQUESTS[...] name a
   `special_requests` row that action-sizes.json declares.
 """
 
@@ -25,7 +25,7 @@ from check_file_lengths import git_paths, snapshot
 SIZES = 'tools/buck2/action-sizes.json'
 GENERATORS = 'tools/buck2/'
 LITERAL = re.compile(r'\bpool_(?:test_|focus_)?\d+_\d+')
-REQUEST = re.compile(r'''(?:\b(?:special_budget|_product_exec)\(\s*|\bSPECIAL_REQUESTS\[\s*)['"](\w+)['"]''')
+REQUEST = re.compile(r'''(?:\bspecial_budget\(\s*|\b_product_rule\(\s*\w+\s*,\s*|\bSPECIAL_REQUESTS\[\s*)['"](\w+)['"]''')
 
 
 def is_budget_source(path):

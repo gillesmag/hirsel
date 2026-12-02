@@ -20,7 +20,10 @@ def pool_properties(cpu, memory_kb, cpu_class = ""):
             key, sep, value = pair.partition("=")
             if not sep:
                 fail("hirsel.remote_properties must be key=value pairs: " + REMOTE_PROPERTIES)
-            properties[key.strip()] = value.strip()
+            key = key.strip()
+            if key in ["cpu_count", "memory_kb"]:
+                fail("hirsel.remote_properties cannot override an execution budget: " + key)
+            properties[key] = value.strip()
     if cpu_class:
         properties["cpu_class"] = cpu_class
     return properties

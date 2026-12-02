@@ -13,7 +13,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 """
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "RUNTIME_TARGETS")
-load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
+load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS", "SPECIAL_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
@@ -641,6 +641,17 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
 
 PRODUCT_MEMORY_LIMIT = "2G"
 
+def _product_rule(product, category, **kwargs):
+    request = SPECIAL_REQUESTS[category]
+    product(
+        product_jobs = request[0],
+        exec_compatible_with = [budget_constraint(pool_budget_name(*request))],
+        **kwargs
+    )
+
+def _product_env(ctx):
+    return {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": str(ctx.attrs.product_jobs)}
+
 def _ios_gate_inputs_impl(ctx):
     entries = {}
     views = {}
@@ -721,7 +732,7 @@ def _core_image_impl(ctx):
     ctx.actions.run(
         cmd_args(ctx.attrs.compiler[RunInfo], "image", "--libraries",
                  cmd_args(sources, format = "{}/core"), "--store", image.as_output(), "--json"),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = _product_env(ctx),
         category = "core_image",
     )
     return [DefaultInfo(default_output = image)]
@@ -729,6 +740,7 @@ def _core_image_impl(ctx):
 _core_image = rule(
     impl = _core_image_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "compiler": attrs.exec_dep(providers = [RunInfo]),
         "srcs": attrs.list(attrs.source()),
         # Producing a checked library is an explicit integration gate.
@@ -739,9 +751,8 @@ _core_image = rule(
 def hirsel_core_image(name, **kwargs):
     compiler = name + "-compiler"
     native.configured_alias(name = compiler, actual = "//:hirsel-cli-bin-hirsel", platform = "root//tools/buck2:checked")
-    _core_image(name = name, compiler = ":" + compiler,
-                exec_compatible_with = [budget_constraint(pool_budget_name(*PRECHECK_REQUEST))],
-                visibility = ["PUBLIC"], **kwargs)
+    _product_rule(_core_image, "precheck", name = name, compiler = ":" + compiler,
+                  visibility = ["PUBLIC"], **kwargs)
 
 def _program_sources(ctx, name, sources):
     # Keep the library root's layout for helpers built from a source workspace.
@@ -856,7 +867,7 @@ def _dev_fixture_cache_impl(ctx):
         cmd_args("/bin/sh", script, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], libraries, testdata,
                  ctx.attrs.runtime[DefaultInfo].default_outputs[0], cache.as_output(), llvm,
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = _product_env(ctx),
         category = "dev_fixture_cache",
     )
     return [DefaultInfo(default_output = cache)]
@@ -864,6 +875,7 @@ def _dev_fixture_cache_impl(ctx):
 _dev_fixture_cache = rule(
     impl = _dev_fixture_cache_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "runtime": attrs.dep(),
         "libraries": attrs.list(attrs.source()),
@@ -873,10 +885,6 @@ _dev_fixture_cache = rule(
     },
 )
 
-def _product_exec(category):
-    """A compiler-run product action's measured platform (action-sizes.json special_requests)."""
-    return [budget_constraint(pool_budget_name(*SPECIAL_REQUESTS[category]))]
-
 def hirsel_dev_fixture_cache(name, hirsel, runtime):
     libraries = native.glob(["core/core/**", "core/std/**"])
     for package in ["runner", "store"]:
@@ -884,8 +892,8 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
     libraries += native.glob(["core/programs/runner/tests/*.hirsel", "core/programs/runner/fixtures/*.hirsel", "core/programs/runner/refusals/*.hirsel"])
     libraries += native.glob(["core/programs/runner/observe/*.hirsel"])
     testdata = ["crates/hirsel-cli/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
-    _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata,
-                       exec_compatible_with = _product_exec("dev_fixture_cache"), visibility = ["PUBLIC"])
+    _product_rule(_dev_fixture_cache, "dev_fixture_cache", name = name, hirsel = hirsel, runtime = runtime,
+                  libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
 
 def _place_test_install_impl(ctx):
     # The installation the place_starter laws copy: the test compiler, its std
@@ -912,7 +920,7 @@ def _place_test_install_impl(ctx):
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0],
                  ctx.attrs.packages[DefaultInfo].default_outputs[0], install.as_output(), llvm,
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = _product_env(ctx),
         category = "place_test_install",
     )
     return [DefaultInfo(default_output = install)]
@@ -920,6 +928,7 @@ def _place_test_install_impl(ctx):
 _place_test_install = rule(
     impl = _place_test_install_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "runtime": attrs.dep(),
         "packages": attrs.dep(),
@@ -930,7 +939,7 @@ _place_test_install = rule(
 )
 
 def hirsel_place_test_install(**kwargs):
-    _place_test_install(exec_compatible_with = _product_exec("place_test_install"), **kwargs)
+    _product_rule(_place_test_install, "place_test_install", **kwargs)
 
 def _darwin_foreign_kit_impl(ctx):
     output = ctx.actions.declare_output("darwin-foreign", dir = True)
@@ -979,7 +988,7 @@ def _std_release_impl(ctx):
                  '$(cd "$scratch/store" && echo */release-std)', "sh",
                  _dist_compiler(ctx), triple, archive.as_output(),
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = _product_env(ctx),
         category = "std_release_prebuild",
         identifier = triple,
     )
@@ -988,6 +997,7 @@ def _std_release_impl(ctx):
 _std_release = rule(
     impl = _std_release_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "triple": attrs.string(),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
@@ -995,7 +1005,7 @@ _std_release = rule(
 )
 
 def hirsel_std_release(**kwargs):
-    _std_release(exec_compatible_with = _product_exec("std_release_prebuild"), **kwargs)
+    _product_rule(_std_release, "std_release_prebuild", **kwargs)
 
 def _toolchain_base_impl(ctx):
     # The installation before its packages and helpers, as one archive: the
@@ -1050,7 +1060,7 @@ def _toolchain_base_impl(ctx):
         cmd_args("/bin/sh", script, _dist_compiler(ctx), base.as_output(),
                  ctx.attrs._link_kit[DefaultInfo].default_outputs[0], compute_kit, foreign_kit, std_release, runtimes,
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = _product_env(ctx),
         category = "toolchain_base",
     )
     return [DefaultInfo(default_output = base)]
@@ -1058,6 +1068,7 @@ def _toolchain_base_impl(ctx):
 _toolchain_base = rule(
     impl = _toolchain_base_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "runtimes": attrs.dict(attrs.string(), attrs.dep(), sorted = False),
         "embed_runtime": attrs.option(attrs.dep(), default = None),
@@ -1071,7 +1082,7 @@ _toolchain_base = rule(
 )
 
 def hirsel_toolchain_base(**kwargs):
-    _toolchain_base(exec_compatible_with = _product_exec("toolchain_base"), **kwargs)
+    _product_rule(_toolchain_base, "toolchain_base", **kwargs)
 
 # Unpack a base installation at $root and add the toolchain packages.
 INSTALLED_SH = 'mkdir -p "$root"; tar -m -C "$root" -xf "$base"; cp "$packages"/*.hpkg "$root/core-packages/"'
@@ -1093,7 +1104,7 @@ def _toolchain_helpers_impl(ctx):
                      ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                      ctx.attrs._programs, ctx.attrs._product, platform_sources, helper, output.as_output(),
                      hidden = [ctx.attrs._hcfg]),
-            env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+            env = _product_env(ctx),
             category = "toolchain_helper",
             identifier = helper,
         )
@@ -1103,6 +1114,7 @@ def _toolchain_helpers_impl(ctx):
 _toolchain_helpers = rule(
     impl = _toolchain_helpers_impl,
     attrs = {
+        "product_jobs": attrs.int(),
         "base": attrs.dep(),
         "toolchain_packages": attrs.dep(),
         "platform_sources": attrs.list(attrs.source()),
@@ -1113,7 +1125,7 @@ _toolchain_helpers = rule(
 )
 
 def hirsel_toolchain_helpers(**kwargs):
-    _toolchain_helpers(exec_compatible_with = _product_exec("toolchain_helper"), **kwargs)
+    _product_rule(_toolchain_helpers, "toolchain_helper", **kwargs)
 
 def _toolchain_bundle_impl(ctx):
     # The self-contained installation the driver discovers beside itself: its
@@ -1504,6 +1516,8 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
             files_env["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"] = "//:core-scripted-record-runtime-pic"
             files_env["HIRSEL_TEST_TAIL_CONTEXT"] = "//crates/hirsel-llvm-lazy/bridge:tail-context-test"
             files_env["HIRSEL_DEV_TEST_DRIVER"] = "//:hirsel-cli-bin-hirsel"
+            if owner == "hirsel-core-driver":
+                files_env["HIRSEL_TEST_STD_RELEASE"] = "//:std-release-x86_64-unknown-linux-gnu"
             if owner == "hirsel-cli":
                 files_env["HIRSEL_DEV_TEST_CACHE"] = "//:dev-fixture-cache"
     if owner == "hirsel-cli" and not delegated_cgroup:
