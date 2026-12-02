@@ -12,7 +12,7 @@ fn wire_units[G: send](s: WireSession[G]) -> u64 noalloc {
     units
 }
 
-fn wire_output_charge(f: Frame, reserved: bool) -> u64 {
+fn wire_output_charge(f: Frame, reserved: bool) -> u64 noalloc {
     // Slot and V1 marks already hold the outcome reserve through handoff.
     match f {
         Batch(_, _, _, groups, done, local) => BATCH_HEADER_BYTES + retained_groups_charge(groups) +
@@ -30,7 +30,7 @@ fn wire_output_charge(f: Frame, reserved: bool) -> u64 {
     }
 }
 
-fn wire_queued_bytes(output: List[WireOutput]) -> u64 {
+fn wire_queued_bytes(output: List[WireOutput]) -> u64 noalloc {
     let mut size = option.unwrap(charge.seq(bytes[WireOutput], list.capacity(output)))
     for o in output {
         size += wire_output_charge(o.frame, list.len(o.marks) != 0u64) + cached_charge(o.tapes)

@@ -64,7 +64,7 @@ fn http_method(method: Method) -> String noalloc {
     }
 }
 
-fn valid_op(name: String) -> bool {
+fn valid_op(name: String) -> bool noalloc {
     let raw = string.as_bytes(name)
     let n = list.len(raw)
     if n == 0u64 || n > 64u64 {

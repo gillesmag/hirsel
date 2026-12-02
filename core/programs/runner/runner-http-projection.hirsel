@@ -79,7 +79,7 @@ fn http_recode_group(group: Bytes, complete: bool, bindings: List[BoundSlot]) ->
     Ok(arc.new(take output))
 }
 
-fn http_counted_span(input: Bytes, mut at: u64) -> Result[std.http1.Span, store.Error] {
+fn http_counted_span(input: Bytes, mut at: u64) -> Result[std.http1.Span, store.Error] noalloc {
     let n: u64 = int.widen(std.codec.take_u32(input, mut at) ?=> |_| Limit(Value))
     std.codec.need(input, at, n) ?=> |_| Limit(Value)
     let span = std.http1.Span(start: at, end: at + n)

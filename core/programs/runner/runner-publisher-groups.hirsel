@@ -26,7 +26,7 @@ type OwedGroup: send {
     payload: Arc[Bytes]
 }
 
-fn owed_group_size(group: OwedGroup) -> u64 {
+fn owed_group_size(group: OwedGroup) -> u64 noalloc {
     8u64 + list.len(group.payload)
 }
 

@@ -910,10 +910,7 @@ fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take po
 }
 
 fn leg_route_key(index: std.router.RouteIndex, method: Bytes, uri: Bytes) -> Option[Option[u64]] {
-    let end = match list.find_byte(uri, 0u64, list.len(uri), b'?') {
-        Some(at) => at,
-        None => list.len(uri),
-    }
+    let end = uri_path_end(uri)
     let mut segments: List[String] = list.new()
     match std.router.request_segments(mut segments, list.slice(uri, 0u64, end)) {
         Ok(_) => Some(std.router.route_key(index, method, segments)),
@@ -1015,7 +1012,7 @@ fn abort_front_h2_leg(mut group: FrontGroup, leg: LegId, stream: u32, take inbox
     }
 }
 
-fn front_leg_session(group: FrontGroup, session: u64) -> bool {
+fn front_leg_session(group: FrontGroup, session: u64) -> bool noalloc {
     let Some(id) = front_connection_of(group, session) else {
         return false
     }

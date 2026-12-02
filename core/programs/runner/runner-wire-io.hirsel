@@ -40,11 +40,11 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
         room_msg_blocks: None, room_ring_bytes: None))), site: None, local_members: 0u64)
 }
 
-fn wire_owner_task_bytes() -> u64 {
+fn wire_owner_task_bytes() -> u64 noalloc {
     option.unwrap(charge.task(bytes[Result[(), std.wsock.Error]], 0u64))
 }
 
-fn wire_round(n: u64) -> u64 {
+fn wire_round(n: u64) -> u64 noalloc {
     option.unwrap(charge.round(n))
 }
 
@@ -52,7 +52,7 @@ fn wire_service_job_bytes(c: WireConfig) -> u64 noalloc {
     c.n_service + 6u64 * c.socket.max_frame + 32768u64
 }
 
-fn wire_fixed_pool_bytes(c: WireConfig) -> u64 {
+fn wire_fixed_pool_bytes(c: WireConfig) -> u64 noalloc {
     let frame = c.socket.max_frame
     c.budget + wire_round(frame + 14u64) + wire_service_job_bytes(c)
 }
@@ -87,7 +87,7 @@ fn stored_reply_over(c: Capacity) -> ReplyOver noalloc {
 }
 
 /// Encoded result bytes available to the running transaction handler.
-pub fn reply_room(tx: store.Tx) -> u64 {
+pub fn reply_room(tx: store.Tx) -> u64 noalloc {
     option.unwrap(store.bound_reply_room(tx))
 }
 

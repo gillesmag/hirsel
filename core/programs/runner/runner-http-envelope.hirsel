@@ -33,7 +33,7 @@ type HttpGroupRow {
     value: Option[std.http1.Span],
 }
 
-fn http_envelope_row(payload: Bytes, mut at: u64) -> Result[HttpGroupRow, store.Error] {
+fn http_envelope_row(payload: Bytes, mut at: u64) -> Result[HttpGroupRow, store.Error] noalloc {
     let slot_index: u64 = int.widen(std.codec.take_u16(payload, mut at) ?=> |_| Limit(Value))
     let key_span = http_counted_span(payload, mut at)?
     if key_span.end - key_span.start < 4u64 {
@@ -91,7 +91,7 @@ type HttpGroupHead {
     rows_at: u64
 }
 
-fn http_group_head(payload: Bytes, complete: bool) -> Result[HttpGroupHead, store.Error] {
+fn http_group_head(payload: Bytes, complete: bool) -> Result[HttpGroupHead, store.Error] noalloc {
     let mut at = 0u64
     if !complete {
         let tag = std.codec.take_tag(payload, mut at, 2u32) ?=> |_| Limit(Value)
@@ -277,7 +277,8 @@ fn http_value_write(plan: std.json.JsonPlan, payload: Bytes, span: std.http1.Spa
     }
 }
 
-fn http_batch_plan(operation: HttpQueryPlan, tables: Arc[Map[u32, String]]) -> HttpBatchPlan {
+fn http_batch_plan(operation: HttpQueryPlan, tables: Arc[Map[u32, String]]) ->
+    HttpBatchPlan noalloc {
     HttpBatchPlan(output: arc.share(operation.output), slots: arc.share(operation.projections),
         tables: arc.share(tables), event: match view operation.event {
         Some(plan) => Some(arc.share(plan)),

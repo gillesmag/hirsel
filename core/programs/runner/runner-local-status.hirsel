@@ -329,7 +329,7 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
     }
 }
 
-fn none[T](x: Option[T]) -> bool {
+fn none[T](x: Option[T]) -> bool noalloc {
     match x {
         Some(_) => false,
         None => true,

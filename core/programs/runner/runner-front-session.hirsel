@@ -143,7 +143,7 @@ type FrontOut: codec + send =
     | GuardReply(u64, Option[bool])
     | OpenWriteLeg(u64)
 
-fn front_address(p: FrontPeer) -> Option[Addr] {
+fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
     match p {
         Peer4(ip, port) => Some(Addr(ip: std.net.from_v4_bits(ip), port)),
         Peer6(hi, lo, port) => Some(Addr(ip: std.net.from_v6_bits(hi, lo), port)),

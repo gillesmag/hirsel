@@ -87,34 +87,34 @@ fn http_request_body_bytes(mut resp: std.http.Responder, allow_body: bool) -> Re
     Ok(take probe)
 }
 
-fn http_json_content_type(req: std.http.Request) -> bool {
-    if let Some(_) = std.http.field_at(req, b"content-type", 1u64) {
+fn http_json_content_type(req: std.http.Request) -> bool noalloc {
+    if let Some(_) = std.http.field_at(req, string.as_bytes("content-type"), 1u64) {
         return false
     }
-    let Some(raw) = std.http.field(req, b"content-type") else {
+    let Some(raw) = std.http.field(req, string.as_bytes("content-type")) else {
         return false
     }
     let Some(media) = string.view_utf8(raw) else {
         return false
     }
     if let Some((kind, attr)) = string.split_once(media, ";") {
-        return http_ascii_eq(string.trim_ascii(kind), b"application/json") && http_utf8_charset(
-            string.trim_ascii(attr))
+        return http_ascii_eq(string.trim_ascii(kind), string.as_bytes("application/json")) &&
+            http_utf8_charset(string.trim_ascii(attr))
     }
-    http_ascii_eq(string.trim_ascii(media), b"application/json")
+    http_ascii_eq(string.trim_ascii(media), string.as_bytes("application/json"))
 }
 
-fn http_ascii_eq(text: String, expected: Bytes) -> bool {
+fn http_ascii_eq(text: String, expected: Bytes) -> bool noalloc {
     std.http1.equal_ascii(string.as_bytes(text), expected)
 }
 
-fn http_utf8_charset(attr: String) -> bool {
+fn http_utf8_charset(attr: String) -> bool noalloc {
     let Some((name, value)) = string.split_once(attr, "=") else {
         return false
     }
     let text = string.trim_ascii(value)
-    http_ascii_eq(string.trim_ascii(name), b"charset") && (http_ascii_eq(text, b"utf-8") ||
-        http_ascii_eq(text, b"\"utf-8\""))
+    http_ascii_eq(string.trim_ascii(name), string.as_bytes("charset")) && (http_ascii_eq(text,
+        string.as_bytes("utf-8")) || http_ascii_eq(text, string.as_bytes("\"utf-8\"")))
 }
 
 fn http_argument_bytes(req: std.http.Request, plan: std.json.JsonPlan, args: Map[String,

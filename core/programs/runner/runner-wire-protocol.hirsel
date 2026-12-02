@@ -328,7 +328,7 @@ fn wire_groups_size(groups: List[Group]) -> u64 noalloc {
     total
 }
 
-fn retained_rows_charge(rows: List[Row]) -> u64 {
+fn retained_rows_charge(rows: List[Row]) -> u64 noalloc {
     let mut room_needed = wire_round(58u64 * list.capacity(rows))
     for row in rows {
         room_needed += wire_round(list.capacity(row.key))
@@ -339,7 +339,7 @@ fn retained_rows_charge(rows: List[Row]) -> u64 {
     room_needed
 }
 
-fn retained_groups_charge(groups: List[Group]) -> u64 {
+fn retained_groups_charge(groups: List[Group]) -> u64 noalloc {
     let mut room_needed = wire_round(64u64 * list.capacity(groups))
     for group in groups {
         match group {
@@ -361,7 +361,7 @@ fn retained_groups_charge(groups: List[Group]) -> u64 {
     std.order.max(room_needed, wire_groups_size(groups))
 }
 
-fn cached_groups_size(packed: List[OwedGroup]) -> u64 {
+fn cached_groups_size(packed: List[OwedGroup]) -> u64 noalloc {
     let mut total = 0u64
     for group in packed {
         total += owed_group_size(group)
@@ -369,7 +369,7 @@ fn cached_groups_size(packed: List[OwedGroup]) -> u64 {
     total
 }
 
-fn cached_charge(packed: List[OwedGroup]) -> u64 {
+fn cached_charge(packed: List[OwedGroup]) -> u64 noalloc {
     let mut room_needed = wire_round(12u64 * list.capacity(packed))
     for group in packed {
         room_needed += wire_round(list.capacity(group.payload)) + 32u64

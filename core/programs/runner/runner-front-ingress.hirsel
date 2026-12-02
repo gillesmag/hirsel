@@ -15,7 +15,7 @@ type FrontClient {
 
 type FrontRead = Part(Bytes) | EndOfRequest | ReadRefused(u16) | Gone
 
-fn host_front_peer(peer: Addr) -> FrontPeer {
+fn host_front_peer(peer: Addr) -> FrontPeer noalloc {
     match std.net.v4_bits(peer.ip) {
         Some(ip) => Peer4(ip, peer.port),
         None => {
@@ -36,11 +36,12 @@ type FrontHead: send {
 }
 
 // A traceparent is usable only when the request contains exactly one such field.
-fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.Context] {
+fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.Context] noalloc {
     let mut trace: Option[std.telemetry.Context] = None
     for i in 0u64 .. head.count {
         let f = head.fields[i]
-        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"traceparent") {
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), string.as_bytes(
+            "traceparent")) {
             if let Some(_) = trace {
                 return None
             }
@@ -206,13 +207,13 @@ fn take_front_upgrade(take client: FrontClient) -> Option[(ReadHalf, Bytes)] noa
 
 // Only the HTTP owner that consumed this message may send Reusable. Independently
 // verify the physical boundary before handing the pipeline tail to the next session.
-fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] {
+fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] noalloc {
     let mut completed = take client
     if completed.close_after || completed.head_left != 0u64 {
         return None
     }
     if !completed.body_done {
-        match std.http.decode(mut completed.body, b"") {
+        match std.http.decode(mut completed.body, string.as_bytes("")) {
             Done => {},
             _ => return None,
         }

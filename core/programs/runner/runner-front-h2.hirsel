@@ -23,7 +23,7 @@ fn ascii_lower_byte(b: u8) -> u8 noalloc {
     }
 }
 
-fn ends_with_ascii(haystack: Bytes, suffix: Bytes) -> bool {
+fn ends_with_ascii(haystack: Bytes, suffix: Bytes) -> bool noalloc {
     let h = list.len(haystack)
     let s = list.len(suffix)
     if h < s {
@@ -38,7 +38,7 @@ fn starts_with_bytes(haystack: Bytes, prefix: Bytes) -> bool noalloc {
 }
 
 // Path prefix without query string.
-fn uri_path_end(uri: Bytes) -> u64 {
+fn uri_path_end(uri: Bytes) -> u64 noalloc {
     match list.find_byte(uri, 0u64, list.len(uri), b'?') {
         Some(at) => at,
         None => list.len(uri),
@@ -967,7 +967,7 @@ fn h2_feed_chunk(mut m: H2FrontMachine, chunk: Bytes) -> bool waits {
 
 // Feed HTTP/1.1 response bytes from the Place into `s`'s response head/body decoder and
 // emit H2 HEADERS + queued DATA payload. Returns false when the stream must be reset.
-fn h2_has_gzip(m: H2FrontMachine) -> bool {
+fn h2_has_gzip(m: H2FrontMachine) -> bool noalloc {
     for sid in m.stream_order {
         if let Some(stream) = map.get(m.streams, sid) {
             if !none(stream.gzip) {
@@ -1388,7 +1388,7 @@ fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
     }
 }
 
-fn h2_body_deadline(s: H2Stream) -> u64 {
+fn h2_body_deadline(s: H2Stream) -> u64 noalloc {
     if !s.req_ended && (s.state == StreamActive || s.state == StreamResolving) {
         if let Some(p) = s.policy {
             if let At(_, d) = p.body_until {
@@ -1420,7 +1420,7 @@ fn h2_refuse_body(mut m: H2FrontMachine, sid: u32, status: u16) waits {
     h2_on_wire_reset(mut m, sid)
 }
 
-fn h2_next_wake(m: H2FrontMachine) -> u64 {
+fn h2_next_wake(m: H2FrontMachine) -> u64 noalloc {
     let mut w = m.tick_at
     for (_, s) in m.streams {
         w = order.min(w, h2_body_deadline(s))

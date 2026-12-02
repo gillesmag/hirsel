@@ -328,11 +328,12 @@ fn http_has_op(bindings: List[HttpDescribe], op: String) -> bool noalloc {
 
 /// The stored-call `(StreamId, position)` carried by `req`'s `Idempotency-Key` field. Answers
 /// `None` when the key is missing, repeated or malformed.
-pub fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] {
-    if let Some(_) = std.http.field_at(req, b"idempotency-key", 1u64) {
+pub fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] noalloc {
+    let field = string.as_bytes("idempotency-key")
+    if let Some(_) = std.http.field_at(req, field, 1u64) {
         return None
     }
-    let Some(raw) = std.http.field(req, b"idempotency-key") else {
+    let Some(raw) = std.http.field(req, field) else {
         return None
     }
     http_identity(raw)
@@ -353,48 +354,39 @@ pub fn http_identity_refusal() -> Result[std.http.Response, std.http.HandlerErro
 
 // An `Idempotency-Key` value, `"<32 lowercase hex: t ‖ n>.<decimal p>"`: the stream and position
 // of a stored HTTP call (SDK §HTTP transport).
-pub fn http_identity(raw: Bytes) -> Option[(StreamId, u64)] {
+pub fn http_identity(raw: Bytes) -> Option[(StreamId, u64)] noalloc {
     let n = list.len(raw)
     if n < 36u64 || n > 55u64 || raw[0] != b'"' || raw[33] != b'.' || raw[n - 1u64] != b'"' {
         return None
     }
-    let stamp = list.slice(raw, 1u64, 33u64)
-    for digit in stamp {
-        if !int.is_ascii_digit(digit) && (digit < b'a' || digit > b'f') {
-            return None
-        }
-    }
+    let time = http_identity_hex(raw, 1u64)?
+    let nonce = http_identity_hex(raw, 17u64)?
     let position = http_identity_decimal(list.slice(raw, 34u64, n - 1u64))?
-    let mut decoded: Bytes = list.new()
-    if !std.hex.decode(mut decoded, stamp) {
-        return None
-    }
-    let mut at = 0u64
-    let time = result.unwrap(std.codec.take_key_u64(decoded, mut at))
-    let nonce = result.unwrap(std.codec.take_key_u64(decoded, mut at))
     Some((store.StreamId(t: time, n: nonce), position))
 }
 
-fn http_identity_decimal(raw: Bytes) -> Option[u64] {
+fn http_identity_hex(raw: Bytes, from: u64) -> Option[u64] noalloc {
+    let mut value = 0u64
+    for at in from .. from + 16u64 {
+        let byte = raw[at]
+        let digit = std.hex.digit(byte)
+        if digit > 15u8 || byte >= b'A' && byte <= b'F' {
+            return None
+        }
+        value = (value << 4u64) | int.widen(digit)
+    }
+    Some(value)
+}
+
+fn http_identity_decimal(raw: Bytes) -> Option[u64] noalloc {
     let n = list.len(raw)
     if n == 0u64 || n > 1u64 && raw[0] == b'0' {
         return None
     }
-    let mut number = 0u64
-    for byte in raw {
-        if !int.is_ascii_digit(byte) {
-            return None
-        }
-        let Some(next) = int.checked_mul(number, 10u64) else {
-            return None
-        }
-        let digit: u64 = int.widen(byte - b'0')
-        let Some(sum) = int.checked_add(next, digit) else {
-            return None
-        }
-        number = sum
+    match std.int.parse_decimal_span(raw, 0u64, n, 18446744073709551615u64) {
+        Ok(number) => Some(number),
+        Error(_) => None,
     }
-    Some(number)
 }
 
 type HttpCallerCheck = MatchCaller | BadCaller | FencedCaller | CallerRefused(BindRefusal)

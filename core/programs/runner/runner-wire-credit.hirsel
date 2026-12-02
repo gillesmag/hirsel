@@ -197,7 +197,7 @@ fn credit_shares(take demand: List[u64], total: u64) -> List[u64] {
     take shares
 }
 
-fn credit_min(a: CreditAmount, b: CreditAmount) -> CreditAmount {
+fn credit_min(a: CreditAmount, b: CreditAmount) -> CreditAmount noalloc {
     CreditAmount(calls: order.min(a.calls, b.calls), byte_count: order.min(a.byte_count,
         b.byte_count))
 }
@@ -223,7 +223,7 @@ fn credit_wanted(window: CallWindow) -> CreditAmount noalloc {
 }
 
 fn plan_credit_raise(window: CallWindow, available: CreditAmount, backing: u64, maximum: u64) ->
-    CreditRaise {
+    CreditRaise noalloc {
     let held = credit_outstanding(window)
     let wanted = credit_wanted(window)
     let target = credit_min(wanted, window.share)
@@ -297,7 +297,7 @@ fn wire_scratch_held(book: PlaceCredit, epoch: u64) -> u64 noalloc {
     }
 }
 
-fn wire_scratch_room(book: PlaceCredit, epoch: u64) -> u64 {
+fn wire_scratch_room(book: PlaceCredit, epoch: u64) -> u64 noalloc {
     let active = match map.get(book.peers, epoch) {
         Some(peer) => peer.backing,
         None => 0u64,
@@ -873,7 +873,7 @@ fn credit_reduce_shortage(mut shortage: ReclaimRoom, same_caller: bool, requeste
 }
 
 fn credit_request_return(available: CreditAmount, same_caller: bool, shortage: ReclaimRoom,
-    maximum: u64) -> CreditAmount {
+    maximum: u64) -> CreditAmount noalloc {
     let calls = order.min(available.calls, order.max(shortage.place.calls, if same_caller {
         shortage.caller_calls
     } else {
