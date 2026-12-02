@@ -762,7 +762,7 @@ impl Publication {
                             let object = |object: ObjectRef| (object.hash, object.len);
                             kept.insert(
                                 memo,
-                                Arc::new(Memo {
+                                store.put(&crate::encode(&Memo {
                                     values: values.as_deref().unwrap_or_default().to_vec(),
                                     body: object(code.body),
                                     annex: object(code.annex),
@@ -773,7 +773,7 @@ impl Publication {
                                     points: bound.points,
                                     anchored: bound.anchored,
                                     object: (emitter, object_key),
-                                }),
+                                })?)?,
                             );
                         }
                     }
@@ -809,16 +809,16 @@ impl Publication {
                                 None => index.module(&identity, &memo).map(Cow::Owned),
                             },
                         )?);
-                        let memo = if reuse {
-                            memo
+                        let address = if reuse {
+                            index.read.units[&memo_key]
                         } else {
-                            Arc::new(Memo {
+                            store.put(&crate::encode(&Memo {
                                 imports,
                                 object: (emitter, object_key),
-                                ..(*memo).clone()
-                            })
+                                ..Arc::unwrap_or_clone(memo)
+                            })?)?
                         };
-                        kept.insert(memo_key, memo);
+                        kept.insert(memo_key, address);
                     }
                 }
             }
@@ -829,7 +829,7 @@ impl Publication {
                     schema: UNIT_INDEX_SCHEMA,
                     units: kept,
                 };
-                store.put_keyed(index.key, &crate::encode(&written)?)?;
+                store.put_keyed_value(index.key, &written)?;
             }
             (objects, false, false)
         };

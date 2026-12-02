@@ -199,6 +199,7 @@ fn load_or_create(path: &Path) -> io::Result<[u8; 32]> {
 struct Map {
     at: *const u8,
     len: usize,
+    payload_window: Mutex<std::ops::Range<usize>>,
 }
 
 // SAFETY: the mapping is read-only and lives until the last `Arc` drops.
@@ -222,7 +223,44 @@ impl Map {
         if at == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self { at: at.cast(), len })
+        Ok(Self {
+            at: at.cast(),
+            len,
+            payload_window: Mutex::new(0..0),
+        })
+    }
+
+    /// Keep adjacent payload reads resident together. Index lookups use the tail
+    /// directly. A reader can keep an entry through a merge or generation flip:
+    /// discarded pages fault back from the same immutable inode, even after unlink.
+    fn payload(&self, start: usize, end: usize) -> &[u8] {
+        let bytes = &self.bytes()[start..end];
+        const WINDOW: usize = 2 << 20;
+        if self.len > WINDOW {
+            let mut recent = self.payload_window.lock().unwrap();
+            if start < recent.start || end > recent.end {
+                let next = start / WINDOW * WINDOW..end.next_multiple_of(WINDOW).min(self.len);
+                let old = std::mem::replace(&mut *recent, next.clone());
+                self.discard(old.start, old.end.min(next.start));
+                self.discard(old.start.max(next.end), old.end);
+            }
+        }
+        bytes
+    }
+
+    fn discard(&self, start: usize, end: usize) {
+        if start < end {
+            // SAFETY: this page-aligned subrange of the read-only mapping is
+            // live. The advice changes only residency, including for slices held
+            // by other readers. The filesystem page cache still serves rereads.
+            unsafe {
+                libc::madvise(
+                    self.at.add(start).cast_mut().cast(),
+                    end - start,
+                    libc::MADV_DONTNEED,
+                )
+            };
+        }
     }
 
     fn bytes(&self) -> &[u8] {
@@ -264,7 +302,11 @@ pub(crate) struct Bytes {
 
 impl AsRef<[u8]> for Bytes {
     fn as_ref(&self) -> &[u8] {
-        &self.map.bytes()[self.start..self.start + self.len]
+        let end = self.start + self.len;
+        match self.map.as_ref() {
+            Held::Mapped(map) => map.payload(self.start, end),
+            Held::Owned(bytes) => &bytes[self.start..end],
+        }
     }
 }
 

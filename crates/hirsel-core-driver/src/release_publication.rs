@@ -178,19 +178,21 @@ impl Memo {
 /// The units a publication took from its memos: each one's memo key and memo.
 type Hits = BTreeMap<Identity, (ContentHash, Arc<Memo>)>;
 
-/// A store's unit index for one entry: each unit memo by its key.
+/// Each unit's preparation key and the address of its memo. A build writes
+/// and releases each memo as it emits that unit.
 #[derive(Default, PartialEq, Serialize, Deserialize)]
 struct UnitIndex {
     schema: u32,
-    units: BTreeMap<ContentHash, Arc<Memo>>,
+    units: BTreeMap<ContentHash, ContentHash>,
 }
-const UNIT_INDEX_SCHEMA: u32 = 4;
+const UNIT_INDEX_SCHEMA: u32 = 5;
 
 /// Where a publication's unit memos come from and go: its index's key, the
 /// index as read, and the code store its bodies are in.
 pub(super) struct Memos {
     key: ContentHash,
     read: UnitIndex,
+    records: Store,
     code: CodeStore,
 }
 
@@ -243,9 +245,6 @@ impl CheckProduct {
             .map(crate::entry_show::ErrorShown::encode);
         let index = Memos::open(options, &entry, store)?;
         // Keep the canonical bytes through publication for deferred assembly.
-        let defer_modules = options.output_kind == OutputKind::Module
-            || matches!(options.backend, Backend::Cranelift)
-            || options.optimize;
         let Released {
             mut units,
             mut memos,
@@ -257,7 +256,7 @@ impl CheckProduct {
             store,
             Some(RootAnnex::Serve(&decl.parameters, error)),
             index.as_ref(),
-            defer_modules,
+            true,
             options.coverage.as_ref(),
         )?;
         let place = self.reaches_place(addresses.keys());
@@ -322,7 +321,7 @@ impl CheckProduct {
                     store,
                     Some(RootAnnex::Export(meta)),
                     None,
-                    defer_modules,
+                    true,
                     options.coverage.as_ref(),
                 )?;
                 exports.push(Export {
@@ -492,11 +491,13 @@ impl CheckProduct {
             let memo = match (index, &files) {
                 (Some(index), Some(files)) if identity != entry && factory.is_none() => {
                     let key = memo_key(identity, instance, anchored, &map, files)?;
-                    if let Some(memo) = index.read.units.get(&key)
+                    if let Some(address) = index.read.units.get(&key)
+                        && let Some(bytes) = index.records.get_shared(*address)?
+                        && let Some(memo) = crate::decode::<Memo>(bytes.as_ref())
                         && store.contains(ObjectKind::Body, memo.code().body)?
                         && store.contains(ObjectKind::Annex, memo.code().annex)?
                     {
-                        memos.insert(identity.clone(), (key, Arc::clone(memo)));
+                        memos.insert(identity.clone(), (key, Arc::new(memo)));
                         continue;
                     }
                     Some(key)
@@ -832,15 +833,17 @@ impl Memos {
         {
             return Ok(None);
         }
-        let key = key("hirsel.recipe-unit-index.v2", &(options.compiler.0, entry))?;
-        let read = Store::cas(&options.cas)?
-            .get(key)?
-            .and_then(|bytes| crate::decode::<UnitIndex>(&bytes))
+        let key = key("hirsel.recipe-unit-index.v3", &(options.compiler.0, entry))?;
+        let records = Store::cas(&options.cas)?;
+        let read = records
+            .get_shared(key)?
+            .and_then(|bytes| crate::decode::<UnitIndex>(bytes.as_ref()))
             .filter(|index| index.schema == UNIT_INDEX_SCHEMA)
             .unwrap_or_default();
         Ok(Some(Self {
             key,
             read,
+            records,
             code: code.clone(),
         }))
     }

@@ -965,8 +965,8 @@ fn run_compiler_request(
                         let counters = reached.counters;
                         let library = product.image.as_ref().map(|image| image.store_root());
                         // Taken back below when the build stops.
-                        bundle.write(&product, entry, options)?;
                         drop(reach);
+                        bundle.write(&product, entry, options)?;
                         drop(product);
                         let output = report.assemble(
                             publication,

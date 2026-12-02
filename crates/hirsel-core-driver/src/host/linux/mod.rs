@@ -29,6 +29,8 @@ use std::{
 };
 
 #[cfg(test)]
+mod pack_laws;
+#[cfg(test)]
 mod report_laws;
 
 /// Linux cannot run or verify an arm64 Darwin image.
