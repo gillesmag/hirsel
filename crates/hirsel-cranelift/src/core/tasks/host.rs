@@ -111,4 +111,23 @@ impl Function<'_, '_, '_> {
             &[self.context, args[0], args[1], args[2], site],
         )
     }
+
+    pub(super) fn host_rename(
+        &mut self,
+        op: HostOp,
+        args: &[Value],
+        site: Value,
+    ) -> Result<calls::NativeValues> {
+        let symbol = if op == HostOp::RenameDir {
+            hirsel_core_host_rename_dir
+        } else {
+            hirsel_core_host_rename
+        };
+        self.c_call(
+            symbol,
+            &[P, U, P, P, U],
+            &[U, K, Ty::Scalar(Scalar::U32), U, K],
+            &[self.context, args[0], args[1], args[2], site],
+        )
+    }
 }

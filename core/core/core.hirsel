@@ -404,6 +404,7 @@ pub type DirOp =
     | ZeroExtension(dir: u64)
     | TryLockShared(file: u64)
     | ZeroAt(file: u64, at: u64, len: u64)
+    | RenameDir(dir: u64, from: u64, to: u64)
 
 pub type DirReply =
     Done

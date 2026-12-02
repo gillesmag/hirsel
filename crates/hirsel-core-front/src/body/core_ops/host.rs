@@ -109,7 +109,11 @@ impl Cx<'_, '_, '_> {
         };
         let mut args = [Arg::Value(handle); 3];
         let len = match op {
-            HostOp::Rename | HostOp::ReadAt | HostOp::WriteAt | HostOp::ZeroAt => {
+            HostOp::Rename
+            | HostOp::RenameDir
+            | HostOp::ReadAt
+            | HostOp::WriteAt
+            | HostOp::ZeroAt => {
                 args[1] = Arg::Value(vals[1]?);
                 args[2] = Arg::Value(vals[2]?);
                 3

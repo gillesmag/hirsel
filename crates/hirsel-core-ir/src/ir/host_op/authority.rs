@@ -25,6 +25,7 @@ impl HostOp {
             | Self::Remove
             | Self::RemoveTree
             | Self::Rename
+            | Self::RenameDir
             | Self::Sync
             | Self::SyncDir
             | Self::OpenDir

@@ -91,13 +91,27 @@ pub(crate) fn leaf_mode(parent: RawFd, name: &CStr) -> io::Result<Option<libc::m
     }
 }
 
-/// `renameat` of one component to another, each in its parent.
+/// `renameat` (or `renameatx_np` with `RENAME_EXCL` when `exclusive` is true)
+/// of one component to another, each in its parent.
 pub(crate) fn rename_at(
     from: RawFd,
     from_name: &CStr,
     to: RawFd,
     to_name: &CStr,
+    exclusive: bool,
 ) -> io::Result<()> {
+    if exclusive {
+        // SAFETY: pinned parents and NUL-terminated leaves.
+        return checked(unsafe {
+            libc::renameatx_np(
+                from,
+                from_name.as_ptr(),
+                to,
+                to_name.as_ptr(),
+                libc::RENAME_EXCL,
+            )
+        });
+    }
     // SAFETY: pinned parents and NUL-terminated leaves.
     checked(unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) })
 }

@@ -130,6 +130,7 @@ macro_rules! native_imports {
             hirsel_core_host_recv_ready Provider,
             hirsel_core_host_recv_ready_rec Provider,
             hirsel_core_host_rename Provider,
+            hirsel_core_host_rename_dir Provider,
             hirsel_core_host_resolve Provider,
             hirsel_core_host_send_datagram Provider,
             hirsel_core_host_send_pair Provider,

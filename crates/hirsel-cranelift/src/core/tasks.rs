@@ -375,12 +375,7 @@ impl Function<'_, '_, '_> {
                         &[U, K, Ty::Scalar(Scalar::U32), U, K],
                         &[self.context, code, args[0], args[1], args[2], site],
                     )?,
-                    HostOp::Rename => self.c_call(
-                        hirsel_core_host_rename,
-                        &[P, U, P, P, U],
-                        &[U, K, Ty::Scalar(Scalar::U32), U, K],
-                        &[self.context, args[0], args[1], args[2], site],
-                    )?,
+                    HostOp::Rename | HostOp::RenameDir => self.host_rename(op, &args, site)?,
                     HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => self
                         .c_call(
                             match op {

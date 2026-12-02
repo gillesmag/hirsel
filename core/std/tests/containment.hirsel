@@ -83,6 +83,24 @@ fn dir_escape_refusals(d: Dir) -> bool waits {
     if !denied(host.rename(d, "dirlink/secret.txt", "copied.txt")) {
         return false
     }
+    if !denied(host.rename_dir(d, "sub", "../moved_dir")) {
+        return false
+    }
+    if !denied(host.rename_dir(d, "sub", "dirlink/moved_dir")) {
+        return false
+    }
+    if !denied(host.rename_dir(d, "dirlink", "copied_dir")) {
+        return false
+    }
+    if !denied(host.rename_dir(d, "sub", "link")) {
+        return false
+    }
+    if !denied(host.rename_dir(d, "sub", "dirlink")) {
+        return false
+    }
+    if !denied(host.rename_dir(d, ".", "moved_root")) {
+        return false
+    }
     // No object was created inside the root through an escaping source path.
     match host.open(d, "copied.txt", Read) {
         Error(NotFound) => true,

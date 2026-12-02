@@ -727,6 +727,7 @@ tags!(HostOp {
     236 => SecretTicketSeal,
     237 => SecretTicketOpen,
     238 => TlsAcceptWithTickets,
+    239 => RenameDir,
 });
 
 tags!(RaiseCause {

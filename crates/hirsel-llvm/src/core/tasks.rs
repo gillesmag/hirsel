@@ -293,8 +293,12 @@ impl FunctionEmitter<'_> {
                     word(at),
                 ],
             ),
-            HostOp::Rename => self.native_call(
-                hirsel_core_host_rename,
+            HostOp::Rename | HostOp::RenameDir => self.native_call(
+                if op == HostOp::RenameDir {
+                    hirsel_core_host_rename_dir
+                } else {
+                    hirsel_core_host_rename
+                },
                 &results,
                 &[
                     ptr(CONTEXT),

@@ -39,7 +39,7 @@ use hirsel_rt_kernel::cause;
 /// Stat uses value for size and written for signed modification nanoseconds.
 /// Its separate return layout also exposes the inode from the result carrier.
 pub use crate::host_ops::{
-    hirsel_core_host_at, hirsel_core_host_op, hirsel_core_host_rename,
+    hirsel_core_host_at, hirsel_core_host_op, hirsel_core_host_rename, hirsel_core_host_rename_dir,
     hirsel_core_host_sleep_until, hirsel_core_host_sleep_until_wall, hirsel_core_host_stat,
     hirsel_core_host_wait_until,
 };

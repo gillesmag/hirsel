@@ -460,6 +460,63 @@ fn host_rename_and_sleep_rows_are_replayable_in_evaluator() {
     assert_eq!(run.used, 0);
 }
 
+#[test]
+fn host_rename_dir_invariants_in_evaluator() {
+    let source = r#"fn io(r: Result[(), IoError]) -> u64 {
+        match r {
+            Ok(()) => 0u64,
+            Error(NotFound) => 1u64,
+            Error(Denied) => 2u64,
+            Error(Exists) => 3u64,
+            Error(Closed) => 4u64,
+            Error(Other(_)) => 5u64,
+        }
+    }
+    fn f(d: Dir) -> u64 waits {
+        result.unwrap(host.mkdir(d, "src"))
+        result.unwrap(host.mkdir(d, "src/nested"))
+        let mut wf = result.unwrap(host.open(d, "src/nested/k", CreateNew))
+        result.unwrap(host.write(mut wf, string.as_bytes("ok")))
+        result.unwrap(host.close(take wf))
+        result.unwrap(host.mkdir(d, "occupied"))
+        result.unwrap(host.mkdir(d, "sub"))
+        let mut ef = result.unwrap(host.open(d, "file", CreateNew))
+        result.unwrap(host.close(take ef))
+        if io(host.rename_dir(d, "src", "occupied")) != 3u64 { return 1u64 }
+        if io(host.rename_dir(d, "src", "file")) != 3u64 { return 2u64 }
+        if io(host.rename_dir(d, "src", "src")) != 3u64 { return 3u64 }
+        if io(host.rename_dir(d, "file", "dst")) != 2u64 { return 4u64 }
+        if io(host.rename_dir(d, "src", "src/child")) != 2u64 { return 5u64 }
+        if io(host.rename_dir(d, "src", "src/nested/deep")) != 2u64 { return 6u64 }
+        if io(host.rename_dir(d, ".", "dst")) != 2u64 { return 7u64 }
+        if io(host.rename_dir(d, "src", "..")) != 2u64 { return 8u64 }
+        if io(host.rename_dir(d, "src", "../escape")) != 2u64 { return 9u64 }
+        if io(host.rename_dir(d, "missing", "dst")) != 1u64 { return 10u64 }
+        let ro = host.read_only(d)
+        if io(host.rename_dir(ro, "src", "dst")) != 2u64 { return 11u64 }
+        result.unwrap(host.rename_dir(d, "src", "src_next"))
+        result.unwrap(host.rename_dir(d, "src_next", "sub/pub"))
+        match host.stat(d, "src") {
+            Error(NotFound) => (),
+            _ => return 12u64,
+        }
+        let mut rf = result.unwrap(host.open(d, "sub/pub/nested/k", Read))
+        let mut buf: Bytes = list.with_capacity(4)
+        let n = result.unwrap(host.read(mut rf, mut buf))
+        result.unwrap(host.close(take rf))
+        if n != 2u64 || buf[0] != b'o' || buf[1] != b'k' { return 13u64 }
+        0u64
+    }"#;
+    let (index, modules) = canonical(source);
+    let _p = Program::declare(&index, &modules);
+    let (module, functions) =
+        crate::SourceProgram::from_inputs(&index, &modules, |d| d.package_is("app", "1"));
+
+    let run = eval::run(&module, functions["f"], &[1], 512);
+    assert_eq!(run.outcome, eval::Outcome::Returned(vec![0]));
+    assert_eq!(run.used, 0);
+}
+
 /// A child's effects before its first wait are visible to the parent after the
 /// parent's own wait (CONC-10, CONC-13; both native engines agree). The
 /// sleep-deferral device broke both: the first read 1, the second faulted.

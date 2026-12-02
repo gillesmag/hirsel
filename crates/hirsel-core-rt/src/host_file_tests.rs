@@ -773,3 +773,175 @@ fn ring_write_loop_refuses_zero_and_unaligned_direct_results() {
     let (out, issued) = scripted_write(8192, true, vec![Ok(512)]);
     assert_eq!((out.error, out.written, issued.len()), (eio, 512, 1));
 }
+
+/// ATROPIA-R1 (`host.rename_dir`): verifies every invariant on the real OS
+/// filesystem — atomic move-to-absent preserving nested contents, cross-subdir
+/// move, sibling prefix, `Exists` on file/dir/self, `Denied` on file/FIFO/
+/// symlink sources, symlink targets (live & dangling), symlink parents
+/// (internal & escaping), ancestor→descendant, and invalid/escaping paths.
+#[test]
+fn rename_dir_enforces_all_invariants() {
+    crate::openat2_required::require();
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join("root");
+    let outside = outer.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::create_dir(outside.join("ext_dir")).unwrap();
+
+    // Seed tree inside granted root.
+    std::fs::create_dir_all(root.join("src/nested")).unwrap();
+    std::fs::write(root.join("src/nested/data.txt"), b"payload").unwrap();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::create_dir(root.join("existing_dir")).unwrap();
+    std::fs::write(root.join("existing_dir/keep"), b"stay").unwrap();
+    std::fs::write(root.join("existing_file"), b"file").unwrap();
+    let fifo = std::ffi::CString::new(root.join("pipe").to_str().unwrap()).unwrap();
+    // SAFETY: valid NUL-terminated path inside fresh tempdir.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink("src", root.join("link_to_dir")).unwrap();
+    std::os::unix::fs::symlink("existing_file", root.join("link_to_file")).unwrap();
+    std::os::unix::fs::symlink("nowhere", root.join("dangling_link")).unwrap();
+    std::os::unix::fs::symlink("sub", root.join("inner_dirlink")).unwrap();
+    std::os::unix::fs::symlink("../outside", root.join("outer_dirlink")).unwrap();
+
+    let stdout = File::create(outer.path().join("stdout")).unwrap();
+    let stderr = File::create(outer.path().join("stderr")).unwrap();
+    let mut os = Box::new(hirsel_rt_host::os::OsProvider::new(
+        stdout.into(),
+        stderr.into(),
+    ));
+    let dir_handle = os.grant(&root).unwrap();
+    let provider = os.provider();
+    let call = |from: &[u8], to: &[u8]| -> IoError {
+        let joined = [from, b"\0", to].concat();
+        let mut req = Request {
+            operation: RENAME_DIR,
+            mode: 0,
+            handle: dir_handle,
+            path: joined.as_ptr(),
+            path_len: joined.len(),
+            buffer: Buffer {
+                data: ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+            },
+            site: 9211,
+        };
+        // SAFETY: OsProvider and joined path live through synchronous issue.
+        unsafe { (provider.issue)(provider.state, &mut req, 0) }
+            .outcome
+            .error
+    };
+
+    let ok = IoError::OK;
+    let not_found = IoError::from_errno(libc::ENOENT);
+    let denied = IoError::from_errno(libc::EACCES);
+    let exists = IoError::from_errno(libc::EEXIST);
+
+    // Existing destination refusals (file, dir, self) — never overwrite.
+    assert_eq!(call(b"src", b"existing_file"), exists);
+    assert_eq!(call(b"src", b"existing_dir"), exists);
+    assert_eq!(call(b"src", b"src"), exists);
+
+    // Non-directory sources (regular file, FIFO, symlink).
+    assert_eq!(call(b"existing_file", b"moved_file"), denied);
+    assert_eq!(call(b"pipe", b"moved_pipe"), denied);
+    assert_eq!(call(b"link_to_dir", b"moved_link"), denied);
+
+    // Symlink targets (live and dangling) and symlink parents (internal & escaping).
+    assert_eq!(call(b"src", b"link_to_file"), denied);
+    assert_eq!(call(b"src", b"dangling_link"), denied);
+    assert_eq!(call(b"src", b"inner_dirlink/dst"), denied);
+    assert_eq!(call(b"src", b"outer_dirlink/dst"), denied);
+    assert_eq!(call(b"inner_dirlink/x", b"dst"), denied);
+    assert_eq!(call(b"outer_dirlink/ext_dir", b"dst"), denied);
+
+    // Ancestor -> descendant, root/dot, invalid, and path-escape refusals.
+    assert_eq!(call(b"src", b"src/child"), denied);
+    assert_eq!(call(b"src", b"src/nested/deep"), denied);
+    assert_eq!(call(b".", b"moved_root"), denied);
+    assert_eq!(call(b"src", b"."), denied);
+    assert_eq!(call(b"src", b"../outside/escaped"), denied);
+    assert_eq!(call(b"../outside/ext_dir", b"pulled"), denied);
+    assert_eq!(call(b"", b"dst"), denied);
+    assert_eq!(call(b"src", b""), denied);
+    assert_eq!(call(b"src", b"bad\0dst"), denied);
+    assert_eq!(call(b"missing", b"dst"), not_found);
+
+    // Nothing was damaged by any refused call.
+    assert_eq!(
+        std::fs::read(root.join("src/nested/data.txt")).unwrap(),
+        b"payload"
+    );
+    assert_eq!(std::fs::read(root.join("existing_file")).unwrap(), b"file");
+    assert_eq!(
+        std::fs::read(root.join("existing_dir/keep")).unwrap(),
+        b"stay"
+    );
+
+    // Sibling prefix (`src` -> `src_published`), cross-subdir move, and back.
+    assert_eq!(call(b"src", b"src_published"), ok);
+    assert!(!root.join("src").exists());
+    assert_eq!(
+        std::fs::read(root.join("src_published/nested/data.txt")).unwrap(),
+        b"payload"
+    );
+    assert_eq!(call(b"src_published", b"sub/final"), ok);
+    assert!(!root.join("src_published").exists());
+    assert_eq!(
+        std::fs::read(root.join("sub/final/nested/data.txt")).unwrap(),
+        b"payload"
+    );
+    // Ancestor -> descendant on nested path is also denied.
+    assert_eq!(call(b"sub/final", b"sub/final/again"), denied);
+    drop(os);
+}
+
+/// Slot-ring `RENAME_DIR` runs through `io_uring` `RenameAt(RENAME_NOREPLACE)`
+/// with no helper thread and preserves every `host.rename_dir` invariant.
+#[test]
+fn slot_ring_rename_dir_needs_no_helper() {
+    if !slot_file_child("host_file_tests::slot_ring_rename_dir_needs_no_helper") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    std::fs::create_dir_all(r.join("stage/inner")).unwrap();
+    std::fs::write(r.join("stage/inner/v"), b"42").unwrap();
+    std::fs::create_dir(r.join("occupied")).unwrap();
+    std::fs::write(r.join("file"), b"f").unwrap();
+    std::os::unix::fs::symlink("stage", r.join("sym")).unwrap();
+    let directory = File::open(r).unwrap();
+    let tags = slot_file_fixture(directory, |f| {
+        [
+            f.simple(RENAME_DIR, f.dir, b"stage\0occupied", 0),
+            f.simple(RENAME_DIR, f.dir, b"stage\0file", 0),
+            f.simple(RENAME_DIR, f.dir, b"file\0out", 0),
+            f.simple(RENAME_DIR, f.dir, b"sym\0out", 0),
+            f.simple(RENAME_DIR, f.dir, b"stage\0stage/sub", 0),
+            f.simple(RENAME_DIR, f.dir, b"gone\0out", 0),
+            f.simple(RENAME_DIR, f.dir, b"stage\0published", 0),
+            f.simple(RENAME_DIR, f.dir, b"published\0published", 0),
+        ]
+        .map(|outcome| outcome.error)
+    });
+    let denied = IoError::from_errno(libc::EACCES);
+    let exists = IoError::from_errno(libc::EEXIST);
+    assert_eq!(
+        tags,
+        [
+            exists,
+            exists,
+            denied,
+            denied,
+            denied,
+            IoError::from_errno(libc::ENOENT),
+            IoError::OK,
+            exists,
+        ]
+    );
+    assert!(!r.join("stage").exists());
+    assert_eq!(std::fs::read(r.join("published/inner/v")).unwrap(), b"42");
+    check_file_backend();
+}

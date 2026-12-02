@@ -143,9 +143,18 @@ fn every_op(d: Dir) -> u64 waits {
     if !done(host.close(take temp)) {
         return 23
     }
-    // Rename (7), SyncDir (8), ZeroExtension (22).
+    // Rename (7), RenameDir (25), SyncDir (8), ZeroExtension (22).
     if !done(host.rename(d, "a/f", "a/g")) {
         return 24
+    }
+    if !done(host.mkdir(d, "stage")) {
+        return 30
+    }
+    if !done(host.rename_dir(d, "stage", "published")) {
+        return 31
+    }
+    if !done(host.remove(d, "published")) {
+        return 32
     }
     if !done(host.sync_dir(d)) {
         return 25
@@ -277,8 +286,8 @@ fn torn_read_back(d: Dir) -> Result[Bytes, u64] waits {
 fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, want: Bytes,
     kept: List[(u64, u64)]) -> u64 waits {
     let (d, port) = provide.dir(bytes 65536)
-    let server = task.spawn(tasks, bytes 1048576, TearMount(fs: sim.fs.new(), port: take port,
-        clock: c, refused: Some(3)), serve_tear)
+    let server = task.spawn(tasks, bytes 1048576,
+        TearMount(fs: sim.fs.new(), port: take port, clock: c, refused: Some(3)), serve_tear)
     let before = torn_writes_before(d, sync)
     drop(take d)
     let mut image = match task.join(take server) {
@@ -328,8 +337,8 @@ fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, w
         }
     }
     let (after, port2) = provide.dir(bytes 65536)
-    let reader = task.spawn(tasks, bytes 1048576, TearMount(fs: take image, port: take port2,
-        clock: c, refused: None), serve_tear)
+    let reader = task.spawn(tasks, bytes 1048576,
+        TearMount(fs: take image, port: take port2, clock: c, refused: None), serve_tear)
     let read = torn_read_back(after)
     drop(take after)
     match task.join(take reader) {
@@ -449,8 +458,8 @@ fn sim_remove_tree_excludes_subtree_from_rot(tasks: Tasks) -> bool waits {
     }
     let (tap_tx, tap_rx): (Sender[sim.world.Receipt], Receiver[sim.world.Receipt]) = channel.new(32)
     let (d2, port2) = provide.dir(bytes 16384)
-    let server2 = task.spawn(tasks, bytes 1048576, RotMount(fs: take image, port: take port2,
-        clock: c, tap: take tap_tx), serve_rot)
+    let server2 = task.spawn(tasks, bytes 1048576,
+        RotMount(fs: take image, port: take port2, clock: c, tap: take tap_tx), serve_rot)
     for _ in 0u64 .. 16 {
         let _ = result.unwrap(host.stat(d2, "live"))
     }
@@ -466,4 +475,96 @@ fn sim_remove_tree_excludes_subtree_from_rot(tasks: Tasks) -> bool waits {
         }
     }
     rotted == 16
+}
+
+fn dir_io_code(r: Result[(), IoError]) -> u64 {
+    match r {
+        Ok(()) => 0,
+        Error(NotFound) => 1,
+        Error(Denied) => 2,
+        Error(Exists) => 3,
+        Error(Closed) => 4,
+        Error(Other(_)) => 5,
+    }
+}
+
+fn sim_rename_dir_check(tasks: Tasks, sync_after: bool, seed: u64) -> bool waits {
+    let (c, _hand) = provide.clock(0, 0)
+    let (d, port) = provide.dir(bytes 4096)
+    let server = task.spawn(tasks, bytes 65536, Mount(fs: sim.fs.new(), port: take port, clock: c),
+        serve)
+    result.unwrap(host.mkdir(d, "src"))
+    result.unwrap(host.mkdir(d, "src/inner"))
+    let mut f = result.unwrap(host.open(d, "src/inner/v", CreateNew))
+    result.unwrap(host.write(mut f, string.as_bytes("ok")))
+    result.unwrap(host.sync(mut f))
+    result.unwrap(host.close(take f))
+    let sub_src = result.unwrap(host.open_dir(d, "src"))
+    let sub_inner = result.unwrap(host.open_dir(d, "src/inner"))
+    result.unwrap(host.sync_dir(sub_inner))
+    result.unwrap(host.sync_dir(sub_src))
+    result.unwrap(host.mkdir(d, "existing"))
+    let mut ef = result.unwrap(host.open(d, "file", CreateNew))
+    result.unwrap(host.close(take ef))
+    result.unwrap(host.sync_dir(d))
+    // Refusal invariants on sim.fs.
+    if dir_io_code(host.rename_dir(d, "src", "existing")) != 3 || dir_io_code(
+        host.rename_dir(d, "src", "file")) != 3 || dir_io_code(host.rename_dir(d, "src", "src")) !=
+        3 || dir_io_code(host.rename_dir(d, "file", "dst")) != 2 || dir_io_code(
+        host.rename_dir(d, "src", "src/child")) != 2 || dir_io_code(
+        host.rename_dir(d, "src", "src/inner/deep")) != 2 || dir_io_code(
+        host.rename_dir(d, ".", "dst")) != 2 || dir_io_code(host.rename_dir(d, "src", "../out")) !=
+        2 || dir_io_code(host.rename_dir(d, "missing", "dst")) != 1 {
+        let _ = take sub_inner
+        let _ = take sub_src
+        let _ = take d
+        let _ = result.unwrap(task.join(take server))
+        return false
+    }
+    result.unwrap(host.rename_dir(d, "src", "dst"))
+    if sync_after {
+        result.unwrap(host.sync_dir(d))
+    }
+    let _ = take sub_inner
+    let _ = take sub_src
+    let _ = take d
+    let mut image = result.unwrap(task.join(take server))
+    let mut plan = sim.world.plan(seed)
+    sim.fs.crash(mut image, mut plan)
+    let (d2, port2) = provide.dir(bytes 4096)
+    let server2 = task.spawn(tasks, bytes 65536, Mount(fs: take image, port: take port2, clock: c),
+        serve)
+    let has_src = match host.stat(d2, "src") {
+        Ok(_) => true,
+        Error(NotFound) => false,
+        Error(_) => return false,
+    }
+    let has_dst = match host.stat(d2, "dst") {
+        Ok(_) => true,
+        Error(NotFound) => false,
+        Error(_) => return false,
+    }
+    let ok_state = if sync_after {
+        !has_src && has_dst
+    } else {
+        has_src != has_dst
+    }
+    let live = if has_dst {
+        "dst/inner/v"
+    } else {
+        "src/inner/v"
+    }
+    let mut rf = result.unwrap(host.open(d2, live, Read))
+    let mut buf: Bytes = list.with_capacity(4)
+    let n = result.unwrap(host.read(mut rf, mut buf))
+    result.unwrap(host.close(take rf))
+    let _ = take d2
+    let _ = result.unwrap(task.join(take server2))
+    ok_state && n == 2 && buf == b"ok"
+}
+
+// expect: run sim_fs_rename_dir_laws(tasks) = true
+fn sim_fs_rename_dir_laws(tasks: Tasks) -> bool waits {
+    sim_rename_dir_check(tasks, true, 1) && sim_rename_dir_check(tasks, false, 1) &&
+        sim_rename_dir_check(tasks, false, 2) && sim_rename_dir_check(tasks, false, 3)
 }

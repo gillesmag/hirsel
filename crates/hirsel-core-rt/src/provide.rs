@@ -372,7 +372,7 @@ impl Port {
             | DirOp::RemoveTree
             | DirOp::Entries => (Kind::Dir, [h, path, 0]),
             DirOp::Mkdtemp | DirOp::Mkstemp => (Kind::Dir, [h, b.len as u64, spare]),
-            DirOp::Rename => {
+            DirOp::Rename | DirOp::RenameDir => {
                 let split = rename_split(request) as u64;
                 (Kind::Dir, [h, split, path.saturating_sub(split + 1)])
             }

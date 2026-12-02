@@ -121,6 +121,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         | HostOp::MonoNs
         | HostOp::BootNs => &["u64"],
         HostOp::Rename
+        | HostOp::RenameDir
         | HostOp::SecretHmac
         | HostOp::SecretHmacSha1
         | HostOp::SecretVerifyHmacSha1

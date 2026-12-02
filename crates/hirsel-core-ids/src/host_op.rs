@@ -215,6 +215,8 @@ host_ops! {
     SHARED_ADD_CREDIT = 211,
     SHARED_CREDIT = 212,
     EXEC_RESIZE = 213,
+    /// Portable atomic directory move-to-absent beneath one Dir.
+    RENAME_DIR = 214,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep
@@ -233,7 +235,7 @@ pub const DIR_READ_ONLY: u64 = 1 << 62;
 pub fn needs_writable_dir(op: u8, mode: u8) -> bool {
     matches!(
         op,
-        MKDIR | MKDTEMP | MKSTEMP | REMOVE | REMOVE_TREE | RENAME
+        MKDIR | MKDTEMP | MKSTEMP | REMOVE | REMOVE_TREE | RENAME | RENAME_DIR
     ) || (op == OPEN && !matches!(mode, 0 | MODE_READ_DEVICE))
 }
 

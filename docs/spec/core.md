@@ -697,6 +697,22 @@ Outcome: success.
   and changes nothing. Its atomicity is visibility only: an `open` of `to` finds the old
   file or the new one, never neither, and `rename` makes nothing durable, so after a host
   crash either name may hold the file unless a later `host.sync_dir(d)` returned `Ok(())`.
+  `host.rename_dir(d, from, to)` atomically moves the directory `from` to the absent name
+  `to`, both strictly beneath the one `Dir` `d` (`renameat2` with `RENAME_NOREPLACE` on Linux,
+  `renameatx_np` with `RENAME_EXCL` on Darwin), keeping its subtree intact. It never overwrites
+  an existing entry: it returns `Exists` when `to` already names a file or directory (including
+  when `from` and `to` name the same directory). No symbolic link in any component of `from`
+  or `to` is followed; a symbolic link in either path (including a final link at `from` or `to`),
+  an invalid or escaping path (including `.`), a read-only `Dir`, a non-directory `from`, or an
+  ancestor-to-descendant move (`to` beneath `from`) returns `Denied`. An absent `from` or parent
+  directory returns `NotFound`. On an error it moves nothing. Its atomicity is visibility only:
+  a lookup observes the directory at `from` or at `to`, never both and never neither, and live
+  handles to the moved directory or entries beneath it keep referring to their underlying objects.
+  `rename_dir` makes nothing durable by itself: after a host crash, the directory may appear at
+  `from` or at `to` unless a later `host.sync_dir` on the affected parent directory (or on both
+  the old and new parent directories when `from` and `to` have different parents) returned
+  `Ok(())`. In the simulated host (`std.sim.fs`), a directory rename is recorded as one atomic
+  pending name change until its parent directory syncs.
   `host.open_dir(d, p)` returns a `Dir` rooted at the existing directory `p`, with the same
   confinement ([CAP-7](capabilities.md#cap-7-attenuation)). It gives `Denied` when `p` names
   anything other than a directory, without following a final symbolic link.

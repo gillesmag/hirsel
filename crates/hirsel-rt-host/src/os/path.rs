@@ -48,16 +48,89 @@ pub(crate) fn open_beneath(
 pub(super) fn close_file(fd: OwnedFd) -> io::Result<()> {
     crate::host::file::close(fd.into_raw_fd())
 }
-pub(super) fn parent(fd: i32, path: &[u8]) -> io::Result<(OwnedFd, CString)> {
+pub(super) fn parent_with(fd: i32, path: &[u8], refuse: Refuse) -> io::Result<(OwnedFd, CString)> {
     let split = path.iter().rposition(|&c| c == b'/');
     let (prefix, name) = match split {
         Some(at) => (&path[..at], &path[at + 1..]),
         None => (b".".as_slice(), path),
     };
     Ok((
-        beneath(fd, prefix, host::DIRECTORY_HANDLE)?,
+        open_beneath(fd, prefix, host::DIRECTORY_HANDLE, refuse)?,
         CString::new(name)?,
     ))
+}
+
+pub(super) fn parent(fd: i32, path: &[u8]) -> io::Result<(OwnedFd, CString)> {
+    parent_with(fd, path, Refuse::MagicLinks)
+}
+
+/// Rename a regular file (`!dir_only`) or atomically move a directory to an
+/// absent destination (`dir_only`) strictly within one granted directory.
+pub(super) fn rename_entry(dir_fd: i32, path: &[u8], dir_only: bool) -> io::Result<()> {
+    let Some(split) = path.iter().position(|b| *b == 0) else {
+        return Err(io::Error::from_raw_os_error(libc::EACCES));
+    };
+    let from = &path[..split];
+    let to = &path[split + 1..];
+    valid_path(from)?;
+    valid_path(to)?;
+    let refuse = if dir_only {
+        Refuse::Symlinks
+    } else {
+        Refuse::MagicLinks
+    };
+    let (from_parent, from_name) = parent_with(dir_fd, from, refuse)?;
+    let expected = if dir_only {
+        libc::S_IFDIR
+    } else {
+        libc::S_IFREG
+    };
+    let from_kind = leaf_kind(&from_parent, &from_name)?;
+    if dir_only {
+        match from_kind {
+            None => return Err(io::Error::from_raw_os_error(libc::ENOENT)),
+            Some(kind) if kind != expected => {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
+            Some(_) => {}
+        }
+        if to.len() > from.len() && to.starts_with(from) && to[from.len()] == b'/' {
+            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        }
+    }
+    let (to_parent, to_name) = parent_with(dir_fd, to, refuse)?;
+    if !dir_only {
+        match from_kind {
+            None => return Err(io::Error::from_raw_os_error(libc::ENOENT)),
+            Some(kind) if kind != expected => {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(kind) = leaf_kind(&to_parent, &to_name)? {
+        if dir_only {
+            return Err(io::Error::from_raw_os_error(if kind == libc::S_IFLNK {
+                libc::EACCES
+            } else {
+                libc::EEXIST
+            }));
+        }
+        if kind != expected {
+            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        }
+    }
+    host::rename_at(
+        from_parent.as_raw_fd(),
+        &from_name,
+        to_parent.as_raw_fd(),
+        &to_name,
+        dir_only,
+    )
+    .map_err(|err| match err.raw_os_error() {
+        Some(libc::EINVAL) if dir_only => io::Error::from_raw_os_error(libc::EACCES),
+        _ => err,
+    })
 }
 /// The file type (`S_IFMT` bits) of `name` in `parent`, not following a final link;
 /// `None` when nothing has that name.
@@ -192,7 +265,7 @@ pub(crate) unsafe fn request_path_allowed(request: &hirsel_rt_kernel::provider::
     }
     if !matches!(
         request.operation,
-        OPEN | MKDIR | REMOVE | REMOVE_TREE | OPEN_DIR | STAT | RENAME | ENTRIES
+        OPEN | MKDIR | REMOVE | REMOVE_TREE | OPEN_DIR | STAT | RENAME | RENAME_DIR | ENTRIES
     ) {
         return true;
     }
@@ -203,7 +276,7 @@ pub(crate) unsafe fn request_path_allowed(request: &hirsel_rt_kernel::provider::
         unsafe { std::slice::from_raw_parts(request.path, request.path_len) }
     };
     match request.operation {
-        RENAME => path.iter().position(|&b| b == 0).is_some_and(|split| {
+        RENAME | RENAME_DIR => path.iter().position(|&b| b == 0).is_some_and(|split| {
             valid_path(&path[..split]).is_ok() && valid_path(&path[split + 1..]).is_ok()
         }),
         ENTRIES if path.is_empty() => true,

@@ -261,7 +261,7 @@ impl Machine<'_> {
                     Some(a[1]),
                 )
             }
-            DirOp::Rename => {
+            DirOp::Rename | DirOp::RenameDir => {
                 let (from, to) = (path(self, 1), path(self, 2));
                 (
                     0,
@@ -734,6 +734,7 @@ impl Machine<'_> {
             | HostOp::Remove
             | HostOp::RemoveTree
             | HostOp::Rename
+            | HostOp::RenameDir
             | HostOp::SyncDir
             | HostOp::ZeroExtension
             | HostOp::Entries

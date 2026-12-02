@@ -203,8 +203,8 @@ unsafe fn host_op(
         let outcome = match op {
             READ | WRITE | CLOSE | TRY_LOCK | TRY_LOCK_SHARED | UNLOCK | SYNC | NEXT_ENTRIES
             | STAT_FILE => hirsel_core_host_file(context, handle, &mut request),
-            OPEN | RENAME | MKDIR | MKDTEMP | MKSTEMP | REMOVE | REMOVE_TREE | SYNC_DIR
-            | ZERO_EXTENSION | OPEN_DIR | ENTRIES | STAT => {
+            OPEN | RENAME | RENAME_DIR | MKDIR | MKDTEMP | MKSTEMP | REMOVE | REMOVE_TREE
+            | SYNC_DIR | ZERO_EXTENSION | OPEN_DIR | ENTRIES | STAT => {
                 let rights = handle & DIR_READ_ONLY;
                 let handle = handle & !DIR_READ_ONLY;
                 let provider = hirsel_core_capability_provider(context, handle);
@@ -360,17 +360,22 @@ pub unsafe extern "C" fn hirsel_core_host_zero_at(
     unsafe { hirsel_core_host_file(context, file, &mut request) }
 }
 
-/// Host rename uses two path carriers; the combined request is only an issue-time view.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_host_rename(
+unsafe fn host_rename(
     context: *mut Context,
+    operation: u8,
     handle: u64,
     from: *mut Buffer,
     to: *mut Buffer,
     site: u64,
 ) -> Outcome {
     unsafe {
-        if handle & DIR_READ_ONLY != 0 {
+        let rights = handle & DIR_READ_ONLY;
+        let handle = handle & !DIR_READ_ONLY;
+        let provider = hirsel_core_capability_provider(context, handle);
+        if crate::provider::retired(&*provider) {
+            return crate::provider::withdrawn(context, site);
+        }
+        if rights != 0 {
             return refused(context, site, libc::EACCES);
         }
         let a = *from;
@@ -380,9 +385,9 @@ pub unsafe extern "C" fn hirsel_core_host_rename(
         path.push(0);
         path.extend_from_slice(std::slice::from_raw_parts(b.data, b.len));
         let mut request = Request {
-            operation: RENAME,
+            operation,
             mode: 0,
-            handle,
+            handle: hirsel_core_capability_handle(context, handle),
             path: path.as_ptr(),
             path_len: path.len(),
             buffer: Buffer {
@@ -392,10 +397,32 @@ pub unsafe extern "C" fn hirsel_core_host_rename(
             },
             site,
         };
-        let provider = hirsel_core_capability_provider(context, handle);
-        request.handle = hirsel_core_capability_handle(context, handle);
         drive(context, provider, &mut request, None)
     }
+}
+
+/// Host rename uses two path carriers; the combined request is only an issue-time view.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_host_rename(
+    context: *mut Context,
+    handle: u64,
+    from: *mut Buffer,
+    to: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe { host_rename(context, RENAME, handle, from, to, site) }
+}
+
+/// Atomic directory move-to-absent beneath one Dir.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_host_rename_dir(
+    context: *mut Context,
+    handle: u64,
+    from: *mut Buffer,
+    to: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe { host_rename(context, RENAME_DIR, handle, from, to, site) }
 }
 
 /// Cancellable clock wait. The deadline is carried in a temporary issue buffer.

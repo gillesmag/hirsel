@@ -425,8 +425,8 @@ fn stat(node: Inode, id: u64) -> DirReply noalloc {
 // Answers a stat, reporting a size that differs from the written bytes.
 fn stat_reply(mut fs: Fs, mut session: Session, node: u64, mut s: Served[DirOp], take c: Call[
     DirOp]) {
-    let damaged = list.len(sim.fs_disk.visible(current(fs.nodes[node]))) != list.len(current(
-        fs.nodes[node]).data)
+    let damaged = list.len(sim.fs_disk.visible(current(fs.nodes[node]))) != list.len(
+        current(fs.nodes[node]).data)
     if damaged {
         damaged_read(mut fs, mut session, node, "stat", 0, 0)
     }
@@ -923,6 +923,87 @@ fn note_rename(fs: Fs, mut session: Session, dir: u64, name: String, node: u64) 
     }
 }
 
+fn parent_outside(fs: Fs, start: u64, p: String, forbidden: u64) -> Result[u64, IoError] noalloc {
+    if !path.is_valid(p) {
+        return Error(Denied)
+    }
+    let end = string.byte_len(p)
+    let mut at: u64 = 0
+    let mut dir = start
+    while let Some((part, next)) = string.next_split(p, at, "/") {
+        if dir == forbidden {
+            return Error(Denied)
+        }
+        if next > end {
+            return Ok(dir)
+        }
+        dir = match lookup(fs.nodes[dir], part) {
+            Some(id) => id,
+            None => return Error(NotFound)
+        }
+        if dir == forbidden || !fs.nodes[dir].directory {
+            return Error(Denied)
+        }
+        at = next
+    }
+    Error(Denied)
+}
+
+fn rename_dir(mut fs: Fs, mut session: Session, dir: u64, from: String, to: String, modified: i64,
+    mut s: Served[DirOp], take c: Call[DirOp]) {
+    if !path.is_valid(from) || !path.is_valid(to) {
+        refuse(mut s, take c, Denied)
+        return
+    }
+    let old_base = match parent(fs, dir, from) {
+        Ok(old) => old,
+        Error(e) => return refuse(mut s, take c, e)
+    }
+    let old_name = path.name(from)
+    let node = match lookup(fs.nodes[old_base], old_name) {
+        Some(id) => id,
+        None => {
+            refuse(mut s, take c, NotFound)
+            return
+        }
+    }
+    if !fs.nodes[node].directory {
+        refuse(mut s, take c, Denied)
+        return
+    }
+    let new_base = match parent_outside(fs, dir, to, node) {
+        Ok(dest) => dest,
+        Error(e) => return refuse(mut s, take c, e)
+    }
+    let new_name = path.name(to)
+    if lookup(fs.nodes[new_base], new_name) != None {
+        refuse(mut s, take c, Exists)
+        return
+    }
+    let seq = fs.sequence + 1
+    let mut source = sim.fs_disk.revised(current(fs.nodes[old_base]), seq, modified)
+    let _ = map.remove(mut source.names, old_name)
+    list.reserve(mut fs.nodes[old_base].history, 1)
+    if old_base == new_base {
+        map.insert(mut source.names, string.from(new_name), node)
+        if answer(mut s, take c, Done) {
+            edit(mut fs, old_base, take source)
+            fs.sequence = seq
+            note_rename(fs, mut session, new_base, new_name, node)
+        }
+    } else {
+        let mut dest = sim.fs_disk.revised(current(fs.nodes[new_base]), seq, modified)
+        map.insert(mut dest.names, string.from(new_name), node)
+        list.reserve(mut fs.nodes[new_base].history, 1)
+        if answer(mut s, take c, Done) {
+            edit(mut fs, old_base, take source)
+            edit(mut fs, new_base, take dest)
+            fs.sequence = seq
+            note_rename(fs, mut session, new_base, new_name, node)
+        }
+    }
+}
+
 fn listing(fs: Fs, dir: u64) -> Listing {
     let names = current(fs.nodes[dir]).names
     let mut rows: List[Bytes] = list.with_capacity(map.len(names))
@@ -1001,8 +1082,8 @@ fn sync(mut fs: Fs, mut session: Session, node: u64, op: String, fault: Option[s
         if !error {
             if let Some(mut trace) = session.io_trace {
                 if fs.nodes[node].directory {
-                    list.push(mut trace, DirectorySynced(node, clone(current(
-                        fs.nodes[node]).names)))
+                    list.push(mut trace,
+                        DirectorySynced(node, clone(current(fs.nodes[node]).names)))
                 } else {
                     list.push(mut trace, FileSynced(node))
                 }
@@ -1151,6 +1232,16 @@ fn request(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan, modified:
                 (Ok(take from), Ok(take to)) => {
                     let base = dir_handle(session, dir)
                     rename(mut fs, mut session, base, from, to, modified, mut s, take c)
+                },
+                (Error(e), _) => refuse(mut s, take c, e),
+                (_, Error(e)) => refuse(mut s, take c, e)
+            }
+        },
+        RenameDir(dir: dir, from: a, to: b) => {
+            match (read_name(c, 1, a), read_name(c, 2, b)) {
+                (Ok(take from), Ok(take to)) => {
+                    let base = dir_handle(session, dir)
+                    rename_dir(mut fs, mut session, base, from, to, modified, mut s, take c)
                 },
                 (Error(e), _) => refuse(mut s, take c, e),
                 (_, Error(e)) => refuse(mut s, take c, e)

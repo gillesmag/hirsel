@@ -6,7 +6,8 @@
    Stdout 12, Stderr 13, Rename 14, SleepUntil 15, Sync 16, SyncDir 17, Random 18,
    Connect 19, Listen 20, Accept 21, SendPair 26, RecvBounded 27, Stopped 28.
    ReadAt 37, WriteAt 38, Resolve 40, OpenDir 43, Entries 44, NextEntries 45,
-   Stat 46, StatFile 47, CloseEntries 48, SleepUntilWall 77, RecvReady 78, Mkstemp 119, ZeroExtension 124.
+   Stat 46, StatFile 47, CloseEntries 48, SleepUntilWall 77, RecvReady 78, Mkstemp 119, ZeroExtension 124,
+   RenameDir 214.
    BootNs 184 returns suspend-inclusive elapsed nanoseconds under Clock.
    Entries takes an optional path (path_len 0 means the grant root).
    Positioned requests carry an eight-byte little-endian
@@ -93,6 +94,7 @@ HirselCoreHostOutcome hirsel_core_host_shared_reserve(HirselCoreContext *, uint6
 HirselCoreHostOutcome hirsel_core_host_shared_forget(HirselCoreContext *, uint64_t shared, uint64_t key, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_zero_at(HirselCoreContext *, uint64_t file, uint64_t at, uint64_t len, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_rename(HirselCoreContext *, uint64_t handle, HirselCoreBuffer *from, HirselCoreBuffer *to, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_rename_dir(HirselCoreContext *, uint64_t handle, HirselCoreBuffer *from, HirselCoreBuffer *to, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_sleep_until(HirselCoreContext *, uint64_t handle, uint64_t deadline_ns, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_wait_until(HirselCoreContext *, uint64_t handle, uint64_t deadline_ns, uint64_t site);
 HirselCoreHostOutcome hirsel_core_host_sleep_until_wall(HirselCoreContext *, uint64_t handle, uint64_t wall_ms, uint64_t site);

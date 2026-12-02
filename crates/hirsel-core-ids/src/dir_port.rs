@@ -92,6 +92,7 @@ dir_ops! {
     ZeroExtension = 22 from ZERO_EXTENSION => [ZERO_EXTENSION],
     TryLockShared = 23 from TRY_LOCK_SHARED => [LOCKED],
     ZeroAt = 24 from ZERO_AT => [DONE],
+    RenameDir = 25 from RENAME_DIR => [DONE],
 }
 
 impl DirOp {

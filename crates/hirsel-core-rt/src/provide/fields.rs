@@ -37,8 +37,8 @@ pub(super) unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) 
                 ) => path,
                 (Some(DirOp::Mkdtemp | DirOp::Write | DirOp::Mkstemp), 1)
                 | (Some(DirOp::WriteAt), 2) => buffer,
-                (Some(DirOp::Rename), 1) => &path[..call.words[2] as usize],
-                (Some(DirOp::Rename), 2) => &path[call.words[2] as usize + 1..],
+                (Some(DirOp::Rename | DirOp::RenameDir), 1) => &path[..call.words[2] as usize],
+                (Some(DirOp::Rename | DirOp::RenameDir), 2) => &path[call.words[2] as usize + 1..],
                 _ => &[],
             };
         }

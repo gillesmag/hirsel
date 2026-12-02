@@ -38,7 +38,7 @@ static HirselCoreHostOutcome legacy_issue(void *state,HirselCoreHostRequest *r) 
         require(op==w->operation && r->site==0);
         require(r->mode==(op==0 || op==119 ? 3 : op==38 ? 1 : 0));
         require(r->handle==(is_file(op) ? 111 : 7));
-        if(op==14) {
+        if(op==14 || op==214) {
             require(r->buffer.data==NULL && r->buffer.len==0 && r->buffer.capacity==0);
             require(r->path!=NULL && r->path_len==7 && !memcmp(r->path,"abc\0abc",7));
         } else if(op==15 || op==77) {

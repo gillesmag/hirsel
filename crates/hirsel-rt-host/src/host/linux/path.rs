@@ -110,13 +110,16 @@ pub(crate) fn leaf_mode(parent: RawFd, name: &CStr) -> io::Result<Option<libc::m
     }
 }
 
-/// `renameat` of one validated component to another, each in its confined parent.
+/// `renameat2` of one validated component to another, each in its confined parent.
+/// When `exclusive` is true, `RENAME_NOREPLACE` refuses any existing destination atomically.
 pub(crate) fn rename_at(
     from: RawFd,
     from_name: &CStr,
     to: RawFd,
     to_name: &CStr,
+    exclusive: bool,
 ) -> io::Result<()> {
+    let flags = if exclusive { libc::RENAME_NOREPLACE } else { 0 };
     if hirsel_rt_kernel::units::uses_file_ring() {
         let entry = io_uring::opcode::RenameAt::new(
             io_uring::types::Fd(from),
@@ -124,12 +127,23 @@ pub(crate) fn rename_at(
             io_uring::types::Fd(to),
             to_name.as_ptr(),
         )
+        .flags(flags)
         .build();
         // SAFETY: the caller holds both parents, and both names live through the CQE.
         return unsafe { hirsel_rt_kernel::units::file_request(entry) }.map(drop);
     }
     // SAFETY: pinned parents and NUL-terminated leaves.
-    checked(unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) }).map(drop)
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            from,
+            from_name.as_ptr(),
+            to,
+            to_name.as_ptr(),
+            flags,
+        )
+    };
+    checked(rc as libc::c_int).map(drop)
 }
 
 /// `mkdirat` of one validated component in its confined parent.

@@ -147,7 +147,9 @@ unsafe fn operands(r: &Request) -> Args {
             READ_AT | ZERO_AT => path.to_vec(),
             WRITE_AT => return Args::of_parts(&[path, bytes]),
             WRITE | STDOUT | STDERR | MKDTEMP | MKSTEMP => bytes.to_vec(),
-            MKDIR | REMOVE | REMOVE_TREE | RENAME | OPEN_DIR | ENTRIES | STAT => path.to_vec(),
+            MKDIR | REMOVE | REMOVE_TREE | RENAME | RENAME_DIR | OPEN_DIR | ENTRIES | STAT => {
+                path.to_vec()
+            }
             SLEEP_UNTIL | SLEEP_UNTIL_WALL => bytes.to_vec(),
             _ => vec![],
         })

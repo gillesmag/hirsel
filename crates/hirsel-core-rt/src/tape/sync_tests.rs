@@ -350,3 +350,90 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
 
     drop(os);
 }
+
+#[test]
+fn rename_dir_records_and_replays_preserving_format() {
+    assert_eq!(FORMAT, 25, "host.rename_dir must preserve tape FORMAT 25");
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    let store_dir = root.path().join("store");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&store_dir).unwrap();
+    std::fs::create_dir(work.join("existing")).unwrap();
+    std::fs::write(work.join("regular"), b"x").unwrap();
+
+    let stdout = std::fs::File::create(root.path().join("stdout")).unwrap();
+    let stderr = std::fs::File::create(root.path().join("stderr")).unwrap();
+    let mut os = Box::new(OsProvider::new(stdout.into(), stderr.into()));
+    let wd = os.grant(&work).unwrap();
+    let sd = os.grant(&store_dir).unwrap();
+    let real = os.provider();
+    let h = header(REVISION);
+
+    let run = |mode: Mode, host: Provider, wd: u64, tamper: bool| {
+        let mut context = context::new(1 << 20);
+        let mut files = host_file::Files::default();
+        context.host_files = files.handle().into();
+        hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
+        TASK.set(&mut context);
+        // SAFETY: store_dir is owned by this test's OsProvider.
+        let (tape, _) =
+            unsafe { Tape::open(REVISION, (real, sd), b"rename_dir", mode, &h, &expect()) }
+                .unwrap();
+        let dir = tape
+            .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+            .unwrap();
+        let dst = if tamper {
+            b"staged\0wrong_dst".as_slice()
+        } else {
+            b"staged\0published".as_slice()
+        };
+        let obs = vec![
+            plain(dir, MKDIR, 0, b"staged"),
+            plain(dir, RENAME_DIR, 0, b"staged\0existing"),
+            plain(dir, RENAME_DIR, 0, b"regular\0nope"),
+            plain(dir, RENAME_DIR, 0, b"staged\0staged/sub"),
+            plain(dir, RENAME_DIR, 0, dst),
+        ];
+        let ended = tape.end(&ending());
+        TASK.set(ptr::null_mut());
+        (obs, ended)
+    };
+
+    let (recorded, end) = run(Mode::Record, real, wd, false);
+    end.unwrap();
+    assert_eq!(recorded[0].error, IoError::OK);
+    assert_eq!(recorded[1].error, IoError::from_errno(libc::EEXIST));
+    assert_eq!(recorded[2].error, IoError::from_errno(libc::EACCES));
+    assert_eq!(recorded[3].error, IoError::from_errno(libc::EACCES));
+    assert_eq!(recorded[4].error, IoError::OK);
+    assert!(work.join("published").is_dir() && !work.join("staged").exists());
+
+    super::writer::flush();
+    let bytes = std::fs::read(store_dir.join("rename_dir")).unwrap();
+    let frames = tape_frames(&bytes);
+    let ops = frames
+        .iter()
+        .filter(|f| matches!(f, Frame::Op { op: RENAME_DIR, .. }))
+        .count();
+    assert_eq!(ops, 4, "all four RENAME_DIR calls recorded on tape");
+
+    // Remove the live directory and replay with zero host calls.
+    std::fs::remove_dir(work.join("published")).unwrap();
+    let refuse = Counted::new(None);
+    let (replayed, end) = run(Mode::Replay, refuse.provider(), 0, false);
+    end.unwrap();
+    assert_eq!(replayed, recorded);
+    assert_eq!(refuse.calls.get(), 0);
+
+    // Tampered destination argument must diverge on replay.
+    let (diverged, end) = run(Mode::Replay, refuse.provider(), 0, true);
+    assert_eq!(diverged[4].status, STATUS_REFUSED);
+    let err = format!("{:?}", end.unwrap_err());
+    assert!(
+        err.contains("kind: Arg"),
+        "expected Arg divergence, got {err}"
+    );
+    assert_eq!(refuse.calls.get(), 0);
+    drop(os);
+}

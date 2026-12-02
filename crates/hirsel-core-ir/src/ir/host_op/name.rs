@@ -49,6 +49,7 @@ impl HostOp {
             HostOp::Stdout => "stdout_write",
             HostOp::Stderr => "stderr_write",
             HostOp::Rename => "host_rename",
+            HostOp::RenameDir => "host_rename_dir",
             HostOp::SleepUntil => "host_sleep_until",
             HostOp::WaitUntil => "host_wait_until",
             HostOp::SleepUntilWall => "host_sleep_until_wall",

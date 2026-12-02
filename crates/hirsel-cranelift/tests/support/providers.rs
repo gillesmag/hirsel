@@ -126,7 +126,7 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
             }
             let extra: &[&str] = match op {
                 HostOp::Open => &["&operand", "3"],
-                HostOp::Rename => &["&operand", "&operand"],
+                HostOp::Rename | HostOp::RenameDir => &["&operand", "&operand"],
                 HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => &["UINT64_C(3)"],
                 HostOp::ReadAt | HostOp::WriteAt => &["UINT64_C(0x0102030405060708)", "&operand"],
                 _ if sig.params.contains(&Param::Value(Ty::Ptr)) => &["&operand"],
@@ -383,6 +383,7 @@ fn every_host_row_preserves_c_fields_and_status() {
         HostOp::Stdout,
         HostOp::Stderr,
         HostOp::Rename,
+        HostOp::RenameDir,
         HostOp::SleepUntil,
         HostOp::SleepUntilWall,
         HostOp::Sync,

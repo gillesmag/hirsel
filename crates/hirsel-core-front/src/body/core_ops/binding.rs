@@ -50,6 +50,7 @@ operations! {
     ("code", "callable", Lane::Runtime(Kernel::CodeCallable), "A", "core-ops-914", false),
     ("code", "type_text", Lane::Runtime(Kernel::CodeTypeText), "A", "mono-collapse-6351", true),
     ("host", "rename", Lane::Runtime(Kernel::Host(HostOp::Rename)), "B", "core-ops-914", false),
+    ("host", "rename_dir", Lane::Runtime(Kernel::Host(HostOp::RenameDir)), "B", "atropia-r1-9211", false),
     ("host", "stopped", Lane::Runtime(Kernel::Host(HostOp::Stopped)), "B", "host-stopped-1426", false),
     ("host", "sleep_until", Lane::Runtime(Kernel::Host(HostOp::SleepUntil)), "B", "core-ops-914", false),
     ("host", "wait_until", Lane::Runtime(Kernel::Host(HostOp::WaitUntil)), "B", "exec-std-9177", false),

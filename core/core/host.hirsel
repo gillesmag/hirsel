@@ -53,6 +53,8 @@ pub fn remove_tree(d: Dir, p: String) -> Result[(), IoError] waits
 
 pub fn rename(d: Dir, from: String, to: String) -> Result[(), IoError] waits
 
+pub fn rename_dir(d: Dir, from: String, to: String) -> Result[(), IoError] waits
+
 // Flush file data and the metadata needed to read it back (fdatasync).
 pub fn sync(mut f: HostFile) -> Result[(), IoError] waits
 

@@ -237,6 +237,7 @@ pub enum HostOp {
     PlacesNarrow = hirsel_core_ids::host_op::PLACES_NARROW as isize,
     /// CAP-4: one part of a class child's `Seed`.
     SeedRead = hirsel_core_ids::host_op::SEED_READ as isize,
+    RenameDir = hirsel_core_ids::host_op::RENAME_DIR as isize,
 }
 
 mod authority;
@@ -319,6 +320,7 @@ impl HostOp {
         HostOp::Stdout,
         HostOp::Stderr,
         HostOp::Rename,
+        HostOp::RenameDir,
         HostOp::SleepUntil,
         HostOp::WaitUntil,
         HostOp::SleepUntilWall,
@@ -727,7 +729,8 @@ impl HostOp {
             | HostOp::DatagramConnect
             | HostOp::ScramFinalLen
             | HostOp::SecretRedact
-            | HostOp::Rename => (vec![V(u64_), V(p), V(p)], outcome),
+            | HostOp::Rename
+            | HostOp::RenameDir => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => {
                 (vec![V(u64_), V(p), V(p), V(u64_)], outcome)
             }

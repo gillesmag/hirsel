@@ -15,7 +15,7 @@ use hirsel_rt_kernel::installed::Installed;
 use listing::Listing;
 pub(crate) use path::open_beneath;
 use path::{
-    beneath, close_file, leaf_kind, open_directory, parent, remove, remove_tree, valid_path,
+    beneath, close_file, open_directory, parent, remove, remove_tree, rename_entry, valid_path,
 };
 use std::{
     io,
@@ -358,35 +358,11 @@ impl OsProvider {
                     out.value = 1;
                 }
             }
-            RENAME => {
-                let raw = path;
-                let Some(split) = raw.iter().position(|b| *b == 0) else {
-                    return Err(io::Error::from_raw_os_error(libc::EACCES));
-                };
-                let from = &raw[..split];
-                let to = &raw[split + 1..];
-                valid_path(from)?;
-                valid_path(to)?;
-                let (from_parent, from_name) = parent(self.directory(request.handle), from)?;
-                let (to_parent, to_name) = parent(self.directory(request.handle), to)?;
-                // core.md: only a regular file is renamed, only a regular file is
-                // replaced, and neither final component is followed. renameat alone
-                // would move a directory or a link, or replace a link.
-                match leaf_kind(&from_parent, &from_name)? {
-                    None => return Err(io::Error::from_raw_os_error(libc::ENOENT)),
-                    Some(kind) if kind != libc::S_IFREG => {
-                        return Err(io::Error::from_raw_os_error(libc::EACCES));
-                    }
-                    Some(_) => {}
-                }
-                if leaf_kind(&to_parent, &to_name)?.is_some_and(|kind| kind != libc::S_IFREG) {
-                    return Err(io::Error::from_raw_os_error(libc::EACCES));
-                }
-                crate::host::path::rename_at(
-                    from_parent.as_raw_fd(),
-                    &from_name,
-                    to_parent.as_raw_fd(),
-                    &to_name,
+            RENAME | RENAME_DIR => {
+                rename_entry(
+                    self.directory(request.handle),
+                    path,
+                    request.operation == RENAME_DIR,
                 )?;
             }
             MKDIR | REMOVE | REMOVE_TREE => {
@@ -921,6 +897,7 @@ unsafe extern "C" fn issue_file(state: *mut u8, request: *mut Request) -> Outcom
                 | SYNC
                 | SYNC_DIR
                 | RENAME
+                | RENAME_DIR
                 | MKDIR
                 | REMOVE
         )

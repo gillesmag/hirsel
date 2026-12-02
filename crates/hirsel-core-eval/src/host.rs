@@ -862,6 +862,43 @@ impl Machine<'_> {
                 self.host.world.nodes.insert(to, node);
                 ok(0, 0)
             }
+            HostOp::RenameDir => {
+                let from_bytes = self.carrier_bytes(a[1]).to_vec();
+                let to_bytes = self.carrier_bytes(a[2]).to_vec();
+                if !hirsel_core_net::valid_relative_path(&from_bytes)
+                    || !hirsel_core_net::valid_relative_path(&to_bytes)
+                {
+                    return Ok(error(DENIED));
+                }
+                let from = match self.host.world.dir_key(a[0], &from_bytes) {
+                    Ok(key) => key,
+                    Err(e) => return Ok(resolve(e)),
+                };
+                let dir_id = match self.host.world.nodes.get(&from) {
+                    None => return Ok(error(NOT_FOUND)),
+                    Some(Node::File(_)) => return Ok(error(DENIED)),
+                    Some(Node::Dir(id)) => *id,
+                };
+                if to_bytes.len() > from_bytes.len()
+                    && to_bytes.starts_with(&from_bytes)
+                    && to_bytes[from_bytes.len()] == b'/'
+                {
+                    return Ok(error(DENIED));
+                }
+                let to = match self.host.world.dir_key(a[0], &to_bytes) {
+                    Ok(key) => key,
+                    Err(e) => return Ok(resolve(e)),
+                };
+                if to.0 == dir_id {
+                    return Ok(error(DENIED));
+                }
+                if self.host.world.nodes.contains_key(&to) {
+                    return Ok(error(EXISTS));
+                }
+                let node = self.host.world.nodes.remove(&from).unwrap();
+                self.host.world.nodes.insert(to, node);
+                ok(0, 0)
+            }
             HostOp::Remove | HostOp::RemoveTree => {
                 let key = match self.host.world.dir_key(a[0], self.carrier_bytes(a[1])) {
                     Ok(key) => key,

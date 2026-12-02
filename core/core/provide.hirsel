@@ -147,6 +147,8 @@ pub fn dir_op(c: Call[DirOp]) -> DirOp noalloc {
         TryLockShared(file: a)
     } else if t == 24 {
         ZeroAt(file: a, at: b, len: d)
+    } else if t == 25 {
+        RenameDir(dir: a, from: b, to: d)
     } else {
         Released(id: a)
     }
