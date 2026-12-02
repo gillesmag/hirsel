@@ -3,6 +3,7 @@ use std::process::Command;
 
 hirsel_guard::install!();
 
+/// A refused write returns EIO and leaves the newly opened file empty.
 #[test]
 fn test_cli_fail_each_io_reproduces_mishandled_refusal() {
     let law = PackageLaw::new();
@@ -15,22 +16,40 @@ fn test_cli_fail_each_io_reproduces_mishandled_refusal() {
     law.write(
         "app/main.hirsel",
         r#"
+fn write_payload(d: Dir) -> bool waits {
+    let mut file = match host.open(d, "payload", CreateNew) {
+        Ok(take opened) => take opened,
+        Error(Other(5)) => return false,
+        Error(_) => fail("unexpected open error"),
+    }
+    let refused = match host.write(mut file, b"hello") {
+        Ok(()) => false,
+        Error(WriteError(written: 0, error: Other(5))) => true,
+        Error(_) => fail("unexpected write error"),
+    }
+    match host.stat_file(mut file) {
+        Ok(info) => {
+            if refused {
+                assert(info.size == 0)
+            } else {
+                assert(info.size == 5)
+            }
+        },
+        Error(Other(5)) => assert(!refused),
+        Error(_) => fail("unexpected stat error"),
+    }
+    result.unwrap(host.close(take file))
+    refused
+}
 @test
 fn good(d: Dir) -> Result[(), ()] waits {
-    match host.mkdir(d, "first") {
-        Ok(()) => (),
-        Error(Other(_)) => (),
-        Error(_) => fail("unexpected I/O error"),
-    }
+    let _ = write_payload(d)
     Ok(())
 }
 @test
 fn bad(d: Dir) -> Result[(), ()] waits {
-    if let Error(_) = host.mkdir(d, "first") {
-        return Ok(())
-    }
-    if let Error(_) = host.mkdir(d, "second") {
-        fail("second directory creation was refused")
+    if write_payload(d) {
+        fail("the write was refused and committed zero bytes")
     }
     Ok(())
 }
@@ -111,7 +130,7 @@ fn bad(d: Dir) -> Result[(), ()] waits {
         assert_eq!(failed["failure"]["io"], 2, "{failed}");
         assert_eq!(failed["failure"]["kind"], "Fail", "{failed}");
         assert_eq!(
-            failed["failure"]["detail"], "second directory creation was refused",
+            failed["failure"]["detail"], "the write was refused and committed zero bytes",
             "{failed}"
         );
         let good = row("local/app@1/main/good");
