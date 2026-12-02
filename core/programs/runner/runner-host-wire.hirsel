@@ -67,13 +67,138 @@ fn read_control(mut input: ReadHalf, maximum: u64) -> Option[HostCommand] waits 
     }
 }
 
+fn send_bytes_all(mut output: WriteHalf, data: Bytes) -> bool waits {
+    let mut offset = 0u64
+    let total = list.len(data)
+    while offset < total {
+        match host.send_pair(mut output, list.slice(data, offset, total), b"", Never) {
+            Ok(n) if n > 0u64 => {
+                offset += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn send_len_bytes(mut output: WriteHalf, data: Bytes) -> bool waits {
+    let mut count: Bytes = list.with_capacity(4u64)
+    std.codec.put_u32(mut count, int.narrow(list.len(data)))
+    let mut offset = 0u64
+    let total = 4u64 + list.len(data)
+    while offset < total {
+        match host.send_pair(mut output, list.slice(count, std.order.min(offset, 4u64), 4u64),
+            list.slice(data, int.saturating_sub(offset, 4u64), list.len(data)), Never) {
+            Ok(n) if n > 0u64 => {
+                offset += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+// Streams large-payload `HostReply` variants directly from their existing `Bytes` buffers
+// so `host_writer` sends arbitrarily large `Describe`, `Snapshot`, `Desk` or migration
+// payloads within `HOST_WRITER_BYTES` without copying them into a contiguous frame buffer.
 fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
     let codec: std.codec.Codec[HostReply] = std.codec.of()
-    let mut body: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, mut body, host_result) {
+    let Ok(total) = std.codec.encoded_len(codec, host_result) else {
         return false
     }
-    send_frame(mut output, body, 4294967295u64, Never)
+    if total > 4294967295u64 {
+        return false
+    }
+    let width: u32 = int.narrow(total)
+    match host_result {
+        PlaceOpened(PlaceReady(version: version, store_hi: store_hi, store_lo: store_lo,
+            release: release, ready_ns: ready_ns, ingress_sockets: ingress_sockets, read: read,
+            describe: desc)) => {
+            let mut prefix: Bytes = list.with_capacity(32u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 0u32)
+            std.codec.put_u64(mut prefix, version)
+            std.codec.put_u64(mut prefix, store_hi)
+            std.codec.put_u64(mut prefix, store_lo)
+            if !send_bytes_all(mut output, prefix) || !send_len_bytes(mut output, release) {
+                return false
+            }
+            let mut at: Bytes = list.with_capacity(16u64)
+            std.codec.put_u64(mut at, ready_ns)
+            std.codec.put_u64(mut at, ingress_sockets)
+            send_bytes_all(mut output, at) && send_len_bytes(mut output, read) && send_len_bytes(
+                mut output, desc)
+        },
+        PlaceCurrent(version, read) => {
+            let mut prefix: Bytes = list.with_capacity(16u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 1u32)
+            std.codec.put_u64(mut prefix, version)
+            send_bytes_all(mut output, prefix) && send_len_bytes(mut output, read)
+        },
+        PlaceRefused(why) => {
+            let mut prefix: Bytes = list.with_capacity(8u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 2u32)
+            send_bytes_all(mut output, prefix) && send_len_bytes(mut output, string.as_bytes(why))
+        },
+        PlaceImported(hash, ImportedMigration(digest: digest, changes: changes)) => {
+            let mut prefix: Bytes = list.with_capacity(8u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 4u32)
+            if !send_bytes_all(mut output, prefix) || !send_len_bytes(mut output, hash) ||
+                !send_len_bytes(mut output, digest) {
+                return false
+            }
+            let mut count: Bytes = list.with_capacity(4u64)
+            std.codec.put_u32(mut count, int.narrow(list.len(changes)))
+            if !send_bytes_all(mut output, count) {
+                return false
+            }
+            for key in changes {
+                if !send_len_bytes(mut output, key) {
+                    return false
+                }
+            }
+            true
+        },
+        PlaceSnapshot(raw) => {
+            let mut prefix: Bytes = list.with_capacity(8u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 15u32)
+            send_bytes_all(mut output, prefix) && send_len_bytes(mut output, raw)
+        },
+        PlaceDesk(ask, pin, body, note) => {
+            let mut prefix: Bytes = list.with_capacity(24u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 16u32)
+            std.codec.put_u64(mut prefix, ask)
+            std.codec.put_u64(mut prefix, pin)
+            if !send_bytes_all(mut output, prefix) || !send_len_bytes(mut output, body) {
+                return false
+            }
+            let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
+            let mut encoded_note: Bytes = list.new()
+            if let Error(_) = std.codec.encode(note_codec, mut encoded_note, note) {
+                return false
+            }
+            send_bytes_all(mut output, encoded_note)
+        },
+        PlaceStaged(version, description) => {
+            let mut prefix: Bytes = list.with_capacity(16u64)
+            std.codec.put_u32(mut prefix, width)
+            std.codec.put_u32(mut prefix, 17u32)
+            std.codec.put_u64(mut prefix, version)
+            send_bytes_all(mut output, prefix) && send_len_bytes(mut output, description)
+        },
+        _ => {
+            let mut body: Bytes = list.new()
+            if let Error(_) = std.codec.encode(codec, mut body, host_result) {
+                return false
+            }
+            send_frame(mut output, body, 4294967295u64, Never)
+        },
+    }
 }
 
 fn host_refusal(why: store.DeployError) -> String {
@@ -245,10 +370,10 @@ pub type PlaceReady: codec + send {
 }
 
 fn host_place_opened(current: Status, ready_ns: u64, ingress_sockets: u64,
-    opening_describe: Bytes) -> HostReply {
+    take opening_describe: Bytes) -> HostReply {
     PlaceOpened(PlaceReady(version: current.activation, store_hi: current.store_id.0,
         store_lo: current.store_id.1, release: clone(current.release), ready_ns, ingress_sockets,
-        read: clone(current.read), describe: clone(opening_describe)))
+        read: clone(current.read), describe: take opening_describe))
 }
 
 pub type HostReply: codec + send =

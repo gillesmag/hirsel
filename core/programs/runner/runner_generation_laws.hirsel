@@ -746,3 +746,209 @@ fn switch_closes_old_sessions_after_their_jobs(tasks: Tasks, trace_sink: Telemet
         Error(Cancelled(causes)) => Error(http_law_cause(causes)),
     }
 }
+
+fn large_describe_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let first_def = store.declare_table(mut d, "large_describe_table_0", std.codec.key_u64(),
+        std.codec.of_u64())?
+    let first = store.finish(mut d, take first_def)?
+    for i in 1u64 .. 260u64 {
+        let name = "large_describe_table_with_long_name_for_startup_writer_sizing_\(i)"
+        let next_def = store.declare_table(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
+        let _ = store.finish(mut d, take next_def)?
+    }
+    Ok(take first)
+}
+
+fn large_describe_place(mut r: Registry[(), store.Table[u64, u64]]) -> Result[(), RegisterError] {
+    transact_recovered(mut r, code.describe(snapshot_law_write), 65536u64, DEFAULT_STEPS)
+}
+
+fn large_describe_bytes(n: u64, seed: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, int.truncate((i + int.widen(seed)) % 251u64))
+    }
+    take out
+}
+
+fn large_describe_string(n: u64) -> String {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, int.truncate(97u64 + i % 26u64))
+    }
+    result.unwrap(string.from_utf8(take out))
+}
+
+fn host_writer_expect_reply(mut host_in: ReadHalf, expected: HostReply) -> Result[(),
+    String] waits {
+    let codec: std.codec.Codec[HostReply] = std.codec.of()
+    let mut want_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut want_bytes, expected))
+    let Some(got_bytes) = read_frame(mut host_in, 4294967295u64, Never) else {
+        return Error("host_writer closed control stream before sending reply")
+    }
+    if got_bytes != want_bytes {
+        return Error(
+            "streamed HostReply bytes differ from std.codec.encode (\(list.len(got_bytes)) vs \(list.len(want_bytes)))")
+    }
+    Ok(())
+}
+
+type LargeDescribeOperate: send {
+    cfg: PlaceConfig[(), store.Table[u64, u64], (), ()],
+    stop: Receiver[()],
+    status: Latest[Status],
+    watch: Sender[Receiver[Phase]],
+}
+
+fn large_describe_operate(take job: LargeDescribeOperate) -> Result[Ended, StartError] waits {
+    let LargeDescribeOperate(cfg: take cfg, stop: take stop, status: status, watch: take watch) =
+        take job
+    operate(take cfg, take stop, status, Some(take watch))
+}
+
+// Startup control writer sizing (Item 4): `host_writer` runs at `HOST_WRITER_BYTES` (16 KiB)
+// and must stream `PlaceOpened` with a >16 KiB release `Describe`, as well as every other
+// large-payload `HostReply` variant, with byte-for-byte codec parity and no `Capacity` failure.
+@test
+fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let dir = triggers.law_directory(d)
+    let n_place = 1048576u64
+    let reg = result.unwrap(placed(code.describe(large_describe_place), n_place))
+    let desc_bytes = result.unwrap(opened_description(reg, c, code.describe(large_describe_schema),
+        n_place, standalone_fields(launch_env())))
+    if list.len(desc_bytes) <= HOST_WRITER_BYTES {
+        return Error("fixture Describe must exceed HOST_WRITER_BYTES, got \(list.len(desc_bytes))")
+    }
+    let (take listener_raw, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let mut listener = take listener_raw
+    let place_sock = result.unwrap(host.connect(n, addr, Never))
+    let (take host_sock, _) = result.unwrap(host.accept(mut listener, Never))
+    let (take host_in_raw, take host_out_raw) = net.split(take host_sock)
+    let mut host_in = take host_in_raw
+    let (head_to, _head_in): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (life_to, _life_in): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(4u64)
+    let Some(take control) = result.unwrap(start_host_control(Some(LifecycleStartup(
+        stream: take place_sock, scratch: dir)), tasks, c, n_place, head_to, life_to)) else {
+        return Error("start_host_control returned None")
+    }
+    let big = large_describe_bytes(24576u64, 7u8)
+    let mut changes: List[Bytes] = list.new()
+    list.push(mut changes, large_describe_bytes(12288u64, 1u8))
+    list.push(mut changes, large_describe_bytes(12288u64, 2u8))
+    let mut replies: List[HostReply] = list.new()
+    list.push(mut replies, PlaceOpened(PlaceReady(version: 3u64, store_hi: 11u64, store_lo: 22u64,
+        release: large_describe_bytes(32u64, 3u8), ready_ns: 99u64, ingress_sockets: 7u64,
+        read: large_describe_bytes(64u64, 4u8), describe: clone(desc_bytes))))
+    list.push(mut replies, PlaceStaged(4u64, clone(desc_bytes)))
+    list.push(mut replies, PlaceDesk(17u64, 42u64, clone(big), DeskNote(collection: "rows",
+        plan: PagePlan, rows: 100u64, read_bytes: 24576u64, refused: false)))
+    list.push(mut replies, PlaceSnapshot(clone(big)))
+    list.push(mut replies, PlaceImported(large_describe_bytes(32u64, 5u8), ImportedMigration(
+        digest: large_describe_bytes(32u64, 6u8), changes: take changes)))
+    list.push(mut replies, PlaceCurrent(5u64, clone(big)))
+    list.push(mut replies, PlaceRefused(large_describe_string(20480u64)))
+    list.push(mut replies, PlaceWriteAck(77u64))
+    let HostControl(answer: take answer, sent: take sent, reading: take reading,
+        writing: take writing, ack: take ack, acknowledging: take acknowledging) = take control
+    for take reply in take replies {
+        let expected: HostReply = clone(reply)
+        result.unwrap(channel.send(answer, take reply))
+        host_writer_expect_reply(mut host_in, take expected)?
+        let _ = channel.receive(sent)
+    }
+    let wake: HostReply = WakeReport(Some(12345u64))
+    result.unwrap(channel.send(answer, clone(wake)))
+    host_writer_expect_reply(mut host_in, take wake)?
+    let _ = take host_out_raw
+    let _ = take ack
+    let _ = task.join(take acknowledging)
+    let _ = task.cancel_join(take reading)
+    match task.join(take writing) {
+        Ok(true) => (),
+        _ => return Error("host_writer did not finish cleanly after WakeReport"),
+    }
+    // End-to-end activation through `operate` with a >16 KiB release Describe on a real
+    // lifecycle stream: proves both `operate` and `host_writer` handle it without overdraft.
+    let (take ctrl_listener_raw, ctrl_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
+        4u16))
+    let mut ctrl_listener = take ctrl_listener_raw
+    let ctrl_place = result.unwrap(host.connect(n, ctrl_addr, Never))
+    let (take ctrl_host, _) = result.unwrap(host.accept(mut ctrl_listener, Never))
+    let (take op_in_raw, take op_out_raw) = net.split(take ctrl_host)
+    let mut op_in = take op_in_raw
+    let mut op_out = take op_out_raw
+    let (take front_listener_raw, front_addr) = result.unwrap(host.listen(n, std.net.localhost(
+        0u16), 4u16))
+    let mut front_listener = take front_listener_raw
+    let front_end = result.unwrap(host.connect(n, front_addr, Never))
+    let (take front_host, _) = result.unwrap(host.accept(mut front_listener, Never))
+    let op_dir = triggers.law_directory(d)
+    let mut fields = standalone_fields(launch_env())
+    fields.n_place = n_place
+    fields.n_place_explicit = true
+    let startup = ServingStartup(front: take front_end, lifecycle: LifecycleStartup(
+        stream: take ctrl_place, scratch: dir), fields: take fields)
+    let mut wire_cfg = wire_defaults(65536u64, std.http_origin.native_origin())
+    wire_cfg.n_pool = 4194304u64
+    let mut sizes = store.default_settings()
+    sizes.limits = Some(store.small_place_limits())
+    let cfg: PlaceConfig[(), store.Table[u64, u64], (), ()] = PlaceConfig(startup: Some(
+        take startup), backing: disk_backing(op_dir), sizes: take sizes, selection: Current(0u64),
+        place: code.describe(large_describe_place), n_place: n_place, schema: code.describe(
+        large_describe_schema), session: take wire_cfg, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: Stop(lag_ms: 0u64,
+        grace_ms: 2000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
+    let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (watch_to, watch_from): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(
+        1u64)
+    let status = result.unwrap(status_root())
+    let need = result.unwrap(operate_task_bytes(cfg))
+    let running = task.spawn(tasks, bytes need, LargeDescribeOperate(cfg: take cfg,
+        stop: take stop_from, status: status, watch: take watch_to), large_describe_operate)
+    let phases = result.unwrap(channel.receive(watch_from))
+    let Some(opened_frame) = read_frame(mut op_in, 4294967295u64, Never) else {
+        let detail = match task.join(take running) {
+            Ok(Error(e)) => start_text(e),
+            Ok(Ok(_)) => "operate returned Ok",
+            Error(_) => "operate task failed",
+        }
+        return Error("operate closed control stream without sending PlaceOpened: \(detail)")
+    }
+    let reply_codec: std.codec.Codec[HostReply] = std.codec.of()
+    let Ok(PlaceOpened(ready)) = std.codec.decode(reply_codec, opened_frame) else {
+        return Error("first control frame from operate was not PlaceOpened")
+    }
+    if list.len(ready.describe) <= HOST_WRITER_BYTES {
+        return Error("operate PlaceOpened Describe was truncated (\(list.len(ready.describe)))")
+    }
+    let Ok(decoded_desc) = decode_description(ready.describe) else {
+        return Error("operate PlaceOpened Describe failed to decode")
+    }
+    if list.len(decoded_desc.tables) != 260u64 {
+        return Error(
+            "expected 260 tables in PlaceOpened Describe, got \(list.len(decoded_desc.tables))")
+    }
+    let cmd_codec: std.codec.Codec[HostCommand] = std.codec.of()
+    let mut accept_body: Bytes = list.new()
+    result.unwrap(std.codec.encode(cmd_codec, mut accept_body, HostStoreAccepted))
+    if !send_frame(mut op_out, take accept_body, 4294967295u64, Never) {
+        return Error("could not send HostStoreAccepted")
+    }
+    while let Ok(phase) = channel.receive(phases) {
+        if let Ready = phase {
+            break
+        }
+    }
+    result.unwrap(channel.send(stop_to, ()))
+    let joined = task.join(take running)
+    let _ = (take front_host, take op_out, take op_in)
+    match take joined {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        Ok(Error(e)) => Error("operate failed: \(start_text(e))"),
+        _ => Error("operate did not stop cleanly"),
+    }
+}

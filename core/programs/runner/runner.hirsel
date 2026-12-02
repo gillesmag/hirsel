@@ -597,7 +597,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     if let Some(control) = hosting {
                         awaiting_store = true
                         let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
-                            reported)
+                            take reported)
                         if let Error(_) = channel.send(control.answer, take opened) {
                             return Error(Missing("host control"))
                         }
