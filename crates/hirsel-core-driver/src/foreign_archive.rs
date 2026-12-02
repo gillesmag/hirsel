@@ -2,12 +2,10 @@
 use crate::code_admission::AdmissionError;
 use crate::code_store::ObjectKind;
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::decode::{Debit, DecodeResult};
+use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ForeignTarget, ObjectRef};
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
 use object::read::archive::{ArchiveFile, ArchiveKind};
-use object::read::elf::{ElfFile64, FileHeader, SectionHeader, Sym};
-use object::{LittleEndian, elf};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -15,11 +13,13 @@ use std::path::{Path, PathBuf};
 
 const AR: &[u8] = b"!<arch>\n";
 const THIN: &[u8] = b"!<thin>\n";
-const LLVM_ADDRSIG: elf::SectionType = elf::SectionType(0x6fff_4c03);
 
 pub(crate) mod contained;
+mod elf;
+mod imports;
 pub mod late_load;
 mod macho;
+use imports::Import;
 
 /// A sealed archive or module as the release recipe names it.
 pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
@@ -95,8 +95,8 @@ pub(crate) struct SealedArchive {
     members: Vec<Member>,
 }
 
-/// One sealed input per pin. The module and path are those of the first
-/// selecting row and name the archive in collision diagnostics.
+/// One sealed input per pin, with a separate selection for each module that
+/// uses it. The first selection names the archive in collision diagnostics.
 /// Beside them, each contained module's precompiled artifact by its pin
 /// (FFI-15), which the entry object holds and no linker input does.
 #[derive(Default)]
@@ -107,10 +107,14 @@ pub(crate) struct LinkArchives(
 
 struct StagedArchive {
     archive: SealedArchive,
-    module: DefPath,
     object: ObjectRef,
-    path: Option<String>,
+    rows: BTreeMap<DefPath, ArchiveRow>,
     late_load: late_load::ArchiveAudit,
+}
+
+struct ArchiveRow {
+    path: Option<String>,
+    system: Vec<String>,
 }
 
 impl LinkArchives {
@@ -144,12 +148,40 @@ impl LinkArchives {
             std::collections::btree_map::Entry::Vacant(at) => at.insert(StagedArchive {
                 archive: SealedArchive::open(bytes()?, object, &leaf.module, target, path, budget)?,
                 late_load: late_load::ArchiveAudit::admitted(target, object.hash),
-                module: leaf.module.clone(),
                 object,
-                path: path.map(str::to_owned),
+                rows: BTreeMap::new(),
             }),
         };
-        row.archive.check_headers(object, leaf, target, path)
+        row.archive.check_headers(object, leaf, target, path)?;
+        if !row.rows.contains_key(&leaf.module) {
+            let system = leaf
+                .targets()
+                .iter()
+                .find(|row| row.target == target)
+                .map_or(&[][..], |row| row.system.as_slice());
+            budget.charge_bytes(size_of::<(DefPath, ArchiveRow)>().saturating_mul(2))?;
+            budget.charge_bytes(path.map_or(0, str::len))?;
+            budget.allocation::<String>(system.len())?;
+            for name in system {
+                budget.charge_bytes(name.len())?;
+            }
+            row.rows.insert(
+                leaf.module.clone(),
+                ArchiveRow {
+                    path: path.map(str::to_owned),
+                    system: system.to_vec(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn system_libraries(&self) -> BTreeSet<&str> {
+        self.0
+            .values()
+            .flat_map(|archive| archive.rows.values())
+            .flat_map(|row| row.system.iter().map(String::as_str))
+            .collect()
     }
 
     pub(crate) fn closure_audits(&self) -> impl Iterator<Item = &late_load::ArchiveAudit> {
@@ -177,23 +209,23 @@ impl LinkArchives {
         &self,
         budget: &Debit<'_>,
     ) -> Result<ForeignDefinitions<'_>, AdmissionError> {
-        let rows = budget.scratch();
-        rows.charge_bytes(self.0.len().saturating_mul(size_of::<&StagedArchive>()))?;
-        let mut sorted: Vec<_> = self.0.values().collect();
-        sorted.sort_unstable_by(|a, b| a.module.cmp(&b.module));
-        check_distinct_definitions(
-            sorted.into_iter().map(|row| {
+        let mut sorted = Vec::new();
+        for staged in self.0.values() {
+            budget.reserve(&mut sorted, staged.rows.len())?;
+            sorted.extend(staged.rows.iter().map(|(module, row)| {
                 (
-                    &row.archive,
+                    &staged.archive,
                     ArchiveOrigin {
-                        module: &row.module,
-                        object: row.object,
+                        module,
+                        object: staged.object,
                         path: row.path.as_deref(),
                     },
+                    row.system.as_slice(),
                 )
-            }),
-            budget,
-        )
+            }));
+        }
+        sorted.sort_unstable_by(|a, b| a.1.module.cmp(b.1.module));
+        check_distinct_definitions(sorted, budget)
     }
 
     pub(crate) fn read_archives(&self) -> std::io::Result<Vec<(String, Vec<u8>)>> {
@@ -204,7 +236,8 @@ impl LinkArchives {
                 let file = row.archive.file.file();
                 let mut bytes = vec![0; file.metadata()?.len() as usize];
                 file.read_exact_at(&mut bytes, 0)?;
-                Ok((archive_name(row.object, row.path.as_deref()), bytes))
+                let path = row.rows.values().next().and_then(|row| row.path.as_deref());
+                Ok((archive_name(row.object, path), bytes))
             })
             .collect()
     }
@@ -230,7 +263,7 @@ impl LinkArchives {
         for member in members {
             symbols.check_link_input(member, "the generated code")?;
         }
-        symbols.check_imports(&recipe.target)?;
+        symbols.check_imports(recipe)?;
         for row in self.0.values() {
             inputs.push(row.archive.file.path()?);
         }
@@ -249,14 +282,13 @@ struct Member {
     name: String,
     symbols: Vec<Symbol>,
     /// The global and weak symbols the member leaves undefined, in symbol order.
-    imports: Vec<Vec<u8>>,
+    imports: Vec<Import>,
     abi: Vec<Option<Vec<u8>>>,
     bad_feature: Option<String>,
 }
 
 struct Symbol {
     name: Vec<u8>,
-    definition: bool,
     strong_function: bool,
 }
 
@@ -282,13 +314,14 @@ impl ArchiveOrigin<'_> {
 /// platform's leading `_`, which diagnostics leave out.
 pub(crate) struct ForeignDefinitions<'a> {
     defined: BTreeMap<&'a [u8], ArchiveOrigin<'a>>,
-    /// Each archive's imports that no archive defines, in module, member and
-    /// symbol order.
-    imports: Vec<(ArchiveOrigin<'a>, &'a str, &'a [u8])>,
+    /// Archive selections in module order, including separate rows for shared pins.
+    rows: Vec<SelectedArchive<'a>>,
     /// The imports no input read so far defines.
     unresolved: BTreeSet<&'a [u8]>,
     macho: bool,
 }
+
+type SelectedArchive<'a> = (&'a SealedArchive, ArchiveOrigin<'a>, &'a [String]);
 
 /// `symbol` as C names it: Mach-O symbols carry a leading `_`.
 fn c_name(symbol: &[u8], macho: bool) -> std::borrow::Cow<'_, str> {
@@ -301,23 +334,33 @@ fn c_name(symbol: &[u8], macho: bool) -> std::borrow::Cow<'_, str> {
 }
 
 pub(crate) fn check_distinct_definitions<'a>(
-    archives: impl IntoIterator<Item = (&'a SealedArchive, ArchiveOrigin<'a>)>,
+    archives: Vec<SelectedArchive<'a>>,
     budget: &Debit<'_>,
 ) -> Result<ForeignDefinitions<'a>, AdmissionError> {
     let mut seen = BTreeSet::new();
-    let mut distinct = Vec::new();
     let mut definitions = BTreeMap::<&[u8], ArchiveOrigin<'_>>::new();
-    for (archive, origin) in archives {
+    let scratch = budget.scratch();
+    let mut provided = BTreeSet::new();
+    for &(archive, origin, _) in &archives {
         budget.check()?;
         if !seen.insert(origin.object.hash) {
             continue;
         }
-        budget.reserve(&mut distinct, 1)?;
-        distinct.push((archive, origin));
         for member in &archive.members {
-            for symbol in member.symbols.iter().filter(|symbol| symbol.definition) {
+            for symbol in &member.symbols {
                 budget.charge_slots(1)?;
-                let name = symbol.name.split(|byte| *byte == b'@').next().unwrap();
+                let (name, version) = imports::elf_version(&symbol.name, archive.macho);
+                let (version, default) =
+                    match version.and_then(|version| version.strip_prefix(b"@")) {
+                        Some(version) => (Some(version), true),
+                        None => (version, false),
+                    };
+                scratch.charge_bytes(size_of::<(&[u8], Option<&[u8]>)>().saturating_mul(2))?;
+                provided.insert((name, version));
+                if default {
+                    scratch.charge_bytes(size_of::<(&[u8], Option<&[u8]>)>().saturating_mul(2))?;
+                    provided.insert((name, None));
+                }
                 match definitions.entry(name) {
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         budget.charge_bytes(size_of::<(&[u8], ArchiveOrigin<'_>)>())?;
@@ -333,28 +376,33 @@ pub(crate) fn check_distinct_definitions<'a>(
             }
         }
     }
-    let mut imports = Vec::new();
     let mut unresolved = BTreeSet::new();
-    for &(archive, origin) in &distinct {
+    seen.clear();
+    for &(archive, origin, _) in &archives {
+        if !seen.insert(origin.object.hash) {
+            continue;
+        }
         for member in &archive.members {
             for symbol in &member.imports {
-                if definitions.contains_key(symbol.as_slice()) {
+                let name = symbol.name.as_slice();
+                if provided.contains(&imports::elf_version(name, archive.macho)) {
                     continue;
                 }
                 budget.charge_slots(1)?;
-                budget.reserve(&mut imports, 1)?;
-                imports.push((origin, member.name.as_str(), symbol.as_slice()));
-                if unresolved.insert(symbol.as_slice()) {
+                if unresolved.insert(name) {
                     budget.charge_bytes(size_of::<&[u8]>().saturating_mul(2))?;
                 }
             }
         }
     }
+    let macho = archives
+        .first()
+        .is_some_and(|(archive, _, _)| archive.macho);
     Ok(ForeignDefinitions {
         defined: definitions,
-        imports,
+        rows: archives,
         unresolved,
-        macho: distinct.iter().any(|(archive, _)| archive.macho),
+        macho,
     })
 }
 
@@ -369,68 +417,6 @@ fn collision(
         c_name(symbol, macho),
         archive.label()
     ))
-}
-
-impl ForeignDefinitions<'_> {
-    /// Read the runtime and the toolchain's own link inputs: the libc and system
-    /// libraries of an ELF recipe's closure, or a Mach-O recipe's text stubs,
-    /// which are its files besides the linker.
-    pub(crate) fn check_tool_inputs(
-        &mut self,
-        runtime: &Path,
-        recipe: &crate::tool_inputs::LinkRecipe,
-    ) -> Result<(), AdmissionError> {
-        self.check_link_input(&std::fs::read(runtime)?, "the runtime")?;
-        for input in recipe_binaries(recipe, self.macho)? {
-            self.check_link_input(
-                &std::fs::read(&input)?,
-                &format!("link input {}", input.display()),
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Refuse a symbol `bytes` defines that an archive also defines, and count
-    /// the archives' imports it defines as resolved.
-    pub(crate) fn check_link_input(
-        &mut self,
-        bytes: &[u8],
-        label: &str,
-    ) -> Result<(), AdmissionError> {
-        let unsupported =
-            || AdmissionError::Refused(format!("FFI-3: cannot read symbol definitions of {label}"));
-        let macho = self.macho;
-        let defined = &self.defined;
-        let unresolved = &mut self.unresolved;
-        hirsel_native_link::input_definitions(bytes, &mut |name| {
-            let base = name.split(|byte| *byte == b'@').next().unwrap();
-            if let Some(&archive) = defined.get(base) {
-                return Err(collision(base, archive, label, macho));
-            }
-            unresolved.remove(base);
-            Ok(())
-        })
-        .ok_or_else(unsupported)?
-    }
-
-    /// Refuse the first import, in module, member and symbol order, that no
-    /// archive and no input read since defines.
-    pub(crate) fn check_imports(&self, target: &str) -> Result<(), AdmissionError> {
-        let Some(&(origin, member, symbol)) = self
-            .imports
-            .iter()
-            .find(|(_, _, symbol)| self.unresolved.contains(symbol))
-        else {
-            return Ok(());
-        };
-        Err(refuse(
-            &context(origin.object, origin.module, target, origin.path),
-            format!(
-                ": member {member} imports {}, which no admitted input defines",
-                c_name(symbol, self.macho)
-            ),
-        ))
-    }
 }
 
 /// The binary inputs of the toolchain's recipe.
@@ -584,8 +570,15 @@ impl SealedArchive {
                     format!(": member {name} is not a relocatable object for {target}"),
                 )
             };
-            let member = parse_member(bytes, &name, target, budget)?.ok_or_else(bad_member)?;
-            for symbol in member.symbols.iter().filter(|symbol| symbol.definition) {
+            let member = match hirsel_core_layout::Target::from_triple(target) {
+                Some(target) => match target.apple() {
+                    Some(apple) => macho::parse_member(bytes, &name, apple, budget)?,
+                    None => elf::parse_member(bytes, &name, target, budget)?,
+                },
+                None => None,
+            }
+            .ok_or_else(bad_member)?;
+            for symbol in &member.symbols {
                 if let Some(indexed) = symbols.get_mut(&symbol.name) {
                     indexed.definition_matches = Some(
                         indexed.definition_matches.is_none()
@@ -644,7 +637,7 @@ impl SealedArchive {
             if let Some(symbol) = member
                 .symbols
                 .iter()
-                .find(|s| s.definition && !s.name.starts_with(prefix.as_bytes()))
+                .find(|s| !s.name.starts_with(prefix.as_bytes()))
             {
                 let symbol = c_name(&symbol.name, self.macho);
                 return Err(refuse(
@@ -696,203 +689,6 @@ pub(crate) fn seal(bytes: &[u8]) -> std::io::Result<hirsel_host_tools::SealedFil
     sealed.file_mut().write_all(bytes)?;
     sealed.seal()?;
     Ok(sealed)
-}
-
-/// The member `bytes` holds, or `None` when it is not a relocatable object for
-/// `target`. What the member keeps is charged to `budget`.
-fn parse_member(
-    bytes: &[u8],
-    name: &str,
-    target: &str,
-    budget: &Debit<'_>,
-) -> DecodeResult<Option<Member>> {
-    macro_rules! or_none {
-        ($e:expr) => {
-            match $e {
-                Ok(value) => value,
-                Err(_) => return Ok(None),
-            }
-        };
-    }
-    let (machine, unwind, irelative) = match hirsel_core_layout::Target::from_triple(target) {
-        Some(hirsel_core_layout::Target::X86_64Linux) => (
-            elf::EM_X86_64,
-            elf::SHT_X86_64_UNWIND,
-            elf::R_X86_64_IRELATIVE,
-        ),
-        Some(hirsel_core_layout::Target::Aarch64Linux) => (
-            elf::EM_AARCH64,
-            elf::SHT_AARCH64_ATTRIBUTES,
-            elf::R_AARCH64_IRELATIVE,
-        ),
-        Some(
-            target @ (hirsel_core_layout::Target::Aarch64Darwin
-            | hirsel_core_layout::Target::Aarch64Ios
-            | hirsel_core_layout::Target::Aarch64IosSim),
-        ) => {
-            return macho::parse_member(bytes, name, target.apple().unwrap(), budget);
-        }
-        None => return Ok(None),
-    };
-    let endian = LittleEndian;
-    let file = or_none!(ElfFile64::<LittleEndian>::parse(bytes));
-    let header = file.elf_header();
-    if header.e_type(endian) != elf::ET_REL
-        || header.e_machine(endian) != machine
-        || !matches!(
-            header.e_ident().os_abi,
-            elf::ELFOSABI_NONE | elf::ELFOSABI_GNU
-        )
-    {
-        return Ok(None);
-    }
-    budget.charge_bytes(name.len())?;
-    let mut member = Member {
-        name: name.into(),
-        symbols: vec![],
-        imports: vec![],
-        abi: vec![],
-        bad_feature: None,
-    };
-    let sections = file.elf_section_table();
-    let mut stack = false;
-    let mut first_bad_symbol = None;
-    for (index, section) in sections.enumerate().skip(1) {
-        let kind = section.sh_type(endian);
-        let name = or_none!(sections.section_name(endian, section));
-        let content = or_none!(section.data(endian, bytes));
-        if (!matches!(
-            kind,
-            elf::SHT_NULL
-                | elf::SHT_PROGBITS
-                | elf::SHT_NOBITS
-                | elf::SHT_SYMTAB
-                | elf::SHT_STRTAB
-                | elf::SHT_RELA
-                | elf::SHT_REL
-                | elf::SHT_NOTE
-                | elf::SHT_GROUP
-        ) && kind != LLVM_ADDRSIG
-            && kind != unwind)
-            || forbidden_section(name)
-            || (kind == elf::SHT_NOTE
-                && !matches!(name, b".note.GNU-stack" | b".note.gnu.property"))
-        {
-            member.bad_feature.get_or_insert_with(|| {
-                let section_type = if kind == LLVM_ADDRSIG {
-                    "SHT_LLVM_ADDRSIG".to_owned()
-                } else {
-                    elf::machine_names(machine)
-                        .sht
-                        .name(kind)
-                        .map_or_else(|| format!("{:#x}", kind.0), str::to_owned)
-                };
-                format!(
-                    "section {} of type {section_type}",
-                    String::from_utf8_lossy(name)
-                )
-            });
-        }
-        if name == b".note.GNU-stack" {
-            stack = true;
-            if section.sh_flags(endian).contains(elf::SHF_EXECINSTR) {
-                member
-                    .bad_feature
-                    .get_or_insert_with(|| "an executable stack".into());
-            }
-        }
-        if name == b".hirsel_abi" {
-            // A non-PROGBITS section with this name cannot supply ABI text.
-            let text = (kind == elf::SHT_PROGBITS).then(|| content.to_vec());
-            budget.charge_bytes(text.as_ref().map_or(0, Vec::len))?;
-            budget.reserve(&mut member.abi, 1)?;
-            member.abi.push(text);
-        }
-        if matches!(kind, elf::SHT_SYMTAB | elf::SHT_DYNSYM) {
-            let table = or_none!(sections.symbol_table_by_index(endian, bytes, index));
-            for (index, symbol) in table.enumerate().skip(1) {
-                let name = or_none!(table.symbol_name(endian, symbol)).to_vec();
-                let bind = symbol.st_bind();
-                if first_bad_symbol.is_none() {
-                    if symbol.st_type() == elf::STT_GNU_IFUNC {
-                        first_bad_symbol = Some(format!(
-                            "indirect function {}",
-                            String::from_utf8_lossy(&name)
-                        ));
-                    } else if bind == elf::STB_GNU_UNIQUE {
-                        first_bad_symbol = Some(format!(
-                            "symbol {} with binding STB_GNU_UNIQUE",
-                            String::from_utf8_lossy(&name)
-                        ));
-                    }
-                }
-                let external = matches!(bind, elf::STB_GLOBAL | elf::STB_WEAK);
-                if external && symbol.st_shndx(endian) == elf::SHN_UNDEF && !name.is_empty() {
-                    budget.charge_bytes(name.len())?;
-                    budget.reserve(&mut member.imports, 1)?;
-                    member.imports.push(name.clone());
-                }
-                let definition = external && symbol.st_shndx(endian) != elf::SHN_UNDEF;
-                let strong_function = bind == elf::STB_GLOBAL
-                    && symbol.st_type() == elf::STT_FUNC
-                    && symbol.st_visibility() == elf::STV_DEFAULT
-                    && or_none!(table.symbol_section(endian, symbol, index))
-                        .is_some_and(|index| sections.section(index).is_ok());
-                // Symbol refusals are decided only after all section checks.
-                budget.charge_bytes(name.len())?;
-                budget.reserve(&mut member.symbols, 1)?;
-                member.symbols.push(Symbol {
-                    name,
-                    definition,
-                    strong_function,
-                });
-            }
-        }
-    }
-    if !stack {
-        member
-            .bad_feature
-            .get_or_insert_with(|| "no .note.GNU-stack".into());
-    }
-    member.bad_feature = member.bad_feature.or(first_bad_symbol);
-    budget.charge_bytes(member.bad_feature.as_ref().map_or(0, String::len))?;
-    if member.bad_feature.is_none() {
-        for section in sections.iter().skip(1) {
-            let rel = or_none!(section.rel(endian, bytes));
-            let rela = or_none!(section.rela(endian, bytes));
-            if rel.is_some_and(|(rows, _)| rows.iter().any(|r| r.r_type(endian) == irelative))
-                || rela.is_some_and(|(rows, _)| {
-                    rows.iter().any(|r| r.r_type(endian, false) == irelative)
-                })
-            {
-                member.bad_feature = Some("an IRELATIVE relocation".into());
-                break;
-            }
-        }
-    }
-    Ok(Some(member))
-}
-
-fn forbidden_section(name: &[u8]) -> bool {
-    let c_identifier = name.split_first().is_some_and(|(&first, tail)| {
-        (first == b'_' || first.is_ascii_alphabetic())
-            && tail.iter().all(|b| *b == b'_' || b.is_ascii_alphanumeric())
-    });
-    c_identifier
-        || [
-            b".init".as_slice(),
-            b".fini",
-            b".ctors",
-            b".dtors",
-            b".init_array",
-            b".fini_array",
-            b".preinit_array",
-        ]
-        .iter()
-        .any(|prefix| {
-            name.strip_prefix(*prefix)
-                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(b"."))
-        })
 }
 
 fn is_macho(target: &str) -> bool {

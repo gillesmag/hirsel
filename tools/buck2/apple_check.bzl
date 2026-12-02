@@ -57,6 +57,7 @@ def apple_metadata_checks(targets):
         "sdk/client/browser-dist/**",
         "sdk/client/protocol/**",
         "tools/native-toolchain/darwin/*.symbols",
+        "tools/native-toolchain/ios/libSystem.symbols",
         "tools/native-toolchain/linux/*.symbols",
         ".cargo/config*",
     ]) + [

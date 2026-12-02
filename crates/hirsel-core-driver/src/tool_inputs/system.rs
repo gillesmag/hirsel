@@ -99,6 +99,7 @@ fn libraries(lists: &[(&str, &str)]) -> Arc<BTreeMap<String, SystemLibrary>> {
 impl SystemInputs {
     pub(crate) fn for_target(target: &str) -> Self {
         static DARWIN: OnceLock<SystemInputs> = OnceLock::new();
+        static IOS: OnceLock<SystemInputs> = OnceLock::new();
         static LINUX: OnceLock<BTreeMap<String, SystemInputs>> = OnceLock::new();
         match Target::from_triple(target) {
             Some(Target::Aarch64Darwin) => DARWIN
@@ -222,7 +223,23 @@ impl SystemInputs {
                     .collect()
             })[target]
                 .clone(),
-            Some(Target::Aarch64Ios | Target::Aarch64IosSim) | None => Self::default(),
+            Some(Target::Aarch64Ios | Target::Aarch64IosSim) => IOS
+                .get_or_init(|| {
+                    let darwin = Self::for_target(Target::Aarch64Darwin.triple());
+                    let base =
+                        include_str!("../../../../tools/native-toolchain/ios/libSystem.symbols")
+                            .lines()
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty() && !name.starts_with('#'))
+                            .map(|name| (name.to_owned(), darwin.base[name].clone()))
+                            .collect();
+                    Self {
+                        base: Arc::new(base),
+                        libraries: Default::default(),
+                    }
+                })
+                .clone(),
+            None => Self::default(),
         }
     }
 
@@ -246,9 +263,8 @@ pub(crate) fn source_link(
     archives: &LinkArchives,
     inputs: &NativeInputs,
     options: &NativeOptions,
-    leaves: &BTreeMap<String, ForeignLeaf>,
 ) -> io::Result<LinkRecipe> {
-    let system = declared(&options.target, leaves.values());
+    let system = archives.system_libraries();
     archives
         .link_recipe(
             options.compiler,

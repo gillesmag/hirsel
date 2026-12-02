@@ -511,8 +511,7 @@ impl Publication {
             }
         };
         let is_place = self.reaches_place();
-        let system =
-            crate::tool_inputs::system::declared(&options.target, &self.recipe.foreign_modules);
+        let system = self.link_archives.system_libraries();
         if is_place && options.output_kind == OutputKind::Executable {
             crate::tool_inputs::system::require_place(&options.target, &system)?;
             self.link_archives

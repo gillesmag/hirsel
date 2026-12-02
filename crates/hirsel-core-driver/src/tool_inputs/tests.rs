@@ -133,9 +133,9 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
         module: &module,
         path: None,
     };
-    let first_row = (&valid, origin);
+    let first_row = (&valid, origin, &[][..]);
     let mut definitions = check_distinct_definitions(
-        [
+        vec![
             first_row,
             (
                 &valid,
@@ -143,6 +143,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                     module: &second_module,
                     ..origin
                 },
+                &[],
             ),
         ],
         &Debit::unlimited(),
@@ -172,7 +173,7 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
         .check_headers(second_object, &other_leaf, target, None)
         .unwrap();
     let collision = check_distinct_definitions(
-        [
+        vec![
             first_row,
             (
                 &second,
@@ -181,6 +182,7 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
                     module: &second_module,
                     path: None,
                 },
+                &[],
             ),
         ],
         &Debit::unlimited(),

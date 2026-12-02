@@ -721,7 +721,7 @@ impl CheckProduct {
             } else {
                 vec![]
             };
-        let link = source_link(&link_archives, inputs, options, &foreign_modules)?;
+        let link = source_link(&link_archives, inputs, options)?;
         link_objects(
             &entry_plan,
             &module_exports,

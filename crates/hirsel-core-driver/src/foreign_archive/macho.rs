@@ -1,5 +1,5 @@
 //! FFI-3 admission of a Mach-O archive member.
-use super::{Member, Symbol, c_name};
+use super::{Import, Member, Symbol, c_name};
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::AppleRecord;
 use hirsel_native_link::macho_input::{MachO, MachSection, u32_at};
@@ -223,21 +223,25 @@ pub(super) fn parse_member(
         if first_bad_symbol.is_none() && in_section && symbol.desc & N_SYMBOL_RESOLVER != 0 {
             first_bad_symbol = Some(format!("symbol resolver {}", c_name(symbol.name, true)));
         }
-        let name = symbol.name.to_vec();
-        if symbol.imports() && !name.is_empty() {
-            budget.charge_bytes(name.len())?;
+        if symbol.imports() && !symbol.name.is_empty() {
+            budget.charge_bytes(symbol.name.len())?;
             budget.reserve(&mut member.imports, 1)?;
-            member.imports.push(name.clone());
+            member.imports.push(Import {
+                name: symbol.name.to_vec(),
+                kind: None,
+            });
+        }
+        if !symbol.defines() {
+            continue;
         }
         let strong_function = symbol.kind & N_EXT.0 != 0
             && section.is_some_and(|section| {
                 section.flags & (S_ATTR_SOME_INSTRUCTIONS | S_ATTR_PURE_INSTRUCTIONS) != 0
             });
-        budget.charge_bytes(name.len())?;
+        budget.charge_bytes(symbol.name.len())?;
         budget.reserve(&mut member.symbols, 1)?;
         member.symbols.push(Symbol {
-            name,
-            definition: symbol.defines(),
+            name: symbol.name.to_vec(),
             strong_function,
         });
     }
@@ -506,7 +510,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             absent: vec![],
             directories: vec![],
             binaries: vec![stub.clone()],
-            system: Default::default(),
+            system: crate::tool_inputs::SystemInputs::for_target(target),
             system_files: Default::default(),
             identity: ContentHash::default(),
         };

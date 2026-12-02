@@ -237,7 +237,7 @@ impl CheckProduct {
         }
         let mut symbols = sealed.definitions(&Debit::unlimited())?;
         if let Some((runtime, identity, link, _)) = link {
-            let system = crate::tool_inputs::system::declared(target, modules.values());
+            let system = sealed.system_libraries();
             let recipe = sealed
                 .link_recipe(
                     compiler,

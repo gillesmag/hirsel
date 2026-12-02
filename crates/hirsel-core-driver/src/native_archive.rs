@@ -443,15 +443,15 @@ pub(super) fn archive(
             )));
         }
     }
-    audit(&defined, imports, recipe, &options.link)?;
     if !archives.is_empty() {
         let mut symbols = foreign.definitions(&hirsel_core_ir::decode::Debit::unlimited())?;
         symbols.check_tool_inputs(&options.runtime, recipe)?;
         for object in std::iter::once(entry).chain(objects.iter().map(AsRef::as_ref)) {
             symbols.check_link_input(object, "the generated code")?;
         }
-        symbols.check_imports(&recipe.target)?;
+        symbols.check_imports(recipe)?;
     }
+    audit(&defined, imports, recipe, &options.link)?;
 
     fs::write(work.join("exports.o"), export_member(&names)?)?;
     let dir = tool_dir(&options.link)?;
