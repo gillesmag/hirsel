@@ -268,12 +268,15 @@ class SeatHandler(ArchiveHandler):
     def multipart_query(self):
         return dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
 
+    def multipart_allowed(self, key):
+        return self.role == "expiry" and key.startswith("fleet/place/")
+
     def multipart(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.role = self.principal(body)
         key = unquote(urlsplit(self.path).path.removeprefix("/drill/"))
         request = (self.role, self.command, key, self.headers.get("Range"))
-        if self.role != "expiry" or not key.startswith("fleet/place/"):
+        if not self.multipart_allowed(key):
             self.server.denied.append(request)
             return self.answer(403)
         self.server.requests.append(request)

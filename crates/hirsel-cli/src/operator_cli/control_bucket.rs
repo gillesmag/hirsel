@@ -106,8 +106,9 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         return Err("give fleet_control_write its own restricted control-prefix credential".into());
     }
     let bytes = secret_rights::encode(&[writer])?;
-    let (read, mut write) = io::pipe()?;
-    let read = crate::launcher::above_launch_slots(read.as_raw_fd())?;
+    let (reader, mut write) = io::pipe()?;
+    let read = crate::launcher::above_launch_slots(reader.as_raw_fd())?;
+    drop(reader);
     let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
     cmd.env(
         secret_rights::SECRET_RIGHTS_ENV,

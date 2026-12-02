@@ -481,6 +481,30 @@ window:
   in `store.ClaimAuth` (STORE-SPEC §12.3). Whole-Place move envelopes leave
   `expect_progress` unset.
 
+On Bare-Box, provision the founder's `sealed:fleet_control_write` with its own S3
+principal for `PREFIX/control/*`. Limit the worker writer to `PREFIX/place/*`.
+Running `hirsel fleet bucket s3://BUCKET/PREFIX` with that control credential installed
+enables takeover after the founder has opened its Place seats. Repeating the command on
+an attached Fleet also enables takeover. A Fleet with just the Place credential keeps
+its controller on the founder's Directory.
+
+The launcher holds the Directory writer, backs up the acknowledged control state, publishes
+it to a fresh control prefix, and verifies its boundary and child StoreId. Linux atomically
+exchanges `STATE/store` with the verified descriptor and syncs the state directory before
+releasing the old writer. A failed publication leaves the Directory selected. After an
+exchange the Directory is at `STATE/retired-control`. Every controller open uses the
+StoreId and coordinates in `STATE/store` with creation disabled.
+
+Provision a restricted standby outside the Catalog with the same controller TLS identity,
+Fleet signing key, routable listen address and public `STATE/store` descriptor. Copy the
+founder's `fleet-bucket/plan` and staged `identity/bucket-workers/` envelopes. On the
+standby's own BB-6 host, initialize the operator's recovery recipient and install the
+Place writer as `fleet_bucket` and its own control-prefix writer as `fleet_control_write`.
+Run `hirsel fleet control --state DIR --listen IP:PORT` there. It observes before binding
+the endpoint or opening an operator socket. The recovered controller uses the persisted
+roster and commits its new incarnation before serving. Only the founding host service
+can request local founder placement, which also verifies its Catalog attestation.
+
 ## FLT-4: Scoped takeover barrier, membership, routing and drain
 
 - **Scoped takeover barrier.** Immediately after controller takeover, unknown or unreported
