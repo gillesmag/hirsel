@@ -26,6 +26,10 @@ fn shaped(m: Map[Tree, u64], k: Tree) -> u64 noalloc {
     }
 }
 
+fn removed(mut m: Map[Tree, u64], k: Tree) -> Option[u64] noalloc {
+    map.remove(mut m, k)
+}
+
 fn copied(s: String) -> String {
     let mut out = string.new()
     string.push(mut out, s)
@@ -56,5 +60,10 @@ fn trees() -> u64 {
     let mut m: Map[Tree, u64] = map.new()
     map.insert(mut m, tree(3, 1), 5)
     map.insert(mut m, tree(2, 1), 7)
-    shaped(m, tree(3, 1)) + shaped(m, tree(3, 2)) + shaped(m, tree(2, 1))
+    let values = shaped(m, tree(3, 1)) + shaped(m, tree(3, 2)) + shaped(m, tree(2, 1))
+    if removed(mut m, tree(3, 1)) != Some(5u64) || removed(mut m, tree(3, 1)) != None || shaped(m,
+        tree(2, 1)) != 7 {
+        fail("removal changed a nonmatching recursive key or lost the removed value")
+    }
+    values
 }

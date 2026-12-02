@@ -192,13 +192,15 @@ runs no user code.
 `noalloc` after a header, after `waits` when both are written, promises that a call admits
 nothing ([MEM-21](budgets.md#mem-21-admission)) on any path, including failure and the
 cleanup of every value the call drops. It is part of the callable type (LANG-13). The promise
-is checked from signatures alone and is never inferred for a function: a bodiless core
-function's `noalloc` is as written, and a foreign function's signature is outside the checker,
+is checked from signatures and the core operations below. It is never inferred for a
+function: a bodiless core function's `noalloc` is as written, and a foreign function's signature is outside the checker,
 so one written `noalloc` is refused here. In a `noalloc` body each of these is refused here,
 at the operation:
 
 - a call of a function, or an invocation of a callable, whose type is not `noalloc`;
-  `isolate`, every foreign function and every growing function are such calls;
+  `isolate`, every foreign function and every growing function are such calls. Direct
+  calls of `list.clear` and `list.truncate` are allowed when their element type is
+  `noalloc_drop`;
 - `bound bytes` (`bound steps` is allowed);
 - the creation of an owning closure, a resource, a task, a channel, a counted or boxed
   value or a region, and every other operation that

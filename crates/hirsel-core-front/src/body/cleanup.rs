@@ -696,6 +696,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.emit_drop(AddressBase::Address(address), id, n);
         }
     }
+    /// SEM-7 keys cannot contain finalizers. Cleaning a removed key has no
+    /// failure edge that could drop the map value being returned.
+    pub(super) fn drop_map_key(&mut self, address: AddressId, ty: TyId, n: NodeId) {
+        if self.live()
+            && let Some(id) = self.drop_id(ty)
+        {
+            self.inst(
+                Inst::Drop {
+                    address,
+                    ty: id,
+                    fail: None,
+                },
+                n,
+            );
+        }
+    }
     /// Drop the field at `address`, of type `ty`, when it needs cleanup.
     pub(super) fn drop_field(&mut self, value: Option<ValueId>, ty: TyId, n: NodeId) {
         if let (Some(value), true) = (value, self.live())

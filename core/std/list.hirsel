@@ -119,8 +119,8 @@ fn find_byte4_lanes16(hay: Bytes, n0: u8, n1: u8, n2: u8, n3: u8) -> Option[u64]
     let v2: Simd[u8, 16] = simd.splat(n2)
     let v3: Simd[u8, 16] = simd.splat(n3)
     let head: Simd[u8, 16] = list.lanes(hay, 0)
-    let mask = simd.bitmask((simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(
-        head, v3)))
+    let mask = simd.bitmask(
+        (simd.eq(head, v0) | simd.eq(head, v1)) | (simd.eq(head, v2) | simd.eq(head, v3)))
     if mask != 0 {
         let offset: u64 = int.widen(int.trailing_zeros(mask))
         return Some(offset)
@@ -722,7 +722,7 @@ pub fn binary_search_by[T](xs: List[T], compare: scoped fn(T) -> Order) -> Resul
 /// keeping the original capacity. Fails: Bounds when n > len.
 /// Alloc: nothing. Cost: one bulk move of the len - n suffix.
 /// Ex: `list.drop_prefix(mut buffer, written)`.
-pub fn drop_prefix[T: plain](mut xs: List[T], n: u64) {
+pub fn drop_prefix[T: plain](mut xs: List[T], n: u64) noalloc {
     if n == 0 {
         return
     }

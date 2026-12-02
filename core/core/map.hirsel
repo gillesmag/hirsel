@@ -315,7 +315,7 @@ pub fn update[K: key, V, R](mut m: Map[K, V], k: K, f: scoped fn(mut V) -> R) ->
     }
 }
 
-pub fn remove[K: key, V](mut m: Map[K, V], k: K) -> Option[V] {
+pub fn remove[K: key, V](mut m: Map[K, V], k: K) -> Option[V] noalloc {
     if capacity(m) == 0 {
         return None
     }
@@ -484,7 +484,7 @@ fn with_value[K: key, V, R](mut m: Map[K, V], i: u64, f: scoped fn(mut V) -> R) 
 
 fn swap_value[K: key, V](mut m: Map[K, V], i: u64, take v: V) -> V noalloc
 
-fn kill[K: key, V](mut m: Map[K, V], i: u64) -> V
+fn kill[K: key, V](mut m: Map[K, V], i: u64) -> V noalloc
 
 fn take_entry[K: key, V](mut m: Map[K, V], i: u64) -> (K, V) noalloc
 

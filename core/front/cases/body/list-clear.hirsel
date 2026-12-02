@@ -1,6 +1,5 @@
 // Clear drops elements in ascending order, including the suffix after failure, and keeps
 // the storage: b"abc" owns capacity 3 (core.md "Literals").
-// expect: accept
 // expect: run reuse() = 904
 // expect: run static_value() = 3
 // expect: run resources() = 4 trace 7,11
@@ -52,4 +51,34 @@ fn failed_drop() -> u64 {
     list.push(mut xs, result.unwrap(Broken(id: 11)))
     clear(mut xs)
     999
+}
+
+fn shorten[T: noalloc_drop](mut xs: List[T]) -> u64 noalloc {
+    list.truncate(mut xs, 1)
+    let n = list.len(xs)
+    list.clear(mut xs)
+    n
+}
+
+// expect: run shortening() = true
+fn shortening() -> bool {
+    let mut xs: List[u64] = list.with_capacity(5)
+    list.push(mut xs, 10)
+    list.push(mut xs, 20)
+    let one = shorten(mut xs)
+    one == 1 && list.len(xs) == 0 && list.capacity(xs) == 5
+}
+
+resource type Allocating grant bytes 64 { id: u64 } drop(m) {
+    let scratch = b"release"
+}
+
+// expect: refuse LANG-8 at 78:5
+fn clear_allocating(mut xs: List[Allocating]) noalloc {
+    list.clear(mut xs)
+}
+
+// expect: refuse LANG-8 at 83:5
+fn truncate_allocating(mut xs: List[Allocating]) noalloc {
+    list.truncate(mut xs, 0)
 }

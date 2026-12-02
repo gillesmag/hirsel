@@ -82,10 +82,12 @@ pub fn set[T](mut xs: List[T], i: u64, take x: T) -> T noalloc
 
 pub fn swap[T](mut xs: List[T], i: u64, j: u64) noalloc
 
+// Direct calls are `noalloc` when T is `noalloc_drop`.
 pub fn clear[T](mut xs: List[T])
 
 // Keep the first n elements and clean the rest in ascending index order, as
 // clear does; no change when n >= len. The capacity stays.
+// Direct calls are `noalloc` when T is `noalloc_drop`.
 pub fn truncate[T](mut xs: List[T], n: u64)
 
 pub fn fill[T: plain](mut xs: List[T], n: u64, x: T)
@@ -181,13 +183,13 @@ fn radix[T: integer](mut xs: List[T], lo: u64, hi: u64, shift: u32, bias: u8) no
         }
         return
     }
-    let mut ends: Inline[u64, 256] =[0; 256]
+    let mut ends: Inline[u64, 256] = [0; 256]
     for i in lo .. hi {
         let byte: u8 = int.truncate(int.rotate_right(xs[i], shift))
         let digit: u64 = int.widen(byte ^ bias)
         ends[digit] += 1
     }
-    let mut next: Inline[u64, 256] =[0; 256]
+    let mut next: Inline[u64, 256] = [0; 256]
     let mut end = lo
     for digit in 0u64 .. 256 {
         next[digit] = end;
@@ -310,7 +312,7 @@ fn drift[T](mut g: Hole[T], lo: u64, hi: u64, eager: bool, before: scoped fn(T, 
     // A run is size << 1 | sorted; a stacked run also keeps its merge depth in bits 1..7
     // of the entry (size << 8 | depth << 1 | sorted). Depths strictly increase above the
     // dummy run at 0 and are at most 64, so 66 entries suffice.
-    let mut runs: Inline[u64, 66] =[0; 66]
+    let mut runs: Inline[u64, 66] = [0; 66]
     let mut stack: u64 = 0
     let mut scan = lo
     let mut prev: u64 = 1
@@ -322,8 +324,8 @@ fn drift[T](mut g: Hole[T], lo: u64, hi: u64, eager: bool, before: scoped fn(T, 
             let mid = scan - lo
             let x = mid - (prev >> 1) + mid
             let y = mid + mid + (next >> 1)
-            depth = int.widen(int.leading_zeros(int.wrapping_mul(scale, x) ^ int.wrapping_mul(scale,
-                y)))
+            depth = int.widen(
+                int.leading_zeros(int.wrapping_mul(scale, x) ^ int.wrapping_mul(scale, y)))
         }
         while stack > 1 && ((runs[stack - 1] >> 1) & 127) >= depth {
             let top = runs[stack - 1]
@@ -535,8 +537,8 @@ fn insert_tail[T](mut st: Active, xs: View[List[T]], s: View[List[T]], lo: u64, 
     st.a = prev
     st.b = 0
     st.c = 1
-    while st.a > lo && precedes(slots_list_view(s, 0), slots_list_view(xs, int.wrapping_sub(st.a,
-        1)), before) {
+    while st.a > lo && precedes(slots_list_view(s, 0),
+        slots_list_view(xs, int.wrapping_sub(st.a, 1)), before) {
         slots_list_move(xs, int.wrapping_sub(st.a, 1), xs, st.a, 1)
         st.a = int.wrapping_sub(st.a, 1)
     }
@@ -707,8 +709,8 @@ fn merge_both[T](mut st: Active, xs: View[List[T]], s: View[List[T]], before: sc
         } else {
             l
         }
-        slots_list_move(s, from, xs, int.wrapping_sub(int.wrapping_add(int.wrapping_add(st.b, st.d),
-            st.e), 1), 1)
+        slots_list_move(s, from, xs,
+            int.wrapping_sub(int.wrapping_add(int.wrapping_add(st.b, st.d), st.e), 1), 1)
         let back: u64 = if take_right {
             1
         } else {
@@ -737,10 +739,10 @@ fn stable_quicksort[T](mut g: Hole[T], lo: u64, hi: u64, before: scoped fn(T, T)
 // the index of one moves when the range is partitioned.
 fn quicksort[T](mut g: Hole[T], lo: u64, hi: u64, limit: u64, before: scoped fn(T, T) -> Order) {
     // A pending range is its start, end, remaining budget and ancestor (none is hi).
-    let mut starts: Inline[u64, 64] =[0; 64]
-    let mut ends: Inline[u64, 64] =[0; 64]
-    let mut budgets: Inline[u64, 64] =[0; 64]
-    let mut ancestors: Inline[u64, 64] =[0; 64]
+    let mut starts: Inline[u64, 64] = [0; 64]
+    let mut ends: Inline[u64, 64] = [0; 64]
+    let mut budgets: Inline[u64, 64] = [0; 64]
+    let mut ancestors: Inline[u64, 64] = [0; 64]
     let mut pending: u64 = 0
     let mut a = lo
     let mut b = hi
@@ -766,8 +768,8 @@ fn quicksort[T](mut g: Hole[T], lo: u64, hi: u64, limit: u64, before: scoped fn(
         }
         budget -= 1
         let pivot = choose_pivot(g.xs, a, size, before)
-        let least = ancestor != hi && !precedes(slots_list_view(g.xs, ancestor), slots_list_view(
-            g.xs, pivot), before)
+        let least = ancestor != hi && !precedes(slots_list_view(g.xs, ancestor),
+            slots_list_view(g.xs, pivot), before)
         let mut left: u64 = 0
         let mut moved = pivot
         if !least {
@@ -876,8 +878,8 @@ fn partition_hole[T](mut g: Hole[T], lo: u64, hi: u64, p: u64, equal: bool, befo
     let back = size - 1
     let front = lo + left
     while k < right {
-        slots_list_move(view g.scratch.raw, int.wrapping_sub(back, k), g.xs, int.wrapping_add(front,
-            k), 1)
+        slots_list_move(view g.scratch.raw, int.wrapping_sub(back, k), g.xs,
+            int.wrapping_add(front, k), 1)
         k = int.wrapping_add(k, 1)
     }
     // Equal: the pivot follows the left keys scanned before it. Normal: it follows the

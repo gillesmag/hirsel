@@ -13,22 +13,40 @@ pub(super) enum Admits {
 }
 
 impl Cx<'_, '_, '_> {
-    /// A call of `fns[f]` admits unless its signature says `noalloc`; `clone` alone is
-    /// judged by its argument's type (`clones`).
+    /// A call of `fns[f]` admits unless its signature says `noalloc`. For clone and
+    /// list shortening, check the argument type once inference has determined it.
     pub(super) fn calls_marked(&mut self, f: usize, n: NodeId) {
         let g = &self.p.fns[f];
-        if !g.noalloc && !g.path.is_core("core.clone") {
+        if !g.noalloc
+            && !g.path.is_core("core.clone")
+            && !g.path.is_core("list.clear")
+            && !g.path.is_core("list.truncate")
+        {
             self.may_admit(n, Admits::Call(f));
         }
     }
 
-    /// A determined `clone` (`fns[f]`) of a value that is not plain copies owned storage.
-    pub(super) fn clones(&mut self, f: usize, tys: &[TyId], undetermined: bool, n: NodeId) {
-        if !undetermined
-            && self.p.fns[f].path.is_core("core.clone")
-            && self.type_kind(tys[0]) != Kind::Plain
-        {
+    pub(super) fn check_argument_admission(
+        &mut self,
+        f: usize,
+        tys: &[TyId],
+        undetermined: bool,
+        n: NodeId,
+    ) {
+        if undetermined {
+            return;
+        }
+        let path = &self.p.fns[f].path;
+        if path.is_core("core.clone") && self.type_kind(tys[0]) != Kind::Plain {
             self.may_admit(n, Admits::Operation("clones a value that is not plain"));
+        }
+        if (path.is_core("list.clear") || path.is_core("list.truncate"))
+            && crate::decls::noalloc_drop(&self.p.decls, &self.t, tys[0], &self.params) == 0
+        {
+            self.may_admit(
+                n,
+                Admits::Operation("drops a list element whose type is not `noalloc_drop`"),
+            );
         }
     }
 

@@ -801,7 +801,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         let key_ty = self.place_ty(types[0], n)?;
         let key = self.address(AddressBase::Address(entry), &[Step::Field(1)], key_ty, n);
-        self.drop_at(key, types[0], n);
+        self.drop_map_key(key, types[0], n);
         value
     }
     fn map_live_at(&mut self, header: ValueId, entry: MapEntry, n: NodeId) -> Option<AddressId> {

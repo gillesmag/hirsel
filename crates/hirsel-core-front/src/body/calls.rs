@@ -648,7 +648,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if g.path.0.name == "stage" && g.path.is_core("flow.stage") {
             self.flow_stage(args[6], vals[6]);
         }
-        self.clones(f, tys, undetermined, n);
+        self.check_argument_admission(f, tys, undetermined, n);
         if !undetermined
             && g.path.package_is("core", "1")
             && g.path.0.modules == ["core"]

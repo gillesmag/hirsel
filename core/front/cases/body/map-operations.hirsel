@@ -72,6 +72,10 @@ fn growth() -> u64 {
     map.len(m) * 10000 + sum * 100 + last
 }
 
+fn remove_string(mut m: Map[String, u64], key: String) -> Option[u64] noalloc {
+    map.remove(mut m, key)
+}
+
 fn strings() -> u64 {
     let mut m: Map[String, u64] = map.new()
     let mut key: String = string.new()
@@ -79,7 +83,10 @@ fn strings() -> u64 {
     map.insert(mut m, take key, 7)
     map.insert(mut m, "other", 11)
     map.insert(mut m, "route", 9)
-    let removed = option.unwrap(map.remove(mut m, "route"))
+    let removed = option.unwrap(remove_string(mut m, "route"))
+    if remove_string(mut m, "route") != None {
+        return 0
+    }
     let other: u64 = match map.get(m, "other") {
         Some(v) => v,
         None => 0
@@ -165,7 +172,7 @@ fn two_run_keys() -> u64 {
 }
 
 fn promotion_run() -> u64 {
-    let keys: Inline[u64, 129] =[
+    let keys: Inline[u64, 129] = [
         0,
         140883,
         151652,
