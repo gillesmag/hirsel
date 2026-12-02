@@ -854,7 +854,8 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     );
     let list = libraries.join("std/list.hirsel");
     let text = std::fs::read_to_string(&list).unwrap();
-    let head = "pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] {\n";
+    let head =
+        "pub fn find_byte(xs: Bytes, start: u64, end: u64, byte: u8) -> Option[u64] noalloc {\n";
     assert!(text.contains(head), "list.find_byte");
     std::fs::write(
         &list,
