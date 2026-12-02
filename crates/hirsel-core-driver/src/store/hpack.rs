@@ -283,6 +283,67 @@ fn fano_bits(rows: usize) -> u32 {
         .map_or(0, |log| log.saturating_sub(2).min(16))
 }
 
+fn padded(payload: usize) -> u64 {
+    (payload as u64).next_multiple_of(ALIGN)
+}
+
+fn base_bytes(rows: usize) -> u64 {
+    (HEAD + TAIL + LOCAL.len()) as u64 + (4u64 << fano_bits(rows))
+}
+
+fn serialized_bytes(payload: u64, rows: usize, foreign: usize) -> u64 {
+    base_bytes(rows) + payload + rows as u64 * ROW as u64 + foreign as u64 * LOCAL.len() as u64
+}
+
+/// Exact serialized size of distinct entries, including payload padding.
+#[derive(Default)]
+pub(crate) struct Size {
+    payload: u64,
+    rows: usize,
+    foreign: rustc_hash::FxHashSet<[u8; 32]>,
+}
+
+impl Size {
+    pub(crate) fn single(payload: usize, origin: &[u8; 32]) -> u64 {
+        serialized_bytes(padded(payload), 1, usize::from(*origin != LOCAL))
+    }
+
+    /// Account for an insertion or a replacement of an existing row only
+    /// if the resulting pack fits.
+    pub(crate) fn try_add(
+        &mut self,
+        len: usize,
+        origin: [u8; 32],
+        replaced: Option<usize>,
+        limit: u64,
+    ) -> bool {
+        let payload = self.payload - replaced.map_or(0, padded) + padded(len);
+        let rows = self.rows + usize::from(replaced.is_none());
+        let new_origin = origin != LOCAL && !self.foreign.contains(&origin);
+        let foreign = self.foreign.len() + usize::from(new_origin);
+        if serialized_bytes(payload, rows, foreign) > limit {
+            return false;
+        }
+        self.payload = payload;
+        self.rows = rows;
+        if new_origin {
+            self.foreign.insert(origin);
+        }
+        true
+    }
+}
+
+/// Upper bound for merging packs by their file lengths. Remove each
+/// input's fixed sections and its minimum FANO size. The remaining bytes
+/// bound the row count, which bounds the merged FANO size.
+pub(crate) fn merge_size_bound(lengths: impl Iterator<Item = u64>) -> u64 {
+    let data = lengths
+        .map(|len| len.saturating_sub(base_bytes(0)))
+        .fold(0, u64::saturating_add);
+    let rows = usize::try_from(data / ROW as u64).unwrap_or(usize::MAX);
+    data.saturating_add(base_bytes(rows))
+}
+
 fn bucket(name: &[u8; 32], bits: u32) -> usize {
     if bits == 0 {
         0
@@ -516,7 +577,7 @@ pub(crate) fn write<B: AsRef<[u8]>>(
         .encode(&mut index);
         fano[bucket(&entry.name, bits)] += 1;
         out.write_all(bytes)?;
-        let padding = (ALIGN - (u64::from(len) % ALIGN)) % ALIGN;
+        let padding = padded(bytes.len()) - u64::from(len);
         out.write_all(&[0; ALIGN as usize][..padding as usize])?;
         offset += u64::from(len) + padding;
     }

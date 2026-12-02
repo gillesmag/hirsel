@@ -1,4 +1,7 @@
-use super::{ContentHash, PublishRequest, Refusal, caps, refusal, service};
+use super::{
+    Caps, ContentHash, Limit, PublishRequest, Refusal, Service, assert_scratch_empty, caps, grant,
+    parse_digest, real_worker_path, refusal, service, worker,
+};
 
 #[test]
 fn explicit_tool_refusal_is_distinct_from_worker_termination() {
@@ -295,4 +298,128 @@ fn guest_compiles_against_the_pinned_export() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[test]
+fn file_limit_guest_cache_preserves_worker_output_cap() {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let worker_path = real_worker_path();
+    let guest = dir.path().join("guest");
+    std::fs::create_dir(&guest).unwrap();
+    std::fs::write(
+        guest.join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+            name: "fixture.test/guest",
+            version: "1.0.0",
+            min_hirsel: "0.4.4",
+            charge: ChargeV1,
+            sources: [("guest.hirsel", "guest")],
+            dependencies: [],
+        )"#,
+    )
+    .unwrap();
+    let export = "pub fn run(_input: ()) {}\n";
+    std::fs::write(guest.join("guest.hirsel"), export).unwrap();
+    let packed = Command::new(&worker_path)
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .args(["pack", "guest", "--offline", "--output", "guest.hpkg"])
+        .output()
+        .unwrap();
+    assert!(
+        packed.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&packed.stdout),
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let archive = std::fs::read(dir.path().join("guest.hpkg")).unwrap();
+    let mut source = export.to_owned();
+    for n in 0..96 {
+        writeln!(source, "pub fn number_{n}() -> u64 {{ {n} }}").unwrap();
+    }
+
+    let bounds = Caps {
+        cpu_seconds: 30,
+        memory_bytes: 512 << 20,
+        wall_ms: 60_000,
+        input_bytes: 1 << 20,
+        ..caps()
+    };
+    let scratch = dir.path().join("scratch");
+    let compiler = Service::new(worker_path, scratch.clone(), bounds, 1, 0, u64::MAX);
+    let reply = worker::run_module(
+        &compiler,
+        bounds.input_bytes,
+        &AtomicBool::new(false),
+        grant::module::EVALUATE_WORKER,
+        bounds,
+        bounds.diagnostics_bytes,
+        |out| {
+            for value in [
+                bounds.input_bytes,
+                bounds.diagnostics_bytes as u64,
+                1_000_000,
+                1 << 20,
+                0, // The canonical codec writes zero bytes for the unit argument.
+            ] {
+                out.write_all(&value.to_le_bytes())?;
+            }
+            // PACK-14 digest for the closed callable fn(())->().
+            out.write_all(
+                &parse_digest("7e65675fac7845028c17dbfe879187d68ccb2c19df499b4cb91a6bdf507300be")
+                    .unwrap()
+                    .0,
+            )?;
+            for text in ["fn(())->()", "guest", "run"] {
+                out.write_all(&(text.len() as u64).to_le_bytes())?;
+                out.write_all(text.as_bytes())?;
+            }
+            out.write_all(&1u64.to_le_bytes())?;
+            for text in ["guest.hirsel", &source] {
+                out.write_all(&(text.len() as u64).to_le_bytes())?;
+                out.write_all(text.as_bytes())?;
+            }
+            out.write_all(&archive)
+        },
+    )
+    .expect("guest compilation must fit the worker's per-file limit");
+    assert!(
+        reply.status.success(),
+        "{:?}: {:?}\n{}",
+        reply.status,
+        reply.bytes,
+        String::from_utf8_lossy(&reply.diagnostics)
+    );
+    let (tag, steps) = reply.bytes.split_first().unwrap();
+    assert_eq!(*tag, 0);
+    assert!(u64::from_le_bytes(steps.try_into().unwrap()) > 0);
+    assert_scratch_empty(&scratch);
+
+    let oversized = service(
+        dir.path(),
+        "exec /usr/bin/head -c 1000000 /dev/zero > artifact",
+        bounds,
+        1,
+        0,
+    );
+    assert_eq!(
+        worker::run_module(
+            &oversized,
+            0,
+            &AtomicBool::new(false),
+            grant::module::EVALUATE_WORKER,
+            bounds,
+            bounds.diagnostics_bytes,
+            |_| Ok(()),
+        )
+        .err(),
+        Some(Refusal::Limit(Limit::Output))
+    );
+    assert_scratch_empty(&scratch);
 }

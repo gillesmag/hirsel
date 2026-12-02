@@ -8,11 +8,12 @@
 //!
 //! A stamp is the write's time in nanoseconds and 64 random bits, in fixed
 //! width hex, so stamps order packs by age. A process holds what it puts
-//! and commits it as one pack: written under `tmp/` and renamed into the
-//! active generation. It commits early once it holds `HOLD` bytes, so a
-//! build's output never waits in memory whole. A read lists both generations and probes the packs
-//! newest first; an entry found only in the previous generation is copied
-//! forward into the active one at the process's next commit.
+//! and commits packs under `tmp/` before renaming them into the active
+//! generation. It commits early to keep batches within `HOLD` and the
+//! process's file size limit. An entry that cannot fit a pack stays in
+//! memory for the live store. A read lists both generations and probes
+//! packs newest first; an entry found only in the previous generation is
+//! copied forward into the active one at the process's next commit.
 //!
 //! Collection is the copy-forward flip. After a commit, the committer sums
 //! the active generation's allocated bytes. At `G`, half the capacity, it
@@ -25,8 +26,9 @@
 //! Merge bounds the file count. Packs smaller than `F = G/8` sit in size
 //! tiers of ratio `RATIO` from `TIER` up. When four packs in one tier are
 //! adjacent in stamp order, a committer that takes the active generation's
-//! lock without waiting merges them into one pack named for the newest of
-//! them with fresh randomness, renames it in and only then unlinks them.
+//! lock without waiting merges them if the result fits the file size limit.
+//! It names the merged pack for the newest input with fresh randomness,
+//! renames it in and only then unlinks the inputs.
 //!
 //! Nothing is synced. A pack left short, torn or zero-filled by a power
 //! loss fails its checks and is not read; a missing pack is a miss. Either
@@ -52,7 +54,7 @@ const SUFFIX: &str = ".hpack";
 const TMP: &str = "tmp";
 /// A write under `tmp/` older than this was left by a process that died.
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
-/// The most put bytes a process holds before it commits them.
+/// The serialized pack size at which to flush pending entries.
 const HOLD: u64 = 64 << 20;
 
 /// An entry's key: kind and name.
@@ -76,8 +78,12 @@ pub(crate) struct Packs {
     /// Packs of the active and the previous generation, newest first.
     packs: Vec<Listed>,
     pending: FxHashMap<Keyed, Arc<[u8]>>,
-    /// The bytes `pending` holds.
-    held: u64,
+    /// Entries too large for a pack, available to live readers of this store.
+    uncached: FxHashMap<Keyed, Arc<[u8]>>,
+    /// The serialized size of `pending` alone.
+    held: hpack::Size,
+    /// The file limit observed for the current batch.
+    max_pack_bytes: u64,
     /// Entries read from the previous generation, to copy forward.
     forward: FxHashMap<Keyed, hpack::Bytes>,
 }
@@ -91,7 +97,9 @@ impl Packs {
             listed: false,
             packs: Vec::new(),
             pending: FxHashMap::default(),
-            held: 0,
+            uncached: FxHashMap::default(),
+            held: hpack::Size::default(),
+            max_pack_bytes: u64::MAX,
             forward: FxHashMap::default(),
         }
     }
@@ -219,7 +227,8 @@ impl Packs {
     /// The entry `name` of `origin`, put or committed; a miss lists the
     /// packs again to find another process's commits.
     pub(crate) fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
-        if let Some(bytes) = self.pending.get(&(name, origin)) {
+        let key = (name, origin);
+        if let Some(bytes) = self.uncached.get(&key).or_else(|| self.pending.get(&key)) {
             return Ok(Some(Entry::Pending(bytes.clone())));
         }
         if let Some(bytes) = self.lookup(name, origin)? {
@@ -236,6 +245,7 @@ impl Packs {
         let mut names: Vec<[u8; 32]> = self
             .pending
             .keys()
+            .chain(self.uncached.keys())
             .filter(|((k, _), o)| *k == kind && *o == origin)
             .map(|((_, name), _)| *name)
             .collect();
@@ -255,24 +265,85 @@ impl Packs {
     /// Hold `bytes` as the entry `name` of `origin` until the next commit,
     /// in place of any entry of that name: the newest is the one read.
     pub(crate) fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
-        self.held += bytes.len() as u64;
-        if let Some(replaced) = self.pending.insert((name, origin), bytes) {
-            self.held -= replaced.len() as u64;
+        if self.pending.is_empty() {
+            self.max_pack_bytes = max_pack_bytes()?;
         }
-        if self.held >= HOLD {
+        let len = bytes.len();
+        let size = hpack::Size::single(len, &origin);
+        let keyed = (name, origin);
+        if size > self.max_pack_bytes {
+            self.uncached.insert(keyed, bytes);
+            return Ok(());
+        }
+        let replaced = self.pending.get(&keyed).map(|bytes| bytes.len());
+        if !self
+            .held
+            .try_add(len, origin, replaced, HOLD.min(self.max_pack_bytes))
+        {
+            self.commit()?;
+            if !self.held.try_add(len, origin, None, self.max_pack_bytes) {
+                self.uncached.insert(keyed, bytes);
+                return Ok(());
+            }
+        }
+        self.uncached.remove(&keyed);
+        self.pending.insert(keyed, bytes);
+        if size > HOLD {
             self.commit()?;
         }
         Ok(())
     }
 
-    /// Write what was put and what is copied forward as one pack of the
-    /// active generation, then flip or merge when due.
+    /// Write pending entries and entries copied forward into bounded packs.
     pub(crate) fn commit(&mut self) -> io::Result<()> {
         if self.pending.is_empty() && self.forward.is_empty() {
             return Ok(());
         }
-        let tmp = self.root.join(TMP);
-        make_dir(&tmp)?;
+        let limit = max_pack_bytes()?;
+        self.max_pack_bytes = limit;
+        self.listed = false;
+        let pending = self
+            .pending
+            .iter()
+            .map(|(name, bytes)| (*name, Entry::Pending(bytes.clone())));
+        let forward = self.forward.iter().filter_map(|(name, bytes)| {
+            (!self.pending.contains_key(name)).then(|| (*name, Entry::Packed(bytes.clone())))
+        });
+        let mut batch = Vec::new();
+        let mut oversized = Vec::new();
+        let mut size = hpack::Size::default();
+        for (name, bytes) in pending.chain(forward) {
+            if self.uncached.contains_key(&name) {
+                continue;
+            }
+            let origin = name.1;
+            let len = bytes.len();
+            if hpack::Size::single(len, &origin) > limit {
+                if let Entry::Pending(bytes) = bytes {
+                    oversized.push((name, bytes));
+                }
+                continue;
+            }
+            if !size.try_add(len, origin, None, limit) {
+                self.publish(std::mem::take(&mut batch), limit)?;
+                size = hpack::Size::default();
+                assert!(size.try_add(len, origin, None, limit));
+            }
+            batch.push(put(name, bytes));
+        }
+        if !batch.is_empty() {
+            self.publish(batch, limit)?;
+        }
+        self.uncached.extend(oversized);
+        self.pending.clear();
+        self.held = hpack::Size::default();
+        self.forward.clear();
+        Ok(())
+    }
+
+    /// Commit one pack to the active generation and collect or merge when due.
+    fn publish(&self, entries: Vec<Put<Entry>>, max_pack_bytes: u64) -> io::Result<()> {
+        make_dir(&self.root.join(TMP))?;
         let active = match self.generations()?.last() {
             Some(&active) => active,
             None => {
@@ -280,25 +351,13 @@ impl Packs {
                 0
             }
         };
-        let mut entries = Vec::with_capacity(self.pending.len() + self.forward.len());
-        for (name, bytes) in &self.pending {
-            entries.push(put(*name, Entry::Pending(bytes.clone())));
-        }
-        for (name, bytes) in &self.forward {
-            entries.push(put(*name, Entry::Packed(bytes.clone())));
-        }
         let stamp = stamp(SystemTime::now())?;
         self.write(active, &stamp, entries)?;
-        self.pending.clear();
-        self.held = 0;
-        self.forward.clear();
-        self.listed = false;
         if self.allocated(active)? >= self.capacity / 2 {
-            self.flip(active)?;
+            self.flip(active)
         } else {
-            self.merge(active)?;
+            self.merge(active, max_pack_bytes)
         }
-        Ok(())
     }
 
     /// Write `entries` as the pack `stamp` of `generation`. A generation
@@ -338,7 +397,7 @@ impl Packs {
 
     /// Start generation `active + 1` and remove every older one than
     /// `active`. Another process that started it first flipped instead.
-    fn flip(&mut self, active: u64) -> io::Result<()> {
+    fn flip(&self, active: u64) -> io::Result<()> {
         match fs::DirBuilder::new()
             .mode(0o700)
             .create(self.generation(active + 1))
@@ -370,14 +429,15 @@ impl Packs {
                 };
             }
         }
-        self.listed = false;
         Ok(())
     }
 
     /// Merge adjacent packs of one tier of `generation` while four are,
     /// under its lock, taken without waiting.
-    fn merge(&mut self, generation: u64) -> io::Result<()> {
-        let directory = File::open(self.generation(generation))?;
+    fn merge(&self, generation: u64, max_pack_bytes: u64) -> io::Result<()> {
+        let Some(directory) = present(File::open(self.generation(generation)))? else {
+            return Ok(());
+        };
         if let Err(error) = directory.try_lock() {
             return match error {
                 fs::TryLockError::WouldBlock => Ok(()),
@@ -398,7 +458,12 @@ impl Packs {
                 .collect::<Vec<_>>();
             let Some(end) = (MERGE..=tiers.len()).rev().find(|&end| {
                 let run = &tiers[end - MERGE..end];
-                run[0].is_some() && run.iter().all(|t| *t == run[0])
+                run[0].is_some()
+                    && run.iter().all(|t| *t == run[0])
+                    && (max_pack_bytes == u64::MAX
+                        || hpack::merge_size_bound(
+                            sized[end - MERGE..end].iter().map(|(_, len)| *len),
+                        ) <= max_pack_bytes)
             }) else {
                 return Ok(());
             };
@@ -439,6 +504,22 @@ impl Packs {
             }
         }
     }
+}
+
+fn max_pack_bytes() -> io::Result<u64> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit receives a valid output pointer and a supported resource.
+    if unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(if limit.rlim_cur == libc::RLIM_INFINITY {
+        u64::MAX
+    } else {
+        limit.rlim_cur.saturating_sub(1)
+    })
 }
 
 /// An entry's bytes: held until the next commit, or in a pack.
@@ -621,6 +702,152 @@ mod tests {
         packs
             .put(*name, hpack::LOCAL, Arc::from(bytes.as_slice()))
             .unwrap();
+    }
+
+    #[test]
+    fn file_limit_bounds_flush_copy_forward_and_merge() {
+        use std::os::unix::process::CommandExt;
+        use std::process::Command;
+
+        const CHILD_ROOT: &str = "HIRSEL_PACK_FILE_LIMIT_TEST_ROOT";
+        const LIMIT: u64 = 1021;
+        let Some(root) = std::env::var_os(CHILD_ROOT).map(PathBuf::from) else {
+            let dir = tempfile::tempdir().unwrap();
+            let module = module_path!().split_once("::").unwrap().1;
+            let test = format!("{module}::file_limit_bounds_flush_copy_forward_and_merge");
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", &test]).env(CHILD_ROOT, dir.path());
+            // SAFETY: setrlimit is async-signal-safe and changes only the child.
+            unsafe {
+                child.pre_exec(|| {
+                    for (resource, bytes) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_FSIZE, LIMIT)] {
+                        let limit = libc::rlimit {
+                            rlim_cur: bytes,
+                            rlim_max: bytes,
+                        };
+                        if libc::setrlimit(resource, &limit) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            let output = child.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{}\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let key = Key::of(&[7; 32]);
+        let mut writer = Packs::new(root.clone(), key.clone(), CAPACITY);
+        let entries: Vec<_> = (0..11).map(|at| sample(0, at, 250)).collect();
+        for entry in &entries {
+            put(&mut writer, entry);
+        }
+        assert!(writer.stamps(0).unwrap().len() >= MERGE, "puts flush early");
+        writer.commit().unwrap();
+        // A 752-byte payload makes a 1020-byte pack. One more byte needs
+        // eight more bytes on disk because the payload is padded.
+        let exact = sample(1, 0, 752);
+        let oversized = sample(1, 1, 753);
+        put(&mut writer, &exact);
+        put(&mut writer, &oversized);
+        writer.commit().unwrap();
+        assert_eq!(read(&mut writer, oversized.0).as_ref(), Some(&oversized.1));
+
+        let check_packs = |packs: &Packs, generation| {
+            let stamps = packs.stamps(generation).unwrap();
+            assert!(stamps.len() >= MERGE, "{stamps:?}");
+            for stamp in stamps {
+                let len = fs::metadata(packs.path(generation, &stamp)).unwrap().len();
+                assert!(len < LIMIT, "{len} bytes");
+            }
+        };
+        check_packs(&writer, 0);
+        let mut reader = Packs::new(root.clone(), key.clone(), CAPACITY);
+        assert_eq!(read(&mut reader, oversized.0), None);
+        for (name, bytes) in entries.iter().chain(std::iter::once(&exact)) {
+            assert_eq!(read(&mut reader, *name).as_ref(), Some(bytes));
+        }
+
+        writer.flip(0).unwrap();
+        let seed = sample(2, 0, 1);
+        put(&mut writer, &seed);
+        writer.commit().unwrap();
+        let mut copier = Packs::new(root.clone(), key.clone(), CAPACITY);
+        for (name, bytes) in entries.iter().chain(std::iter::once(&exact)) {
+            assert_eq!(read(&mut copier, *name).as_ref(), Some(bytes));
+        }
+        let fresh = sample(2, 1, 250);
+        put(&mut copier, &fresh);
+        copier.commit().unwrap();
+        check_packs(&copier, 1);
+        fs::remove_dir_all(copier.generation(0)).unwrap();
+        let mut reader = Packs::new(root.clone(), key.clone(), CAPACITY);
+        for (name, bytes) in entries.iter().chain([&exact, &fresh, &seed]) {
+            assert_eq!(read(&mut reader, *name).as_ref(), Some(bytes));
+        }
+
+        let small_root = root.join("small");
+        let mut small = Packs::new(small_root.clone(), key.clone(), CAPACITY);
+        let entries: Vec<_> = (0..MERGE as u64).map(|at| sample(0, at, 1)).collect();
+        for entry in &entries {
+            put(&mut small, entry);
+            small.commit().unwrap();
+        }
+        let stamps = small.stamps(0).unwrap();
+        assert_eq!(stamps.len(), 1, "four small packs can merge");
+        assert!(fs::metadata(small.path(0, &stamps[0])).unwrap().len() < LIMIT);
+        let mut reader = Packs::new(small_root, key, CAPACITY);
+        for (name, bytes) in entries {
+            assert_eq!(read(&mut reader, name), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn file_limit_size_checks_match_pack_layout() {
+        let key = Key::of(&[8; 32]);
+        let mut rows: Vec<_> = (0..34)
+            .map(|at| (sample(0, at, at as usize % 9), [at as u8 % 3; 32]))
+            .collect();
+        let write_size = |rows: &[((Name, Vec<u8>), [u8; 32])]| {
+            let entries = rows
+                .iter()
+                .map(|((name, bytes), origin)| Put {
+                    kind: name.0,
+                    name: name.1,
+                    origin: *origin,
+                    bytes,
+                })
+                .collect();
+            let mut file = tempfile::tempfile().unwrap();
+            hpack::write(&mut file, &key, entries).unwrap();
+            file.metadata().unwrap().len()
+        };
+        let mut measured = hpack::Size::default();
+        for (at, ((_, bytes), origin)) in rows.iter().enumerate() {
+            let len = write_size(&rows[..=at]);
+            assert_eq!(
+                hpack::Size::single(bytes.len(), origin),
+                write_size(&rows[at..=at]),
+            );
+            assert!(!measured.try_add(bytes.len(), *origin, None, len - 1));
+            assert!(measured.try_add(bytes.len(), *origin, None, len));
+        }
+        let (first, rest) = rows.split_at(31);
+        let lengths = std::iter::once(write_size(first)).chain(rest.chunks(1).map(write_size));
+        let bound = hpack::merge_size_bound(lengths);
+        assert!(bound >= write_size(&rows), "merged FANO grows at 32 rows");
+
+        let old_len = rows[0].0.1.len();
+        rows[0].0.1 = vec![0; 9];
+        let len = write_size(&rows);
+        assert!(!measured.try_add(9, rows[0].1, Some(old_len), len - 1));
+        assert!(measured.try_add(9, rows[0].1, Some(old_len), len));
     }
 
     /// Commits of varied sizes, each by a fresh process, with a hot set read
