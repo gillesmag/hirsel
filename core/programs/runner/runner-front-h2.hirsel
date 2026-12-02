@@ -109,7 +109,6 @@ pub type H2FrontConfig: key + send {
     read_chunk: u64,
     out_max: u64,
     inbox_cap: u64,
-    io_bytes: u64,
     grace_ms: u64,
 }
 
@@ -117,7 +116,10 @@ const H2_DEFAULT_STREAMS_MAX: u64 = 32u64
 
 const H2_STREAM_OUT_MAX: u64 = 65536u64
 
-const H2_MIN_DRIVER_BYTES: u64 = 524288u64
+// Keep the driver's active-stream allowance separate from its nested I/O reservations.
+const H2_DRIVER_WORK_BYTES: u64 = 409600u64
+
+const H2_READ_PERMITS: u64 = 2u64
 
 const H2_TICK_NS: u64 = 1000000000u64
 
@@ -135,8 +137,16 @@ pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig {
     }
     H2FrontConfig(max_concurrent_streams: cap, initial_window_size: 65535u64,
         connection_window: 262144u64, max_header_list_size: 16384u64, header_block_max: 16384u64,
-        read_chunk: 8192u64, out_max: 65536u64, inbox_cap: 64u64, io_bytes: 49152u64,
-        grace_ms: 1000u64)
+        read_chunk: 8192u64, out_max: 65536u64, inbox_cap: 64u64, grace_ms: 1000u64)
+}
+
+fn h2_reader_bytes(cfg: H2FrontConfig) -> u64 {
+    // The driver drops a chunk before returning its permit to the reader.
+    H2_READ_PERMITS * cfg.read_chunk
+}
+
+fn h2_driver_bytes(cfg: H2FrontConfig) -> u64 {
+    H2_DRIVER_WORK_BYTES + h2_reader_bytes(cfg)
 }
 
 /// The `h2.engine` limits for `cfg`: server-only (`local_streams_max = 0`).
@@ -214,6 +224,14 @@ fn h2_read_loop(take job: H2ReadJob) waits {
     let H2ReadJob(reader: take source, chunk, inbox: take inbox, permits: take permits) = take job
     let mut input = take source
     while let Ok(()) = channel.receive(permits) {
+        match host.recv_ready(mut input, Never) {
+            Ok(()) => (),
+            Error(Aborted) => return,
+            Error(e) => {
+                let _ = channel.send(inbox, H2ReadFailed(e))
+                return
+            },
+        }
         let mut data: Bytes = list.with_capacity(chunk)
         match host.recv_bounded(mut input, mut data, chunk, Never) {
             Ok(0u64) => {
@@ -1324,22 +1342,24 @@ fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
     }
     let (inbox_tx, inbox_rx): (Sender[H2FrontInbox], Receiver[H2FrontInbox]) = channel.new(
         cfg.inbox_cap)
-    let (read_permit_tx, read_permit_rx): (Sender[()], Receiver[()]) = channel.new(2u64)
-    let _ = channel.try_send(read_permit_tx, ())
-    let _ = channel.try_send(read_permit_tx, ())
+    let (read_permit_tx, read_permit_rx): (Sender[()], Receiver[()]) = channel.new(H2_READ_PERMITS)
+    for _ in 0u64 .. H2_READ_PERMITS {
+        let _ = channel.try_send(read_permit_tx, ())
+    }
     let (writer_tx, writer_rx): (Sender[H2WritePacket], Receiver[H2WritePacket]) = channel.new(1u64)
-    let Ok(take reader_task) = task.try_spawn(tasks, bytes cfg.io_bytes, H2ReadJob(reader: take r,
-        chunk: cfg.read_chunk, inbox: channel.sender(inbox_tx), permits: take read_permit_rx),
-        h2_read_loop) else {
+    let Ok(take reader_task) = task.try_spawn(tasks, bytes h2_reader_bytes(cfg), H2ReadJob(
+        reader: take r, chunk: cfg.read_chunk, inbox: channel.sender(inbox_tx),
+        permits: take read_permit_rx), h2_read_loop) else {
         return
     }
-    let Ok(take writer_task) = task.try_spawn(tasks, bytes cfg.io_bytes, H2WriteJob(writer: take w,
+    // Outbound packets retain the driver's charge. The stop forwarder only moves a deadline.
+    let Ok(take writer_task) = task.try_spawn(tasks, bytes 0u64, H2WriteJob(writer: take w,
         inbox: channel.sender(inbox_tx), packets: take writer_rx), h2_write_loop) else {
         let _ = task.cancel_join(take reader_task)
         return
     }
     let stop_task: Option[Task[()]] = match take stop {
-        Some(take rx) => match task.try_spawn(tasks, bytes 16384u64, (take rx, channel.sender(
+        Some(take rx) => match task.try_spawn(tasks, bytes 0u64, (take rx, channel.sender(
             inbox_tx)), h2_forward_stop) {
             Ok(take t) => Some(take t),
             Error(_) => None,

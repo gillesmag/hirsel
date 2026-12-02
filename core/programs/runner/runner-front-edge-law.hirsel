@@ -4,6 +4,10 @@ const EDGE_LAW_BUDGET_180M: u64 = 188743680u64
 
 const EDGE_LAW_IDLE_LIMIT: u64 = 16384u64
 
+const EDGE_LAW_H2_CONNECTIONS: u64 = 10000u64
+
+const EDGE_LAW_H2_GROUP_BYTES: u64 = 4270000000u64
+
 fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     let mut raw: Bytes = list.with_capacity(32u64)
     host.random(r, mut raw)
@@ -159,6 +163,93 @@ fn edge_law_dial_alpn(n: Net, addr: Addr, roots: Bytes, protocol: String) -> Opt
         Ok((take r, take w, _)) => Some((take r, take w)),
         Error(_) => None,
     }
+}
+
+fn edge_law_h2_ping(mut r: ReadHalf, mut w: WriteHalf, payload: Bytes) -> bool waits {
+    if !edge_law_send_all(mut w, h2_law_raw_frame(6u8, 0u8, 0u32, payload), Never) {
+        return false
+    }
+    while let Ok(f) = h2_law_read_frame(mut r, Never) {
+        if f.kind == 6u8 {
+            return f.flags == 1u8 && f.stream == 0u32 && f.payload == payload
+        }
+    }
+    false
+}
+
+fn edge_law_h2_settings(mut r: ReadHalf, mut w: WriteHalf, preface: Bytes) -> bool waits {
+    if !edge_law_send_all(mut w, preface, Never) {
+        return false
+    }
+    let Ok(f) = h2_law_read_frame(mut r, Never) else {
+        return false
+    }
+    f.kind == 4u8 && f.flags == 0u8 && f.stream == 0u32 && edge_law_send_all(mut w,
+        h2_law_raw_frame(4u8, 1u8, 0u32, b""), Never)
+}
+
+// Hold 10,000 live handoffs in the serving FrontGroup, past TLS and SETTINGS.
+// The old 512 KiB driver reservation exhausts the group's grant before this many peers.
+@test
+fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), u64] waits {
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 256u64, 134217728u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let (take front, take place) = local_front_link()
+    let (take _place_in, take place_out) = split_front_link(take place)
+    let mut place_output = take place_out
+    let routes: List[(String, String)] = list.new()
+    let _ = write_front_frame(mut place_output, option.unwrap(encode_front_output(Routes(
+        take routes))), 16384u64)
+    let (take control, take commands) = front_group_control(64u64)
+    let group = task.spawn(tasks, bytes EDGE_LAW_H2_GROUP_BYTES, (take front, take commands, tasks,
+        clock), fn(take job) -> Result[(), NetError] waits {
+        let (take link, take inbox, t, c) = take job
+        let mut cfg = std.http.defaults()
+        cfg.sockets_max = EDGE_LAW_H2_CONNECTIONS
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 131072u64, writer_bytes: 65536u64, scratch: 65536u64),
+            Some(take inbox), None)
+    })
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
+    let dispatch_task = task.spawn(tasks, bytes 16384u64, H2EdgeDispatchJob(arrivals: take arrivals,
+        control: take control), h2_edge_dispatch_loop)
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 128u16))
+    let (_stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let limits = EdgeLimits(connections_max: EDGE_LAW_H2_CONNECTIONS, handshakes_max: 64u64)
+    let server = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(listener: take listener, edge: take e, directory: share_directory(
+        directory), handoff: take handoff, limits, stop: Some(take stop_rx), n, r, clock, tasks),
+        run_edge_law_https)
+    let mut preface: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut preface, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
+    let mut clients: List[(ReadHalf, WriteHalf)] = list.with_capacity(EDGE_LAW_H2_CONNECTIONS)
+    for i in 0u64 .. EDGE_LAW_H2_CONNECTIONS {
+        let Some((take read_half, take write_half)) = edge_law_dial_alpn(n, addr, roots,
+            "h2") else {
+            return Error(10000u64 + i)
+        }
+        let mut reader = take read_half
+        let mut writer = take write_half
+        if !edge_law_h2_settings(mut reader, mut writer, preface) || !edge_law_h2_ping(mut reader,
+            mut writer, b"open-h2!") {
+            return Error(20000u64 + i)
+        }
+        list.push(mut clients, (take reader, take writer))
+    }
+    let (take read_half, take write_half) = std.list.swap_remove(mut clients, 0u64)
+    let mut reader = take read_half
+    let mut writer = take write_half
+    if !edge_law_h2_ping(mut reader, mut writer, b"idle-h2!") {
+        return Error(30000u64)
+    }
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take dispatch_task)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+    Ok(())
 }
 
 fn edge_law_answer_one(take arrival: EdgeArrival, take release: Option[Receiver[()]],

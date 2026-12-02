@@ -808,8 +808,7 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
     let id = group.last_connection
     let cap = order.min(group.cfg.sockets_max, H2_DEFAULT_STREAMS_MAX)
     let h2_cfg = h2_front_defaults(cap)
-    let budget = order.max(group.limits.reader_bytes + group.limits.writer_bytes,
-        H2_MIN_DRIVER_BYTES)
+    let budget = h2_driver_bytes(h2_cfg)
     let job = H2ConnectionJob(id, reader: take reader, writer: take writer, peer, accepted,
         cfg: h2_cfg, group_events: channel.sender(group.events), routing: share_front_routing(
         group.routing), clock: group.clock, tasks: group.tasks, stop: take stop)
