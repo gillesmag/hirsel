@@ -101,6 +101,15 @@ pub unsafe extern "C" fn hirsel_core_test_probe_admission(
     true
 }
 
+/// Launch a generated fixture that spawns language units on the real worker pool.
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_test_launch_units(run: extern "C" fn() -> i32) -> i32 {
+    hirsel_rt_kernel::units::launch(1, 2, 0, 2, &|| {
+        u8::try_from(run()).expect("fixture exit status")
+    })
+    .into()
+}
+
 /// Execute native fixtures on the real cooperative root and child stacks.
 /// # Safety
 /// The context, body, argument and result storage stay pinned through completion.

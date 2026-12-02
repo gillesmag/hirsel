@@ -1,3 +1,5 @@
+#[path = "../../../hirsel-llvm/tests/support/fixture_entry.rs"]
+mod fixture_entry;
 trait NativeInput {
     fn module(&self) -> &c::Module;
     fn object(&self, optimize: bool, debug: bool, observing: bool) -> Vec<u8>;
@@ -189,27 +191,20 @@ fn execute_cases_with_bindings(
             .is_some_and(|fields| fields.iter().any(|f| has_hostfile(&f.ty)))
     });
     let scheduled = !host_files
-        && module
-            .functions
-            .iter()
-            .filter_map(|f| f.body.as_ref())
-            .any(|body| {
-                body.calls.iter().any(|call| {
-                    matches!(
-                        call.callee,
-                        Callee::Runtime(
-                            RtOp::Spawn { .. }
-                                | RtOp::Join { .. }
-                                | RtOp::Cancel
-                                | RtOp::ChannelNew { .. }
-                                | RtOp::ChannelSender
-                                | RtOp::Send { .. }
-                                | RtOp::TrySend { .. }
-                                | RtOp::Receive { .. }
-                        )
-                    )
-                })
-            });
+        && fixture_entry::uses(module, |op| {
+            matches!(
+                op,
+                RtOp::Spawn { .. }
+                    | RtOp::SpawnUnit { .. }
+                    | RtOp::Join { .. }
+                    | RtOp::Cancel
+                    | RtOp::ChannelNew { .. }
+                    | RtOp::ChannelSender
+                    | RtOp::Send { .. }
+                    | RtOp::TrySend { .. }
+                    | RtOp::Receive { .. }
+            )
+        });
     let scratch = NativeArtifacts::new();
     let observing = std::env::var_os("HIRSEL_TEST_CHARGE_OBSERVATION").is_some();
     fs::write(
@@ -299,7 +294,7 @@ static HirselCoreStep wrong_provider(void *s,HirselCoreHostRequest *r,uint64_t t
 static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
 "#);
     } else {
-        source.push_str("#include <sys/resource.h>\nint main(void) {\n");
+        source.push_str("#include <sys/resource.h>\nstatic int run_cases(void) {\n");
     }
     if cases.iter().any(|case| case.report.is_some()) {
         source.push_str(
@@ -579,10 +574,11 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
         }
     }
     if host_files {
-        source.push_str("int main(void) { HirselCoreProvider other={0,file_wait,wrong_provider,file_resume,file_abort,file_deliver}; HirselCoreProcessConfig config={.root_limit=1000000,.provider=&other,.diagnostic=diagnostic};\n");
+        source.push_str("static int run_cases(void) { HirselCoreProvider other={0,file_wait,wrong_provider,file_resume,file_abort,file_deliver}; HirselCoreProcessConfig config={.root_limit=1000000,.provider=&other,.diagnostic=diagnostic};\n");
         source.push_str(&process_calls);
     }
     source.push_str("return 0; }\n");
+    source.push_str(fixture_entry::main(module));
     let actual = link_run_checked(&scratch, &source, matches!(check, NativeCheck::Memcheck));
     // Decode each report independently so a red row cannot hide later rows in
     // this executable. The count words include either results or causes, then

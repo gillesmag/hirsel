@@ -1,3 +1,5 @@
+#[path = "fixture_entry.rs"]
+mod fixture_entry;
 /// The site word of an evaluator anchor under `sites`, 0 for none.
 fn anchor_word(sites: &[u64], anchor: Option<hirsel_core_ir::Anchor>) -> u64 {
     anchor.map_or(0, |a| sites[a.item.index()] + u64::from(a.start))
@@ -274,7 +276,7 @@ static void prepare_files(HirselCoreContext *ctx, uint64_t last) {
 static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; fwrite(s,1,n,stderr); assert(0); }
 "#);
     let mut invocations = String::from(
-        "int main(void){ HirselCoreProcessConfig cfg={.root_limit=UINT64_MAX,.diagnostic=diagnostic,.scheduler={.event=record_event}CONFIGURATION};\n",
+        "static int run_cases(void){ HirselCoreProcessConfig cfg={.root_limit=UINT64_MAX,.diagnostic=diagnostic,.scheduler={.event=record_event}CONFIGURATION};\n",
     ).replace("CONFIGURATION", configuration);
 
     let layouts = hirsel_core_layout::compute(&module.types).unwrap();
@@ -386,6 +388,7 @@ static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; f
     }
     invocations.push_str("return 0;}\n");
     c.push_str(&invocations);
+    c.push_str(fixture_entry::main(module));
     std::fs::write(dir.join("test.c"), c).unwrap();
     let mut compiler = c_linker(target, memcheck);
     for symbol in c_boundary_poison::wraps(bindings) {

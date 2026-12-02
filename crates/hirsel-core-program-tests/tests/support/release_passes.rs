@@ -435,3 +435,16 @@ fn compare_loop_prefixes(inputs: &[(u32, u64, u64)]) {
         }
     }
 }
+
+#[test]
+fn spawned_unit_round_trip_matches_evaluator() {
+    let source =
+        include_str!("../../../../core/front/cases/body/unit-connection-round-trip.hirsel");
+    let (module, names) = hirsel_core_program_tests::SourceProgram::lower(source, Some("main"));
+    let run = source
+        .lines()
+        .find_map(|line| line.strip_prefix("// expect: run "))
+        .unwrap();
+    let case = front_case(&module, &names, run);
+    agree_cases(&module, &[case], false);
+}
