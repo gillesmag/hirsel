@@ -13,6 +13,7 @@ export interface Socket {
     send(data: Uint8Array): void;
     close(code?: number, reason?: string): void;
 }
+export declare function openBrowserSocket(url: string, protocols: string[]): Socket;
 export interface Clock {
     monotonicUs?(): number;
     now(): number;

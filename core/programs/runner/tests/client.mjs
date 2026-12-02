@@ -214,7 +214,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap']) {
+    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap','testing']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -706,6 +706,46 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(await early,refused('Deadline'));
     assert.equal(h.storage.raw.streams[streamKey(sent.stream)].next,sent.p);
     await h.time.advance(60000);assert.equal(h.server.calls.length,4);h.server.check();
+  };
+  tests.delaying_socket_keeps_reply_order_and_deadlines=async()=>{
+    const {delayingSocketForTest}=await import(pathToFileURL(join(runtime.dir,'testing.js')).href);
+    const time=new Time();
+    let socket;
+    const h=await setup(undefined,{clock:time,socket:(...args)=>socket(...args),prepare:server=>{
+      socket=delayingSocketForTest({createSocket:server.socket,clock:time,sendMs:5,receiveMs:data=>{
+        const frame=codec.decode(new Uint8Array(data));
+        return frame.tag==='Batch' && frame.values[4][0].outcome.value[0]!==8 ? 50 : 0;
+      }});
+    }});
+    assert.deepEqual(h.server.sent,[],'the socket holds the outbound Hello');
+    await time.advance(5);
+    assert.equal(h.client.state,'Ready');
+    const resolved=[];
+    const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x,{queue:`q${n}`,deadlineMs:n===9 ? 25 : 100})
+      .then(outcome=>resolved.push([n,outcome])));
+    await settle();
+    assert.deepEqual(h.server.calls,[],'the socket holds outbound calls');
+    await time.advance(15);
+    const sent=h.server.calls.map(({frame})=>frame);
+    assert.deepEqual(sent.map(({arg})=>arg[0]),[7,8,9]);
+    h.server.pauseCredit=true;
+    for(const [index,{stream,p,arg}] of sent.entries())
+      h.server.emit(h.server.sockets[0],batch(BigInt(index+1),[],[{stream,p,outcome:returned(arg[0])}]));
+    await settle();
+    assert.deepEqual(resolved,[],'the second reply cannot overtake the held first reply');
+    await time.advance(10);
+    const deadline=[9,{tag:'LocallyUnknown'}];
+    assert.deepEqual(resolved,[deadline],'the call deadline fires while its reply is held');
+    const late=()=>h.storage.raw.streams[streamKey(sent[2].stream)];
+    assert(late().pending);
+    await time.advance(39);
+    assert.deepEqual(resolved,[deadline]);
+    await time.advance(1);
+    assert.deepEqual(resolved,[deadline,[7,returned(7)],[8,returned(8)]]);
+    await Promise.all(calls);
+    assert.deepEqual(h.events,[returned(9)]);
+    assert.equal(late().next,sent[2].p+1n);
+    h.server.check();
   };
   tests.reconnect_replays_every_lane_once=async()=>{
     const h=await setup();await ready(h);

@@ -7,7 +7,7 @@ export { Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused } fr
 /**
  * @import {Socket} from './browser.js'
  */
-import { afterTurn, listenForBrowserWake } from './browser.js';
+import { afterTurn, listenForBrowserWake, openBrowserSocket } from './browser.js';
 import { copyWant, indexWants } from './bindings.js';
 /**
  * @import {Caller, HttpRequest, Installation, Lease, QueueEdits, StreamId, StreamRecord} from './persistence.js'
@@ -359,13 +359,7 @@ export class Client extends Session {
         let socket;
         // The neutral entry lets a Place on another wire revision answer Close 4405 instead of HTTP 400.
         try {
-            socket = (this.options.socket ?? ((url, protocols) => (/**
-             * @type {Socket}
-             */
-            ((/**
-             * @type {unknown}
-             */
-            (new WebSocket(url, protocols)))))))(this.options.url, [subprotocol, neutralSubprotocol]);
+            socket = (this.options.socket ?? openBrowserSocket)(this.options.url, [subprotocol, neutralSubprotocol]);
         }
         catch {
             void this.apply({ tag: 'Lost', values: [attempt, 1006] });

@@ -8,6 +8,10 @@ export interface Socket {
   onerror: ((event?: unknown) => void) | null;
   send(data: Uint8Array): void; close(code?: number, reason?: string): void;
 }
+export function openBrowserSocket(url: string, protocols: string[]): Socket {
+  return new WebSocket(url, protocols) as unknown as Socket;
+}
+
 export interface Clock {
   monotonicUs?(): number;
   now(): number; random(): number;

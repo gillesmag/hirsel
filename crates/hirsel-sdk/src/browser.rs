@@ -73,6 +73,8 @@ browser_sources!(
     "state.d.ts",
     "subscriptions.js",
     "subscriptions.d.ts",
+    "testing.js",
+    "testing.d.ts",
 );
 pub(super) fn manifest(files: &mut BTreeMap<String, String>) -> Result<(), Error> {
     let inventory = module_manifest(files.keys().map(String::as_str))?;

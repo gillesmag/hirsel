@@ -2,7 +2,7 @@ import {resolveSettings} from './client-api.js';
 import {ClientError, WindowRefused, connectionError, type EventTransport, type Options, type State} from './client-api.js';
 export {Behind, ClientError, StorageVersion, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
-import {afterTurn, listenForBrowserWake, type Socket} from './browser.js';
+import {afterTurn, listenForBrowserWake, openBrowserSocket, type Socket} from './browser.js';
 import {copyWant, indexWants} from './bindings.js';
 import {applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex,
   replaceStream, RECOVERY_VERSION, u64, validCaller, validHttpRequest, type Caller, type HttpRequest, type Installation, type Lease, type QueueEdits, type StreamId, type StreamRecord} from './persistence.js';
@@ -219,7 +219,7 @@ export class Client extends Session implements EventTransport {
   private openSocket(attempt: bigint, epoch: number): void {
     let socket: Socket;
     // The neutral entry lets a Place on another wire revision answer Close 4405 instead of HTTP 400.
-    try { socket = (this.options.socket ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as Socket))(this.options.url, [subprotocol, neutralSubprotocol]); }
+    try { socket = (this.options.socket ?? openBrowserSocket)(this.options.url, [subprotocol, neutralSubprotocol]); }
     catch { void this.apply({tag: 'Lost', values: [attempt, 1006]}); return; }
     this.socket = socket; socket.binaryType = 'arraybuffer';
     socket.onopen = () => { void this.enqueue(() => {

@@ -773,6 +773,18 @@ with a recorder that holds diagnostics, call timings, a bounded recording,
 filtered Observe reads and repro export. A listener that throws never
 interrupts delivery. Its error reaches the host as an uncaught error.
 
+For latency tests, import `delayingSocketForTest` from `@hirsel/client/testing`
+or the standalone `client/testing.js`. Pass the returned factory as `socket`
+to `Client.open` or `openPlace`. It opens the platform WebSocket, or the socket
+returned by the optional `createSocket` factory. `sendMs` and `receiveMs` each
+default to zero. Set either to a nonnegative integer in milliseconds that
+fits a host timer, or to a function that returns one for each outbound byte
+array or inbound payload. An optional `clock` supplies the timer functions.
+Each delay starts when the wrapper receives the frame. Later frames wait
+behind earlier frames in the same direction. A peer close follows any held
+inbound messages. An explicit close discards held frames. Call deadlines run
+independently of these queues.
+
 Browser storage uses strict IndexedDB transactions and generation-scoped Web
 Locks. [Storage records](#storage-records) gives the stores of both drivers. Node storage commits mutations by syncing checksummed WAL frames and
 uses exclusive filesystem claims for its leases. It replays complete frames

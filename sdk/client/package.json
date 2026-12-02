@@ -27,6 +27,10 @@
       "types": "./dist/tap.d.ts",
       "default": "./dist/tap.js"
     },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
     "./signals": {
       "types": "./dist/signals.d.ts",
       "default": "./dist/signals.js"

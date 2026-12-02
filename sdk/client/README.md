@@ -27,6 +27,22 @@ const stop = client.observe(unit => console.log(unit));
 `@hirsel/client/durable/node` for a private local state directory. Processes
 sharing a Node state directory must share a PID namespace.
 
+For latency tests, pass the factory returned by `delayingSocketForTest` as
+the `socket` option of `Client.open` or `openPlace`.
+
+```ts
+import {delayingSocketForTest} from '@hirsel/client/testing';
+
+const socket = delayingSocketForTest({sendMs: 40, receiveMs: 80});
+```
+
+Use `./generated/client/testing.js` with standalone generated bindings.
+Each delay defaults to zero and accepts a fixed number of milliseconds or
+a function of the outbound bytes or inbound payload. The factory uses the
+platform WebSocket by default. Supply `createSocket` for a scripted peer or
+`clock` to control its timers from a test. Frames keep their order in each
+direction, and the client's deadline still runs while the socket holds a reply.
+
 Custom storage drivers hold the installation lock across directory changes and
 implement `patch(scope, streams)` as one atomic update of the supplied lease
 records. Return false if the installation generation or record ownership has
