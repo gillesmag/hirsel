@@ -630,7 +630,7 @@ HTTP serves them directly (without querying the Directory snapshot or emitting
 `Hirsel-Release-Head`) with `Cache-Control: public, max-age=60, must-revalidate`, a deterministic
 quoted SHA-256 build ETag, conditional `If-None-Match` (`304 Not Modified`) handling, and no query
 parameters. Authenticated requests carrying `Authorization` still receive `Cache-Control: no-store`
-without an ETag. `/p/copy.js` follows the same `public, max-age=60, must-revalidate`, build ETag,
+without an ETag. `/p/datastar-rocket.js` and `/p/register.js` follow the same `public, max-age=60, must-revalidate`, build ETag,
 conditional `304`, and query-rejection contract.
 The `scope`, `flags` and `guide` discovery tools return the data each page renders.
 
@@ -680,7 +680,7 @@ failed verification makes the response temporarily unavailable. Failures expire
 after the same interval, so a failed refresh replaces the previous head.
 The read-only command verifies the writer's checkpoint directly.
 Live Directory HTML, JSON, Atom and MCP responses
-(`/`, `/search`, `/p/...` other than `/p/copy.js`, `/s/<scope>`, `/s/<scope>/feed.atom`,
+(`/`, `/search`, `/p/...` other than `/p/datastar-rocket.js` and `/p/register.js`, `/s/<scope>`, `/s/<scope>/feed.atom`,
 `/v1/discovery/...`, `/mcp`) use `Cache-Control: no-store` with no application ETag. Both the
 writer and discovery dispatchers skip queued calls whose request deadline has already expired so
 timed-out clients do not consume origin work. A query that exhausts its read budget returns
@@ -746,12 +746,12 @@ with revalidation. Status checkpoints are not cacheable (`Cache-Control: no-stor
 Tiles, entry bundles and content-addressed evidence use
 [`host.registry.cache_immutable_s`](../operator-settings.md#host-registry-cache-immutable-s).
 For anonymous cacheable GET/HEAD responses with an ETag (mutable checkpoints/heads/hints, tiles,
-synthesized partials, evidence, frames after status check, `/p/copy.js`, `/enroll`, and `/policy`),
+synthesized partials, evidence, frames after status check, `/p/datastar-rocket.js`, `/p/register.js`, `/enroll`, and `/policy`),
 the origin evaluates RFC 9110 `If-None-Match` (weak comparison, tag lists, and `*`) and returns
 `304 Not Modified` with an empty body and matching `ETag` and `Cache-Control` (preserving
 `Cloudflare-CDN-Cache-Control` when present). All canonical static URLs (`/c/<P>.zst`,
 `/e/<digest>`, `/{log,status}/tile/...`, `/{log,status}/checkpoint`, `/{log,status}/heads/<size>`,
-`/versions/<name>`, `/p/copy.js`, `/assets/*`, `/.well-known/hirsel-registry.json`, `/enroll`,
+`/versions/<name>`, `/p/datastar-rocket.js`, `/p/register.js`, `/assets/*`, `/.well-known/hirsel-registry.json`, `/enroll`,
 `/policy`) refuse stray query strings (`400`, `no-store`). The origin checks takedown status on
 every frame read. Frames carry `Cache-Control: public, max-age=0, must-revalidate`, so clients and
 downstream shared caches revalidate every request. With
