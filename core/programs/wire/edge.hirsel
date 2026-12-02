@@ -153,7 +153,8 @@ fn answer_arrivals(take job: Arrivals) waits {
     let Arrivals(arrivals: take arrivals) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
         let runner.EdgeArrival(key: _, protocol: _, reader: take r, writer: take w, peer,
-            accepted: _, stop: _, h2_stop: _, lease: take _lease, prior: _) = take arrival
+            accepted: _, stop: _, h2_stop: _, alt_svc: _, lease: take _lease, prior: _) =
+            take arrival
         let mut reader = take r
         let mut writer = take w
         let mut head: Bytes = list.with_capacity(std.http1.HEAD_MAX)

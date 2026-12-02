@@ -379,7 +379,7 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(binding: None, id: 1u64,
         reader: take srv_r, writer: take srv_w, peer, accepted: host.mono_ns(world.clock),
         cfg: h2_cfg, group_events: channel.sender(control.events), routing: None,
-        clock: world.clock, tasks, stop: None), serve_h2_front_connection)
+        clock: world.clock, tasks, stop: None, alt_svc: None), serve_h2_front_connection)
     let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
     let mut cli_r = take cli_r_init
     let mut cli_w = take cli_w_init
@@ -639,13 +639,13 @@ fn h2_edge_dispatch_loop(take job: H2EdgeDispatchJob) waits {
     let H2EdgeDispatchJob(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
         let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, lease: take lease, prior: take prior, ..) =
-            take arrival
+            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
+            prior: take prior, ..) = take arrival
         let _ = match protocol {
             EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted,
-                take stop, take lease, take prior),
+                take stop, take alt_svc, take lease, take prior),
             EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted,
-                take h2_stop, take lease),
+                take h2_stop, take alt_svc, take lease),
         }
     }
 }
@@ -1691,7 +1691,7 @@ fn front_gzip_law_h2(n: Net, c: Clock, mut place: RouteLawPlace, until: Until, h
         let Some(control) = view place.control else {
             return Error("missing h2 handoff")
         }
-        if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(c), None,
+        if !hand_front_h2_client(control, take srv_r, take srv_w, peer, host.mono_ns(c), None, None,
             None) {
             return Error("h2 handoff refused")
         }

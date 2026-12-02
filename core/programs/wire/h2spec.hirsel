@@ -101,13 +101,13 @@ fn dispatch(take job: Dispatch) waits {
     let Dispatch(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
         let runner.EdgeArrival(protocol, reader: take r, writer: take w, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, lease: take lease, prior: take prior, ..) =
-            take arrival
+            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
+            prior: take prior, ..) = take arrival
         let _ = match protocol {
             EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted,
-                take stop, take lease, take prior),
+                take stop, take alt_svc, take lease, take prior),
             EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted,
-                take h2_stop, take lease),
+                take h2_stop, take alt_svc, take lease),
         }
     }
 }

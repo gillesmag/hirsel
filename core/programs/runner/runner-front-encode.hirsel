@@ -87,6 +87,16 @@ fn front_encoding_omit(mode: FrontEncoding, name: Bytes) -> bool noalloc {
         std.http1.equal_ascii(name, string.as_bytes("transfer-encoding")))
 }
 
+fn front_has_header(raw: Bytes, head: std.http1.Head, wanted: Bytes) -> bool noalloc {
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), wanted) {
+            return true
+        }
+    }
+    false
+}
+
 fn front_encoding_has_vary(raw: Bytes, head: std.http1.Head) -> bool noalloc {
     for i in 0u64 .. head.count {
         let f = head.fields[i]
@@ -161,6 +171,7 @@ type FrontHttp1Head {
     cursor: std.http1.Cursor,
     gzip: Option[bool],
     policy: Option[EdgeResponsePolicy],
+    alt_svc: Option[Bytes],
 }
 
 type FrontHttp1Body {
@@ -174,14 +185,14 @@ type FrontHttp1Encoding =
     | FrontHttp1Gzip(FrontHttp1Body)
     | FrontHttp1Done
 
-fn front_http1_start(gzip: Option[bool], take policy: Option[EdgeResponsePolicy]) ->
-    FrontHttp1Encoding noalloc {
+fn front_http1_start(gzip: Option[bool], take policy: Option[EdgeResponsePolicy],
+    take alt_svc: Option[Bytes]) -> FrontHttp1Encoding noalloc {
     FrontHttp1Start(FrontHttp1Head(raw: list.new(), fields: std.http1.head(),
-        cursor: std.http1.response_cursor(), gzip, policy: take policy))
+        cursor: std.http1.response_cursor(), gzip, policy: take policy, alt_svc: take alt_svc))
 }
 
-fn front_http1_head(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, write: scoped fn(
-    Bytes) -> bool waits) -> bool waits {
+fn front_http1_head(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, alt_svc: Option[Bytes],
+    write: scoped fn(Bytes) -> bool waits) -> bool waits {
     let mut at = 0u64
     for i in 0u64 .. head.count {
         let f = head.fields[i]
@@ -214,8 +225,18 @@ fn front_http1_head(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, write
     if mode == GzipEncoding && !write(b"Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n") {
         return false
     }
-    if !front_encoding_has_vary(raw, head) && !write(b"Vary: Accept-Encoding\r\n") {
+    if mode != Unchanged && !front_encoding_has_vary(raw, head) && !write(
+        b"Vary: Accept-Encoding\r\n") {
         return false
+    }
+    if head.status >= 200u16 {
+        if let Some(val) = alt_svc {
+            if !front_has_header(raw, head, b"alt-svc") {
+                if !write(b"Alt-Svc: ") || !write(val) || !write(b"\r\n") {
+                    return false
+                }
+            }
+        }
     }
     write(list.slice(raw, blank, head.end))
 }
@@ -359,7 +380,7 @@ fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scop
                     None
                 }
                 if let Some(take gzip) = take encoding_slot {
-                    if !front_http1_head(h.raw, h.fields, GzipEncoding, write) {
+                    if !front_http1_head(h.raw, h.fields, GzipEncoding, h.alt_svc, write) {
                         return false
                     }
                     let decoder = std.http.decoder(framing, h.fields, 0xffffffffffffffffu64,
@@ -375,12 +396,20 @@ fn front_http1_transform(mut state: FrontHttp1Encoding, data: Bytes, write: scop
                         None => return false,
                     }
                 } else {
-                    if mode == Unchanged || front_encoding_has_vary(h.raw, h.fields) {
+                    let need_vary = mode != Unchanged && !front_encoding_has_vary(h.raw, h.fields)
+                    let need_alt = status >= 200u16 && match h.alt_svc {
+                        Some(_) => !front_has_header(h.raw, h.fields, b"alt-svc"),
+                        None => false,
+                    }
+                    if !need_vary && !need_alt {
                         if !write(h.raw) {
                             return false
                         }
-                    } else if !front_http1_head(h.raw, h.fields, VaryEncoding, write) || !write(
-                        list.slice(h.raw, body_at, list.len(h.raw))) {
+                    } else if !front_http1_head(h.raw, h.fields, if need_vary {
+                        VaryEncoding
+                    } else {
+                        Unchanged
+                    }, h.alt_svc, write) || !write(list.slice(h.raw, body_at, list.len(h.raw))) {
                         return false
                     }
                     current = FrontHttp1Pass

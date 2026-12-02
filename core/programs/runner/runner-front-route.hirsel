@@ -778,7 +778,7 @@ fn write_reader_leg(take work: WriteLegJob) waits {
         return
     }
     write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, orders: take orders,
-        events: take events, stop: None))
+        events: take events, stop: None, alt_svc: None))
 }
 
 fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool waits {
@@ -1002,11 +1002,67 @@ fn abort_front_h2_leg(mut group: FrontGroup, leg: LegId, stream: u32, take inbox
     }
     match stop_front_client_notify(mut group, id, false) {
         Some((session, Some(take report))) => {
-            map.insert(mut group.draining_work, session, (stream, take inbox))
+            map.insert(mut group.draining_work, session, DrainingH2(stream, take inbox))
             front_send(mut group, out, take report)
         },
         _ => {
             let _ = channel.try_send(inbox, H2WorkDone(stream))
+            true
+        },
+    }
+}
+
+// Admit one HTTP/3 stream leg into this group's Front loop. Refusal reports H3LegClosed
+// immediately so the H3 driver can reply 503 and release its A4 bidi stream credit.
+fn admit_front_h3_leg(mut group: FrontGroup, take leg: H3RouteLeg, out: Sender[FrontIn]) ->
+    bool waits {
+    let H3RouteLeg(id, conn, stream, opening: take opening, inbox: take inbox) = take leg
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
+        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
+        front_leg_connection(group, id)) {
+        let _ = channel.try_send(inbox, H3LegClosed(conn, stream))
+        return true
+    }
+    let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
+        let _ = channel.try_send(inbox, H3LegClosed(conn, stream))
+        return true
+    }
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
+        caller: take caller, ..) = take opening
+    group.last_connection += 1u64
+    let connection = group.last_connection
+    group.last_session += 1u64
+    let session = group.last_session
+    let ready = channel.try_send(inbox, H3ReadOrder(conn, stream, Assigned(session)))
+    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
+        outstanding: 0u64, orders: H3Read(conn, stream, channel.sender(inbox)), writes: H3Write(
+        conn, stream, take inbox), tasks: None, away: None, leg: Some(id), lease: None))
+    map.insert(mut group.sessions, session, connection)
+    map.insert(mut group.legs, id, connection)
+    if let Error(_) = ready {
+        return finish_front_client(mut group, connection, out)
+    }
+    send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
+        uri: take uri, route_key, accepted, trace, caller: take caller), session))
+}
+
+// Abort an active HTTP/3 stream leg (client RESET_STREAM / STOP_SENDING or server reset):
+// tell the Place `Closed(session, Lost)` and hold `inbox` in `draining_work` until the Place
+// releases the session (`Close`, `Reusable`, or `ReleaseExchange`), so A4 QUIC stream credit
+// returns only when handler work actually ends.
+fn abort_front_h3_leg(mut group: FrontGroup, leg: LegId, conn: u32, stream: u64, take inbox: Sender[
+    H3FrontInbox], out: Sender[FrontIn]) -> bool waits {
+    let Some(id) = front_leg_connection(group, leg) else {
+        let _ = channel.try_send(inbox, H3WorkDone(conn, stream))
+        return true
+    }
+    match stop_front_client_notify(mut group, id, false) {
+        Some((session, Some(take report))) => {
+            map.insert(mut group.draining_work, session, DrainingH3(conn, stream, take inbox))
+            front_send(mut group, out, take report)
+        },
+        _ => {
+            let _ = channel.try_send(inbox, H3WorkDone(conn, stream))
             true
         },
     }

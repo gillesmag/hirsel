@@ -1027,11 +1027,11 @@ Store checkpoints leave the published version unchanged and preserve the changes
 
 `PlaceConfig.http: Option[PlaceHttp[G, H, A]]` gives a Place under `runner.operate` app HTTP routes on its own listener. `PlaceHttp` carries the raw route builder, one typed read-only app state `app: A` (`A: shareable + send`, `()` when unused), the managed handler routes, the `std.http.Config` limits, the relay bounds and the HTTP byte allowances. `PlaceHttp.app` is wrapped once in `Arc[A]` when the HTTP server starts and shared read-only across every connection; raw route handlers read it through `runner.http_app(conn) -> View[A] in conn`. The Front keeps one route table for the Place: its Wire routes first (the upgrade at `/hirsel`, the status route and the site), then the app routes the Place publishes once its head has built the router, and under a launcher the `/place/<key>/` routes of other Places ([Place routes](../../../docs/spec/launch.md)). One listener and one Front stream serve all of them, so a page on one origin posts to an app route and upgrades the Wire of the same Place. The app router runs the Place's generated bindings and binds with the Place's bind mint, as the Wire does. App sockets are counted by `http.sockets_max` beside `max_sessions`, and the Front's byte reserve is funded for both. Generated routes check credentials with `PlaceConfig.wire` and take their bind and keyed-claim grants from `PlaceConfig.grants`; HTTP-admitted triggers run under `PlaceConfig.triggers` with the attempt mint. A stop closes app admission and drains app exchanges within the shorter of `http.drain_ms` and the Place's grace. There is no other operate entry for HTTP.
 
-The Front negotiates gzip on dynamic HTTP/1.1 and HTTP/2 replies from the origin's own
+The Front negotiates gzip on dynamic HTTP/1.1, HTTP/2 and HTTP/3 replies from the origin's own
 Place or a Place reached by key. Eligibility, validators and framing follow
 [HTTP B-14](../../../docs/spec/http.md#b-14-dynamic-reply-content-coding). The writer
 holds one compact DEFLATE encoder and a bounded output buffer per active compressed
-reply. HTTP/2 admits at most one encoder per connection. If its slot is occupied or the
+reply. HTTP/2 and HTTP/3 admit at most one encoder per connection. If its slot is occupied or the
 encoder cannot fit the connection's remaining grant, the Front sends identity with
 `Vary: Accept-Encoding`. The arrival and write budgets cover the existing connection
 tasks. Compression reads bounded body fragments and leaves SSE events on their

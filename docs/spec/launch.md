@@ -3789,6 +3789,14 @@ ingress does this:
 5. A name with no entry in the certificate set is declined by dropping the `Hello`, which
    sends `unrecognized_name`. The ingress starts no order for it.
 
+When the UDP 443 socket is present alongside TCP 443, the ingress also serves HTTP/3 over
+QUIC v1 ([HTTP B-15](http.md#b-15-edge-front-http3-alt-svc-priorities-and-goaway-drain))
+from the same `std.https` certificate set and edge routes table: only `Http` routes are
+served over QUIC, keys stay confined to `tls_serve`, `Alt-Svc: h3` is advertised on TCP
+443 responses only while HTTP/3 is active, RFC 9218 `PRIORITY_UPDATE` schedules QUIC
+streams, A4 stream credit returns only on handler release, and `Stop(D)` drains HTTP/3
+through two-phase RFC 9114 §5.2 `GOAWAY` alongside TCP 443 and port 80.
+
 *Not reversible without a new section:* the PROXY v2 header is the ingress contract for
 every non-HTTP stream, and the ingress Execution is where public TLS ends.
 

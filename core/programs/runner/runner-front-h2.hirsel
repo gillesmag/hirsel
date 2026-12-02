@@ -199,6 +199,7 @@ type H2ConnectionJob: send {
     clock: Clock,
     tasks: Tasks,
     stop: Option[Receiver[u64]],
+    alt_svc: Option[EdgeAltSvc],
 }
 
 // ---------------------------------------------------------------------------------------
@@ -436,14 +437,19 @@ fn h2_is_sensitive_response_header(lower_name: Bytes) -> bool noalloc {
 }
 
 // Convert a parsed HTTP/1.1 response head into RFC 9113 HPACK fields.
-fn h2_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding) -> Result[
-    h2.hpack.Fields, Capacity] {
+fn h2_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding, alt_svc: Option[
+    Bytes]) -> Result[h2.hpack.Fields, Capacity] {
     let extra = if mode == Unchanged {
         0u64
     } else {
         1u64
     }
-    let mut fields = h2.hpack.fields(head.end + 64u64, head.count + 2u64 + extra)?
+    let alt_extra = if head.status >= 200u16 && !none(alt_svc) {
+        1u64
+    } else {
+        0u64
+    }
+    let mut fields = h2.hpack.fields(head.end + 128u64, head.count + 2u64 + extra + alt_extra)?
     let mut status_bytes: Bytes = list.with_capacity(4u64)
     h2_append_u16_decimal(mut status_bytes, head.status)
     h2.hpack.push(mut fields, b":status", status_bytes, false)
@@ -474,6 +480,13 @@ fn h2_response_fields(raw: Bytes, head: std.http1.Head, mode: FrontEncoding) -> 
     }
     if mode != Unchanged && !front_encoding_has_vary(raw, head) {
         h2.hpack.push(mut fields, b"vary", b"Accept-Encoding", false)
+    }
+    if head.status >= 200u16 {
+        if let Some(val) = alt_svc {
+            if !front_has_header(raw, head, b"alt-svc") {
+                h2.hpack.push(mut fields, b"alt-svc", val, false)
+            }
+        }
     }
     Ok(take fields)
 }
@@ -562,6 +575,7 @@ type H2FrontMachine {
     tick_at: u64,
     settings_at: u64,
     stop_phase: H2StopPhase,
+    alt_svc: Option[EdgeAltSvc],
     eof: bool,
 }
 
@@ -999,7 +1013,8 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                     return false
                 }
                 if status < 200u16 {
-                    let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, Unchanged) else {
+                    let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, Unchanged,
+                        None) else {
                         return false
                     }
                     if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, false,
@@ -1037,7 +1052,8 @@ fn h2_consume_place_response(mut m: H2FrontMachine, mut s: H2Stream, data: Bytes
                         mode = VaryEncoding
                     }
                 }
-                let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, mode) else {
+                let alt = edge_alt_svc_value(m.alt_svc)
+                let Ok(fields) = h2_response_fields(s.resp_buf, s.resp_head, mode, alt) else {
                     return false
                 }
                 if let Error(_) = h2.engine.send_headers(mut m.c, s.id, fields, empty_body,
@@ -1505,7 +1521,7 @@ fn h2_forward_stop(take job: (Receiver[u64], Sender[H2FrontInbox])) waits {
 fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
     let H2ConnectionJob(binding: take binding, id: conn_id, reader: take r, writer: take w, peer,
         accepted: _, cfg, group_events: take group_events, routing: take routing, clock, tasks,
-        stop: take stop) = take job
+        stop: take stop, alt_svc: take alt_svc) = take job
     let limits = h2_front_limits(cfg)
     let Ok(take conn_engine) = h2.engine.new(Server, limits) else {
         return
@@ -1543,7 +1559,7 @@ fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
         routing: take routing, inbox: channel.sender(inbox_tx), read_permits: take read_permit_tx,
         clock, tasks, tick_at: int.saturating_add(start_ns, H2_TICK_NS),
         settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
-        eof: false)
+        alt_svc: take alt_svc, eof: false)
     h2.engine.start(mut m.c, mut m.out)
     loop {
         h2_pump(mut m)

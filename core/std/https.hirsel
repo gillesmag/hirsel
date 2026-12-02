@@ -32,10 +32,15 @@ pub type Row: send {
     not_after_ns: u64
 }
 
+type CertificateSet: shareable + send {
+    version: u64,
+    items: List[Certificate]
+}
+
 /// A server's certificate set, read at each handshake. A handshake keeps the
 /// set it read, so publishing a new one never disturbs a handshake in flight.
 pub opaque type Server: send {
-    set: Latest[List[Certificate]],
+    set: Latest[CertificateSet],
     keys: List[Secret],
     keks: List[Kek],
     fallback: bool
@@ -73,8 +78,8 @@ pub fn server(take identities: List[Identity]) -> Option[Server] {
             held)))
         list.push(mut keys, take key)
     }
-    Some(Server(set: latest.new(arc.new(take certificates)), keys: take keys, keks: list.new(),
-        fallback: true))
+    Some(Server(set: latest.new(arc.new(CertificateSet(version: 1, items: take certificates))),
+        keys: take keys, keks: list.new(), fallback: true))
 }
 
 /// An edge server: it starts with no certificates, holds the edge KEK of each
@@ -82,7 +87,8 @@ pub fn server(take identities: List[Identity]) -> Option[Server] {
 /// whose server name no certificate holds.
 pub fn edge(take keks: List[Kek]) -> Server {
     let empty: List[Certificate] = list.new()
-    Server(set: latest.new(arc.new(take empty)), keys: list.new(), keks: take keks, fallback: false)
+    Server(set: latest.new(arc.new(CertificateSet(version: 0, items: take empty))),
+        keys: list.new(), keks: take keks, fallback: false)
 }
 
 /// Another holder of the same certificate set, for one connection or task.
@@ -186,7 +192,8 @@ fn kek_of(s: Server, generation: u32) -> Option[u64] noalloc {
 /// declines it with unrecognized_name, and gives Tls(Name).
 pub fn accept(take hello: tls.Hello, s: Server, alpn: List[String], until: Until) -> Result[(
     ReadHalf, WriteHalf, Option[u64]), NetError] waits {
-    let set = latest.read(s.set)
+    let snapshot = latest.read(s.set)
+    let set = view snapshot.items
     let index = match chosen(s, set, tls.server_name(hello)) {
         Some(i) => i,
         None => return Error(Tls(Name)),
@@ -305,12 +312,12 @@ pub fn install(s: Server, take row: Row, r: Random, now_ns: u64) -> Result[(), r
     let Candidate(name: take proven, chain: take served, key_wrap: take wrapped,
         kek_gen: generation) = rotate.admit(take candidate, proof, not_after_ns, now_ns)?
     let current = latest.read(s.set)
-    let mut next = without(current, proven)
+    let mut next = without(current.items, proven)
     let mut names: List[String] = list.with_capacity(1)
     list.push(mut names, take proven)
     list.push(mut next, Certificate(names: take names, chain: take served, key: Wrapped(generation,
         take wrapped)))
-    latest.publish(s.set, arc.new(take next))
+    latest.publish(s.set, arc.new(CertificateSet(version: current.version + 1, items: take next)))
     Ok(())
 }
 
@@ -340,13 +347,44 @@ fn listed(set: List[Certificate]) -> List[String] {
 /// The names the current set answers, in its order, for the host's status.
 pub fn serving_names(s: Server) -> List[String] {
     let current = latest.read(s.set)
-    listed(current)
+    listed(current.items)
+}
+
+/// The current certificate set's monotonic revision, incremented on every install and remove.
+pub fn version(s: Server) -> u64 {
+    latest.read(s.set).version
+}
+
+/// Snapshots the current certificate set into identities whose private keys are confined to
+/// `tls_serve` (sharing held keys and unwrapping edge keys under their KEK). Entries whose
+/// KEK is absent or fail to unwrap are omitted.
+pub fn serving_identities(s: Server) -> List[Identity] {
+    let current = latest.read(s.set)
+    let mut out: List[Identity] = list.with_capacity(list.len(current.items))
+    for cert in current.items {
+        let key_opt: Option[Secret] = match cert.key {
+            Held(k) => Some(secret.share(s.keys[k])),
+            Wrapped(generation, blob) => match kek_of(s, generation) {
+                Some(at) => match secret.unwrap(s.keks[at].key, blob, "tls_serve") {
+                    Ok(take k) => Some(take k),
+                    Error(_) => None,
+                },
+                None => None,
+            },
+        }
+        if let Some(take key) = take key_opt {
+            list.push(mut out, Identity(names: clone(cert.names), chain: clone(cert.chain),
+                key: take key))
+        }
+    }
+    take out
 }
 
 /// Removes the certificate of name, publishing the set without it.
 pub fn remove(s: Server, name: String) {
     let current = latest.read(s.set)
-    latest.publish(s.set, arc.new(without(current, name)))
+    latest.publish(s.set, arc.new(CertificateSet(version: current.version + 1, items: without(
+        current.items, name))))
 }
 
 /// A certificate authority minted inside one run. Its key signs certificates

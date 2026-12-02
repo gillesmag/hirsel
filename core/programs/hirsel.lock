@@ -79,7 +79,7 @@ edges = ["std@1"]
 id = "hirsel.ai/h3@1"
 version = "1.0.0"
 root = "sha256:68e0e187fe9edd24d05ea9a1f47072bdc4f403c57fee6a2f9a195ad491bb81e4"
-source = "via:hirsel.ai/webtransport@1"
+source = "git:https://github.com/hirsel-lang/h3#15c92089c6ce052b0ad4a674e322cf483080f7c7"
 edges = ["hirsel.ai/quic@1", "std@1"]
 
 [[package]]
@@ -274,7 +274,7 @@ edges = ["std@1"]
 id = "runner@1"
 version = "1.0.0"
 source = "member:runner"
-edges = ["hirsel.ai/h2@4", "hirsel.ai/s3@1", "std@1", "store@1"]
+edges = ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"]
 
 [[package]]
 id = "std@1"

@@ -17,8 +17,12 @@ first. A client that sent no name, or an IP literal, gets the first.
 
 `edge(take keks)` is the host's edge set: it starts empty, `install` adds a
 proven certificate row, `remove` drops a name, and `accept` declines a name no
-certificate holds. `wildcard_covers(pattern, name)` says whether a `*.` pattern
-covers a name by exactly one leftmost label, the rule the set chooses by.
+certificate holds. `version(server)` returns the certificate set's monotonic
+revision (incremented on every `install` and `remove`), and `serving_identities(server)`
+snapshots the installed certificates with each key confined to `tls_serve` for
+transports such as QUIC / HTTP/3 that select SNI identities dynamically.
+`wildcard_covers(pattern, name)` says whether a `*.` pattern covers a name by
+exactly one leftmost label, the rule the set chooses by.
 
 `run_ca(random, common_name, not_before, not_after)` mints a P-256 key that
 signs only and a self-signed CA certificate for it. `issue(mut ca, random,

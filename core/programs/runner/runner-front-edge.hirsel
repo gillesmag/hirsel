@@ -138,11 +138,67 @@ pub type EdgeRoute: shareable + send {
     forward: EdgeForward,
 }
 
-/// The edge's certificate set and routes, both read at each connection. A connection
-/// keeps what it read, so publishing either never disturbs one in flight.
+type EdgeRoutes: shareable + send {
+    version: u64,
+    items: Arc[List[EdgeRoute]],
+}
+
+/// Live `Alt-Svc` advertisement value published while HTTP/3 is active on the edge.
+pub opaque type EdgeAltSvc: send {
+    value: Latest[Option[Bytes]],
+}
+
+/// Share a handle to the edge's live `Alt-Svc` value.
+pub fn share_edge_alt_svc(s: EdgeAltSvc) -> EdgeAltSvc {
+    EdgeAltSvc(value: latest.handle(s.value))
+}
+
+fn share_opt_edge_alt_svc(s: Option[EdgeAltSvc]) -> Option[EdgeAltSvc] {
+    match s {
+        Some(held) => Some(share_edge_alt_svc(held)),
+        None => None,
+    }
+}
+
+/// Read the current `Alt-Svc` header value (`Some(...)` iff HTTP/3 is active on the edge).
+pub fn edge_alt_svc_value(s: Option[EdgeAltSvc]) -> Option[Bytes] {
+    match s {
+        Some(held) => clone(latest.read(held.value)),
+        None => None,
+    }
+}
+
+/// Format an RFC 7838 `Alt-Svc` value advertising HTTP/3 on UDP `port`.
+pub fn format_h3_alt_svc(port: u16) -> Bytes {
+    let mut s = string.from("h3=\":")
+    string.push_u64(mut s, int.widen(port))
+    string.push(mut s, "\"; ma=86400")
+    string.into_bytes(take s)
+}
+
+/// The edge's certificate set, routes, and live HTTP/3 `Alt-Svc` advertisement, each read
+/// at connection or response time without disturbing exchanges in flight.
 pub opaque type Edge: send {
     certs: std.https.Server,
-    routes: Latest[List[EdgeRoute]],
+    routes: Latest[EdgeRoutes],
+    h3_alt_svc: Latest[Option[Bytes]],
+}
+
+fn edge_alt_svc_handle(e: Edge) -> EdgeAltSvc {
+    EdgeAltSvc(value: latest.handle(e.h3_alt_svc))
+}
+
+fn set_edge_h3_alt_svc(e: Edge, take val: Option[Bytes]) {
+    latest.publish(e.h3_alt_svc, arc.new(take val))
+}
+
+/// Read the current `Alt-Svc` advertisement on `e` (`None` when HTTP/3 is not active).
+pub fn edge_alt_svc(e: Edge) -> Option[Bytes] {
+    clone(latest.read(e.h3_alt_svc))
+}
+
+fn edge_routes_snapshot(e: Edge) -> Arc[EdgeRoutes] {
+    latest.read(e.routes)
 }
 
 /// Which HTTP version the edge negotiated for an Http route.
@@ -233,14 +289,17 @@ pub type EdgeArrival: send {
     accepted: u64,
     stop: Option[EdgeStop],
     h2_stop: Option[Receiver[u64]],
+    alt_svc: Option[EdgeAltSvc],
     lease: Option[EdgeLease],
     prior: Bytes,
 }
 
-/// An edge serving `certs` (a `std.https.edge` set) with no routes yet.
+/// An edge serving `certs` (a `std.https.edge` set) with no routes yet and HTTP/3 inactive.
 pub fn front_edge(take certs: std.https.Server) -> Edge {
     let empty: List[EdgeRoute] = list.new()
-    Edge(certs: take certs, routes: latest.new(arc.new(take empty)))
+    let no_alt: Option[Bytes] = None
+    Edge(certs: take certs, routes: latest.new(arc.new(EdgeRoutes(version: 0u64, items: arc.new(
+        take empty)))), h3_alt_svc: latest.new(arc.new(take no_alt)))
 }
 
 /// Another holder of the edge's certificate set, through which certificates are
@@ -251,12 +310,14 @@ pub fn edge_certificates(e: Edge) -> std.https.Server {
 
 /// Replace the edge's routes. Connections already routed keep their route.
 pub fn publish_edge_routes(e: Edge, take routes: List[EdgeRoute]) {
-    latest.publish(e.routes, arc.new(take routes))
+    let prev = latest.read(e.routes).version
+    latest.publish(e.routes, arc.new(EdgeRoutes(version: prev + 1u64, items: arc.new(take routes))))
 }
 
 /// Another holder of the same edge, for one task.
 pub fn share_edge(e: Edge) -> Edge {
-    Edge(certs: std.https.share(e.certs), routes: latest.handle(e.routes))
+    Edge(certs: std.https.share(e.certs), routes: latest.handle(e.routes),
+        h3_alt_svc: latest.handle(e.h3_alt_svc))
 }
 
 /// Answer TLS-ALPN-01 for `name` with the SHA-256 `digest` of its key authorisation
@@ -475,7 +536,7 @@ fn serve_https_handshake(take job: EdgeHttpsHandshake) waits {
         let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
     }
-    let routes = latest.read(e.routes)
+    let routes = arc.share(latest.read(e.routes).items)
     let Some(take forward) = edge_route(routes, name) else {
         let _ = channel.send(events, EdgeHandshakeEnded(id))
         return
@@ -705,8 +766,9 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     handed_count += 1u64
                     let arrival = EdgeArrival(key: clone(lease.binding.owner), protocol,
                         reader: take reader, writer: take writer, peer, accepted,
-                        stop: share_opt_edge_stop(stop_signal), h2_stop: take h2_stop, lease: Some(
-                        take lease), prior: list.new())
+                        stop: share_opt_edge_stop(stop_signal), h2_stop: take h2_stop,
+                        alt_svc: Some(edge_alt_svc_handle(e)), lease: Some(take lease),
+                        prior: list.new())
                     let _ = channel.try_send(handoff, take arrival)
                     drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
                 }
@@ -1188,7 +1250,7 @@ fn serve_edge_port80(take listener: Listener, take mode: HttpEdgeMode, limits: E
                         let arrival = EdgeArrival(key: clone(lease.binding.owner),
                             protocol: EdgeHttp1, reader: take input, writer: take output, peer,
                             accepted, stop: share_opt_edge_stop(stop_signal), h2_stop: None,
-                            lease: Some(take lease), prior: take prior)
+                            alt_svc: None, lease: Some(take lease), prior: take prior)
                         let _ = channel.try_send(handoff, take arrival)
                         drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
                     }
@@ -1272,7 +1334,7 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
     let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
     let reply = match plain {
         Some(e) => {
-            let routes = latest.read(e.routes)
+            let routes = arc.share(latest.read(e.routes).items)
             match plain_edge_key(buffer, head, routes) {
                 Ok(take key) => {
                     let binding = EdgeBinding(routes: take routes, sni: None, owner: take key)

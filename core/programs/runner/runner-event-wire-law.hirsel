@@ -232,8 +232,8 @@ fn event_law_front(take job: EventLawFront) waits {
     let (orders, queued): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
     let (events, reports): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(2u64)
     let writing = task.spawn(tasks, bytes 65536u64, FrontWriteJob(sink: Stream(take sink),
-        clock: time, write_ms: 30000u64, orders: take queued, events: take events, stop: None),
-        write_front_client)
+        clock: time, write_ms: 30000u64, orders: take queued, events: take events, stop: None,
+        alt_svc: None), write_front_client)
     while let Ok(take raw) = channel.receive(output) {
         match decode_front_output(raw) {
             Some(Unit(session, release, take data)) => {

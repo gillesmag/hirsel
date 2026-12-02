@@ -2,14 +2,18 @@
 
 ## Wire profile
 
-Hirsel serves HTTP/1.0 and HTTP/1.1. For each subject below the cited sections apply with
-the choices and departures in the numbered rules. The std server speaks neither HTTP/2 nor
-HTTP/3, so CONNECT routes apply only to HTTP/1.x listeners. A Front exchange that carries
-CONNECT gets 501.
+Hirsel serves HTTP/1.0 and HTTP/1.1 in `std.http`, and the Edge Front mounts HTTP/2
+(RFC 9113) on TCP 443 and HTTP/3 (RFC 9114) over QUIC on UDP 443 into the same Place
+router. For each subject below the cited sections apply with the choices and departures
+in the numbered rules. The std server speaks neither HTTP/2 nor HTTP/3, so CONNECT
+routes apply only to HTTP/1.x listeners. A Front exchange that carries CONNECT gets 501;
+HTTP/3 advertises `SETTINGS_ENABLE_CONNECT_PROTOCOL = 0` (WebSocket over HTTP/3 is
+rejected), 0-RTT writes are rejected, and kTLS is rejected.
 
 | Subject | Normative edition and sections |
 |---|---|
 | HTTP/1.1 messages, targets, lengths, chunked bodies, incomplete messages and persistence | [RFC 9112 §§2–3, 5–9](https://www.rfc-editor.org/rfc/rfc9112) |
+| HTTP/2 and HTTP/3 request streams, framing, QPACK, extensible priorities, `Alt-Svc` and graceful `GOAWAY` | [RFC 9113 §§4–8](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 §§4–8](https://www.rfc-editor.org/rfc/rfc9114), [RFC 9204](https://www.rfc-editor.org/rfc/rfc9204), [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218), [RFC 7838](https://www.rfc-editor.org/rfc/rfc7838) |
 | Fields, dates, connection options, representation metadata, methods, expectations, redirects, validators, ranges and statuses | [RFC 9110 §§5–15](https://www.rfc-editor.org/rfc/rfc9110) |
 | URI components, percent encoding and reference resolution | [RFC 3986 §§2.1, 3, 5](https://www.rfc-editor.org/rfc/rfc3986) |
 | Event-stream grammar and interpretation | [WHATWG HTML July 2025 Review Draft §9.2.5–6](https://html.spec.whatwg.org/review-drafts/2025-07/#parsing-an-event-stream) |
@@ -1799,7 +1803,7 @@ A static cache header cannot override that decision.
 
 ### B-14: Dynamic reply content coding
 
-On HTTP/1.1 and HTTP/2, the Front can stream gzip for a dynamic reply relayed from a
+On HTTP/1.1, HTTP/2 and HTTP/3, the Front can stream gzip for a dynamic reply relayed from a
 Place. A reply is eligible when all of these conditions hold.
 
 - The body is at least 512 bytes or its length is unknown.
@@ -1825,10 +1829,48 @@ within its budget, it sends identity.
 
 Every eligible reply varies on Accept-Encoding, including when sent as identity.
 The gzip representation carries `Content-Encoding: gzip` and a weak validator in
-place of any strong ETag. HTTP/1.1 carries it as chunked and HTTP/2 carries it in DATA
-frames, both without Content-Length. The Front streams bounded chunks. A successful
+place of any strong ETag. HTTP/1.1 carries it as chunked and HTTP/2 and HTTP/3 carry it
+in DATA frames, without Content-Length. The Front streams bounded chunks. A successful
 decode yields the exact body bytes written by the Place. SSE events pass through as
 the Place writes them.
+
+### B-15: Edge Front HTTP/3, `Alt-Svc`, priorities and `GOAWAY` drain
+
+When the Edge Front holds a public UDP 443 socket alongside HTTPS on TCP 443, it serves
+HTTP/3 over QUIC v1 (`hirsel.ai/h3` and `hirsel.ai/quic`) into the same Place router and
+Front directory as HTTP/1.1 and HTTP/2:
+
+- **Multi-SNI certificates and key confinement:** the QUIC endpoint synchronizes its
+  SNI identities from the Edge's `std.https.Server` (`certs@1` rows unwrapped with
+  `tls_serve` alone; QUIC `CertificateVerify` signs only through `secret.sign_tls_server_verify`).
+  No fallback identity is installed at the edge, so an absent or unrouted server name is
+  declined with `unrecognized_name`.
+- **Work-bounded stream credit (A4):** `hirsel.ai/h3` holds each admitted client
+  bidirectional request stream's QUIC credit until the Place handler's work finishes and
+  releases its exchange. A client stream reset or `STOP_SENDING`, or a server-initiated
+  stream reset, never returns `MAX_STREAMS` credit early, keeping live handler work at or
+  below the configured concurrency cap.
+- **`Alt-Svc` advertisement:** while HTTP/3 is active on the Edge Front, final HTTP/1.1
+  and HTTP/2 responses on TCP 443 carry `Alt-Svc: h3=":<port>"; ma=86400` unless the
+  response already carries an `Alt-Svc` field. When HTTP/3 is absent or draining under
+  `Stop(D)`, and on plain port 80, `Alt-Svc` is omitted.
+- **RFC 9218 priorities:** HTTP/2 and HTTP/3 apply the same route urgency defaults
+  (document `u=1`, script/style/wasm `u=2`, calls `u=3`, SSE `u=3, i`, images/fonts/media
+  `u=5, i`), overridden by a request's `Priority` field. On HTTP/3, an early
+  `PRIORITY_UPDATE` frame received before `HEADERS` is preserved rather than overwritten by
+  the route default, and any later `PRIORITY_UPDATE` frame updates the QUIC stream's
+  urgency immediately.
+- **RFC 9114 §5.2 graceful `GOAWAY` on `Stop(D)`:** when the edge receives `Stop(D)`, it
+  clears `Alt-Svc`, refuses new HTTP/3 connections, and sends Phase 1
+  `GOAWAY(2^62 - 4)` on every live HTTP/3 connection. After one PTO (bounded to half the
+  remaining drain budget and at most 1 s), Phase 2 sends `GOAWAY(cutoff)` where `cutoff`
+  is the next stream identifier above the highest accepted request. Streams below `cutoff`
+  complete normally; streams at or above `cutoff` are refused `H3_REQUEST_REJECTED`
+  without entering a handler. Each connection closes once quiescent, and anything left
+  closes at `D`.
+- **Explicit rejections:** `SETTINGS_ENABLE_CONNECT_PROTOCOL` is `0` (WebSocket over
+  HTTP/3 is rejected), plain `CONNECT` returns 501, 0-RTT writes are not accepted, and
+  kTLS is not used.
 
 ## Law references
 

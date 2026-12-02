@@ -526,6 +526,7 @@ fn front_place_close(mut group: FrontGroup, session: u64, code: u16, out: Sender
                         Error(_) => false,
                     },
                     H2Write(..) => false,
+                    H3Write(..) => false,
                 },
                 None => false,
             }
