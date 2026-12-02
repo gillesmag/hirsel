@@ -75,14 +75,13 @@ fn share_bucket_with_prefix(b: LocalBucket, take prefix: String) -> LocalBucket 
         level: string.from(b.level), op_ms: b.op_ms)
 }
 
-// Erases every object under the session prefix of `b`, and says whether a listing came back
-// empty. Each round lists from the start and erases what it lists, so objects another run
-// already erased cost nothing and a run cut anywhere is finished by running again.
+// The session has drained and the host will not reuse its prefix. An interrupted
+// deletion is retried at the next host start.
 fn erase_session_objects(tasks: Tasks, net: Net, clock: Clock, random: Random, b: LocalBucket) ->
     bool waits {
     let place = s3.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(b.aws_region),
-        bucket: string.from(b.bucket), prefix: string.from(b.prefix), style: bucket_style(
-        b.path_style))
+        bucket: string.from(b.bucket), prefix: string.from(b.prefix),
+        style: bucket_style(b.path_style))
     let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
         string.from(b.session_token))
     let Ok(take started) = s3.start(net, tasks, take place, take credentials, None, System, clock,
@@ -91,24 +90,9 @@ fn erase_session_objects(tasks: Tasks, net: Net, clock: Clock, random: Random, b
         return false
     }
     let mut client = take started
-    loop {
-        let mut entries: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
-        let Ok(_) = s3.list(mut client, mut entries, "", "", s3.LIST_PAGE_MAX,
-            std.clock.deadline_after_ms(host.mono_ns(clock), b.op_ms)) else {
-            return false
-        }
-        if list.len(entries) == 0u64 {
-            return true
-        }
-        let mut name = string.new()
-        for e in entries {
-            string.clear(mut name)
-            s3.push_key(mut name, e.key)
-            let Ok(_) = s3.erase(mut client, name, std.clock.deadline_after_ms(host.mono_ns(clock),
-                b.op_ms)) else {
-                return false
-            }
-        }
+    match store.store_erase(mut client, b.op_ms) {
+        Ok(()) => true,
+        Error(_) => false,
     }
 }
 
@@ -153,8 +137,8 @@ fn open_journal_service(tasks: Tasks, net: Net, clock: Clock, random: Random, b:
     plan: store.StreamPlan) -> Result[store.JournalService, Refused] waits {
     let budget = journal_bytes(plan, b.op_ms)?
     let place = s3.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(b.aws_region),
-        bucket: string.from(b.bucket), prefix: bucket_root_prefix(b.prefix), style: bucket_style(
-        b.path_style))
+        bucket: string.from(b.bucket), prefix: bucket_root_prefix(b.prefix),
+        style: bucket_style(b.path_style))
     let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
         string.from(b.session_token))
     let lanes = bucket_lane_config(b)

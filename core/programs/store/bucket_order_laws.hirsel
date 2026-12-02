@@ -105,8 +105,8 @@ fn bucket_order_history(report: s3.sim.Report) -> bool {
 fn bucket_order_fresh_case(tasks: Tasks, c: Clock, r: Random, seed: u64, ordering: WireOrder) ->
     Result[(), Error] waits {
     let hold: s3.sim.Hold = match ordering {
-        Overtaken => s3.sim.Hold(method: "PUT", key: "head", from: 5, count: 1, until: Applied(
-            "PUT", "head", 6), then: Apply),
+        Overtaken => s3.sim.Hold(method: "PUT", key: "head", from: 5, count: 1,
+            until: Applied("PUT", "head", 6), then: Apply),
         _ => s3.sim.Hold(method: "PUT", key: "head", from: 5, count: 1, until: At(50000000),
             then: ApplyLoseReply),
     }
@@ -273,8 +273,8 @@ fn bucket_law_head_history(report: s3.sim.Report) -> Result[(), Error] {
         }
         map.insert(mut requests, event.request, ())
         // Attach-aware: a streamed Place's heads carry ATTACH (§12.11.2).
-        let (captured, attach) = failure_result_from_rep(history.history_decode_head_attach(
-            event.data))?
+        let (captured, attach) = failure_result_from_rep(
+            history.history_decode_head_attach(event.data))?
         let current = captured.head
         if let Some(previous_index) = map.get(last_head, event.key) {
             let prior = view report.head_writes[previous_index]
@@ -288,10 +288,10 @@ fn bucket_law_head_history(report: s3.sim.Report) -> Result[(), Error] {
             let Some(precondition) = event.if_match else {
                 fail("VP1: HEAD replaced without an If-Match")
             }
-            let prior_authority = list.slice(prior.data, 240, failure_result_from_rep(
-                history.history_authority_end(prior.data))?)
-            let authority = list.slice(event.data, 240, failure_result_from_rep(
-                history.history_authority_end(event.data))?)
+            let prior_authority = list.slice(prior.data, 240,
+                failure_result_from_rep(history.history_authority_end(prior.data))?)
+            let authority = list.slice(event.data, 240,
+                failure_result_from_rep(history.history_authority_end(event.data))?)
             if precondition != prior.etag || event.if_none_match != None || !types.same(
                 previous.store.hi, previous.store.lo, current.store.hi, current.store.lo) ||
                 prior.etag == event.etag || prior_authority != authority {
@@ -332,8 +332,8 @@ fn bucket_law_head_history(report: s3.sim.Report) -> Result[(), Error] {
                     if let Some(stored_entry) = map.get(report.objects, entry_key) {
                         let (_, link) = failure_result_from_rep(history.history_entry_context(
                             entry_key, current.store, current.entry, stored_entry.data))?
-                        if !history.history_ref_matches(history.history_length(link,
-                            current.entry.seq - 1), previous.entry) {
+                        if !history.history_ref_matches(
+                            history.history_length(link, current.entry.seq - 1), previous.entry) {
                             fail("VP1: the applied advance omitted its predecessor")
                         }
                     }
@@ -378,8 +378,8 @@ fn witness_cut(id: StoreId, pair: history.HistoryPair, pos: u64, predecessor: pa
     page_record.first_live = pos
     page_record.prev_first = pos
     page_record.branches[0u64].version = rows_version
-    let mut raw_manifest = failure_result_from_rep(manifest.disk_page_manifest_bytes(
-        store_key_to_rep(id), page_record))?
+    let mut raw_manifest = failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(store_key_to_rep(id), page_record))?
     bucket_m2_object_header(mut raw_manifest, id, 1, generation)?
     let reference = history.history_new_ref(generation, pair.epoch, raw_manifest)
     let mut raw_entry: Bytes = list.with_capacity(1024)
@@ -387,8 +387,8 @@ fn witness_cut(id: StoreId, pair: history.HistoryPair, pos: u64, predecessor: pa
     let locate = history.HistoryLocateRoot(depth: 0, rows: list.new())
     let entry_ref = failure_result_from_rep(history.history_checkpoint_packet(mut raw_entry,
         format.DiskContext(store: store_key_to_rep(id), role: 2, seq: pos), pair.epoch, 1,
-        predecessor, reference, retained, locate, history.HistoryActivation(number: 0,
-        binding: [0; 32])))?
+        predecessor, reference, retained, locate,
+        history.HistoryActivation(number: 0, binding: [0; 32])))?
     let header = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(id), pair,
         activation: 0, entry: entry_ref, checkpoint: entry_ref, floor: pos, binding: [0; 32],
         origin: None)
@@ -544,8 +544,8 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
     let _ = take publisher
     let report = s3.bucket.finish(take sim)
     let final_write = report.head_writes[list.len(report.head_writes) - 1]
-    if !history_claim_matches_pair(deposer, failure_result_from_rep(history.history_decode_head(
-        final_write.data))?.head.pair) {
+    if !history_claim_matches_pair(deposer,
+        failure_result_from_rep(history.history_decode_head(final_write.data))?.head.pair) {
         fail("L52-W: Superseded did not name C's pair")
     }
     if lost_marker {
@@ -556,8 +556,9 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
             fail("L52-W: the successor's head writes were missing")
         }
         let body = view report.head_writes[3].data
-        let reference = pages.HistoryRef(seq: format.read_le(body, 120, 8), epoch: format.read_le(
-            body, 128, 8), len: format.read_le(body, 136, 8), digest: format.read_le(body, 144, 8))
+        let reference = pages.HistoryRef(seq: format.read_le(body, 120, 8),
+            epoch: format.read_le(body, 128, 8), len: format.read_le(body, 136, 8),
+            digest: format.read_le(body, 144, 8))
         let claimed_entry = history.history_key("e-", reference)
         witness_ceiling_check(report, manifest_key, 22, claimed_entry)?
     }
@@ -576,13 +577,13 @@ fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u6
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
     let authority = failure_result_from_rep(history.history_config_bytes(
         history.object_history_config(s3.bucket_config(writer.client), "bucket")))?
-    let (take opened, _) = history_open_register(mut writer, sim.time, r, result.unwrap(
-        bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings())), "bucket",
-        mut workspace, BUCKET_LAW_OP_MS)?
+    let (take opened, _) = history_open_register(mut writer, sim.time, r,
+        result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
+        default_settings())), "bucket", mut workspace, BUCKET_LAW_OP_MS)?
     let mut held = take opened
     let mut source = followers()
-    let mut settings = result.unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64,
-        default_settings()))
+    let mut settings = result.unwrap(
+        bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
     settings.expect = Some(store_key_from_rep(history.register_head(held).store))
     // Writer selection never constrains a read-only follower.
     settings.activation = Some(17)
@@ -606,10 +607,11 @@ fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u6
         fail("the first group did not advance")
     }
     let requested = std.sim.history.request(model_history, 1, Follower(1))
-    let advanced = at_least(mut followed, Position(store: store_key_from_rep(history.register_head(
-        held).store), branch: 0, version: 1), deadline)?
-    std.sim.history.check(std.sim.history.read(mut model_history, requested, version(advanced),
-        b""))
+    let advanced = at_least(mut followed, Position(
+        store: store_key_from_rep(history.register_head(held).store), branch: 0, version: 1),
+        deadline)?
+    std.sim.history.check(
+        std.sim.history.read(mut model_history, requested, version(advanced), b""))
     if version(advanced) != 1 || version(genesis) != 0 {
         fail("catch-up did not publish its applied version privately")
     }
@@ -630,8 +632,8 @@ fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u6
     } else {
         fail("a missing live entry was accepted or classified as reclaimed")
     }
-    let current = applied(followed, Branch(store: store_key_from_rep(history.register_head(
-        held).store), id: 0))?
+    let current = applied(followed,
+        Branch(store: store_key_from_rep(history.register_head(held).store), id: 0))?
     if current.version != 1 {
         fail("failed catch-up changed the published state")
     }
@@ -643,8 +645,8 @@ fn bucket_test_m2_follower(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -
     Error] waits {
     let seed = bucket_law_seed(seed_grant, 773)
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
-    let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_follow(tasks, r, sim,
-        seed))
+    let checked = trust_bucket_then(tasks, sim, "s3.test",
+        bucket_m2_law_follow(tasks, r, sim, seed))
     let _ = bucket_law_finish(take sim)
     trust_seed_gate("bucket_test_m2_follower", take checked)
 }
@@ -668,10 +670,10 @@ fn bucket_test_empty_commit_fenced(c: Clock, r: Random, tasks: Tasks) -> Result[
     durable(mut a, w1.ticket)?
     let v_a = version(snapshot(a))
     std.sim.history.model(mut history, v_a, types.key_word(10u64))
-    std.sim.history.check(std.sim.history.committed(mut history, types.key_word(1u64), v_a,
-        types.key_word(10u64)))
-    std.sim.history.check(std.sim.history.reply(mut history, 1, types.key_word(1u64), v_a, Some(
-        types.key_word(10u64))))
+    std.sim.history.check(
+        std.sim.history.committed(mut history, types.key_word(1u64), v_a, types.key_word(10u64)))
+    std.sim.history.check(std.sim.history.reply(mut history, 1, types.key_word(1u64), v_a,
+        Some(types.key_word(10u64))))
     // While A still owns the claim, a zero-mutation run succeeds with 0 new PUT head.
     let seq_before = a.frame_seq
     let req_a1 = std.sim.history.request(history, 1, Fresh)
@@ -699,10 +701,10 @@ fn bucket_test_empty_commit_fenced(c: Clock, r: Random, tasks: Tasks) -> Result[
     durable(mut b, w2.ticket)?
     let v_b = version(snapshot(b))
     std.sim.history.model(mut history, v_b, types.key_word(20u64))
-    std.sim.history.check(std.sim.history.committed(mut history, types.key_word(2u64), v_b,
-        types.key_word(20u64)))
-    std.sim.history.check(std.sim.history.reply(mut history, 2, types.key_word(2u64), v_b, Some(
-        types.key_word(20u64))))
+    std.sim.history.check(
+        std.sim.history.committed(mut history, types.key_word(2u64), v_b, types.key_word(20u64)))
+    std.sim.history.check(std.sim.history.reply(mut history, 2, types.key_word(2u64), v_b,
+        Some(types.key_word(20u64))))
     close(take b)?
     // A is idle with every frame durable; A runs a zero-mutation run reading k.
     // Without the skip-time head read, A would return Ok(Committed(Some(10)))
@@ -758,4 +760,54 @@ fn bucket_law_same_origin(a: Option[history.HistoryOrigin], b: Option[history.Hi
             history.history_origin_same_bytes(x.permit_attempt, y.permit_attempt),
         _ => false,
     }
+}
+
+// FLT-10 s6: a failed journal erase leaves the head available for the same
+// claimant. The retry erases the rest before head and leaves other prefixes alone.
+@test
+fn store_erase_keeps_head_until_data_is_gone(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut spec = s3.bucket.spec(9193u64)
+    list.push(mut spec.holds, s3.sim.Hold(method: "DELETE", key: "place/41/journal", from: 1u64,
+        count: 1u64, until: At(0u64), then: DenyAccess))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let mut client = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 1u64, "place/41/",
+        1u64)?
+    let mut neighbor = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 2u64, "place/410/",
+        1u64)?
+    arch_law_put_garbage(mut neighbor, "head", 1u8, 8u64, DF_OP_MS)?
+    for key in ["data", "head", "journal", "pack"] {
+        arch_law_put_garbage(mut client, key, 1u8, 8u64, DF_OP_MS)?
+    }
+    let first = store_erase(mut client, DF_OP_MS)
+    let second = store_erase(mut client, DF_OP_MS)
+    let _ = take client
+    let _ = take neighbor
+    let report = s3.bucket.finish(take sim)
+    let Error(_) = first else {
+        fail("the first erase did not report the failed journal deletion")
+    }
+    second?
+    let mut remaining = 3u64
+    let mut head_deleted = false
+    for req in report.requests {
+        if req.method != "DELETE" {
+            continue
+        }
+        if req.key == "place/41/head" {
+            if remaining != 0u64 || head_deleted || !req.applied {
+                fail("head erase preceded completion of the data erases")
+            }
+            head_deleted = true
+        } else if req.applied {
+            if head_deleted || !string.starts_with(req.key, "place/41/") {
+                fail("the eraser deleted a neighbor or left data until after the head")
+            }
+            remaining -= 1u64
+        }
+    }
+    if !head_deleted || map.contains(report.objects, "place/41/head") || !map.contains(
+        report.objects, "place/410/head") {
+        fail("the retry did not empty exactly the intended prefix")
+    }
+    Ok(())
 }

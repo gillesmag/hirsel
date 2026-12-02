@@ -171,6 +171,7 @@ pkg_v1.Package(
         ("archive-restore-segments.hirsel", "store"),
         ("store.hirsel", "store"),
         ("store-errors.hirsel", "store"),
+        ("store-erase.hirsel", "store"),
         ("store-reply-draft.hirsel", "store"),
         ("store-journal-decode.hirsel", "store"),
         ("capture-manifest.hirsel", "capture"),

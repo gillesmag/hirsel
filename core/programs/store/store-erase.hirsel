@@ -1,0 +1,46 @@
+// Drain the Store prefix, leaving its head in place. Start from the beginning
+// again after deleting a page, so a late object behind the cursor is listed too.
+fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[bool, Error] waits {
+    let mut objects: List[s3.Entry] = list.new()
+    let mut name = string.new()
+    let mut after = string.new()
+    let mut head = false
+    loop forever {
+        list.clear(mut objects)
+        let page = s3.list(mut client, mut objects, "", after, s3.LIST_PAGE_MAX,
+            s3.deadline_after_ms(client, op_ms)) ?=> Remote
+        let mut erased = false
+        for item in objects {
+            string.clear(mut name)
+            s3.push_key(mut name, item.key)
+            if name == "head" {
+                head = true
+            } else {
+                s3.erase(mut client, name, s3.deadline_after_ms(client, op_ms)) ?=> Remote
+                erased = true
+            }
+        }
+        if erased {
+            string.clear(mut after)
+        } else if page.truncated {
+            string.clear(mut after)
+            s3.push_key(mut after, page.after)
+        } else {
+            return Ok(head)
+        }
+    }
+}
+
+/// Erase a retired Store using a client scoped to its prefix. The caller must
+/// already have exclusive deletion authority. A Fleet caller must first win
+/// or recover its removal head claim. This step only lists and erases objects.
+pub fn store_erase(mut client: s3.Client, op_ms: u64) -> Result[(), Error] waits {
+    if erase_store_objects(mut client, op_ms)? {
+        s3.erase(mut client, "head", s3.deadline_after_ms(client, op_ms)) ?=> Remote
+        // A deposed writer may have put an orphan after the last pre-head list.
+        if erase_store_objects(mut client, op_ms)? {
+            return Error(Remote(Precondition))
+        }
+    }
+    Ok(())
+}
