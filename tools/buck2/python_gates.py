@@ -93,7 +93,7 @@ def python_gates(out, call, Raw, reads, root):
                             visibility=["//bench/perf-canary:"],
                             srcs=Raw('''{p: p for p in glob(["core/core/*.hirsel", "core/std/**/*.hirsel"],
     exclude = ["core/std/tests/**"]) + [
-    "core/programs/omap/main.hirsel", "core/tools/omap_bench.py", "core/tools/std_native.py",
+    "bench/programs/omap/main.hirsel", "core/tools/omap_bench.py", "core/tools/std_native.py",
     "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py",
     "tools/loopback_peer.py",
 ]}''')))

@@ -32,10 +32,9 @@ skills/hirsel/SKILL.md fences-std commands max-bytes=4300
 crates/hirsel-cli/src/scaffold/AGENTS.md fences-std commands max-bytes=1300
 docs/building.md commands
 skills/hirsel/references/PRIMER.md exempt: generated from docs/PRIMER.md by tools/skill_primer.py
+bench/programs/sha256/README.md exempt: untagged fences hold shell commands
 bench/structures/README.md exempt: untagged fences hold shell commands
 core/langarena/layout/README.md exempt: untagged fences hold shell commands
-core/programs/flate/README.md exempt: untagged fences hold shell commands
-core/programs/sha256/README.md exempt: untagged fences hold shell commands
 core/programs/store/STORE-HISTORY.md exempt: untagged fences hold on-disk layout diagrams
 third-party/NOTICES.md exempt: untagged fences hold license texts
 tools/redteam_ctf/README.md exempt: untagged fences hold shell commands and case headers

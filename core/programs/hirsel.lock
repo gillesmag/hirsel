@@ -154,12 +154,6 @@ source = "member:shadow_log"
 edges = ["std@1", "store@1"]
 
 [[package]]
-id = "hirsel.ai/spatial@1"
-version = "1.0.0"
-source = "member:spatial"
-edges = ["std@1", "store@1"]
-
-[[package]]
 id = "hirsel.ai/sqlite@1"
 version = "1.0.0"
 source = "member:sqlite"

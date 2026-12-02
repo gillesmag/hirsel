@@ -22,6 +22,8 @@ import time
 
 from std_native import ROOT, library_sources, wait_load
 
+PROGRAM = ROOT / 'bench/programs/omap'
+
 DEPENDENCIES = [
     ('typenum', '1.20.1', [], []),
     ('bitmaps', '2.1.0', ['typenum'], ['std']),
@@ -94,7 +96,7 @@ def rust_build(registry, directory, profile, env, reuse=None):
 def prepare_hirsel(compiler, runtime, directory, profile, env, *, cc, grant, launcher):
     manifest = directory / 'inputs.json'
     if not manifest.exists():
-        manifest.write_text(json.dumps(inputs(ROOT / 'core/programs/omap/main.hirsel')))
+        manifest.write_text(json.dumps(inputs(PROGRAM / 'main.hirsel')))
     binary = directory / ('hirsel-' + profile)
     backend = 'llvm' if profile == 'release' else 'cranelift'
     argv = [*launcher, compiler, 'build', '--inputs', manifest,
@@ -110,7 +112,7 @@ def prepare_hirsel(compiler, runtime, directory, profile, env, *, cc, grant, lau
 
 def refusal(compiler, directory, env):
     manifest = directory / 'refused-inputs.json'
-    manifest.write_text(json.dumps(inputs(ROOT / 'core/programs/omap/resource_refused.hirsel')))
+    manifest.write_text(json.dumps(inputs(PROGRAM / 'resource_refused.hirsel')))
     result = subprocess.run([str(compiler), 'check', '--inputs', str(manifest), '--json',
                              '--store', str(directory / 'store')], env=env, capture_output=True, text=True)
     (directory / 'resource-refusal.json').write_text(result.stdout)
