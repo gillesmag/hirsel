@@ -2250,14 +2250,14 @@ of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers an
 narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 `hirsel test`, the platform host's `places` service for a dedicated or packed Hub (RUNNER-SPEC
 §14.5 "The places relay"), the class line of a deploy, and its template's admission at
-approval with the executor note, the nesting refusal and the describe check, and the open
-line of a deploy (its
+approval with the executor note, the nesting refusal and the describe check, the seed a
+class child is granted at each start, and the open line of a deploy (its
 allow list, its preview line, its hold on change and the refusal of a change between a recipe
 and `Open`). Of "Open classes", the program side is also built: `places.publish`, `on` and
 `upgrade` and their types over the `places` stream, with the host and the harness answering
 them as for a fixed class, and `tenants@1`'s part (TEN-2's template on each directory row and
-TEN-8's rollout). Not built: the seed of a class child, the Front's Place route, `retire: Delete` in a class line, and every host part of
-"Open classes".*
+TEN-8's rollout). Not built: the Front's Place route, `retire: Delete` in a class line, and
+every host part of "Open classes".*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a

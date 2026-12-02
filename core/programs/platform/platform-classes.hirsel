@@ -587,6 +587,12 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
     }
 }
 
+// The registered child `place` of `class`, read from one committed catalog state.
+fn place_seed(h: Host, class: ClassId, place: String) -> Result[Option[ChildRow], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    st(store.get(reader, store.snapshot(h.db), h.t.class_children, child_at(class, place)))
+}
+
 // `places.list`: up to `limit` registered children in ascending PlaceKey order after
 // `after`, read from one committed catalog state.
 pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) -> Result[List[

@@ -74,8 +74,8 @@ fn place_field(b: Bytes, mut c: PlaceCursor) -> Bytes {
     take out
 }
 
-// The request in `frame`, or None for a frame that is not one. A request kind this host
-// does not know is `AskUnknown`, whatever follows it.
+// The request in `frame`, or None for a frame that is not one. A seed request, and a request
+// kind this host does not know, is the kind alone, whatever follows it.
 pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
     if list.len(frame) == 0u64 {
         return None
@@ -108,7 +108,8 @@ pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
             let limit = place_word(frame, mut c)
             AskList(take after, limit)
         },
-        4u8 => AskSeed,
+        4u8 => return Some(PlaceFrame(ask: AskSeed, param: 0u64, scope: list.new(),
+            template: None)),
         5u8 => AskPublish(place_field(frame, mut c)),
         6u8 => {
             let key = place_field(frame, mut c)
@@ -199,7 +200,7 @@ fn place_denied(why: String) -> Bytes {
 
 // The reply to `f` for `class`, with each launcher request the catalog decided pushed to
 // `out`. `origin` is the Front origin every `Reach.base` starts with. A seed request
-// answers `Denied`: a Hub holds no seed, and no class child is started with this stream.
+// answers `Denied`: a Hub holds no seed (a class child's is answered by `places_asked`).
 // Every class here is fixed (launch.md "Open classes"): `publish` answers `Denied("the
 // class is not open")`, and `upgrade` and every operation through `places.on` answer
 // `Denied`.
@@ -298,13 +299,16 @@ fn front_origin(row: GroupRow) -> String {
     }
 }
 
-// Applies a relayed `places` request of Hub child `c`: the class is the Hub group's
-// `Places` parameter `param`, and the reply goes back as `PlacesAnswered` with the same
-// number. A child that is not of its group's current incarnation is answered
-// `Unavailable`; the launcher is stopping it.
+// Applies a relayed `places` request of child `c`: the class is the Hub group's `Places`
+// parameter `param`, and the reply goes back as `PlacesAnswered` with the same number. A
+// seed request is the child's own: a class child is granted its seed (launch.md "What
+// `ensure` supplies"), and any other group is denied one. A child that is not of its group's
+// current incarnation is answered `Unavailable`; the launcher is stopping it.
 fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: Bytes, mut out: List[
     launcher.Request]) waits {
     let body = match (place_frame(frame), group_row(h, c.group.name)) {
+        (Some(PlaceFrame(ask: AskSeed, ..)), Ok(Some(row))) if row.incarnation ==
+            c.group.incarnation => child_seed(h, c.group.name, row),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
             place_serve(mut h, class, front_origin(row), f, mut out)
@@ -312,4 +316,25 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: By
         _ => place_unavailable(),
     }
     list.push(mut out, PlacesAnswered(clone(c), n, take body))
+}
+
+// The seed reply of group `place`: the seed bytes of its first `ensure`, its application key
+// and its PlaceKey, which is its group name. A group that is not a registered class child
+// has no seed.
+fn child_seed(h: Host, place: String, row: GroupRow) -> Bytes waits {
+    let class: Option[ClassId] = clone(row.class)
+    let Some(of) = class else {
+        return place_denied("`\(place)` is not a class child")
+    }
+    match place_seed(h, of, place) {
+        Ok(Some(child)) => {
+            let mut out = place_tag(PLACE_OK)
+            put_place_bytes(mut out, child.seed)
+            put_place_bytes(mut out, child.key)
+            put_place_bytes(mut out, string.as_bytes(place))
+            out
+        },
+        Ok(None) => place_denied("`\(place)` is not a class child"),
+        Error(_) => place_unavailable(),
+    }
 }

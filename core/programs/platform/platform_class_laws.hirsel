@@ -479,3 +479,64 @@ fn class_template_describes_once(c: Clock, rnd: Random) -> Result[(), ()] waits 
     unplug(mut r)
     Ok(())
 }
+
+// The child `c`'s seed request `[4]` as the runtime sends it (its param and scope words 0),
+// and the reply the host answered request `n` with.
+fn seed_asked(mut r: Rig, c: launcher.Child, n: u64) -> Option[Bytes] waits {
+    let mut frame: Bytes = list.new()
+    list.push(mut frame, 4u8)
+    list.put_word_le(mut frame, 0u64)
+    list.put_word_le(mut frame, 0u64)
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, PlacesAsked(clone(c), n, "", take frame))
+    feed(mut r, take events)
+    let mut found: Option[Bytes] = None
+    for q in r.asked {
+        if let PlacesAnswered(x, m, reply) = q {
+            if launcher.same_child(x, c) && m == n {
+                found = Some(clone(reply))
+            }
+        }
+    }
+    take found
+}
+
+fn seed_part(mut out: Bytes, text: String) {
+    list.put_word_le(mut out, list.len(string.as_bytes(text)))
+    list.append(mut out, string.as_bytes(text))
+}
+
+// A class child's seed (launch.md "What `ensure` supplies": "The host grants it at every
+// start of the child, not only at genesis, with the seed bytes of the first `ensure`, the
+// child's application key and its `PlaceKey`"; RUNNER-SPEC §14.5 "The places relay"). The
+// reply is `Ok` and the three byte strings, at the first start and at a later one, and an
+// `ensure` with another seed does not replace it. The Hub, which is no class child, is
+// denied a seed.
+@test
+fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 2u32)
+    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        "seed: the child was not created")
+    let _ = ensure_of(mut r, "r-1", "seed-b")
+    let mut want: Bytes = list.new()
+    list.push(mut want, 0u8)
+    seed_part(mut want, "seed-a")
+    seed_part(mut want, "r-1")
+    seed_part(mut want, PLACE_R1)
+    let first = start_child(mut r, PLACE_R1)
+    expect(seed_asked(mut r, first, 0u64) == Some(clone(want)),
+        "seed: the first start was not granted the first ensure's seed, key and PlaceKey")
+    finish(mut r, first, Code(0i32), Some(None))
+    op_wake(mut r, PLACE_R1)
+    let again = last(r, PLACE_R1)
+    expect(!launcher.same_child(again, first) && seed_asked(mut r, again, 0u64) == Some(take want),
+        "seed: a later start was not granted the same seed")
+    op_wake(mut r, "hub")
+    let hub = last(r, "hub")
+    expect(match seed_asked(mut r, hub, 0u64) {
+        Some(reply) => list.len(reply) > 0u64 && reply[0u64] == 4u8,
+        None => false,
+    }, "seed: the Hub, which is no class child, was not denied a seed")
+    unplug(mut r)
+    Ok(())
+}

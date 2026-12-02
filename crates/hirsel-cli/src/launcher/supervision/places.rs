@@ -1,6 +1,7 @@
-//! The `places` relay (RUNNER-SPEC §14.5 "The places relay"): a serving Hub child's own
+//! The `places` relay (RUNNER-SPEC §14.5 "The places relay"): a serving child's own
 //! `places` stream, whose requests go to the host as `PlacesAsked` and whose replies come
-//! back as `PlacesAnswered`, one request at a time.
+//! back as `PlacesAnswered`, one request at a time. A Hub's requests name its `Places`
+//! parameters; a class child's one request is for its own seed.
 use super::super::Conn;
 use super::super::session::{Child, Event};
 use super::{ChildNotice, ChildSupervisor, WatchTarget};
@@ -9,6 +10,8 @@ use std::io;
 /// The longest request frame relayed: a `PlacesAsked` carrying it still fits one control
 /// frame.
 const REQUEST_BYTES: usize = super::super::session::MAX_FRAME - (1 << 20);
+
+const SEED: u8 = 4;
 
 const DENIED: u8 = 4;
 
@@ -38,8 +41,8 @@ impl PlacesStream {
         self.conn.watch.token()
     }
 
-    /// Read the child's requests while none is with the host. A request the host has no
-    /// class for is answered here.
+    /// Read the child's requests while none is with the host. A request that names no
+    /// parameter of the image, or names none and is not a seed request, is answered here.
     fn read(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
         if self.asked.is_none() {
             self.conn.fill();
@@ -57,22 +60,22 @@ impl PlacesStream {
     fn ask(&mut self, child: &Child, body: Vec<u8>, notices: &mut Vec<ChildNotice>) {
         let n = self.next;
         self.next += 1;
-        match request_param(&body) {
-            None => self.reply(&[UNAVAILABLE]),
+        let param = match request_param(&body) {
+            None => return self.reply(&[UNAVAILABLE]),
             Some(Some(position)) => match self.params.iter().find(|(at, _)| *at == position) {
-                Some((_, name)) => {
-                    self.asked = Some(n);
-                    notices.push(ChildNotice::Event(Event::PlacesAsked(
-                        child.clone(),
-                        n,
-                        name.clone(),
-                        body,
-                    )));
-                }
-                None => self.reply(&[DENIED]),
+                Some((_, name)) => name.clone(),
+                None => return self.reply(&[DENIED]),
             },
-            Some(None) => self.reply(&[DENIED]),
-        }
+            Some(None) if body[0] == SEED => String::new(),
+            Some(None) => return self.reply(&[DENIED]),
+        };
+        self.asked = Some(n);
+        notices.push(ChildNotice::Event(Event::PlacesAsked(
+            child.clone(),
+            n,
+            param,
+            body,
+        )));
     }
 
     /// The host's reply to request `n`. A reply to any other request is stale and dropped.
