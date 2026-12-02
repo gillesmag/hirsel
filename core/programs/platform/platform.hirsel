@@ -383,6 +383,7 @@ pub opaque type Host {
     link: LinkState,
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
+    journal: JournalState,
 }
 
 fn put_due(k: DueKey, out: std.codec.KeySink) {
@@ -471,7 +472,7 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
         outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
         desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64),
-        link: link_idle(), routes_sent: None)
+        link: link_idle(), routes_sent: None, journal: journal_idle())
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -1605,6 +1606,12 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
                 h.collecting = Unfenced
             }
         },
+        JournalConnected(transfer) => {
+            h.journal.connection = Some(transfer)
+        },
+        JournalOffered(transfer, take child) => list.push(mut h.journal.offers, (transfer,
+            take child)),
+        JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
     }
     notify(mut h)
@@ -1671,7 +1678,7 @@ pub fn timers(h: Host) -> Timers waits {
             }
         }
     }
-    Timers(wall_ms: wall, mono_ns: link_timer(h, mono))
+    Timers(wall_ms: wall, mono_ns: journal_timer(h, link_timer(h, mono)))
 }
 
 // An operator request to a group: wake it first (§14.3); a full host answers `Full`.
@@ -2507,33 +2514,6 @@ fn is_helper(p: Prep, c: launcher.Child) -> bool {
 }
 
 // An export directory name: nonempty ASCII letters, digits, `-` and `_`.
-fn export_name(name: String) -> bool {
-    let b = string.as_bytes(name)
-    if list.len(b) == 0u64 {
-        return false
-    }
-    for c in b {
-        let ok = (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <=
-            122u8) || c == 45u8 || c == 95u8
-        if !ok {
-            return false
-        }
-    }
-    true
-}
-
-fn refusal_text(why: launcher.Refusal) -> String {
-    match why {
-        Held => "held",
-        Retiring => "retiring",
-        UnknownGroup => "unknown group",
-        Mismatch => "mismatch",
-        Image(e) => string.from(e),
-        Spawn(e) => string.from(e),
-        Unbuilt(e) => string.from(e),
-    }
-}
-
 fn is_none[T](o: Option[T]) -> bool {
     match o {
         None => true,

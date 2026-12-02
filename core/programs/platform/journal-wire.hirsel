@@ -1,0 +1,43 @@
+// The private catalog connection is ordered. Each observation receives exactly one
+// reply before the helper uses it. Disconnecting invalidates an outstanding close.
+pub type Observation: codec + cross {
+    id: store.StoreId,
+    pair: store.Claim,
+    origin: Option[store.Origin]
+}
+
+pub type Ask: codec + send =
+    Next
+    | Lookup(store.StoreId)
+    | Closing(store.StoreId, String, store.Claim, Option[store.Origin])
+    | Closed(launcher.Group, u64)
+    | Bind(launcher.Child, u64, Option[Observation])
+    | Granted(u64, launcher.Child)
+    | Refused(u64, launcher.Child, String)
+
+pub type Answer: codec + send =
+    Idle
+    | Attach(u64, launcher.Child, u64, String)
+    | Prefix(Option[String])
+    | Claim(Option[(launcher.Group, u64, Bytes)])
+    | BoundId(Option[store.StoreId])
+    | Done
+
+pub const FRAME_BYTES: u64 = 65536
+
+pub fn exchange(mut r: ReadHalf, mut w: WriteHalf, ask: Ask) -> Option[Answer] waits {
+    let tx: std.codec.Codec[Ask] = std.codec.of()
+    let rx: std.codec.Codec[Answer] = std.codec.of()
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.codec.encode(tx, mut body, ask) {
+        return None
+    }
+    if !runner.send_frame(mut w, body, FRAME_BYTES, Never) {
+        return None
+    }
+    let answer = runner.read_frame(mut r, FRAME_BYTES, Never)?
+    match std.codec.decode(rx, answer) {
+        Ok(take item) => Some(take item),
+        Error(_) => None,
+    }
+}

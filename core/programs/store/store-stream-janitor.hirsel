@@ -20,29 +20,51 @@ pub type JanitorAsk = host_stream.JanitorAsk
 
 // The key prefix of the Place an ask names, as its client was opened with.
 pub fn janitor_ask_prefix(ask: JanitorAsk) -> String {
-    match ask {
-        JanitorOrphanHold(_, prefix, _) => string.from(prefix),
-        JanitorStragglerPin(_, prefix, _) => string.from(prefix),
+    string.from(ask.prefix)
+}
+
+pub fn janitor_ask_claim(ask: JanitorAsk) -> Result[Claim, Error] {
+    claim_from_pair(ask.pair)
+}
+
+pub fn janitor_ask_store(ask: JanitorAsk) -> StoreId {
+    store_key_from_rep(ask.store)
+}
+
+pub fn janitor_ask_level(ask: JanitorAsk) -> String {
+    string.from(ask.level)
+}
+
+pub fn janitor_ask_origin(ask: JanitorAsk) -> Result[Option[Origin], Error] {
+    match ask.origin {
+        Some(origin) => Ok(Some(origin_from_history(origin)?)),
+        None => Ok(None),
     }
 }
 
-// The head pair the service observed when it raised the ask: the pair the host looks its
-// group's claim up under (fleet.md FLT-2 "The janitor's claim").
-pub fn janitor_ask_claim(ask: JanitorAsk) -> Result[Claim, Error] {
-    match ask {
-        JanitorOrphanHold(_, _, pair) => claim_from_pair(pair),
-        JanitorStragglerPin(_, _, pair) => claim_from_pair(pair),
-    }
+// A batch records its StoreId before a cross-index can record the prefix. A
+// resolver supplies only a location. GC still verifies the head there.
+pub fn journal_missing_prefixes(mut service: JournalService) -> Result[List[StoreId], Error] waits {
+    let missing = failure_result_from_rep(host_stream.missing_prefixes(mut service.inner))?
+    disk_allocation(scoped fn() -> Result[List[StoreId], Error] {
+        let mut ids: List[StoreId] = list.with_capacity(list.len(missing))
+        for id in missing {
+            list.push(mut ids, store_key_from_rep(id))
+        }
+        Ok(take ids)
+    })
+}
+
+pub fn journal_resolve_prefix(mut service: JournalService, store: StoreId, prefix: String) ->
+    Result[(), Error] waits {
+    failure_result_from_rep(host_stream.resolve_prefix(mut service.inner, store_key_to_rep(store),
+        prefix))
 }
 
 // The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
 // slot; `None` when the ask's cause is already gone.
 fn janitor_claim(mut service: JournalService, take authority: Authority, take attempt: Bytes,
     ask: host_stream.JanitorAsk) -> Result[Option[(Authority, StoreId, ClaimAuth)], Error] waits {
-    let store = match ask {
-        JanitorOrphanHold(store, _, _) => store,
-        JanitorStragglerPin(store, _, _) => store,
-    }
     let expected = janitor_ask_claim(ask)?
     let auth = ClaimAuth(expect: Some(take expected), attempt: take attempt, class: Continue)
     if !journal_janitor_still(mut service, ask)? {
@@ -50,7 +72,7 @@ fn janitor_claim(mut service: JournalService, take authority: Authority, take at
     }
     let slot = journal_reserved_slot(mut service)?
     let attached = streamed(take authority, take slot)?
-    Ok(Some((take attached, store_key_from_rep(store), take auth)))
+    Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
 
 fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take authority: Authority,

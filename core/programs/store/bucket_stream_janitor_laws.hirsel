@@ -141,22 +141,12 @@ fn stream_orphan_no_head_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) 
         }
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {
-            match take ask {
-                JanitorOrphanHold(store, take pfx, pair) => {
-                    let jclient = stream_service_client(s, tasks, 200 + step, clone(pfx),
-                        "us-east-1")?
-                    let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-                    stream_janitor_close_unless_stale(tasks, mut svc_a, take jauth, s.time, r,
-                        JanitorOrphanHold(store, take pfx, pair))?
-                    janitor_ran = true
-                },
-                JanitorStragglerPin(store, take pfx, pair) => {
-                    let jclient = stream_service_client(s, tasks, 240 + step, clone(pfx),
-                        "us-east-1")?
-                    let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-                    stream_janitor_close_unless_stale(tasks, mut svc_a, take jauth, s.time, r,
-                        JanitorStragglerPin(store, take pfx, pair))?
-                },
+            let jclient = stream_service_client(s, tasks, 200 + step, janitor_ask_prefix(ask),
+                "us-east-1")?
+            let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
+            stream_janitor_close_unless_stale(tasks, mut svc_a, take jauth, s.time, r, ask)?
+            if ask.cause == OrphanHold {
+                janitor_ran = true
             }
         }
     }
@@ -594,11 +584,11 @@ fn stream_straggler_pin_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let asks = journal_janitor_asks(mut svc)?
         for take ask in take asks {
-            if let JanitorStragglerPin(store, take pfx, pair) = take ask {
-                let jclient = stream_service_client(s, tasks, 260 + step, clone(pfx), "us-east-1")?
+            if ask.cause == StragglerPin {
+                let jclient = stream_service_client(s, tasks, 260 + step, janitor_ask_prefix(ask),
+                    "us-east-1")?
                 let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-                stream_janitor_close_unless_stale(tasks, mut svc, take jauth, s.time, r,
-                    JanitorStragglerPin(store, take pfx, pair))?
+                stream_janitor_close_unless_stale(tasks, mut svc, take jauth, s.time, r, ask)?
                 cleared = true
             }
         }

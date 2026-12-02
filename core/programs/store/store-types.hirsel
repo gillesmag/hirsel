@@ -1,4 +1,4 @@
-pub type StoreKey: key {
+pub type StoreKey: codec + key {
     hi: u64,
     lo: u64
 }

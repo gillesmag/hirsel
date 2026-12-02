@@ -1,0 +1,371 @@
+// Record the identity before the first attachment can publish a head or batch. A
+// genesis retry receives its earlier identity. A Permit supplies the id of the
+// existing head after Store has checked its expected pair, before granting ATTACH.
+fn journal_bind(mut h: Host, child: launcher.Child, place: u64, observed: Option[
+    journal_wire.Observation]) -> Result[store.StoreId, Refused] waits {
+    let Serving(gen) = child.role else {
+        return Error(Denied("journal slot requires a serving launch"))
+    }
+    if !h.binds_sent || h.failed || (run_gen(h, child.group.name) != Some(gen) &&
+        !journal_candidate(h, child.group.name, gen)) {
+        return Error(Busy(gen))
+    }
+    let entropy = fresh_claim_attempt(h)
+    let mut at = 0u64
+    let generated = store.StoreId(hi: result.unwrap(std.codec.take_u64(entropy, mut at)),
+        lo: result.unwrap(std.codec.take_u64(entropy, mut at)))
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(child.group), place, store.copy_env(observed),
+            generated, store.copy_env(t)), fn(mut tx, env) -> Result[store.StoreId, Refused] {
+            let Some(g) = st(store.fetch(tx, env.4 .groups, env.0 .name))? else {
+                return Error(Unknown)
+            }
+            let Some(a) = st(store.fetch(tx, env.4 .assignments, env.0 .name))? else {
+                return Error(Unknown)
+            }
+            if g.incarnation != env.0 .incarnation || a.place != env.1 || !is_none(g.retiring) {
+                return Error(Denied("journal assignment changed"))
+            }
+            let observation: Option[journal_wire.Observation] = clone(env.2)
+            let id = match (a.journal_store, g.store_id, observation) {
+                (Some(known), _, _) => known,
+                (_, Some((hi, lo)), _) => store.StoreId(hi, lo),
+                (_, _, Some(verified)) => {
+                    let Some(permit) = row_claim(g) else {
+                        return Error(Denied("existing journal Store lacks a move permit"))
+                    }
+                    if permit.class != Permit || (permit.expect != Some(clone(verified.pair)) &&
+                        !own_claim(g, verified.origin)) {
+                        return Error(Denied("journal attachment lacks an identity"))
+                    }
+                    verified.id
+                },
+                _ => {
+                    if !is_none(row_claim(g)) {
+                        return Error(Denied("journal attachment needs its existing StoreId"))
+                    }
+                    env.3
+                },
+            }
+            if let Some(verified) = env.2 {
+                if verified.id != id {
+                    return Error(Denied("journal StoreId mismatch"))
+                }
+            }
+            if let Some((hi, lo)) = g.store_id {
+                if hi != id.hi || lo != id.lo {
+                    return Error(Denied("journal StoreId changed"))
+                }
+            }
+            if is_none(a.journal_store) {
+                let mut row = a
+                row.journal_store = Some(id)
+                st(store.put(mut tx, env.4 .assignments, env.0 .name, row))?
+            }
+            Ok(id)
+        })
+    }
+    let id = decided(mut h, take made)?
+    synced(mut h)?
+    // No batch need survive the genesis CAS. The serving request being held by the
+    // launcher still carries its old empty envelope. Refuse it and let the next
+    // generation take the freshly recorded Continue.
+    if let Some(head) = observed {
+        if is_none(head.origin) && journal_adopt_genesis(mut h, child.group, place, id, gen,
+            head.pair)? {
+            synced(mut h)?
+            return Error(Busy(gen))
+        }
+    }
+    Ok(id)
+}
+
+fn journal_candidate(h: Host, name: String, gen: u64) -> bool {
+    match cut_of(h, name) {
+        Some(cut) => cut.candidate == gen,
+        None => false,
+    }
+}
+
+// A rebuilt stream batch names only its Store. Resolve it through the assignment
+// ledger at one catalog snapshot. Only the enrollment supplies bucket coordinates.
+fn journal_place(h: Host, store_id: store.StoreId) -> Result[Option[(launcher.Group, u64, String)],
+    Refused] waits {
+    let Some(enrollment) = view h.node.enrolled else {
+        return Ok(None)
+    }
+    let Some(bucket) = view enrollment.seed.bucket else {
+        return Ok(None)
+    }
+    let snap = store.snapshot(h.db)
+    let reader = st(store.reader(h.db, 0u64))?
+    let first: store.Bound[String] = Unbounded
+    let mut assignment_scan = st(store.scan(reader, snap, h.t.assignments, first, Unbounded))?
+    let mut found: Option[(launcher.Group, u64, String)] = None
+    while let Some((name, assignment)) = st(store.next(reader, mut assignment_scan))? {
+        let Some(g) = st(store.get(reader, snap, h.t.groups, name))? else {
+            continue
+        }
+        if assignment.journal_store != Some(store_id) || (g.store_id != None && g.store_id != Some((
+            store_id.hi, store_id.lo))) {
+            continue
+        }
+        if let Some(_) = found {
+            return Error(Denied("ambiguous Fleet StoreId"))
+        }
+        let mut prefix = string.from(bucket.prefix)
+        string.push(mut prefix, "place/")
+        string.push_u64(mut prefix, assignment.place)
+        string.push_char(mut prefix, '/')
+        found = Some((launcher.Group(name: string.from(name), incarnation: g.incarnation),
+            assignment.place, take prefix))
+    }
+    Ok(take found)
+}
+
+// A genesis head has no ORIGIN. Its identity was generated and committed to this
+// assignment before the child could create the head with an absent-only CAS.
+fn journal_adopt_genesis(mut h: Host, group: launcher.Group, place: u64, id: store.StoreId,
+    gen: u64, pair: store.Claim) -> Result[bool, Refused] waits {
+    if pair.epoch != 1 || list.len(pair.holder) != 16 {
+        return Ok(false)
+    }
+    let fresh = fresh_claim_attempt(h)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(group), place, id, gen, store.copy_env(pair),
+            store.copy_env(fresh), store.copy_env(t)), fn(mut tx, e) -> Result[bool, Refused] {
+            let Some(a) = st(store.fetch(tx, e.6 .assignments, e.0 .name))? else {
+                return Ok(false)
+            }
+            let Some(found) = st(store.fetch(tx, e.6 .groups, e.0 .name))? else {
+                return Ok(false)
+            }
+            if a.place != e.1 || a.journal_store != Some(e.2) || found.incarnation !=
+                e.0 .incarnation || !is_none(found.retiring) || !is_none(found.store_claim) ||
+                list.len(found.moved) != 0 || (found.store_id != None && found.store_id != Some((
+                e.2 .hi, e.2 .lo))) {
+                return Ok(false)
+            }
+            let mut g = found
+            g.store_id = Some((e.2 .hi, e.2 .lo))
+            g.store_claim = Some((e.3, (e.4 .epoch, clone(e.4 .holder))))
+            g.claim_attempt = clone(e.5)
+            st(store.put(mut tx, e.6 .groups, e.0 .name, g))?
+            Ok(true)
+        })
+    }
+    decided(mut h, take made)
+}
+
+// Called on the catalog loop after launcher inventory reconciliation. All new
+// slot admissions pass through this helper, which serializes them with the close.
+fn journal_close_claim(mut h: Host, store_id: store.StoreId, prefix: String, pair: store.Claim,
+    origin: Option[store.Origin]) -> Result[Option[(launcher.Group, u64, Bytes)], Refused] waits {
+    if !h.binds_sent || h.failed {
+        return Ok(None)
+    }
+    let Some((group, place, assigned_prefix)) = journal_place(h, store_id)? else {
+        return Ok(None)
+    }
+    if assigned_prefix != prefix {
+        return Ok(None)
+    }
+    let live = vol_read(h, group.name)
+    if !is_none(live.run) || !is_none(live.cut) || !is_none(live.prep) {
+        return Ok(None)
+    }
+    let Some(row) = group_row(h, group.name)? else {
+        return Ok(None)
+    }
+    if !is_none(row.retiring) {
+        return Ok(None)
+    }
+    if let Some(take attempt) = janitor_attempt(h, group.name, pair)? {
+        synced(mut h)?
+        return Ok(Some((take group, place, take attempt)))
+    }
+    let Some(w) = wake_row(h, group.name) else {
+        return Ok(None)
+    }
+    let adopted = match origin {
+        None => journal_adopt_genesis(mut h, group, place, store_id, w.gen, pair)?,
+        Some(_) => adopt_own_claim(mut h, group.name, group.incarnation, w.gen, pair.epoch,
+            pair.holder, origin),
+    }
+    if !adopted {
+        return Ok(None)
+    }
+    synced(mut h)?
+    match janitor_attempt(h, group.name, pair)? {
+        Some(take attempt) => Ok(Some((take group, place, take attempt))),
+        None => Ok(None),
+    }
+}
+
+type JournalState {
+    enabled: bool,
+    helper: LinkState,
+    connection: Option[u64],
+    offers: List[(u64, launcher.Child)],
+    active: Option[(u64, launcher.Child)],
+    closing: Option[(launcher.Group, u64)]
+}
+
+fn journal_idle() -> JournalState {
+    JournalState(enabled: false, helper: link_idle(), connection: None, offers: list.new(),
+        active: None, closing: None)
+}
+
+pub fn enable_fleet_journal(mut h: Host) {
+    h.journal.enabled = true
+}
+
+fn start_journal(mut h: Host, now: u64, mut out: List[launcher.Request]) {
+    if !h.journal.enabled || !h.binds_sent || h.journal.helper.running {
+        return
+    }
+    if let Some(at) = h.journal.helper.retry_at {
+        if at > now {
+            return
+        }
+    }
+    let Some(e) = view h.node.enrolled else {
+        return
+    }
+    let Some(b) = view e.seed.bucket else {
+        return
+    }
+    list.push(mut out, StartJournal(h.node.incarnation, string.from(b.endpoint), string.from(
+        b.aws_region), string.from(b.name), string.from(b.prefix)))
+    h.journal.helper.running = true
+    h.journal.helper.retry_at = None
+    h.journal.helper.started_ns = now
+}
+
+fn journal_ended(mut h: Host, incarnation: u64, now: u64) {
+    if incarnation != h.node.incarnation {
+        return
+    }
+    h.journal.connection = None
+    h.journal.offers = list.new()
+    h.journal.active = None
+    h.journal.closing = None
+    h.journal.helper.running = false
+    if now - h.journal.helper.started_ns >= h.policy.healthy_reset_ns {
+        h.journal.helper.ends = 0
+    }
+    h.journal.helper.ends += 1
+    h.journal.helper.retry_at = Some(now + backoff_ns(h.policy, h.journal.helper.ends))
+}
+
+fn journal_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    match (mono, h.journal.helper.retry_at) {
+        (Some(m), Some(at)) => Some(order.min(m, at)),
+        (None, at) => at,
+        (m, None) => m,
+    }
+}
+
+fn journal_request(mut h: Host, session: u64, take request: journal_wire.Ask, take to: Sender[
+    journal_wire.Answer]) -> List[launcher.Request] waits {
+    let mut requests: List[launcher.Request] = list.new()
+    if h.journal.connection != Some(session) || !h.binds_sent || h.failed {
+        return take requests
+    }
+    let response: journal_wire.Answer = match take request {
+        Next => {
+            if !is_none(h.journal.active) || !is_none(h.journal.closing) || list.len(
+                h.journal.offers) == 0 {
+                Idle
+            } else {
+                let (transfer, take child) = list.remove(mut h.journal.offers, 0)
+                let coords: Option[operator.BucketCoordinates] = match pinned_seed(h) {
+                    Some(seed) => clone(seed.bucket),
+                    None => None,
+                }
+                match (coords, group_place(h, child.group.name)) {
+                    (Some(bucket), Ok(Some(number))) => {
+                        let mut prefix = string.from(bucket.prefix)
+                        string.push(mut prefix, "place/")
+                        string.push_u64(mut prefix, number)
+                        string.push_char(mut prefix, '/')
+                        h.journal.active = Some((transfer, clone(child)))
+                        Attach(transfer, take child, number, take prefix)
+                    },
+                    _ => {
+                        list.push(mut requests, JournalDecision(transfer, take child, Some(
+                            "journal assignment changed")))
+                        Idle
+                    },
+                }
+            }
+        },
+        Lookup(id) => match journal_place(h, id) {
+            Ok(Some((_, _, take prefix))) => Prefix(Some(take prefix)),
+            _ => Prefix(None),
+        },
+        Bind(child, number, seen) => {
+            let awaiting = match h.journal.active {
+                Some((_, waiting)) => launcher.same_child(waiting, child),
+                None => false,
+            }
+            if awaiting {
+                match journal_bind(mut h, child, number, seen) {
+                    Ok(id) => BoundId(Some(id)),
+                    Error(_) => BoundId(None),
+                }
+            } else {
+                BoundId(None)
+            }
+        },
+        Closing(id, prefix, pair, origin) => {
+            if !is_none(h.journal.closing) || !is_none(h.journal.active) {
+                Claim(None)
+            } else {
+                match journal_close_claim(mut h, id, prefix, pair, origin) {
+                    Ok(Some((take g, number, take attempt))) => {
+                        h.journal.closing = Some((clone(g), number))
+                        Claim(Some((take g, number, take attempt)))
+                    },
+                    _ => Claim(None),
+                }
+            }
+        },
+        Closed(g, number) => {
+            let matches = match h.journal.closing {
+                Some((group, held)) => held == number && launcher.same_group(group, g),
+                None => false,
+            }
+            if matches {
+                h.journal.closing = None
+            }
+            Done
+        },
+        Granted(transfer, take child) => {
+            journal_decision(mut h, transfer, take child, None, mut requests)
+            Done
+        },
+        Refused(transfer, take child, take reason) => {
+            journal_decision(mut h, transfer, take child, Some(take reason), mut requests)
+            Done
+        },
+    }
+    if !h.failed {
+        let _ = channel.try_send(to, take response)
+    }
+    take requests
+}
+
+fn journal_decision(mut h: Host, transfer: u64, take child: launcher.Child, take reason: Option[
+    String], mut requests: List[launcher.Request]) {
+    let matches = match h.journal.active {
+        Some((number, held)) => number == transfer && launcher.same_child(held, child),
+        None => false,
+    }
+    if matches {
+        h.journal.active = None
+        list.push(mut requests, JournalDecision(transfer, take child, take reason))
+    }
+}

@@ -66,6 +66,7 @@ pkg_v1.Package(
         ("runner-head-maintenance.hirsel", "runner"),
         ("runner-identity.hirsel", "runner"),
         ("runner-binding.hirsel", "runner"),
+        ("runner-journal-slot.hirsel", "runner"),
         ("runner-host-wire.hirsel", "runner"),
         ("runner-front-session.hirsel", "runner"),
         ("runner-front-ingress.hirsel", "runner"),

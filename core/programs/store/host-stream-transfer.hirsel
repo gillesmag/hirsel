@@ -1,0 +1,114 @@
+// The Store fields that follow a private slot admission. The receiver constructs
+// process-local channels for this grant. Only the helper owns the service's channels.
+pub type SlotGrant: codec + cross {
+    slot: u32,
+    sid_hi: u64,
+    sid_lo: u64,
+    endpoint: String,
+    aws_region: String,
+    bucket: String,
+    root: String,
+    slot_bytes: u64,
+    max_batch_bytes: u64,
+    max_rows: u64,
+    genesis: Option[types.StoreKey]
+}
+
+pub fn slot_genesis(link: SlotLink) -> Option[types.StoreKey] {
+    link.genesis
+}
+
+pub fn slot_grant(slot: ServiceSlotHandle, genesis: Option[types.StoreKey]) -> SlotGrant {
+    SlotGrant(slot: slot.slot, sid_hi: slot.sid.hi, sid_lo: slot.sid.lo, endpoint: string.from(
+        slot.endpoint), aws_region: string.from(slot.aws_region), bucket: string.from(slot.bucket),
+        root: string.from(slot.root), slot_bytes: slot.slot_bytes,
+        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis)
+}
+
+pub type SlotRelay: send {
+    data: Inbox[SlotMsg],
+    bells: Inbox[u32],
+    reports: Inbox[SlotReport]
+}
+
+pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
+    let (take data, take frames): (Client[SlotMsg], Inbox[SlotMsg]) = types.capacity(conn.new(
+        STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
+    let (take bell, take bells): (Client[u32], Inbox[u32]) = types.capacity(conn.new(1, bytes 0))?
+    let (take reports, take notices): (Client[SlotReport], Inbox[SlotReport]) = types.capacity(
+        conn.new(grant.max_rows + 4, bytes 0))?
+    let slot = ServiceSlotHandle(data: take data, bell: take bell, reports: take reports,
+        slot: grant.slot, sid: types.HostStreamIdRep(hi: grant.sid_hi, lo: grant.sid_lo),
+        endpoint: string.from(grant.endpoint), aws_region: string.from(grant.aws_region),
+        bucket: string.from(grant.bucket), root: string.from(grant.root),
+        slot_bytes: grant.slot_bytes, max_batch_bytes: grant.max_batch_bytes,
+        max_rows: grant.max_rows, genesis: grant.genesis)
+    Ok((take slot, SlotRelay(data: take frames, bells: take bells, reports: take notices)))
+}
+
+pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
+    ServiceSlotHandle(data: conn.client(slot.data), bell: conn.client(slot.bell),
+        reports: conn.client(slot.reports), slot: slot.slot, sid: slot.sid, endpoint: string.from(
+        slot.endpoint), aws_region: string.from(slot.aws_region), bucket: string.from(slot.bucket),
+        root: string.from(slot.root), slot_bytes: slot.slot_bytes,
+        max_batch_bytes: slot.max_batch_bytes, max_rows: slot.max_rows, genesis: slot.genesis)
+}
+
+pub fn transfer_attach(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u64,
+    prefix: String) -> Result[Inbox[journal.SlotAck], types.Failure] waits {
+    let (take send, take inbox): (Client[journal.SlotAck], Inbox[journal.SlotAck]) = types.capacity(
+        conn.new(STREAM_SLOT_ACKS, bytes 0))?
+    if let Error(_) = conn.send(slot.data, SlotAttach(store.hi, store.lo, epoch, string.from(
+        prefix), take send)) {
+        return Error(Io(Closed))
+    }
+    let _ = conn.try_send(slot.bell, slot.slot)
+    Ok(take inbox)
+}
+
+// The remote frame is complete before the first local chunk is visible to the
+// service. Its remaining chunks can be delivered without another socket read.
+pub fn transfer_frame(slot: ServiceSlotHandle, frame: Bytes, seq: u64) -> Result[(),
+    types.Failure] waits {
+    let width = list.len(frame)
+    if width < 16 || width > slot.max_batch_bytes - format.stream_batch_overhead(1) {
+        return Error(format.disk_fault("slot", 0, Malformed))
+    }
+    let mut at = 0u64
+    while at < width forever {
+        let end = order.min(at + stream_slot_chunk(slot.slot_bytes), width)
+        let piece = types.copied(list.slice(frame, at, end))?
+        let message = if at == 0 {
+            SlotFrame(width, seq, take piece)
+        } else {
+            SlotMore(take piece)
+        }
+        let _ = conn.try_send(slot.bell, slot.slot)
+        if let Error(_) = conn.send(slot.data, take message) {
+            return Error(Io(Closed))
+        }
+        let _ = conn.try_send(slot.bell, slot.slot)
+        at = end
+    }
+    Ok(())
+}
+
+pub fn transfer_report(slot: ServiceSlotHandle, store: types.StoreKey, epoch: u64, inc: u64,
+    take report: SlotReport) -> bool waits {
+    let matches = match report {
+        ReportSettled(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
+        ReportFenced(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
+        ReportDetached(n, id, e) => n == slot.slot && id == store && e == epoch,
+        ReportHead(n, hi, lo, observed, _, ranges) => n == slot.slot && hi == store.hi && lo ==
+            store.lo && observed == inc && ranges.count <= 9u8,
+    }
+    if !matches {
+        return false
+    }
+    let _ = conn.try_send(slot.bell, slot.slot)
+    if let Error(_) = conn.send(slot.reports, take report) {
+        return false
+    }
+    let _ = conn.try_send(slot.bell, slot.slot)
+    true
+}

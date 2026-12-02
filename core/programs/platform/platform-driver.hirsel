@@ -20,6 +20,7 @@ pub type Input: send =
     | Wrote(u64, u64)
     | LinkJoined(Socket)
     | LinkAsked(u64, Bytes)
+    | JournalAsked(u64, journal_wire.Ask, Sender[journal_wire.Answer])
 
 type Armed {
     at: u64,
@@ -63,6 +64,8 @@ pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
             Error(_) => list.new()
         },
         Asked(conn, body) => asked(mut h, conn, body, now),
+        JournalAsked(session, take request, take reply) => journal_request(mut h, session,
+            take request, take reply),
         LinkAsked(conn, body) => link_asked(mut h, conn, body, now),
         HungUp(conn) => detach(mut h, conn),
         Flushed(conn) => detach(mut h, conn),

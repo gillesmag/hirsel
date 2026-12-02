@@ -1,0 +1,214 @@
+// A host stream, its private catalog session, and the per-Place slot pumps all
+// belong to this helper incarnation. Only the catalog decides which Place to open.
+pub type Credential: send = StaticKey(String, Secret) | Refreshing(Cred)
+
+pub type Rights: send {
+    catalog: Socket,
+    endpoint_net: Net,
+    home: std.object.Bucket,
+    credential: Credential,
+    transfer: fn(u64) -> Option[runner.JournalPair]
+}
+
+type Host {
+    transfer: fn(u64) -> Option[runner.JournalPair],
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    net: Net,
+    home: std.object.Bucket,
+    credential: Credential,
+    lanes: std.object.LaneConfig,
+    op_ms: u64,
+    share: u64,
+    slot_budget: u64,
+    input: ReadHalf,
+    output: WriteHalf,
+    service: store.JournalService,
+    peers: List[Task[()]]
+}
+
+fn client(tasks: Tasks, c: Clock, r: Random, n: Net, home: std.object.Bucket, prefix: String,
+    credential: Credential, lanes: std.object.LaneConfig, op_ms: u64) -> Result[std.object.Client,
+    store.Error] waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), op_ms)
+    let (keys, renewal): (std.cred.Credentials, Option[std.cred.RefreshSource]) = match credential {
+        StaticKey(id, key) => (std.cred.from_secret(string.from(id), secret.share(key),
+            string.new()), None),
+        Refreshing(grant) => {
+            let source = std.cred.refresh_source(grant, std.cred.RefreshSettings(
+                refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing("host.bucket.cred")
+            let keys = std.cred.credentials(grant, At(c, deadline)) ?=> |_| Missing(
+                "host.bucket.cred")
+            (take keys, Some(take source))
+        },
+    }
+    let bucket = std.object.Bucket(endpoint: string.from(home.endpoint), aws_region: string.from(
+        home.aws_region), bucket: string.from(home.bucket), prefix: string.from(prefix),
+        style: home.style)
+    Ok(std.object.start(n, tasks, take bucket, take keys, renewal, System, c, r, lanes,
+        deadline) ?=> |problem| Remote(take problem))
+}
+
+fn place_client(h: Host, prefix: String) -> Result[std.object.Client, store.Error] waits {
+    client(h.tasks, h.clock, h.random, h.net, h.home, prefix, h.credential, h.lanes, h.op_ms)
+}
+
+fn ask(mut h: Host, request: platform.journal_wire.Ask) -> Result[platform.journal_wire.Answer,
+    ()] waits {
+    match platform.journal_wire.exchange(mut h.input, mut h.output, request) {
+        Some(take answer) => Ok(take answer),
+        None => Error(()),
+    }
+}
+
+fn cleanup(mut h: Host) -> Result[(), ()] waits {
+    let missing = store.journal_missing_prefixes(mut h.service) ?=> |_| ()
+    for id in missing {
+        let Prefix(take located) = ask(mut h, Lookup(id))? else {
+            return Error(())
+        }
+        if let Some(prefix) = located {
+            store.journal_resolve_prefix(mut h.service, id, prefix) ?=> |_| ()
+        }
+    }
+    let asks = store.journal_janitor_asks(mut h.service) ?=> |_| ()
+    for observed in asks {
+        let prefix = store.janitor_ask_prefix(observed)
+        let pair = store.janitor_ask_claim(observed) ?=> |_| ()
+        let origin = store.janitor_ask_origin(observed) ?=> |_| ()
+        let request: platform.journal_wire.Ask = Closing(store.janitor_ask_store(observed),
+            string.from(prefix), take pair, take origin)
+        let Claim(take authorization) = ask(mut h, take request)? else {
+            return Error(())
+        }
+        if let Some((take group, number, take attempt)) = take authorization {
+            if let Ok(take object) = place_client(h, prefix) {
+                let authority = store.object_authority(take object, store.janitor_ask_level(
+                    observed), h.op_ms)
+                let mut settings = store.default_settings()
+                settings.create = Some(false)
+                let opening = store.writer_opening(Bucket(h.lanes), h.share, settings)
+                let _ = store.janitor_close(h.tasks, mut h.service, take authority, h.clock,
+                    h.random, opening, take attempt, observed)
+            }
+            let Done = ask(mut h, Closed(take group, number))? else {
+                return Error(())
+            }
+        }
+    }
+    Ok(())
+}
+
+fn give(mut h: Host, transfer: u64, child: platform.launcher.Child, number: u64, prefix: String) ->
+    Result[(), String] waits {
+    let Some(take pair) = (h.transfer)(transfer) else {
+        return Error("missing journal descriptors")
+    }
+    let mut object = place_client(h, prefix) ?=> |_| "cannot open assigned prefix"
+    let existing = match store.head_view(mut object, None, h.op_ms) {
+        Ok(take head) => Some(platform.journal_wire.Observation(id: head.store, pair: clone(
+            head.claim), origin: clone(head.origin))),
+        Error(NotFound) => None,
+        Error(_) => return Error("cannot verify Place head"),
+    }
+    let genesis = if let None = existing {
+        true
+    } else {
+        false
+    }
+    let BoundId(Some(id)) = ask(mut h, Bind(clone(child), number,
+        existing)) ?=> |_| "catalog ended" else {
+        return Error("catalog refused journal binding")
+    }
+    let ordinary = store.journal_slot(mut h.service) ?=> |problem| match problem {
+        Full(cause) => store.full_refusal(cause),
+        _ => "journal slot refused",
+    }
+    let (sent, received): (Sender[bool], Receiver[bool]) = channel.new(1)
+    let work = runner.ExportSlot(tasks: h.tasks, local_slot: take ordinary, pair: take pair,
+        prefix: string.from(prefix), id, genesis, admission: take sent)
+    let pumping = task.try_spawn(h.tasks, bytes h.slot_budget, take work,
+        runner.export_journal_slot) ?=> |_| "journal slot budget"
+    if let Ok(true) = channel.receive(received) {
+        list.push(mut h.peers, take pumping)
+        return Ok(())
+    }
+    Error("journal slot transfer ended")
+}
+
+fn poll(mut h: Host) -> Result[bool, ()] waits {
+    let peers = replace(mut h.peers, list.new())
+    for take pump in take peers {
+        if let Error(take running) = task.try_join(take pump) {
+            list.push(mut h.peers, take running)
+        }
+    }
+    cleanup(mut h)?
+    match ask(mut h, Next)? {
+        Idle => Ok(false),
+        Attach(transfer, take child, number, take prefix) => {
+            let answer: platform.journal_wire.Ask = match give(mut h, transfer, child, number,
+                prefix) {
+                Ok(()) => Granted(transfer, clone(child)),
+                Error(take reason) => Refused(transfer, clone(child), take reason),
+            }
+            let Done = ask(mut h, take answer)? else {
+                return Error(())
+            }
+            Ok(true)
+        },
+        _ => Error(()),
+    }
+}
+
+fn word(argv: Args, index: u64) -> Option[u64] {
+    let text = args.get(argv, index)?
+    match int.parse_uint(text, 10u32) {
+        Ok(n) if n != 0 => Some(n),
+        _ => None,
+    }
+}
+
+pub fn serve(argv: Args, tasks: Tasks, c: Clock, r: Random, take rights: Rights) -> Result[(),
+    Exit] waits {
+    let (Some(text), Some(op_ms), Some(count), Some(lane_bytes), Some(share)) = (args.get(argv, 0),
+        word(argv, 1), word(argv, 2), word(argv, 3), word(argv, 4)) else {
+        return Error(Exit(status: 64))
+    }
+    let limits = std.data.Limits(input_bytes: 65536, depth: 32, nodes: 256, collection: 64,
+        decoded_bytes: 131072, comparison_bytes: 65536, diagnostics: 4, validation_steps: 0,
+        validation_bytes: 0)
+    let plan = store.read_stream_plan(string.as_bytes(text), limits) ?=> |_| Exit(status: 64)
+    let budget = store.stream_service_bytes(plan, op_ms) ?=> |_| Exit(status: 64)
+    let Some(idle_ms) = plan.stream.idle_poll_ms else {
+        return Error(Exit(status: 64))
+    }
+    let Some(maximum) = plan.batching.max_batch_bytes else {
+        return Error(Exit(status: 64))
+    }
+    let Some(slot_room) = plan.stream.slot_bytes else {
+        return Error(Exit(status: 64))
+    }
+    let Some(slot_budget) = int.checked_add(maximum, int.saturating_add(slot_room, 6 *
+        65536)) else {
+        return Error(Exit(status: 64))
+    }
+    let Rights(catalog: take catalog, endpoint_net, home: take home, credential: take credential,
+        transfer) = take rights
+    let lanes = std.object.LaneConfig(requested_lanes: count, lane_bytes)
+    let object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes,
+        op_ms) ?=> |_| Exit(status: 74)
+    let svc = store.journal_service(tasks, store.object_authority(take object, "bucket", op_ms),
+        plan, budget, c, r) ?=> |_| Exit(status: 74)
+    let (take input, take output) = net.split(take catalog)
+    let mut h = Host(transfer, tasks, clock: c, random: r, net: endpoint_net, home: take home,
+        credential: take credential, lanes, op_ms, share, slot_budget, input: take input,
+        output: take output, service: take svc, peers: list.new())
+    while let Ok(busy) = poll(mut h) {
+        if !busy {
+            host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), idle_ms))
+        }
+    }
+    Error(Exit(status: 75))
+}

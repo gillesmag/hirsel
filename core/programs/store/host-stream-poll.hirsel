@@ -421,27 +421,11 @@ fn stream_pair_in(pairs: List[(types.StoreKey, u64)], store: types.StoreKey, epo
 }
 
 fn stream_push_janitor_ask(mut s: StreamService, take ask: JanitorAsk) {
-    let mut dup = false
     for existing in s.janitor_asks {
-        let same_ask = match existing {
-            JanitorOrphanHold(sa, _, pa) => match ask {
-                JanitorOrphanHold(sb, _, pb) => types.same(sa.hi, sa.lo, sb.hi, sb.lo) &&
-                    history.history_pair_matches(pa, pb),
-                _ => false,
-            },
-            JanitorStragglerPin(sa, _, pa) => match ask {
-                JanitorStragglerPin(sb, _, pb) => types.same(sa.hi, sa.lo, sb.hi, sb.lo) &&
-                    history.history_pair_matches(pa, pb),
-                _ => false,
-            },
+        if existing.cause == ask.cause && types.same(existing.store.hi, existing.store.lo,
+            ask.store.hi, ask.store.lo) && history.history_pair_matches(existing.pair, ask.pair) {
+            return
         }
-        if same_ask {
-            dup = true
-            break
-        }
-    }
-    if dup {
-        return
     }
     if let Ok(()) = list.try_reserve(mut s.janitor_asks, 1) {
         list.push(mut s.janitor_asks, take ask)
@@ -500,8 +484,10 @@ fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u
         None
     }
     if still_live && aged {
-        stream_push_janitor_ask(mut s, JanitorOrphanHold(store, string.from(place_prefix),
-            capture.head.pair))
+        if let Some(take ask) = janitor_observation(OrphanHold, capture, place_prefix, s.client,
+            s.lane.authority_kind) {
+            stream_push_janitor_ask(mut s, take ask)
+        }
     }
     if let Some(take action) = take intent {
         match stream_reg_write(mut s.lane, mut s.client, take action, deadline) {
@@ -676,8 +662,10 @@ fn stream_service_latched(mut s: StreamService, cause: status.StreamLatch) waits
 // Abandoned row is rule (b)'s to remove); a straggler ask's is its Store's
 // pin. Either gone means the cleanup is done.
 fn stream_janitor_cause_holds(s: StreamService, ask: JanitorAsk) -> bool {
-    match ask {
-        JanitorOrphanHold(store, _, pair) => {
+    let store = ask.store
+    match ask.cause {
+        OrphanHold => {
+            let pair = ask.pair
             for row in s.lane.reg.rows {
                 if types.same(row.store.hi, row.store.lo, store.hi, store.lo) && row.epoch ==
                     pair.epoch && !row.abandoned {
@@ -686,7 +674,7 @@ fn stream_janitor_cause_holds(s: StreamService, ask: JanitorAsk) -> bool {
             }
             false
         },
-        JanitorStragglerPin(store, _, _) => {
+        StragglerPin => {
             for held in s.gc.pins {
                 if types.same(held.store.hi, held.store.lo, store.hi, store.lo) {
                     return true

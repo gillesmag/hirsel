@@ -175,6 +175,24 @@ pub fn journal_janitor_asks(mut s: JournalService) -> Result[List[host_stream.Ja
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }
 
+pub fn transfer_slot(take slot: JournalSlot) -> host_stream.ServiceSlotHandle {
+    let JournalSlot(inner: take handle) = take slot
+    take handle
+}
+
+// Constructed only by the toolchain Runner's private startup getter after the
+// runtime receives both slot descriptors for this Execution.
+pub opaque type SeatFrames: send {
+    data: Socket
+}
+
+pub fn transferred_slot(take frames: SeatFrames, grant: host_stream.SlotGrant) -> Result[(Socket,
+    JournalSlot, host_stream.SlotRelay), Error] {
+    let SeatFrames(data: take data) = take frames
+    let (take handle, take relay) = failure_result_from_rep(host_stream.import_slot(grant))?
+    Ok((take data, JournalSlot(inner: take handle), take relay))
+}
+
 // A writer Authority whose opens attach to the slot's stream (§12.11.1).
 // Its refusals are configuration errors and consume the Authority.
 pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error] {

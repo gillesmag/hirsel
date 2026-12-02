@@ -252,6 +252,34 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
             Ok(JanitorStill(take ask, take answers)) => {
                 let _ = channel.send(answers, stream_janitor_cause_holds(s, ask))
             },
+            Ok(MissingPrefixes(take answers)) => {
+                let found = manifest.disk_allocation(scoped fn() -> Result[List[types.StoreKey],
+                    types.Failure] {
+                    let mut missing: List[types.StoreKey] = list.new()
+                    for pin in s.gc.pins {
+                        if string.byte_len(pin.prefix) == 0 && !map.contains(s.prefixes,
+                            pin.store) {
+                            list.push(mut missing, pin.store)
+                        }
+                    }
+                    Ok(take missing)
+                })
+                let _ = channel.send(answers, take found)
+            },
+            Ok(ResolvePrefix(store, take prefix, take answers)) => {
+                let mut result: Result[(), types.Failure] = Ok(())
+                for pin in s.gc.pins {
+                    if pin.store == store && string.byte_len(pin.prefix) == 0 && !map.contains(
+                        s.prefixes, store) {
+                        result = types.capacity(map.try_reserve(mut s.prefixes, 1))
+                        if let Ok(()) = result {
+                            map.insert(mut s.prefixes, store, string.from(prefix))
+                        }
+                        break
+                    }
+                }
+                let _ = channel.send(answers, take result)
+            },
             Ok(StopService) => return Ok(false),
             Error(_) => return Ok(true),
         }

@@ -6,7 +6,7 @@
 // Sets up X on S_A with no head task and B's Held row for (X, e), and returns
 // the orphan ask Host A's service raises at `hold_ms`.
 fn janitor_bind_orphan(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc_a: JournalService,
-    token: StoreId) -> Result[(StoreId, history.HistoryPair), Error] waits {
+    token: StoreId) -> Result[JanitorAsk, Error] waits {
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut x_a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 87, string.from("pX/"))?
     bucket_law_commit(mut x_a, 1)?
@@ -18,8 +18,8 @@ fn janitor_bind_orphan(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut sv
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {
-            if let JanitorOrphanHold(store, _, pair) = take ask {
-                return Ok((store_key_from_rep(store), pair))
+            if ask.cause == OrphanHold {
+                return Ok(take ask)
             }
         }
     }
@@ -66,7 +66,7 @@ fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
-    let (store, pair) = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
+    let ask = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
     // B's Abandon arrives late; the service's next polls remove the row.
     let mut client = stream_service_client(s, tasks, 90, "", "us-east-1")?
     let mut lane = failure_result_from_rep(host_stream.stream_lane(host_stream_id_to_rep(
@@ -82,8 +82,7 @@ fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
     let jclient = stream_service_client(s, tasks, 91, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), JanitorOrphanHold(store_key_to_rep(
-        store), string.from("pX/"), pair)) {
+        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
         Ok(JanitorCleaned) => (),
         Ok(JanitorClosed) => fail("A4 binding: the janitor closed X after its cleanup was done"),
         Error(_) => fail("A4 binding: a finished cleanup was not JanitorCleaned"),
@@ -115,7 +114,7 @@ fn janitor_wrong_store_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) ->
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
-    let (store, pair) = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
+    let ask = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
     // Store Y, made at pZ/, has its head copied over X's prefix.
     stream_gc_make_place(s, tasks, r, 92, string.from("pZ/"))?
     let mut client = stream_service_client(s, tasks, 93, "", "us-east-1")?
@@ -142,8 +141,7 @@ fn janitor_wrong_store_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) ->
     let jclient = stream_service_client(s, tasks, 94, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), claim_law_attempt(0x70), JanitorOrphanHold(store_key_to_rep(
-        store), string.from("pX/"), pair)) {
+        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
         Error(Foreign) => (),
         Ok(_) => fail("A4 binding: the janitor acted on another Store's head"),
         Error(_) => fail("A4 binding: another Store's head was not refused Foreign"),

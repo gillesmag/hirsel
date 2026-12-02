@@ -186,7 +186,14 @@ fn history_open_genesis[T](mut client: std.object.Client, r: Random, holder: Sto
     initial.streams_max = genesis_stream_limit(plan)
     failure_result_from_rep(catalog.over_ceiling(failure_result_from_rep(journal.journal_account(
         initial))?, plan.resident_limit))?
-    let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
+    let prospective = match link {
+        Some(attaching) => host_stream.slot_genesis(attaching),
+        None => None,
+    }
+    let id = match prospective {
+        Some(bound_id) => bound_id,
+        None => failure_result_from_rep(types.capacity(types.disk_identity(r)))?,
+    }
     let admitted = prepare_writer(store_key_from_rep(id), 1, false, client, initial)?
     let created = if let Some(mut attaching) = link {
         object_writer.history_stream_genesis(mut client, mut attaching, id, store_key_to_rep(

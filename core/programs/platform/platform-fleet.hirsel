@@ -35,7 +35,8 @@ type LinkState: send {
 type AssignmentRow: codec + send {
     place: u64,
     incarnation: u64,
-    generation: u64
+    generation: u64,
+    journal_store: Option[store.StoreId]
 }
 
 // Place slots fleet@1 holds on this node for a move of `group` (§14.12.3), until the
@@ -145,6 +146,7 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
 // reconciled, enrolled and has `host.fleet.listen` set and none runs. Its launch words are
 // the node, the incarnation and the seed's roster row.
 fn start_link(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    start_journal(mut h, now_ns, mut out)
     if h.link.running || !h.binds_sent {
         return
     }
@@ -168,6 +170,7 @@ fn link_idle() -> LinkState {
 
 // Starts the helper again once its backoff has passed.
 fn link_due(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    start_journal(mut h, now_ns, mut out)
     if let Some(at) = h.link.retry_at {
         if at <= now_ns {
             start_link(mut h, now_ns, mut out)
@@ -519,7 +522,8 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
     }
     let mut out: List[launcher.Request] = list.new()
     let now_s = h.clock_s
-    let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation)
+    let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation,
+        journal_store: None)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
@@ -564,7 +568,11 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             if !clean && list.len(call_env.4) > 0u64 {
                 return Error(Busy(w.gen))
             }
-            st(store.put(mut tx, call_env.3 .assignments, call_env.0, call_env.1))?
+            let mut assignment: AssignmentRow = clone(call_env.1)
+            if let Some(prior) = recorded {
+                assignment.journal_store = prior.journal_store
+            }
+            st(store.put(mut tx, call_env.3 .assignments, call_env.0, take assignment))?
             // The move this generation completes no longer needs its reservation.
             if let Some(held) = st(store.fetch(tx, call_env.3 .reservations, call_env.0))? {
                 if held.generation <= call_env.1 .generation {

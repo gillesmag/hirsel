@@ -155,3 +155,18 @@ fn backup_detach(mut h: Host, conn: u64) {
         set_backup(mut h, name, None)
     }
 }
+
+fn export_name(name: String) -> bool {
+    let b = string.as_bytes(name)
+    if list.len(b) == 0u64 {
+        return false
+    }
+    for c in b {
+        let ok = (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <=
+            122u8) || c == 45u8 || c == 95u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}

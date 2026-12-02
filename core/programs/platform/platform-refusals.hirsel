@@ -59,3 +59,15 @@ fn refused_text(e: Refused) -> String {
         Place(recorded) => "the group or the Place is recorded under Place \(recorded)",
     }
 }
+
+fn refusal_text(why: launcher.Refusal) -> String {
+    match why {
+        Held => "held",
+        Retiring => "retiring",
+        UnknownGroup => "unknown group",
+        Mismatch => "mismatch",
+        Image(e) => string.from(e),
+        Spawn(e) => string.from(e),
+        Unbuilt(e) => string.from(e),
+    }
+}

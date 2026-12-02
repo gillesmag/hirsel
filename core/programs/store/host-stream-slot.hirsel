@@ -1,6 +1,6 @@
 // What a Place sends on its slot: its attachment with its Place prefix and the
 // connection the service answers on, then each frame as its first chunk and the rest.
-type SlotMsg: cross =
+pub type SlotMsg: cross =
     SlotAttach(u64, u64, u64, String, Client[journal.SlotAck])
     | SlotFrame(u64, u64, Bytes)
     | SlotMore(Bytes)
@@ -8,7 +8,7 @@ type SlotMsg: cross =
 // Out-of-band head reports from a Place to the service (§12.11.12), carried on
 // a dedicated shared connection so queued frames on a stalled slot never block
 // settle, cut or fence replies.
-pub type SlotReport: cross =
+pub type SlotReport: codec + cross =
     ReportSettled(u32, types.StoreKey, u64, u64, bool, u64, u64, u32)
     | ReportFenced(u32, types.StoreKey, u64, u64, Option[u64])
     | ReportDetached(u32, types.StoreKey, u64)
@@ -42,6 +42,8 @@ type ServiceControl: send =
     | NewReservedSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
     | JanitorPoll(Sender[List[JanitorAsk]])
     | JanitorStill(JanitorAsk, Sender[bool])
+    | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
+    | ResolvePrefix(types.StoreKey, String, Sender[Result[(), types.Failure]])
     | StopService
 
 const STREAM_SERVICE_FIXED: u64 = 262144
@@ -122,7 +124,8 @@ pub opaque type SlotLink: send {
     last_batch_seq: u64,
     commit_batches: List[u64],
     root: String,
-    max_rows: u64
+    max_rows: u64,
+    genesis: Option[types.StoreKey]
 }
 
 pub fn slot_ring(link: SlotLink) {
@@ -260,7 +263,8 @@ pub opaque type ServiceSlotHandle: cross {
     root: String,
     slot_bytes: u64,
     max_batch_bytes: u64,
-    max_rows: u64
+    max_rows: u64,
+    genesis: Option[types.StoreKey]
 }
 
 pub opaque type ServiceHandle {
@@ -416,7 +420,8 @@ fn journal_slot_kind(mut s: ServiceHandle, reserved: bool) -> Result[ServiceSlot
     Ok(ServiceSlotHandle(data: take data, bell: conn.client(s.bell), reports: conn.client(
         s.reports), slot, sid: s.sid, endpoint: string.from(s.endpoint), aws_region: string.from(
         s.aws_region), bucket: string.from(s.bucket), root: string.from(s.root),
-        slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes, max_rows: s.max_rows))
+        slot_bytes: s.slot_bytes, max_batch_bytes: s.max_batch_bytes, max_rows: s.max_rows,
+        genesis: None))
 }
 
 pub fn journal_janitor_still(mut s: ServiceHandle, ask: JanitorAsk) -> Result[bool,
@@ -450,6 +455,40 @@ pub fn journal_janitor_asks(mut s: ServiceHandle) -> Result[List[JanitorAsk], ty
     }
 }
 
+pub fn missing_prefixes(mut s: ServiceHandle) -> Result[List[types.StoreKey], types.Failure] waits {
+    let (to, reply): (Sender[Result[List[types.StoreKey], types.Failure]], Receiver[Result[List[
+        types.StoreKey], types.Failure]]) = channel.new(1)
+    if let Error(_) = channel.send(s.control, MissingPrefixes(take to)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(reply) {
+        Ok(take answer) => take answer,
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
+pub fn resolve_prefix(mut s: ServiceHandle, store: types.StoreKey, prefix: String) -> Result[(),
+    types.Failure] waits {
+    if string.byte_len(prefix) == 0 || stream_overlaps(prefix, s.root) {
+        return Error(Stream(Overlap))
+    }
+    let (to, reply): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) =
+        channel.new(1)
+    if let Error(_) = channel.send(s.control, ResolvePrefix(store, string.from(prefix), take to)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(reply) {
+        Ok(take answer) => take answer,
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
 pub fn close_service(take s: ServiceHandle) -> Result[(), types.Failure] waits {
     let ServiceHandle(task: take running, control: take control, bell: take bell,
         workers: take workers, ..) = take s
@@ -471,7 +510,7 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
         slot.reports), slot: slot.slot, sid: slot.sid, chunk: stream_slot_chunk(slot.slot_bytes),
         max_batch_bytes: slot.max_batch_bytes, answers: Some(take answers), answer_client: Some(
         take answer_client), inc: 0, last_batch_seq: 0, commit_batches: list.new(),
-        root: string.from(slot.root), max_rows: slot.max_rows))
+        root: string.from(slot.root), max_rows: slot.max_rows, genesis: slot.genesis))
 }
 
 pub fn journal_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle, types.Failure] waits {

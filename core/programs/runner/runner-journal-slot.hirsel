@@ -1,0 +1,198 @@
+// The private Fleet local_slot pair. A data stream begins with Bind. Each Frame header
+// is followed by exactly width raw bytes. The other stream carries only reports
+// towards the helper and only Store decisions towards the Place.
+type JournalData: codec + send = Bind(u64, u64, u64, String) | Frame(u64, u64)
+
+const SLOT_HEADER_BYTES: u64 = 2048
+
+const SLOT_CONTROL_BYTES: u64 = 8192
+
+const SLOT_PUMP_BYTES: u64 = 65536
+
+fn journal_write[T](mut w: WriteHalf, co: std.codec.Codec[T], record: T) -> bool waits {
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.codec.encode(co, mut body, record) {
+        return false
+    }
+    send_frame(mut w, body, SLOT_CONTROL_BYTES, Never)
+}
+
+fn journal_read[T](mut r: ReadHalf, co: std.codec.Codec[T], maximum: u64) -> Option[T] waits {
+    let raw = read_frame(mut r, maximum, Never)?
+    match std.codec.decode(co, raw) {
+        Ok(take item) => Some(take item),
+        Error(_) => None,
+    }
+}
+
+type SlotBinding: send {
+    store: store.types.StoreKey,
+    epoch: u64,
+    inc: u64
+}
+
+type ReceiveFrames: send {
+    local_slot: store.host_stream.ServiceSlotHandle,
+    id: store.types.StoreKey,
+    prefix: String,
+    maximum: u64,
+    input: ReadHalf,
+    ready: Sender[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
+    binding: Sender[SlotBinding],
+    done: Sender[()]
+}
+
+fn receive_frames(take work: ReceiveFrames) waits {
+    let ReceiveFrames(local_slot: take local_slot, id, prefix: take prefix, maximum,
+        input: take input, ready: take ready, binding: take binding, done: take done) = take work
+    let mut r = take input
+    let co: std.codec.Codec[JournalData] = std.codec.of()
+    let Some(Bind(hi, lo, epoch, asked)) = journal_read(mut r, co, SLOT_HEADER_BYTES) else {
+        let _ = channel.try_send(done, ())
+        return
+    }
+    if epoch != 0 && id.hi == hi && id.lo == lo && prefix == asked {
+        if let Ok(take acks) = store.host_stream.transfer_attach(local_slot, id, epoch, prefix) {
+            if let Ok(take first) = conn.receive(acks) {
+                let started = match first {
+                    SlotGranted(inc, _) => channel.try_send(binding, SlotBinding(store: id, epoch,
+                        inc)),
+                    _ => {
+                        let _ = channel.send(ready, (take first, take acks))
+                        let _ = channel.try_send(done, ())
+                        return
+                    },
+                }
+                if let Ok(()) = started {
+                    let _ = channel.send(ready, (take first, take acks))
+                    while let Some(Frame(width, seq)) = journal_read(mut r, co, SLOT_HEADER_BYTES) {
+                        if width < 16 || width > maximum {
+                            break
+                        }
+                        let mut raw: Bytes = list.new()
+                        if let Error(_) = list.try_reserve(mut raw, width) {
+                            break
+                        }
+                        if !read_exact(mut r, mut raw, width, Never) {
+                            break
+                        }
+                        if let Error(_) = store.host_stream.transfer_frame(local_slot, raw, seq) {
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = channel.try_send(done, ())
+}
+
+type ReceiveReports: send {
+    local_slot: store.host_stream.ServiceSlotHandle,
+    input: ReadHalf,
+    binding: Receiver[SlotBinding],
+    done: Sender[()]
+}
+
+fn receive_reports(take work: ReceiveReports) waits {
+    let ReceiveReports(local_slot: take local_slot, input: take input, binding: take binding,
+        done: take done) = take work
+    let mut r = take input
+    let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
+    let mut active: Option[SlotBinding] = None
+    while let Some(take report) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
+        if let None = active {
+            let Ok(take found) = channel.try_receive(binding) else {
+                break
+            }
+            active = Some(take found)
+        }
+        let Some(a) = active else {
+            break
+        }
+        if !store.host_stream.transfer_report(local_slot, a.store, a.epoch, a.inc, take report) {
+            break
+        }
+    }
+    let _ = channel.try_send(done, ())
+}
+
+type SendDecisions: send {
+    output: WriteHalf,
+    ready: Receiver[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
+    done: Sender[()]
+}
+
+fn send_decisions(take work: SendDecisions) waits {
+    let SendDecisions(output: take output, ready: take ready, done: take done) = take work
+    let mut w = take output
+    let co: std.codec.Codec[store.journal.SlotAck] = std.codec.of()
+    if let Ok((take first, take acks)) = channel.receive(ready) {
+        if journal_write(mut w, co, first) {
+            while let Ok(take ack) = conn.receive(acks) {
+                if !journal_write(mut w, co, ack) {
+                    break
+                }
+            }
+        }
+    }
+    let _ = channel.try_send(done, ())
+}
+
+pub type JournalPair: send {
+    data: Socket,
+    control: Socket
+}
+
+pub type ExportSlot: send {
+    tasks: Tasks,
+    local_slot: store.JournalSlot,
+    pair: JournalPair,
+    prefix: String,
+    id: store.StoreId,
+    genesis: bool,
+    admission: Sender[bool]
+}
+
+pub fn export_journal_slot(take work: ExportSlot) waits {
+    let ExportSlot(tasks, local_slot: take local, pair: take pair, prefix: take prefix, id, genesis,
+        admission: take admission) = take work
+    let local_slot = store.transfer_slot(take local)
+    let key = store.types.StoreKey(hi: id.hi, lo: id.lo)
+    let grant = store.host_stream.slot_grant(local_slot, if genesis {
+        Some(key)
+    } else {
+        None
+    })
+    let JournalPair(data: take frames_socket, control: take control_socket) = take pair
+    let (take data, take unused) = net.split(take frames_socket)
+    let (take reports, take write) = net.split(take control_socket)
+    let mut output = take write
+    let (done, ended): (Sender[()], Receiver[()]) = channel.new(1)
+    let (ready, decisions): (Sender[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
+        Receiver[(store.journal.SlotAck, Inbox[store.journal.SlotAck])]) = channel.new(1)
+    let (bind_tx, binding): (Sender[SlotBinding], Receiver[SlotBinding]) = channel.new(1)
+    let co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
+    if !journal_write(mut output, co, grant) {
+        return
+    }
+    let frames = ReceiveFrames(local_slot: store.host_stream.share_slot(local_slot), id: key,
+        prefix: take prefix, maximum: grant.max_batch_bytes - store.format.stream_batch_overhead(1),
+        input: take data, ready: take ready, binding: take bind_tx, done: channel.sender(done))
+    let Ok(take data_task) = task.try_spawn(tasks, bytes grant.max_batch_bytes + grant.slot_bytes +
+        SLOT_PUMP_BYTES, take frames, receive_frames) else {
+        return
+    }
+    let Ok(take report_task) = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES, ReceiveReports(
+        local_slot: take local_slot, input: take reports, binding: take binding,
+        done: channel.sender(done)), receive_reports) else {
+        return
+    }
+    let Ok(take ack_task) = task.try_spawn(tasks, bytes SLOT_PUMP_BYTES, SendDecisions(
+        output: take output, ready: take decisions, done: take done), send_decisions) else {
+        return
+    }
+    if let Ok(()) = channel.send(admission, true) {
+        let _ = channel.receive(ended)
+    }
+}

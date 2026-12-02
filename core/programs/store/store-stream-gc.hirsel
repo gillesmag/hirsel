@@ -1,6 +1,6 @@
 // Fixed-size cross-unit summary of a Place's intervals `(inc, lo_seq, hi_seq)`
 // on one stream `sid` (`live` plus up to `ATTACH_SEALED_MAX = 8` sealed tails).
-type HeadRanges: cross {
+type HeadRanges: codec + cross {
     count: u8,
     items: Inline[u64, 27]
 }
@@ -586,14 +586,14 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
         // names our own stream as `live` and its pin reached `pin_ttl_s` or
         // active pins reached `max_pins - 1`, ask our janitor to close X on the
         // reserved slot.
-        let own_live = match attach {
+        let eligible = match attach {
             Some(a) => match a.live {
-                Some(r) => format.stream_same(r.sid, s.lane.sid) && r.inc == s.lane.inc,
-                None => false,
+                Some(r) => format.stream_same(r.sid, s.lane.sid) && r.inc <= s.lane.inc,
+                None => ranges.count != 0u8,
             },
             None => false,
         }
-        if own_live {
+        if eligible {
             let ttl_ns = int.saturating_mul(s.plan.limits.pin_ttl_s, 1000000000)
             let pins_limit: u64 = int.widen(s.plan.limits.max_pins)
             let at_cap = list.len(s.gc.pins) >= pins_limit - 1
@@ -608,8 +608,10 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
                 }
             }
             if straggler {
-                stream_push_janitor_ask(mut s, JanitorStragglerPin(store, string.from(place_prefix),
-                    capture.head.pair))
+                if let Some(take ask) = janitor_observation(StragglerPin, capture, place_prefix,
+                    s.client, s.lane.authority_kind) {
+                    stream_push_janitor_ask(mut s, take ask)
+                }
             }
         }
     }

@@ -5,9 +5,28 @@
 // - watches foreign streams whose pins this host needs cleared and elects a
 //   Collecting incarnation (`kind = 1`) once a Serving token or Collecting rev
 //   stays unchanged for `4 * hold_ms` (with A4 election recheck).
-pub type JanitorAsk: send =
-    JanitorOrphanHold(types.StoreKey, String, history.HistoryPair)
-    | JanitorStragglerPin(types.StoreKey, String, history.HistoryPair)
+pub type JanitorCause: key = OrphanHold | StragglerPin
+
+pub type JanitorAsk: send {
+    cause: JanitorCause,
+    store: types.StoreKey,
+    prefix: String,
+    pair: history.HistoryPair,
+    origin: Option[history.HistoryOrigin],
+    level: String
+}
+
+fn janitor_observation(cause: JanitorCause, capture: history.HistoryCapture, prefix: String,
+    client: std.object.Client, authority_kind: u8) -> Option[JanitorAsk] {
+    if capture.head.authority_kind != authority_kind || capture.config.place.prefix != prefix ||
+        capture.config.place.bucket != std.object.bucket_config(client).bucket || list.len(
+        capture.config.levels) != 1 {
+        return None
+    }
+    Some(JanitorAsk(cause, store: capture.head.store, prefix: string.from(prefix),
+        pair: capture.head.pair, origin: clone(capture.head.origin), level: string.from(
+        capture.config.levels[0])))
+}
 
 // Per-foreign-stream janitor watcher (§12.11.8 "Dead and collecting streams"):
 // polls `S'/reg` every `idle_poll_ms` only while `needs_pin` is true, and

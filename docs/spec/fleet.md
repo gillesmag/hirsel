@@ -219,8 +219,9 @@ group's claim like a start:
   janitor opens with `Continue(expect = that pair, attempt = a)`, the row's own attempt
   (`platform.janitor_attempt`);
 - for any other ask (the row holds a `Permit`, no pair, or a pair other than the ask's) the
-  host drops the ask and the janitor opens nothing. The group's next start settles the row
-  first, by the rule below.
+  host has no attempt for that ask. A Fleet host may first recover its own claim from
+  the verified head as described under the seat's journal slot. It then checks the row
+  again. The in-process host drops the ask until a start settles the row.
 
 The host that owns a stream service drives this: the in-process host drains the service's
 asks at its idle poll and carries out those of its own groups that have no child
@@ -342,11 +343,10 @@ nothing, so the head moves at most one of the host's own claims past the recorde
   is byte-identical afterwards.
 - *L101.* The `ORIGIN` in cases (a), (b) and (e)'s `Superseded` equals the `ORIGIN` of the
   head the refusal read.
-- *Janitor's claim adopted* (`fleet_janitor_claim_is_the_groups_own`). The host's janitor
-  claims epoch 3 over the recorded epoch 2 pair under the row's attempt and closes. The
-  host has no janitor attempt over the epoch 3 pair. The group's next start is refused,
-  the host adopts `(3, h_j)`, and the start after it serves epoch 4 with every acknowledged
-  key.
+- *Janitor's claim adopted* (`fleet_force_end_releases_stream_pin`). A force-ended
+  Place keeps its acknowledged batch through a helper restart. If a replacement
+  helper dies after winning Continue and before settle, the catalog adopts its
+  pair. Cleanup releases the pin, and a later start serves the acknowledged value.
 
 ### Takeover recovery (a head that names a host serving nothing)
 
@@ -1203,6 +1203,40 @@ different live stream remains that stream's responsibility. The new helper polls
 the head again and obtains fresh catalog admission before opening. A new launch
 needs a fresh slot.
 
+**Recovering before slot admission.** The helper includes the verified head's
+`ORIGIN` with its observed StoreId and pair. Under the same exclusion used for a
+close, the catalog first checks the signed assignment, exact prefix, group
+incarnation and StoreId. If the pair differs, it applies the FLT-2 own-claim
+transaction to that observation. The transaction rechecks the group's current
+claim, including its class and attempt, and records the new pair with a fresh
+attempt. A mismatch leaves the row alone. Only after a durable adoption may
+`janitor_attempt` supply the matching Continue. This recovery requires no
+ordinary slot. A direct-service head with no live tail and a sealed range that
+still pins this stream qualifies for the same check. A live tail on another
+stream does not.
+
+**The first attachment.** Before allowing a streamed genesis to publish a head,
+the catalog binds a fresh prospective StoreId to the signed Place assignment
+in its catalog. Every retry of this genesis uses that ID, a fresh holder and
+an absent-only head write. Until it has a recorded pair the catalog may recover
+only an epoch-one head at the exact assigned prefix with that ID and no ORIGIN.
+If a serving launch finds this head before any batch exists to rebuild a pin,
+the catalog records the verified pair with a fresh Continue attempt and refuses
+that launch. Its retry carries the new attempt. An absent head
+permits another genesis with the same ID. A different ID or a non-genesis head
+without a matching row claim refuses recovery. This binding permits prefix
+lookup even when a genesis CLAIM batch outlives the first child's PlaceOpened.
+
+| Last step before the process ends | Recovery |
+| --- | --- |
+| The catalog has authorized a launch. The helper has reserved or granted a slot, or the launcher has transferred one or both descriptors. | The launcher reconciles by the complete child identity. It reuses the live launch. Otherwise it closes outstanding endpoints and waits for the child's end before retrying with a fresh pair. The helper frees an unused reservation on connection loss. |
+| A child or the helper has acquired a hold or written immutable objects, before the head CAS. | Store rereads the head. The existing claim still applies if the CAS missed. Store resolves outstanding holds by its register rules. An object write alone grants no claim. |
+| A child's genesis or later head CAS won before the catalog recorded PlaceOpened. | Reconcile the child first. Recover a missing genesis pair from the prospective ID as above, or adopt the verified ORIGIN under FLT-2. A buffered PlaceOpened for an older child cannot overwrite an adopted pair. |
+| A batch reached the bucket before the child received its acknowledgement. | Recover the batch under Store's undecided-outcome rules. After election, resolve its StoreId against the catalog and read the head before collecting it. |
+| The helper's Continue won before settle, including loss of its CAS reply. | Rebuild the pin, read the current head and recover its own claim before ordinary admission. A fresh ask can close under the new row attempt on the reserved slot. |
+| The catalog ended during adoption, or after the row commit but before the helper received the attempt. | Reconcile existing children and terminate or drain the prior helper operation. Re-read the row. A committed pair already has its attempt. An uncommitted adoption is still eligible under the old claim. |
+| A settle wrote objects, published its head, or released the in-memory pin before a checkpoint. | Only a verified head excluding the batch permits release. If the head still names the batch, retry on the reserved slot. Otherwise a poll or election rebuild clears the pin without another claim. Store resumes index publication, register advancement and retirement in their usual order. |
+
 A journal per child would lose cross-Place batching. Putting it under the Place prefix
 also violates Store's disjoint-root rule. A bucket claim fences a head write but
 cannot attest that a shared batch is safe to retire. Placing the service in the Rust
@@ -1214,6 +1248,8 @@ operation deadline and a directory-backed cache. Record its `PlaceOpened` and
 acknowledge a write. Force-end the child and restart the helper before its first
 cross-index write or janitor close. Observe the rebuilt pin and another ordinary
 admission refused for pins. The restarted helper has only its host grants.
+Run a second case that ends the replacement helper immediately after its Continue head
+CAS and before settle. Recover the catalog pair without an ordinary admission.
 Let the helper carry out the ask. Observe the pin clear, a new ordinary admission
 succeed, and the restarted group serve the acknowledged value after own-claim recovery.
 

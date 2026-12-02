@@ -378,6 +378,8 @@ pub type Request: codec + send =
     // The whole edge routing table from the catalog (launch.md "The edge feed"), encoded as
     // `runner.encode_edge_routes`.
     | EdgeRoutes(Bytes)
+    | StartJournal(u64, String, String, String, String)
+    | JournalDecision(u64, Child, Option[String])
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -460,6 +462,9 @@ pub type Event: codec + send =
     // The link helper started for this incarnation ended; a helper that could not start ends
     // with status 127.
     | LinkEnded(u64, End)
+    | JournalConnected(u64)
+    | JournalOffered(u64, Child)
+    | JournalEnded(u64, End)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -893,6 +898,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         // A test reads the start from the requests it returned and answers `LinkEnded`.
         StartLink(_, _, _, _) => (),
         EdgeRoutes(_) => (),
+        StartJournal(..) => (),
+        JournalDecision(..) => (),
     }
     take out
 }

@@ -273,6 +273,7 @@ pkg_v1.Package(
         ("store-stream-service.hirsel", "host_stream"),
         ("store-stream-slot.hirsel", "store"),
         ("host-stream-slot.hirsel", "host_stream"),
+        ("host-stream-transfer.hirsel", "host_stream"),
         ("store-stream-task.hirsel", "host_stream"),
         ("host-stream-poll.hirsel", "host_stream"),
         ("store-stream-claim.hirsel", "store"),

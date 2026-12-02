@@ -3893,9 +3893,16 @@ The private catalog control connection also handles prefix lookup for a rebuilt
 pin and admission for a janitor ask. A lookup returns only the assigned Place
 prefix. An admission reply applies once, to the outstanding ask on that connection
 for the named group incarnation, Place, prefix, StoreId and observed head pair.
-It carries the row's matching `Continue` attempt. Losing the connection discards
-unused replies. The catalog reconciles any close already in progress before it
-admits a competing start.
+It carries the row's matching `Continue` attempt. The observation includes the ORIGIN from the same head read. Recovery
+and its catalog commit precede the reply and require no child descriptor. A
+genesis slot grant binds the catalog's prospective StoreId before the child
+can publish its absent-only head. Losing the connection discards unused replies. The catalog reconciles any close already in progress before it
+admits a competing start. After either peer dies during descriptor transfer,
+the launcher drops partial transfers. It reports the inventory of delivered
+children and waits for the old helper's end before replacing it. An already
+delivered child whose helper died ends its streamed open or run on connection
+loss. Ending that child and accounting for its exit precede another start or
+close of the group.
 
 The transport adapts Goose's separation of framed process traffic from its worker
 queue. PostgreSQL's single-reader, single-writer shared-memory queue would require
