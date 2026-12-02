@@ -23,9 +23,8 @@ pub(super) struct DedicatedCache {
     retained: PageIndex,
     /// Retained pages by backing prefix, then by their original stride.
     by_born: Shapes,
-    /// Retained pages whose extent has not grown, by shape, then by used
-    /// bytes, newest first among equal sizes.
-    ungrown: Shapes,
+    /// Retained pages by shape and used bytes, newest first among equal sizes.
+    by_used: Shapes,
     next_retained: u64,
     pub(super) retained_bytes: usize,
     /// Backing that can be resident in live mappings, including reuse slack.
@@ -73,10 +72,9 @@ impl DedicatedCache {
         // Preserve the reservation for a repeated growth sequence: the newest
         // fitting page born for this stride. Otherwise only extents that have
         // not grown since their last purge can serve a different starting
-        // size. Among those, take the smallest resident fit (the newest of
-        // equal sizes), so buffers that cycle through varying sizes keep
-        // reusing their warm extents instead of evicting them for fresh ones.
-        // Both are found through the indexes, not by scanning every page.
+        // size with slack. A grown extent can also serve its exact resident
+        // size while preserving the original starting stride. Among those,
+        // take the smallest resident fit, newest among equal sizes.
         let first_shape = usize::from(own_prefix(class.kind) != 0);
         let candidate = fitting_key(
             &self.by_born[first_shape..],
@@ -84,27 +82,23 @@ impl DedicatedCache {
             class.stride,
             class,
             needed,
+            true,
         )
         .or_else(|| {
             // Largest used size whose integer quotient by the waste factor is <= needed.
             let largest = needed
                 .saturating_mul(DEDICATED_REUSE_WASTE)
                 .saturating_add(DEDICATED_REUSE_WASTE - 1);
-            fitting_key(&self.ungrown[first_shape..], needed, largest, class, needed)
+            fitting_key(
+                &self.by_used[first_shape..],
+                needed,
+                largest,
+                class,
+                needed,
+                false,
+            )
         })?;
-        let page = self.remove_retained(candidate.1);
-        // SAFETY: the page has been taken off the cache and has no live slots.
-        unsafe {
-            let header = page.as_ref();
-            let payload = (*header.slots.get()).first;
-            let backing = header.backing.dedicated();
-            if backing.extend(payload, class.stride) {
-                Some(page)
-            } else {
-                Page::destroy(page);
-                None
-            }
-        }
+        Some(self.remove_retained(candidate.1))
     }
 
     pub(super) fn return_to_pool(&mut self, page: PagePointer) {
@@ -129,11 +123,9 @@ impl DedicatedCache {
         let seq = Reverse(self.next_retained);
         self.next_retained += 1;
         self.retained.insert((0, seq), page);
-        let (born, shape, used, grown) = Self::retained_key(page);
+        let (born, shape, used, _) = Self::retained_key(page);
         self.by_born[shape].insert((born, seq), page);
-        if !grown {
-            self.ungrown[shape].insert((used, seq), page);
-        }
+        self.by_used[shape].insert((used, seq), page);
     }
 
     /// A retained page's index keys: its backing's born stride, its shape,
@@ -156,11 +148,9 @@ impl DedicatedCache {
 
     fn remove_retained(&mut self, seq: Reverse<u64>) -> PagePointer {
         let page = self.retained.remove(&(0, seq)).unwrap();
-        let (born, shape, used, grown) = Self::retained_key(page);
+        let (born, shape, used, _) = Self::retained_key(page);
         self.by_born[shape].remove(&(born, seq));
-        if !grown {
-            self.ungrown[shape].remove(&(used, seq));
-        }
+        self.by_used[shape].remove(&(used, seq));
         // SAFETY: this heap exclusively owns the removed empty page.
         self.retained_bytes -= unsafe {
             let page = page.as_ref();
@@ -185,6 +175,7 @@ fn fitting_key(
     max: usize,
     class: Class,
     needed: usize,
+    allow_grown_slack: bool,
 ) -> Option<Candidate> {
     let fit = |page: PagePointer| {
         // SAFETY: the heap owns these empty pages and their mappings.
@@ -193,7 +184,9 @@ fn fitting_key(
             (page.backing.dedicated(), (*page.slots.get()).first)
         };
         let extent = backing.extent(payload);
+        let (_, used, grown) = backing.retention_key();
         extent >= needed
+            && (allow_grown_slack || !grown || used == needed)
             && payload.addr().get() & (class.align - 1) == 0
             && backing.headroom(payload) >= own_prefix(class.kind)
     };

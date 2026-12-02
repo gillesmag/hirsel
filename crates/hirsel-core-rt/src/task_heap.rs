@@ -546,6 +546,22 @@ mod tests {
             "restarting growth lost residency at the end of the grown extent"
         );
         free(start_again, GROWN);
+
+        // A list that reserves the final capacity directly can reuse the same
+        // fully sized extent. Its reuse must preserve the next growth sequence.
+        let whole = allocate_unwritten(GROWN, block::PLAIN);
+        // SAFETY: this page lies within the newly allocated GROWN bytes.
+        assert!(
+            resident(unsafe { whole.add(GROWN - page_bytes()) }),
+            "exact final capacity refaulted a previously grown buffer"
+        );
+        free(whole, GROWN);
+        let start = allocate_unwritten(SMALL, block::PLAIN);
+        assert!(
+            resident(grow(start)),
+            "exact reuse lost the original growth reservation"
+        );
+        free(start, GROWN);
         purge();
 
         // A smaller, prefix-bearing extent has to use a separate extent.
