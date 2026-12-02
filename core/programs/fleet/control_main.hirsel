@@ -252,25 +252,32 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
 
 fn controller_schema(mut db: store.Db, mode: store.Mode) -> Result[(store.Cell[
     fleet_kernel.roster.Roster], live.ControlTables, live.DeliveryTables, store.Table[u64, bool],
-    store.Cell[u64]), store.Error] waits {
+    store.Cell[u64], store.Cell[u64]), store.Error] waits {
     let mut decl = store.declare(db, mode)?
     let roster = host_links.declare(mut decl)?
     let control = live.control_declare(mut decl)?
     let delivery = live.delivery_declare(mut decl, store.snapshot(db))?
     let intents = steering.declare(mut decl)?
     let epoch = store.declare_cell(mut decl, "fleet.controller_incarnation", std.codec.of_u64())?
+    let beat = store.declare_cell(mut decl, "fleet.controller_beat", std.codec.of_u64())?
     store.seal(mut db, take decl)?
-    Ok((roster, take control, take delivery, intents, epoch))
+    Ok((roster, take control, take delivery, intents, epoch, beat))
 }
 
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
     vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(), Exit] waits {
+    if args.get(argv, 0) == Some("--hold-worker-roster") {
+        return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
+    }
+    run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, vars, input, sealer_out)
+}
+
+fn run_controller(take authority: ControlStore, keys: Dir, c: Clock, r: Random, tasks: Tasks,
+    n: Net, argv: Args, err: Stderr, vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(),
+    Exit] waits {
     let node = 1u64
     let Some(listen_text) = args.get(argv, 0u64) else {
         return Error(refuse(err, "control", "expected LISTEN", 64u8))
-    }
-    if listen_text == "--hold-worker-roster" {
-        return hold_worker_roster(tasks, d, c, r, node, input, sealer_out, err)
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
@@ -303,12 +310,20 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control",
             "STATE/identity needs assign.der (PKCS#8 Ed25519) and its public key assign.pub", 66u8))
     }
-    let Ok(take opened) = store.open(tasks, d, c, r,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings())) else {
-        return Error(refuse(err, "control", "cannot open STATE/store", 74u8))
+    let beat_ms = match authority {
+        LocalControl(_) => None,
+        BucketControl(cfg) => Some(cfg.beat_ms),
     }
-    let mut db = take opened
-    let Ok((cell, take table, take sent, intents, epoch)) = controller_schema(mut db,
+    let opened = match take authority {
+        LocalControl(d) => store.open(tasks, d, c, r,
+            store.writer_opening(Directory, 2147483648u64, store.default_settings())),
+        BucketControl(take cfg) => open_shared_control(cfg, n, tasks, c, r),
+    }
+    let Ok(take owner) = take opened else {
+        return Error(refuse(err, "control", "cannot open the controller Store", 74u8))
+    }
+    let mut db = take owner
+    let Ok((cell, take table, take sent, intents, epoch, beat)) = controller_schema(mut db,
         Migrate) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }
@@ -376,7 +391,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
-    deliveries.local_catalog_net = Some(n)
+    if beat_ms == None || setting(vars, "HIRSEL_CONTROL_FOUNDER") == Some("1") {
+        deliveries.local_catalog_net = Some(n)
+    }
     if let Some(text) = setting(vars, "HIRSEL_FLEET_WORKER_RECOVERY") {
         let mut recovery: Bytes = list.new()
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
@@ -403,11 +420,27 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     let _placements = task.spawn(tasks, bytes 4194304u64,
         Accepter(listener: take place_listener, placement: true, clock: c, to: take to),
         accept_operators)
+    let mut seen_version = store.version(store.snapshot(db))
+    let mut beat_due = host.mono_ns(c)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
         if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
             mut incoming) {
             return Error(refuse(err, "control", "the Fleet links failed", 75u8))
+        }
+        if let Some(interval) = beat_ms {
+            let now = host.mono_ns(c)
+            if now >= beat_due {
+                let v = store.version(store.snapshot(db))
+                if v == seen_version || now >= std.clock.deadline_after_ms(beat_due, interval) {
+                    if next_incarnation(mut db, beat) == None {
+                        return Error(
+                            refuse(err, "control", "the controller lost its Bucket writer", 75))
+                    }
+                }
+                seen_version = store.version(store.snapshot(db))
+                beat_due = std.clock.deadline_after_ms(now, interval)
+            }
         }
         for e in incoming {
             match e {
@@ -780,7 +813,7 @@ fn hold_worker_roster(tasks: Tasks, d: Dir, clock: Clock, random: Random, me: u6
     op.settings.create = Some(false)
     let mut db = store.open(tasks, d, clock, random, op) ?=> |_| refuse(err, "bucket",
         "cannot lock the controller Store", 75)
-    let (roster, _, take delivery, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
+    let (roster, _, take delivery, _, _, _) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
     let rows = host_links.load(db, roster) ?=> |_| Exit(status: 74)
     write_recipients(Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)), out,
         err)?

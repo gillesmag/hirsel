@@ -36,3 +36,31 @@ pub(crate) fn with_socket_path<T: Send>(
 }
 
 pub(crate) mod secret_prompt;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn exchange_control_store(dir: &std::fs::File) -> std::io::Result<()> {
+    // Both names are in the pinned state directory. Linux atomically exchanges
+    // a nonempty directory with a regular file, without a missing-name interval.
+    let fd = std::os::fd::AsRawFd::as_raw_fd(dir);
+    let result = unsafe {
+        libc::renameat2(
+            fd,
+            c"retired-control".as_ptr(),
+            fd,
+            c"store".as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    dir.sync_all()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn exchange_control_store(_: &std::fs::File) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Bare-Box activation requires Linux",
+    ))
+}

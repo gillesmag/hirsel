@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub(crate) mod adopt;
 pub(crate) mod archive;
+pub(crate) mod control_bucket;
 mod archive_decision;
 pub(crate) mod bounds;
 mod bucket;

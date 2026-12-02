@@ -340,6 +340,7 @@ pub(crate) fn run(
             &launcher.poll,
             &state,
             listen,
+            true,
         )?);
     }
     loop {

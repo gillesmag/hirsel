@@ -75,6 +75,8 @@ def helper_args(grants, values):
             binding = fields['source']
             source = {'Environment': 'env', 'File': 'file'}[binding['case']]
             args.extend(['--grant', f"Secret:{fields['parameter']}={source}:{binding['fields'][0]} {fields['policy']}"])
+        elif kind == 'Cred':
+            args.extend(['--grant', f"Cred:{fields['parameter']}={fields['source']} {fields['policy']}"])
         elif kind == 'Dir':
             args.extend(['--dir', fields[0].format_map(values)])
         elif kind == 'ReadOnlyDir':

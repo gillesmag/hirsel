@@ -1,0 +1,168 @@
+// The controller service identity is stable across machines. The Bucket writer
+// grant is installed separately on each authorized controller.
+type SharedControl {
+    root: s3.Bucket,
+    credential: Cred,
+    expected: store.StoreId,
+    beat_ms: u64,
+    window_ms: u64,
+    jitter_ms: u64
+}
+
+type ControlStore = LocalControl(Dir) | BucketControl(SharedControl)
+
+fn control_setting(vars: Env, name: String, fallback: u64) -> Option[u64] {
+    match setting(vars, name) {
+        None => Some(fallback),
+        Some(text) => match int.parse_uint(text, 10u32) {
+            Ok(value) => Some(value),
+            Error(_) => None,
+        },
+    }
+}
+
+fn shared_control(vars: Env, credential: Cred) -> Option[SharedControl] {
+    let endpoint = setting(vars, "HIRSEL_CONTROL_ENDPOINT")?
+    let signing_region = setting(vars, "HIRSEL_CONTROL_REGION")?
+    let bucket = setting(vars, "HIRSEL_CONTROL_BUCKET")?
+    let prefix = setting(vars, "HIRSEL_CONTROL_PREFIX")?
+    let hi_text = setting(vars, "HIRSEL_CONTROL_STORE_HI")?
+    let lo_text = setting(vars, "HIRSEL_CONTROL_STORE_LO")?
+    let (Ok(hi), Ok(lo)) = (int.parse_uint(hi_text, 10u32), int.parse_uint(lo_text, 10u32)) else {
+        return None
+    }
+    let beat_ms = control_setting(vars, "HIRSEL_CONTROL_BEAT_MS", 1000)?
+    let window_ms = control_setting(vars, "HIRSEL_CONTROL_WINDOW_MS", 6000)?
+    let jitter_ms = control_setting(vars, "HIRSEL_CONTROL_JITTER_MS", 1000)?
+    if beat_ms == 0 || window_ms <= beat_ms || int.checked_add(window_ms, jitter_ms) == None {
+        return None
+    }
+    Some(SharedControl(root: s3.Bucket(endpoint: take endpoint, aws_region: take signing_region,
+        bucket: take bucket, prefix: take prefix, style: Path), credential,
+        expected: store.StoreId(hi, lo), beat_ms, window_ms, jitter_ms))
+}
+
+fn control_client(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Random,
+    lanes: s3.LaneConfig) -> Result[s3.Client, store.Error] waits {
+    let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
+    let keys = std.cred.credentials(cfg.credential, At(c, until)) ?=> |_| Missing(
+        "sealed Fleet control credential")
+    let fresh = std.cred.refresh_source(cfg.credential,
+        std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None)) ?=> |_| Missing(
+        "Fleet control credential")
+    Ok(s3.start(n, tasks, clone(cfg.root), take keys, Some(take fresh), System, c, r, lanes,
+        until) ?=> |problem| Remote(take problem))
+}
+
+fn control_window(cfg: SharedControl, r: Random) -> u64 {
+    let mut draw: Bytes = list.with_capacity(8)
+    host.random(r, mut draw)
+    cfg.window_ms + list.word_le(draw, 0) % (cfg.jitter_ms + 1)
+}
+
+// The first observation starts suspicion. Any committed progress or unhealthy
+// observer interval starts a new window. The final Store CAS checks the same
+// two witnesses as the probes, including a beat committed after the last GET.
+fn open_shared_control(cfg: SharedControl, n: Net, tasks: Tasks, c: Clock, r: Random) -> Result[
+    store.Db, store.Error] waits {
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let mut observer = control_client(cfg, n, tasks, c, r, lanes)?
+    let mut prior: Option[(store.Claim, u64)] = None
+    let mut due = 0u64
+    let mut next_healthy = 0u64
+    loop {
+        let start = host.mono_ns(c)
+        let seen = store.head_view(mut observer, Some(cfg.expected), 5000)?
+        let now = host.mono_ns(c)
+        let reset = prior != Some((clone(seen.claim), seen.progress)) || now > next_healthy
+        if reset {
+            due = std.clock.deadline_after_ms(now, control_window(cfg, r))
+        }
+        next_healthy = std.clock.deadline_after_ms(now, int.saturating_mul(2, cfg.beat_ms))
+        prior = Some((clone(seen.claim), seen.progress))
+        if !reset && now >= due {
+            let client = control_client(cfg, n, tasks, c, r, lanes)?
+            let mut attempt: Bytes = list.with_capacity(16)
+            host.random(r, mut attempt)
+            let mut opening = store.writer_opening(Bucket(lanes), 2147483648u64,
+                store.default_settings())
+            opening.settings.create = Some(false)
+            opening.expect = Some(cfg.expected)
+            opening.claim_auth = Some(store.ClaimAuth(expect: Some(clone(seen.claim)),
+                expect_progress: Some(seen.progress), attempt: take attempt, class: Adopt))
+            match store.open_authority(tasks, store.object_authority(take client, "bucket", 5000),
+                c, r, opening) {
+                Ok(take owner) => return Ok(take owner),
+                Error(store.Refusal(error: Superseded(..), ..)) => {
+                    prior = None
+                },
+                Error(store.Refusal(error: take reason, ..)) => return Error(take reason),
+            }
+        }
+        let next = std.clock.deadline_after_ms(start, cfg.beat_ms)
+        if next > now {
+            std.clock.sleep_ns(c, next - now)
+        }
+    }
+}
+
+pub fn shared_main(keys: Dir, credential: Cred, c: Clock, r: Random, tasks: Tasks, n: Net,
+    argv: Args, err: Stderr, vars: Env, input: Stdin, sealer_out: Stdout) -> Result[(),
+    Exit] waits {
+    let Some(take config) = shared_control(vars, credential) else {
+        return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
+    }
+    run_controller(BucketControl(take config), keys, c, r, tasks, n, argv, err, vars, input,
+        sealer_out)
+}
+
+// Hold the same Directory writer that stamped the backup until the launcher
+// has durably replaced its bootstrap. A failed publication releases only this lock.
+pub fn publish_main(source: Dir, work: Dir, credential: Cred, n: Net, tasks: Tasks, c: Clock,
+    r: Random, vars: Env, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let Some(take cfg) = shared_control(vars, credential) else {
+        return Error(refuse(err, "bucket", "invalid control Store coordinates", 64))
+    }
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let mut dst = control_client(cfg, n, tasks, c, r, lanes) ?=> |_| refuse(err, "bucket",
+        "cannot open the restricted control prefix", 74)
+    let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    op.settings.create = Some(false)
+    let mut parent = store.open(tasks, source, c, r, op) ?=> |_| refuse(err, "bucket",
+        "cannot lock the local controller Store", 75)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let scratch = host.mkdtemp(work, mut name) ?=> |_| Exit(status: 74)
+    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| Exit(status: 74)
+    let mut attempt: Bytes = list.with_capacity(16)
+    host.random(r, mut attempt)
+    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| Exit(status: 74)
+    let copied = store.export_copy(take job)
+    store.release_export(mut parent, attempt)
+    let stamp = copied ?=> |_| Exit(status: 74)
+    let mut id: Inline[u8, 16] = [0; 16]
+    for i in 0u64 .. 16 {
+        id[i] = attempt[i]
+    }
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    let receipt = store.restore_to_bucket(tasks, StampedBackup(capture), mut dst, "bucket",
+        store.RestoreNamespaces(source_place: None, host_stream: None), scratch, c, r, options,
+        Latest, id, 30000, store.plain_restore_release) ?=> |_| refuse(err, "bucket",
+        "control backup publication failed", 74)
+    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| Exit(status: 74)
+    if receipt.child == store.identity(parent) || receipt.point.token.parent != store.identity(parent) ||
+        receipt.point.main_version != stamp.stamp.head {
+        return Error(refuse(err, "bucket", "control backup boundary mismatch", 74))
+    }
+    let _ = host.remove_tree(work, name)
+    let mut line = string.new()
+    string.push_u64(mut line, receipt.child.hi)
+    string.push(mut line, " ")
+    string.push_u64(mut line, receipt.child.lo)
+    string.push(mut line, "\n")
+    stdout.write(out, line) ?=> |_| Exit(status: 74)
+    let mut ack: Bytes = list.with_capacity(1)
+    let _ = stdin.read(input, mut ack, Never)
+    store.close(take parent) ?=> |_| Exit(status: 74)
+    Ok(())
+}

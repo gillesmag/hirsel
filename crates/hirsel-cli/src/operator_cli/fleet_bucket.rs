@@ -457,6 +457,7 @@ pub(crate) fn run(state: &Path, uri: &str) -> Result<(), Error> {
             Some("commit") => cutover(state, false),
             Some("recover") => cutover(state, true),
             Some("open") => finish(state),
+            Some("control") => super::control_bucket::publish(state, &where_to),
             _ => Err("invalid Fleet maintenance phase".into()),
         };
     }
@@ -498,5 +499,9 @@ pub(crate) fn run(state: &Path, uri: &str) -> Result<(), Error> {
     if !profile(state).try_exists()? {
         offline("commit")?;
     }
-    phase("open")
+    phase("open")?;
+    if super::control_bucket::requested(state)? {
+        offline("control")?;
+    }
+    Ok(())
 }

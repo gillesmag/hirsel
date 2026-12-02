@@ -109,7 +109,21 @@ pub(crate) fn prepare_sockets(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn controller_lock(state: &Path) -> io::Result<File> {
+    let guard = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(state.join("controller.lock"))?;
+    guard
+        .try_lock()
+        .map_err(|_| io::Error::other("the controller bootstrap is in use"))?;
+    Ok(guard)
+}
+
 pub(super) struct Controller {
+    _bootstrap: File,
     watch: Watch,
     process: spawn::Spawned,
     dns_right: Option<SecretDelivery>,
@@ -117,11 +131,24 @@ pub(super) struct Controller {
     vault: crate::sealed_store::Vault,
 }
 impl Controller {
-    pub(super) fn start(poll: &Readiness, state: &Path, listen: &str) -> Result<Self, Error> {
+    pub(super) fn start(
+        poll: &Readiness,
+        state: &Path,
+        listen: &str,
+        serves_founder: bool,
+    ) -> Result<Self, Error> {
+        let bootstrap = controller_lock(state)?;
         identity(state)?;
-        super::private_dir(state.join("store"))?;
+        let shared = crate::operator_cli::control_bucket::Bootstrap::read(state)?;
+        if shared.is_none() {
+            super::private_dir(state.join("store"))?;
+        }
         prepare_sockets(state)?;
-        let helper = installed("fleet_control")?;
+        let helper = installed(if shared.is_some() {
+            "fleet_control_ha"
+        } else {
+            "fleet_control"
+        })?;
         let mut cmd = Command::new(&helper);
         cmd.arg(listen);
         let vault = crate::sealed_store::Vault::at(state);
@@ -157,6 +184,13 @@ impl Controller {
         rights.extend(crate::operator_cli::fleet_bucket::controller_right(
             state, &mut cmd,
         )?);
+        if let Some(shared) = shared {
+            rights.push(shared.configure(&mut cmd, state)?);
+            cmd.env(
+                "HIRSEL_CONTROL_FOUNDER",
+                if serves_founder { "1" } else { "0" },
+            );
+        }
         let dns_right = if rights.is_empty() {
             None
         } else {
@@ -180,6 +214,7 @@ impl Controller {
             let _ = wait_pid(process.pid());
         })?;
         Ok(Self {
+            _bootstrap: bootstrap,
             watch,
             process,
             dns_right,
@@ -229,7 +264,7 @@ impl Drop for Controller {
 
 pub(crate) fn serve(state: &Path, listen: &str) -> Result<(), Error> {
     let poll = Readiness::new()?;
-    let mut controller = Controller::start(&poll, state, listen)?;
+    let mut controller = Controller::start(&poll, state, listen, false)?;
     let mut events = [super::ready::ReadyEvent::EMPTY; 8];
     loop {
         let count = poll.wait(None, &mut events)?;

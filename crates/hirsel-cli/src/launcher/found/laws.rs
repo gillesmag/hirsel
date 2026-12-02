@@ -12,7 +12,7 @@ fn first_boot_publishes_and_preserves_a_matching_fleet_identity() {
     let poll = Readiness::new().unwrap();
     let _occupied = UnixListener::bind(state.path().join("fleet.sock")).unwrap();
     let start = || {
-        let Err(error) = Controller::start(&poll, state.path(), "127.0.0.1:7443") else {
+        let Err(error) = Controller::start(&poll, state.path(), "127.0.0.1:7443", true) else {
             panic!("a second controller started");
         };
         assert_eq!(
