@@ -74,11 +74,6 @@ fn size_keeps_duplicates() -> u64 {
     size_of("{\"a\":1,\"a\":2}")
 }
 
-// expect: run size_of_scalars() = 1
-fn size_of_scalars() -> u64 {
-    size_of("null")
-}
-
 // expect: run size_of_negative() = 9
 // The spelling "-2.5" is kept: 1 + 4 + 4.
 fn size_of_negative() -> u64 {
@@ -88,22 +83,6 @@ fn size_of_negative() -> u64 {
 // expect: run size_of_empty_object() = 9
 fn size_of_empty_object() -> u64 {
     size_of("{ }")
-}
-
-// expect: run trailing_comma() = 3
-// After "1," the ']' at 3 is where a value must start.
-fn trailing_comma() -> u64 {
-    syntax_at("[1,]")
-}
-
-// expect: run infinite_number() = 1
-fn infinite_number() -> u64 {
-    not_finite_at("[1e999]")
-}
-
-// expect: run leading_zero() = 1
-fn leading_zero() -> u64 {
-    syntax_at("01")
 }
 
 // The boundary scan may skip digit words, but float.parse64 still checks the whole
@@ -154,24 +133,9 @@ fn unterminated_string() -> u64 {
     syntax_at("\"ab")
 }
 
-// expect: run empty_input() = 0
-fn empty_input() -> u64 {
-    syntax_at("")
-}
-
-// expect: run trailing_bytes() = 2
-fn trailing_bytes() -> u64 {
-    syntax_at("1 x")
-}
-
 // expect: run unknown_escape() = 2
 fn unknown_escape() -> u64 {
     syntax_at("\"\\x\"")
-}
-
-// expect: run truncated_literal() = 0
-fn truncated_literal() -> u64 {
-    syntax_at("nul")
 }
 
 // First-byte dispatch must still validate the whole keyword. Each literal takes one

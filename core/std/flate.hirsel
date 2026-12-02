@@ -409,7 +409,9 @@ fn advance(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[O
             let header = read_bits(mut d.bits, input, 14)?
             let nlit = (header & 31) + 257
             let ndist = ((header >> 5) & 31) + 1
-            if nlit > 286 {
+            // RFC 1951 3.2.7 allows 257..286 literal/length and 1..30 distance codes
+            // (zlib inflate.c refuses nlen > 286 || ndist > 30).
+            if nlit > 286 || ndist > 30 {
                 return Error(Corrupt(unit_offset(d.bits)))
             }
             for i in 0u64 .. 19 {

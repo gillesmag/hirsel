@@ -269,27 +269,158 @@ fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: 
     take out
 }
 
-// Whole-buffer streams and one-byte streams agree and decode to their input
-// at every level. The one-byte streams all come from one encoder, reset for
-// each, so nothing of an earlier stream, format or level may reach a later one.
-// expect: run encode_roundtrip() = true
-fn encode_roundtrip() -> bool {
-    let items = originals()
-    let mut reused = flate.encoder(Raw(), 0)
-    for index in 0u64 .. 5 {
-        let input = items[index]
-        for id in 0u8 .. 3 {
-            let format = framing(id)
-            for level in 0u8 .. 10 {
-                let mut output: Bytes = list.new()
-                flate.encode(mut output, format, input, level)
-                let mut decoded: Bytes = list.new()
-                result.unwrap(flate.decode(mut decoded, format, output, list.len(input)))
-                if output != split_encode(mut reused, format, input, level) || decoded != input {
-                    return false
-                }
-            }
+fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
+    let alphabet = string.as_bytes("0123456789abcdef")
+    let expected = string.as_bytes(hex)
+    for i in 0u64 .. 32u64 {
+        if alphabet[int.widen(d[i] >> 4)] != expected[i * 2] || alphabet[int.widen(d[i] & 15)] !=
+            expected[i * 2 + 1] {
+            return false
         }
     }
     true
+}
+
+// One whole-input step must reach zlib's verdict: 0 stream end with zlib's trailing byte
+// count, 1 waiting for input, 2 Corrupt, 3 Header, 4 Checksum. On success the sink has
+// one byte of room past zlib's output, so a decoder that emits more fails too; an error
+// row gets a whole window, since zlib discards what it wrote before the error.
+fn infcover_row(format: flate.Format, wire: Bytes, verdict: u8, trailing: u64, length: u64,
+    digest: String) -> bool {
+    let n = list.len(wire)
+    let mut d = flate.decoder(format)
+    let room = if verdict >= 2 {
+        65536u64
+    } else {
+        length + 1
+    }
+    let mut out: Bytes = list.with_capacity(room)
+    match flate.decode_step(mut d, mut out, wire, 0, n) {
+        Ok(step) => {
+            let produced = list.len(out) == length && sha256_matches(sha256.hash(out), digest)
+            if verdict == 0 {
+                produced && step.stop == Done && step.consumed == n - trailing && (trailing > 0 ||
+                    stream_matches(format, wire, out, true))
+            } else {
+                verdict == 1 && produced && step.stop == NeedInput
+            }
+        },
+        Error(Corrupt(_)) => verdict == 2,
+        Error(Header()) => verdict == 3,
+        Error(Checksum()) => verdict == 4,
+        Error(_) => false,
+    }
+}
+
+// madler/zlib test/infcover.c inflate cases (vectors/flate/generate.py lists them and the
+// cases not ported), verdicts and bytes from zlib, plus a dynamic header with HDIST 30
+// (decodes) and 32 (zlib inflate.c refuses more than 30 distance codes).
+// divergence: "need dictionary" (zlib FDICT) is Z_NEED_DICT upstream; std has no preset
+// dictionaries and refuses the header as Header.
+// expect: run infcover_decode() = true
+fn infcover_decode() -> bool {
+    let rows = infcover()
+    for row in rows {
+        let (id, wire, verdict, trailing, length, digest) = row
+        if !infcover_row(framing(id), wire, verdict, trailing, length, digest) {
+            return false
+        }
+    }
+    true
+}
+
+// Decodes gzip members back to back with next_member, offering width bytes per step
+// (0 offers the rest).
+fn concatenated(wire: Bytes, width: u64) -> Result[Bytes, flate.FlateError] {
+    let mut d = flate.decoder(Gzip())
+    let mut out: Bytes = list.new()
+    let n = list.len(wire)
+    let mut at: u64 = 0
+    while true {
+        list.reserve(mut out, 4096)
+        let hi = if width == 0 || n - at < width {
+            n
+        } else {
+            at + width
+        }
+        let step = flate.decode_step(mut d, mut out, wire, at, hi)?
+        at += step.consumed
+        if step.stop == Done {
+            if at == n {
+                return Ok(take out)
+            }
+            flate.next_member(mut d)
+        } else if step.stop == NeedInput && hi == n {
+            return Error(Truncated())
+        }
+    }
+    Error(Truncated())
+}
+
+// GNU gzip tests stdin (one member three times), mixed (two members), memcpy-abuse
+// (32 KiB windows, with an empty member) and trailing-nul (a 0x01 suffix is a bad header),
+// and a second member that copies from the first, which its fresh window refuses.
+// Expected bytes and verdicts come from Python's gzip module.
+// expect: run gzip_next_member() = true
+fn gzip_next_member() -> bool {
+    let rows = gzip_members()
+    for row in rows {
+        let (wire, verdict, length, digest) = row
+        for width in 0u64 .. 2 {
+            let good = match concatenated(wire, width) {
+                Ok(out) => verdict == 0 && list.len(out) == length && sha256_matches(sha256.hash(
+                    out), digest),
+                Error(Corrupt(_)) => verdict == 2,
+                Error(Header()) => verdict == 3,
+                Error(_) => false,
+            }
+            if !good {
+                return false
+            }
+        }
+    }
+    // divergence: GNU gzip (tests/trailing-nul) and Python's gzip skip NUL padding after the
+    // last member; std reads the NUL as the next member's header and refuses it.
+    match concatenated(gzip_trailing_nul(), 0) {
+        Error(Header()) => true,
+        _ => false,
+    }
+}
+
+// The zlib stream std.flate.encode writes for 4 KiB of English and of JSON at levels 1, 6
+// and 9 is a checked-in fixture that Python's zlib.decompress inflates to the input
+// (generate.py --refresh). Each is under 0.55 of its input and opens with a fixed or
+// dynamic block (RFC 1951 3.2.3 BTYPE 01 or 10), not a stored one. The raw stream is the
+// zlib body, and the gzip member wraps it with CRC-32 and ISIZE (RFC 1952 2.3.1). The
+// one-byte streams come from one reset encoder.
+// expect: run encode_interop_and_ratio() = true
+fn encode_interop_and_ratio() -> bool {
+    let inputs = texts()
+    let fixtures = std_fixtures()
+    let mut reused = flate.encoder(Raw(), 0)
+    for row in fixtures {
+        let (text, level, wire) = row
+        let input = inputs[text]
+        let n = list.len(input)
+        let w = list.len(wire)
+        let mut packed: Bytes = list.new()
+        flate.encode(mut packed, Zlib(), input, level)
+        let kind = (packed[2] >> 1) & 3
+        let mut raw: Bytes = list.new()
+        flate.encode(mut raw, Raw(), input, level)
+        let mut member: Bytes = list.new()
+        flate.encode(mut member, Gzip(), input, level)
+        let m = list.len(member)
+        let crc: u32 = list.word_le(member, m - 8)
+        let size: u32 = list.word_le(member, m - 4)
+        let size64: u64 = int.widen(size)
+        if packed != wire || w * 100 >= n * 55 || (kind != 1 && kind != 2) || raw != list.slice(
+            wire, 2, w - 4) || list.slice(member, 0, 4) != b"\x1f\x8b\x08\x00" || list.slice(member,
+            10, m - 8) != raw || crc != crc32.hash(input) || size64 != n || split_encode(mut reused,
+            Zlib(), input, level) != wire || split_encode(mut reused, Gzip(), input, level) !=
+            member {
+            return false
+        }
+    }
+    list.len(fixtures) == 6
 }
