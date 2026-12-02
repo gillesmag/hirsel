@@ -35,3 +35,107 @@ fn file_partner(mut first: Bytes, n: u64) -> Bytes
 
 /// Borrows src[start .. end] from Inline[u8, N]. An invalid range raises Bounds.
 pub fn view_inline[A: plain](src: A, start: u64, end: u64) -> View[Bytes] in src noalloc
+
+/// Append a byte slice if it fits in the existing capacity.
+pub fn append_within(mut out: Bytes, data: Bytes) -> bool noalloc {
+    let at = list.len(out)
+    if !list.fill_within(mut out, list.len(data), 0u8) {
+        return false
+    }
+    list.copy_from_slice(mut out, at, data)
+    true
+}
+
+/// Bounded access to the spare capacity lent by within.
+pub opaque scoped type Tail {
+    write: scoped fn(Bytes) -> Option[u64] noalloc
+}
+
+pub type TailError[E] = ShortBuffer | Refused(E)
+
+/// Publish the initialized tail on Ok. A write beyond room latches ShortBuffer,
+/// even if the callback ignores the refusal.
+pub fn within[R: noalloc_drop, E: noalloc_drop](mut out: Bytes, room: u64, f: scoped fn(mut Tail) ->
+    Result[R, E] noalloc) -> Result[R, TailError[E]] noalloc {
+    let start = list.len(out)
+    if room > list.capacity(out) - start {
+        return Error(ShortBuffer)
+    }
+    let mut used = 0u64
+    let mut short = false
+    let mut last: Inline[u8, 4] =[0, 0, 0, 0]
+    let result = {
+        let mut tail = Tail(write: scoped fn(data: Bytes) -> Option[u64] noalloc {
+            if short || list.len(data) > room - used {
+                short = true
+                return None
+            }
+            for byte in data {
+                last[used % 4] = byte
+                used += 1
+                if used % 4 == 0 {
+                    string.base64_tail_quad(mut out, start + used - 4, last[0], last[1], last[2],
+                        last[3])
+                }
+            }
+            Some(room - used)
+        })
+        f(mut tail)
+    }
+    let value = match take result {
+        Error(take e) => return Error(Refused(take e)),
+        Ok(take r) => take r,
+    }
+    if short {
+        return Error(ShortBuffer)
+    }
+    if used < 4 {
+        let _ = append_inline(mut out, last, 0, used)
+    } else {
+        let i = used % 4
+        if i != 0 {
+            // Complete the suffix with an overlapping quad, still inside the tail.
+            string.base64_tail_quad(mut out, start + used - 4, last[i], last[(i + 1) % 4], last[(i +
+                2) % 4], last[(i + 3) % 4])
+        }
+        string.base64_tail_publish(mut out, start + used)
+    }
+    Ok(take value)
+}
+
+pub fn remaining(t: Tail) -> u64 noalloc {
+    match (t.write)(list.new()) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+pub fn push(t: Tail, byte: u8) -> bool noalloc {
+    let one: Inline[u8, 1] =[byte]
+    append(t, view_inline(one, 0, 1))
+}
+
+fn put_word[T: integer](t: Tail, word: T, little: bool) -> bool noalloc {
+    let mut data: Inline[u8, 8] =[0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0u64 .. bytes[T] {
+        let at = if little {
+            i
+        } else {
+            bytes[T] - 1 - i
+        }
+        data[at] = int.truncate(int.rotate_right(word, int.narrow(8 * i)))
+    }
+    append(t, view_inline(data, 0, bytes[T]))
+}
+
+pub fn put_le[T: integer](t: Tail, word: T) -> bool noalloc {
+    put_word(t, word, true)
+}
+
+pub fn put_be[T: integer](t: Tail, word: T) -> bool noalloc {
+    put_word(t, word, false)
+}
+
+pub fn append(t: Tail, data: Bytes) -> bool noalloc {
+    (t.write)(data) != None
+}

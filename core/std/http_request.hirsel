@@ -4,15 +4,15 @@
 /// How the body after a head is framed.
 pub type Upload: key = Remaining(u64) | Chunks | Whole
 
-pub fn append(mut out: Bytes, data: Bytes) -> Result[(), http_client.Error] {
-    if list.len(data) > order.min(8192, list.capacity(out)) - list.len(out) {
+pub fn append(mut out: Bytes, data: Bytes) -> Result[(), http_client.Error] noalloc {
+    if list.len(out) > 8192 || list.len(data) > 8192 - list.len(out) || !bytebuf.append_within(
+        mut out, data) {
         return Error(TooLarge)
     }
-    let _ = list.append(mut out, data)
     Ok(())
 }
 
-pub fn text(mut out: Bytes, data: String) -> Result[(), http_client.Error] {
+pub fn text(mut out: Bytes, data: String) -> Result[(), http_client.Error] noalloc {
     append(mut out, string.as_bytes(data))
 }
 

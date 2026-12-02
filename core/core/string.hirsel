@@ -746,9 +746,9 @@ fn shorten(mut s: String, n: u64) noalloc
 // publishes exactly one past the tail's last initialized byte.
 fn base64_tail_lanes(mut out: Bytes, at: u64, v: Simd[u8, 32]) noalloc
 
-fn base64_tail_quad(mut out: Bytes, at: u64, a: u8, b: u8, c: u8, d: u8) noalloc
+pkg fn base64_tail_quad(mut out: Bytes, at: u64, a: u8, b: u8, c: u8, d: u8) noalloc
 
-fn base64_tail_publish(mut out: Bytes, len: u64) noalloc
+pkg fn base64_tail_publish(mut out: Bytes, len: u64) noalloc
 
 // MEM-30's work charge for a loop in this module: `code` names a row of the
 // work table (hirsel-core-ids work_steps::code: 0 walk, 1 parse, 2 UTF-8,

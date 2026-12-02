@@ -1,0 +1,93 @@
+fn packet(mut tail: bytebuf.Tail) -> Result[u64, u8] noalloc {
+    assert(bytebuf.push(tail, 0xab))
+    assert(bytebuf.put_le(tail, 0x1234u16))
+    assert(bytebuf.put_be(tail, -2i32))
+    let tag: Inline[u8, 2] =[0, 0xff]
+    let _ = bytebuf.append(tail, bytebuf.view_inline(tag, 0, 2))
+    Ok(bytebuf.remaining(tail))
+}
+
+fn refuse(mut tail: bytebuf.Tail) -> Result[u64, u8] noalloc {
+    assert(bytebuf.push(tail, 0xaa))
+    Error(17)
+}
+
+fn never_called(mut tail: bytebuf.Tail) -> Result[u64, u8] noalloc {
+    fail("callback ran without spare capacity")
+}
+
+@test
+fn tail_commit() -> Result[(), ()] {
+    let mut head: Bytes = list.with_capacity(4)
+    result.unwrap(std.http_writer.append_head(mut head, b"abc"))
+    match std.http_writer.append_head(mut head, b"de") {
+        Error(HeadTooLarge(5)) => {},
+        _ => fail("wrong response head limit"),
+    }
+    assert(head == b"abc")
+    result.unwrap(std.http_request.append(mut head, b"d"))
+    match std.http_request.append(mut head, b"e") {
+        Error(TooLarge) => {},
+        _ => fail("wrong request head limit"),
+    }
+    assert(head == b"abcd")
+    let mut packet_bytes: Bytes = list.with_capacity(17)
+    let packet_result = bound bytes 0 {
+        bytebuf.within(mut packet_bytes, 17, scoped fn(mut t: bytebuf.Tail) -> Result[(),
+            u8] noalloc {
+            assert(bytebuf.push(t, 1))
+            assert(bytebuf.put_le(t, 0x0102030405060708u64))
+            assert(bytebuf.put_be(t, 0x1122334455667788u64))
+            Ok(())
+        })
+    }
+    match packet_result {
+        Ok(Ok(())) => {},
+        _ => fail("packet did not fit its reserved bytes"),
+    }
+    assert(packet_bytes == b"\x01\x08\x07\x06\x05\x04\x03\x02\x01\x11\x22\x33\x44\x55\x66\x77\x88")
+    let input = b"abcdefghij"
+    for size in 0u64 .. 11 {
+        let mut target: Bytes = list.with_capacity(size + 1)
+        let _ = list.push_within(mut target, b'!')
+        let suffix = list.slice(input, 0, size)
+        let written = bytebuf.within(mut target, size, scoped fn(mut t: bytebuf.Tail) -> Result[(),
+            u8] noalloc {
+            assert(bytebuf.remaining(t) == size)
+            assert(bytebuf.append(t, suffix))
+            Ok(())
+        })
+        match written {
+            Ok(()) => {},
+            _ => fail("tail refused an exact fit"),
+        }
+        assert(target[0] == b'!' && list.slice(target, 1, list.len(target)) == suffix)
+    }
+    let mut out: Bytes = list.with_capacity(10)
+    assert(list.push_within(mut out, 0x11))
+    match bytebuf.within(mut out, 8, packet) {
+        Error(ShortBuffer) => {},
+        _ => fail("partial write committed"),
+    }
+    assert(out == b"\x11")
+    match bytebuf.within(mut out, 1, refuse) {
+        Error(Refused(17)) => {},
+        _ => fail("lost callback error"),
+    }
+    assert(out == b"\x11")
+    let spare = list.capacity(out) - list.len(out)
+    match bytebuf.within(mut out, spare + 1, never_called) {
+        Error(ShortBuffer) => {},
+        _ => fail("oversized window admitted"),
+    }
+    assert(out == b"\x11")
+    let result = bound bytes 0 {
+        bytebuf.within(mut out, 9, packet)
+    }
+    match result {
+        Ok(Ok(0)) => {},
+        _ => fail("exact write refused or admitted bytes"),
+    }
+    assert(out == b"\x11\xab\x34\x12\xff\xff\xff\xfe\x00\xff")
+    Ok(())
+}

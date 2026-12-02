@@ -257,6 +257,16 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   an `Inline[u8, n]` source. It copies the range `start .. end` when it is in
   bounds and fits in the destination's spare capacity. It returns false
   without writing if either check fails. It never grows the destination.
+  `bytebuf.append_within(mut out, data)` takes an ordinary byte slice and returns
+  whether it fit. `bytebuf.within(mut out, room, f)` lends a scoped `bytebuf.Tail`
+  to the `noalloc` callback `f`. If the spare capacity is less than `room`, it returns
+  `Error(ShortBuffer)` before calling `f`. The tail accepts `push`, `append` and
+  integer writes `put_le` and `put_be`. Each returns whether the entire write fit.
+  A write past the window latches refusal. `remaining` gives the unused room, or zero
+  after refusal. When `f` returns `Ok(r)`, the operation publishes all written bytes
+  and returns `Ok(r)`, or returns `Error(ShortBuffer)` if a write was refused.
+  When `f` returns `Error(e)`, it returns `Error(Refused(e))`. The original bytes,
+  length and capacity survive either error. All tail operations are `noalloc`.
 - **Strings.** `string.into_bytes(take s)` transfers `s`'s owned storage unchanged, with its
   length, capacity and charge; a static `s` is copied into newly admitted storage of capacity
   equal to its length; a refused copy has not taken `s`. `string.from_utf8` returns its

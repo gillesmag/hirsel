@@ -249,15 +249,14 @@ pub fn reply_reset_until(mut w: WriteHalf, suppressed: bool, retry_s: u64, c: Cl
         mut started)
 }
 
-pub fn append_head(mut out: Bytes, b: Bytes) -> Result[(), http.ResponseError] {
-    if list.len(b) > list.capacity(out) - list.len(out) {
+pub fn append_head(mut out: Bytes, b: Bytes) -> Result[(), http.ResponseError] noalloc {
+    if !bytebuf.append_within(mut out, b) {
         return Error(HeadTooLarge(int.saturating_add(list.len(out), list.len(b))))
     }
-    list.append(mut out, b)
     Ok(())
 }
 
-pub fn head_text(mut out: Bytes, s: String) -> Result[(), http.ResponseError] {
+pub fn head_text(mut out: Bytes, s: String) -> Result[(), http.ResponseError] noalloc {
     append_head(mut out, string.as_bytes(s))
 }
 
