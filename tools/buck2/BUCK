@@ -381,6 +381,7 @@ export_file(name = "scratch.py", visibility = ["PUBLIC"])
 [export_file(name = source, src = source, mode = "reference", visibility = ["PUBLIC"]) for source in [
     "bootstrap.py",
     "bootstrap_config_exporter.py",
+    "bootstrap_reindeer.py",
     "bootstrap_store.py",
     "bootstrap_rust_toolchain.py",
     "bootstrap_llvm.py",

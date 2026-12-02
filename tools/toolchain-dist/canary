@@ -38,6 +38,7 @@ from urllib.request import Request, urlopen
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+UNIT_DIR = HERE.parents[1] / "deploy/toolchain-canary"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "buck2"))
 from linux_cut import TARGETS, build_host, qualify
@@ -496,7 +497,7 @@ def tick(args):
 def install(args):
     UNITS.mkdir(parents=True, exist_ok=True)
     for name in ("hirsel-canary.service", "hirsel-canary.timer"):
-        shutil.copyfile(HERE / name, UNITS / name)
+        shutil.copyfile(UNIT_DIR / name, UNITS / name)
     dropin = UNITS / "hirsel-canary.service.d/publish.conf"
     if args.live:
         dropin.parent.mkdir(exist_ok=True)

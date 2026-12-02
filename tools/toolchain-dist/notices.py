@@ -21,11 +21,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import hcfg
 import tomllib
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+try:
+    from tools.lib import hcfg
+    from tools.lib.hashutil import sha256_file as sha256
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
+    from tools.lib.hashutil import sha256_file as sha256
 SOURCES = Path(__file__).with_name('notice-sources.json')
 LICENSE_NAME = re.compile(r'^(licen[cs]e|copying|copyright|notice)([._-].*)?$', re.I)
 NOTICES = 'NOTICES.md'
@@ -67,11 +73,6 @@ def record_hosts():
 def host_target():
     from product import host_target
     return host_target(hcfg.product(SOURCES.with_name('product.hcfg'))['hosts'])
-
-
-def sha256(path):
-    with path.open('rb') as handle:
-        return hashlib.file_digest(handle, 'sha256').hexdigest()
 
 
 def linked_crates(graph, root):

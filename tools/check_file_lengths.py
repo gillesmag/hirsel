@@ -11,7 +11,8 @@ import sys
 
 LIMIT = 1000
 HIRSEL_LIMIT = 2000
-SUFFIXES = ('.hirsel', '.rs', '.py', '.ts', '.js', '.c', '.h')
+RATCHET_SLACK = 50
+SUFFIXES = ('.hirsel', '.rs', '.py', '.ts', '.js', '.c', '.h', '.bzl', '.sh')
 RATCHET = 'tools/file_length_ratchet.json'
 EXCLUDED_TREES = (
     'third_party/',  # Vendored third-party dependencies.
@@ -152,7 +153,8 @@ def check_transition(root, before, after, paths, moved=None):
         if raised:
             limit = new_cap
         elif new_cap > old_cap:
-            if RATCHET not in previous and new_cap == prior == lines:
+            if (RATCHET not in previous
+                    or (path not in old and 'tools/check_file_lengths.py' in paths)) and new_cap == prior == lines:
                 limit = new_cap
             else:
                 print(f'{RATCHET}: put the growth of {path} and its --raise entry with a lane '
@@ -165,9 +167,41 @@ def check_transition(root, before, after, paths, moved=None):
     return ok
 
 
-def check_staged(root):
+def check_ratchet(root, revision):
+    """Fail when any ratchet entry is missing, at/below the default cap, or >50 lines slack."""
+    ratchet_blob = snapshot(root, revision, {RATCHET}).get(RATCHET)
+    entries = parse_ratchet(ratchet_blob)
+    if not entries:
+        return True
+    blobs = snapshot(root, revision, set(entries))
+    ok = True
+    for path, entry in sorted(entries.items()):
+        cap = entry['lines']
+        baseline = default_limit(path)
+        if path not in blobs:
+            print(f'{RATCHET}: {path} does not exist; remove the stale entry '
+                  '(run `python3 tools/check_file_lengths.py --update-ratchet`).', file=sys.stderr)
+            ok = False
+            continue
+        lines = line_count(blobs[path])
+        if lines <= baseline:
+            print(f'{RATCHET}: {path} is {lines:,} lines (<= {baseline:,} default limit); '
+                  'remove the stale entry (run `python3 tools/check_file_lengths.py --update-ratchet`).',
+                  file=sys.stderr)
+            ok = False
+        elif cap - lines > RATCHET_SLACK:
+            print(f'{RATCHET}: {path} is {lines:,} lines, {cap - lines:,} below cap {cap:,} '
+                  f'(> {RATCHET_SLACK} slack); tighten it '
+                  '(run `python3 tools/check_file_lengths.py --update-ratchet`).', file=sys.stderr)
+            ok = False
+    return ok
+
+
+def check_staged(root, *, check_tightness=True):
     paths = git_paths(root, 'diff', '--cached', '--no-renames', '--name-only', '-z')
-    return check_transition(root, 'HEAD', ':0', paths, renames(root, '--cached'))
+    if not check_transition(root, 'HEAD', ':0', paths, renames(root, '--cached')):
+        return False
+    return check_ratchet(root, ':0') if check_tightness else True
 
 
 def check_changed(root):
@@ -180,11 +214,13 @@ def check_changed(root):
         paths = git_paths(root, 'diff', '--no-renames', '--name-only', '-z', parent, revision)
         if not check_transition(root, parent, revision, paths, renames(root, parent, revision)):
             return False
-    if not check_staged(root):
+    if not check_staged(root, check_tightness=False):
         return False
     paths = git_paths(root, 'diff', '--no-renames', '--name-only', '-z')
     paths += git_paths(root, 'ls-files', '--others', '--exclude-standard', '-z')
-    return check_transition(root, ':0', None, paths)
+    if not check_transition(root, ':0', None, paths):
+        return False
+    return check_ratchet(root, None)
 
 
 def write_ratchet(root, entries):

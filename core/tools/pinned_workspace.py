@@ -6,8 +6,11 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
 
 REALTIME = ROOT / 'core/programs/realtime_cohort'
 

@@ -6,6 +6,11 @@ import math
 import re
 from uuid import UUID
 
+try:
+    from tools.lib.atomic import canonical_json as canonical, utc_now as now
+except ModuleNotFoundError:
+    from lib.atomic import canonical_json as canonical, utc_now as now
+
 SCHEMA = "hirsel.perf/1"
 SAMPLE_STATUS = {"ok", "failed", "refused", "not-run"}
 FINISH_STATUS = SAMPLE_STATUS | {"timed-out", "deferred", "deferred-capacity", "not-ready", "lost"}
@@ -68,10 +73,6 @@ def utc(value):
     return date.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def now():
-    return utc(datetime.now(timezone.utc).isoformat())
-
-
 def count(value, name):
     require(type(value) is int and value >= 0, f"invalid {name} count")
     return value
@@ -81,10 +82,6 @@ def number(value, name):
     require((type(value) is int or (type(value) is float and math.isfinite(value))) and value >= 0,
             f"invalid {name} value")
     return value
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def _unique_object(pairs):

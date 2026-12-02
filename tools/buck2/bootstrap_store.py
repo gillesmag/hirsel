@@ -35,8 +35,14 @@ import os
 import pathlib
 import shutil
 import stat
+import sys
 import tempfile
 import time
+
+_REPO_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from tools.lib.hashutil import fetch_verified, sha256_file  # noqa: E402, F401
 
 
 LAYOUT = "v1"
@@ -135,8 +141,7 @@ def _remove(path: pathlib.Path) -> None:
 
 
 def _sha256(path: str) -> str:
-    with open(path, "rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+    return sha256_file(path)
 
 
 def _scan(top: pathlib.Path):

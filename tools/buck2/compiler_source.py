@@ -12,8 +12,11 @@ import pathlib
 import re
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "toolchain-dist"))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+    from tools.lib import hcfg
 
 SOURCE = "crates/hirsel-build-inputs/src/compiler_source.rs"
 OPERATOR = "core/programs/platform/operator.hirsel"

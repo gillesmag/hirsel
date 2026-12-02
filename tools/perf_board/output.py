@@ -5,11 +5,14 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import stat
-import tempfile
 
 from perf_board.store import _sync_dir
 from perf_board.wire import utc
+
+try:
+    from tools.lib.atomic import atomic_write_bytes
+except ModuleNotFoundError:
+    from lib.atomic import atomic_write_bytes
 
 
 @contextmanager
@@ -22,22 +25,7 @@ def renderer_lock(state, *, wait=True):
 
 
 def replace_file(path, content):
-    path = Path(path)
-    try:
-        mode = stat.S_IMODE(path.stat().st_mode)
-    except FileNotFoundError:
-        mode = 0o600
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fchmod(stream.fileno(), mode)
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        _sync_dir(path.parent)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    atomic_write_bytes(path, content, preserve_mode=True)
 
 
 def export_alerts(directory, alerts):

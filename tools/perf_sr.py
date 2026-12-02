@@ -11,6 +11,11 @@ from uuid import UUID, uuid5
 
 from perf_board import wire
 
+try:
+    from tools.lib.atomic import utc_now
+except ModuleNotFoundError:
+    from lib.atomic import utc_now
+
 ROOT = Path(__file__).resolve().parents[1]
 WIRE_HOST = ("class", "id", "cpu_model", "core_kind", "cpus", "kernel", "environment")
 PROFILES = {"dev": "cranelift", "release": "llvm"}
@@ -19,10 +24,6 @@ SESSIONS = 64
 TOGGLES = SESSIONS * 200
 S4_CELLS = tuple(f"a{alpha}-{pipeline}-c32" for alpha in ("0", "1.5") for pipeline in ("off", "40"))
 DURABLE_ACK = "durable-before-client-ack"
-
-
-def utc_now():
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def positive(value):

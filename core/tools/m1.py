@@ -11,13 +11,15 @@ import shutil
 import subprocess
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
-import hcfg
+ROOT = Path(__file__).resolve().parents[2]
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
 
 from case_progress import Case, run_case
 from std_native import build_result, library_sources
-
-ROOT = Path(__file__).resolve().parents[2]
 DARWIN_TARGET = 'aarch64-apple-darwin'
 DARWIN_REALTIME = frozenset({
     'dtls', 'media_bits', 'media_container', 'media_record', 'rtp', 'rtp_jitter',

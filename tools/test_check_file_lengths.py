@@ -30,9 +30,9 @@ class FileLengthRatchet(unittest.TestCase):
                 shutil.copy2(ROOT / path, root / path)
             (root / 'tools/check_boundaries.py').write_text('# No Hirsel packages in this fixture.\n')
 
-            targets = {'below.py': 1150, 'equal.py': 1200, 'long.hirsel': 2077}
-            initial = {'below.py': (1100, 1200), 'equal.py': (1100, 1200),
-                       'long.hirsel': (2010, 2040), 'short.hirsel': (1880, 2050)}
+            targets = {'below.py': 1120, 'equal.py': 1140, 'long.hirsel': 2077}
+            initial = {'below.py': (1100, 1140), 'equal.py': (1100, 1140),
+                       'long.hirsel': (2010, 2040)}
             entries = {path: {'lines': cap, 'reason': 'fixture-lane'}
                        for path, (_, cap) in initial.items()}
             (root / RATCHET).write_text(json.dumps(entries))
@@ -42,22 +42,17 @@ class FileLengthRatchet(unittest.TestCase):
             run('git', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'Fixture with stale caps')
             run('git', 'config', 'core.hooksPath', '.githooks')
 
-            refused = run(sys.executable, '-B', CHECK, '--raise', 'short.hirsel', '2051',
-                          '--reason', 'fixture-lane', check=False)
-            self.assertIn('short.hirsel must exceed 2,000 lines in HEAD', refused.stderr)
-            self.assertEqual(refused.returncode, 2)
-
             for path, lines in targets.items():
                 (root / path).write_text('# line\n' * lines)
             run('git', 'add', *targets)
             refused = run(sys.executable, '-B', CHECK, check=False)
-            self.assertIn('equal.py: 1,200 lines, limit 1,100', refused.stderr)
+            self.assertIn('equal.py: 1,140 lines, limit 1,100', refused.stderr)
             self.assertEqual(refused.returncode, 1)
 
             run(sys.executable, '-B', CHECK, '--update-ratchet')
             run('git', 'add', RATCHET)
             refused = run(sys.executable, '-B', CHECK, check=False)
-            self.assertIn('below.py: 1,150 lines, limit 1,100', refused.stderr)
+            self.assertIn('below.py: 1,120 lines, limit 1,100', refused.stderr)
             self.assertEqual(refused.returncode, 1)
             run('git', 'restore', '--source=HEAD', '--staged', '--worktree', RATCHET)
 
@@ -71,6 +66,16 @@ class FileLengthRatchet(unittest.TestCase):
             self.assertIn('new.py: 1,001 lines, limit 1,000', refused.stderr)
             self.assertEqual(refused.returncode, 1)
             run('git', 'restore', '--staged', 'new.py')
+
+            for suffix in ('.bzl', '.sh'):
+                long_script = f'new{suffix}'
+                (root / long_script).write_text('# line\n' * 1001)
+                run('git', 'add', long_script)
+                refused = run(sys.executable, '-B', CHECK, check=False)
+                self.assertIn(f'{long_script}: 1,001 lines, limit 1,000', refused.stderr)
+                self.assertEqual(refused.returncode, 1)
+                run('git', 'restore', '--staged', long_script)
+                (root / long_script).unlink()
 
             source = root / 'new.hirsel'
             source.write_text('// line\n' * 2000)
@@ -86,8 +91,7 @@ class FileLengthRatchet(unittest.TestCase):
             run('git', 'commit', '-qm', 'Grow both files with explicit raises')
             self.assertEqual(run('git', 'rev-list', '--count', 'HEAD').stdout.strip(), '2')
             committed = json.loads(run('git', 'show', f'HEAD:{RATCHET}').stdout)
-            self.assertEqual({path: entry['lines'] for path, entry in committed.items()},
-                             targets | {'short.hirsel': 2050})
+            self.assertEqual({path: entry['lines'] for path, entry in committed.items()}, targets)
 
             redundant = committed | {'new.hirsel': {'lines': 2000}}
             (root / RATCHET).write_text(json.dumps(redundant))
@@ -105,11 +109,51 @@ class FileLengthRatchet(unittest.TestCase):
             (root / RATCHET).write_text(json.dumps(entries))
             run('git', 'add', RATCHET)
             run(sys.executable, '-B', CHECK)
-            (root / 'moved/equal.py').write_text('# line\n' * 1201)
+            (root / 'moved/equal.py').write_text('# line\n' * 1141)
             run('git', 'add', 'moved/equal.py')
             refused = run(sys.executable, '-B', CHECK, check=False)
-            self.assertIn('moved/equal.py: 1,201 lines, limit 1,200', refused.stderr)
+            self.assertIn('moved/equal.py: 1,141 lines, limit 1,140', refused.stderr)
             self.assertEqual(refused.returncode, 1)
+
+    def test_auto_tighten_ratchet_rejects_below_cap_slack_and_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def run(*args, check=True):
+                return subprocess.run(args, cwd=root, check=check, capture_output=True, text=True)
+
+            run('git', 'init', '-q')
+            run('git', 'config', 'user.name', 'test')
+            run('git', 'config', 'user.email', 'test@example.invalid')
+            (root / 'tools').mkdir(exist_ok=True)
+            shutil.copy2(ROOT / CHECK, root / CHECK)
+            (root / 'short.hirsel').write_text('// line\n' * 1880)
+            (root / 'slack.py').write_text('# line\n' * 1050)
+            (root / RATCHET).write_text(json.dumps({
+                'short.hirsel': {'lines': 2050, 'reason': 'fixture-lane'},
+                'slack.py': {'lines': 1150, 'reason': 'fixture-lane'},
+                'missing.py': {'lines': 1100, 'reason': 'fixture-lane'},
+            }))
+            run('git', 'add', '.')
+            run('git', 'commit', '-qm', 'Seed stale ratchet')
+
+            refused = run(sys.executable, '-B', CHECK, '--raise', 'short.hirsel', '2051',
+                          '--reason', 'fixture-lane', check=False)
+            self.assertIn('short.hirsel must exceed 2,000 lines in HEAD', refused.stderr)
+            self.assertEqual(refused.returncode, 2)
+
+            refused = run(sys.executable, '-B', CHECK, check=False)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn('missing.py does not exist', refused.stderr)
+            self.assertIn('short.hirsel is 1,880 lines (<= 2,000 default limit)', refused.stderr)
+            self.assertIn('slack.py is 1,050 lines, 100 below cap 1,150 (> 50 slack)', refused.stderr)
+
+            run(sys.executable, '-B', CHECK, '--update-ratchet')
+            run('git', 'add', RATCHET)
+            run(sys.executable, '-B', CHECK)
+            cleaned = json.loads((root / RATCHET).read_text())
+            self.assertEqual(list(cleaned.keys()), ['slack.py'])
+            self.assertEqual(cleaned['slack.py']['lines'], 1050)
 
 
 if __name__ == '__main__':

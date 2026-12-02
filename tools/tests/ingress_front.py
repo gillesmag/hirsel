@@ -535,10 +535,7 @@ def child_pids_by_role(launcher_pid):
     return catalog, ingress
 
 
-def free_loopback_port():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+from tools.tests._support.harness import free_port as free_loopback_port
 
 
 def tcp_established_to_port(port):

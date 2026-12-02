@@ -11,8 +11,10 @@ import subprocess
 from check_file_lengths import git_paths, snapshot
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / 'toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    from lib import hcfg
 
 PROGRAMS = Path('core/programs')
 TEST_ONLY = {'store.fixture', 'store.signup', 'runner.fixture'}

@@ -16,7 +16,8 @@ class AffectedPackages(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
-        self.write('tools/toolchain-dist/hcfg.py', (TOOLS / 'toolchain-dist/hcfg.py').read_text())
+        self.write('tools/lib/__init__.py', (TOOLS / 'lib/__init__.py').read_text())
+        self.write('tools/lib/hcfg.py', (TOOLS / 'lib/hcfg.py').read_text())
         self.write('tools/affected', (TOOLS / 'affected').read_text()).chmod(0o755)
         self.write('tools/consumers', '''#!/bin/sh
 if [ -n "$FIXTURE_TEST" ]; then

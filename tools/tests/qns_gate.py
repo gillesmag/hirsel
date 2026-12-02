@@ -31,9 +31,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/tests'))
-sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
+from tools.lib import hcfg  # noqa: E402
 from wire_process import start_listening, stop_process  # noqa: E402
-import hcfg  # noqa: E402
 
 QNS_DIR = ROOT / 'tools/qns'
 H3_REV = '15c92089c6ce052b0ad4a674e322cf483080f7c7'

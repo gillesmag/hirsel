@@ -146,23 +146,13 @@ def place_tree(source: pathlib.Path, target: pathlib.Path) -> None:
 
 
 def fetch(pin: dict, directory: pathlib.Path) -> pathlib.Path:
-    path = directory / pin["name"]
-    for url in pin["urls"]:
-        try:
-            # archive.ubuntu.com answers 403 to urllib's default Python-urllib agent.
-            request = urllib.request.Request(url, headers={"User-Agent": "hirsel-bootstrap"})
-            with urllib.request.urlopen(request, timeout=120) as response, path.open("wb") as out:
-                shutil.copyfileobj(response, out)
-        except OSError as error:
-            print(f"{url}: {error}", file=sys.stderr)
-            continue
-        with path.open("rb") as downloaded:
-            verified = (path.stat().st_size == pin["size"]
-                        and hashlib.file_digest(downloaded, "sha256").hexdigest() == pin["sha256"])
-        if verified:
-            return path
-        print(f"{url}: size or SHA-256 differs from the lock", file=sys.stderr)
-    raise SystemExit(f"could not fetch a verified {pin['name']}")
+    return bootstrap_store.fetch_verified(
+        pin["urls"],
+        directory / pin["name"],
+        sha256=pin["sha256"],
+        size=pin["size"],
+        label=pin["name"],
+    )
 
 
 def lock_records() -> dict[str, list[str]]:

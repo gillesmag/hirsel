@@ -8,7 +8,6 @@ toolchain input, so remote workers never depend on an ambient Rust install.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import pathlib
 import platform
@@ -16,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 import bootstrap_store
 
@@ -39,11 +37,7 @@ REQUIRED = (
 
 
 def digest(path: pathlib.Path) -> str:
-    result = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            result.update(chunk)
-    return result.hexdigest()
+    return bootstrap_store.sha256_file(path)
 
 
 def load_lock(path=LOCK) -> dict:
@@ -77,15 +71,14 @@ def check(output: pathlib.Path, lock: dict) -> bool:
 
 
 def download(component: dict, destination: pathlib.Path) -> None:
-    url = component["url"]
-    with urllib.request.urlopen(url) as response, destination.open("wb") as out:
-        shutil.copyfileobj(response, out)
-    actual = digest(destination)
-    if actual != component["sha256"]:
-        raise SystemExit(
-            f"{component['name']} checksum mismatch: expected "
-            f"{component['sha256']}, got {actual}"
-        )
+    bootstrap_store.fetch_verified(
+        component["url"],
+        destination,
+        sha256=component["sha256"],
+        user_agent=None,
+        timeout=None,
+        label=component["name"],
+    )
 
 
 def extract(component: dict, archive: pathlib.Path, destination: pathlib.Path) -> None:

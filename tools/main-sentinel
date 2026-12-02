@@ -26,6 +26,7 @@ import sys
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+UNIT_DIR = HERE.parent / "deploy/main-sentinel"
 HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-main-sentinel"
 UNITS = HOME / ".config/systemd/user"
@@ -312,7 +313,7 @@ def install(_args):
         checkout.at(checkout.fetch_main())
         UNITS.mkdir(parents=True, exist_ok=True)
         for name in NAMES:
-            shutil.copyfile(HERE / name, UNITS / name)
+            shutil.copyfile(UNIT_DIR / name, UNITS / name)
         systemctl("daemon-reload")
         systemctl("enable", "--now", NAMES[1])
     log("installed; the timer is on")

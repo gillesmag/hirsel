@@ -13,8 +13,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(ROOT))
+    from tools.lib import hcfg
 
 sys.path.insert(0, str(ROOT / "core/tools"))
 from pinned_workspace import REALTIME, checkout_revision, fetch_workspace  # noqa: E402

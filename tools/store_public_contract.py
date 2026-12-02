@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 import re
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    from lib import hcfg
 
 
 DECLARATION = re.compile(

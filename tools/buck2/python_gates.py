@@ -63,49 +63,70 @@ def python_gates(out, call, Raw, reads, root):
     out.append("\n" + call("filegroup", name="perf-board-crates", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
                                 key: ":perf-peer-crate-" + key for key in sorted(crates)}))
+    std_inputs = ["core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py",
+                  "core/tools/case_progress.py", "tools/loopback_peer.py"]
+    tools_lib_map = {
+        f"tools/lib/{name}": f"//tools/lib:{name}"
+        for name in ("__init__.py", "atomic.py", "hashutil.py", "hcfg.py")
+    }
+    core_std_globs = ["core/core/*.hirsel", "core/std/**/*.hirsel"]
+    core_std_exclude = ["core/std/tests/**"]
+
+    def bench_sources(globs=(), extras=(), excludes=(), mappings=None, include_std_inputs=True):
+        patterns = list(globs) + core_std_globs
+        files = list(extras) + (std_inputs if include_std_inputs else [])
+        excluded = core_std_exclude + list(excludes)
+        expr = f"{{p: p for p in glob({patterns!r}, exclude = {excluded!r}) + {files!r}}}"
+        if mappings:
+            expr += f" | {mappings!r}"
+        return Raw(expr)
+
     out.append("\n" + call("filegroup", name="perf-board-kit-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p: p for p in glob([
-    "bench/awfy/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
-    "core/core/*.hirsel", "core/std/**/*.hirsel", "core/tools/*.py",
-    "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
-    "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
-    "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
-    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "sdk/client/**", "tools/perf_board/*.py",
-], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
-    "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
-    "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
-    "tools/perf_core_lease.py", "tools/tests/library_root.py", "tools/tests/wire_process.py",
-]} | {"bench/perf-canary/rows.json": "//bench/perf-canary:rows.json",
-      "tools/buck2/toolchains/llvm-files": "toolchains//:llvm",
-      "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
-      "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
+                            srcs=bench_sources(
+                                globs=[
+                                    "bench/awfy/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
+                                    "core/tools/*.py", "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
+                                    "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
+                                    "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
+                                    "core/programs/runner/hirsel.hcfg", "core/vendor/**", "sdk/client/**",
+                                    "tools/perf_board/*.py",
+                                ],
+                                excludes=["sdk/client/dist/**", "sdk/client/node_modules/**"],
+                                extras=[
+                                    "tools/capped", "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_sr.py",
+                                    "tools/perf_canary_feed.py", "tools/perf_canary_runner.py", "tools/perf_canary_state.py",
+                                    "tools/perf_core_lease.py", "tools/tests/library_root.py", "tools/tests/wire_process.py",
+                                ],
+                                mappings={
+                                    "bench/perf-canary/rows.json": "//bench/perf-canary:rows.json",
+                                    "tools/buck2/toolchains/llvm-files": "toolchains//:llvm",
+                                    "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
+                                    **tools_lib_map,
+                                    "config-exporter": ":hirsel-config-export-bin-hirsel-config-export",
+                                },
+                                include_std_inputs=False,
+                            )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-omap-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p: p for p in glob(["core/core/*.hirsel", "core/std/**/*.hirsel"],
-    exclude = ["core/std/tests/**"]) + [
-    "bench/programs/omap/main.hirsel", "core/tools/omap_bench.py", "core/tools/std_native.py",
-    "core/tools/store_tests.py",
-    "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py",
-    "tools/loopback_peer.py",
-]} | {"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py"}''')))
+                            srcs=bench_sources(
+                                extras=["bench/programs/omap/main.hirsel", "core/tools/omap_bench.py",
+                                        "core/tools/store_tests.py"],
+                                mappings={"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py", **tools_lib_map},
+                            )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-structures-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p: p for p in glob(["bench/structures/hirsel/*.hirsel", "core/core/*.hirsel",
-    "core/std/**/*.hirsel"], exclude = ["core/std/tests/**"]) + [
-    "bench/structures/structures_bench.py", "core/tools/std_native.py", "core/tools/std_contracts.py",
-    "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py",
-]}''')))
+                            srcs=bench_sources(
+                                globs=["bench/structures/hirsel/*.hirsel"],
+                                extras=["bench/structures/structures_bench.py"],
+                            )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-awfy-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p: p for p in glob([
-    "bench/awfy/hirsel/*.hirsel", "core/langarena/**/*.hirsel",
-    "core/core/*.hirsel", "core/std/**/*.hirsel",
-], exclude = ["core/std/tests/**"]) + [
-    "bench/awfy/arena.py", "bench/awfy/build.py", "core/tools/langarena.py", "core/tools/std_native.py",
-    "core/tools/scratch_xdg.py",
-    "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py", "tools/loopback_peer.py",
-]}''')))
+                            srcs=bench_sources(
+                                globs=["bench/awfy/hirsel/*.hirsel", "core/langarena/**/*.hirsel"],
+                                extras=["bench/awfy/arena.py", "bench/awfy/build.py", "core/tools/langarena.py",
+                                        "core/tools/scratch_xdg.py"],
+                            )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-place-sources", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         path: path for path in (
@@ -123,17 +144,25 @@ def python_gates(out, call, Raw, reads, root):
     }))
     out.append("\n" + call("filegroup", name="fast-perf-canary-sdk-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
-                            srcs=Raw('''{p: p for p in glob([
-    "sdk/client/**", "bench/store-transfer/*.hirsel", "core/core/*.hirsel", "core/std/**/*.hirsel",
-    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel", "core/vendor/**",
-], exclude = ["core/std/tests/**", "sdk/client/dist/**", "sdk/client/node_modules/**"]) + [
-    "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
-    "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py", "bench/store-transfer/transfer-client.ts",
-    "core/tools/sdk_package.py", "core/tools/store_tests.py", "core/tools/std_native.py",
-    "core/tools/omap_bench.py", "core/tools/std_contracts.py", "core/tools/contract_exec.py",
-    "core/tools/case_progress.py", "tools/loopback_peer.py",
-]} | {"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
-      "config-exporter": ":hirsel-config-export-bin-hirsel-config-export"}''')))
+                            srcs=bench_sources(
+                                globs=[
+                                    "sdk/client/**", "bench/store-transfer/*.hirsel",
+                                    "core/programs/store/**/*.hirsel", "core/programs/runner/**/*.hirsel",
+                                    "core/vendor/**",
+                                ],
+                                excludes=["sdk/client/dist/**", "sdk/client/node_modules/**"],
+                                extras=[
+                                    "core/programs/store/hirsel.hcfg", "core/programs/runner/hirsel.hcfg",
+                                    "bench/store-transfer/producer.py", "bench/store-transfer/symbols.py",
+                                    "bench/store-transfer/transfer-client.ts", "core/tools/sdk_package.py",
+                                    "core/tools/store_tests.py", "core/tools/omap_bench.py",
+                                ],
+                                mappings={
+                                    "tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py",
+                                    **tools_lib_map,
+                                    "config-exporter": ":hirsel-config-export-bin-hirsel-config-export",
+                                },
+                            )))
     out.append("\n" + call("filegroup", name="fast-perf-canary-dev-tools", copy=False,
                             visibility=["//bench/perf-canary:"], srcs={
         "edit-latency": "//:edit-latency",
@@ -152,7 +181,8 @@ def python_gates(out, call, Raw, reads, root):
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-main-sentinel", script="tools/tests/main_sentinel.py",
                            host=True, needs_llvm=False, data=["tools/main-sentinel",
-                           "tools/hirsel-main-sentinel.service", "tools/hirsel-main-sentinel.timer"]))
+                           "deploy/main-sentinel/hirsel-main-sentinel.service",
+                           "deploy/main-sentinel/hirsel-main-sentinel.timer"]))
     out.append("\n" + call("hirsel_script_test", name="test-ci-dispatch", script="tools/tests/ci_dispatch.py",
                            host=True, needs_llvm=False,
                            data=["tools/ci-dispatch", "//tools/toolchain-dist:release_version.py"]))
@@ -214,7 +244,6 @@ def python_gates(out, call, Raw, reads, root):
                                  "//tools/buck2:client.py", "//tools/buck2:generated.py", "//tools/buck2:merging.py",
                                  "//tools/buck2:llvm-cxx-headers-lock.json", "tools/native-toolchain/native.lock.json",
                                  "//tools/buck2:pins.json", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", *product]))
-    std_inputs = ["core/tools/std_native.py", "core/tools/contract_exec.py", "core/tools/std_contracts.py", "core/tools/case_progress.py", "tools/loopback_peer.py"]
     python_units = [
         ("test-config-exporter-cache", "tools/tests/config_exporter_cache.py",
          ["//tools/buck2:bootstrap_config_exporter.py", "//tools/buck2:bootstrap_store.py", "//tools/buck2:rust_environment.py",
@@ -264,6 +293,8 @@ def python_gates(out, call, Raw, reads, root):
         ("test-redteam-ctf", "tools/redteam_ctf/test_oracle.py",
          ["tools/redteam_ctf/ctf.py", "tools/redteam_ctf/oracle.py", "tools/redteam_ctf/stub_host.py",
           "tools/redteam_ctf/challenges/control_benign.hirsel", "tools/redteam_ctf/challenges/mod_truncated.hirsel"]),
+        ("test-tools-lib", "tools/tests/test_tools_lib.py",
+         ["//tools/buck2:bootstrap_reindeer.py", "//tools/buck2:bootstrap_store.py"]),
     ]
     for target, script, inputs in python_units:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))

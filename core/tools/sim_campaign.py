@@ -13,8 +13,11 @@ import signal
 import subprocess
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.lib import hcfg
 from pinned_workspace import stage as external_workspace
 
 import runner_tests

@@ -1,6 +1,4 @@
 """Publish completed hirsel.perf/1 events without opening the result store."""
-from datetime import datetime, timezone
-import hashlib
 import json
 import math
 import os
@@ -8,17 +6,20 @@ import subprocess
 import tempfile
 import uuid
 
-
-def utc():
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+try:
+    from tools.lib.atomic import canonical_json, sync_dir, utc_now as utc
+    from tools.lib.hashutil import sha256_bytes
+except ModuleNotFoundError:
+    from lib.atomic import canonical_json, sync_dir, utc_now as utc
+    from lib.hashutil import sha256_bytes
 
 
 def encode(value):
-    return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+    return canonical_json(value) + b"\n"
 
 
 def digest(value):
-    return hashlib.sha256(encode(value)).hexdigest()
+    return sha256_bytes(encode(value))
 
 
 def write_event(path, payload):
@@ -33,11 +34,7 @@ def write_event(path, payload):
         except FileExistsError:
             if path.read_bytes() != payload:
                 raise ValueError(f"event {path.name} already exists with different bytes")
-        fd = os.open(path.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        sync_dir(path.parent)
     finally:
         os.unlink(name)
 

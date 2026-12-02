@@ -116,6 +116,7 @@ class HotFiles(unittest.TestCase):
         with patch.dict(fmt.__globals__, ROOT=self.root,
                         check_boundaries=lambda root: True,
                         check_file_lengths=lambda root: True,
+                        check_repo_hygiene=lambda root: True,
                         check_spec_narration=lambda root, blocking: True,
                         check_target=lambda root: True,
                         check_workflows=lambda root: True,

@@ -327,7 +327,7 @@ report_empty_partition() {
 # retain their own formats, and scripts keep their original argument surface.
 run_harness() (
   case "$harness" in
-    *.py) exec python3 "$harness" "$@" ;;
+    *.py) PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec python3 "$harness" "$@" ;;
   esac
   if [ -n "$test_binary" ] && [ -n "${HIRSEL_TEST_REPORT_ACTIVE:-}" ]; then
     for argument in "$@"; do

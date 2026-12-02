@@ -36,12 +36,13 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from check_boundaries import check as check_boundaries
 from check_pool_budgets import check as check_pool_budgets
 from check_file_lengths import check_changed as check_file_lengths
+from check_repo_hygiene import check as check_repo_hygiene
 from check_spec_narration import check as check_spec_narration
 from check_target import check as check_target
 from check_workflows import check as check_workflows
 from check_test_runners import check as check_runners
 import apple_check
-import hcfg
+from lib import hcfg
 
 BUCK2 = ROOT / '.buck2/bin/buck2'
 RUSTFMT = ROOT / 'tools/buck2/toolchains/rust-files/bin/rustfmt'
@@ -311,6 +312,9 @@ def main():
 def check_notices():
     """Every libexec/hirsel file the declarations ship has exactly one notice class.
     The dist bundle's own check (//:gate-distribution-notices) needs the whole toolchain built."""
+    dist_dir = str(ROOT / 'tools/toolchain-dist')
+    if dist_dir not in sys.path:
+        sys.path.insert(0, dist_dir)
     import notices
     try:
         notices.check_declared()
@@ -323,7 +327,8 @@ def check_notices():
 def run(argv):
     if argv == ['--darwin-import-law']:
         return check_darwin_import_law()
-    if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
+    if (not check_file_lengths(ROOT) or not check_repo_hygiene(ROOT)
+            or not check_spec_narration(ROOT, blocking=True)
             or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)
             or not check_pool_budgets(ROOT) or not check_notices()):
         return 1

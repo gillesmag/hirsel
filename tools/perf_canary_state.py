@@ -9,7 +9,23 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import tempfile
+
+try:
+    from tools.lib.atomic import (
+        atomic_write_bytes as atomic_file,
+        atomic_write_json as write_json,
+        sync_dir,
+        utc_from_timestamp as utc,
+    )
+    from tools.lib.hashutil import sha256_json as digest
+except ModuleNotFoundError:
+    from lib.atomic import (
+        atomic_write_bytes as atomic_file,
+        atomic_write_json as write_json,
+        sync_dir,
+        utc_from_timestamp as utc,
+    )
+    from lib.hashutil import sha256_json as digest
 
 SCHEMA = 1
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -45,40 +61,6 @@ AREAS = {
     'Size': (),
 }
 MISSING = '—'
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
-
-def utc(now):
-    return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='microseconds')
-
-
-def atomic_file(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temporary = Path(file.name)
-        try:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-            os.replace(temporary, path)
-            sync_dir(path.parent)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
-def sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def write_json(path, value):
-    atomic_file(path, (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + '\n').encode())
 
 
 def read_json(path):

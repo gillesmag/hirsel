@@ -23,17 +23,11 @@ import tempfile
 import time
 import unittest
 
+from tools.tests._support.harness import extract_header_v2, free_port as alloc_free_port
+
 ROOT = Path(__file__).resolve().parents[2]
 PLACE_DIR = ROOT / "crates/hirsel-core-rt/testdata/embed_place"
 HOST_C = ROOT / "crates/hirsel-core-rt/testdata/embed_place_host.c"
-
-
-def extract_header_v2() -> str:
-    src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
-    if not m:
-        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
-    return m.group(1)
 
 
 def parse_kv(stdout: str) -> dict:
@@ -43,12 +37,6 @@ def parse_kv(stdout: str) -> dict:
             k, v = line.split("=", 1)
             res[k.strip()] = v.strip()
     return res
-
-
-def alloc_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:

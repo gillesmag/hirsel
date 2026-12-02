@@ -16,6 +16,7 @@ import tempfile
 from store_index_recovery import check_index_repair
 from store_gap_recovery import check_archive_gap
 from store_archive_server import ArchiveServer, KEYS
+from tools.tests._support.harness import run_hirsel_json
 
 
 FIXTURE = Path("tools/tests/fixtures/store-archive-format21.json")
@@ -37,14 +38,8 @@ def drill(hirsel, server, work, release):
     original = server.objects.copy()
 
     def run(*args, code=0, stdin=None):
-        p = subprocess.run([hirsel, *args], cwd=work, env=env, input=stdin, text=True,
-                           capture_output=True, check=False)
-        assert p.returncode == code, (args, p.stdout, p.stderr, server.requests[-2:])
-        if "--json" in args:
-            reply = json.loads(p.stdout)
-            assert (reply["exit"], reply["v"]) == (code, 1), reply
-            return reply
-        return p.stdout
+        return run_hirsel_json(hirsel, *args, cwd=work, env=env, stdin=stdin, code=code,
+                               context=server.requests[-2:])
 
     def verify(*opts, code=0):
         return run("store", "archive", "verify", source, *opts, "--json", code=code)

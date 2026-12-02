@@ -1,28 +1,23 @@
 {
   "core/core/tests/provide.hirsel": {
-    "lines": 2480,
+    "lines": 2475,
     "raise_revision": 4,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/platform/platform.hirsel": {
-    "lines": 3050,
+    "lines": 2423,
     "raise_revision": 3,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/programs/runner/runner.hirsel": {
-    "lines": 2880,
+    "lines": 2540,
     "raise_revision": 15,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
   "core/programs/store/page_layout.hirsel": {
-    "lines": 4441,
+    "lines": 4161,
     "raise_revision": 29,
     "reason": "std-sink-4163: key and encoding writers append to a caller buffer, with their contracts"
-  },
-  "core/programs/store/store.hirsel": {
-    "lines": 2320,
-    "raise_revision": 22,
-    "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
     "lines": 3337,
@@ -30,12 +25,12 @@
     "reason": "6389-decoder-dos: S10-F2 zero-width List refusal and bounded Map/transcode counts"
   },
   "core/std/float.hirsel": {
-    "lines": 3900,
+    "lines": 3041,
     "raise_revision": 8,
     "reason": "std-math-slice3-3736: both widths share quadrant reduction and circular, root and angle kernels in std.float"
   },
   "core/std/http.hirsel": {
-    "lines": 3503,
+    "lines": 3498,
     "raise_revision": 14,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },
@@ -45,80 +40,58 @@
     "reason": "6389-decoder-dos: S10-F3 write_walked container depth and S10-F4 write_wire UTF-8 checks"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 3089,
+    "lines": 3088,
     "raise_revision": 8,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "core/std/tests/http_connection.hirsel": {
-    "lines": 2291,
+    "lines": 2285,
     "raise_revision": 7,
     "reason": "run-https-ingress-4218: the CONNECT over TLS lease law shares the server harness helpers"
   },
   "core/tools/runner_tests.py": {
-    "lines": 1329,
+    "lines": 1328,
     "raise_revision": 2,
     "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
   },
   "core/twins/json/matched_float.rs": {
     "lines": 1263
   },
-  "crates/hirsel-cli/src/call.rs": {
-    "lines": 1334
-  },
-  "crates/hirsel-cli/src/launcher/laws.rs": {
-    "lines": 1243,
-    "raise_revision": 2,
-    "reason": "fixfwd-place-comptime-unbound-2845"
-  },
-  "crates/hirsel-cli/src/launcher/mod.rs": {
-    "lines": 1478,
-    "reason": "h-release-1895"
-  },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1167,
+    "lines": 1128,
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
-    "lines": 1066,
+    "lines": 1047,
     "raise_revision": 2,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
-  "crates/hirsel-core-driver/src/code_admission/code_store.rs": {
-    "lines": 1127,
-    "raise_revision": 4,
-    "reason": "hardcoded-a30-root-limit-3088"
-  },
   "crates/hirsel-core-driver/src/lib.rs": {
-    "lines": 1003,
+    "lines": 1001,
     "raise_revision": 10,
     "reason": "test-reach-read-once-6372"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1605,
+    "lines": 1581,
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
-  "crates/hirsel-core-driver/src/product.rs": {
-    "lines": 1132,
-    "raise_revision": 2,
-    "reason": "runner-place-provenance-2819"
-  },
   "crates/hirsel-core-driver/src/reach.rs": {
-    "lines": 1136
+    "lines": 1103
   },
   "crates/hirsel-core-driver/src/recording_build_native.rs": {
-    "lines": 2678,
+    "lines": 2200,
     "raise_revision": 5,
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-driver/src/request_sequences.rs": {
-    "lines": 2501,
+    "lines": 2051,
     "raise_revision": 2,
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-driver/src/reuse.rs": {
-    "lines": 1416,
+    "lines": 1068,
     "raise_revision": 2,
     "reason": "runner-place-provenance-2819"
   },
@@ -128,50 +101,45 @@
     "reason": "tape-debugger-ff-a-6301: capture switch in the std generator and its kin key"
   },
   "crates/hirsel-core-driver/src/test_run_native.rs": {
-    "lines": 2332,
+    "lines": 1414,
     "raise_revision": 22,
     "reason": "git-deps-build-2704"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2766,
+    "lines": 2697,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
-  "crates/hirsel-core-driver/src/tool_inputs.rs": {
-    "lines": 1096,
-    "raise_revision": 4,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
-  },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 5092,
+    "lines": 4833,
     "raise_revision": 19,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 1707,
+    "lines": 1702,
     "raise_revision": 9,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/closures.rs": {
-    "lines": 2790,
+    "lines": 2770,
     "raise_revision": 1,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/control.rs": {
-    "lines": 1168
+    "lines": 1092
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2924,
+    "lines": 2502,
     "raise_revision": 14,
     "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
-    "lines": 2852,
+    "lines": 2683,
     "raise_revision": 7,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/lists.rs": {
-    "lines": 2295,
+    "lines": 1893,
     "raise_revision": 1,
     "reason": "crypto-sha512-2121"
   },
@@ -184,12 +152,12 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 2299,
+    "lines": 2101,
     "raise_revision": 2,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/places.rs": {
-    "lines": 1853,
+    "lines": 1733,
     "raise_revision": 2,
     "reason": "dod-columns-soa-2533"
   },
@@ -198,64 +166,54 @@
     "raise_revision": 6,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
-  "crates/hirsel-core-front/src/body/values.rs": {
-    "lines": 1170,
-    "raise_revision": 1,
-    "reason": "law-signature-scope-2443"
-  },
   "crates/hirsel-core-front/src/body/writers.rs": {
-    "lines": 2533,
+    "lines": 2491,
     "raise_revision": 2,
     "reason": "law-signature-scope-2443"
   },
   "crates/hirsel-core-front/src/decls.rs": {
-    "lines": 3096,
+    "lines": 2970,
     "raise_revision": 8,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
-  "crates/hirsel-core-front/src/layout.rs": {
-    "lines": 1011,
-    "raise_revision": 3,
-    "reason": "dod-columns-soa-2533"
-  },
   "crates/hirsel-core-front/src/tests.rs": {
-    "lines": 1373,
+    "lines": 1199,
     "raise_revision": 3,
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-front/src/types.rs": {
-    "lines": 1164
+    "lines": 1153
   },
   "crates/hirsel-core-ids/src/published.rs": {
-    "lines": 1167
+    "lines": 1165
   },
   "crates/hirsel-core-ir/src/ir.rs": {
-    "lines": 1055,
+    "lines": 1017,
     "raise_revision": 21,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
-    "lines": 1159,
+    "lines": 1157,
     "raise_revision": 8,
     "reason": "tape-debugger-ff-a-6301: capture and liveness modules"
   },
   "crates/hirsel-core-ir/src/normal.rs": {
-    "lines": 1162,
+    "lines": 1006,
     "raise_revision": 7,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
-    "lines": 2455,
+    "lines": 2178,
     "raise_revision": 5,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2156,
+    "lines": 2120,
     "raise_revision": 17,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1842,
+    "lines": 1396,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -275,32 +233,27 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
-    "lines": 4698,
+    "lines": 4589,
     "raise_revision": 2,
     "reason": "coverage-c3-2578"
   },
-  "crates/hirsel-core-resolve/src/index.rs": {
-    "lines": 1076,
-    "raise_revision": 3,
-    "reason": "runner-place-provenance-2819"
-  },
   "crates/hirsel-core-resolve/src/resolve.rs": {
-    "lines": 1527,
+    "lines": 1253,
     "raise_revision": 1,
     "reason": "codec-fingerprint-build-3244: SEM-10 storage descriptor emission and reference checks"
   },
   "crates/hirsel-core-resolve/src/tests.rs": {
-    "lines": 1292,
+    "lines": 1267,
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-rt/src/host/tls/tests.rs": {
-    "lines": 1466,
+    "lines": 1327,
     "raise_revision": 3,
     "reason": "run-crate-split-r2-3769: kernel import line"
   },
   "crates/hirsel-core-rt/src/host_ops_tests.rs": {
-    "lines": 1045,
+    "lines": 1016,
     "raise_revision": 1,
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
@@ -310,7 +263,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provide.rs": {
-    "lines": 1728,
+    "lines": 1630,
     "raise_revision": 4,
     "reason": "tls9-mtls-build-9086"
   },
@@ -320,12 +273,12 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provider_tests.rs": {
-    "lines": 1342,
+    "lines": 1180,
     "raise_revision": 3,
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/tape/mod.rs": {
-    "lines": 1678,
+    "lines": 1644,
     "raise_revision": 7,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
@@ -340,13 +293,13 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tasks_tests.rs": {
-    "lines": 1088
+    "lines": 1080
   },
   "crates/hirsel-core-rt/src/tests.rs": {
-    "lines": 1052
+    "lines": 1035
   },
   "crates/hirsel-core-syntax/src/derive.rs": {
-    "lines": 1742,
+    "lines": 1178,
     "raise_revision": 3,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
@@ -366,10 +319,10 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-cranelift/tests/core_native.rs": {
-    "lines": 1602
+    "lines": 1487
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
-    "lines": 1248,
+    "lines": 1137,
     "raise_revision": 1,
     "reason": "macos-s2-target-2570"
   },
@@ -382,12 +335,12 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 2258,
+    "lines": 2189,
     "raise_revision": 10,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
-    "lines": 1148,
+    "lines": 1082,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -396,18 +349,13 @@
     "raise_revision": 4,
     "reason": "elf-debug-alias-key-2870"
   },
-  "crates/hirsel-llvm/src/core/steps.rs": {
-    "lines": 1714,
-    "raise_revision": 3,
-    "reason": "packing-p2-hot-abi-3281"
-  },
   "crates/hirsel-llvm/src/core/storage.rs": {
-    "lines": 1126,
+    "lines": 1096,
     "raise_revision": 2,
     "reason": "packing-p2-hot-abi-3281"
   },
   "crates/hirsel-llvm/src/core/tests.rs": {
-    "lines": 2964,
+    "lines": 2696,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
   },
@@ -417,9 +365,13 @@
     "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-rt-kernel/src/tasks/mod.rs": {
-    "lines": 3200
+    "lines": 2936
   },
   "crates/hirsel-rt-kernel/src/units_check.rs": {
-    "lines": 1262
+    "lines": 1257
+  },
+  "tools/buck2/defs.bzl": {
+    "lines": 1725,
+    "reason": "spring-clean-p2a-5223: ratchet existing defs.bzl until V-R3 splits it"
   }
 }

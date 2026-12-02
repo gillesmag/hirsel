@@ -13,6 +13,8 @@ import sys
 import tempfile
 import threading
 
+from tools.tests._support.harness import make_tls_ca as openssl_ca
+
 sys.dont_write_bytecode = True
 
 ORIGIN = "hirsel.ai:443"
@@ -23,24 +25,6 @@ CHECKSUM = "b" * 64
 
 def write_json(path, data):
     path.write_text(json.dumps(data) + "\n")
-
-
-def openssl_ca(directory):
-    def openssl(*args):
-        subprocess.run(["openssl", *args], cwd=directory, capture_output=True, check=True)
-    openssl("req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2",
-            "-subj", "/CN=Hirsel synthetic release root", "-keyout", "ca.key", "-out", "ca.pem")
-    openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=hirsel.ai",
-            "-keyout", "fixture.key", "-out", "fixture.csr")
-    (directory / "extensions").write_text(
-        "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n"
-        "subjectAltName=DNS:hirsel.ai,DNS:github.com,DNS:localhost,IP:127.0.0.1\n"
-    )
-    openssl("x509", "-req", "-in", "fixture.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
-            "-CAcreateserial", "-days", "2", "-extfile", "extensions", "-out", "fixture.pem")
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(directory / "fixture.pem", directory / "fixture.key")
-    return context
 
 
 def read_headers(stream):

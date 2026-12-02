@@ -16,6 +16,11 @@ from perf_board.catalog import Catalog
 from perf_board import freshness, projection, reader, retention, wire
 from perf_board.wire import require
 
+try:
+    from tools.lib.atomic import sync_dir as _sync_dir
+except ModuleNotFoundError:
+    from lib.atomic import sync_dir as _sync_dir
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS catalog (
     revision TEXT PRIMARY KEY, document BLOB NOT NULL
@@ -68,14 +73,6 @@ CREATE TABLE IF NOT EXISTS law_history (
     event_id TEXT PRIMARY KEY REFERENCES check_status, reports TEXT NOT NULL
 );
 """
-
-
-def _sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def _clear_spool(path):

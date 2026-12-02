@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import check_doc_refs
+import check_repo_hygiene
 import check_spec_narration
 import check_workflows
 import doc_gate
@@ -198,6 +199,30 @@ class CheckWorkflowsTests(GitRepoMixin, unittest.TestCase):
 
         with patch.object(check_workflows, "actionlint", return_value=fake_ok):
             self.assertTrue(check_workflows.check(root))
+
+
+class CheckRepoHygieneTests(GitRepoMixin, unittest.TestCase):
+    def test_rejects_large_file_leaked_strings_and_missing_notice_path(self):
+        root = self.make_repo()
+        self.write(root, "ok.txt", "clean content\n")
+        self.write(root, "third-party/NOTICES.md", "notice\n")
+        self.write(root, "tools/toolchain-dist/notice-sources.json",
+                   '{"adapted_source_notices": ["third-party/NOTICES.md"]}\n')
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "init")
+        self.assertTrue(check_repo_hygiene.check(root))
+
+        (root / "blob.bin").write_bytes(b"x" * (check_repo_hygiene.MAX_TRACKED_BYTES + 1))
+        self.write(root, "leak.txt", "host=" + "bazelbox" + "-99\nurl=https://github.com/" + "SamGalanakis/" + "hirsel-lang\n")
+        self.write(root, "tools/toolchain-dist/notice-sources.json",
+                   '{"adapted_source_notices": ["third-party/MISSING.md"]}\n')
+        self.git(root, "add", ".")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertFalse(check_repo_hygiene.check(root))
+        output = err.getvalue()
+        self.assertIn("blob.bin", output)
+        self.assertIn("leak.txt", output)
+        self.assertIn("third-party/MISSING.md", output)
 
 
 if __name__ == "__main__":

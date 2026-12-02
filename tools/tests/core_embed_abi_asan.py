@@ -6,12 +6,13 @@ reservation requires unbounded `RLIMIT_AS` (`ulimit -v`), which RE workers cap.
 """
 import os
 from pathlib import Path
-import re
 import resource
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from tools.tests._support.harness import extract_header_v2
 
 
 def _lift_asan_rlimit():
@@ -21,14 +22,6 @@ def _lift_asan_rlimit():
     resource.setrlimit(resource.RLIMIT_DATA, (hard, hard))
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def extract_header_v2() -> str:
-    src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
-    if not m:
-        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
-    return m.group(1)
 
 
 class EmbedAbiAsanLaws(unittest.TestCase):

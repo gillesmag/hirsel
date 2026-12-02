@@ -17,8 +17,11 @@ import shlex
 import shutil
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.lib import hcfg
 
 from case_progress import run_case
 from std_native import ROOT, library_sources

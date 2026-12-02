@@ -13,12 +13,7 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from operator_fixture import group_spec, listening, pin_host, submit_fixture
-
-
-def address():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return f"127.0.0.1:{sock.getsockname()[1]}"
+from tools.tests._support.harness import free_address as address, run_hirsel_json
 
 
 @contextmanager
@@ -44,13 +39,7 @@ def drill(hirsel, work, recipe, code):
     env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
 
     def run(*args, code=0, stdin=None):
-        p = subprocess.run([hirsel, *args], env=env, input=stdin, text=True, capture_output=True)
-        assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
-        if "--json" in args:
-            out = json.loads(p.stdout)
-            assert out["exit"] == code and out["v"] == 1, out
-            return out
-        return p.stdout
+        return run_hirsel_json(hirsel, *args, env=env, stdin=stdin, code=code)
 
     def decide(plan, *, host=False, code=0):
         args = ["--context", pin, "--wait"] if host else []

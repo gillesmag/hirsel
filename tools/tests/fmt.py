@@ -131,7 +131,8 @@ sys.exit(index.read_text() != 'current')
         self.git('commit', '-qm', 'base')
         self.base = self.git('rev-parse', 'HEAD').strip()
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
-        self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
+        self.preflights = dict(check_file_lengths=lambda root: True, check_repo_hygiene=lambda root: True,
+                               check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
                                check_workflows=lambda root: True, check_pool_budgets=lambda root: True,
                                check_notices=lambda: True,

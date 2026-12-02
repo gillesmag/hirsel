@@ -37,16 +37,7 @@ from xml.etree import ElementTree as xml
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from operator_fixture import group_spec, listening, pin_host, submit_fixture
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS, etag
-
-
-def address():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return f"127.0.0.1:{sock.getsockname()[1]}"
-
-
-def openssl(*args, data=None):
-    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
+from tools.tests._support.harness import free_address as address, run_openssl as openssl
 
 
 def link_identity(directory, name):

@@ -361,10 +361,7 @@ def _run_as_user_in_ns(ns: str, cmd: list[str]) -> list[str]:
     ]
 
 
-def _pick_free_port() -> int:
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+from tools.tests._support.harness import free_port as _pick_free_port
 
 
 def _measure_single_run(

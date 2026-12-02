@@ -15,8 +15,10 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
-import hcfg
+try:
+    from tools.lib import hcfg
+except ModuleNotFoundError:
+    from lib import hcfg
 
 IGNORED = {'--ignored', '--include-ignored'}
 # Directories whose runner selects every @test in them by module, not by name.

@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from tools.tests._support.harness import run_hirsel_json
+
 
 CORPUS = Path("core/programs/store/corpus/format-21/directory").resolve()
 
@@ -22,16 +24,7 @@ def drill(hirsel, work):
     env = dict(os.environ, XDG_STATE_HOME=str(work / "state"), TMPDIR=str(work))
 
     def run(*args, code=0, stdin=None, fault=None):
-        p = subprocess.run([hirsel, *args], cwd=work, env=env, text=True,
-                           input=stdin, capture_output=True, check=False)
-        assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
-        if fault:
-            assert fault in p.stderr or fault in p.stdout, (args, p.stdout, p.stderr)
-        if "--json" in args:
-            reply = json.loads(p.stdout)
-            assert (reply["v"], reply["exit"]) == (1, code), reply
-            return reply
-        return p.stdout
+        return run_hirsel_json(hirsel, *args, cwd=work, env=env, stdin=stdin, code=code, fault=fault)
 
     source = work / "source"
     export = work / "backup"

@@ -607,30 +607,28 @@ _rust_test = rule(
 
 def _script_binary_impl(ctx):
     return [DefaultInfo(default_output = ctx.attrs.script), RunInfo(args = cmd_args(ctx.attrs.script))]
-
 _script_binary = rule(impl = _script_binary_impl, attrs = {"script": attrs.source()})
-
 def _test_suite_impl(ctx):
     inputs = []
     for dep in ctx.attrs.inputs:
         inputs.extend(dep[DefaultInfo].default_outputs)
         inputs.extend(dep[DefaultInfo].other_outputs)
     return [DefaultInfo(sub_targets = {"inputs": [DefaultInfo(other_outputs = inputs)]})]
-
 # `buck2 test <suite>` runs the targets in its built-in `tests` attribute.
 _test_suite = rule(impl = _test_suite_impl, attrs = {
     "labels": attrs.list(attrs.string(), default = []),
     "inputs": attrs.list(attrs.dep(), default = []),
 })
-
 def _suite(name, tests, **kwargs):
     _test_suite(name = name, tests = tests, inputs = [test + "[inputs]" for test in tests], **kwargs)
-
+_TOOLS_LIB = ["//tools/lib:__init__.py", "//tools/lib:atomic.py", "//tools/lib:hashutil.py", "//tools/lib:hcfg.py"]
+_HCFG_LIB = ["root//tools/lib:__init__.py", "root//tools/lib:hcfg.py"]
 def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_observer_bin_exes = {}, production = False, files_env = {}, host = False, native_tools = False, extra_env = {}, needs_llvm = True):
-    """A script harness with the same hermetic inputs as native Rust tests.
-    `files_env` names further input files as environment variables. `host`
-    runs it on the invoking host, never the pool: for a tool built there.
-    """
+    """A script harness with the same hermetic inputs as native Rust tests. `files_env` names
+    further input files as env vars; `host` runs on the invoking host, never the pool."""
+    data = data + [path for path in _TOOLS_LIB if path not in data]
+    if script.startswith("tools/tests/"):
+        data = data + [path for path in native.glob(["tools/tests/_support/*.py"]) if path not in data]
     if any([path in data for path in ["core/tools/store_tests.py", "core/tools/m1.py", "core/tools/law_board.py", "core/tools/sim_campaign.py"]]) or name in ("test-fmt", "test-check-boundaries", "test-check-target", "test-vopr-failure-groups"):
         if "//tools/toolchain-dist:hcfg.py" not in data:
             data = data + ["//tools/toolchain-dist:hcfg.py"]
@@ -832,7 +830,7 @@ def _toolchain_package_impl(ctx):
                  ctx.attrs._programs, ctx.attrs.hirsel[DefaultInfo].default_outputs[0],
                  cmd_args(sources, format = "{}/programs"), archive.as_output(), ctx.attrs.package,
                  [installed[name] for name in sorted(installed)],
-                 hidden = [ctx.attrs._hcfg] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+                 hidden = [ctx.attrs._hcfg] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = _dist_environment(ctx, 1),
         category = "toolchain_packages",
         identifier = ctx.attrs.package,
@@ -850,6 +848,7 @@ _toolchain_package = rule(
         "sources": attrs.list(attrs.source()),
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
         "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
     } | DIST_ARM_ATTR,
 )
@@ -1152,7 +1151,7 @@ def _toolchain_helpers_impl(ctx):
                      ctx.attrs.base[DefaultInfo].default_outputs[0],
                      ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                      ctx.attrs._programs, ctx.attrs._product, platform_sources, helper, output.as_output(),
-                     hidden = [ctx.attrs._hcfg]),
+                     hidden = [ctx.attrs._hcfg] + ctx.attrs._hcfg_lib),
             env = _dist_environment(ctx, ctx.attrs.product_jobs),
             category = "toolchain_helper",
             identifier = helper,
@@ -1169,6 +1168,7 @@ _toolchain_helpers = rule(
         "platform_sources": attrs.list(attrs.source()),
         "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
         "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
     } | DIST_ARM_ATTR,
 )
@@ -1394,7 +1394,7 @@ def _store_retain_impl(ctx):
                  libraries, runner, ctx.attrs._kit[DefaultInfo].default_outputs[0],
                  cmd_args(ctx.attrs._llvm[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-ar"),
                  output.as_output(),
-                 hidden = [ctx.attrs._hcfg, ctx.attrs._link] + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
+                 hidden = [ctx.attrs._hcfg, ctx.attrs._link] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = _dist_environment(ctx, 1),
         category = "store_retain_link",
     )
@@ -1407,6 +1407,7 @@ _store_retain = rule(
         "receiver": attrs.dep(providers = [MergedLinkInfo, RustLinkInfo]),
         "sources": attrs.list(attrs.source()),
         "_hcfg": attrs.source(default = "root//tools/toolchain-dist:hcfg.py"),
+        "_hcfg_lib": attrs.list(attrs.source(), default = _HCFG_LIB),
         "_product": attrs.source(default = "root//tools/toolchain-dist:product.hcfg"),
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
         "_kit": attrs.dep(default = "root//tools/buck2/native-toolchain:kit"),
@@ -1416,7 +1417,6 @@ _store_retain = rule(
         "_parts": attrs.source(default = "//tools/buck2:runtime_parts.py"),
     } | DIST_ARM_ATTR,
 )
-
 
 def hirsel_store_retain(**kwargs):
     _store_retain(exec_compatible_with = _product_execution([]), run_sysroot = ARM_DIST_SYSROOT_DEP, **kwargs)

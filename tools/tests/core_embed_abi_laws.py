@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tools.tests._support.harness import extract_header_v2
+
 ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_EXPORTS_V2 = [
@@ -20,14 +22,6 @@ EXPECTED_EXPORTS_V2 = [
     "hirsel_embed_v2_wait",
     "hirsel_embed_v2_manifest",
 ]
-
-
-def extract_header_v2() -> str:
-    src = (ROOT / "crates/hirsel-core-ids/src/embed.rs").read_text()
-    m = re.search(r'pub const HEADER_V2: &str = r#"([\s\S]*?)"#;', src)
-    if not m:
-        raise AssertionError("HEADER_V2 not found in crates/hirsel-core-ids/src/embed.rs")
-    return m.group(1)
 
 
 def c_discriminant_names(header: str) -> list[str]:

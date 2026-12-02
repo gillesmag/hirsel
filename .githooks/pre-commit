@@ -1,4 +1,5 @@
 #!/bin/sh
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 python3 -B tools/check_file_lengths.py || exit $?
 python3 -B tools/check_workflows.py --staged || exit $?
 exec python3 -B tools/check_boundaries.py --staged

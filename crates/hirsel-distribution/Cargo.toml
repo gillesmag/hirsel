@@ -27,6 +27,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-pr
 [[bin]]
 name = "hirsel-install"
 path = "src/bin/hirsel-install.rs"
+test = false
 
 [[example]]
 name = "fault-worker"
@@ -35,7 +36,9 @@ path = "examples/fault-worker.rs"
 [[bin]]
 name = "hirsel-release"
 path = "src/bin/hirsel-release.rs"
+test = false
 
 [[bin]]
 name = "hirsel-launcher"
 path = "src/bin/hirsel-launcher.rs"
+test = false
