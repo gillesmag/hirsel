@@ -2,27 +2,27 @@
 // RUNNER-SPEC §4 Spoke laws 10-13 below.
 fn room_law_seed_desk(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: WirePort, settings: (
-    u32, u64, Grant)) -> RoomOwner {
+    u32, u64, Grant), trace_sink: Telemetry) -> RoomOwner {
     let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
     room_law_seed_sized(mut relay, rounds, id, relay_to, relay_in, to_owner, settings, (policy,
-        MESSAGE_MAX))
+        MESSAGE_MAX), trace_sink)
 }
 
 fn room_law_seed_sized(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: WirePort, settings: (
-    u32, u64, Grant), sized: (RoomPolicy, u32)) -> RoomOwner {
+    u32, u64, Grant), sized: (RoomPolicy, u32), trace_sink: Telemetry) -> RoomOwner {
     let (peers, live_limit, grant) = settings
     let (policy, message) = sized
     room_law_seed_room(mut relay, rounds, id, relay_to, relay_in, to_owner, RoomBounds(peers,
-        spokes: 0u32, state: STATE_MAX, message), (policy, live_limit), grant)
+        spokes: 0u32, state: STATE_MAX, message), (policy, live_limit), grant, trace_sink)
 }
 
 fn room_law_seed_room(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
     relay_to: Sender[RoomRelayIn], relay_in: Receiver[RoomRelayIn], to_owner: WirePort,
-    bounds: RoomBounds, live: (RoomPolicy, u64), grant: Grant) -> RoomOwner {
+    bounds: RoomBounds, live: (RoomPolicy, u64), grant: Grant, trace_sink: Telemetry) -> RoomOwner {
     let (policy, live_limit) = live
     let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(rounds),
-        max_message: int.widen(bounds.message), live_limit, hooks: room_hooks)
+        max_message: int.widen(bounds.message), live_limit, hooks: room_hooks, t: trace_sink)
     let mut owner = result.unwrap(room_owner(take link, id, to_owner))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
@@ -70,16 +70,16 @@ fn room_law_part(mut relay: RoomRelay, rounds: Latest[RoundAt], mut watcher: Roo
 // messages: 8 x (24 + 16384) bytes overflow the default 65536-byte ring but fit
 // place.room_ring_bytes = 262144, so only the raised ring delivers all eight.
 @test
-fn room_ring_bytes_holds_late_joiner_burst() -> Result[(), u64] {
-    let (large, large_gap) = room_law_ring_burst(Some(262144u64))?
-    let (base, base_gap) = room_law_ring_burst(None)?
+fn room_ring_bytes_holds_late_joiner_burst(trace_sink: Telemetry) -> Result[(), u64] {
+    let (large, large_gap) = room_law_ring_burst(Some(262144u64), trace_sink)?
+    let (base, base_gap) = room_law_ring_burst(None, trace_sink)?
     if large != 8u64 || large_gap != 0u64 || base_gap == 0u64 || base + base_gap != 8u64 {
         return Error(1u64)
     }
     Ok(())
 }
 
-fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
+fn room_law_ring_burst(ring: Option[u64], trace_sink: Telemetry) -> Result[(u64, u64), u64] {
     let message = 16384u32
     let policy = room_policy(RoomRelaySettings(room_msg_blocks: Some(8u64),
         room_ring_bytes: ring)) ?=> |_| 2u64
@@ -90,7 +90,7 @@ fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
     let (owner_to, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let to_owner = wire_port(take owner_to)
     let mut sender = room_law_seed_sized(mut relay, rounds, RoomSession(low: 1u64, high: 0u64),
-        relay_to, relay_in, to_owner, (2u32, 65536u64, Join), (policy, message))
+        relay_to, relay_in, to_owner, (2u32, 65536u64, Join), (policy, message), trace_sink)
     let Some(joined) = room_law_part(mut relay, rounds, mut sender, None) else {
         return Error(3u64)
     }
@@ -99,7 +99,7 @@ fn room_law_ring_burst(ring: Option[u64]) -> Result[(u64, u64), u64] {
     }
     let watching = RoomSession(low: 2u64, high: 0u64)
     let mut watcher = room_law_seed_sized(mut relay, rounds, watching, relay_to, relay_in, to_owner,
-        (2u32, 65536u64, Watch), (policy, message))
+        (2u32, 65536u64, Watch), (policy, message), trace_sink)
     let width: u64 = int.widen(message)
     let payload = room_law_bytes(width - 4u64, 0x57u8)
     for _ in 0u64 .. 8u64 {
@@ -164,7 +164,7 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
     let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let _ = take pub_from
     if let Error(Exceeds(Bound(name, ..))) = start_room_relay(short, config, sessions, pub_to,
-        tasks, random) {
+        tasks, random, trace_sink) {
         if name != "n_relay" {
             return Error(2u64)
         }
@@ -186,7 +186,8 @@ fn room_law_funded(clock: Clock, random: Random, tasks: Tasks, net: Net, peers: 
             Spoke
         }
         let mut owner = room_law_seed_room(mut relay, rounds, id, relay_to, relay_in, wire_port(
-            channel.sender(to_owner)), bounds, (config.room_policy, short.live_limit), grant)
+            channel.sender(to_owner)), bounds, (config.room_policy, short.live_limit), grant,
+            trace_sink)
         if i == sessions {
             let Some(part) = room_law_part(mut relay, rounds, mut owner, None) else {
                 return Error(3u64)
@@ -282,18 +283,18 @@ fn room_law_states_absent(part: Part) -> bool {
 }
 
 @test
-fn spoke_told_only_to_join() -> Result[(), u64] {
+fn spoke_told_only_to_join(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 8u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let bounds = room_law_hub_bounds()
     let mut h = room_law_seed_room(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let mut w = room_law_seed_room(mut relay, rounds, RoomSession(low: 2u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Watch)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Watch, trace_sink)
     let mut a = room_law_seed_room(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     // Revision 1 at creation, plus one per public and one per private change.
     let Some(hub) = room_law_part(mut relay, rounds, mut h, None) else {
         return Error(1u64)
@@ -311,7 +312,7 @@ fn spoke_told_only_to_join() -> Result[(), u64] {
         return Error(4u64)
     }
     let mut b = room_law_seed_room(mut relay, rounds, RoomSession(low: 4u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let Some(joined) = room_law_part(mut relay, rounds, mut h, None) else {
         return Error(5u64)
     }
@@ -346,20 +347,20 @@ fn spoke_told_only_to_join() -> Result[(), u64] {
 }
 
 @test
-fn spoke_reaches_join_only() -> Result[(), u64] {
+fn spoke_reaches_join_only(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 8u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let bounds = room_law_hub_bounds()
     let mut h = room_law_seed_room(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let mut w = room_law_seed_room(mut relay, rounds, RoomSession(low: 2u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Watch)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Watch, trace_sink)
     let mut a = room_law_seed_room(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let mut b = room_law_seed_room(mut relay, rounds, RoomSession(low: 4u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let Some(hub) = room_law_part(mut relay, rounds, mut h, None) else {
         return Error(1u64)
     }
@@ -433,20 +434,20 @@ fn spoke_reaches_join_only() -> Result[(), u64] {
 }
 
 @test
-fn join_seat_survives_full_spokes() -> Result[(), u64] {
+fn join_seat_survives_full_spokes(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 8u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let bounds = room_law_hub_bounds()
     let mut h = room_law_seed_room(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let mut a = room_law_seed_room(mut relay, rounds, RoomSession(low: 2u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let mut b = room_law_seed_room(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let mut c = room_law_seed_room(mut relay, rounds, RoomSession(low: 4u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     let Some(first) = room_law_part(mut relay, rounds, mut a, None) else {
         return Error(1u64)
     }
@@ -481,7 +482,7 @@ fn join_seat_survives_full_spokes() -> Result[(), u64] {
         return Error(7u64)
     }
     let mut back = room_law_seed_room(mut relay, rounds, RoomSession(low: 5u64, high: 0u64), to,
-        inbox, wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        inbox, wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let Some(image) = room_law_part(mut relay, rounds, mut back, None) else {
         return Error(8u64)
     }
@@ -524,18 +525,18 @@ fn join_seat_survives_full_spokes() -> Result[(), u64] {
 // Two public seats, one private. h and x are Join, s is a Spoke. s is regranted
 // Join and waits; x is regranted Spoke, freeing the public seat s then takes.
 @test
-fn grant_change_reseats() -> Result[(), u64] {
+fn grant_change_reseats(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 8u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let bounds = RoomBounds(peers: 2u32, spokes: 1u32, state: STATE_MAX, message: MESSAGE_MAX)
     let mut h = room_law_seed_room(mut relay, rounds, RoomSession(low: 1u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let mut x = room_law_seed_room(mut relay, rounds, RoomSession(low: 2u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Join)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Join, trace_sink)
     let mut s = room_law_seed_room(mut relay, rounds, RoomSession(low: 3u64, high: 0u64), to, inbox,
-        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke)
+        wire_port(channel.sender(owner)), bounds, room_law_live(), Spoke, trace_sink)
     {
         if none(room_law_part(mut relay, rounds, mut h, None)) {
             return Error(1u64)

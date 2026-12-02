@@ -10,6 +10,8 @@ type RoomLink: send {
     max_message: u64,
     live_limit: u64,
     hooks: fn() -> RoomHooks,
+    // The Place's sink, for `room.drop`.
+    t: Telemetry,
 }
 
 resource type RoomLease: send {
@@ -302,9 +304,12 @@ fn room_pen_grant(owner: RoomOwner, pen: RoomPen, allowed: fn(Grant) -> bool) ->
     Some((current, adm))
 }
 
-fn room_count_loss(mut owner: RoomOwner, index: u64) {
+// A value the owner could not decode for want of capacity: the pen loses it, and its
+// `room.drop` records the pen's subscription, whether it was a state set, and `lost` so far.
+fn room_count_loss(mut owner: RoomOwner, index: u64, state: bool) {
     let mut pen = option.unwrap(list.set(mut owner.pens, index, None))
     pen.lost = int.saturating_add(pen.lost, 1u32)
+    note_room_drop(owner.link.t, pen.sub, state, pen.lost)
     pen.dirty = true
     let _ = list.set(mut owner.pens, index, Some(take pen))
     room_owner_post(mut owner, index)
@@ -336,7 +341,7 @@ fn room_owner_set(mut owner: RoomOwner, sub: u32, state: Option[Bytes]) -> Resul
     match validation {
         MalformedRoomValue => return Error(1002u16),
         RoomDecodeCapacity => {
-            room_count_loss(mut owner, index);
+            room_count_loss(mut owner, index, true);
             return Ok(())
         },
         ValidRoomValue => (),
@@ -400,7 +405,7 @@ fn room_owner_relay(mut owner: RoomOwner, sub: Option[u32], to: Option[u32], mes
     match validation {
         MalformedRoomValue => return Error(1002u16),
         RoomDecodeCapacity => {
-            room_count_loss(mut owner, index);
+            room_count_loss(mut owner, index, false);
             return Ok(false)
         },
         ValidRoomValue => (),
@@ -487,7 +492,7 @@ fn room_owner_frame(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
 fn copy_room_link(link: RoomLink) -> RoomLink {
     RoomLink(policy: link.policy, relay: channel.sender(link.relay), round_read: latest.handle(
         link.round_read), max_message: link.max_message, live_limit: link.live_limit,
-        hooks: link.hooks)
+        hooks: link.hooks, t: link.t)
 }
 
 fn wire_room_subscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u32,

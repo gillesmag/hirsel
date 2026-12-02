@@ -189,8 +189,8 @@ fn owner_receive_idle_unsubscribe(take from: PublisherInbox) -> bool waits {
 }
 
 @test
-fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Random,
-    tasks: Tasks) -> Result[(), u64] waits {
+fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Random, tasks: Tasks,
+    trace_sink: Telemetry) -> Result[(), u64] waits {
     let db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 16777216u64,
         store.default_settings())))
     let reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
@@ -220,7 +220,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(clock: Clock, random: Ra
     ctx.joined = Some(1u64)
     ctx.room_link = Some(RoomLink(policy: config.room_policy, relay: take relay_to,
         round_read: latest.handle(rounds), max_message: int.widen(MESSAGE_MAX),
-        live_limit: int.widen(LIVE_MAX), hooks: room_hooks))
+        live_limit: int.widen(LIVE_MAX), hooks: room_hooks, t: trace_sink))
     let mut work = wire_work()
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(channel.sender(owner_to)),
@@ -454,7 +454,7 @@ fn first_admission_installs_adm(c: Clock, random: Random, tasks: Tasks, net: Net
     if with_relay != without_relay {
         return Error(10u64)
     }
-    room_law_watch() ?=> |why| {
+    room_law_watch(trace_sink) ?=> |why| {
         20u64 + why
     }
     let running = fixture.start(room_law_settings(c, random, tasks, net, false, trace_sink),
@@ -625,7 +625,7 @@ fn room_law_disconnect(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Rec
     room_owner_drain(mut owner)
 }
 
-fn room_law_reconnect_identity() -> Result[(), u64] {
+fn room_law_reconnect_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let tape = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0fABCDEFGHIJKLMNOP"
     let mut relay = room_relay_state(provide.random_tape(take tape), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
@@ -634,9 +634,9 @@ fn room_law_reconnect_identity() -> Result[(), u64] {
     let watcher_id = RoomSession(low: 1u64, high: 0u64)
     let member_id = RoomSession(low: 2u64, high: 0u64)
     let mut watcher = room_law_seed_desk(mut relay, rounds, watcher_id, to, inbox, wire_port(
-        channel.sender(owner)), (2u32, 65536u64, Join))
+        channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
     let mut member = room_law_seed_desk(mut relay, rounds, member_id, to, inbox, wire_port(
-        channel.sender(owner)), (2u32, 65536u64, Join))
+        channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
     // Hand-written wire head: tape's first 16 bytes, 1 + 2 admissions in little endian, true.
     let head =
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x03\x00\x00\x00\x00\x00\x00\x00\x01"
@@ -658,9 +658,9 @@ fn room_law_reconnect_identity() -> Result[(), u64] {
     let replacement_id = RoomSession(low: 3u64, high: 0u64)
     let reconnected_id = RoomSession(low: 4u64, high: 0u64)
     let _replacement = room_law_seed_desk(mut relay, rounds, replacement_id, to, inbox, wire_port(
-        channel.sender(owner)), (2u32, 65536u64, Join))
+        channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
     let mut reconnected = room_law_seed_desk(mut relay, rounds, reconnected_id, to, inbox,
-        wire_port(channel.sender(owner)), (2u32, 65536u64, Join))
+        wire_port(channel.sender(owner)), (2u32, 65536u64, Join), trace_sink)
     let Some(after) = room_law_part(mut relay, rounds, mut reconnected, None) else {
         return Error(4u64)
     }
@@ -676,7 +676,7 @@ fn room_law_reconnect_identity() -> Result[(), u64] {
     Ok(())
 }
 
-fn room_law_churn_identity() -> Result[(), u64] {
+fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random_tape(b"ABCDEFGHIJKLMNOP"), 1048576u64, 7u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
@@ -684,7 +684,7 @@ fn room_law_churn_identity() -> Result[(), u64] {
     let watcher_id = RoomSession(low: 1u64, high: 0u64)
     let member_id = RoomSession(low: 2u64, high: 0u64)
     let mut watcher = room_law_seed_desk(mut relay, rounds, watcher_id, to, inbox, wire_port(
-        channel.sender(owner)), (256u32, 192u64, Watch))
+        channel.sender(owner)), (256u32, 192u64, Watch), trace_sink)
     let Some(initial) = room_law_part(mut relay, rounds, mut watcher, None) else {
         return Error(10u64)
     }
@@ -695,7 +695,7 @@ fn room_law_churn_identity() -> Result[(), u64] {
     }
     for i in 0u64 .. 300u64 {
         let mut member = room_law_seed_desk(mut relay, rounds, member_id, to, inbox, wire_port(
-            channel.sender(owner)), (256u32, 65536u64, Join))
+            channel.sender(owner)), (256u32, 65536u64, Join), trace_sink)
         let Some(joined) = room_law_part(mut relay, rounds, mut watcher, None) else {
             return Error(12u64)
         }
@@ -723,7 +723,7 @@ fn room_law_churn_identity() -> Result[(), u64] {
     for i in 2u64 .. 8u64 {
         let id = RoomSession(low: i, high: 0u64)
         let member = room_law_seed_desk(mut relay, rounds, id, to, inbox, wire_port(channel.sender(
-            owner)), (256u32, 65536u64, Join))
+            owner)), (256u32, 65536u64, Join), trace_sink)
         list.push(mut members, take member)
     }
     // 192 - 8 (Live) - 58 (Delta) = 126 bytes. A join and absent state take 23 bytes.
@@ -746,12 +746,12 @@ fn room_law_churn_identity() -> Result[(), u64] {
 }
 
 @test
-fn room_roster_identity() -> Result[(), u64] {
-    room_law_reconnect_identity()?
-    room_law_churn_identity()
+fn room_roster_identity(trace_sink: Telemetry) -> Result[(), u64] {
+    room_law_reconnect_identity(trace_sink)?
+    room_law_churn_identity(trace_sink)
 }
 
-fn room_law_watch() -> Result[(), u64] {
+fn room_law_watch(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 *
@@ -760,9 +760,9 @@ fn room_law_watch() -> Result[(), u64] {
     let watched = RoomSession(low: 1u64, high: 0u64)
     let watching = RoomSession(low: 2u64, high: 0u64)
     let mut watcher = room_law_seed_desk(mut relay, rounds, watching, relay_to, relay_in, wire_port(
-        channel.sender(to_owner)), (2u32, 65536u64, Watch))
+        channel.sender(to_owner)), (2u32, 65536u64, Watch), trace_sink)
     let mut member = room_law_seed_desk(mut relay, rounds, watched, relay_to, relay_in, wire_port(
-        channel.sender(to_owner)), (2u32, 65536u64, Join))
+        channel.sender(to_owner)), (2u32, 65536u64, Join), trace_sink)
     let Some(joined) = room_law_part(mut relay, rounds, mut member, None) else {
         return Error(1u64)
     }
@@ -797,18 +797,19 @@ fn room_law_watch() -> Result[(), u64] {
 
 // Hold both output buffers while eight state changes and one message accumulate.
 @test
-fn message_delivered_under_full_state_churn() -> Result[(), u64] {
+fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 9u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (to_owner, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(9u64)
     let id = RoomSession(low: 0u64, high: 0u64)
     let mut receiver = room_law_seed_desk(mut relay, rounds, id, relay_to, relay_in, wire_port(
-        channel.sender(to_owner)), (9u32, 65536u64, Join))
+        channel.sender(to_owner)), (9u32, 65536u64, Join), trace_sink)
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
     for i in 1u64 .. 9u64 {
         let sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64),
-            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join))
+            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join),
+            trace_sink)
         list.push(mut senders, take sender)
     }
     room_desk_flush(mut relay, rounds, id)
@@ -897,18 +898,19 @@ fn room_law_flush_once(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
 // state diffs. The blocked diffs then take the next Part first: seven fit, so all
 // eight states arrive within two Parts while a maximum message is always pending.
 @test
-fn roster_diffs_served_under_sustained_messages() -> Result[(), u64] {
+fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 9u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (to_owner, _inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(9u64)
     let id = RoomSession(low: 0u64, high: 0u64)
     let mut receiver = room_law_seed_desk(mut relay, rounds, id, relay_to, relay_in, wire_port(
-        channel.sender(to_owner)), (9u32, 65536u64, Join))
+        channel.sender(to_owner)), (9u32, 65536u64, Join), trace_sink)
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
     for i in 1u64 .. 9u64 {
         let sender = room_law_seed_desk(mut relay, rounds, RoomSession(low: i, high: 0u64),
-            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join))
+            relay_to, relay_in, wire_port(channel.sender(to_owner)), (9u32, 65536u64, Join),
+            trace_sink)
         list.push(mut senders, take sender)
     }
     if none(room_law_flush_once(mut relay, rounds, id, mut receiver)) {
@@ -993,7 +995,7 @@ fn room_decode_capacity_reports_loss(c: Clock, random: Random, tasks: Tasks, net
 // one maximum-size decode. The law's own isolate adds one 32-byte cause cell (MEM-24). Private
 // seats are charged to the roster, so spokes leave the reservation unchanged.
 @test
-fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
+fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(), u64] {
     let bounds = RoomBounds(peers: 300u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX)
     let membership_bytes = room_membership_charge(bounds, ROOM_ARGS_MAX)
     let spoked = RoomBounds(peers: 300u32, spokes: 300u32, state: STATE_MAX, message: MESSAGE_MAX)
@@ -1023,7 +1025,7 @@ fn room_session_charge_covers_maximum_session() -> Result[(), u64] {
         isolate(scoped fn() -> (RoomOwner, RoomCodecCheck) {
             let link = RoomLink(policy, relay: channel.sender(relay_to), round_read: latest.handle(
                 rounds), max_message: message_max, live_limit: int.widen(LIVE_MAX),
-                hooks: room_hooks)
+                hooks: room_hooks, t: trace_sink)
             let mut owner = result.unwrap(room_owner(take link, RoomSession(low: 0u64, high: 0u64),
                 wire_port(channel.sender(to_owner))))
             for sub in 0u32 .. 8u32 {

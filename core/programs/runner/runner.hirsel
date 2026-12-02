@@ -541,7 +541,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         mut unused_listener_inputs, None))
                     let target = string.from(current.target)
                     let serving_config = ServePlace(listener: take listener, config: clone(
-                        wire_config), window: credit_window, tasks, clock, random,
+                        wire_config), window: credit_window, tasks, clock, random, telemetry,
                         wire: take session_wire, grants: take serve_grants, max_sessions: limit,
                         proxies: take addresses, target: take target, publisher: take pub_to,
                         registration: take for_sessions, handle: session_handle, digest: arc.new(

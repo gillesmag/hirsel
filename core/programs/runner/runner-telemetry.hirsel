@@ -325,3 +325,16 @@ fn end_fire(take fire: Fire, tag: FireTag, retry_ms: u64) {
     telemetry.close(sink, id, named, FireRecord(result: int.narrow(telemetry.dim(tag)),
         entry: facts.entry, attempt: facts.attempt, lateness_ms: facts.lateness_ms, retry_ms))
 }
+
+// A Room value a session owner lost: the pen's subscription id (a Room key is application
+// bytes, which no record holds), whether it was a state set rather than a message, and the
+// pen's `lost` count with this one.
+type RoomDrop {
+    sub: u32,
+    state: bool,
+    lost: u32
+}
+
+fn note_room_drop(t: Telemetry, sub: u32, state: bool, lost: u32) {
+    telemetry.emit(t, telemetry.Name(id: ROOM_DROP), RoomDrop(sub, state, lost))
+}

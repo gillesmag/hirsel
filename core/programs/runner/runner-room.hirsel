@@ -46,8 +46,8 @@ type RoomHooks {
     close: fn(mut RoomPlan, WireConfig),
     shortage: fn(RoomPlan, WireConfig, u64) -> Option[Bound],
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
-    start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random) -> Result[Option[(RoomLink,
-        Task[()])], StartError] waits,
+    start: fn(RoomPlan, WireConfig, u64, PublisherPost, Tasks, Random, Telemetry) -> Result[Option[(
+        RoomLink, Task[()])], StartError] waits,
     open: fn(take RoomLink, RoomSession, WirePort) -> Result[RoomOwner, Capacity],
     join: fn(mut RoomOwner, u32, u64, take RoomRequest, take Caller) -> Result[(), Refusal],
     sync: fn(mut RoomOwner, Option[u32], List[(u32, u64)]),
@@ -330,12 +330,12 @@ fn room_membership_charge(bounds: RoomBounds, arg_limit: u64) -> u64 {
 }
 
 fn start_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
-    random: Random) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
+    random: Random, t: Telemetry) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
     let hooks = match plan.hooks {
         Some(make) => make(),
         None => return Ok(None)
     }
-    (hooks.start)(plan, c, limit, pub_to, tasks, random)
+    (hooks.start)(plan, c, limit, pub_to, tasks, random, t)
 }
 
 fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
@@ -363,7 +363,7 @@ fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
 }
 
 fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: PublisherPost, tasks: Tasks,
-    random: Random) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
+    random: Random, t: Telemetry) -> Result[Option[(RoomLink, Task[()])], StartError] waits {
     if plan.roster == 0u64 {
         return Ok(None)
     }
@@ -383,7 +383,7 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Publisher
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
         c.room_policy.relay_tokens * owners)
     let link = RoomLink(policy: c.room_policy, relay: take to, round_read: latest.handle(rounds),
-        max_message: plan.message, live_limit: plan.live_limit, hooks: room_hooks)
+        max_message: plan.message, live_limit: plan.live_limit, hooks: room_hooks, t)
     let seed = RoomRelaySeed(inbox: take inbox, rounds: take rounds, random,
         room_bytes: plan.relay_bytes - relay_fixed, max_sessions: owners)
     let task_bytes = plan.relay_bytes - room_relay_charge(owners, c.room_policy)
