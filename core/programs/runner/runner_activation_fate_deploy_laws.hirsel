@@ -414,8 +414,8 @@ fn hosted_cold_recovery_waits_for_store_acceptance(d: Dir, c: Clock, r: Random, 
     let (take stream, take private) = cold_control_pair(n)
     let (take input, take _output) = net.split(take private)
     let mut lifecycle = take input
-    let startup = ServingStartup(front: take front,
-        lifecycle: LifecycleStartup(stream: take stream, scratch: d), fields: take fields)
+    let startup = ServingStartup(front: take front, lifecycle: LifecycleStartup(stream: take stream,
+        scratch: d, read_control: code.describe(read_control)), fields: take fields)
     let mut wire_config = wire_defaults(65536u64, std.http_origin.native_origin())
     wire_config.n_pool = 4194304u64
     let config: PlaceConfig[TriggerContext, TriggerLawTables, (), ()] = PlaceConfig(

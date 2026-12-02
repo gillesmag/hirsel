@@ -58,7 +58,20 @@ fn forward_first_write(take notice: (Receiver[u64], Sender[HostReply])) -> () wa
 
 type HostDelivery = HostFrame(HostCommand) | FrontRight(Socket)
 
-fn read_control(mut input: ReadHalf, maximum: u64, replace_front: bool) -> Option[
+type HostControlRead = StaticFn[fn(mut ReadHalf, u64, bool) -> Option[HostDelivery] waits]
+
+fn read_control(mut input: ReadHalf, maximum: u64, _replace_front: bool) -> Option[
+    HostDelivery] waits {
+    let Some(body) = read_frame(mut input, maximum, Never) else {
+        return None
+    }
+    match decode_control(body) {
+        Some(HostFrame(HostStoreAcceptedFront)) => None,
+        take delivery => take delivery,
+    }
+}
+
+fn read_reattach_control(mut input: ReadHalf, maximum: u64, replace_front: bool) -> Option[
     HostDelivery] waits {
     let Some(body) = read_frame(mut input, maximum, Never) else {
         return None
@@ -73,6 +86,10 @@ fn read_control(mut input: ReadHalf, maximum: u64, replace_front: bool) -> Optio
         }
         return Some(FrontRight(take stream))
     }
+    decode_control(body)
+}
+
+fn decode_control(body: Bytes) -> Option[HostDelivery] {
     let codec: std.codec.Codec[HostCommand] = std.codec.of()
     match std.codec.decode(codec, body) {
         Ok(take command) => Some(HostFrame(take command)),
@@ -270,6 +287,7 @@ type HostControl {
 
 type HostReader: send {
     input: ReadHalf,
+    read_control: HostControlRead,
     to_head: Sender[HeadInput],
     life: Sender[LifeEvent],
     answer: Sender[HostReply],
@@ -286,16 +304,17 @@ type HostWriter: send {
 }
 
 fn host_reader(take reader: HostReader) -> () waits {
-    let HostReader(input: take socket, to_head: take head, life: take life, answer: take answer,
-        scratch: scratch, clock: clock, maximum: maximum, lifecycle_stop: lifecycle_stop) =
-        take reader
+    let HostReader(input: take socket, read_control: read, to_head: take head, life: take life,
+        answer: take answer, scratch: scratch, clock: clock, maximum: maximum,
+        lifecycle_stop: lifecycle_stop) = take reader
+    let read_next = code.callable(read)
     let mut input = take socket
     let mut exported: Option[store.Exported] = None
     // Held from a stage's durable answer until the host reports its publication.
     let mut publishing: Option[Sender[()]] = None
     let mut accepted = false
     let mut replace_front = false
-    while let Some(take delivery) = read_control(mut input, maximum, replace_front) {
+    while let Some(take delivery) = read_next(mut input, maximum, replace_front) {
         let request = match take delivery {
             HostFrame(take command) => take command,
             FrontRight(take stream) => {
@@ -443,7 +462,8 @@ fn host_writer(take writer: HostWriter) -> bool waits {
 fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, clock: Clock,
     n_place: u64, to_head: Sender[HeadInput], life: Sender[LifeEvent], lifecycle_stop: bool) ->
     Result[Option[HostControl], StartError] {
-    let Some(LifecycleStartup(stream: take control, scratch)) = take startup else {
+    let Some(LifecycleStartup(stream: take control, scratch, read_control: read)) =
+        take startup else {
         return Ok(None)
     }
     let (take input, take output) = net.split(take control)
@@ -451,7 +471,7 @@ fn start_host_control(take startup: Option[LifecycleStartup], tasks: Tasks, cloc
     let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
     let writer = task.spawn(tasks, bytes HOST_WRITER_BYTES,
         HostWriter(output: take output, responses: take responses, sent: take notice), host_writer)
-    let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input,
+    let reader = task.spawn(tasks, bytes n_place, HostReader(input: take input, read_control: read,
         to_head: channel.sender(to_head), life: channel.sender(life), answer: channel.sender(
         answer), scratch: scratch, clock: clock, maximum: n_place, lifecycle_stop: lifecycle_stop),
         host_reader)

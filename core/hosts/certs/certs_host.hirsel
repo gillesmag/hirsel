@@ -166,7 +166,7 @@ fn serve(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args
             carry)
         let mut relaying = task.spawn(tasks, bytes 4096u64, Relay(from: take stop, to: take halt),
             relay)
-        let ended = runner.serve_installed(a, take configured, take halting,
+        let ended = runner.serve_installed_reattaching_front(a, take configured, take halting,
             result.unwrap(runner.status_root()), errors)
         task.cancel(mut relaying)
         let _ = task.join(take relaying)

@@ -1440,7 +1440,9 @@ suppresses Runner records, and startup refusals still go over the lifecycle stre
 Standalone TCP listening requires a Net grant. Outbound calls still require their
 own explicit authority. A packed Place without Process receives the launcher's
 drain command over its private lifecycle stream. The usual exit status and wake
-report rules apply.
+report rules apply. Packed serving entries read ordinary lifecycle frames. The
+dedicated `certs@1` entry uses a separate reader that can receive replacement Front
+rights after the launcher's certificate Store acceptance.
 
 **Unload.** `platform.unload(name)` asks a group's live serving child to stop. It is refused `Unknown` for no group, `Retiring` for a group being retired, `Busy` while a cutover holds a candidate, and `Missing("live")` when no child runs. Otherwise the host sends `Stop` to the serving child of the current incarnation and generation, which drains as an idle stop does (§12.1 "Draining"). The end is applied by the clean-report rule below: a clean `Stopped(next_due)` writes `Clean(next_due)`, any other end leaves `Dirty` and probes. An arrival during the drain relaunches at gen + 1 (§14.3, L46). So an unload changes when the place runs, never whether a due trigger runs.
 

@@ -33,6 +33,7 @@ type ServingFields: codec + shareable + send {
 type LifecycleStartup: send {
     stream: Socket,
     scratch: Dir,
+    read_control: HostControlRead,
 }
 
 pub opaque type ServingStartup: send {
@@ -41,7 +42,7 @@ pub opaque type ServingStartup: send {
     fields: ServingFields,
 }
 
-fn serving_startup(a: Args) -> Result[Option[ServingStartup], StartError] {
+fn serving_startup(a: Args, read: HostControlRead) -> Result[Option[ServingStartup], StartError] {
     let raw = serving_fields_view(a)
     if list.len(raw) == 0u64 {
         return Ok(None)
@@ -58,7 +59,8 @@ fn serving_startup(a: Args) -> Result[Option[ServingStartup], StartError] {
         return Error(Missing("scratch"))
     }
     Ok(Some(ServingStartup(front: take front,
-        lifecycle: LifecycleStartup(stream: take control, scratch), fields: take fields)))
+        lifecycle: LifecycleStartup(stream: take control, scratch, read_control: read),
+        fields: take fields)))
 }
 
 // A Place configured without a startup record still answers its host when a launcher
@@ -71,7 +73,8 @@ fn execution_lifecycle() -> Result[Option[LifecycleStartup], StartError] {
     let Some(scratch) = startup_scratch() else {
         return Error(Missing("scratch"))
     }
-    Ok(Some(LifecycleStartup(stream: take control, scratch)))
+    Ok(Some(
+        LifecycleStartup(stream: take control, scratch, read_control: code.describe(read_control))))
 }
 
 // The image a serving generation's release names, from its startup fields.
@@ -141,7 +144,21 @@ fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActiva
 pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
     errors: Stderr) -> Result[Ended, StartError] waits {
-    let startup = serving_startup(a)? ?=> |_| Missing("serving startup")
+    serve_installed_with_reader(a, take cfg, take stop, status, errors, code.describe(read_control))
+}
+
+/// Serve the dedicated certificate Place with replacement Front rights from its launcher.
+pub fn serve_installed_reattaching_front[G: send, H: shareable + inert + send, S: send, A: send](
+    a: Args, take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
+    errors: Stderr) -> Result[Ended, StartError] waits {
+    serve_installed_with_reader(a, take cfg, take stop, status, errors,
+        code.describe(read_reattach_control))
+}
+
+fn serve_installed_with_reader[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
+    take cfg: PlaceConfig[G, H, S, A], take stop: Receiver[()], status: Latest[Status],
+    errors: Stderr, read: HostControlRead) -> Result[Ended, StartError] waits {
+    let startup = serving_startup(a, read)? ?=> |_| Missing("serving startup")
     let activation: ServingActivation[G, H] = installed_activation()
     serve_registration(take activation, take startup, local_place_run(take cfg),
         Some(InUnit(take stop)), status, Some(errors))
@@ -155,7 +172,8 @@ pub fn serve_hosted[G: send, H: shareable + inert + send, S: send, A: send](a: A
 
 fn hosted_run[G: send, H: shareable + inert + send, S: send, A: send](a: Args,
     take cfg: HostedConfig[G, H, S, A]) -> Result[Ended, MainError] waits {
-    let startup = (serving_startup(a) ?=> Start) ?=> |_| Start(Missing("serving startup"))
+    let startup = (serving_startup(a, code.describe(read_control)) ?=> Start) ?=> |_| Start(
+        Missing("serving startup"))
     let activation: ServingActivation[G, H] = installed_activation()
     let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
     Ok(serve_registration(take activation, take startup, hosted_place_run(take cfg), None, status,

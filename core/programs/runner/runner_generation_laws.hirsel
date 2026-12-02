@@ -836,9 +836,9 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let mut host_in = take host_in_raw
     let (head_to, _head_in): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let (life_to, _life_in): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(4u64)
-    let Some(take control) = result.unwrap(start_host_control(
-        Some(LifecycleStartup(stream: take place_sock, scratch: dir)), tasks, c, n_place, head_to,
-        life_to, false)) else {
+    let Some(take control) = result.unwrap(start_host_control(Some(LifecycleStartup(
+        stream: take place_sock, scratch: dir, read_control: code.describe(read_control))), tasks,
+        c, n_place, head_to, life_to, false)) else {
         return Error("start_host_control returned None")
     }
     let big = large_describe_bytes(24576u64, 7u8)
@@ -897,8 +897,9 @@ fn runner_host_writer_streams_large_describe(d: Dir, c: Clock, r: Random, tasks:
     let mut fields = standalone_fields(launch_env())
     fields.n_place = n_place
     fields.n_place_explicit = true
-    let startup = ServingStartup(front: take front_end,
-        lifecycle: LifecycleStartup(stream: take ctrl_place, scratch: dir), fields: take fields)
+    let startup = ServingStartup(front: take front_end, lifecycle: LifecycleStartup(
+        stream: take ctrl_place, scratch: dir, read_control: code.describe(read_control)),
+        fields: take fields)
     let mut wire_cfg = wire_defaults(65536u64, std.http_origin.native_origin())
     wire_cfg.n_pool = 4194304u64
     let mut sizes = store.default_settings()
