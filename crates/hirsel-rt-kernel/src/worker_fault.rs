@@ -93,10 +93,54 @@ impl WorkerFaultSlot {
     }
 }
 
-const MAX_SLOTS: usize = 1024;
-static SLOTS: [WorkerFaultSlot; MAX_SLOTS] = [const { WorkerFaultSlot::empty() }; MAX_SLOTS];
+/// Slots come in chunks allocated as threads arrive and never freed, so the
+/// signal handler walks published chunks without locks or allocation.
+const CHUNK: usize = 256;
+const MAX_CHUNKS: usize = 4096;
+type Chunk = [WorkerFaultSlot; CHUNK];
+static CHUNKS: [AtomicPtr<Chunk>; MAX_CHUNKS] =
+    [const { AtomicPtr::new(ptr::null_mut()) }; MAX_CHUNKS];
 static ACTIVE_SLOTS: AtomicUsize = AtomicUsize::new(0);
+/// One past the highest slot ever claimed; every chunk below it is published.
 static HIGH_WATER: AtomicUsize = AtomicUsize::new(0);
+
+/// The slot at `index`, whose chunk is published.
+#[inline(always)]
+fn slot(index: usize) -> &'static WorkerFaultSlot {
+    let chunk = CHUNKS[index / CHUNK].load(Ordering::Acquire);
+    debug_assert!(!chunk.is_null());
+    // SAFETY: published chunks are leaked, so they live for the process.
+    unsafe { &(*chunk)[index % CHUNK] }
+}
+
+/// The chunk holding `index`, published by this call if no thread has yet.
+fn chunk(index: usize) -> &'static Chunk {
+    let Some(cell) = CHUNKS.get(index / CHUNK) else {
+        crate::run_stop::stop_static(b"HostMemory");
+    };
+    let current = cell.load(Ordering::Acquire);
+    if !current.is_null() {
+        // SAFETY: as `slot`.
+        return unsafe { &*current };
+    }
+    // Built in place on the heap: this may run on a small fiber stack.
+    let fresh: Box<Chunk> = (0..CHUNK)
+        .map(|_| WorkerFaultSlot::empty())
+        .collect::<Box<[_]>>()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("CHUNK slots"));
+    let fresh = Box::into_raw(fresh);
+    match cell.compare_exchange(ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
+        // SAFETY: as `slot`.
+        Ok(_) => unsafe { &*fresh },
+        Err(won) => {
+            // SAFETY: `fresh` was never published.
+            drop(unsafe { Box::from_raw(fresh) });
+            // SAFETY: as `slot`.
+            unsafe { &*won }
+        }
+    }
+}
 
 #[inline(always)]
 fn current_tid() -> usize {
@@ -114,11 +158,12 @@ pub fn find_current_slot_signal_safe() -> Option<&'static WorkerFaultSlot> {
         return None;
     }
     let tid = current_tid();
-    let limit = HIGH_WATER.load(Ordering::Acquire).min(MAX_SLOTS);
+    let limit = HIGH_WATER.load(Ordering::Acquire);
     let mut i = 0;
     while i < limit {
-        if SLOTS[i].tid.load(Ordering::Acquire) == tid {
-            return Some(&SLOTS[i]);
+        let slot = slot(i);
+        if slot.tid.load(Ordering::Acquire) == tid {
+            return Some(slot);
         }
         i += 1;
     }
@@ -135,7 +180,7 @@ impl Drop for SlotThreadCleanup {
     fn drop(&mut self) {
         let idx = SLOT_INDEX.get();
         if idx != usize::MAX {
-            let slot = &SLOTS[idx];
+            let slot = slot(idx);
             slot.guard.set(0, 0, 0, StackKind::None);
             slot.idle_ptr.store(ptr::null_mut(), Ordering::Relaxed);
             slot.generation.store(ptr::null_mut(), Ordering::Release);
@@ -160,8 +205,9 @@ fn acquire_slot() -> usize {
     let tid = current_tid();
     // Reclaim any stale slot left behind by an exited thread whose pthread_t
     // was recycled by the OS (SLOT_INDEX is usize::MAX on this live thread).
-    let limit = HIGH_WATER.load(Ordering::Acquire).min(MAX_SLOTS);
-    for (i, slot) in SLOTS[..limit].iter().enumerate() {
+    let limit = HIGH_WATER.load(Ordering::Acquire);
+    for i in 0..limit {
+        let slot = slot(i);
         if slot.tid.load(Ordering::Acquire) == tid {
             slot.guard.set(0, 0, 0, StackKind::None);
             slot.idle_ptr.store(ptr::null_mut(), Ordering::Relaxed);
@@ -170,7 +216,10 @@ fn acquire_slot() -> usize {
             return i;
         }
     }
-    for (i, slot) in SLOTS.iter().enumerate() {
+    // Past the high water the chunk is published before the slot is claimed,
+    // and the high water rises only after, so a scan never meets a null chunk.
+    for i in 0.. {
+        let slot = &chunk(i)[i % CHUNK];
         if slot
             .tid
             .compare_exchange(0, tid, Ordering::AcqRel, Ordering::Acquire)
@@ -182,7 +231,7 @@ fn acquire_slot() -> usize {
             return i;
         }
     }
-    panic!("hirsel-core-rt: exceeded MAX_SLOTS ({MAX_SLOTS}) concurrent worker threads");
+    unreachable!("slot indices end only in a HostMemory stop")
 }
 
 fn release_slot_if_idle() {
@@ -193,7 +242,7 @@ fn release_slot_if_idle() {
     if idx == usize::MAX {
         return;
     }
-    let slot = &SLOTS[idx];
+    let slot = slot(idx);
     if slot.guard.active()
         || !slot.generation.load(Ordering::Relaxed).is_null()
         || !slot.idle_ptr.load(Ordering::Relaxed).is_null()
@@ -207,19 +256,19 @@ fn release_slot_if_idle() {
 
 #[inline(always)]
 pub fn current_slot_or_acquire() -> &'static WorkerFaultSlot {
-    &SLOTS[acquire_slot()]
+    slot(acquire_slot())
 }
 
 #[inline(always)]
 pub fn current_slot() -> Option<&'static WorkerFaultSlot> {
     let idx = SLOT_INDEX.get();
-    (idx != usize::MAX).then(|| &SLOTS[idx])
+    (idx != usize::MAX).then(|| slot(idx))
 }
 
 #[inline(always)]
 pub fn current_slot_here() -> Option<&'static WorkerFaultSlot> {
     let idx = SLOT_INDEX.get_here();
-    (idx != usize::MAX).then(|| &SLOTS[idx])
+    (idx != usize::MAX).then(|| slot(idx))
 }
 
 pub fn maybe_release_slot() {
@@ -241,7 +290,7 @@ impl GenerationScope {
     pub unsafe fn enter(generation: std::ptr::NonNull<RunEnd>) -> Self {
         let slot_idx = acquire_slot();
         SLOT_DEPTH.set(SLOT_DEPTH.get() + 1);
-        let slot = &SLOTS[slot_idx];
+        let slot = slot(slot_idx);
         let previous = slot.generation.swap(generation.as_ptr(), Ordering::AcqRel);
         Self { slot_idx, previous }
     }
@@ -249,7 +298,7 @@ impl GenerationScope {
 
 impl Drop for GenerationScope {
     fn drop(&mut self) {
-        let slot = &SLOTS[self.slot_idx];
+        let slot = slot(self.slot_idx);
         slot.generation.store(self.previous, Ordering::Release);
         SLOT_DEPTH.set(SLOT_DEPTH.get() - 1);
         release_slot_if_idle();
@@ -296,5 +345,46 @@ pub unsafe fn set_idle_sanitizer(
         slot.idle_asan_size.store(size, Ordering::Relaxed);
         slot.idle_tsan_fiber
             .store(tsan.into_raw(), Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    /// More live threads than the old fixed table held each get their own
+    /// slot, and the signal-safe lookup finds that slot on each thread.
+    #[test]
+    fn slots_grow_past_a_fixed_table_and_each_thread_finds_its_own() {
+        const THREADS: usize = 1100;
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let threads: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let barrier = barrier.clone();
+                std::thread::Builder::new()
+                    .stack_size(64 << 10)
+                    .spawn(move || {
+                        let mine = ptr::from_ref(current_slot_or_acquire()).addr();
+                        // Every thread holds its slot while all the others claim theirs.
+                        barrier.wait();
+                        let found =
+                            find_current_slot_signal_safe().map(|s| ptr::from_ref(s).addr());
+                        barrier.wait();
+                        (mine, found)
+                    })
+                    .unwrap()
+            })
+            .collect();
+        let mut slots = std::collections::HashSet::new();
+        for thread in threads {
+            let (mine, found) = thread.join().unwrap();
+            assert_eq!(
+                found,
+                Some(mine),
+                "the signal-safe lookup missed this thread's slot"
+            );
+            assert!(slots.insert(mine), "two live threads shared a slot");
+        }
     }
 }
