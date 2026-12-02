@@ -5,3 +5,21 @@ pub type GenesisRecipient: key + codec + send {
     node: u64,
     incarnation: u64
 }
+
+// The marker is sealed atomically with the recipient ledger at version zero. Opening an
+// older Store can add the ledger, but must never add this marker on its behalf.
+const GENESIS_HISTORY: String = "fleet.genesis_from_creation"
+
+pub fn genesis_history_complete(snap: store.Snapshot) -> Result[bool, store.Error] {
+    store.has_table(snap, GENESIS_HISTORY)
+}
+
+fn declare_genesis_history(mut d: store.Declare, before: store.Snapshot) -> Result[(),
+    store.Error] {
+    if store.version(before) == 0 || genesis_history_complete(before)? {
+        let marker = store.declare_table(mut d, GENESIS_HISTORY, std.codec.key_u8(),
+            std.codec.of_u8())?
+        let _ = store.finish(mut d, take marker)?
+    }
+    Ok(())
+}

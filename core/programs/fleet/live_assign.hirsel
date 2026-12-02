@@ -126,7 +126,9 @@ pub fn fleet_key(d: Deliveries) -> Bytes {
     clone(d.signer.public)
 }
 
-pub fn delivery_declare(mut d: store.Declare) -> Result[DeliveryTables, store.Error] {
+pub fn delivery_declare(mut d: store.Declare, before: store.Snapshot) -> Result[DeliveryTables,
+    store.Error] {
+    declare_genesis_history(mut d, before)?
     let value: std.codec.Codec[Delivery] = std.codec.of()
     let orders = store.declare_table(mut d, "fleet.deliveries", std.codec.key_u64(), take value)?
     let orders_table = store.finish(mut d, take orders)?

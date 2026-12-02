@@ -26,3 +26,35 @@ fn fleet_genesis_redeploy_retains_every_recipient(network: Net, clock: Clock, ra
     }
     move_done(take cl)
 }
+
+@test
+fn fleet_genesis_history_begins_at_catalog_creation(clock: Clock, random: Random) -> Result[(),
+    store.Error] waits {
+    for old in [true, false] {
+        let mut db = store.memory(clock, random,
+            store.writer_opening(Memory, 16777216u64, store.default_settings()))?
+        if old {
+            // The previous controller's declaration, before the recipient ledger existed.
+            let mut initial = store.declare(db, Migrate)?
+            let co: std.codec.Codec[live.Delivery] = std.codec.of()
+            let orders = store.declare_table(mut initial, "fleet.deliveries", std.codec.key_u64(),
+                take co)?
+            let _ = store.finish(mut initial, take orders)?
+            let _ = store.seal(mut db, take initial)?
+        }
+        for _ in 0u64 .. 2 {
+            let mut decl = store.declare(db, Migrate)?
+            let _ = live.delivery_declare(mut decl, store.snapshot(db))?
+            let _ = store.seal(mut db, take decl)?
+            let snap = store.snapshot(db)
+            if !store.has_table(snap, "fleet.genesis")? {
+                fail("the controller did not declare its recipient ledger")
+            }
+            if store.has_table(snap, "fleet.genesis_from_creation")? == old {
+                fail(
+                    "the controller lost the distinction between historical and fresh genesis ledgers")
+            }
+        }
+    }
+    Ok(())
+}

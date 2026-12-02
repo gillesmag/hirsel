@@ -148,7 +148,7 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(host_links.declare(mut decl))
     let table = result.unwrap(live.control_declare(mut decl))
-    let sent = result.unwrap(live.delivery_declare(mut decl))
+    let sent = result.unwrap(live.delivery_declare(mut decl, store.snapshot(db)))
     let dns_intents = result.unwrap(steering.declare(mut decl))
     let _ = result.unwrap(store.seal(mut db, take decl))
     let _ = result.unwrap(host_links.commit(mut db, cell, 64, Invite(node: 0,

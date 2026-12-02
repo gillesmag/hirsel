@@ -293,7 +293,7 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     let words: std.codec.Codec[u64] = std.codec.of()
     let (Ok(take cell), Ok(take table), Ok(take sent), Ok(take intents), Ok(take epoch)) = (
         host_links.declare(mut decl), live.control_declare(mut decl), live.delivery_declare(
-        mut decl), steering.declare(mut decl), store.declare_cell(mut decl,
+        mut decl, store.snapshot(db)), steering.declare(mut decl), store.declare_cell(mut decl,
         "fleet.controller_incarnation", take words)) else {
         return Error(refuse(err, "control", "cannot declare STATE/store", 74u8))
     }

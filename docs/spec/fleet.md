@@ -1304,7 +1304,10 @@ the Fleet signed for that purpose.
   assignment, the controller retains its recipient (node and incarnation) and the
   highest generation issued to that recipient. An FLT-4 refusal, redeploy, or subsequent
   head binding preserves this record. The removal generation is strictly greater than
-  every assignment generation issued for P.
+  every assignment generation issued for P. A fresh controller seals a provenance
+  marker with the ledger in its first catalog declaration. Opening an older catalog
+  preserves the absence of that marker. A controller whose catalog lacks the marker
+  refuses settlement, even when its recipient table is empty.
 - **The genesis fence.** Before authorizing any erase, the controller sends each
   outstanding recipient a signed fence for P. The catalog durably rejects assignments
   below the removal generation for that Place, including after restart or group
