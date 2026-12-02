@@ -625,18 +625,17 @@ window:
   exits 75 when the receipt is refused as stale, when the controller stops answering for
   5 seconds, or when DURATION passes first; the same command then rereads the drain.
   A node the roster does not hold exits 1.
-- **Edge DNS steering.** With `HIRSEL_FLEET_DNS_NAME` set, the controller publishes
-  the configured public addresses of healthy, serving edge hosts for that name.
-  The operator sets `HIRSEL_FLEET_DNS_PROVIDER` to `cloudflare` or `route53` and
-  supplies `HIRSEL_FLEET_DNS_ZONE` and `HIRSEL_FLEET_DNS_ZONE_ID`. Route 53 also
-  requires `HIRSEL_FLEET_DNS_ACCESS`. The credential comes from
-  `DIR/identity/dns.key` and must grant edits only in the named zone. Each nonempty
-  line of `DIR/identity/dns.hosts` gives a roster node number and one public address,
-  separated by a space. An IPv4 address produces an A record and an IPv6 address
-  produces an AAAA record. Each address belongs to one node. Drain the old owner
-  before changing an address assignment. The controller uses 60 seconds for the
-  TTL of a new set or record. Route 53 keeps an existing set's TTL.
-  With no DNS name configured, the controller has no steering authority.
+- With `DIR/identity/dns.hcfg` present, the controller publishes the configured public
+  addresses of healthy, serving edge hosts. The file is a `host_v1.FleetDnsSteering`
+  with `record_name`, `address_zone`, `provider` and `edges`. The provider uses the
+  same `Cloudflare(zone_id, token)` or `Route53(hosted_zone, access_key_id, secret_key)`
+  coordinates and credential binding as `host.certs.dns`. Relative `File` bindings
+  resolve under `DIR/identity`. The launcher hands the credential over as a secret right.
+  Each edge has a roster `node` and a list of public `addresses`. An IPv4 address
+  produces an A record and an IPv6 address produces an AAAA record. Each address
+  belongs to one node. Drain the old owner before changing an address assignment.
+  The controller uses 60 seconds for the TTL of a new set or record. Route 53 keeps
+  an existing set's TTL.
 - **Drain ordering.** For a configured edge host, the controller records a withdrawal
   intent and removes every address of that host before it commits the roster's
   drain state. When Route 53 returns a change ID, the controller waits for `INSYNC`.

@@ -1,6 +1,6 @@
 //! Run the installed controller, its operator client or the simulator, or build an
 //! explicitly selected Fleet package.
-use crate::request::Launch;
+use crate::request::{Launch, Outcome};
 use crate::toolchain;
 use hirsel_cli_args::{CompilerOption as Opt, FleetOption, Request};
 use hirsel_host_tools::compiler_executable;
@@ -102,7 +102,7 @@ pub(crate) fn prepare(
 /// run the helper.
 pub(crate) fn controller(
     invocation: Request<FleetOption>,
-) -> Result<Launch, Box<dyn std::error::Error>> {
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     if hirsel_core_driver::working_sets::serving() {
         return Err("a resident compiler serves build and run requests only".into());
     }
@@ -185,7 +185,20 @@ pub(crate) fn controller(
         }
         crate::launcher::found::prepare_sockets(std::path::Path::new("."))?;
     }
-    Ok(Launch {
+    if name == "fleet control" {
+        let mut command = std::process::Command::new(&helper);
+        command.args(arguments);
+        let right = crate::launch_settings::fleet_dns(std::path::Path::new("."), &mut command)?;
+        let status = match right {
+            None => hirsel_launch::execute(&mut command, &helper)?,
+            Some(right) => run_with_dns_right(command, &helper, right)?,
+        };
+        if !status.success() {
+            eprintln!("hirsel: main {}", hirsel_launch::outcome_text(status));
+        }
+        return Ok(Outcome::Exit(hirsel_launch::guest_exit(status)));
+    }
+    Ok(Outcome::Launch(Launch {
         image: helper.clone(),
         argv: std::iter::once(helper.into_os_string())
             .chain(arguments.into_iter().map(Into::into))
@@ -193,5 +206,57 @@ pub(crate) fn controller(
         env: Vec::new(),
         mode: crate::tape_cli::outputs::Mode::Run,
         keep: None,
+    }))
+}
+
+fn run_with_dns_right(
+    mut command: std::process::Command,
+    helper: &std::path::Path,
+    right: hirsel_core_net::secret_rights::SecretRight,
+) -> std::io::Result<std::process::ExitStatus> {
+    use hirsel_core_ids::launch::FIRST_INHERITED_FD;
+    use hirsel_core_net::secret_rights;
+    use std::{fs::File, io, io::Write, os::fd::AsRawFd, os::unix::process::CommandExt};
+
+    let bytes = secret_rights::encode(&[right])?;
+    let (reader, writer) = secret_rights::pipe()?;
+    // SAFETY: this changes the mode of the freshly owned write descriptor.
+    if unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, 0) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let slot = FIRST_INHERITED_FD;
+    command.env(
+        secret_rights::SECRET_RIGHTS_ENV,
+        secret_rights::designation(std::process::id() as i32, slot),
+    );
+    // SAFETY: this closure holds the read descriptor and uses only descriptor
+    // operations before exec.
+    unsafe {
+        command.pre_exec(move || {
+            let fd = reader.as_raw_fd();
+            let moved = if fd == slot {
+                libc::fcntl(fd, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(fd, slot)
+            };
+            if moved < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    std::thread::scope(|scope| {
+        let deliver = std::thread::Builder::new()
+            .spawn_scoped(scope, move || File::from(writer).write_all(&bytes))?;
+        let status = hirsel_launch::execute(&mut command, helper);
+        drop(command);
+        let sent = deliver
+            .join()
+            .map_err(|_| io::Error::other("Fleet DNS delivery panicked"))?;
+        let status = status?;
+        if status.success() {
+            sent?;
+        }
+        Ok(status)
     })
 }

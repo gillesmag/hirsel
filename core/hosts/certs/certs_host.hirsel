@@ -60,74 +60,57 @@ fn kek_of(rights: List[runner.SecretRight]) -> List[certs.Kek] {
     take keks
 }
 
-fn dns_secret(rights: List[runner.SecretRight], number: u64) -> Option[Secret] {
-    for right in rights {
-        if right.set == runner.EDGE_DNS_RIGHTS && right.number == number {
-            return Some(secret.share(right.secret))
+fn launch_config(a: Args) -> Result[(certs.Config, List[runner.DnsGrantSpec]), Exit] {
+    let usage = Exit(status: 64u8)
+    let mut config = certs.defaults()
+    let mut grants: Option[List[runner.DnsGrantSpec]] = None
+    for i in 0u64 .. args.len(a) {
+        let arg = option.unwrap(args.get(a, i))
+        if let Some(directory) = std.string.strip_prefix(arg, "--certs-directory=") {
+            config.directory = string.from(directory)
+        } else if let Some(contact) = std.string.strip_prefix(arg, "--certs-contact=") {
+            config.contact = Some(string.from(contact))
+        } else if arg == "--certs-terms-agreed" {
+            config.terms_agreed = true
+        } else if let Some(encoded) = std.string.strip_prefix(arg, "--certs-dns-grants=") {
+            let mut raw: Bytes = list.new()
+            if let Some(_) = view grants {
+                return Error(usage)
+            }
+            if !std.hex.decode(mut raw, string.as_bytes(encoded)) {
+                return Error(usage)
+            }
+            let codec: std.codec.Codec[List[runner.DnsGrantSpec]] = std.codec.of()
+            let decoded = std.codec.decode(codec, raw) ?=> |_| usage
+            grants = Some(take decoded)
         }
     }
-    None
+    let Some(take found) = take grants else {
+        return Error(usage)
+    }
+    Ok((take config, take found))
 }
 
-// `--dns-cloudflare ENTRY ZONE` and `--dns-route53 ENTRY ZONE KEY_ID`, in the order of
-// `host.certs.dns`: the n-th takes DNS right n. An entry whose right is absent is left
-// out, so a `dns` row naming it is `Ungranted`.
-fn grants_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.DnsExchange],
-    c: Clock, mut config: certs.Config) -> Result[List[certs.DnsGrant], Exit] {
-    let usage = Exit(status: 64u8)
+fn grants_of(take specs: List[runner.DnsGrantSpec], rights: List[runner.SecretRight],
+    carrier: Sender[certs.DnsExchange], clock: Clock) -> List[certs.DnsGrant] {
     let mut grants: List[certs.DnsGrant] = list.new()
-    let mut number = 0u64
-    let mut i = 0u64
-    while i < args.len(a) {
-        let name = option.unwrap(args.get(a, i))
-        let fields = if name == "--dns-cloudflare" {
-            2u64
-        } else if name == "--dns-route53" {
-            3u64
-        } else {
-            if let Some(directory) = std.string.strip_prefix(name, "--certs-directory=") {
-                config.directory = string.from(directory)
-            } else if let Some(contact) = std.string.strip_prefix(name, "--certs-contact=") {
-                config.contact = Some(string.from(contact))
-            } else if name == "--certs-terms-agreed" {
-                config.terms_agreed = true
-            }
-            i += 1u64
+    for take spec in take specs {
+        let runner.DnsGrantSpec(label, name: take name, provider: take provider) = take spec
+        let Some(take held) = runner.dns_right(rights, label) else {
             continue
         }
-        let Some(entry) = args.get(a, i + 1u64) else {
-            return Error(usage)
+        let api: certs.DnsApi = match take provider {
+            Cloudflare(take zone_id) => Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id,
+                address_zone: None, token: take held, ttl: TTL)),
+            Route53(take hosted_zone, take access_key_id) => Route53(dns_route53.Provider(
+                hosted_zone: take hosted_zone, address_zone: None,
+                credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: TTL,
+                poll_ms: POLL_MS)),
         }
-        let Some(zone) = args.get(a, i + 2u64) else {
-            return Error(usage)
-        }
-        let api: Option[certs.DnsApi] = match dns_secret(rights, number) {
-            None => None,
-            Some(take held) => {
-                if fields == 2u64 {
-                    Some(Cloudflare(dns_cloudflare.Provider(zone_id: string.from(zone),
-                        address_zone: None, token: take held, ttl: TTL)))
-                } else {
-                    let Some(key_id) = args.get(a, i + 3u64) else {
-                        return Error(usage)
-                    }
-                    Some(Route53(dns_route53.Provider(hosted_zone: string.from(zone),
-                        address_zone: None, credentials: std.cred.Credentials(
-                        access_key_id: string.from(key_id), secret: take held,
-                        session_token: string.new(), expires_ns: 18446744073709551615u64), ttl: TTL,
-                        poll_ms: POLL_MS)))
-                }
-            },
-        }
-        if let Some(take made) = take api {
-            list.push(mut grants, certs.DnsGrant(entry: string.from(entry),
-                provider: certs.DnsProvider(api: take made, carrier: channel.sender(carrier),
-                clock: c)))
-        }
-        number += 1u64
-        i += fields + 1u64
+        list.push(mut grants, certs.DnsGrant(entry: take name,
+            provider: certs.DnsProvider(api: take api, carrier: channel.sender(carrier), clock)))
     }
-    Ok(take grants)
+    take grants
 }
 
 // Describe answers here, then the launches that only work on the store. The host serves
@@ -203,8 +186,8 @@ fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables, ()], 
     random: Random, a: Args, to_ca: Sender[certs.Exchange], to_dns: Sender[certs.DnsExchange]) ->
     Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed, ()], runner.MainError] {
     let rights = runner.secret_rights()
-    let mut config = certs.defaults()
-    let dns = grants_of(a, rights, to_dns, c, mut config) ?=> Usage
+    let (take config, take specs) = launch_config(a) ?=> Usage
+    let dns = grants_of(take specs, rights, to_dns, c)
     let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
         random: random, clock: c, config: take config)
     Ok(certs.serve_config(take made, take seed) ?=> |_| Usage(Exit(status: 78u8)))

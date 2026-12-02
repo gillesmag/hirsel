@@ -768,13 +768,25 @@ fn launcher_delivers_secret_rights_larger_than_one_pipe_buffer() {
     if let Some(work) = std::env::var_os(WORK) {
         let work = PathBuf::from(work);
         let state = super::private_dir(work.join("state")).unwrap();
-        let settings = Host::read(
-            br#"host_v1.Host(certs: Some(CertSettings(
+        let cloudflare = work.join("cloudflare-token");
+        let route53 = work.join("route53-secret");
+        fs::write(&cloudflare, b"example-cloudflare-token").unwrap();
+        fs::write(&route53, b"example-route53-secret").unwrap();
+        let host_document = format!(
+            r#"host_v1.Host(certs: Some(CertSettings(
                 directory: Some("https://acme-staging-v02.api.letsencrypt.org/directory"),
-                contact: Some("mailto:operator@example.org"), terms_agreed: Some(true))))"#,
-            Default::default(),
-        )
-        .unwrap();
+                contact: Some("mailto:operator@example.org"), terms_agreed: Some(true),
+                dns: Some([
+                    DnsEntry(name: "--example", provider: Cloudflare(zone_id: "zone", token: File({}))),
+                    DnsEntry(name: "missing", provider: Cloudflare(zone_id: "zone", token: File({}))),
+                    DnsEntry(name: "aws", provider: Route53(hosted_zone: "ZTEST",
+                        access_key_id: "AKIATEST", secret_key: File({}))),
+                ]))))"#,
+            serde_json::to_string(&cloudflare).unwrap(),
+            serde_json::to_string(&work.join("missing")).unwrap(),
+            serde_json::to_string(&route53).unwrap(),
+        );
+        let settings = Host::read(host_document.as_bytes(), Default::default()).unwrap();
         crate::launch_settings::HostPolicy::resolve(&mut Default::default(), Some(&settings))
             .unwrap();
         let script = r#"exec 2>rights.stderr
@@ -783,6 +795,17 @@ import os, struct, sys
 assert "--certs-directory=https://acme-staging-v02.api.letsencrypt.org/directory" in sys.argv
 assert "--certs-contact=mailto:operator@example.org" in sys.argv
 assert "--certs-terms-agreed" in sys.argv
+def field(value):
+    return struct.pack("<I", len(value)) + value
+expected_grants = (
+    struct.pack("<IQ", 2, 2 << 32)
+    + field(b"--example") + struct.pack("<I", 0) + field(b"zone")
+    + struct.pack("<Q", (2 << 32) | 2)
+    + field(b"aws") + struct.pack("<I", 1) + field(b"ZTEST") + field(b"AKIATEST")
+)
+assert "--certs-dns-grants=" + expected_grants.hex() in sys.argv
+assert all("example-cloudflare-token" not in arg and "example-route53-secret" not in arg
+           for arg in sys.argv)
 parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
 assert parent == os.getppid()
 with os.fdopen(descriptor, "rb") as f:
@@ -791,6 +814,11 @@ expected = b"\x01" + b"".join(
     struct.pack("<QH", (1 << 32) | generation, 4) + b"wrap" + struct.pack("<I", 32) + b"\x2a" * 32
     for generation in range(700)
 )
+for label, policy, material in [
+    (2 << 32, b"tls_send(api.cloudflare.com)", b"example-cloudflare-token"),
+    ((2 << 32) | 2, b"kdf", b"example-route53-secret"),
+]:
+    expected += struct.pack("<QH", label, len(policy)) + policy + field(material)
 assert record == expected
 open("rights_received", "x").close()
 ' "$@"
@@ -858,7 +886,7 @@ open("rights_received", "x").close()
         if Instant::now() >= deadline {
             launcher.kill().unwrap();
             launcher.wait().unwrap();
-            panic!("launcher blocked while delivering a 35,001-byte rights descriptor");
+            panic!("launcher blocked while delivering the large rights descriptor");
         }
         std::thread::sleep(Duration::from_millis(20));
     }

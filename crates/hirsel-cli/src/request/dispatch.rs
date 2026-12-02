@@ -274,9 +274,7 @@ pub(super) fn run(
             crate::secret_cli::run(request)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Fleet(request) => {
-            conclude(Outcome::Launch(launch::fleet_cli::controller(request)?))
-        }
+        Invocation::Fleet(request) => conclude(launch::fleet_cli::controller(request)?),
         Invocation::Observe(request) => {
             conclude(Outcome::Exit(operator_cli::observe::run(request)))
         }

@@ -96,53 +96,29 @@ pub(crate) fn edge_start(
     Vec<hirsel_core_net::secret_rights::SecretRight>,
     Vec<String>,
 )> {
-    use hirsel_config_schema::host_v1::{Binding, DnsApi};
-    use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
-    let vault = crate::sealed_store::Vault::at(state);
-    let read = |source: &Binding| -> std::io::Result<hirsel_core_net::host_envelope::PrivateBytes> {
-        match source {
-            Binding::Environment(name) => std::env::var_os(name)
-                .map(|v| v.into_encoded_bytes().into())
-                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
-            Binding::File(path) => std::fs::read(path).map(Into::into),
-            Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
-                vault.resolve(name)
-            }
-            Binding::Sealed(_) => Err(std::io::ErrorKind::InvalidInput.into()),
-        }
-    };
     let mut rights = edge_kek_rights(&edge.kek, state)?;
-    let mut words = Vec::new();
-    for (position, entry) in certs
+    let mut grants = Vec::new();
+    for (number, entry) in certs
         .and_then(|certs| certs.dns.as_deref())
         .unwrap_or_default()
         .iter()
         .enumerate()
     {
-        match entry.api {
-            DnsApi::Cloudflare => words.extend([
-                "--dns-cloudflare".to_owned(),
-                entry.name.clone(),
-                entry.zone.clone(),
-            ]),
-            DnsApi::Route53 => words.extend([
-                "--dns-route53".to_owned(),
-                entry.name.clone(),
-                entry.zone.clone(),
-                entry.key_id.clone().unwrap_or_default(),
-            ]),
-        }
-        if let Ok(material) = read(&entry.credential) {
-            rights.push(SecretRight {
-                label: label(EDGE_DNS, position as u32),
-                policy: match entry.api {
-                    DnsApi::Cloudflare => "tls_send(api.cloudflare.com)".into(),
-                    DnsApi::Route53 => "kdf".into(),
-                },
-                material,
-            });
+        let number = u32::try_from(number).map_err(std::io::Error::other)?;
+        if let Ok(right) = dns_right(state, &entry.provider, number, None) {
+            grants.push((right.label, entry));
+            rights.push(right);
         }
     }
+    let mut encoded = hirsel_client::codec::Writer::new(false);
+    codec_count(&mut encoded, grants.len())?;
+    for (label, entry) in grants {
+        encode_dns_grant(&mut encoded, label, &entry.name, &entry.provider)?;
+    }
+    let mut words = vec![format!(
+        "--certs-dns-grants={}",
+        hirsel_core_ids::hex::encode(&encoded.finish()),
+    )];
     if let Some(certs) = certs {
         if let Some(directory) = &certs.directory {
             words.push(format!("--certs-directory={directory}"));
@@ -157,6 +133,141 @@ pub(crate) fn edge_start(
     Ok((rights, words))
 }
 
+fn dns_right(
+    state: &std::path::Path,
+    provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
+    number: u32,
+    relative_to: Option<&std::path::Path>,
+) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
+    use hirsel_config_schema::host_v1::{Binding, DnsProviderSpec};
+    use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
+    let (source, policy) = match provider {
+        DnsProviderSpec::Cloudflare { token, .. } => (token, "tls_send(api.cloudflare.com)"),
+        DnsProviderSpec::Route53 { secret_key, .. } => (secret_key, "kdf"),
+    };
+    let mut material: hirsel_core_net::host_envelope::PrivateBytes = match source {
+        Binding::Environment(name) => std::env::var_os(name)
+            .map(|v| v.into_encoded_bytes().into())
+            .ok_or(std::io::ErrorKind::NotFound.into()),
+        Binding::File(path) => {
+            let path = std::path::Path::new(path);
+            let path = relative_to.map_or_else(|| path.to_owned(), |base| base.join(path));
+            std::fs::read(path).map(Into::into)
+        }
+        Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+            crate::sealed_store::Vault::at(state).resolve(name)
+        }
+        Binding::Sealed(_) => Err(std::io::ErrorKind::InvalidInput.into()),
+    }?;
+    while matches!(material.last(), Some(b'\r' | b'\n')) {
+        material.pop();
+    }
+    if material.is_empty() {
+        return Err(std::io::Error::other("empty DNS credential"));
+    }
+    Ok(SecretRight {
+        label: label(EDGE_DNS, number),
+        policy: policy.into(),
+        material,
+    })
+}
+
+fn codec_count(out: &mut hirsel_client::codec::Writer, count: usize) -> std::io::Result<()> {
+    out.count(count).map_err(std::io::Error::other)
+}
+
+fn codec_text(out: &mut hirsel_client::codec::Writer, value: &str) -> std::io::Result<()> {
+    <u8 as hirsel_client::codec::Wire>::write_list(value.as_bytes(), out)
+        .map_err(std::io::Error::other)
+}
+
+fn encode_dns_grant(
+    out: &mut hirsel_client::codec::Writer,
+    label: u64,
+    name: &str,
+    provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
+) -> std::io::Result<()> {
+    use hirsel_config_schema::host_v1::DnsProviderSpec;
+    hirsel_client::codec::Wire::write(&label, out).map_err(std::io::Error::other)?;
+    codec_text(out, name)?;
+    match provider {
+        DnsProviderSpec::Cloudflare { zone_id, .. } => {
+            out.tag(0);
+            codec_text(out, zone_id)
+        }
+        DnsProviderSpec::Route53 {
+            hosted_zone,
+            access_key_id,
+            ..
+        } => {
+            out.tag(1);
+            codec_text(out, hosted_zone)?;
+            codec_text(out, access_key_id)
+        }
+    }
+}
+
+/// Bind the optional steering file before starting the controller. Only the public
+/// configuration is appended to its arguments.
+pub(crate) fn fleet_dns(
+    state: &std::path::Path,
+    command: &mut std::process::Command,
+) -> Result<Option<hirsel_core_net::secret_rights::SecretRight>, Box<dyn std::error::Error>> {
+    use hirsel_config_schema::{Config, host_v1::FleetDnsSteering};
+    use hirsel_core_net::secret_rights;
+    use std::fs::File;
+
+    command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
+    let directory = state.join("identity");
+    let path = directory.join("dns.hcfg");
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+    };
+    let bytes = hirsel_config_schema::read_bounded(file)?;
+    let config = FleetDnsSteering::read(&bytes, Default::default())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    check_provider(&config.provider).map_err(|why| format!("{}: {why}", path.display()))?;
+    let right = dns_right(state, &config.provider, 0, Some(&directory))
+        .map_err(|e| format!("{} DNS credential: {e}", path.display()))?;
+    let mut encoded = hirsel_client::codec::Writer::new(false);
+    codec_text(&mut encoded, &config.address_zone)?;
+    encode_dns_grant(
+        &mut encoded,
+        right.label,
+        &config.record_name,
+        &config.provider,
+    )?;
+    codec_count(&mut encoded, config.edges.len())?;
+    for edge in config.edges {
+        hirsel_client::codec::Wire::write(&edge.node, &mut encoded)?;
+        codec_count(&mut encoded, edge.addresses.len())?;
+        for address in edge.addresses {
+            codec_text(&mut encoded, &address)?;
+        }
+    }
+    command.arg(hirsel_core_ids::hex::encode(&encoded.finish()));
+    Ok(Some(right))
+}
+
+fn check_provider(provider: &hirsel_config_schema::host_v1::DnsProviderSpec) -> Result<(), String> {
+    use hirsel_config_schema::host_v1::DnsProviderSpec;
+    let valid = match provider {
+        DnsProviderSpec::Cloudflare { zone_id, .. } => !zone_id.is_empty(),
+        DnsProviderSpec::Route53 {
+            hosted_zone,
+            access_key_id,
+            ..
+        } => !hosted_zone.is_empty() && !access_key_id.is_empty(),
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err("incomplete DNS provider coordinates".into())
+    }
+}
+
 fn check_edge(edge: &Edge) -> Result<(), String> {
     let mut generations = std::collections::BTreeSet::new();
     if !edge.kek.iter().all(|kek| generations.insert(*kek)) {
@@ -166,7 +277,6 @@ fn check_edge(edge: &Edge) -> Result<(), String> {
 }
 
 fn check_certs(certs: &CertSettings) -> Result<(), String> {
-    use hirsel_config_schema::host_v1::DnsApi;
     if certs.directory.as_deref().is_some_and(|url| {
         url.strip_prefix("https://")
             .is_none_or(|rest| rest.split('/').next().is_none_or(str::is_empty))
@@ -180,20 +290,12 @@ fn check_certs(certs: &CertSettings) -> Result<(), String> {
     let mut names = std::collections::BTreeSet::new();
     for entry in certs.dns.as_deref().unwrap_or_default() {
         let name = &entry.name;
-        if name.is_empty() || name.starts_with("--") || !names.insert(name) {
+        if name.is_empty() || !names.insert(name) {
             return Err(format!(
                 "host.certs.dns: entry name {name:?} is empty or repeated"
             ));
         }
-        if entry.zone.is_empty() {
-            return Err(format!("host.certs.dns: {name} names no zone"));
-        }
-        let keyed = entry.key_id.as_ref().is_some_and(|id| !id.is_empty());
-        if keyed != matches!(entry.api, DnsApi::Route53) {
-            return Err(format!(
-                "host.certs.dns: {name}: key_id goes with Route53 only"
-            ));
-        }
+        check_provider(&entry.provider).map_err(|why| format!("host.certs.dns: {name}: {why}"))?;
     }
     Ok(())
 }

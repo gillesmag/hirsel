@@ -417,8 +417,8 @@ it does any group's serving child.
   | what | source | arrives as | becomes |
   |---|---|---|---|
   | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | a secret right of set 1, numbered by generation | `Seed.keks` |
-  | each DNS provider credential | `host.certs.dns` | a secret right of set 2, numbered by the entry's position | `Seed.dns`, under the entry name a `dns` row names |
-  | each DNS provider entry's name, zone and key id | `host.certs.dns` | arguments of the child, in the same order | the same `Seed.dns` entry |
+  | each DNS provider credential | `host.certs.dns` | a secret right of set 2, named by a label in the grant list | `Seed.dns`, under the entry name a `dns` row names |
+  | each DNS provider entry's name, zone and key id | `host.certs.dns` | a codec-encoded list of named grants with explicit secret-right labels | the same `Seed.dns` entry |
   | ACME directory URL, account contact and terms acceptance | `host.certs.directory`, `host.certs.contact` and `host.certs.terms_agreed` | arguments of the child | `Seed.config` |
   | a `Net` that covers the CA directory and each provider's API, and the trust roots | the helper's Net grant | the helper's Net grant | the carrier's `Line` |
   | the Store's directory | the helper's Dir grant | the helper's Dir grant | the Place's backing |
@@ -461,7 +461,7 @@ it does any group's serving child.
 | `host.certs.directory` | Host | Let's Encrypt production. Set an HTTPS directory URL to use staging or another CA. |
 | `host.certs.contact` | Host | none; required before any order |
 | `host.certs.terms_agreed` | Host | false; must be true before any order |
-| `host.certs.dns` | Host | none; a list of `{ name, api, zone, key_id, credential }`, names distinct. `api` is `Cloudflare` or `Route53`, and `key_id` is set for Route 53 alone |
+| `host.certs.dns` | Host | none; a list of `DnsEntry(name, provider)` with distinct names. Use `Cloudflare(zone_id, token)` or `Route53(hosted_zone, access_key_id, secret_key)` with a credential binding |
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.

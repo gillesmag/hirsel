@@ -13,7 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     above_launch_slots,
-    ready::{Readiness, Watch},
+    ready::{Readiness, ReadyEvent, WRITE, Watch},
+    secret_rights::SecretDelivery,
     spawn, wait_pid,
 };
 
@@ -98,8 +99,9 @@ pub(crate) fn prepare_sockets(state: &Path) -> io::Result<()> {
 }
 
 pub(super) struct Controller {
-    pub(super) watch: Watch,
+    watch: Watch,
     process: spawn::Spawned,
+    dns_right: Option<SecretDelivery>,
 }
 impl Controller {
     pub(super) fn start(poll: &Readiness, state: &Path, listen: &str) -> Result<Self, Error> {
@@ -125,12 +127,49 @@ impl Controller {
                 hirsel_core_net::resolver::SLOT,
             ));
         }
+        let dns_right = crate::launch_settings::fleet_dns(state, &mut cmd)?
+            .map(|right| {
+                let delivery = SecretDelivery::prepare(
+                    poll,
+                    &mut cmd,
+                    &mut slots,
+                    hirsel_core_ids::launch::FIRST_INHERITED_FD,
+                    &[right],
+                )?;
+                let mut delivery = delivery;
+                if delivery.send()? {
+                    return Ok::<_, io::Error>(None);
+                }
+                delivery.watch.set(WRITE)?;
+                Ok(Some(delivery))
+            })
+            .transpose()?
+            .flatten();
         let process = spawn::start(&cmd, state, slots, None, false)?;
         let watch = poll.watch_exit(&process).inspect_err(|_| {
             let _ = process.signal(libc::SIGKILL);
             let _ = wait_pid(process.pid());
         })?;
-        Ok(Self { watch, process })
+        Ok(Self {
+            watch,
+            process,
+            dns_right,
+        })
+    }
+
+    pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> io::Result<()> {
+        if self.watch.fired(events) {
+            return Err(io::Error::other(
+                "Fleet controller exited; inspect its service log",
+            ));
+        }
+        if let Some(delivery) = &mut self.dns_right
+            && delivery.watch.fired(events)
+            && delivery.send()?
+        {
+            self.dns_right = None;
+        }
+        Ok(())
     }
 }
 impl Drop for Controller {

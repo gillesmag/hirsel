@@ -73,16 +73,27 @@ pub type CertSettings {
     dns: Option[List[DnsEntry]],
 }
 
-/// `credential` is a Cloudflare API token, or the secret access key of the Route 53 access key `key_id`. `zone` is the Cloudflare zone ID or the Route 53 hosted zone ID.
 pub type DnsEntry {
     name: String,
-    api: DnsApi,
-    zone: String,
-    key_id: Option[String],
-    credential: Binding,
+    provider: DnsProviderSpec,
 }
 
-pub type DnsApi = Cloudflare | Route53
+pub type DnsProviderSpec =
+    Cloudflare(zone_id: String, token: Binding)
+    | Route53(hosted_zone: String, access_key_id: String, secret_key: Binding)
+
+pub type FleetEdgeHost {
+    node: u64,
+    addresses: List[String],
+}
+
+/// The public record, the provider's writable zone and each edge's public addresses.
+pub type FleetDnsSteering {
+    record_name: String,
+    address_zone: String,
+    provider: DnsProviderSpec,
+    edges: List[FleetEdgeHost],
+}
 
 pub type Network {
     net: Option[NetSettings],

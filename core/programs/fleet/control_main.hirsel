@@ -186,85 +186,62 @@ fn run_dns(take lane: DnsLane) waits {
     certs.dns_carrier(take line, take inbox)
 }
 
-// Each dns.hosts line holds one roster node and one public address. Never derive the
-// public address from the Fleet link address: that may be private or bound to any IP.
-fn edge_addresses(keys: Dir) -> Option[List[steering.Edge]] waits {
-    let mut body: Bytes = list.new()
-    if let Error(_) = std.file.read(keys, mut body, "dns.hosts") {
-        return None
-    }
-    let Ok(text) = string.from_utf8(take body) else {
-        return None
-    }
-    let mut edges: List[steering.Edge] = list.new()
-    let mut seen: List[Ip] = list.new()
-    let mut at = 0u64
-    while let Some((raw_line, next)) = std.string.next_line(text, at) {
-        at = next
-        let line = std.string.trim_ascii(raw_line)
-        if line == "" {
-            continue
-        }
-        let Some((left, right)) = std.string.split_once(line, " ") else {
+type DnsSteering {
+    name: String,
+    api: certs.DnsApi,
+    edges: List[steering.Edge],
+}
+
+fn edge_addresses(rows: List[runner.FleetDnsEdge]) -> Option[List[steering.Edge]] {
+    let mut edges: List[steering.Edge] = list.with_capacity(list.len(rows))
+    let mut nodes: Map[u64, ()] = map.new()
+    let mut seen: Map[Ip, ()] = map.new()
+    for row in rows {
+        if map.contains(nodes, row.node) || list.len(row.addresses) == 0u64 {
             return None
         }
-        let (Ok(node), Ok(ip)) = (int.parse_uint(left, 10u32), std.net.parse_ip(
-            std.string.trim_ascii(right))) else {
-            return None
-        }
-        if std.list.contains(seen, ip) {
-            return None
-        }
-        list.push(mut seen, ip)
-        let mut existing: Option[u64] = None
-        for i in 0u64 .. list.len(edges) {
-            if edges[i].node == node {
-                existing = Some(i)
+        map.insert(mut nodes, row.node, ())
+        let mut addresses: List[Ip] = list.with_capacity(list.len(row.addresses))
+        for address in row.addresses {
+            let Ok(ip) = std.net.parse_ip(address) else {
+                return None
             }
-        }
-        if let Some(i) = existing {
-            list.push(mut edges[i].addresses, ip)
-        } else {
-            let mut addresses: List[Ip] = list.new()
+            if map.contains(seen, ip) {
+                return None
+            }
+            map.insert(mut seen, ip, ())
             list.push(mut addresses, ip)
-            list.push(mut edges, steering.Edge(node, addresses: take addresses))
         }
+        list.push(mut edges, steering.Edge(node: row.node, addresses: take addresses))
     }
     Some(take edges)
 }
 
-fn dns_api(vars: Env, keys: Dir) -> Option[certs.DnsApi] waits {
-    let kind = setting(vars, "HIRSEL_FLEET_DNS_PROVIDER")?
-    let zone_id = setting(vars, "HIRSEL_FLEET_DNS_ZONE_ID")?
-    let zone = setting(vars, "HIRSEL_FLEET_DNS_ZONE")?
+fn dns_steering(encoded: String) -> Option[DnsSteering] {
     let mut raw: Bytes = list.new()
-    if let Error(_) = std.file.read(keys, mut raw, "dns.key") {
+    if !std.hex.decode(mut raw, string.as_bytes(encoded)) {
         return None
     }
-    while list.len(raw) != 0u64 && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) -
-        1u64] == 13u8) {
-        let _ = list.pop(mut raw)
-    }
-    if list.len(raw) == 0u64 {
+    let codec: std.codec.Codec[runner.FleetDnsGrant] = std.codec.of()
+    let Ok(take config) = std.codec.decode(codec, raw) else {
         return None
     }
-    if kind == "cloudflare" {
-        let Ok(take token) = secret.seal(take raw, "tls_send(api.cloudflare.com)") else {
-            return None
-        }
-        Some(Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id, address_zone: Some(
-            take zone), token: take token, ttl: 60u32)))
-    } else if kind == "route53" {
-        let access = setting(vars, "HIRSEL_FLEET_DNS_ACCESS")?
-        let Ok(take key) = secret.seal(take raw, "kdf") else {
-            return None
-        }
-        Some(Route53(dns_route53.Provider(hosted_zone: take zone_id, address_zone: Some(take zone),
-            credentials: std.cred.from_secret(take access, take key, ""), ttl: 60u32,
-            poll_ms: 200u64)))
-    } else {
-        None
+    let runner.FleetDnsGrant(zone: take zone, provider: take grant, edges: take rows) = take config
+    let runner.DnsGrantSpec(label, name: take name, provider: take provider) = take grant
+    let (Ok(_), Ok(_)) = (std.dns.name(zone), std.dns.name(name)) else {
+        return None
     }
+    let edges = edge_addresses(rows)?
+    let held = runner.dns_right(runner.secret_rights(), label)?
+    let api: certs.DnsApi = match take provider {
+        Cloudflare(take zone_id) => Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id,
+            address_zone: Some(take zone), token: take held, ttl: 60u32)),
+        Route53(take hosted_zone, take access_key_id) => Route53(dns_route53.Provider(
+            hosted_zone: take hosted_zone, address_zone: Some(take zone),
+            credentials: std.cred.from_secret(take access_key_id, take held, ""), ttl: 60u32,
+            poll_ms: 200u64)),
+    }
+    Some(DnsSteering(name: take name, api: take api, edges: take edges))
 }
 
 pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
@@ -275,6 +252,13 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
+    }
+    let mut dns: Option[DnsSteering] = None
+    if let Some(encoded) = args.get(argv, 1u64) {
+        let Some(take configured) = dns_steering(encoded) else {
+            return Error(refuse(err, "control", "invalid STATE/identity/dns.hcfg steering", 64u8))
+        }
+        dns = Some(take configured)
     }
     let Some(take identity) = read_identity(keys) else {
         return Error(refuse(err, "control",
@@ -361,11 +345,8 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
     }
-    let _dns = if let Some(take name) = setting(vars, "HIRSEL_FLEET_DNS_NAME") {
-        let (Some(take api), Some(take edges)) = (dns_api(vars, keys), edge_addresses(keys)) else {
-            return Error(
-                refuse(err, "control", "invalid fleet DNS settings, dns.key or dns.hosts", 64u8))
-        }
+    let _dns = if let Some(take dns_start) = take dns {
+        let DnsSteering(name: take name, api: take api, edges: take edges) = take dns_start
         let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
             1u64)
         let provider = certs.DnsProvider(api: take api, carrier: take send, clock: c)

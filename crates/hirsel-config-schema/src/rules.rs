@@ -11,6 +11,7 @@ pub const MODULES: &[(&str, &[&str], bool)] = &[
         "host_v1",
         &[
             "Host",
+            "FleetDnsSteering",
             "Group",
             "Decision",
             "Network",

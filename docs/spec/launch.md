@@ -4085,7 +4085,7 @@ operator's settings decide. A secret right can.
   binds the getters.
 - **Labels.** The label is the set in the high 32 bits and the number in the low 32.
   Set 1 is the edge KEK: the number is the generation and the policy is `wrap`. Set 2 is
-  a DNS provider credential: the number is the provider's position in `host.certs.dns`
+  a DNS provider credential: each public grant carries the label of the right it names
   ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
   Set 3 belongs to a Fleet seat. Its records carry the endpoint, region, bucket and prefix,
   the Net ceiling, and the static access key ID and Secret or Cred source. A static key's
@@ -4182,8 +4182,9 @@ installed helper `certs_host` as the serving child of the group `certs@1`
 ([CERT-9](certs.md#cert-9-the-host-starts-certs1)). The launcher resolves that group's
 assembly to the helper instead of a code store, runs it in `certs` under the host's
 state directory, and at each start passes the KEK generations, the credential of each
-`host.certs.dns` entry as a secret right of set 2, and each entry's name, zone and key
-id as arguments. The catalog host learns only how many generations there are, which
+`host.certs.dns` entry as a secret right of set 2. A single argument contains a codec-encoded
+list of provider coordinates, entry names and the corresponding secret-right labels.
+The catalog host learns only how many generations there are, which
 decides whether it holds the group.
 
 ### Certificates

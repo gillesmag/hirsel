@@ -823,14 +823,8 @@ impl<I: Images> Launcher<I> {
         .min();
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
-        if self
-            .controller
-            .as_ref()
-            .is_some_and(|c| c.watch.fired(events))
-        {
-            return Err(io::Error::other(
-                "Fleet controller exited; inspect its service log",
-            ));
+        if let Some(controller) = &mut self.controller {
+            controller.turn(events)?;
         }
         if let Some(bootstrap) = &mut self.bootstrap {
             bootstrap.turn(&self.poll, events)?;
