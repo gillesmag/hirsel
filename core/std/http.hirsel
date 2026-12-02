@@ -509,7 +509,7 @@ pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r
     None
 }
 
-pub fn handler_deadline(r: Request) -> u64 {
+pub fn handler_deadline(r: Request) -> u64 noalloc {
     clamp_deadline(r.stop, r.deadline)
 }
 
@@ -589,8 +589,8 @@ pub fn websocket_upgrade(req: Request, origin: http_origin.OriginPolicy, subprot
     websocket.accept(mut challenge, part(req.input, key))
     list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Accept"), take challenge))
     if let Some(protocol) = subprotocol {
-        list.push(mut spec.fields, (copy_bytes(b"Sec-WebSocket-Protocol"), copy_bytes(
-            string.as_bytes(protocol))))
+        list.push(mut spec.fields,
+            (copy_bytes(b"Sec-WebSocket-Protocol"), copy_bytes(string.as_bytes(protocol))))
     }
     Ok(Upgrade(take spec))
 }
@@ -616,20 +616,19 @@ fn share_signal(signal: Option[DrainSignal]) -> Option[DrainSignal] noalloc {
     }
 }
 
-pub fn stop_deadline(signal: Option[DrainSignal]) -> Option[u64] {
+pub fn stop_deadline(signal: Option[DrainSignal]) -> Option[u64] noalloc {
     if let Some(s) = signal {
-        clone(latest.read(s.deadline))
-    } else {
-        None
+        let marked: Option[u64] = latest.read(s.deadline)
+        return marked
     }
+    None
 }
 
-pub fn clamp_deadline(signal: Option[DrainSignal], own: u64) -> u64 {
+pub fn clamp_deadline(signal: Option[DrainSignal], own: u64) -> u64 noalloc {
     if let Some(d) = stop_deadline(signal) {
-        order.min(own, d)
-    } else {
-        own
+        return order.min(own, d)
     }
+    own
 }
 
 fn receive_head(mut r: ReadHalf, mut b: Bytes, c: Clock, deadline: u64, cfg: Config) -> Result[u64,
@@ -796,8 +795,8 @@ pub fn read_slot(b: Responder, tasks: Tasks) -> Option[ReadPermit] waits {
     }
     let deadline = clamp_deadline(b.stop, b.handler_deadline)
     let timer = clock.alarm(tasks, b.clock, deadline, to, ReadExpired)
-    let admitted = if let Ok(()) = channel.try_send(b.read_control.inbox, ReadSlot(
-        b.read_control.slot, take to)) {
+    let admitted = if let Ok(()) = channel.try_send(b.read_control.inbox,
+        ReadSlot(b.read_control.slot, take to)) {
         match channel.receive(from) {
             Ok(ReadGranted(true)) => true,
             _ => false
@@ -1077,8 +1076,8 @@ fn reject(mut b: WireBody, status: u16) -> Step waits {
     if b.committed || b.output_failed {
         return CloseConnection(PeerLost)
     }
-    match http_writer.reply_error_until(mut b.writer, status, b.clock, clock.deadline_after_ms(
-        host.mono_ns(b.clock), b.write_ms), b.stop) {
+    match http_writer.reply_error_until(mut b.writer, status, b.clock,
+        clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms), b.stop) {
         Ok(()) => RepliedAndClose(if status == 408 || status == 503 {
             TimedOut
         } else {
@@ -1103,8 +1102,8 @@ fn send_response(mut b: WireBody, mut out: Bytes, r: Response, version: u8, supp
     let until = clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms)
     if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
         b.committed = true
-        return EndedReply(write_succeeded(http_writer.reply_error_until(mut b.writer, 401, b.clock,
-            until, b.stop)), AuthExpired)
+        return EndedReply(write_succeeded(
+            http_writer.reply_error_until(mut b.writer, 401, b.clock, until, b.stop)), AuthExpired)
     }
     let write_end = stream.release_deadline(b.clock, r.auth_end, until)
     if let Some(release) = r.release {
@@ -1313,8 +1312,8 @@ fn respond(take reply: Response, body: Body) -> Result[Answer, HandlerError] wai
             let mut offset = 0u64
             while offset < list.len(block) {
                 let end = offset + order.min(cap, list.len(block) - offset)
-                if let Error(_) = channel.send(body.requests, Chunk(copy_bytes(list.slice(block,
-                    offset, end)))) {
+                if let Error(_) = channel.send(body.requests,
+                    Chunk(copy_bytes(list.slice(block, offset, end)))) {
                     return false
                 }
                 if let Ok(Accepted(true)) = channel.receive(body.replies) {
@@ -1402,8 +1401,8 @@ fn handle[S: send, E: send](mut b: WireBody, head: http1.Head,
     match decoded {
         Ok(Ok(())) => {},
         Ok(Error(BadTarget)) => return reject(mut b, 400),
-        Ok(Error(TargetCapacity(requested, available))) => return BudgetRefused(TargetBytes(
-            Capacity(requested, available))),
+        Ok(Error(TargetCapacity(requested, available))) => return BudgetRefused(
+            TargetBytes(Capacity(requested, available))),
         Error(c) => return BudgetRefused(TargetBytes(c)),
     }
     let backing = arc.share(b.input)
@@ -1640,8 +1639,8 @@ fn handle_reply[S: send, E: send](mut b: WireBody, mut out: Bytes, take result: 
         FinalReply(true) => if close {
             RepliedAndClose(Completed)
         } else {
-            Keep(host.mono_ns(b.clock), order.min(b.body_deadline, clock.deadline_after_ms(returned,
-                cfg.drain_ms)))
+            Keep(host.mono_ns(b.clock),
+                order.min(b.body_deadline, clock.deadline_after_ms(returned, cfg.drain_ms)))
         },
         ClosingReply(true) => RepliedAndClose(Completed),
         EndedReply(true, cause) => RepliedAndClose(cause),
@@ -1850,8 +1849,8 @@ fn decline_handover(take reader: ReadHalf, take write_half: WriteHalf, c: Clock,
     linger: u64, signal: Option[DrainSignal]) waits {
     let mut writer = take write_half
     let _ = write_promotion_refusal(mut writer, c, host.mono_ns(c), ms, signal)
-    let _ = net.finish(take writer, take reader, c, clamp_deadline(signal, clock.deadline_after_ms(
-        host.mono_ns(c), linger)))
+    let _ = net.finish(take writer, take reader, c,
+        clamp_deadline(signal, clock.deadline_after_ms(host.mono_ns(c), linger)))
 }
 
 fn decline_upgrade(take transfer: upgrade.Transfer, cfg: Config, signal: Option[
@@ -1970,8 +1969,8 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
     let mut completion = take notice
     completion.armed = true
     let (take r, take w) = match take tls {
-        Some(take t) => match (t.handshake)(take socket, t.server, At(c, clock.deadline_after_ms(
-            accepted, cfg.first_head_ms))) {
+        Some(take t) => match (t.handshake)(take socket, t.server,
+            At(c, clock.deadline_after_ms(accepted, cfg.first_head_ms))) {
             Ok(take halves) => take halves,
             Error(_) => return,
         },
@@ -1983,8 +1982,8 @@ fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take sta
 
 fn reply_head_error(mut writer: WriteHalf, status: u16, c: Clock, write_ms: u64, signal: Option[
     DrainSignal], inbox: Sender[ConnectionSignal], slot: u64, first: bool) waits {
-    if write_succeeded(http_writer.reply_error_until(mut writer, status, c, clock.deadline_after_ms(
-        host.mono_ns(c), write_ms), signal)) && first {
+    if write_succeeded(http_writer.reply_error_until(mut writer, status, c,
+        clock.deadline_after_ms(host.mono_ns(c), write_ms), signal)) && first {
         let _ = channel.send(inbox, FirstResponse(slot))
     }
 }
@@ -2096,9 +2095,9 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
                 body_deadline: clock.deadline_after_ms(completed, cfg.body_ms),
                 handler_deadline: clock.deadline_after_ms(completed, cfg.handler_ms),
                 write_ms: cfg.write_ms, pipeline_max: cfg.pipeline_max,
-                expect_continue: policy.expect_continue, read_control: ReadControl(
-                inbox: channel.sender(inbox), slot: slot), fault: None, committed: false,
-                output_failed: false)
+                expect_continue: policy.expect_continue,
+                read_control: ReadControl(inbox: channel.sender(inbox), slot: slot), fault: None,
+                committed: false, output_failed: false)
             let decision = handle(mut body, head, policy, frame, peer, mut out, cfg, routes,
                 mut state, mut date, tasks, invoke, finish_route, mut note)
             let step = match take decision {
@@ -2210,8 +2209,8 @@ fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Cloc
         }
     }
     discard(take scratch)
-    let _ = net.finish(take writer, take reader, c, clamp_deadline(signal, clock.deadline_after_ms(
-        host.mono_ns(c), cfg.linger_ms)))
+    let _ = net.finish(take writer, take reader, c,
+        clamp_deadline(signal, clock.deadline_after_ms(host.mono_ns(c), cfg.linger_ms)))
     if let Some(take report) = take note {
         let _ = channel.send(reports, take report)
     }
@@ -2271,8 +2270,8 @@ fn receive_exchanges(take job: SessionsJob) waits noalloc {
     while let Ok(take exchange) = channel.receive(exchanges) {
         let http_front.Exchange(peer, target: take exchange_target, stream: take stream,
             accepted_ns) = take exchange
-        if let Error(_) = channel.send(inbox, Accepted(take stream, peer.ip, accepted_ns, Some(
-            take exchange_target))) {
+        if let Error(_) = channel.send(inbox,
+            Accepted(take stream, peer.ip, accepted_ns, Some(take exchange_target))) {
             return
         }
     }
@@ -2426,28 +2425,29 @@ pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, lis
     let complete = charge.block(bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot,
         bool)], 0u64)?
     let factory_bytes = int.checked_add(state_bytes, charge.boxed(state_size)?)?
-    let conn = int.checked_add(complete, int.checked_add(factory_bytes, charge.task(bytes[()],
-        bytes_for_connection(cfg))?)?)?
+    let conn = int.checked_add(complete,
+        int.checked_add(factory_bytes, charge.task(bytes[()], bytes_for_connection(cfg))?)?)?
     let mut total = 0u64
-    for term in[charge.channel(bytes[http_diagnostics.Note], 1u64)?, charge.task(bytes[()],
+    for term in [charge.channel(bytes[http_diagnostics.Note], 1u64)?, charge.task(bytes[()],
         256u64)?, charge.counted(router_size)?, charge.counted(bytes[Config])?, charge.channel(
-        bytes[ConnectionSignal], cfg.inbox_cap)?, charge.channel(bytes[ChildSlot], order.max(1u64,
-        int.checked_add(conns, promoted)?))?, charge.latest()?, charge.counted(bytes[Option[u64]])?,
-        charge.task(bytes[()], 64u64)?, charge.seq(bytes[Option[HttpSlot]], conns)?, charge.seq(
-        retirement_slot, conns)?, charge.seq(bytes[Option[PromotedSlot]], promoted)?, charge.seq(
-        bytes[RefusalSlot], cfg.refuse_max)?, charge.seq(bytes[Task[()]], listeners)?,
-        int.checked_mul(listeners, charge.task(bytes[()], 64u64)?)?, charge.block(bytes[(List[
-        Option[HttpSlot]], List[Option[PromotedSlot]], List[RefusalSlot], List[Task[()]])], 0u64)?,
-        int.checked_mul(cfg.refuse_max, int.checked_add(charge.task(bytes[()], 8256u64)?,
-        charge.channel(bytes[RefusalJob], 1u64)?)?)?, int.checked_mul(conns, conn)?] {
+        bytes[ConnectionSignal], cfg.inbox_cap)?, charge.channel(bytes[ChildSlot],
+        order.max(1u64, int.checked_add(conns, promoted)?))?, charge.latest()?, charge.counted(
+        bytes[Option[u64]])?, charge.task(bytes[()], 64u64)?, charge.seq(bytes[Option[HttpSlot]],
+        conns)?, charge.seq(retirement_slot, conns)?, charge.seq(bytes[Option[PromotedSlot]],
+        promoted)?, charge.seq(bytes[RefusalSlot], cfg.refuse_max)?, charge.seq(bytes[Task[()]],
+        listeners)?, int.checked_mul(listeners, charge.task(bytes[()], 64u64)?)?, charge.block(
+        bytes[(List[Option[HttpSlot]], List[Option[PromotedSlot]], List[RefusalSlot], List[Task[
+        ()]])], 0u64)?, int.checked_mul(cfg.refuse_max, int.checked_add(
+        charge.task(bytes[()], 8256u64)?, charge.channel(bytes[RefusalJob], 1u64)?)?)?,
+        int.checked_mul(conns, conn)?] {
         total = int.checked_add(total, term)?
     }
     if let Some(n) = stream_group {
         if streams != 0 {
             let group = int.checked_add(charge.task(bytes[()], n)?, complete)?
             let survivors = int.checked_add(cfg.handler_bytes, stream_context)?
-            total = int.checked_add(total, int.checked_mul(streams, int.checked_add(group,
-                survivors)?)?)?
+            total = int.checked_add(total,
+                int.checked_mul(streams, int.checked_add(group, survivors)?)?)?
         }
     }
     if let Some(n) = upgrade_limit {
@@ -2455,7 +2455,7 @@ pub fn supervisor_bytes(cfg: Config, router_size: u64, retirement_slot: u64, lis
             let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
             let mut upgraded_bytes = int.checked_add(charge.task(bytes[()], upgrade.owner_bytes(
                 n))?, complete)?
-            for term in[charge.round(input)?, charge.round(cfg.out_cap)?, charge.round(
+            for term in [charge.round(input)?, charge.round(cfg.out_cap)?, charge.round(
                 cfg.state_max)?, upgrade_retained] {
                 upgraded_bytes = int.checked_add(upgraded_bytes, term)?
             }
@@ -2470,8 +2470,8 @@ fn valid_config(cfg: Config) -> bool noalloc {
         cfg.inbox_cap > 0
     let valid_stream = cfg.streams_max == 0 || cfg.heartbeat_ms > 0
     // Check arithmetic room here. Storage and tasks still use checked Capacity.
-    let input_size = int.saturating_add(cfg.head_max, int.saturating_add(cfg.pipeline_max,
-        cfg.body_inline))
+    let input_size = int.saturating_add(cfg.head_max,
+        int.saturating_add(cfg.pipeline_max, cfg.body_inline))
     let with_output = int.saturating_add(input_size, cfg.out_cap)
     let total = int.saturating_add(with_output, cfg.handler_bytes)
     valid_head && valid_stream && total <= 18446744073709551615 - 32768 && cfg.state_max <=
@@ -2617,14 +2617,14 @@ fn promote_stream[Q: send, R: send](mut group: ServerTasks, tasks: Tasks, report
     }
     let reserve = stream.reservation(transfer.offer, transfer.out_cap)
     let control: Option[StreamControl] = if let Some(_) = signal {
-        Some(StreamControl(inbox: channel.sender(tx), slot: vacant, generation, stop: share_signal(
-            signal)))
+        Some(StreamControl(inbox: channel.sender(tx), slot: vacant, generation,
+            stop: share_signal(signal)))
     } else {
         None
     }
-    let job = StreamJob(reports: channel.sender(reports), index, work: stream.Transport(
-        transport: take transfer, tasks, control: take control), completion: take completion,
-        state: take context, drive_managed: hooks.drive)
+    let job = StreamJob(reports: channel.sender(reports), index,
+        work: stream.Transport(transport: take transfer, tasks, control: take control),
+        completion: take completion, state: take context, drive_managed: hooks.drive)
     let run: fn(take StreamJob[Q]) waits = streaming
     match task.try_spawn(tasks, bytes reserve, take job, run) {
         Ok(take child) => {
@@ -2994,8 +2994,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     let promoted_slots = int.saturating_add(upgrade_slots, stream_slots)
     let mut slots: List[Option[HttpSlot]] = list.with_capacity(http_slots)
     let mut promoted: List[Option[PromotedSlot]] = list.with_capacity(promoted_slots)
-    let (done_tx, done_rx): (Sender[ChildSlot], Receiver[ChildSlot]) = channel.new(order.max(
-        int.saturating_add(http_slots, promoted_slots), 1))
+    let (done_tx, done_rx): (Sender[ChildSlot], Receiver[ChildSlot]) = channel.new(
+        order.max(int.saturating_add(http_slots, promoted_slots), 1))
     for _ in 0u64 .. http_slots {
         let _ = list.push(mut slots, None)
     }
