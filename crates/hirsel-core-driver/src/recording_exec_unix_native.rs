@@ -7,6 +7,9 @@ fn build_copy_filter(image: &Path) {
         r#"#include <stdio.h>
 #include <errno.h>
 #include <signal.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -61,6 +64,18 @@ int main(int argc, char **argv) {
         while (getpgid((pid_t)pid) >= 0) usleep(1000);
         return errno == ESRCH ? 0 : 5;
     }
+    int tty = open("/dev/tty", O_RDWR | O_NOCTTY);
+    if (getpid() != getpgrp() || getsid(0) != getpid() || getsid(getppid()) == getsid(0)) return 18;
+    if (isatty(0)) {
+        struct winsize size;
+        if (tty < 0 || !isatty(1) || !isatty(2) || tcgetpgrp(tty) != getpid()) return 19;
+        if (ioctl(tty, TIOCGWINSZ, &size) || size.ws_col != 300 || size.ws_row != 70) return 20;
+        if (write(2, "T", 1) != 1 || getchar() == EOF) return 21;
+        if (ioctl(tty, TIOCGWINSZ, &size) || size.ws_col != 132 || size.ws_row != 43) return 22;
+        close(tty);
+        return 42;
+    }
+    if (tty >= 0) return 23;
     int c;
     while ((c = getchar()) != EOF) {
         if (putchar(c) == EOF) return 1;
@@ -102,7 +117,7 @@ fn exec_unix_recording_replays_without_host_resources() {
     std::fs::write(
         &policy,
         format!(
-            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"hold\")], [Lit(\"reaped\")], [Lit(\"group\")], [Lit(\"drain\")], [Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})]))])",
+            "exec_v1.Policy(profiles: [(\"cat\", Profile(image: {:?}, sha256: \"{pin}\", argv0: \"cat\", args: [{empty_forms}[Lit(\"hold\")], [Lit(\"reaped\")], [Lit(\"group\")], [Lit(\"drain\")], [Lit(\"{unused_arg}\")]], env: [], dirs: [(\"work\", {:?})], terminal: true))])",
             image.to_str().unwrap(),
             work.to_str().unwrap(),
         ),
@@ -181,10 +196,7 @@ fn exec_unix_recording_replays_without_host_resources() {
             )
         })
         .count();
-    assert_eq!(
-        spawns, 6,
-        "only the permitted stream launches reach the tape"
-    );
+    assert_eq!(spawns, 7, "six Streams and one Terminal reach the tape");
     use hirsel_core_ids::host_op::{CLOSE, EXEC_SIGNAL, EXEC_WAIT, SLEEP_UNTIL};
     use hirsel_tape_format::{Args, Frame, OK, TIMED_OUT};
     let controls: Vec<_> = frames
@@ -202,8 +214,8 @@ fn exec_unix_recording_replays_without_host_resources() {
         matches!(controls.as_slice(), [
             (EXEC_WAIT, a), (EXEC_SIGNAL, b), (EXEC_SIGNAL, c), (EXEC_WAIT, d), (EXEC_WAIT, _),
             (EXEC_WAIT, e), (EXEC_SIGNAL, f), (EXEC_WAIT, g), (SLEEP_UNTIL, _),
-            (EXEC_SIGNAL, h), (EXEC_WAIT, i)
-        ] if a == b && c == d && a != c && e == f && e == g && e == h && e != i),
+            (EXEC_SIGNAL, h), (EXEC_WAIT, i), (EXEC_WAIT, t), (EXEC_SIGNAL, u)
+        ] if a == b && c == d && a != c && e == f && e == g && e == h && e != i && t == u && t != i),
         "{controls:?}"
     );
     let (_, sweep_proc) = controls[5];

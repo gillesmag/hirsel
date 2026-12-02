@@ -30,14 +30,28 @@ pub struct Binding {
 pub struct Operations {
     #[cfg(target_os = "macos")]
     pub(crate) supervisor: fn() -> !,
+    #[cfg(target_os = "macos")]
+    pub(crate) terminal: fn() -> !,
     pub(crate) load: unsafe fn(&OsConfig, &[&[u8]], bool, bool) -> Result<Launch, StartupError>,
 }
 
 impl Operations {
     pub(crate) fn enter_supervisor<'a>(&self, _args: impl Iterator<Item = &'a [u8]>) {
         #[cfg(target_os = "macos")]
-        if _args.eq([crate::host::exec_custody::ARG.to_bytes()]) {
-            (self.supervisor)();
+        {
+            let mut args = _args;
+            match args.next() {
+                Some(first) if first == crate::host::exec_trampoline::ARG.to_bytes() => {
+                    (self.terminal)()
+                }
+                Some(first)
+                    if first == crate::host::exec_custody::ARG.to_bytes()
+                        && args.next().is_none() =>
+                {
+                    (self.supervisor)()
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -47,6 +61,8 @@ pub static hirsel_core_os_exec_ops: Operations = Operations {
     load,
     #[cfg(target_os = "macos")]
     supervisor: crate::host::exec_custody::enter,
+    #[cfg(target_os = "macos")]
+    terminal: crate::host::exec_trampoline::enter,
 };
 
 pub(crate) struct Launch {

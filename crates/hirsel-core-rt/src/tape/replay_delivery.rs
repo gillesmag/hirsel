@@ -95,7 +95,7 @@ pub(super) unsafe fn replay_out(
         });
     }
     let mut spawn_pipes = [0; 3];
-    if matches!(op, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL) {
+    if matches!(op, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
         if op != EXEC_SPAWN
             && live
                 .typed_resources
@@ -144,7 +144,7 @@ pub(super) unsafe fn replay_out(
         OK => {}
         ERROR if out.error.0 != 0 => {}
         ABORTED | TIMED_OUT => {
-            if matches!(op, EXEC_WAIT | EXEC_SIGNAL) {
+            if matches!(op, EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
                 o.error.tag = if out.status == ABORTED { 3 } else { 2 };
             } else if waiting_io(op) {
                 o.error.tag = if out.status == ABORTED { 7 } else { 6 };
@@ -239,7 +239,7 @@ pub(super) unsafe fn replay_out(
             call.pipes[i] = (pipe << 2) | u64::from(part);
         }
     }
-    if matches!(op, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL) {
+    if matches!(op, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
         return Ok(o);
     }
     if unix_reply == Some(UnixReply::Packet) {

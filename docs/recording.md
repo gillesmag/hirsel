@@ -156,7 +156,7 @@ error. The header's grant snapshot records a `Resolve` rule with direction byte 
 
 **Child processes and Unix sockets.** An `Exec` grant is recorded in the grant
 snapshot with each profile's name, image digest, `argv0`, argument forms, environment keys
-each marked fixed or caller-settable, and cwd labels. A `Unix` rule is recorded with its
+each marked fixed or caller-settable, and cwd labels followed by a terminal permission byte (0 or 1). A `Unix` rule is recorded with its
 direction, root label and path. The provider metadata holds no host root mapping, image path,
 fixed value, native process ID or descriptor number. Logical labels, `argv0`, argument
 literals, the caller's bytes and delivered payloads follow the ordinary rules, and any of
@@ -164,7 +164,8 @@ them may contain such values.
 
 | operation | at issue (checked on replay) | at delivery (supplied on replay) |
 |---|---|---|
-| `SPAWN` | Exec ordinal; one canonical argument: program, cwd label and path, each with a `u32` length; the argument count and each argument with its length; the environment count and each key and value with lengths, sorted by key; the three stdio modes, one byte each | the new `Proc` ordinal and one ordinal per piped stream, or the error, including `Denied` for a cwd that did not resolve |
+| `RESIZE` | Proc ordinal and little-endian `u16` columns and rows | unit or the Exec error |
+| `SPAWN` | Exec ordinal; one canonical argument: program, cwd label and path, each with a `u32` length; the argument count and each argument with its length; the environment count and each key and value with lengths, sorted by key; the I/O tag followed by three stream bytes (tag 0) or little-endian `u16` columns and rows (tag 1) | the new `Proc` ordinal and three slots for stdin, stdout and stderr. Each requested half receives the next ordinal. Other slots contain zero. Terminal requests stdin and stdout. Failure delivers the error, including `Denied` for a cwd that did not resolve |
 | `WAIT` | `Proc` ordinal; `until` | the termination (`Exited` code or `Signalled` number), or the error |
 | `SIGNAL` | `Proc` ordinal; the signal | the outcome |
 | `RECV_BOUNDED`, `SEND_PAIR` on a pipe half | as for a socket | as for a socket |
@@ -1339,7 +1340,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 24 (`u16`, `0x0018`) and holds the
+root's header block payload starts with the format word 25 (`u16`, `0x0019`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1664,7 +1665,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-18 00                      format version
+19 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1675,7 +1676,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-96 3c 3c ba 6c 7a 87 9a    check
+a6 4c 2f 22 37 bd bb da    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:

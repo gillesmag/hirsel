@@ -20,3 +20,8 @@ pub fn wait(mut child: Proc, until: Until) -> Result[Termination, ExecError] wai
 pub fn kill(mut child: Proc) -> Result[(), ExecError] waits {
     exec.signal(mut child, SigKill)
 }
+
+/// Sets the size of the child's terminal while either half is open.
+pub fn resize(mut child: Proc, size: TermSize) -> Result[(), ExecError] waits {
+    exec.resize(mut child, size)
+}

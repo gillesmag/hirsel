@@ -35,7 +35,7 @@ struct State {
     next: u64,
     procs: HashMap<u64, Entry>,
     outbound: VecDeque<Outbound>,
-    spawning: Option<u64>,
+    spawning: Option<(u64, [bool; 3])>,
     reply: Option<Reply>,
     lost: bool,
 }
@@ -54,7 +54,13 @@ struct Shared {
 impl Shared {
     fn spawn_reply(&self, id: u64, reply: Reply) -> io::Result<()> {
         let mut state = self.state.lock().unwrap();
-        if state.spawning != Some(id) || state.reply.is_some() {
+        let Some((pending, expected)) = state.spawning else {
+            return Err(io::Error::from_raw_os_error(libc::EPROTO));
+        };
+        if pending != id
+            || state.reply.is_some()
+            || matches!(&reply, Reply::Spawned(fds) if fds.each_ref().map(Option::is_some) != expected)
+        {
             return Err(io::Error::from_raw_os_error(libc::EPROTO));
         }
         state.reply = Some(reply);
@@ -194,12 +200,8 @@ impl Helper {
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EOVERFLOW))?;
             state.next
         };
-        let piped = input
-            .piped
-            .iter()
-            .enumerate()
-            .fold(0u8, |mask, (at, &on)| mask | u8::from(on) << at);
-        let mut frame = Frame::new(wire::SPAWN).u64(id).u8(piped);
+        let [mode, b, c] = input.io.words();
+        let mut frame = Frame::new(wire::SPAWN).u64(id).u8(mode as u8).u64(b).u64(c);
         frame = match input.pin {
             Some(pin) => frame.u8(1).bytes(&pin.encode()),
             None => frame.u8(0),
@@ -224,7 +226,11 @@ impl Helper {
         if state.lost {
             return Err(io::Error::from_raw_os_error(libc::EIO).into());
         }
-        state.spawning = Some(id);
+        let expected = match input.io {
+            hirsel_core_net::exec::ChildIo::Terminal { .. } => [true, false, false],
+            hirsel_core_net::exec::ChildIo::Streams(pipes) => pipes,
+        };
+        state.spawning = Some((id, expected));
         state.procs.insert(id, entry);
         state.outbound.push_back(Outbound::Spawn(frame, input.cwd));
         self.writer.as_ref().unwrap().thread().unpark();
@@ -279,7 +285,7 @@ fn verdict(inbox: &mut Inbox) -> Result<(), String> {
     let want = wire::identity();
     match inbox.next() {
         Ok(Some((wire::READY, fields))) => match Fields(&fields).bytes() {
-            Ok(got) if got == want.as_bytes() => Ok(()),
+            Ok(got) if got == want.as_bytes() && inbox.expect_fds(0).is_ok() => Ok(()),
             got => Err(format!(
                 "ExecHelper(version: got {}, want {want})",
                 String::from_utf8_lossy(got.unwrap_or_default())
@@ -356,10 +362,17 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: Opt
 
 fn route(shared: &Shared, inbox: &mut Inbox, (tag, bytes): (u8, Vec<u8>)) -> io::Result<()> {
     let mut fields = Fields(&bytes);
+    if tag != wire::SPAWNED {
+        inbox.expect_fds(0)?;
+    }
     match tag {
         wire::SPAWNED => {
             let id = fields.u64()?;
             let mask = fields.u8()?;
+            if mask > 7 || !fields.0.is_empty() {
+                return Err(io::Error::from_raw_os_error(libc::EPROTO));
+            }
+            inbox.expect_fds(mask.count_ones() as usize)?;
             let mut pipes: Pipes = [None, None, None];
             for (at, pipe) in pipes.iter_mut().enumerate() {
                 if mask & (1 << at) != 0 {

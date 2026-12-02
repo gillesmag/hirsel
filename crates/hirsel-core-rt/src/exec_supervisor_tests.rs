@@ -150,7 +150,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
                 CString::new("A=fixed").unwrap(),
                 CString::new("Z=caller").unwrap(),
             ],
-            piped,
+            io: hirsel_core_net::exec::ChildIo::Streams(piped),
         }
     };
 
@@ -289,6 +289,15 @@ fn exec_supervisor_law(image: &std::path::Path) {
             .unwrap();
         assert_eq!(wait(&mut child.process), Termination::Exited(0));
     }
+    let mut terminal = make("terminal", [false; 3]);
+    terminal.io = hirsel_core_net::exec::ChildIo::Terminal {
+        cols: 300,
+        rows: 70,
+    };
+    let mut child = supervisor.spawn(terminal).unwrap();
+    assert_eq!(wait(&mut child.process), Termination::Exited(0));
+    assert_eq!(foreground(), caller_group);
+    drop(child);
     let mut boundary = supervisor.spawn(make("other-group", [true; 3])).unwrap();
     let mut stdout = File::from(boundary.stdout.take().unwrap());
     let mut stderr = File::from(boundary.stderr.take().unwrap());

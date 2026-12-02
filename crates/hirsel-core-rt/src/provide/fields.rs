@@ -98,3 +98,58 @@ pub(super) unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) 
         }
     }
 }
+
+impl Port {
+    /// Encode the operation on a served Exec or one of its live handles.
+    pub(super) fn exec_words(&self, request: &Request) -> Option<[u64; 11]> {
+        let mut words = [0; 11];
+        let b = request.buffer;
+        match request.operation {
+            EXEC_SPAWN => {
+                // SAFETY: the spawn adapter exclusively lends the typed call.
+                let call =
+                    unsafe { &mut (*request.path.cast_mut().cast::<Call<SpawnCall>>()).data };
+                let launch = &call.launch;
+                call.served_payloads = launch.served_payloads();
+                words[..6].copy_from_slice(&[
+                    exec::SPAWN,
+                    launch.program.len() as u64,
+                    call.served_payloads[0].len() as u64,
+                    call.served_payloads[1].len() as u64,
+                    launch.dir.len() as u64,
+                    launch.path.len() as u64,
+                ]);
+                words[6..9].copy_from_slice(&launch.io.words());
+            }
+            EXEC_RESIZE => {
+                let id = self.socket(request.handle, Kind::Proc)?;
+                let [cols, rows] = unsafe { (*request.path.cast::<Call<ProcCall>>()).data.size };
+                words[..4].copy_from_slice(&[exec::RESIZE, id, cols.into(), rows.into()]);
+            }
+            EXEC_WAIT | EXEC_SIGNAL => {
+                let id = self.socket(request.handle, Kind::Proc)?;
+                let op = if request.operation == EXEC_WAIT {
+                    exec::AWAIT
+                } else {
+                    exec::SIGNAL
+                };
+                words[..3].copy_from_slice(&[op, id, u64::from(request.mode)]);
+            }
+            RECV_BOUNDED | SEND_PAIR => {
+                // SAFETY: the pipe I/O adapter pins its request and any tail.
+                let net = unsafe { &*request.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
+                if request.operation == RECV_BOUNDED {
+                    let id = self.socket(request.handle, Kind::PipeRead)?;
+                    let room = b.capacity.saturating_sub(b.len) as u64;
+                    words[..4].copy_from_slice(&[exec::RECV, id, room, net.max_receive]);
+                } else {
+                    let id = self.socket(request.handle, Kind::PipeWrite)?;
+                    let tail = unsafe { (*net.send_tail).len };
+                    words[..4].copy_from_slice(&[exec::SEND, id, b.len as u64, tail as u64]);
+                }
+            }
+            _ => return None,
+        }
+        Some(words)
+    }
+}

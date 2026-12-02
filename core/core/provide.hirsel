@@ -158,8 +158,8 @@ fn addr(family: u64, hi: u64, lo: u64, port: u64) -> Addr noalloc {
         V4(int.truncate(lo >> 24), int.truncate(lo >> 16), int.truncate(lo >> 8), int.truncate(lo))
     } else {
         V6(int.truncate(hi >> 48), int.truncate(hi >> 32), int.truncate(hi >> 16), int.truncate(hi),
-            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16), int.truncate(
-            lo))
+            int.truncate(lo >> 48), int.truncate(lo >> 32), int.truncate(lo >> 16),
+            int.truncate(lo))
     }
     Addr(ip: ip, port: int.truncate(port))
 }
@@ -231,9 +231,9 @@ pub fn net_op(c: Call[NetOp]) -> NetOp noalloc {
         } else {
             Quic
         }
-        UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)), slot_bytes: int.truncate(
-            word(c, 6)), recv_bytes: int.truncate(word(c, 7)), send_bytes: int.truncate(word(c, 8)),
-            members: int.truncate(word(c, 9)), steer: steer)
+        UdpBind(addr: addr(a, b, d, e), slots: int.truncate(word(c, 5)),
+            slot_bytes: int.truncate(word(c, 6)), recv_bytes: int.truncate(word(c, 7)),
+            send_bytes: int.truncate(word(c, 8)), members: int.truncate(word(c, 9)), steer: steer)
     } else if t == 23 {
         UdpRecv(socket: a, room: b, entries: d)
     } else if t == 24 {
@@ -266,8 +266,12 @@ pub fn exec_op(c: Call[ExecOp]) -> ExecOp noalloc {
     let a = word(c, 1)
     let b = word(c, 2)
     if t == 0 {
-        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), io: Streams(
-            stdin: stdio(word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8))))
+        let io: ChildIo = if word(c, 6) == 2 {
+            Terminal(size: TermSize(cols: int.truncate(word(c, 7)), rows: int.truncate(word(c, 8))))
+        } else {
+            Streams(stdin: stdio(word(c, 6)), stdout: stdio(word(c, 7)), stderr: stdio(word(c, 8)))
+        }
+        Spawn(program: a, args: b, env: word(c, 3), dir: word(c, 4), path: word(c, 5), io: take io)
     } else if t == 1 {
         Await(proc: a)
     } else if t == 2 {
@@ -283,8 +287,11 @@ pub fn exec_op(c: Call[ExecOp]) -> ExecOp noalloc {
         Recv(pipe: a, room: b, max: word(c, 3))
     } else if t == 4 {
         Send(pipe: a, prefix: b, tail: word(c, 3))
-    } else {
+    } else if t == 5 {
         Released(id: a, part: part(b))
+    } else {
+        assert(t == 6)
+        Resize(proc: a, size: TermSize(cols: int.truncate(b), rows: int.truncate(word(c, 3))))
     }
 }
 

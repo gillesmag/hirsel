@@ -86,6 +86,7 @@ macro_rules! native_imports {
             hirsel_core_env_name Provider,
             hirsel_core_env_narrow Provider,
             hirsel_core_exec_narrow Exec,
+            hirsel_core_exec_resize Exec,
             hirsel_core_exec_signal Exec,
             hirsel_core_exec_spawn Exec,
             hirsel_core_exec_wait Exec,

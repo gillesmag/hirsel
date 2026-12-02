@@ -12,6 +12,8 @@ pub use serve::main;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+pub(crate) use wire::pair;
 
 /// Who owns an Exec grant's children.
 #[derive(Clone)]

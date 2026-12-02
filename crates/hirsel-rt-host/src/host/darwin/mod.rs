@@ -3,6 +3,8 @@
 pub mod exec;
 #[cfg(target_os = "macos")]
 pub(crate) mod exec_custody;
+#[cfg(target_os = "macos")]
+pub(crate) mod exec_trampoline;
 pub mod file;
 pub mod path;
 #[cfg(feature = "prof")]

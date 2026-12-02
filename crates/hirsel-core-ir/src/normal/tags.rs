@@ -722,6 +722,7 @@ tags!(HostOp {
     231 => TlsResumptionMaster,
     232 => SharedAddCredit,
     233 => SharedCredit,
+    234 => ExecResize,
 });
 
 tags!(RaiseCause {

@@ -769,10 +769,11 @@ fn embedded_exec_laws() {
     let helper = installed.exec_helper(target).unwrap();
     let policy = work.join("exec.hcfg");
     let profile = |name: &str, image: &str, args: &str| {
+        let terminal = name == "worker";
         let digest = passed(Command::new("sha256sum").arg(image));
         let digest = String::from_utf8(digest).unwrap();
         format!(
-            "({name:?}, Profile(image: {image:?}, sha256: {:?}, argv0: {name:?}, args: [{args}], env: [], dirs: [(\"work\", {:?})]))",
+            "({name:?}, Profile(image: {image:?}, sha256: {:?}, argv0: {name:?}, args: [{args}], env: [], dirs: [(\"work\", {:?})], terminal: {terminal}))",
             digest.split_whitespace().next().unwrap(),
             path(work),
         )
@@ -838,6 +839,7 @@ fn embedded_exec_laws() {
         (&helper, "pipe", granted_returned(1)),
         (&helper, "state", granted_returned(2)),
         (&helper, "group", granted_returned(3)),
+        (&helper, "terminal", granted_returned(4)),
         (&helper, "death", b"ExecSupervisor".to_vec()),
         (
             &missing,

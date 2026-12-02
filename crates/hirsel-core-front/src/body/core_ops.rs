@@ -1846,15 +1846,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }];
         match op {
             HostOp::ExecSpawn => {
-                for value in &vals[1..6] {
+                for value in &vals[1..] {
                     args.push((*value)?);
                 }
-                for (index, &value) in vals.iter().enumerate().skip(6) {
-                    let ty = self.p.fns[function].params[index].ty;
-                    let (_, stream) = self.runtime_place(ty, value, n)?;
-                    args.push(self.exec_tag(stream, n));
-                }
             }
+            HostOp::ExecResize => args.extend([vals[1]?, vals[2]?]),
             HostOp::ExecWait => args.extend(self.net_until(operand_ty, vals[1]?, n)?),
             HostOp::ExecSignal => {
                 let (_, signal) = self.runtime_place(operand_ty, vals[1], n)?;
@@ -1876,7 +1872,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ok,
             n,
             |cx, to, ty| {
-                if op != HostOp::ExecSignal
+                if !matches!(op, HostOp::ExecSignal | HostOp::ExecResize)
                     && let Some(at) =
                         cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
                 {
@@ -2141,7 +2137,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         if matches!(
             op,
-            HostOp::ExecSpawn | HostOp::ExecWait | HostOp::ExecSignal
+            HostOp::ExecSpawn | HostOp::ExecWait | HostOp::ExecSignal | HostOp::ExecResize
         ) {
             return self.runtime_exec(op, f, vals, result, n);
         }

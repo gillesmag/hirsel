@@ -86,6 +86,7 @@ pub enum HostOp {
     ExecSpawn = hirsel_core_ids::host_op::EXEC_SPAWN as isize,
     ExecWait = hirsel_core_ids::host_op::EXEC_WAIT as isize,
     ExecSignal = hirsel_core_ids::host_op::EXEC_SIGNAL as isize,
+    ExecResize = hirsel_core_ids::host_op::EXEC_RESIZE as isize,
     CallPayload = hirsel_core_ids::host_op::CALL_PAYLOAD as isize,
     PortReply = hirsel_core_ids::host_op::PORT_REPLY as isize,
     ProvideDir = hirsel_core_ids::host_op::PROVIDE_DIR as isize,
@@ -482,6 +483,7 @@ impl HostOp {
         HostOp::ExecSpawn,
         HostOp::ExecWait,
         HostOp::ExecSignal,
+        HostOp::ExecResize,
         HostOp::CallPayload,
         HostOp::CallPayloadPrefix,
         HostOp::PortReply,
@@ -504,6 +506,7 @@ impl HostOp {
     pub(super) fn operand_signature(self) -> (Vec<super::Param>, Vec<super::Ty>) {
         use super::{Param::Value as V, Scalar, Ty};
         let (u8_, u64_, p) = (Ty::Scalar(Scalar::U8), Ty::Scalar(Scalar::U64), Ty::Ptr);
+        let u16_ = Ty::Scalar(Scalar::U16);
         let op = self;
         let outcome = vec![u64_, u8_, Ty::Scalar(Scalar::U32), u64_];
         // `TlsConnect`'s outcome words, then its 32-byte peer digest.
@@ -523,7 +526,7 @@ impl HostOp {
                     V(u8_),
                     V(u64_),
                     V(u64_),
-                    V(Ty::Scalar(Scalar::U16)),
+                    V(u16_),
                     V(u8_),
                     V(u64_),
                     V(u64_),
@@ -565,10 +568,7 @@ impl HostOp {
                 vec![V(u64_), V(Ty::Scalar(Scalar::U32)), V(p), V(p)],
                 outcome,
             ),
-            HostOp::UnixListen => (
-                vec![V(u64_), V(p), V(p), V(Ty::Scalar(Scalar::U16))],
-                outcome,
-            ),
+            HostOp::UnixListen => (vec![V(u64_), V(p), V(p), V(u16_)], outcome),
             HostOp::UnixAccept | HostOp::RecvReady | HostOp::ExecWait => {
                 (vec![V(u64_), V(u8_), V(u64_), V(u64_)], outcome)
             }
@@ -591,8 +591,8 @@ impl HostOp {
                     V(u64_),
                     V(u8_),
                     V(u8_),
-                    V(Ty::Scalar(Scalar::U16)),
-                    V(Ty::Scalar(Scalar::U16)),
+                    V(u16_),
+                    V(u16_),
                 ],
                 outcome,
             ),
@@ -725,17 +725,7 @@ impl HostOp {
                 args.extend([V(p), V(p), V(p)]);
                 (args, outcome)
             }
-            HostOp::NetNarrowTls => (
-                vec![
-                    V(u64_),
-                    V(p),
-                    V(Ty::Scalar(Scalar::U16)),
-                    V(Ty::Scalar(Scalar::U16)),
-                    V(u8_),
-                    V(p),
-                ],
-                outcome,
-            ),
+            HostOp::NetNarrowTls => (vec![V(u64_), V(p), V(u16_), V(u16_), V(u8_), V(p)], outcome),
             HostOp::DatagramOpen
             | HostOp::NetSplit
             | HostOp::EnvLen
@@ -755,6 +745,7 @@ impl HostOp {
             | HostOp::StdoutSize
             | HostOp::StderrSize => (vec![V(u64_)], outcome),
             HostOp::ExecSignal => (vec![V(u64_), V(u8_)], outcome),
+            HostOp::ExecResize => (vec![V(u64_), V(u16_), V(u16_)], outcome),
             HostOp::CallWord
             | HostOp::CallSecret
             | HostOp::NetJoin
@@ -810,16 +801,7 @@ impl HostOp {
                 (vec![V(u64_), V(u64_), V(p), V(p)], outcome)
             }
             HostOp::ScheduleDtls12 => (
-                vec![
-                    V(u64_),
-                    V(u64_),
-                    V(Ty::Scalar(Scalar::U16)),
-                    V(u64_),
-                    V(p),
-                    V(p),
-                    V(p),
-                    V(p),
-                ],
+                vec![V(u64_), V(u64_), V(u16_), V(u64_), V(p), V(p), V(p), V(p)],
                 outcome,
             ),
             HostOp::ScheduleSealer => (vec![V(u64_), V(u64_), V(u64_), V(u64_)], outcome),
@@ -880,8 +862,8 @@ impl HostOp {
                         V(p),
                         V(p),
                         V(u8_),
-                        V(u8_),
-                        V(u8_),
+                        V(u16_),
+                        V(u16_),
                     ],
                     results,
                 )

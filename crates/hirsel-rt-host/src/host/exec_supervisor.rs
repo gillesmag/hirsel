@@ -22,7 +22,7 @@ pub struct SpawnInput {
     pub cwd: OwnedFd,
     pub argv: Vec<CString>,
     pub envp: Vec<CString>,
-    pub piped: [bool; 3],
+    pub io: hirsel_core_net::exec::ChildIo,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +56,7 @@ pub enum SetupStep {
     Close,
     Signals,
     Exec,
+    Terminal,
     #[cfg(feature = "unit-check")]
     Watch,
 }
@@ -95,6 +96,8 @@ pub struct Spawned {
 }
 
 pub(crate) struct Birth {
+    #[cfg(target_os = "macos")]
+    pub(crate) setup: Result<(), SpawnError>,
     pub(crate) identity: Identity,
     pub(crate) pipes: [Option<OwnedFd>; 3],
     #[cfg(target_os = "linux")]
@@ -549,7 +552,7 @@ impl Shared {
                     },
                 );
         #[cfg(target_os = "macos")]
-        let watch = watch.map_err(SpawnError::from);
+        let watch = birth.setup.and_then(|()| watch.map_err(SpawnError::from));
         #[cfg(feature = "unit-check")]
         let watch = watch.and_then(|hint| match failure {
             Some(SetupStep::Watch) => Err(SpawnError {

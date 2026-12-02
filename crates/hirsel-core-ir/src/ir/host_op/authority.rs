@@ -125,6 +125,7 @@ impl HostOp {
             Self::ExecSpawn
             | Self::ExecWait
             | Self::ExecSignal
+            | Self::ExecResize
             | Self::ExecNarrow
             | Self::ProvideExec => &[GrantKind::Exec],
             Self::SecretSeal

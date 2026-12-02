@@ -168,6 +168,7 @@ pub type ExecOp =
     | Signal(proc: u64, signal: Signal)
     | Recv(pipe: u64, room: u64, max: u64)
     | Send(pipe: u64, prefix: u64, tail: u64)
+    | Resize(proc: u64, size: TermSize)
     | Released(id: u64, part: Part)
 
 pub type ExecReply =

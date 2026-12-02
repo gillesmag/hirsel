@@ -47,7 +47,7 @@ impl Platform {
             })?;
         }
         let (reader, writer) = pipe()?;
-        let mut streams = Streams::new(input.piped)?;
+        let mut streams = Streams::new(input.io)?;
         let argv = pointers(&input.argv)?;
         let envp = pointers(&input.envp)?;
         let fds = [
@@ -72,7 +72,17 @@ impl Platform {
         if pid == 0 {
             // SAFETY: fork-like clone child, with private fds, pinned C strings
             // and pointer tables, and signals blocked until dispositions reset.
-            unsafe { execute(fds, run, program, argv.as_ptr(), envp.as_ptr(), failure) }
+            unsafe {
+                execute(
+                    fds,
+                    run,
+                    program,
+                    argv.as_ptr(),
+                    envp.as_ptr(),
+                    matches!(input.io, hirsel_core_net::exec::ChildIo::Terminal { .. }),
+                    failure,
+                )
+            }
         }
         check(pid)?;
         // SAFETY: CLONE_PIDFD transfers a fresh descriptor to the parent.
@@ -299,7 +309,17 @@ struct Streams {
 }
 
 impl Streams {
-    fn new([stdin, stdout, stderr]: [bool; 3]) -> io::Result<Self> {
+    fn new(io: hirsel_core_net::exec::ChildIo) -> io::Result<Self> {
+        let [stdin, stdout, stderr] = match io {
+            hirsel_core_net::exec::ChildIo::Streams(pipes) => pipes,
+            hirsel_core_net::exec::ChildIo::Terminal { cols, rows } => {
+                let (master, slave) = crate::host::pty::open(cols, rows)?;
+                return Ok(Self {
+                    child: [slave.try_clone()?, slave.try_clone()?, slave],
+                    parent: [Some(master), None, None],
+                });
+            }
+        };
         let (input, input_parent) = Self::one(stdin, false)?;
         let (output, output_parent) = Self::one(stdout, true)?;
         let (error, error_parent) = Self::one(stderr, true)?;
@@ -366,6 +386,7 @@ pub(crate) fn read_report(reader: OwnedFd) -> io::Result<Option<SpawnError>> {
         3 => SetupStep::Close,
         4 => SetupStep::Signals,
         5 => SetupStep::Exec,
+        6 => SetupStep::Terminal,
         _ => return Err(io::Error::from_raw_os_error(libc::EIO)),
     };
     Ok(Some(SpawnError {

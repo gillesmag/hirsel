@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -19,6 +21,14 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "session")) {
         return !(getpid() == getpgrp() && getpid() == getsid(0) &&
             getsid(0) != getsid(getppid()) && open("/dev/tty", O_RDONLY | O_NOCTTY) < 0 && errno == ENXIO);
+    }
+    if (argc == 2 && !strcmp(argv[1], "terminal")) {
+        int fd = open("/dev/tty", O_RDWR | O_NOCTTY);
+        struct winsize size;
+        return !(fd >= 0 && getpid() == getpgrp() && getpid() == getsid(0) &&
+            getsid(0) != getsid(getppid()) && tcgetpgrp(fd) == getpid() &&
+            isatty(0) && isatty(1) && isatty(2) && !ioctl(fd, TIOCGWINSZ, &size) &&
+            size.ws_col == 300 && size.ws_row == 70);
     }
     if (argc == 2 && !strcmp(argv[1], "echo")) {
         char c;

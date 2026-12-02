@@ -220,6 +220,7 @@ impl FunctionEmitter<'_> {
             | HostOp::ExecSpawn
             | HostOp::ExecWait
             | HostOp::ExecSignal
+            | HostOp::ExecResize
             | HostOp::NetSplit
             | HostOp::SharedReceive
             | HostOp::SharedAdd

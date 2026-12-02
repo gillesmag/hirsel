@@ -4,7 +4,7 @@ A program starts a native process only through an `Exec` capability. An `Exec` g
 **launch profiles** that the operator approved when starting the run. Each profile pins an
 executable image by its digest and lists the argument forms, environment and working
 directories a child may receive. The program supplies literal argument bytes and owns the
-child through a `Proc` handle, with optional pipes on the child's standard streams.
+child through a `Proc` handle, with pipes or a controlling terminal.
 
 The rules are EXEC-1 to EXEC-8. The core declarations and source example are checked.
 The laws describe the required runtime behavior.
@@ -297,7 +297,7 @@ provider errors return `Failed(error)`. The result uses the same owning
 **Before issue.** `exec.spawn` first makes the checks that the logical grant and the
 caller's data decide on their own. Each that fails gives `Denied` with no host effect:
 
-- `program` names a profile of `e`;
+- `program` names a profile of `e` and that profile permits the requested I/O;
 - `args` matches one of its forms, and no argument holds a NUL;
 - every `env` key is one the profile marks caller-settable, and no key appears twice;
 - no value holds a NUL;
@@ -326,7 +326,7 @@ The child receives exactly:
 - **envp** the profile's fixed values and the caller's values for caller-settable keys.
   Nothing is inherited from the run's environment, and the order is bytewise by key.
 - **cwd** the directory that resolution found.
-- **descriptors** 0, 1 and 2: `/dev/null` for `Discard`, or a new pipe for `Piped`. No
+- **descriptors** 0, 1 and 2: `/dev/null` for `Discard`, or a new pipe for `Piped`. For `Terminal`, all three refer to the slave of one fresh terminal at the requested size. No
   other descriptor survives exec.
 - **session** the child leads a fresh session and its initial process group. A stream launch
   inherits no controlling terminal. Terminal signals directed at the caller's foreground
@@ -352,7 +352,16 @@ descriptor state of its own:
    an empty mask. It sets no-new-privileges. It arms the
    parent-death signal, then checks that its parent is still the run, and exits without
    executing the image if the run has already died.
-5. It executes the verified image directly at its real path.
+5. For a terminal launch it acquires descriptor 0 as its controlling terminal with
+   `TIOCSCTTY`. The supervisor opens both ends with `O_NOCTTY` and closes its slave copies.
+6. It executes the verified image directly at its real path.
+
+On macOS a stream launch executes the pinned image with `posix_spawn`. A terminal
+launch starts the supervisor image in a new session, suspended. The supervisor checks
+the kernel code identity before resuming the child and sending the target environment.
+The child checks its parent and the peer on descriptor 3, marks that descriptor
+close-on-exec, acquires the terminal, then executes the pinned image with the same PID.
+A setup error retains direct-child custody through reap.
 
 A failure at any step writes the step and `errno` to the error channel, and the child exits.
 The parent reaps that child before it delivers `Other(errno)`. When the channel closes with
@@ -366,6 +375,13 @@ For each `Piped` stream the result holds the run's end, a `WriteHalf` for stdin 
 bytes with the same partial commits, deadlines and cancellation, and dropping a `WriteHalf`
 closes the pipe, so the child reads end of input. A write to a pipe whose reader has closed
 gives `Reset`. `net.join` refuses a pipe's halves (NET-7 check 1), so no pipe reaches TLS.
+A terminal returns one input half and one output half, with the stderr slot empty.
+The output includes both stdout and stderr. Dropping one half leaves the terminal
+open. Dropping both closes the master and hangs up the session. A read returns zero
+permanently after the last slave closes and buffered output drains.
+`exec.resize(mut p, size)` sets the size in cells. A changed size signals the foreground
+group. A stream process or a closed master returns `Other(25)`.
+
 `Proc` is a mechanical resource of logical size 8, `send`, move-only and never `shareable`.
 
 `spawn` is a cancellation point at its issue only, and the host provider completes it at its
@@ -427,15 +443,15 @@ Before each spawn of that profile, the provider re-stats the verified path with 
 - if any field of `(dev, ino, size, mtime, ctime)` changed, it opens the path with
   `O_NOFOLLOW`, requires a regular file, and re-hashes it; on a pin mismatch (or if the file
   changed during re-hashing), it refuses the spawn with `Other(errno)`;
-- otherwise it executes the verified real path directly (`execve` on Linux, `posix_spawn` on
-  macOS).
+- otherwise it executes the verified real path. Linux and the macOS terminal trampoline use
+  `execve`. A macOS Streams launch uses `posix_spawn`.
 
 Replacing or modifying the binary on disk mid-run (for example, an in-place package upgrade)
 makes later spawns of that profile refuse with `Other(errno)` until the run restarts with an
 updated pin.
 
-Executing in place leaves a microsecond window between the pre-spawn check and `execve` /
-`posix_spawn`. That window is accepted, as it is for the image's dynamic loader and shared
+Executing in place leaves a window between the pre-spawn check and target exec. On macOS
+the terminal trampoline runs during this window. That window is accepted, as it is for the image's dynamic loader and shared
 libraries, which are host files resolved at each exec and outside the pin. The pin covers the
 main image's bytes alone. Running in place preserves `$ORIGIN` (Linux) and `@executable_path`
 (macOS) library resolution and satisfies platform launch constraints on system binaries such
@@ -459,6 +475,7 @@ pub type Signal = SigInt | SigTerm | SigKill
 
 pub fn wait(mut p: Proc, until: Until) -> Result[Termination, ExecError] waits
 pub fn signal(mut p: Proc, s: Signal) -> Result[(), ExecError] waits
+pub fn resize(mut p: Proc, size: TermSize) -> Result[(), ExecError] waits
 ```
 
 `std.process.wait(mut p, until)` uses this wait, and `std.process.kill(mut p)`
@@ -612,13 +629,12 @@ a child has on the program arrives as a recorded delivery (EXEC-1), unlike forei
 ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
 
 - *The grant snapshot* holds each profile's name, its image digest, `argv0`, its forms, its
-  environment keys each marked fixed or caller-settable, and its cwd labels. It holds no
+  environment keys each marked fixed or caller-settable, its cwd labels and a terminal permission byte (0 or 1). It holds no
   fixed value, image path or label directory.
 - *A spawn's issue* holds the `Exec` ordinal and the canonical launch as one argument.
   `program`, `dir` and `path` come first, each as a `u32` length and its bytes. Then come a
   `u32` argument count with each argument as a length and bytes, and a `u32` environment
-  count with each key and value as lengths and bytes in bytewise key order. Last come
-  `stdin`, `stdout` and `stderr`, one byte each (0 `Discard`, 1 `Piped`). The ordinary rule
+  count with each key and value as lengths and bytes in bytewise key order. Last comes the I/O tag. Tag 0 precedes the three stream bytes (0 `Discard`, 1 `Piped`). Tag 1 precedes the columns and rows as little-endian `u16` values. The ordinary rule
   for canonical arguments then stores it literally or as a digest
   ([recording](../recording.md#what-a-recording-holds)).
 - *Its delivery* holds the new `Proc` and pipe ordinals, or the error, including the `Denied`
@@ -628,6 +644,7 @@ a child has on the program arrives as a recorded delivery (EXEC-1), unlike forei
   delivery. A cached wait makes no host call and is not recorded.
 - *A signal* holds the ordinal and signal at issue and the outcome at delivery, including
   a signal issued after a cached wait.
+- *A resize* records the Proc ordinal, columns and rows at issue and the outcome at delivery.
 - *Pipe I/O* uses the half rows ([recording](../recording.md#what-a-recording-holds)).
 - *A release.* Dropping a host-issued `Proc` or pipe half issues the provider's `CLOSE`
   operation with its ordinal and part, as dropping any host handle does, and the recording
@@ -665,7 +682,7 @@ narrows it, and EXEC-2 gives the logical grant and the rule-storage charge of ea
 its remainder and universal parts included.
 
 ```hirsel core
-pub type ExecOp = Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, io: ChildIo) | Await(proc: u64) | Signal(proc: u64, signal: Signal) | Recv(pipe: u64, room: u64, max: u64) | Send(pipe: u64, prefix: u64, tail: u64) | Released(id: u64, part: Part)
+pub type ExecOp = Spawn(program: u64, args: u64, env: u64, dir: u64, path: u64, io: ChildIo) | Await(proc: u64) | Signal(proc: u64, signal: Signal) | Recv(pipe: u64, room: u64, max: u64) | Send(pipe: u64, prefix: u64, tail: u64) | Resize(proc: u64, size: TermSize) | Released(id: u64, part: Part)
 pub type ExecReply = Done | Failed(ExecError) | IoFailed(NetError) | Count(u64) | Started(proc: u64, stdin: u64, stdout: u64, stderr: u64) | Ended(Termination)
 
 pub fn exec(bytes n: u64) -> (Exec, Served[ExecOp])
@@ -684,11 +701,11 @@ operations), fresh kind-checked ids issued only by a reply, and cross-provider h
   the server with `Fail` before the caller changes:
   - `Spawn`: `Started` or `Failed`;
   - `Await`: `Ended` or `Failed`;
-  - `Signal`: `Done` or `Failed`;
+  - `Signal` and `Resize` accept `Done` or `Failed`.
   - `Recv` and `Send`: `Count` or `IoFailed`.
 - **Started's ids.** A `Started` reply issues the `Proc` id and exactly one pipe id for each
-  `Piped` stream, and 0 for each `Discard`. The ids must be fresh and pairwise distinct. The
-  server's room for all of them is reserved together, so the reply issues all of them or
+  `Piped` stream, and 0 for each `Discard`. A terminal requires input and output ids and a zero
+  stderr slot. The ids must be fresh and pairwise distinct. The server's room for all of them is reserved together, so the reply issues all of them or
   none.
 - **Counts.** A `Recv` reply's count must equal the bytes the server staged with `fill`,
   which is at most `min(room, max)`. A `Send` reply's count is at most the bytes offered.

@@ -9,6 +9,7 @@ pub(super) unsafe fn execute(
     program: *const libc::c_char,
     argv: *const *const libc::c_char,
     envp: *const *const libc::c_char,
+    terminal: bool,
     failure: Option<SetupStep>,
 ) -> ! {
     unsafe {
@@ -82,6 +83,12 @@ pub(super) unsafe fn execute(
         }
         if libc::getppid() != run {
             failed(report, SetupStep::Signals, libc::ECHILD);
+        }
+        if terminal {
+            inject(report, SetupStep::Terminal, failure);
+            if libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                failed(report, SetupStep::Terminal, errno());
+            }
         }
         let empty = 0u64;
         if libc::syscall(

@@ -164,6 +164,8 @@ pub fn abandoned_launch(
     Frame::new(wire::SPAWN)
         .u64(1)
         .u8(0)
+        .u64(0)
+        .u64(0)
         .u8(0)
         .bytes(image.as_os_str().as_encoded_bytes())
         .u64(2)

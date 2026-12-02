@@ -10,7 +10,7 @@ fn terminal_denied(e: Exec, take name: String) -> bool waits {
     result.unwrap(attempt)
 }
 
-fn count_stream_issues(take served: Served[ExecOp]) -> u64 waits {
+fn count_spawn_issues(take served: Served[ExecOp]) -> u64 waits {
     let mut port = take served
     let mut count: u64 = 0
     while let Some(take call) = provide.next(mut port) {
@@ -19,6 +19,8 @@ fn count_stream_issues(take served: Served[ExecOp]) -> u64 waits {
                 count == 0,
             Spawn(program: 6, io: Streams(stdin: Piped, stdout: Piped, stderr: Discard), ..) =>
                 count == 1,
+            Spawn(program: 6, io: Terminal(size: size), ..) => count == 2 && size.cols == 300 &&
+                size.rows == 70,
             _ => false,
         }
         assert(expected)
@@ -31,7 +33,7 @@ fn count_stream_issues(take served: Served[ExecOp]) -> u64 waits {
 @test
 fn terminal_denial_precedes_handle_admission(tasks: Tasks) -> Result[(), ()] waits {
     let (parent, port) = provide.exec(bytes 64)
-    let server = task.spawn(tasks, bytes 512, take port, count_stream_issues)
+    let server = task.spawn(tasks, bytes 512, take port, count_spawn_issues)
     let rule = NoTerminal(program: "git")
     let first = result.unwrap(bound bytes 80 {
         result.unwrap(exec.narrow(parent, rule))
@@ -45,8 +47,10 @@ fn terminal_denial_precedes_handle_admission(tasks: Tasks) -> Result[(), ()] wai
         _ => fail("invalid terminal rule"),
     }
     assert(terminal_denied(selected, "git"))
-    // A universal grant also refuses Terminal until the provider supports it.
-    assert(terminal_denied(parent, "parity"))
+    let named = result.unwrap(exec.narrow(parent, Programs(names: "git,parity")))
+    let after = result.unwrap(exec.narrow(named, rule))
+    assert(terminal_denied(after, "git"))
+    assert(terminal_denied(again, "git"))
     let git = Launch(program: "git", args: list.new(), env: list.new(), dir: "work", path: "",
         io: Streams(stdin: Discard, stdout: Piped, stderr: Piped))
     match exec.spawn(selected, git) {
@@ -59,6 +63,12 @@ fn terminal_denial_precedes_handle_admission(tasks: Tasks) -> Result[(), ()] wai
         Error(Other(99)) => (),
         _ => fail("second profile lost stream authority"),
     }
-    assert(result.unwrap(task.join(take server)) == 2)
+    let term = Launch(program: "parity", args: list.new(), env: list.new(), dir: "work", path: "",
+        io: Terminal(size: TermSize(cols: 300, rows: 70)))
+    match exec.spawn(selected, term) {
+        Error(Other(99)) => (),
+        _ => fail("second profile lost terminal authority"),
+    }
+    assert(result.unwrap(task.join(take server)) == 3)
     Ok(())
 }

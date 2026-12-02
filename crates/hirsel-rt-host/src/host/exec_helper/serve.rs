@@ -19,6 +19,15 @@ const UNUSABLE: libc::c_int = 2;
 
 /// The helper's `main`. It reads no argument or environment variable.
 pub fn main() -> ! {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if *libc::_NSGetArgc() >= 2
+            && std::ffi::CStr::from_ptr(*(*libc::_NSGetArgv()).add(1))
+                == crate::host::exec_trampoline::ARG
+        {
+            crate::host::exec_trampoline::enter();
+        }
+    }
     #[cfg(target_os = "linux")]
     // SAFETY: closes every descriptor past the socket. Darwin's spawn already
     // closed them (POSIX_SPAWN_CLOEXEC_DEFAULT).
@@ -71,16 +80,23 @@ enum Request {
 
 fn parse(inbox: &mut Inbox, tag: u8, bytes: &[u8]) -> io::Result<Request> {
     let invalid = || io::Error::from_raw_os_error(libc::EIO);
+    inbox.expect_fds(usize::from(tag == wire::SPAWN))?;
     let mut fields = Fields(bytes);
     Ok(match tag {
         wire::SPAWN => {
             let id = fields.u64()?;
-            let mask = fields.u8()?;
+            let io = hirsel_core_net::exec::ChildIo::from_words([
+                fields.u8()?.into(),
+                fields.u64()?,
+                fields.u64()?,
+            ])
+            .ok_or_else(invalid)?;
             let pin = match fields.u8()? {
                 0 => None,
-                _ => Some(ImagePin::decode(
+                1 => Some(ImagePin::decode(
                     fields.bytes()?.try_into().map_err(|_| invalid())?,
                 )),
+                _ => return Err(invalid()),
             };
             let image = CString::new(fields.bytes()?).map_err(|_| invalid())?;
             let mut list = || -> io::Result<Vec<CString>> {
@@ -91,6 +107,9 @@ fn parse(inbox: &mut Inbox, tag: u8, bytes: &[u8]) -> io::Result<Request> {
             };
             let argv = list()?;
             let envp = list()?;
+            if !fields.0.is_empty() {
+                return Err(invalid());
+            }
             Request::Spawn {
                 id,
                 input: SpawnInput {
@@ -99,7 +118,7 @@ fn parse(inbox: &mut Inbox, tag: u8, bytes: &[u8]) -> io::Result<Request> {
                     cwd: inbox.fd()?,
                     argv,
                     envp,
-                    piped: [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
+                    io,
                 },
             }
         }

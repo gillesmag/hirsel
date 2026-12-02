@@ -338,7 +338,7 @@ impl Machine<'_> {
             HostOp::PlacesCall | HostOp::PlacesNarrow | HostOp::SeedRead => {
                 unreachable!("a model world has no places service")
             }
-            HostOp::ExecSpawn | HostOp::ExecWait | HostOp::ExecSignal => {
+            HostOp::ExecSpawn | HostOp::ExecWait | HostOp::ExecSignal | HostOp::ExecResize => {
                 return self.exec_call(t, op, a);
             }
             HostOp::ExecNarrow => self.exec_narrow(t, a),

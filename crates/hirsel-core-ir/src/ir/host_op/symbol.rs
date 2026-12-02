@@ -164,6 +164,7 @@ impl HostOp {
             Self::ExecSpawn => native_import::hirsel_core_exec_spawn,
             Self::ExecWait => native_import::hirsel_core_exec_wait,
             Self::ExecSignal => native_import::hirsel_core_exec_signal,
+            Self::ExecResize => native_import::hirsel_core_exec_resize,
             Self::CallPayload => native_import::hirsel_core_call_payload,
             Self::CallPayloadPrefix => native_import::hirsel_core_call_payload_prefix,
             Self::PortReply => native_import::hirsel_core_port_reply,

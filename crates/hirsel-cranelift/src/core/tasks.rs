@@ -365,6 +365,7 @@ impl Function<'_, '_, '_> {
                     | HostOp::ExecSpawn
                     | HostOp::ExecWait
                     | HostOp::ExecSignal
+                    | HostOp::ExecResize
                     | HostOp::NetSplit => self.host_adapter(op, &args, site)?,
                     HostOp::ZeroAt => self.host_zero_at(&args, site)?,
                     HostOp::ReadAt | HostOp::WriteAt => self.c_call(

@@ -173,16 +173,30 @@ impl Inbox {
 
     /// The next frame's tag and fields, or `None` once the peer has closed.
     pub(super) fn next(&mut self) -> io::Result<Option<(u8, Vec<u8>)>> {
+        if !self.fds.is_empty() {
+            return Err(io::Error::from_raw_os_error(libc::EPROTO));
+        }
         loop {
-            if self.bytes.len() >= 5 {
+            let want = if self.bytes.len() >= 4 {
                 let len = u32::from_le_bytes(self.bytes[..4].try_into().unwrap()) as usize;
-                if self.bytes.len() >= 4 + len {
+                if len == 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EPROTO));
+                }
+                if self.bytes.len() == 4 + len {
                     let frame: Vec<u8> = self.bytes.drain(..4 + len).skip(4).collect();
                     return Ok(Some((frame[0], frame[1..].to_vec())));
                 }
-            }
-            if !self.receive()? {
-                return Ok(None);
+                4 + len - self.bytes.len()
+            } else {
+                4 - self.bytes.len()
+            };
+            // Do not receive descriptors belonging to the following frame.
+            if !self.receive(want)? {
+                return if self.bytes.is_empty() {
+                    Ok(None)
+                } else {
+                    Err(io::Error::from_raw_os_error(libc::EPROTO))
+                };
             }
         }
     }
@@ -193,13 +207,21 @@ impl Inbox {
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EIO))
     }
 
-    fn receive(&mut self) -> io::Result<bool> {
+    pub(super) fn expect_fds(&self, n: usize) -> io::Result<()> {
+        if self.fds.len() == n {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(libc::EPROTO))
+        }
+    }
+
+    fn receive(&mut self, want: usize) -> io::Result<bool> {
         let mut buffer = [0u8; 16384];
         let mut control = [0u64; 8];
         loop {
             let mut iov = libc::iovec {
                 iov_base: buffer.as_mut_ptr().cast(),
-                iov_len: buffer.len(),
+                iov_len: want.min(buffer.len()),
             };
             // SAFETY: plain data; the pointers below live through recvmsg.
             let mut message: libc::msghdr = unsafe { mem::zeroed() };
@@ -226,7 +248,7 @@ impl Inbox {
                         let data = libc::CMSG_DATA(header).cast::<RawFd>();
                         let len = ((*header).cmsg_len as usize - (data as usize - header as usize))
                             / mem::size_of::<RawFd>();
-                        for at in 0..len.min(MAX_FDS) {
+                        for at in 0..len {
                             let fd = OwnedFd::from_raw_fd(data.add(at).read_unaligned());
                             #[cfg(target_vendor = "apple")]
                             libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
@@ -236,7 +258,7 @@ impl Inbox {
                     header = libc::CMSG_NXTHDR(&message, header);
                 }
             }
-            if message.msg_flags & libc::MSG_CTRUNC != 0 {
+            if self.fds.len() > MAX_FDS || message.msg_flags & libc::MSG_CTRUNC != 0 {
                 return Err(io::Error::from_raw_os_error(libc::EIO));
             }
             self.bytes.extend_from_slice(&buffer[..n as usize]);
@@ -251,7 +273,7 @@ const CMSG_CLOEXEC: libc::c_int = libc::MSG_CMSG_CLOEXEC;
 const CMSG_CLOEXEC: libc::c_int = 0;
 
 /// A connected close-on-exec stream pair: the embedder's end and the helper's.
-pub(super) fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut ends = [-1; 2];
     #[cfg(target_os = "linux")]
     let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;

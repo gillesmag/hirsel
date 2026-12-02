@@ -11,7 +11,7 @@ use crate::{
     provider::*,
 };
 use hirsel_core_layout::charge::EXEC_HANDLE;
-pub use hirsel_core_net::exec::LogicalLaunch;
+pub use hirsel_core_net::exec::{ChildIo, LogicalLaunch};
 use hirsel_rt_kernel::{Context, provider::*};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{
@@ -44,7 +44,10 @@ fn other(error: io::Error) -> Outcome {
     failure(4, error.raw_os_error().unwrap_or(libc::EIO) as u32)
 }
 
+use hirsel_core_net::TerminalMaster;
+
 struct ProcessHandle {
+    terminal: Option<TerminalMaster>,
     provider: Provider,
     handle: u64,
     native: Option<Process>,
@@ -61,6 +64,7 @@ impl Drop for HandleCharge {
 }
 
 pub struct SpawnCall<'a> {
+    terminal: Option<TerminalMaster>,
     pub launch: LogicalLaunch<'a>,
     files: *mut host_file::Files,
     process: Option<Process>,
@@ -69,6 +73,8 @@ pub struct SpawnCall<'a> {
 }
 
 pub struct ProcCall<'a> {
+    pub size: [u16; 2],
+    terminal: Option<&'a TerminalMaster>,
     context: *mut Context,
     pub until: Option<(Provider, u64, u64)>,
     native: &'a mut Option<Process>,
@@ -160,9 +166,11 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
             })
             .collect();
         let sockets = &mut (*call.files).sockets;
-        if launch.piped.contains(&true)
-            && let Err(error) = sockets.reserve(launch.piped.iter().filter(|pipe| **pipe).count())
-        {
+        let slots = match launch.io {
+            ChildIo::Terminal { .. } => 1,
+            ChildIo::Streams(pipes) => pipes.into_iter().filter(|&p| p).count(),
+        };
+        if let Err(error) = sockets.reserve(slots) {
             return other(error);
         }
         let result = custody.spawn(SpawnInput {
@@ -171,16 +179,26 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
             cwd,
             argv,
             envp,
-            piped: launch.piped,
+            io: launch.io,
         });
         match result {
             Ok(child) => {
-                for (i, fd) in [child.stdin, child.stdout, child.stderr]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if let Some(fd) = fd {
-                        call.pipes[i] = sockets.insert_pipe(fd, i == 0).unwrap();
+                match launch.io {
+                    ChildIo::Terminal { .. } => {
+                        let (read, write, terminal) =
+                            sockets.insert_terminal(child.stdin.unwrap()).unwrap();
+                        call.pipes = [write, read, 0];
+                        call.terminal = Some(terminal);
+                    }
+                    ChildIo::Streams(_) => {
+                        for (i, fd) in [child.stdin, child.stdout, child.stderr]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if let Some(fd) = fd {
+                                call.pipes[i] = sockets.insert_pipe(fd, i == 0).unwrap();
+                            }
+                        }
                     }
                 }
                 call.process = Some(child.child);
@@ -211,6 +229,21 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
         CLOSE => {
             drop(call.native.take());
             Outcome::default()
+        }
+        EXEC_RESIZE => {
+            use std::os::fd::AsRawFd;
+            let [cols, rows] = call.size;
+            if unsafe { hirsel_rt_kernel::provider::cancel_pending(call.context) } {
+                ABORTED
+            } else if let Some(fd) = call.terminal.and_then(|master| {
+                // SAFETY: the live task pins its unit file registry through this call.
+                master.descriptor(unsafe { &(*host_file::files(call.context)).sockets })
+            }) {
+                crate::host::pty::resize(fd.as_raw_fd(), cols, rows)
+                    .map_or_else(other, |()| Outcome::default())
+            } else {
+                failure(4, libc::ENOTTY as u32)
+            }
         }
         EXEC_SIGNAL => {
             let signal = match r.mode {
@@ -300,9 +333,9 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
     env: *const Buffer,
     dir: *const Buffer,
     path: *const Buffer,
-    stdin: u8,
-    stdout: u8,
-    stderr: u8,
+    mode: u8,
+    b: u16,
+    c: u16,
     site: u64,
 ) -> SpawnOutcome {
     unsafe {
@@ -336,13 +369,14 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
             env,
             dir: text(dir),
             path: text(path),
-            piped: [stdin != 0, stdout != 0, stderr != 0],
+            io: ChildIo::from_words([mode.into(), b.into(), c.into()]).unwrap(),
         };
         let provider = *hirsel_core_capability_provider(context, exec);
         let handle = hirsel_core_capability_handle(context, exec);
         let mut call = Call {
             ops: &OPERATIONS,
             data: SpawnCall {
+                terminal: None,
                 launch,
                 files: host_file::files(context),
                 process: None,
@@ -359,8 +393,8 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
             if !launch_permitted(provider, r.handle, launch) {
                 return Some(crate::net::DENIED);
             }
-            let amount =
-                EXEC_HANDLE * (1 + launch.piped.into_iter().filter(|&pipe| pipe).count() as u64);
+            let amount = EXEC_HANDLE
+                * (1 + launch.io.halves().into_iter().filter(|&pipe| pipe).count() as u64);
             match payer.admit(Some(amount)) {
                 Ok(()) => {
                     charged = amount;
@@ -392,6 +426,7 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
                 }
             }
             let proc = Box::new(ProcessHandle {
+                terminal: call.data.terminal,
                 provider,
                 handle: outcome.value,
                 native: call.data.process,
@@ -442,7 +477,7 @@ pub unsafe fn drop_proc(context: *mut Context, key: u64) {
     unsafe {
         let mut proc = Box::from_raw((key & !PROC_BIT) as *mut ProcessHandle);
         (*context).cancel_shield += 1;
-        let _ = proc_op(context, &mut proc, CLOSE, PROC_CLOSE, None, 0);
+        let _ = proc_op(context, &mut proc, CLOSE, PROC_CLOSE, None, [0; 2], 0);
         (*context).cancel_shield -= 1;
     }
 }
@@ -453,11 +488,14 @@ unsafe fn proc_op(
     op: u8,
     mode: u8,
     until: Option<(u64, u64)>,
+    size: [u16; 2],
     site: u64,
 ) -> Outcome {
     let mut call = Call {
         ops: &OPERATIONS,
         data: ProcCall {
+            size,
+            terminal: proc.terminal.as_ref(),
             context,
             // SAFETY: the caller pins its optional Clock designation.
             until: until
@@ -510,6 +548,7 @@ pub unsafe extern "C" fn hirsel_core_exec_wait(
             EXEC_WAIT,
             0,
             (until_kind != 0).then_some((clock, at)),
+            [0; 2],
             site,
         );
         if outcome.error == IoError::OK && outcome.status == 0 {
@@ -531,7 +570,23 @@ pub unsafe extern "C" fn hirsel_core_exec_signal(
     // SAFETY: the typed carrier pins the record through this exclusive borrow.
     unsafe {
         let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
-        proc_op(context, proc, EXEC_SIGNAL, signal, None, site)
+        proc_op(context, proc, EXEC_SIGNAL, signal, None, [0; 2], site)
+    }
+}
+
+/// # Safety
+/// The caller exclusively borrows this live Proc through delivery.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_exec_resize(
+    context: *mut Context,
+    key: u64,
+    cols: u16,
+    rows: u16,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let proc = &mut *((key & !PROC_BIT) as *mut ProcessHandle);
+        proc_op(context, proc, EXEC_RESIZE, 0, None, [cols, rows], site)
     }
 }
 

@@ -19,7 +19,7 @@ pub(super) unsafe fn record_out(
         o.value = live.schedule.events + 1;
     }
     let mut out = Out {
-        status: if r.operation == EXEC_SIGNAL && o.error.tag == 3 {
+        status: if matches!(r.operation, EXEC_SIGNAL | EXEC_RESIZE) && o.error.tag == 3 {
             ABORTED
         } else if r.operation == EXEC_WAIT {
             match o.error.tag {
@@ -40,7 +40,7 @@ pub(super) unsafe fn record_out(
         written: o.written,
         payload: vec![],
     };
-    if r.operation == EXEC_SIGNAL && out.status == ABORTED {
+    if matches!(r.operation, EXEC_SIGNAL | EXEC_RESIZE) && out.status == ABORTED {
         out.error = (0, 0);
     }
     let mut answer = o;

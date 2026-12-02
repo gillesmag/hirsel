@@ -10,6 +10,8 @@ pub mod exec_helper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod exec_supervisor;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod pty;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use exec_helper::embed_grants as embed_exec;
 /// The `main` of the shipped `hirsel-exec-helper` executable (EMB-3).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -67,12 +69,12 @@ use linux as provider;
 pub use provider::HOST_TARGET;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use provider::exec;
-#[cfg(target_os = "macos")]
-pub(crate) use provider::exec_custody;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::unix::Endpoint as UnixEndpoint;
+#[cfg(target_os = "macos")]
+pub(crate) use provider::{exec_custody, exec_trampoline};
 #[cfg(target_os = "ios")]
 pub(crate) type UnixEndpoint = std::convert::Infallible;
 

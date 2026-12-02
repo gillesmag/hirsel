@@ -1,4 +1,7 @@
 #include <signal.h>
+#include <fcntl.h>
+#include <termios.h>
+#include <sys/ioctl.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -22,6 +25,13 @@ int main(int argc, char **argv) {
     }
 
     if (getpgrp() != getpid() || getsid(0) != getpid()) return 1;
+    if (isatty(0)) {
+        int tty = open("/dev/tty", O_RDWR | O_NOCTTY);
+        struct winsize size;
+        if (tty < 0 || tcgetpgrp(tty) != getpid() || ioctl(tty, TIOCGWINSZ, &size) ||
+            size.ws_col != 301 || size.ws_row != 83) return 14;
+        return write(tty, "T", 1) == 1 ? 42 : 15;
+    }
     sigset_t term;
     sigemptyset(&term);
     sigaddset(&term, SIGTERM);

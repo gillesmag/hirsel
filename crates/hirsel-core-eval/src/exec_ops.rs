@@ -27,7 +27,7 @@ impl Machine<'_> {
                 env,
                 dir: string(a[4]),
                 path: string(a[5]),
-                piped: [a[6] != 0, a[7] != 0, a[8] != 0],
+                io: hirsel_core_net::exec::ChildIo::from_words([a[6], a[7], a[8]]).unwrap(),
             };
             if !launch.permitted(rules) {
                 return Ok(vec![0, 1, 0, 0, 0, 0, 0]);
@@ -47,7 +47,8 @@ impl Machine<'_> {
             words[6..].copy_from_slice(&a[6..9]);
             let c = *c;
             let payer = t.limits.last().unwrap();
-            let charge = charge::EXEC_HANDLE * (1 + words[6..].iter().sum::<u64>());
+            let charge = charge::EXEC_HANDLE
+                * (1 + launch.io.halves().into_iter().filter(|&p| p).count() as u64);
             if let Err(available) = self.admit(payer, charge) {
                 return Ok(vec![charge, 5, 0, available, 0, 0, 0]);
             }
@@ -76,11 +77,17 @@ impl Machine<'_> {
             return Ok(vec![value, 0, 0, 0]);
         }
         let mut words = [0; 9];
-        words[..2].copy_from_slice(&[if wait { exec::AWAIT } else { exec::SIGNAL }, id]);
+        let operation = match op {
+            HostOp::ExecWait => exec::AWAIT,
+            HostOp::ExecSignal => exec::SIGNAL,
+            HostOp::ExecResize => exec::RESIZE,
+            _ => unreachable!(),
+        };
+        words[..2].copy_from_slice(&[operation, id]);
         let deadline = if wait {
             self.until(a, 1)
         } else {
-            words[2] = a[1];
+            words[2..a.len() + 1].copy_from_slice(&a[1..]);
             None
         };
         let answer =

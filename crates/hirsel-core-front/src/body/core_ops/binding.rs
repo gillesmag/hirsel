@@ -567,6 +567,7 @@ operations! {
     ("exec", "spawn_raw", Lane::Runtime(Kernel::Net(HostOp::ExecSpawn)), "B", "exec-unix-impl-b-1626", false),
     ("exec", "wait_raw", Lane::Runtime(Kernel::Net(HostOp::ExecWait)), "B", "exec-unix-impl-b-1626", false),
     ("exec", "signal_raw", Lane::Runtime(Kernel::Net(HostOp::ExecSignal)), "B", "exec-unix-impl-b-1626", false),
+    ("exec", "resize_raw", Lane::Runtime(Kernel::Net(HostOp::ExecResize)), "B", "exec-unix-impl-b-1626", false),
     ("host", "connect_unix_raw", Lane::Runtime(Kernel::Net(HostOp::UnixConnect)), "B", "exec-unix-impl-c-1627", false),
     ("host", "listen_unix_raw", Lane::Runtime(Kernel::Net(HostOp::UnixListen)), "B", "exec-unix-impl-c-1627", false),
     ("host", "accept_unix_raw", Lane::Runtime(Kernel::Net(HostOp::UnixAccept)), "B", "exec-unix-impl-c-1627", false),

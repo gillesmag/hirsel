@@ -357,13 +357,47 @@ impl ExecRules {
     }
 }
 
+/// Launch I/O after decoding the compiler or served call words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChildIo {
+    Streams([bool; 3]),
+    Terminal { cols: u16, rows: u16 },
+}
+
+impl ChildIo {
+    pub fn from_words([a, b, c]: [u64; 3]) -> Option<Self> {
+        match (a, b, c) {
+            (0..=1, 0..=1, 0..=1) => Some(Self::Streams([a != 0, b != 0, c != 0])),
+            (2, _, _) => Some(Self::Terminal {
+                cols: b.try_into().ok()?,
+                rows: c.try_into().ok()?,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn words(self) -> [u64; 3] {
+        match self {
+            Self::Streams(pipes) => pipes.map(u64::from),
+            Self::Terminal { cols, rows } => [2, cols.into(), rows.into()],
+        }
+    }
+
+    pub fn halves(self) -> [bool; 3] {
+        match self {
+            Self::Streams(pipes) => pipes,
+            Self::Terminal { .. } => [true, true, false],
+        }
+    }
+}
+
 pub struct LogicalLaunch<'a> {
     pub program: &'a str,
     pub args: Vec<&'a [u8]>,
     pub env: Vec<(&'a str, &'a [u8])>,
     pub dir: &'a str,
     pub path: &'a str,
-    pub piped: [bool; 3],
+    pub io: ChildIo,
 }
 
 impl LogicalLaunch<'_> {
@@ -390,7 +424,13 @@ impl LogicalLaunch<'_> {
             return false;
         }
         let keys: Vec<_> = self.env.iter().map(|(key, _)| *key).collect();
-        rules.permits(self.program, &self.args, &keys, self.dir, false)
+        rules.permits(
+            self.program,
+            &self.args,
+            &keys,
+            self.dir,
+            matches!(self.io, ChildIo::Terminal { .. }),
+        )
     }
 }
 

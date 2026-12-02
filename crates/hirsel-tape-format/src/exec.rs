@@ -60,9 +60,14 @@ pub fn exec_snapshot_rules(bytes: &[u8]) -> Result<ExecRules, Corrupt> {
         if dirs.is_empty() {
             return Err(Corrupt);
         }
+        let terminal = match c.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Corrupt),
+        };
         result.insert(
             name.to_owned(),
-            ProfileRules::host(forms, keys, dirs, fixed, false),
+            ProfileRules::host(forms, keys, dirs, fixed, terminal),
         );
     }
     if !c.done() {

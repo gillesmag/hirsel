@@ -193,7 +193,8 @@ impl World {
             | HostOp::UdpSend
             | HostOp::UdpLocalAddr
             | HostOp::ExecWait
-            | HostOp::ExecSignal => stale_key(word),
+            | HostOp::ExecSignal
+            | HostOp::ExecResize => stale_key(word),
             _ => false,
         }
     }

@@ -42,21 +42,28 @@ pub(crate) fn same_image(pid: libc::pid_t) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn enter() -> ! {
+pub(super) fn check_parent(fd: i32) -> io::Result<()> {
     let mut peer: libc::pid_t = 0;
     let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
     // SAFETY: descriptor 3 must be the socket made by our still-live parent.
     let parent = unsafe { libc::getppid() };
     let rc = unsafe {
         libc::getsockopt(
-            3,
+            fd,
             libc::SOL_LOCAL,
             libc::LOCAL_PEERPID,
             (&raw mut peer).cast(),
             &mut len,
         )
     };
-    if rc != 0 || parent <= 1 || peer != parent || same_image(parent).is_err() {
+    if rc != 0 || parent <= 1 || peer != parent {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    same_image(parent)
+}
+
+pub(crate) fn enter() -> ! {
+    if check_parent(3).is_err() {
         std::process::exit(2);
     }
     crate::host::exec_helper::main()

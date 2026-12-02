@@ -426,9 +426,9 @@ mod reactor;
 pub mod ready;
 pub use reactor::{
     FileEntry, FileRequest, Here, Poller, RESERVED_UNIT, Reactor, ReactorPlan, SEND_ZC_ENV,
-    SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SocketSend, SocketTransfer, Sockets, TxSlot,
-    TxState, UdpBackend, UdpMember, UdpSettings, file_ring, imds_ttl_s, reactor, slot_pollers,
-    slot_readiness_pollers, udp_backend, udp_settings,
+    SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SocketSend, SocketTransfer, Sockets,
+    TerminalMaster, TxSlot, TxState, UdpBackend, UdpMember, UdpSettings, file_ring, imds_ttl_s,
+    reactor, slot_pollers, slot_readiness_pollers, udp_backend, udp_settings,
 };
 /// Whether the process opted into collecting reactor and scheduler diagnostics.
 #[inline]

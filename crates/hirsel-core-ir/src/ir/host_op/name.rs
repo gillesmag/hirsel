@@ -1,9 +1,24 @@
 use super::HostOp;
 
+// Keep row names in one string. Integer offsets need no loader relocation
+// for each operation in an image that displays IR.
+macro_rules! row_name {
+    ($op:expr; $(HostOp::$variant:ident => $name:literal,)+) => {{
+        #[allow(non_snake_case)]
+        #[repr(C)]
+        struct Names { $($variant: [u8; $name.len()],)+ }
+        const TEXT: &str = concat!($($name),+);
+        let (start, len) = match $op {
+            $(HostOp::$variant => (std::mem::offset_of!(Names, $variant), $name.len()),)+
+        };
+        TEXT.split_at(start).1.split_at(len).0
+    }};
+}
+
 impl HostOp {
     /// The row's name after `rt.`.
     pub const fn name(self) -> &'static str {
-        match self {
+        row_name! { self;
             HostOp::Open => "host_open",
             HostOp::Read => "host_read",
             HostOp::OpenDir => "host_open_dir",
@@ -194,6 +209,7 @@ impl HostOp {
             HostOp::ExecSpawn => "exec_spawn",
             HostOp::ExecWait => "exec_wait",
             HostOp::ExecSignal => "exec_signal",
+            HostOp::ExecResize => "exec_resize",
             HostOp::CallPayload => "call_payload",
             HostOp::CallPayloadPrefix => "call_payload_prefix",
             HostOp::PortReply => "port_reply",

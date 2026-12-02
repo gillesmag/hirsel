@@ -1,6 +1,6 @@
 //! Tape data for Exec contains only logical launch authority and ordinals.
-use super::{Args, Cursor, Fault, Out, Request, ordinal_of};
-use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_SPAWN, EXEC_WAIT};
+use super::{Args, Cursor, Fault, Out, Provider, Request, Tape, ordinal_of};
+use hirsel_core_ids::host_op::{EXEC_RESIZE, EXEC_SIGNAL, EXEC_SPAWN, EXEC_WAIT};
 use hirsel_core_net::exec::{ArgToken, PinnedProfile};
 use hirsel_rt_host::exec_runtime::{Call, LogicalLaunch, ProcCall, SpawnCall};
 use std::collections::BTreeMap;
@@ -19,7 +19,17 @@ pub(super) fn arguments(launch: &LogicalLaunch<'_>) -> Vec<u8> {
         field(&mut out, key.as_bytes());
         field(&mut out, value);
     }
-    out.extend(launch.piped.map(u8::from));
+    match launch.io {
+        hirsel_core_net::exec::ChildIo::Streams(pipes) => {
+            out.push(0);
+            out.extend(pipes.map(u8::from));
+        }
+        hirsel_core_net::exec::ChildIo::Terminal { cols, rows } => {
+            out.push(1);
+            out.extend(cols.to_le_bytes());
+            out.extend(rows.to_le_bytes());
+        }
+    }
     out
 }
 
@@ -41,6 +51,10 @@ pub(super) unsafe fn canonical(r: &Request) -> Args {
                 args.push(0);
             }
             Args::of(&args)
+        }
+        EXEC_RESIZE => {
+            let [cols, rows] = unsafe { (*r.path.cast::<Call<ProcCall>>()).data.size };
+            Args::of(&[cols.to_le_bytes(), rows.to_le_bytes()].concat())
         }
         EXEC_SIGNAL => Args::of(&[r.mode]),
         _ => unreachable!(),
@@ -85,6 +99,7 @@ pub(super) fn snapshot(profiles: &BTreeMap<String, PinnedProfile>) -> Vec<u8> {
         for dir in spec.dirs.keys() {
             field(&mut out, dir.as_bytes());
         }
+        out.push(u8::from(spec.terminal));
     }
     out
 }
@@ -110,7 +125,7 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
         match r.operation {
             EXEC_SPAWN if out.value == objects + 1 => {
                 // SAFETY: the adapter pins the launch that specified the pipe plan.
-                let plan = unsafe { (*r.path.cast::<Call<SpawnCall>>()).data.launch.piped };
+                let plan = unsafe { (*r.path.cast::<Call<SpawnCall>>()).data.launch.io.halves() };
                 let mut c = Cursor::new(&out.payload);
                 let mut next = objects + 2;
                 let mut pipes = [0; 3];
@@ -131,7 +146,7 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
                 return Ok(pipes);
             }
             EXEC_WAIT if out.value <= 255 || (257..=320).contains(&out.value) => {}
-            EXEC_SIGNAL if out.value == 0 => {}
+            EXEC_SIGNAL | EXEC_RESIZE if out.value == 0 => {}
             _ => return Err(Fault::Corrupt),
         }
     } else {
@@ -141,8 +156,8 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
         match (r.operation, out.status, out.error) {
             (EXEC_SPAWN, ERROR, (1, 0))
             | (EXEC_WAIT, TIMED_OUT, (0, 0))
-            | (EXEC_WAIT | EXEC_SIGNAL, ABORTED, (0, 0))
-            | (EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL, ERROR, (4, 1..=4095)) => {}
+            | (EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, ABORTED, (0, 0))
+            | (EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, ERROR, (4, 1..=4095)) => {}
             _ => return Err(Fault::Corrupt),
         }
     }
@@ -150,4 +165,22 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
         return Err(Fault::Corrupt);
     }
     Ok([0; 3])
+}
+
+impl Tape {
+    pub(super) fn on_tape_exec(&self, source: (Provider, u64)) -> Result<(Provider, u64), Fault> {
+        let (provider, handle) = source;
+        let bytes = if handle == 0 {
+            None
+        } else {
+            // SAFETY: the launch owner pins the Exec grant through cleanup.
+            let grant = unsafe { hirsel_rt_host::exec::Grant::from_handle(handle) };
+            let hirsel_rt_host::exec::Grant::Native { profiles, .. } = grant else {
+                return Err(Fault::Corrupt);
+            };
+            Some(snapshot(profiles))
+        };
+        self.grant(hirsel_rt_host::entry::EXEC, bytes, Some((provider, handle)))
+            .map(|(provider, handle, _)| (provider, handle))
+    }
 }

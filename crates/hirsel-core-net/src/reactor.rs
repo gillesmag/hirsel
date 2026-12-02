@@ -600,9 +600,18 @@ fn shared_tag(unit: u32, index: usize, generation: u32) -> u64 {
     (u64::from(unit) << SHARED_UNIT_SHIFT) | tag(index, generation)
 }
 
+mod terminal;
+pub use terminal::TerminalMaster;
+
+enum DescriptorKind {
+    Socket,
+    Pipe,
+    Terminal,
+}
+
 struct Record {
     fd: Arc<OwnedFd>,
-    pipe: bool,
+    kind: DescriptorKind,
     owners: u8,
     reset: bool,
     ended: bool,
@@ -708,7 +717,7 @@ impl Sockets {
     }
 
     pub fn insert_shared(&mut self, fd: Arc<OwnedFd>) -> Option<u64> {
-        self.insert_fd(fd, false, 0)
+        self.insert_fd(fd, DescriptorKind::Socket, 0)
     }
 
     /// Reserve descriptor table slots before a provider creates its resources.
@@ -727,13 +736,17 @@ impl Sockets {
         if write {
             let _ = crate::host::prepare_pipe_write(&fd);
         }
-        self.insert_fd(Arc::new(fd), true, if write { 2 } else { 1 })
+        self.insert_fd(
+            Arc::new(fd),
+            DescriptorKind::Pipe,
+            if write { 2 } else { 1 },
+        )
     }
 
-    fn insert_fd(&mut self, fd: Arc<OwnedFd>, pipe: bool, direction: u64) -> Option<u64> {
+    fn insert_fd(&mut self, fd: Arc<OwnedFd>, kind: DescriptorKind, direction: u64) -> Option<u64> {
         let key = self.insert_record(Record {
             fd,
-            pipe,
+            kind,
             owners: 1 << direction,
             reset: false,
             ended: false,
@@ -832,8 +845,12 @@ impl Sockets {
         self.record(key).fd.as_raw_fd()
     }
 
+    pub fn terminal(&self, key: u64) -> bool {
+        matches!(self.record(key).kind, DescriptorKind::Terminal)
+    }
+
     pub fn pipe(&self, key: u64) -> bool {
-        self.record(key).pipe
+        !matches!(self.record(key).kind, DescriptorKind::Socket)
     }
     pub fn reset(&self, key: u64) -> bool {
         self.record(key).reset
@@ -917,7 +934,7 @@ impl Sockets {
         let r = self.record_mut(key);
         debug_assert!(r.shared.is_none() || key & 3 != 1);
         let direction = key & 3;
-        if direction == 2 && !r.pipe {
+        if direction == 2 && matches!(r.kind, DescriptorKind::Socket) {
             // SAFETY: the record owns the connected descriptor through final release.
             unsafe { libc::shutdown(r.fd.as_raw_fd(), libc::SHUT_WR) };
         }

@@ -4,7 +4,10 @@ use super::*;
 unsafe fn operands(r: &Request) -> Args {
     // SAFETY: the request's operands are pinned for its issue.
     unsafe {
-        if matches!(r.operation, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL) {
+        if matches!(
+            r.operation,
+            EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE
+        ) {
             return exec::canonical(r);
         }
         if r.operation == CLOSE && r.mode == hirsel_rt_host::exec_runtime::PROC_CLOSE {

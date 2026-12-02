@@ -18,8 +18,8 @@ fn place_schema(mut d: store.Declare) -> Result[PlaceTables, store.Error] {
 fn close_child(take child: Proc) {}
 
 fn launch(take program: String, take args: List[Bytes], stdin: Stdio) -> Launch {
-    Launch(program: program, args: args, env: list.new(), dir: "work", path: "", io: Streams(
-        stdin: stdin, stdout: Discard, stderr: Discard))
+    Launch(program: program, args: args, env: list.new(), dir: "work", path: "",
+        io: Streams(stdin: stdin, stdout: Discard, stderr: Discard))
 }
 
 fn sleeper() -> List[Bytes] {
@@ -45,6 +45,21 @@ fn exec_law(g: PlaceGrant, _caller: store.Caller, take mode: u64) -> Result[u64,
         close_child(take child)
         return Ok(21u64)
     }
+    if mode == 4u64 {
+        let Spawned(proc, _, output, _) = result.unwrap(exec.spawn(e, Launch(program: "worker",
+            args: list.new(), env: list.new(), dir: "work", path: "",
+            io: Terminal(size: TermSize(cols: 301, rows: 83)))))
+        let mut child = take proc
+        let mut display = option.unwrap(take output)
+        let mut screen: Bytes = list.with_capacity(2)
+        assert(result.unwrap(host.recv_bounded(mut display, mut screen, 2, Never)) == 1)
+        assert(screen[0] == b'T')
+        assert(result.unwrap(host.recv_bounded(mut display, mut screen, 2, Never)) == 0)
+        return match exec.wait(mut child, Never) {
+            Ok(Exited(42)) => Ok(4u64),
+            _ => Ok(40u64),
+        }
+    }
     if mode == 3u64 {
         let started = exec.spawn(e, Launch(program: "worker", args: list.new(), env: list.new(),
             dir: "work", path: "", io: Streams(stdin: Discard, stdout: Piped, stderr: Discard)))
@@ -66,7 +81,11 @@ fn exec_law(g: PlaceGrant, _caller: store.Caller, take mode: u64) -> Result[u64,
             _ => return Ok(32u64),
         }
         match host.recv_bounded(mut pipe, mut buf, 1u64, Never) {
-            Ok(1) => { if buf[0] != 84u8 { return Ok(33u64) } },
+            Ok(1) => {
+                if buf[0] != 84u8 {
+                    return Ok(33u64)
+                }
+            },
             _ => return Ok(33u64),
         }
         close_child(take child)
@@ -131,8 +150,8 @@ fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BindAnswer[runn
 
 fn call_entries() -> runner.triggers.Entries {
     let mut listed = runner.triggers.empty_entries()
-    result.unwrap(runner.triggers.allow(mut listed, result.unwrap(runner.triggers.granted(
-        code.describe(exec_law)))))
+    result.unwrap(runner.triggers.allow(mut listed,
+        result.unwrap(runner.triggers.granted(code.describe(exec_law)))))
     take listed
 }
 
@@ -166,10 +185,11 @@ pub fn main(
                 startup: None, backing: runner.disk_backing(store_dir),
                 sizes: store.default_settings(), selection: runner.launch_selection(a) ?=> Usage,
                 place: reg, n_place: 16777216u64, schema: schema, session: sess, max_sessions: 4u64,
-                proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Network(Addr(ip: V4(
-                127, 0, 0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random,
-                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                triggers: None, idle: None, http: None, members: None)
+                proxies: list.new(), publisher_bytes: Some(8388608u64),
+                listen: Network(Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks: tasks,
+                clock: c, random: random, telemetry: trace_sink,
+                stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: None, idle: None,
+                http: None, members: None)
             Ok(take cfg)
         }
         let serve = scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables, ()],
@@ -186,8 +206,8 @@ pub fn main(
                 bind: Some(runner.Mint(seed: PlaceSeed(exec: e), mint: mint_bind,
                     mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
             )
-            let served = runner.place_config(take cfg, Some(runner.wire(code.describe(bind_caller),
-                4096u64, 65536u64)), Some(take grants))
+            let served = runner.place_config(take cfg,
+                Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)), Some(take grants))
             Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()),
                 None, errors) ?=> Start)
         }

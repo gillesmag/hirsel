@@ -139,7 +139,7 @@ unsafe fn sweep_issue(provider: &Provider, request: &Request) -> Option<Step> {
             }
             IoError::from_errno(libc::EIO)
         }
-        EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL => {
+        EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE => {
             crate::exec_runtime::failure(4, libc::EIO as u32).error
         }
         STDIN_READ | STDIN_SECRET => crate::stdin::other(libc::EIO as u32).error,

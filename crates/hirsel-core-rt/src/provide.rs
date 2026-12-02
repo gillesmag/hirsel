@@ -346,57 +346,6 @@ impl Port {
         };
         (h.kind == kind && state == State::Live).then_some(id)
     }
-    /// A Net call's words: an address operation on the port's Net (its rules
-    /// already permitted the address), or an operation on a live key.
-    fn exec_words(&self, request: &Request) -> Option<[u64; 11]> {
-        let mut words = [0; 11];
-        let b = request.buffer;
-        match request.operation {
-            EXEC_SPAWN => {
-                // SAFETY: the spawn adapter exclusively lends the typed call.
-                let call =
-                    unsafe { &mut (*request.path.cast_mut().cast::<Call<SpawnCall>>()).data };
-                let launch = &call.launch;
-                call.served_payloads = launch.served_payloads();
-                words[..9].copy_from_slice(&[
-                    exec::SPAWN,
-                    launch.program.len() as u64,
-                    call.served_payloads[0].len() as u64,
-                    call.served_payloads[1].len() as u64,
-                    launch.dir.len() as u64,
-                    launch.path.len() as u64,
-                    u64::from(launch.piped[0]),
-                    u64::from(launch.piped[1]),
-                    u64::from(launch.piped[2]),
-                ]);
-            }
-            EXEC_WAIT | EXEC_SIGNAL => {
-                let id = self.socket(request.handle, Kind::Proc)?;
-                let op = if request.operation == EXEC_WAIT {
-                    exec::AWAIT
-                } else {
-                    exec::SIGNAL
-                };
-                words[..3].copy_from_slice(&[op, id, u64::from(request.mode)]);
-            }
-            RECV_BOUNDED | SEND_PAIR => {
-                // SAFETY: the pipe I/O adapter pins its request and any tail.
-                let net = unsafe { &*request.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
-                if request.operation == RECV_BOUNDED {
-                    let id = self.socket(request.handle, Kind::PipeRead)?;
-                    let room = b.capacity.saturating_sub(b.len) as u64;
-                    words[..4].copy_from_slice(&[exec::RECV, id, room, net.max_receive]);
-                } else {
-                    let id = self.socket(request.handle, Kind::PipeWrite)?;
-                    let tail = unsafe { (*net.send_tail).len };
-                    words[..4].copy_from_slice(&[exec::SEND, id, b.len as u64, tail as u64]);
-                }
-            }
-            _ => return None,
-        }
-        Some(words)
-    }
-
     /// The call's words for a caller's request, or None when its handle is
     /// not one of this port's live objects of the operation's kind.
     fn words(&self, request: &Request) -> Option<[u64; 11]> {
@@ -774,7 +723,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             };
             if p.sealed {
                 outcome = match request.operation {
-                    EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL => {
+                    EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE => {
                         hirsel_rt_host::exec_runtime::failure(4, 0)
                     }
                     _ => p.closed,
@@ -914,7 +863,7 @@ unsafe extern "C" fn abort(
                 timed_out(request.operation)
             } else {
                 match (lock(port).vocab, request.operation) {
-                    (Vocab::Exec, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL) => {
+                    (Vocab::Exec, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) => {
                         hirsel_rt_host::exec_runtime::failure(3, 0)
                     }
                     (Vocab::Net | Vocab::Exec, _) => hirsel_rt_host::os_net::signal(7),

@@ -531,10 +531,12 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                 {
                     return Some(Outcome::default());
                 }
-                if !receiving && sockets.reset(key) {
+                if !receiving && (sockets.reset(key) || sockets.terminal(key) && sockets.ended(key))
+                {
                     return Some(signal(5));
                 }
-                if receiving && sockets.ended(key) && !sockets.reset(key) {
+                if receiving && sockets.ended(key) && (sockets.terminal(key) || !sockets.reset(key))
+                {
                     return Some(Outcome::default());
                 }
                 let fd = sockets.fd(key);
@@ -555,13 +557,15 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                     })
                 };
                 match rc {
-                    Ok(0) if receiving && sockets.reset(key) => return Some(signal(5)),
+                    Ok(0) if receiving && sockets.reset(key) && !sockets.terminal(key) => {
+                        return Some(signal(5));
+                    }
                     Ok(count) => {
                         if receiving {
                             b.len += count as usize;
                             if count == 0 {
                                 sockets.mark_ended(key);
-                            } else if b.len < b.capacity {
+                            } else if b.len < b.capacity && !sockets.terminal(key) {
                                 // Linux stream short reads drain the readable prefix.
                                 sockets.mark_read_drained(key);
                             }
@@ -571,14 +575,21 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                             ..Outcome::default()
                         })
                     }
-                    Err(libc::EAGAIN) if !receiving || !sockets.reset(key) => {
+                    Err(libc::EAGAIN)
+                        if !receiving || sockets.terminal(key) || !sockets.reset(key) =>
+                    {
                         if receiving {
                             sockets.mark_read_drained(key);
                         }
                         return None;
                     }
+                    Err(libc::EIO) if sockets.terminal(key) && receiving => {
+                        sockets.mark_ended(key);
+                        Ok(Outcome::default())
+                    }
                     Err(e)
-                        if matches!(e, libc::ECONNRESET | libc::EPIPE | libc::ETIMEDOUT)
+                        if (e == libc::EIO && sockets.terminal(key))
+                            || matches!(e, libc::ECONNRESET | libc::EPIPE | libc::ETIMEDOUT)
                             || (e == libc::ENOTCONN && sockets.reset(key))
                             || (e == libc::EAGAIN && sockets.reset(key)) =>
                     {

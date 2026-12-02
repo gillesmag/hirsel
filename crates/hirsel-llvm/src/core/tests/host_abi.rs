@@ -2,9 +2,10 @@ use super::*;
 
 pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
     match op {
-        HostOp::ExecSpawn => &["u64", "ptr", "ptr", "ptr", "ptr", "ptr", "u8", "u8", "u8"],
+        HostOp::ExecSpawn => &["u64", "ptr", "ptr", "ptr", "ptr", "ptr", "u8", "u16", "u16"],
         HostOp::ExecWait => &["u64", "u8", "u64", "u64"],
         HostOp::ExecSignal => &["u64", "u8"],
+        HostOp::ExecResize => &["u64", "u16", "u16"],
         HostOp::ExecNarrow => &["u64", "u32", "ptr", "ptr"],
         HostOp::Connect => &["u64", "u8", "u64", "u64", "u16", "u8", "u64", "u64"],
         HostOp::Listen => &["u64", "u8", "u64", "u64", "u16", "u16"],

@@ -1,6 +1,6 @@
 //! Darwin Exec child creation and custody. Only the supervisor creates
-//! children, with `posix_spawn`: the child never runs code of ours, so setup
-//! happens in the kernel from the file actions and attributes below. A child
+//! children with `posix_spawn`. A terminal child finishes attachment in a
+//! verified instance of the supervisor before executing the pinned image. A child
 //! is named by its pid, which stays its own until this registry reaps it; the
 //! registry lock orders every signal before the reap that frees the pid.
 //!
@@ -91,17 +91,30 @@ impl Platform {
                 step: Some(step),
             });
         }
-        let mut streams = Streams::new(input.piped)?;
+        let mut streams = Streams::new(input.io)?;
         if let Some(pin) = input.pin {
             pin.verify(&input.image).map_err(|error| SpawnError {
                 error,
                 step: Some(SetupStep::Exec),
             })?;
         }
-        let argv = pointers(&input.argv)?;
-        let envp = pointers(&input.envp)?;
+        let terminal = match input.io {
+            hirsel_core_net::exec::ChildIo::Terminal { .. } => Some(
+                super::exec_trampoline::Trampoline::new(&input.image, &input.argv, &input.envp)?,
+            ),
+            _ => None,
+        };
+        let (image, args, env) = match &terminal {
+            Some(t) => (t.image.as_c_str(), &t.args, &t.slots),
+            None => (&*input.image, &input.argv, &input.envp),
+        };
+        let argv = pointers(args)?;
+        let envp = pointers(env)?;
         let [stdin, stdout, stderr] = &streams.child;
-        let low = self.slots.hold([stdin, stdout, stderr, &input.cwd])?;
+        let low = self.slots.hold(
+            [stdin, stdout, stderr, &input.cwd],
+            terminal.as_ref().map(|t| &t.child),
+        )?;
         let mut actions = Actions::new()?;
         for (&slot, target) in low.0.slots[..3].iter().zip(0..) {
             // SAFETY: the actions object is initialized; the slot holds a stream.
@@ -113,14 +126,19 @@ impl Platform {
         spawned(unsafe {
             libc::posix_spawn_file_actions_addfchdir(&mut actions.0, low.0.slots[3])
         })?;
-        let attributes = Attributes::new()?;
+        if terminal.is_some() {
+            spawned(unsafe {
+                libc::posix_spawn_file_actions_adddup2(&mut actions.0, low.0.slots[4], 3)
+            })?;
+        }
+        let attributes = Attributes::new(terminal.is_some())?;
         let mut pid: libc::pid_t = 0;
         // SAFETY: path, argv and envp are NUL-terminated and pinned through
         // the call; the actions and attributes are initialized.
         let rc = unsafe {
             libc::posix_spawn(
                 &mut pid,
-                input.image.as_ptr(),
+                image.as_ptr(),
                 &actions.0,
                 &attributes.0,
                 argv.as_ptr().cast(),
@@ -133,9 +151,14 @@ impl Platform {
                 step: Some(SetupStep::Exec),
             });
         }
+        drop(low);
+        let pipes = mem::take(&mut streams.parent);
+        drop(streams);
+        let setup = terminal.map_or(Ok(()), |t| t.finish(pid, &input.envp));
         Ok(Birth {
+            setup,
             identity: Identity { pid },
-            pipes: mem::take(&mut streams.parent),
+            pipes,
         })
     }
 }
@@ -243,7 +266,17 @@ struct Streams {
 }
 
 impl Streams {
-    fn new([stdin, stdout, stderr]: [bool; 3]) -> io::Result<Self> {
+    fn new(io: hirsel_core_net::exec::ChildIo) -> io::Result<Self> {
+        let [stdin, stdout, stderr] = match io {
+            hirsel_core_net::exec::ChildIo::Streams(pipes) => pipes,
+            hirsel_core_net::exec::ChildIo::Terminal { cols, rows } => {
+                let (master, slave) = crate::host::pty::open(cols, rows)?;
+                return Ok(Self {
+                    child: [slave.try_clone()?, slave.try_clone()?, slave],
+                    parent: [Some(master), None, None],
+                });
+            }
+        };
         let (input, input_parent) = Self::one(stdin, false)?;
         let (output, output_parent) = Self::one(stdout, true)?;
         let (error, error_parent) = Self::one(stderr, true)?;
@@ -292,14 +325,14 @@ fn pointers(strings: &[CString]) -> io::Result<Vec<*const libc::c_char>> {
 const OPEN_MAX: RawFd = 10_240;
 
 /// Descriptor numbers below `OPEN_MAX` (10,240), taken when the supervisor
-/// starts, for the four descriptors a child receives. Darwin's
+/// starts, for stdio, the working directory and the report socket. Darwin's
 /// `posix_spawn_file_actions_adddup2` and `addfchdir` refuse a descriptor at
 /// or above `OPEN_MAX` with EBADF whatever `RLIMIT_NOFILE` allows, so a spawn
 /// moves its streams and working directory into the slots first. Between
-/// spawns every slot names `/dev/null`; the slots stay above 0..=2, so one
+/// spawns every slot names `/dev/null`; the slots stay above 0..=3, so one
 /// dup2 action cannot overwrite the source of a later one.
 struct Slots {
-    slots: [RawFd; 4],
+    slots: [RawFd; 5],
     null: OwnedFd,
 }
 
@@ -308,23 +341,26 @@ impl Slots {
         // SAFETY: constant path and no creation flags.
         let null =
             owned(unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) })?;
-        let mut slots = [-1; 4];
-        for slot in &mut slots {
+        let reserve = || {
             // SAFETY: duplicates a live descriptor we own into a fresh one.
-            let fd = owned(unsafe { libc::fcntl(null.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) })?;
+            let fd = owned(unsafe { libc::fcntl(null.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 4) })?;
             if fd.as_raw_fd() >= OPEN_MAX {
                 return Err(io::Error::from_raw_os_error(libc::EMFILE));
             }
-            *slot = std::os::fd::IntoRawFd::into_raw_fd(fd);
-        }
-        Ok(Self { slots, null })
+            Ok(fd)
+        };
+        let owned = [reserve()?, reserve()?, reserve()?, reserve()?, reserve()?];
+        Ok(Self {
+            slots: owned.map(std::os::fd::IntoRawFd::into_raw_fd),
+            null,
+        })
     }
 
     /// Put `fds` in the slots until the guard drops. Only the supervisor
     /// thread spawns, so the slots have one user at a time.
-    fn hold(&self, fds: [&OwnedFd; 4]) -> io::Result<Held<'_>> {
+    fn hold(&self, fds: [&OwnedFd; 4], report: Option<&OwnedFd>) -> io::Result<Held<'_>> {
         let held = Held(self);
-        for (fd, &slot) in fds.into_iter().zip(&self.slots) {
+        for (fd, &slot) in fds.into_iter().chain(report).zip(&self.slots) {
             // SAFETY: both descriptors are live; dup2 replaces only our slot.
             check(unsafe { libc::dup2(fd.as_raw_fd(), slot) })?;
             // SAFETY: the slot is ours; dup2 cleared its close-on-exec flag.
@@ -386,12 +422,16 @@ impl Drop for Actions {
 struct Attributes(libc::posix_spawnattr_t);
 
 impl Attributes {
-    fn new() -> io::Result<Self> {
+    fn new(suspended: bool) -> io::Result<Self> {
         let mut attributes = std::ptr::null_mut();
         // SAFETY: init allocates the opaque attributes object.
         spawned(unsafe { libc::posix_spawnattr_init(&mut attributes) })?;
         let mut this = Self(attributes);
-        let flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+        let flags = (if suspended {
+            libc::POSIX_SPAWN_START_SUSPENDED
+        } else {
+            0
+        }) | libc::POSIX_SPAWN_CLOEXEC_DEFAULT
             | POSIX_SPAWN_SETSID
             | libc::POSIX_SPAWN_SETSIGDEF
             | libc::POSIX_SPAWN_SETSIGMASK;

@@ -691,7 +691,8 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
                     ..Step::default()
                 };
             }
-            (EXEC_WAIT | EXEC_SIGNAL, _) | (CLOSE, crate::exec_runtime::PROC_CLOSE) => {
+            (EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, _)
+            | (CLOSE, crate::exec_runtime::PROC_CLOSE) => {
                 return (crate::exec_runtime::operations(request).process)(&mut *request, token);
             }
             _ => {}

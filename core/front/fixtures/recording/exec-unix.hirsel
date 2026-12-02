@@ -1,5 +1,7 @@
 fn close_input(take input: WriteHalf) {}
 
+fn close_output(take output: ReadHalf) {}
+
 fn close_child(take child: Proc) {}
 
 fn launch(take program: String, mode: String) -> Launch {
@@ -53,8 +55,9 @@ fn drain_workers(e: Exec, tasks: Tasks) -> bool waits {
 pub fn main(e: Exec, n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     let narrowed = result.unwrap(exec.narrow(e, Form(program: "cat", form: list.new())))
     let terminal = Launch(program: "cat", args: list.new(), env: list.new(), dir: "work", path: "",
-        io: Terminal(size: TermSize(cols: 80, rows: 24)))
-    match exec.spawn(narrowed, terminal) {
+        io: Terminal(size: TermSize(cols: 300, rows: 70)))
+    let streams = result.unwrap(exec.narrow(narrowed, NoTerminal(program: "cat")))
+    match exec.spawn(streams, terminal) {
         Error(Denied) => {},
         _ => return Error(Exit(status: 10)),
     }
@@ -97,8 +100,8 @@ pub fn main(e: Exec, n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
         },
         _ => return Error(Exit(status: 6)),
     }
-    let Spawned(take signal_child, take keep_open, _, _) = result.unwrap(std.process.spawn(e,
-        copy_launch))
+    let Spawned(take signal_child, take keep_open, _, _) = result.unwrap(
+        std.process.spawn(e, copy_launch))
     let mut victim = take signal_child
     result.unwrap(std.process.kill(mut victim))
     match result.unwrap(std.process.wait(mut victim, Never)) {
@@ -106,8 +109,8 @@ pub fn main(e: Exec, n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
         _ => return Error(Exit(status: 7)),
     }
     close_input(option.unwrap(take keep_open))
-    let Spawned(take held, _, take ready, _) = result.unwrap(std.process.spawn(e, launch("cat",
-        "hold")))
+    let Spawned(take held, _, take ready, _) = result.unwrap(
+        std.process.spawn(e, launch("cat", "hold")))
     let mut pipe = option.unwrap(take ready)
     let mut marker: Bytes = list.with_capacity(1)
     if result.unwrap(host.recv_bounded(mut pipe, mut marker, 1, Never)) != 1 || marker[0] != b'!' {
@@ -126,12 +129,43 @@ pub fn main(e: Exec, n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     if !drain_workers(e, tasks) {
         return Error(Exit(status: 13))
     }
+    let Spawned(take tty_child, take tty_in, take tty_out, take no_err) = result.unwrap(
+        exec.spawn(narrowed, terminal))
+    if let Some(_) = no_err {
+        return Error(Exit(status: 14))
+    }
+    let mut tty = take tty_child
+    let mut keyboard = option.unwrap(take tty_in)
+    let mut display = option.unwrap(take tty_out)
+    let mut screen: Bytes = list.with_capacity(32)
+    assert(result.unwrap(host.recv_bounded(mut display, mut screen, 1, Never)) == 1)
+    assert(screen[0] == b'T')
+    result.unwrap(exec.resize(mut tty, TermSize(cols: 132, rows: 43)))
+    assert(result.unwrap(
+        host.send_pair(mut keyboard, string.into_bytes("x\n"), string.into_bytes(""), Never)) == 2)
+    close_input(take keyboard)
+    while result.unwrap(host.recv_bounded(mut display, mut screen, 32, Never)) != 0 {}
+    assert(result.unwrap(host.recv_bounded(mut display, mut screen, 32, Never)) == 0)
+    close_output(take display)
+    match exec.resize(mut tty, TermSize(cols: 80, rows: 24)) {
+        Error(Other(25)) => {},
+        _ => return Error(Exit(status: 15)),
+    }
+    match result.unwrap(exec.wait(mut tty, Never)) {
+        Exited(42) => {},
+        _ => return Error(Exit(status: 16)),
+    }
+    match exec.signal(mut tty, SigTerm) {
+        Ok(()) => {},
+        Error(Other(1)) => {},
+        _ => return Error(Exit(status: 17)),
+    }
     let mut receive = result.unwrap(host.bind_datagram(n, "work", "packet"))
     let mut send = result.unwrap(host.open_datagram(n))
     result.unwrap(host.send_to(mut send, "work", "packet", offer, Never))
     let mut packet: Bytes = list.with_capacity(2)
-    let Received(len: length, truncated: truncated) = result.unwrap(host.recv_datagram(mut receive,
-        mut packet, Never))
+    let Received(len: length, truncated: truncated) = result.unwrap(
+        host.recv_datagram(mut receive, mut packet, Never))
     if length != 3 || !truncated || list.len(packet) != 2 || packet[0] != b'a' || packet[1] != 0 {
         return Error(Exit(status: 4))
     }

@@ -235,6 +235,9 @@ pub fn serve(take server: Server) -> Report waits {
             Await(proc: _) => {
                 awaiting = Some(take call)
             },
+            Resize(..) => {
+                let _ = answer(mut port, take call, Failed(Other(25)))
+            },
             Signal(proc: _, signal: s) => signal(program, mut state, time, mut report, s, mut port,
                 take call),
             Recv(pipe: pipe, max: max, room: _) => {

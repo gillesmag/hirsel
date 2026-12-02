@@ -1,20 +1,29 @@
 // Launch-profile authority and child process operations (EXEC-2, EXEC-3, EXEC-5).
 pub fn narrow(e: Exec, r: ExecRule) -> Result[Exec, RuleError]
 
+fn stream_bit(s: Stdio) -> u16 {
+    match s {
+        Discard => 0,
+        Piped => 1,
+    }
+}
+
 pub fn spawn(e: Exec, l: Launch) -> Result[Spawned, ExecError] waits {
     if target.os == (Ios : target.Os) {
         target.unsupported("iOS apps cannot create processes")
     } else {
         match l.io {
             Streams(stdin: stdin, stdout: stdout, stderr: stderr) => spawn_raw(e, l.program, l.args,
-                l.env, l.dir, l.path, stdin, stdout, stderr),
-            Terminal(size: _) => Error(Denied),
+                l.env, l.dir, l.path, int.truncate(stream_bit(stdin)), stream_bit(stdout),
+                stream_bit(stderr)),
+            Terminal(size: size) => spawn_raw(e, l.program, l.args, l.env, l.dir, l.path, 2,
+                size.cols, size.rows),
         }
     }
 }
 
 fn spawn_raw(e: Exec, program: String, args: List[Bytes], env: List[(String, Bytes)], dir: String,
-    path: String, stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Result[Spawned, ExecError] waits
+    path: String, mode: u8, b: u16, c: u16) -> Result[Spawned, ExecError] waits
 
 pub fn wait(mut p: Proc, until: Until) -> Result[Termination, ExecError] waits {
     if target.os == (Ios : target.Os) {
@@ -35,3 +44,13 @@ pub fn signal(mut p: Proc, s: Signal) -> Result[(), ExecError] waits {
 }
 
 fn signal_raw(mut p: Proc, s: Signal) -> Result[(), ExecError] waits
+
+pub fn resize(mut p: Proc, size: TermSize) -> Result[(), ExecError] waits {
+    if target.os == (Ios : target.Os) {
+        target.unsupported("iOS apps cannot create processes")
+    } else {
+        resize_raw(mut p, size.cols, size.rows)
+    }
+}
+
+fn resize_raw(mut p: Proc, cols: u16, rows: u16) -> Result[(), ExecError] waits

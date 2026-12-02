@@ -866,31 +866,6 @@ impl Tape {
         self.grant(kind, args, Some(source)).map(|(p, h, _)| (p, h))
     }
 
-    fn on_tape_exec(&self, source: (Provider, u64)) -> Result<(Provider, u64), Fault> {
-        let (provider, handle) = source;
-        let snapshot = if handle == 0 {
-            None
-        } else {
-            // SAFETY: the launch owner pins the Exec grant through cleanup.
-            let grant = unsafe { hirsel_rt_host::exec::Grant::from_handle(handle) };
-            let hirsel_rt_host::exec::Grant::Native { profiles, .. } = grant else {
-                return Err(Fault::Corrupt);
-            };
-            Some(exec::snapshot(profiles))
-        };
-        let (provider, handle, stored) = self.grant(
-            hirsel_rt_host::entry::EXEC,
-            snapshot,
-            Some((provider, handle)),
-        )?;
-        let rules = exec_snapshot_rules(&stored)?;
-        let mut state = self.cell.lock();
-        let live = state.live.as_mut().unwrap();
-        live.exec_rules
-            .insert(ordinal_of(handle), std::sync::Arc::new(rules));
-        Ok((provider, handle))
-    }
-
     fn on_tape_stream(
         &self,
         kind: u8,
@@ -981,6 +956,15 @@ impl Tape {
                 })?
             }
         };
+        if kind == hirsel_rt_host::entry::EXEC {
+            let rules = exec_snapshot_rules(&stored).map_err(|_| {
+                live.fault = Some(refuse(Fault::Corrupt));
+                live.abort_replay(Fault::Corrupt, 0);
+                Fault::Corrupt
+            })?;
+            live.exec_rules
+                .insert(live.objects.len() + 1, std::sync::Arc::new(rules));
+        }
         let inner = match live.mode {
             Mode::Record => source.map(|(provider, handle)| Inner { provider, handle }),
             Mode::Replay => None,
@@ -1435,7 +1419,7 @@ unsafe fn replay(
             rep.pending_reads.insert(r as *mut Request as usize, space);
         }
         if secret::inline_sink(op).is_some()
-            || matches!(op, EXEC_SPAWN | EXEC_SIGNAL)
+            || matches!(op, EXEC_SPAWN | EXEC_SIGNAL | EXEC_RESIZE)
             || (unix_operation(op) && !unix::can_park(op))
             || (udp_operation(op) && !matches!(op, UDP_RECV | UDP_TRY_RECV | UDP_SEND))
             || (op == CLOSE

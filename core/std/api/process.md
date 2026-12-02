@@ -23,14 +23,20 @@ restrictions applied with `exec.narrow`. Its `Launch` argument has the following
   policy filenames use the launch working directory. Image paths and the
   directories named by cwd labels are absolute.
 - `io` selects the child's I/O. Use `Streams(stdin: Discard, stdout: Piped, stderr: Discard)`
-  to capture stdout alone. Each stream accepts `Piped` or `Discard`. Providers currently
-  refuse `Terminal(size: ...)` before issuing a spawn.
+  to capture stdout alone. Each stream accepts `Piped` or `Discard`. A profile with `terminal: true` also permits `Terminal(size: TermSize(cols: 80, rows: 24))`.
 
 Success returns `Spawned(proc, stdin, stdout, stderr)`. Piped stdin is a
 `WriteHalf`. Piped stdout and stderr are separate `ReadHalf` values. Use
 `host.send_pair` and `host.recv_bounded` for byte I/O. Discarded streams have
 no half. Close the stdin half to deliver EOF and drain piped output while the
 child runs. [Concurrent capture and bounded shutdown](exec.md).
+
+A terminal launch returns an input half and a combined stdout/stderr half.
+Read output while waiting for the child, especially on macOS where the last
+slave close can wait for output to drain. The terminal initially echoes input
+and accepts canonical lines. Send the terminal EOF character at the start of
+a line to end input. Closing both halves hangs up the terminal.
+`std.process.resize(mut proc, size)` changes its dimensions in cells.
 
 A refusal returns `GrantDenied(program)` with the requested profile name. This
 covers denied arguments, environment and cwd as well as an unknown program.

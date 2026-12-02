@@ -37,7 +37,7 @@ fn exec_starts_a_child_while_the_program_holds_more_than_open_max_descriptors() 
                 .map(|arg| CString::new(arg).unwrap())
                 .into(),
             envp: Vec::new(),
-            piped: [false, true, false],
+            io: hirsel_core_net::exec::ChildIo::Streams([false, true, false]),
         })
         .unwrap();
     let stdout = started.stdout.take().unwrap();
