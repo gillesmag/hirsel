@@ -1744,9 +1744,9 @@ pub fn shared_writable(mut s: SharedReceive) -> Result[(u64, u64), NetError]
 
 `shared_receive` makes an empty shared receive that keeps its own sender of `tx`'s channel
 until it is dropped. `shared_add` gives it the read half `r` under the name `key`. The
-half is consumed whatever the result: on an error it is closed. A half of a served socket,
-of a process pipe or of a datagram socket, and a name the shared receive already holds,
-are refused with `Other(EINVAL)`. Bytes that reached the socket before the add are taken
+half is consumed whatever the result: on an error it is closed. A half of a process pipe
+or of a datagram socket, and a name the shared receive already holds, are refused with
+`Other(EINVAL)`. Bytes that reached the socket before the add are taken
 like any others. A TLS stream's read half gives its decrypted application bytes, and its
 failures are those of a TLS receive ([TLS-2](tls.md#tls-2-io-and-effects)).
 
@@ -1787,13 +1787,39 @@ never fit an empty slot, where `max` is the most that could. On a plain half it 
 `Error(Other(EINVAL))`.
 
 `shared_writable` returns `(key, n)` for the next owed wake, in the order the wakes came
-due: the half named `key` can make progress again. `n` is `0` for a socket. Readiness is
+due: the half named `key` can make progress again. `n` is `0` for a socket and, for a
+served socket's half, the bytes its pending send committed (below). Readiness is
 checked at the moment a send blocks, so room that appeared during the attempt is a wake.
 A half is owed at most one wake however many attempts blocked, and none after its
 removal. With no wake due the result is `Error(TimedOut)`.
 
 `shared_remove_writer` forgets the name and closes the write half, as dropping it would:
 an owed wake is discarded, and a half later lent under the same name starts with none.
+
+**A provided Net's sockets.** A served socket has no readiness of its own: its server
+answers calls ([core](core.md#provide)). The shared receive issues those calls with no
+task waiting on them, on storage it owns, and each call's reply is its one completion.
+
+- A read half's call is `Ready` while nothing is known to be there. After its reply the
+  next take issues `Recv` with the take's room, at most 65,536 bytes, and returns
+  `Error(TimedOut)`; the bytes the server staged are the member's next pieces, a count of
+  0 is the peer's end and `Failed` the member's failure. `Ready` is asked again once the
+  staged bytes are all taken, so an idle member holds no receive room.
+- `shared_send` on a lent half copies the first 65,536 bytes of `prefix` then `tail` into
+  one `Send` call, with no tail, and returns `Error(TimedOut)`: the bytes are with the
+  server, none is committed yet and the half is owed one wake. That wake is the server's
+  reply. `shared_writable` returns it once as `(key, n)`, where `n` is the count the
+  server committed of the bytes that send offered, and the holder continues after them. A
+  `Failed` reply is the wake `(key, 0)`, and that error is what every later send on the
+  half returns. A send while the wake is owed returns `Error(TimedOut)` and issues
+  nothing. `shared_commit` returns `Error(Other(EINVAL))`.
+- Removing a member or a half ends its pending call and frees that call's storage. A
+  reply the server gives afterwards is `Withdrawn`, and it is no piece or wake of a
+  member later added under the same name.
+
+A member's server is part of the program, so a served member is no outside wait: a run
+whose every task waits while a server holds such a call is deadlocked
+([FAIL-15](failure.md)).
 
 **The note.** The holder learns that there is something to take from the channel: the
 scheduler sends `note` on it between tasks when a take would return a piece or
@@ -1822,7 +1848,7 @@ binary message occupies one span on the Place connection. Shared receive can kee
 taking a socket while the Place has consumed its transport credit. The Front
 accounts for the excess per session and continues serving other sockets on a
 refusal. In-process dials feed the same decoder through their own reader, and so do the
-sockets of a provided Net, which no shared receive takes.
+sockets of a provided Net.
 [Runner session and credit rules](../../core/programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames)
 
 **Recording.** The publication of the note, each take that returned a piece, each send or
@@ -1830,7 +1856,9 @@ commit that returned a committed count or a terminal error, and each wake
 `shared_writable` returned are inputs
 ([shared wake, shared take and shared send](../recording.md)). A replay adds no socket to
 a poller and reads and writes none: it publishes each note where the recording did and
-returns each recorded piece, count, error and wake.
+returns each recorded piece, count, error and wake. A served member's calls are not
+inputs: its port's server answers them again on replay, as it answers the port's other
+calls ([core](core.md#provide)), and only the note's publication is replayed.
 
 ### Shared receive laws
 

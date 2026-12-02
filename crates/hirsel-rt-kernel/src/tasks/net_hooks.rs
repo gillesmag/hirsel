@@ -10,6 +10,13 @@ pub fn shared_receives() -> *mut crate::tasks::shared_receives::Slot {
     // SAFETY: a running task pins its run.
     unsafe { &raw mut (*(*task).run).shared }
 }
+/// NET-20: the running task's run's wake, for a completion a served
+/// socket's server reports from its own thread.
+pub fn run_readies() -> Option<crate::readiness::Readies> {
+    let task = crate::tasks::current_task();
+    // SAFETY: a running task pins its run.
+    unsafe { task.as_ref().map(|task| (*task.run).readies.clone()) }
+}
 /// The running task's recording, if it has one.
 #[cfg(feature = "record")]
 pub fn current_group() -> Option<Group> {

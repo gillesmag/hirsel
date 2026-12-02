@@ -297,6 +297,235 @@ fn shared_receive_takes_each_socket_in_order(n: Net, _clock: Clock, _tasks: Task
     }
 }
 
+type LentPort: send {
+    port: Served[NetOp],
+    go: Receiver[u64],
+    took: Sender[u64]
+}
+
+fn lent_answer(mut s: Served[NetOp], take c: Call[NetOp], take r: NetReply) -> bool {
+    match provide.reply(mut s, take c, provide.net_reply(take r)) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+// The next call that is not a Released notice, which is answered Done.
+fn lent_next(mut s: Served[NetOp]) -> Option[Call[NetOp]] waits {
+    loop {
+        let Some(take call) = provide.next(mut s) else {
+            return None
+        }
+        match provide.net_op(call) {
+            Released(id: _, part: _) => {
+                let _ = lent_answer(mut s, take call, Done)
+            },
+            _ => return Some(take call),
+        }
+    }
+}
+
+// The next call when it is Send(socket) offering exactly `offered`.
+fn lent_send(mut s: Served[NetOp], socket: u64, offered: Bytes) -> Option[Call[NetOp]] waits {
+    let Some(take call) = lent_next(mut s) else {
+        return None
+    }
+    let named = match provide.net_op(call) {
+        Send(socket: id, prefix: _, tail: _) => id == socket,
+        _ => false,
+    }
+    let mut seen: Bytes = list.with_capacity(16)
+    provide.payload(call, 1, mut seen)
+    provide.payload(call, 2, mut seen)
+    if named && seen == offered {
+        Some(take call)
+    } else {
+        None
+    }
+}
+
+// The next call when it is Recv(8): stages `data` and answers its count.
+fn lent_recv(mut s: Served[NetOp], data: Bytes) -> bool waits {
+    let Some(take call) = lent_next(mut s) else {
+        return false
+    }
+    let mut c = take call
+    let named = match provide.net_op(c) {
+        Recv(socket: id, room: _, max: _) => id == 8,
+        _ => false,
+    }
+    let took = provide.fill(mut s, mut c, data)
+    named && took == list.len(data) && lent_answer(mut s, take c, Count(took))
+}
+
+fn lent_ready(mut s: Served[NetOp]) -> bool waits {
+    let Some(take call) = lent_next(mut s) else {
+        return false
+    }
+    let named = match provide.net_op(call) {
+        Ready(socket: id) => id == 8,
+        _ => false,
+    }
+    named && lent_answer(mut s, take call, Done)
+}
+
+// The server of shared_receive_serves_a_provided_net. It holds each call the law
+// says is outstanding until the holder says go, and its counts are the oracle.
+fn lent_server(take input: LentPort) -> bool waits {
+    let LentPort(port: take port, go, took) = take input
+    let mut s = take port
+    let Some(take first) = lent_next(mut s) else {
+        return false
+    }
+    if !lent_answer(mut s, take first, Socket(8, net.localhost(80))) {
+        return false
+    }
+    // Socket 8's read half asks when a receive would not wait: held to the end.
+    let Some(take ready) = lent_next(mut s) else {
+        return false
+    }
+    let asked = match provide.net_op(ready) {
+        Ready(socket: id) => id == 8,
+        _ => false,
+    }
+    let Some(take second) = lent_next(mut s) else {
+        return false
+    }
+    if !asked || !lent_answer(mut s, take second, Socket(12, net.localhost(80))) {
+        return false
+    }
+    // A short write: three of the five bytes offered.
+    let Some(take hello) = lent_send(mut s, 8, b"hello") else {
+        return false
+    }
+    if result.unwrap(channel.receive(go)) != 1 || !lent_answer(mut s, take hello, Count(3)) {
+        return false
+    }
+    // This send's half leaves while the server holds it: the reply is Withdrawn.
+    let Some(take late) = lent_send(mut s, 8, b"lo") else {
+        return false
+    }
+    result.unwrap(channel.send(took, 1))
+    if result.unwrap(channel.receive(go)) != 2 || lent_answer(mut s, take late, Count(2)) {
+        return false
+    }
+    let Some(take successor) = lent_send(mut s, 12, b"xy") else {
+        return false
+    }
+    if !lent_answer(mut s, take successor, Count(1)) || result.unwrap(channel.receive(go)) != 3 {
+        return false
+    }
+    if !lent_answer(mut s, take ready, Done) || !lent_recv(mut s, b"hey") || !lent_ready(mut s) ||
+        !lent_recv(mut s, b"") {
+        return false
+    }
+    match lent_next(mut s) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+// The next wake of a lent half, waiting for the note while none is due.
+fn lent_wake(mut shared: SharedReceive, noted: Receiver[u64]) -> Option[(u64, u64)] waits {
+    loop {
+        match host.shared_writable(mut shared) {
+            Ok(woke) => return Some(woke),
+            Error(TimedOut) => {
+                if result.unwrap(channel.receive(noted)) != 7 {
+                    return None
+                }
+            },
+            Error(_) => return None,
+        }
+    }
+}
+
+// The next piece of a member, waiting for the note while none is due.
+fn lent_take(mut shared: SharedReceive, noted: Receiver[u64], mut piece: Bytes) -> Option[(u64,
+    u64)] waits {
+    loop {
+        match host.shared_take(mut shared, mut piece) {
+            Ok(taken) => return Some(taken),
+            Error(TimedOut) => {
+                if result.unwrap(channel.receive(noted)) != 7 {
+                    return None
+                }
+            },
+            Error(_) => return None,
+        }
+    }
+}
+
+fn is_pair(pair: Option[(u64, u64)], key: u64, count: u64) -> bool {
+    match pair {
+        Some((k, n)) => k == key && n == count,
+        None => false,
+    }
+}
+
+fn timed_out[T](r: Result[T, NetError]) -> bool {
+    match r {
+        Error(TimedOut) => true,
+        _ => false,
+    }
+}
+
+// NET-20 on a provided Net: no call of the holder waits on the server. A send's bytes
+// go to the server and its reply is the half's one wake, with the count the server
+// gave; a half removed with its send outstanding leaves no wake for the next half of
+// that key; a read half takes what the server stages, then its end. Oracle: the
+// server's own counts (3 of "hello", 1 of "xy") and staged bytes ("hey").
+// expect: run shared_receive_serves_a_provided_net(tasks) = true
+fn shared_receive_serves_a_provided_net(tasks: Tasks) -> bool waits {
+    let (n, port) = provide.net(bytes 65536)
+    let (go, going): (Sender[u64], Receiver[u64]) = channel.new(4)
+    let (took, taken): (Sender[u64], Receiver[u64]) = channel.new(4)
+    let server = task.spawn(tasks, bytes 1048576, LentPort(port: take port, go: going, took),
+        lent_server)
+    let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut shared = result.unwrap(host.shared_receive(notes, 7))
+    let (read_one, write_one) = net.split(result.unwrap(host.connect(n, net.localhost(80), Never)))
+    result.unwrap(host.shared_add(mut shared, take read_one, 1))
+    result.unwrap(host.shared_add_writer(mut shared, take write_one, 2))
+    let (_, write_two) = net.split(result.unwrap(host.connect(n, net.localhost(80), Never)))
+    // The server holds the send: the holder is not made to wait and is owed a wake.
+    if !timed_out(host.shared_send(mut shared, 2, b"hel", b"lo")) || !timed_out(
+        host.shared_writable(mut shared)) {
+        return false
+    }
+    result.unwrap(channel.send(go, 1))
+    if !is_pair(lent_wake(mut shared, noted), 2, 3) || !timed_out(host.shared_writable(
+        mut shared)) {
+        return false
+    }
+    if !timed_out(host.shared_send(mut shared, 2, b"lo", b"")) || result.unwrap(channel.receive(
+        taken)) != 1 {
+        return false
+    }
+    result.unwrap(host.shared_remove_writer(mut shared, 2))
+    result.unwrap(host.shared_add_writer(mut shared, take write_two, 2))
+    if !timed_out(host.shared_send(mut shared, 2, b"xy", b"")) {
+        return false
+    }
+    result.unwrap(channel.send(go, 2))
+    if !is_pair(lent_wake(mut shared, noted), 2, 1) || !timed_out(host.shared_writable(
+        mut shared)) {
+        return false
+    }
+    result.unwrap(channel.send(go, 3))
+    let mut piece: Bytes = list.with_capacity(8)
+    if !is_pair(lent_take(mut shared, noted, mut piece), 1, 3) || piece != b"hey" {
+        return false
+    }
+    list.clear(mut piece)
+    if !is_pair(lent_take(mut shared, noted, mut piece), 1, 0) {
+        return false
+    }
+    let _ = take shared
+    let _ = take n
+    result.unwrap(task.join(take server))
+}
+
 fn follows_pattern(piece: Bytes, at: u64) -> bool {
     let mut i = 0u64
     while i < list.len(piece) {

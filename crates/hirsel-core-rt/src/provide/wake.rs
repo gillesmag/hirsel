@@ -4,7 +4,11 @@ use std::sync::MutexGuard;
 
 pub(super) fn ready_all(tokens: impl IntoIterator<Item = u64>) {
     for token in tokens {
-        hirsel_rt_kernel::readiness::hirsel_core_ready(token);
+        if token & super::net::detached::DETACHED != 0 {
+            super::net::detached::completed(token);
+        } else {
+            hirsel_rt_kernel::readiness::hirsel_core_ready(token);
+        }
     }
 }
 

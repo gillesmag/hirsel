@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod detached;
+
 impl Port {
     fn admits_grant(&self, handle: u64) -> bool {
         self.withdrawn.is_none() && (handle == self.root || self.grants.contains(&handle))

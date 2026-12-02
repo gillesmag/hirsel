@@ -61,6 +61,32 @@ unsafe extern "Rust" {
         words: &mut dyn FnMut() -> CellWords,
     );
 
+    /// NET-20: queue `request` on its socket's port with no task waiting.
+    /// None is a queued call, whose settling gives `token` to `wake` once;
+    /// Some ends it at once.
+    /// # Safety
+    /// `request` and all it borrows stay in place until `detached_collect`
+    /// returns the call's outcome.
+    #[link_name = "hirsel_rt_port_detach"]
+    pub fn detach(
+        provider: &Provider,
+        request: *mut hirsel_rt_kernel::provider::Request,
+        token: u64,
+        wake: &std::sync::Arc<crate::net::Completions>,
+    ) -> Option<hirsel_rt_kernel::provider::Outcome>;
+
+    /// A detached call's answer once it settled. With `end`, an unsettled
+    /// call ends here and a later reply to it is Withdrawn.
+    /// # Safety
+    /// `request` is the request `detach` queued under `token`.
+    #[link_name = "hirsel_rt_port_detached_collect"]
+    pub fn detached_collect(
+        provider: &Provider,
+        request: *const hirsel_rt_kernel::provider::Request,
+        token: u64,
+        end: bool,
+    ) -> Option<hirsel_rt_kernel::provider::Outcome>;
+
     /// The slot-pinned provider a provide cell's grant resolves to.
     #[link_name = "hirsel_rt_port_pinned"]
     pub safe fn pinned(provider: &Provider) -> Option<*const Provider>;
