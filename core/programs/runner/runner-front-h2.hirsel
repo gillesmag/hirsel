@@ -2,75 +2,17 @@
 // HTTP/2 request streams enter the same Place router and handler contract as HTTP/1.1.
 //
 // Structural invariants:
-// - A4 (credit follows work): a request stream's concurrency slot (`FrontStreamAdmission`)
-//   is acquired when admitted and returned ONLY when its handler's work is released, never
-//   when the client resets the stream (`PeerReset`) or provokes a server reset
-//   (`StreamError` / MadeYouReset). Protocol-agnostic so HTTP/3 reuses it.
+// - A4 (credit follows work): `hirsel.ai/h2` holds a peer stream's concurrency credit until
+//   `h2.engine.release_stream`, which this module calls only when the stream's handler work
+//   is released, never when the client resets the stream (`PeerReset`) or provokes a server
+//   reset (`StreamError` / MadeYouReset).
 // - RFC 9218 Extensible Priority defaults (MOONSHOT A2): route kinds get default urgency
 //   and incremental flags, overridden by a request's `Priority` header, and the connection's
 //   DATA pump schedules streams in `(urgency, !incremental)` order.
-// - Two-phase graceful GOAWAY on stop: `GOAWAY(2^31-1)` + `PING` (<=1 s), then
-//   `GOAWAY(last_accepted)` so streams below the boundary finish and higher streams are
-//   unprocessed and retriable.
-// ---------------------------------------------------------------------------------------
-// A4: Structural work-bounded stream admission (reusable by HTTP/2 and HTTP/3).
-/// Tracks live handler work against a connection's concurrency cap. A slot returns ONLY
-/// when `front_stream_release` is called after the handler releases its work — never on a
-/// wire reset (`front_stream_wire_reset`).
-pub type FrontStreamAdmission {
-    cap: u64,
-    live: u64,
-    held: Map[u64, ()],
-}
-
-/// An empty admission gate capped at `cap` concurrent handlers.
-pub fn front_stream_admission(cap: u64) -> FrontStreamAdmission {
-    FrontStreamAdmission(cap, live: 0u64, held: map.new())
-}
-
-/// Admit `stream_id` if live handler work is strictly below `cap`. False means the stream
-/// MUST be refused (`REFUSED_STREAM` on H2, `H3_REQUEST_REJECTED` on H3) with zero work
-/// started.
-pub fn front_stream_admit(mut adm: FrontStreamAdmission, stream_id: u64) -> bool {
-    if adm.live >= adm.cap {
-        return false
-    }
-    if let Some(_) = map.get(adm.held, stream_id) {
-        return false
-    }
-    adm.live += 1u64
-    map.insert(mut adm.held, stream_id, ())
-    true
-}
-
-/// Called when a stream ends on the wire by client `RST_STREAM` or server `StreamError`
-/// (MadeYouReset). Structurally retains the stream's work slot until `front_stream_release`.
-pub fn front_stream_wire_reset(mut adm: FrontStreamAdmission, stream_id: u64) {
-    // A4 (credit follows work): wire resets intentionally do NOT return the slot.
-    // Credit returns strictly via `front_stream_release` when handler work ends.
-    let _ = adm.cap
-    let _ = stream_id
-}
-
-/// Returns the work slot once the handler has released its work.
-pub fn front_stream_release(mut adm: FrontStreamAdmission, stream_id: u64) -> bool {
-    if let Some(()) = map.remove(mut adm.held, stream_id) {
-        adm.live -= 1u64
-        return true
-    }
-    false
-}
-
-/// Current live handler work holding slots on this connection.
-pub fn front_stream_live(adm: FrontStreamAdmission) -> u64 {
-    adm.live
-}
-
-/// Configured concurrent work cap for this connection.
-pub fn front_stream_cap(adm: FrontStreamAdmission) -> u64 {
-    adm.cap
-}
-
+// - Two-phase graceful GOAWAY on the edge's Stop(D): `h2.engine.begin_goaway` sends
+//   `GOAWAY(2^31-1)` + `PING`; its ACK (or the 1 s cap, or D) runs `finish_goaway`, which
+//   sends `GOAWAY(last_accepted)` so streams below the boundary finish and higher streams
+//   are unprocessed and retriable. At D the connection closes.
 // ---------------------------------------------------------------------------------------
 // RFC 9218 Extensible Priorities (MOONSHOT A2 defaults + `Priority` header override).
 /// RFC 9218 priority: `urgency` 0 (highest) through 7 (lowest), default 3; `incremental`
@@ -592,7 +534,6 @@ type H2StopPhase: key = NotStopping | DrainingPhase1(u64, u64) | DrainingPhase2(
 type H2FrontMachine {
     cfg: H2FrontConfig,
     c: h2.engine.Connection,
-    admission: FrontStreamAdmission,
     out: Bytes,
     flight: bool,
     streams: Map[u32, H2Stream],
@@ -629,7 +570,7 @@ fn h2_remove_stream_order(mut m: H2FrontMachine, stream_id: u32) {
 fn h2_retire_stream(mut m: H2FrontMachine, stream_id: u32) {
     let _ = map.remove(mut m.streams, stream_id)
     h2_remove_stream_order(mut m, stream_id)
-    let _ = front_stream_release(mut m.admission, int.widen(stream_id))
+    let _ = h2.engine.release_stream(mut m.c, stream_id)
 }
 
 fn h2_send_direct_reply(mut m: H2FrontMachine, stream_id: u32, status: u16, content_type: Option[
@@ -722,11 +663,6 @@ fn h2_resolve_place_task(take job: H2ResolveJob) waits {
 }
 
 fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits {
-    // A4 structural check: if live handler work is already at cap, refuse with zero work.
-    if !front_stream_admit(mut m.admission, int.widen(stream_id)) {
-        let _ = h2.engine.reset(mut m.c, stream_id, RefusedStream, mut m.out)
-        return
-    }
     let decoded = h2_build_http1_request(h2.engine.fields(m.c), end_stream, 0u64)
     let parsed = match take decoded {
         Ok(take req) => take req,
@@ -856,15 +792,14 @@ fn h2_on_wire_reset(mut m: H2FrontMachine, stream_id: u32) waits {
     }
     if s.state == StreamDirect {
         h2_remove_stream_order(mut m, stream_id)
-        let _ = front_stream_release(mut m.admission, int.widen(stream_id))
+        let _ = h2.engine.release_stream(mut m.c, stream_id)
         return
     }
     if s.state == StreamAborted {
         map.insert(mut m.streams, stream_id, take s)
         return
     }
-    // Notify A4 admission that the wire stream reset (structurally does NOT release credit).
-    front_stream_wire_reset(mut m.admission, int.widen(stream_id))
+    // A4: the wire reset keeps the stream's credit until its work is released.
     let was_active = s.state == StreamActive
     s.state = StreamAborted
     list.clear(mut s.req_head)
@@ -943,9 +878,9 @@ fn h2_on_engine_event(mut m: H2FrontMachine, ev: h2.engine.Event, chunk: Bytes) 
         PeerReset(stream, ..) => h2_on_wire_reset(mut m, stream),
         StreamError(stream, ..) => h2_on_wire_reset(mut m, stream),
         Pong(ping_data) => {
+            // The engine ran finish_goaway on this ACK; phase 2 holds until D.
             if let DrainingPhase1(_, hard) = m.stop_phase {
                 if ping_data == H2_STOP_PING_BYTES {
-                    h2.engine.goaway(mut m.c, NoError, b"", mut m.out)
                     m.stop_phase = DrainingPhase2(hard)
                 }
             }
@@ -1162,7 +1097,7 @@ fn h2_pump(mut m: H2FrontMachine) waits {
                 }
                 if s.place_done && list.len(s.send_buf) == 0u64 && ended_local {
                     h2_remove_stream_order(mut m, sid)
-                    let _ = front_stream_release(mut m.admission, int.widen(sid))
+                    let _ = h2.engine.release_stream(mut m.c, sid)
                 } else {
                     map.insert(mut m.streams, sid, take s)
                 }
@@ -1170,7 +1105,7 @@ fn h2_pump(mut m: H2FrontMachine) waits {
             Error(_) => {
                 if s.place_done {
                     h2_remove_stream_order(mut m, sid)
-                    let _ = front_stream_release(mut m.admission, int.widen(sid))
+                    let _ = h2.engine.release_stream(mut m.c, sid)
                 } else {
                     map.insert(mut m.streams, sid, take s)
                 }
@@ -1205,13 +1140,13 @@ fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) {
     s.place_done = true
     if s.state == StreamAborted {
         h2_remove_stream_order(mut m, sid)
-        let _ = front_stream_release(mut m.admission, int.widen(sid))
+        let _ = h2.engine.release_stream(mut m.c, sid)
         return
     }
     if !s.resp_headers_sent {
         if clean_reuse {
             h2_remove_stream_order(mut m, sid)
-            let _ = front_stream_release(mut m.admission, int.widen(sid))
+            let _ = h2.engine.release_stream(mut m.c, sid)
             return
         }
         map.insert(mut m.streams, sid, take s)
@@ -1227,7 +1162,7 @@ fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) {
             Error(_) => {
                 let _ = h2.engine.reset(mut m.c, sid, Internal, mut m.out)
                 h2_remove_stream_order(mut m, sid)
-                let _ = front_stream_release(mut m.admission, int.widen(sid))
+                let _ = h2.engine.release_stream(mut m.c, sid)
                 return
             },
         }
@@ -1235,7 +1170,7 @@ fn h2_finish_place_stream(mut m: H2FrontMachine, sid: u32, clean_reuse: bool) {
     let st = h2.engine.state(m.c, sid)
     if list.len(s.send_buf) == 0u64 && (st == HalfClosedLocal || st == Closed) {
         h2_remove_stream_order(mut m, sid)
-        let _ = front_stream_release(mut m.admission, int.widen(sid))
+        let _ = h2.engine.release_stream(mut m.c, sid)
         return
     }
     map.insert(mut m.streams, sid, take s)
@@ -1269,14 +1204,14 @@ fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
             let mut s = take held
             if s.state == StreamAborted {
                 h2_remove_stream_order(mut m, sid)
-                let _ = front_stream_release(mut m.admission, int.widen(sid))
+                let _ = h2.engine.release_stream(mut m.c, sid)
                 return true
             }
             match take answer {
                 PlaceLive(take port) => {
                     let Some(take opening) = replace(mut s.opening, None) else {
                         h2_remove_stream_order(mut m, sid)
-                        let _ = front_stream_release(mut m.admission, int.widen(sid))
+                        let _ = h2.engine.release_stream(mut m.c, sid)
                         return true
                     }
                     let leg_id: LegId = (origin, m.connection_id, s.leg_id.2)
@@ -1380,8 +1315,7 @@ fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
             if m.stop_phase == NotStopping {
                 let now = host.mono_ns(m.clock)
                 let ping_limit = order.min(int.saturating_add(now, H2_STOP_PING_MAX_NS), deadline)
-                h2.engine.goaway_draining(mut m.c, mut m.out)
-                let _ = h2.engine.ping(mut m.c, H2_STOP_PING_BYTES, mut m.out)
+                h2.engine.begin_goaway(mut m.c, H2_STOP_PING_BYTES, mut m.out)
                 m.stop_phase = DrainingPhase1(ping_limit, deadline)
             }
             true
@@ -1421,12 +1355,12 @@ fn h2_on_time(mut m: H2FrontMachine) -> bool {
     match m.stop_phase {
         DrainingPhase1(ping_at, hard) => {
             if now >= hard {
-                h2.engine.goaway(mut m.c, NoError, b"", mut m.out)
+                h2.engine.finish_goaway(mut m.c, mut m.out)
                 m.stop_phase = DrainingPhase2(hard)
                 return false
             }
             if now >= ping_at {
-                h2.engine.goaway(mut m.c, NoError, b"", mut m.out)
+                h2.engine.finish_goaway(mut m.c, mut m.out)
                 m.stop_phase = DrainingPhase2(hard)
             }
         },
@@ -1445,8 +1379,8 @@ fn h2_settled(m: H2FrontMachine) -> bool {
         DrainingPhase2(_) => true,
         _ => false,
     }
-    draining && h2.engine.quiescent(m.c) && map.len(m.streams) == 0u64 && front_stream_live(
-        m.admission) == 0u64
+    draining && h2.engine.quiescent(m.c) && map.len(m.streams) == 0u64 && h2.engine.live_work(
+        m.c) == 0u64
 }
 
 fn h2_forward_stop(take job: (Receiver[u64], Sender[H2FrontInbox])) waits {
@@ -1457,7 +1391,7 @@ fn h2_forward_stop(take job: (Receiver[u64], Sender[H2FrontInbox])) waits {
 }
 
 /// Drive one HTTP/2 server connection on `(reader, writer)` into `group_events` (and
-/// `routing` for `/place/<key>/...` and ACME challenges). Enforces A4 stream admission,
+/// `routing` for `/place/<key>/...` and ACME challenges). Holds A4 stream credit until work is released,
 /// RFC 9218 DATA scheduling, and two-phase graceful GOAWAY on `stop`.
 fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
     let H2ConnectionJob(id: conn_id, reader: take r, writer: take w, peer, accepted: _, cfg,
@@ -1492,13 +1426,13 @@ fn serve_h2_front_connection(take job: H2ConnectionJob) waits {
         None => None,
     }
     let start_ns = host.mono_ns(clock)
-    let mut m = H2FrontMachine(cfg, c: take conn_engine, admission: front_stream_admission(
-        cfg.max_concurrent_streams), out: list.new(), flight: false, streams: map.new(),
-        stream_order: list.new(), rr_cursor: 0u64, next_serial: 0u64, connection_id: conn_id, peer,
-        group_events: channel.sender(group_events), routing: take routing, inbox: channel.sender(
-        inbox_tx), read_permits: take read_permit_tx, clock, tasks, tick_at: int.saturating_add(
-        start_ns, H2_TICK_NS), settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS),
-        stop_phase: NotStopping, eof: false)
+    let mut m = H2FrontMachine(cfg, c: take conn_engine, out: list.new(), flight: false,
+        streams: map.new(), stream_order: list.new(), rr_cursor: 0u64, next_serial: 0u64,
+        connection_id: conn_id, peer, group_events: channel.sender(group_events),
+        routing: take routing, inbox: channel.sender(inbox_tx), read_permits: take read_permit_tx,
+        clock, tasks, tick_at: int.saturating_add(start_ns, H2_TICK_NS),
+        settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS), stop_phase: NotStopping,
+        eof: false)
     h2.engine.start(mut m.c, mut m.out)
     loop {
         h2_pump(mut m)

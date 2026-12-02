@@ -803,10 +803,13 @@ fn front_h2_priority_defaults_and_two_phase_goaway(tasks: Tasks) -> Result[(), S
     if overridden.urgency != 1u8 || overridden.incremental {
         return Error("Priority header override did not apply")
     }
-    // Verify idle engine byte count is non-zero and deterministic.
+    // E0: an idle h2 connection's engine reservation fits the edge's 16 KiB per idle
+    // connection, so a fixed per-connection reservation cannot creep back in.
     let idle_bytes = h2_idle_engine_bytes(h2_front_defaults(32u64))
-    if idle_bytes == 0u64 {
-        return Error("idle engine bytes cannot be zero")
+    if idle_bytes > 16384u64 {
+        let mut why = string.from("idle h2 engine reservation exceeds 16 KiB: ")
+        string.push_u64(mut why, idle_bytes)
+        return Error(why)
     }
     // 2. Two-phase GOAWAY on Stop under std.sim.
     let world = h2_sim_world(tasks, 42u64)
