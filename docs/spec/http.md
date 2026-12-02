@@ -101,7 +101,7 @@ bounds or policies.
 `http.serve[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks,
 err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), ServeError] waits`
 owns the ingress and shares S with handlers. `Ingress` is `Listeners(List[Listener])`,
-`TlsListeners(List[Listener], https.Server)` or `Sessions(http_front.Front)`. The runner makes one call per process.
+`TlsListeners(List[Listener], https.Terminator)` or `Sessions(http_front.Front)`. The runner makes one call per process.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
 
@@ -138,7 +138,9 @@ TLS is a property of the ingress, not of the state mode. Every form that takes a
 `serve_connection_ingress` and `serve_ingress`. A CONNECT route with per-connection state
 therefore tunnels over TLS through `serve_connection_ingress`. There is no separate HTTPS
 entry point. A `TlsListeners` ingress uses TLS 1.3 and offers `http/1.1`. Each accepted
-socket completes the handshake in its own connection task before its first request. It
+socket completes the handshake in its own connection task before its first request.
+The handshake runs through the share that `https.terminator` binds. A server over
+`Listeners` or `Sessions` never reaches a TLS key or `Secret`. The handshake
 selects the identity matching the
 client's SNI, ignoring ASCII case, or the first identity for an unmatched name, absent name
 or IP literal. The handshake shares the first-head deadline. Failure closes without a
