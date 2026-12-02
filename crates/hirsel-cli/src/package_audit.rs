@@ -24,6 +24,7 @@ pub(crate) struct Checked {
 /// Published libraries have already been hashed and verified in this resolution.
 /// Workspace and toolchain sources, including tests, are hashed from their capture.
 fn check_key(
+    compiler: hirsel_core_ids::CompilerIdentity,
     request: &CheckRequest,
     verified: &BTreeMap<hirsel_core_ids::PackageId, Root>,
 ) -> std::io::Result<Option<hirsel_core_ids::ContentHash>> {
@@ -55,7 +56,7 @@ fn check_key(
         ));
     }
     let inputs = hirsel_core_driver::encode(&(
-        hirsel_compiler_id::IDENTITY.0,
+        compiler.0,
         &request.inputs.core,
         &request.entry,
         packages,
@@ -73,17 +74,22 @@ struct Authority {
     facts: hirsel_core_driver::reachability::authority::Facts,
 }
 
-pub(crate) fn check(resolved: &Resolution, selected: Option<&Id>) -> Result<Checked, Failure> {
-    check_with_libraries(resolved, selected, None)
+pub(crate) fn check(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    resolved: &Resolution,
+    selected: Option<&Id>,
+) -> Result<Checked, Failure> {
+    check_with_libraries(compiler, resolved, selected, None)
 }
 
 pub(crate) fn check_with_libraries(
+    compiler: hirsel_core_ids::CompilerIdentity,
     resolved: &Resolution,
     selected: Option<&Id>,
     libraries: Option<&Path>,
 ) -> Result<Checked, Failure> {
     let mut checked = Checked::default();
-    let mut driver = Driver::for_package_check(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(
+    let mut driver = Driver::for_package_check(compiler).with_diagnostic_paths(
         hirsel_core_driver::diagnostics::DiagnosticPaths::from_env(false)?,
     );
     let verified = resolved
@@ -110,7 +116,7 @@ pub(crate) fn check_with_libraries(
         )?;
         let mut request = CheckRequest::from_app(app, libraries, &store)?;
         request.inputs.normalise(request.manifest.as_deref());
-        let key = check_key(&request, &verified)?;
+        let key = check_key(compiler, &request, &verified)?;
         if let Some(key) = key
             && let Some(bytes) = cache.get(key)?
             && let Some(authority) = hirsel_core_driver::decode::<Authority>(&bytes)
@@ -287,6 +293,7 @@ fn card_json(card: &Card) -> serde_json::Value {
 
 /// The cards of the workspace's own packages at `directory`, and the rows they exceed.
 fn member_cards(
+    compiler: hirsel_core_ids::CompilerIdentity,
     directory: &Path,
     mode: Mode,
     store: PackageStore,
@@ -297,7 +304,7 @@ fn member_cards(
     if mode.locked {
         Lock::compare(&resolution, mode)?;
     }
-    let mut checked = check(&resolution, resolution.workspace.member.as_ref())?;
+    let mut checked = check(compiler, &resolution, resolution.workspace.member.as_ref())?;
     let cards = resolution
         .workspace
         .members
@@ -310,6 +317,7 @@ fn member_cards(
 /// `audit --since REV`: the per-export diff of each of the workspace's own packages
 /// between a Git revision and the working tree (packages.md section 12).
 fn since(
+    compiler: hirsel_core_ids::CompilerIdentity,
     directory: &Path,
     revision: &str,
     json: bool,
@@ -317,10 +325,11 @@ fn since(
     store: impl Fn() -> Result<PackageStore, Failure>,
 ) -> Result<i32, Failure> {
     let package = directory.canonicalize()?;
-    let (head, exceeded) = member_cards(&package, mode, store()?)?;
+    let (head, exceeded) = member_cards(compiler, &package, mode, store()?)?;
     let captured = crate::revision::Captured::of(&package, revision)
         .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
     let (base, _) = member_cards(
+        compiler,
         &captured.place(&package)?,
         // The revision's own lock is history: it is never refused as stale.
         Mode {
@@ -414,7 +423,10 @@ pub(crate) fn mode(options: &[AuditOption]) -> Mode {
     )
 }
 
-pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
+pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<AuditOption>,
+) -> Result<i32, Failure> {
     let directory = request
         .positional
         .as_deref()
@@ -447,7 +459,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
         AuditOption::AuditSince(revision) => Some(revision),
         _ => None,
     }) {
-        return since(directory, revision, json, mode, open);
+        return since(compiler, directory, revision, json, mode, open);
     }
     let store = open()?;
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
@@ -460,7 +472,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     let affected = findings
         .values()
         .any(|f| f.status != "active" || !f.advisories.is_empty());
-    let mut checked = check(&resolution, selected)?;
+    let mut checked = check(compiler, &resolution, selected)?;
     let mut bindings = bindings(&resolution);
     let mut packages = Vec::new();
     for (id, row) in make_rows(&resolution) {

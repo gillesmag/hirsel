@@ -75,7 +75,12 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
 
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
-    let stores = Stores::open(state, std::time::Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        state,
+        std::time::Duration::from_secs(86400),
+    )
+    .unwrap();
     let code = CodeStore::new(state.join("code"));
     let put = |kind, bytes: &[u8]| code.put(kind, bytes).unwrap();
     let kept_group = put(ObjectKind::Group, b"listed group");
@@ -144,6 +149,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         hash: reserved.hash,
     };
     let admission = super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
         state,
         stores.records(),
         limits(),

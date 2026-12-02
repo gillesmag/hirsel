@@ -26,7 +26,12 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let source = work.join("source");
     fs::create_dir(&source).unwrap();
     let state = private_dir(source.join("state")).unwrap();
-    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        std::time::Duration::from_secs(86400),
+    )
+    .unwrap();
     let mut options = native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, &source);
     options.recording = true;
     options.runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -104,7 +109,14 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     } = rig;
     drop(launcher);
     let limits = limits();
-    let sender = OwnerPublications::open_with_tool(&sender, 1 << 29, tool.clone(), tool).unwrap();
+    let sender = OwnerPublications::open_with_tool(
+        hirsel_compiler_id::IDENTITY,
+        &sender,
+        1 << 29,
+        tool.clone(),
+        tool,
+    )
+    .unwrap();
     crate::launcher::admit::write_envelope(
         &state,
         &hirsel_core_driver::code_admission::limits::control_limits(),

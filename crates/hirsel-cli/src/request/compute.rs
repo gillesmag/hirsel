@@ -17,7 +17,10 @@ pub(super) fn is_target(target: &str) -> bool {
     matches!(target, "wasm32" | "wasm32-unknown-unknown")
 }
 
-pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Error> {
+pub(super) fn sdk(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<hirsel_cli_args::SdkOption>,
+) -> Result<(), Error> {
     use hirsel_cli_args::SdkOption as S;
     let mut options = Vec::new();
     for opt in request.options {
@@ -39,10 +42,15 @@ pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Er
             other => return Err(format!("sdk ts: unsupported compute option {other:?}").into()),
         });
     }
-    build(request.positional, options, true)
+    build(compiler, request.positional, options, true)
 }
 
-pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> Result<(), Error> {
+pub(super) fn build(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    directory: Option<String>,
+    options: Vec<Opt>,
+    sdk: bool,
+) -> Result<(), Error> {
     let diagnostic_paths = DiagnosticPaths::from_env(false)?;
     let (mut roots, mut state) = (Vec::new(), None);
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
@@ -105,7 +113,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
         lock.commit(&workspace)?;
     }
     let (_, wasm) = build_wasm(
-        &mut Driver::new(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(diagnostic_paths),
+        &mut Driver::new(compiler).with_diagnostic_paths(diagnostic_paths),
         request,
         &package,
         &resolved,

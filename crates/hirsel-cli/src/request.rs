@@ -35,6 +35,7 @@ use hirsel_core_driver::code_admission::limits::local_admission_limits;
 
 #[allow(clippy::too_many_arguments)]
 fn run_compiler_request(
+    compiler: hirsel_core_ids::CompilerIdentity,
     mut invocation: Request<Opt>,
     command: &str,
     output_kind: OutputKind,
@@ -289,7 +290,6 @@ fn run_compiler_request(
         || record_path.is_some()
         || replay_command
         || test_recording;
-    let compiler = hirsel_compiler_id::IDENTITY;
     let standalone =
         recipe_command && !emit_recipe && dev.is_none() && output_kind == OutputKind::Executable;
     let stored_recipe = if let Some(root) = recipe_root {
@@ -346,6 +346,7 @@ fn run_compiler_request(
     }
     if command == "env" {
         environment::report(
+            compiler,
             &executable,
             installed.as_ref(),
             core_product,
@@ -376,6 +377,7 @@ fn run_compiler_request(
         meter.profile_image_index();
     }
     let installed_std = output::installed_std_image(
+        compiler,
         &mut meter,
         source_libraries,
         image_path.as_deref(),
@@ -479,10 +481,7 @@ fn run_compiler_request(
         // an install prebuilds for its own target.
         if command == "std-product" && explicit_target && install_root.is_none() {
             hirsel_core_driver::installation::prebuild_release(
-                hirsel_compiler_id::IDENTITY,
-                &image,
-                &target,
-                &mut meter,
+                compiler, &image, &target, &mut meter,
             )?;
         }
         let name = if let Some(written) = product_name {
@@ -510,7 +509,7 @@ fn run_compiler_request(
     let image = image_path
         .as_ref()
         .map(|path| {
-            CoreImage::open(hirsel_compiler_id::IDENTITY, path)?
+            CoreImage::open(compiler, path)?
                 .ok_or_else(|| std::io::Error::other("core image cache miss; rebuild the image"))
         })
         .transpose()?;
@@ -599,8 +598,7 @@ fn run_compiler_request(
     }
     let selected_entry = request.entry.clone();
     request.capture_sources()?;
-    let mut driver =
-        Driver::new(hirsel_compiler_id::IDENTITY).with_diagnostic_paths(diagnostic_paths.clone());
+    let mut driver = Driver::new(compiler).with_diagnostic_paths(diagnostic_paths.clone());
     if recipe_command && let Some(install) = &installed {
         driver.select_prepared_library(install, &target, &mut request)?;
     }
@@ -611,6 +609,7 @@ fn run_compiler_request(
             && request.manifest.is_some()
             && !(source_core || source_std)
             && let Some(composed) = packages::images(
+                compiler,
                 &request,
                 owner,
                 &environment::core_product(core_product.clone())?,
@@ -665,7 +664,7 @@ fn run_compiler_request(
                 (select_link(cc)?, select_runtime()?)
             };
             let mut options = NativeOptions::development(
-                hirsel_compiler_id::IDENTITY,
+                compiler,
                 target.clone(),
                 archive,
                 link,

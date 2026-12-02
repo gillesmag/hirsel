@@ -157,10 +157,10 @@ struct Registered {
     root: DocumentRoot,
 }
 
-impl Default for EditorSession {
-    fn default() -> Self {
+impl EditorSession {
+    pub(super) fn new(compiler: hirsel_core_ids::CompilerIdentity) -> Self {
         Self {
-            driver: Driver::new(hirsel_compiler_id::IDENTITY),
+            driver: Driver::new(compiler),
             cache: Cache::default(),
             std_image: None,
             scratch: BTreeMap::new(),
@@ -168,8 +168,7 @@ impl Default for EditorSession {
             built_in_sites: BTreeMap::new(),
         }
     }
-}
-impl EditorSession {
+
     pub(super) fn check(
         &mut self,
         inputs: EditorInputs,
@@ -682,7 +681,7 @@ impl EditorSession {
         if self.std_image.is_none() {
             self.std_image = Some(
                 PackageProduct::bundled_std(
-                    hirsel_compiler_id::IDENTITY,
+                    self.driver.compiler,
                     &sources.with_file_name("std"),
                     &mut Meter::new(false),
                 )?

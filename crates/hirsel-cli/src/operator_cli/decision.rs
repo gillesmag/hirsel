@@ -225,7 +225,7 @@ impl DecisionSource<'_> {
     }
 }
 
-pub(crate) fn decide(mut req: Request<O>) -> i32 {
+pub(crate) fn decide(compiler: hirsel_core_ids::CompilerIdentity, mut req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read("op decide");
     env.contract = "submit";
@@ -243,7 +243,7 @@ pub(crate) fn decide(mut req: Request<O>) -> i32 {
                             Some("add" | "update")
                         )) =>
             {
-                return super::package::decide(req, reply, json);
+                return super::package::decide(compiler, req, reply, json);
             }
             Ok(reply) => Some(reply),
             Err(f) => {

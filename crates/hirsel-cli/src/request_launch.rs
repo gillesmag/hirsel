@@ -502,8 +502,8 @@ pub(super) fn finish(
 
 /// Serve one request in a resident compiler: [`super::main`]'s request, with its
 /// error answered as main reports it.
-pub(crate) fn serve(args: Vec<String>) -> Outcome {
-    match super::dispatch::run(args) {
+pub(crate) fn serve(compiler: hirsel_core_ids::CompilerIdentity, args: Vec<String>) -> Outcome {
+    match super::dispatch::run(compiler, args) {
         Ok(outcome) => outcome,
         Err(e) => {
             let outcome = Outcome::Exit(report_request_error(e.as_ref()));

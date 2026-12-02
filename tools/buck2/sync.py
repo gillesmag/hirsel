@@ -55,7 +55,7 @@ from generated import write
 import prepare
 import rust_environment
 import supply_chain
-from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, native_deps, reindeer_config, relocate
+from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, executable_target_prefix, native_deps, reindeer_config, relocate
 from distribution_gates import apple_metadata_gate, archive_slots, crate_archives, distribution_gates, native_toolchain_pins, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
@@ -85,9 +85,7 @@ BUILD_SCRIPT_SOURCES = {"hirsel-config-schema": ["crates/hirsel-config-schema/bu
 
 
 # Their tests live in integration/proof targets, not these empty entry points.
-EMPTY_UNIT_HARNESSES = {'hirsel-cli-bin-hirsel-unittest',
- 'hirsel-cli-bin-hirsel-core-request-cost-unittest',
- 'hirsel-core-syntax-bin-hirsel-core-syntax-unittest'}
+EMPTY_UNIT_HARNESSES = {'hirsel-core-syntax-bin-hirsel-core-syntax-unittest'}
 
 INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\s*\]')
@@ -466,6 +464,7 @@ def first_party(meta: dict, fixture_deps) -> str:
     for member in sorted(members, key=lambda i: packages[i]["name"]):
         package = packages[member]
         name = package["name"]
+        target_prefix = executable_target_prefix(name)
         package_dir = pathlib.Path(package["manifest_path"]).parent
         manifest_dir = relative(package_dir)
         features = sorted(nodes[member]["features"])
@@ -562,23 +561,23 @@ def first_party(meta: dict, fixture_deps) -> str:
                 **common,
             )
             if kind == "bin":
-                out.append("\n" + call("hirsel_binary", name=f"{name}-bin-{target['name']}", bin_name=target["name"], deps=own + normal, **attrs))
-                if target.get("test", True) and f"{name}-bin-{target['name']}-unittest" not in EMPTY_UNIT_HARNESSES:
-                    out.append("\n" + call("hirsel_test", name=f"{name}-bin-{target['name']}-unittest", deps=own + test_deps,
-                                             **test_attrs(f"{name}-bin-{target['name']}-unittest", src), **attrs))
+                out.append("\n" + call("hirsel_binary", name=f"{target_prefix}-bin-{target['name']}", bin_name=target["name"], deps=own + normal, **attrs))
+                if target.get("test", True) and f"{target_prefix}-bin-{target['name']}-unittest" not in EMPTY_UNIT_HARNESSES:
+                    out.append("\n" + call("hirsel_test", name=f"{target_prefix}-bin-{target['name']}-unittest", deps=own + test_deps,
+                                             **test_attrs(f"{target_prefix}-bin-{target['name']}-unittest", src), **attrs))
             elif kind in ("example", "bench"):
                 example_lib = own
                 if name == "hirsel-core-rt" and target["name"] == "tape_cost":
                     example_lib = ["//:hirsel-core-rt-record"]
                     attrs["features"] = sorted(set(features) | {"record"})
-                out.append("\n" + call("hirsel_binary", name=f"{name}-{kind}-{target['name']}", bin_name=target["name"], deps=example_lib + test_deps, **attrs))
+                out.append("\n" + call("hirsel_binary", name=f"{target_prefix}-{kind}-{target['name']}", bin_name=target["name"], deps=example_lib + test_deps, **attrs))
             else:
                 binaries = {
-                    t["name"]: f"//:{name}-bin-{t['name']}"
+                    t["name"]: f"//:{target_prefix}-bin-{t['name']}"
                     for t in package["targets"] if t["kind"] == ["bin"]
                 }
-                out.append("\n" + call("hirsel_test", name=f"{name}-test-{target['name']}", deps=own + test_deps, bin_exes=binaries,
-                                          **test_attrs(f"{name}-test-{target['name']}", src), **attrs))
+                out.append("\n" + call("hirsel_test", name=f"{target_prefix}-test-{target['name']}", deps=own + test_deps, bin_exes=binaries,
+                                          **test_attrs(f"{target_prefix}-test-{target['name']}", src), **attrs))
     core_gates(out, call, Raw, fixture_deps, json.loads(READS.text(HERE / "test-sizes.json")),
                json.loads(READS.text(HERE / "action-sizes.json"))["special_requests"])
     out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-native",
@@ -855,7 +854,8 @@ def write_first_party(meta: dict, out_root: pathlib.Path, resolution: Resolution
         READS.bytes(ROOT / path)
     cargo_reads(READS, meta, layout=True)
     workspace = {p["id"] for p in meta["packages"] if p["id"] in meta["workspace_members"]}
-    packages = [{"name": p["name"], "features": p["features"], "dependencies": [
+    packages = [{"name": p["name"], "features": p["features"],
+        "targets": [{"kind": target["kind"]} for target in p["targets"]], "dependencies": [
         {key: (str(pathlib.Path(value).relative_to(ROOT)) if key == "path" and value else value)
          for key, value in dependency.items() if key in ("name", "kind", "path", "req", "optional", "uses_default_features")}
         for dependency in p["dependencies"]]} for p in meta["packages"] if p["id"] in workspace]

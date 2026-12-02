@@ -107,7 +107,7 @@ changes require rebuilding the toolchain's embedded digests. Non-generic reached
 bodies retain their published CoreIR by reference; only generic templates are
 mechanically specialized. Incomplete reached bodies still refuse assembly.
 
-`hirsel-core-request-cost` measures the native request through check/lower and
+`hirsel --core-request-cost` measures the native request through check/lower and
 publication, before instance collection, engine emission and linking. Its optional
 instance-details output measures collection separately, including body loads,
 generic specialization and dependency discovery. It does not publish instances.

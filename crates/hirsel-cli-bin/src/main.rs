@@ -13,6 +13,8 @@ unsafe extern "C" {
 #[cfg(feature = "mimalloc")]
 const PAGE_COMMIT_ON_DEMAND: libc::c_int = 40;
 
+mod request_cost;
+
 fn main() {
     // The memory limit counts every writable page, touched or not (Linux
     // RLIMIT_DATA), and mimalloc commits a whole page, up to 4 MiB, when it
@@ -54,5 +56,16 @@ fn main() {
             std::process::exit(failure.code.exit());
         }
     };
-    hirsel_cli::request::main(std::env::args().skip(1).collect())
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if let Some((command, args)) = args.split_first()
+        && command == "--core-request-cost"
+    {
+        if let Err(error) = request_cost::run(compiler, args) {
+            eprintln!("Error: {error:?}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    hirsel_cli::request::main(compiler, args)
 }

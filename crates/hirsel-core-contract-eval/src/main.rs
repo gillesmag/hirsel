@@ -296,6 +296,7 @@ fn request(driver: &mut Driver, store: &Path, input: &Value) -> Value {
     }
 }
 fn main() {
+    let compiler = hirsel_compiler_id::IDENTITY;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [arg] = args.as_slice()
         && matches!(
@@ -306,11 +307,11 @@ fn main() {
                 | hirsel_compiler::read_source::WORKER_ARG
         )
     {
-        hirsel_cli::request::main(args);
+        hirsel_cli::request::main(compiler, args);
     }
     std::panic::set_hook(Box::new(|_| {}));
     let store = tempfile::tempdir().expect("evaluator store");
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::new(compiler);
     if args.len() == 2 {
         let report = request(
             &mut driver,

@@ -44,17 +44,26 @@ pub(super) fn reference(invocation: &mut Request<Opt>) -> Option<Reference> {
 }
 
 pub(super) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
     reference: Reference,
     mode: Mode,
     stores: impl Fn() -> Result<PackageStore, &'static str>,
     remote: Option<Arc<Remote>>,
 ) -> Result<Outcome, Box<dyn Error>> {
-    let outcome = plan(invocation, reference, mode, stores, remote.clone())?;
+    let outcome = plan(
+        compiler,
+        invocation,
+        reference,
+        mode,
+        stores,
+        remote.clone(),
+    )?;
     super::launch::conclude_with_remote(outcome, remote.as_deref())
 }
 
 fn plan(
+    compiler: hirsel_core_ids::CompilerIdentity,
     mut invocation: Request<Opt>,
     reference: Reference,
     mode: Mode,
@@ -108,6 +117,7 @@ fn plan(
         Ok(
             match super::launch::as_step(|| {
                 run_compiler_request(
+                    compiler,
                     request,
                     "build",
                     OutputKind::Executable,

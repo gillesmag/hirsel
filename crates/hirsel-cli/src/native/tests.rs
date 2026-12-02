@@ -27,7 +27,7 @@ pub(crate) mod process {
         std::io::stdout().write_all(CHILD_MARK.as_bytes()).unwrap();
         std::io::stdout().flush().unwrap();
         std::io::stderr().write_all(CHILD_MARK.as_bytes()).unwrap();
-        crate::request::main(args)
+        crate::request::main(hirsel_compiler_id::IDENTITY, args)
     }
 }
 mod dev_laws;

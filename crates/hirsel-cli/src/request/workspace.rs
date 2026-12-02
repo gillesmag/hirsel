@@ -49,7 +49,10 @@ impl Turn {
     }
 }
 
-pub(super) fn run(invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::error::Error>> {
+pub(super) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<Opt>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     if invocation.options.iter().any(|option| {
         matches!(
             option,
@@ -107,7 +110,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::erro
     let turn = Turn::default();
     let codes = hirsel_core_driver::working_sets::share_workspace(|| {
         hirsel_guard::in_order_on(pool, members.iter().enumerate().collect(), |(k, member)| {
-            let (code, session, printed) = run_member(&invocation, &root, member);
+            let (code, session, printed) = run_member(compiler, &invocation, &root, member);
             // A test session stays on the thread that built it.
             let _turn = turn.wait(k);
             let mut stdout = std::io::stdout().lock();
@@ -145,6 +148,7 @@ pub(super) fn run(invocation: Request<Opt>) -> Result<Outcome, Box<dyn std::erro
 /// the member's directory: its exit code, or the test session it built, and
 /// what it printed.
 fn run_member(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: &Request<Opt>,
     root: &str,
     member: &str,
@@ -176,12 +180,13 @@ fn run_member(
             .cloned()
             .collect(),
     };
-    let (ran, printed) = hirsel_guard::output::capture(|| match run_compiler(request, None) {
-        Ok(Outcome::Exit(code)) => (code, None),
-        Ok(Outcome::Test(session)) => (0, Some(session)),
-        Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),
-        Err(error) => (report_request_error(error.as_ref()), None),
-    });
+    let (ran, printed) =
+        hirsel_guard::output::capture(|| match run_compiler(compiler, request, None) {
+            Ok(Outcome::Exit(code)) => (code, None),
+            Ok(Outcome::Test(session)) => (0, Some(session)),
+            Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),
+            Err(error) => (report_request_error(error.as_ref()), None),
+        });
     // A member that panicked exits as a panicking request does.
     let (code, session) = ran.unwrap_or((101, None));
     (code, session, printed)

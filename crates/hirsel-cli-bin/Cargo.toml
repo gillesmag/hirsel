@@ -1,0 +1,41 @@
+[package]
+name = "hirsel-cli-bin"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "hirsel"
+path = "src/main.rs"
+test = false
+
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc", "hirsel-cli/mimalloc"]
+
+[dependencies]
+hirsel-cli = { path = "../hirsel-cli", default-features = false }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
+hirsel-core-eval = { path = "../hirsel-core-eval" }
+hirsel-core-front = { path = "../hirsel-core-front" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-intern = { path = "../hirsel-intern" }
+libc = { version = "0.2", default-features = false }
+mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
+serde_json = "1"
+
+[dev-dependencies]
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-native-link = { path = "../hirsel-native-link" }
+hirsel-test-runner = { path = "../hirsel-test-runner" }
+object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "macho", "std"] }
+sha2 = "0.11"
+tempfile = "3"

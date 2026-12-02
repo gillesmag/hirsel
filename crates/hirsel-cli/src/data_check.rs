@@ -764,6 +764,7 @@ fn line_column(text: &[u8], offset: u32) -> (usize, usize) {
 /// with the package witness its workspace registers for its root (or that
 /// `schema` names), compiling that package from the frozen lock.
 pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
     file: &Path,
     schema: Option<&str>,
     package: Option<&str>,
@@ -859,7 +860,7 @@ pub(crate) fn run(
         texts.insert(file, source.bytes.to_vec());
     }
     checked.sites = Some((sites, texts));
-    checked.verdict = match compile(workspace, &binding.member)
+    checked.verdict = match compile(compiler, workspace, &binding.member)
         .map_err(|error| error.to_string())
         .and_then(|(product, _store)| witness(&product, &binding.function))
     {
@@ -872,6 +873,7 @@ pub(crate) fn run(
 /// Check `member` from the workspace's frozen lock, in a scratch store. The
 /// product reads its bodies from that store, so it is returned alongside.
 fn compile(
+    compiler: hirsel_core_ids::CompilerIdentity,
     workspace: Workspace,
     member: &Id,
 ) -> Result<(std::sync::Arc<CheckProduct>, tempfile::TempDir), Box<dyn std::error::Error>> {
@@ -896,7 +898,7 @@ fn compile(
     // editor does, so both build the same witness.
     if needs_std {
         let image = hirsel_core_driver::PackageProduct::bundled_std(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             &store.path().join("std"),
             &mut meter,
         )?
@@ -905,7 +907,7 @@ fn compile(
             return Err("toolchain std image does not match the requested libraries".into());
         }
     }
-    let mut driver = hirsel_core_driver::Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = hirsel_core_driver::Driver::new(compiler);
     // The editor's check builds every body, so the CLI and the editor read
     // the same witness from the same product.
     let product = driver.check_for_editor(

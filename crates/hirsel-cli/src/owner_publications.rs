@@ -25,6 +25,7 @@ pub struct RetainedPublication {
 }
 
 pub struct OwnerPublications {
+    pub(crate) compiler: hirsel_core_ids::CompilerIdentity,
     store: File,
     room: u64,
     tool: PathBuf,
@@ -33,8 +34,13 @@ pub struct OwnerPublications {
 
 impl OwnerPublications {
     /// The Store engine checks the writer lock and the owner's directory authority.
-    pub fn open(directory: &Path, room: u64) -> Result<Self, Error> {
+    pub fn open(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        directory: &Path,
+        room: u64,
+    ) -> Result<Self, Error> {
         Ok(Self::open_with_tool(
+            compiler,
             directory,
             room,
             crate::operator_cli::installed("store_tool")?,
@@ -43,6 +49,7 @@ impl OwnerPublications {
     }
 
     pub(crate) fn open_with_tool(
+        compiler: hirsel_core_ids::CompilerIdentity,
         directory: &Path,
         room: u64,
         tool: PathBuf,
@@ -53,6 +60,7 @@ impl OwnerPublications {
             .custom_flags(libc::O_DIRECTORY)
             .open(directory)?;
         Ok(Self {
+            compiler,
             store,
             room,
             tool,
@@ -105,7 +113,7 @@ impl OwnerPublications {
         let store = self.lock_store()?;
         let mut child = store_process::retain_command(&self.retain_tool, &store)?
             .args(hirsel_core_driver::store_retain::protocol::arguments(
-                hirsel_compiler_id::IDENTITY,
+                self.compiler,
                 root,
                 self.room,
                 limits,

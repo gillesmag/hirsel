@@ -33,7 +33,7 @@ and exit. Both boundaries are printed so startup dependencies remain visible. GA
 unfinished. This guard records today's work; it does not certify completion.
 
 For local evidence, run `./crates/hirsel-core-front/check-cost.py --compiler <release-hirsel-core>
---request-compiler <release-request-cost> --out <new-directory>`.
+--request-compiler <release-hirsel> --out <new-directory>`.
 Manifest membership stays fixed. Both cost gates use the driver's count of
 semantic tokens, excluding trivia and EOF.
 The tool reports observations, denominators and completion findings. The

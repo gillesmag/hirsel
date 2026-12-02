@@ -21,7 +21,7 @@ def workspace_inputs(reads, root, name, member, nodes, packages, members):
     if name == "hirsel-cli":
         return [compiler_source.OPERATOR], [], None
     if name == "hirsel-compiler-id":
-        cli = next(m for m in members if packages[m]["name"] == "hirsel-cli")
+        cli = next(m for m in members if packages[m]["name"] == "hirsel-cli-bin")
         globs, exclude, paths = compiler_source.identity_inputs(
             reads, root, cli, nodes, packages, members)
         paths[".hirsel-native-inputs/foreign-x86-closure"] = "//:foreign-x86-closure"

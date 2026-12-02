@@ -81,7 +81,10 @@ pub(crate) fn installed(name: &str) -> Result<PathBuf, Error> {
 
 /// Run the launcher in the foreground with this installation's platform host
 /// (launch.md "Starting the host").
-pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infallible, Error> {
+pub(crate) fn host(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<HostOption>,
+) -> Result<std::convert::Infallible, Error> {
     if invocation.positional.is_some() || !invocation.arguments.is_empty() {
         return Err(
             "host takes no recipe or arguments; create groups with hirsel deploy --create".into(),
@@ -109,13 +112,16 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
         LauncherOption::Control(path(hirsel_bundled::LAUNCHER_SOCKET)),
         LauncherOption::OperatorListen(path(hirsel_bundled::OPERATOR_SOCKET)),
     ]);
-    crate::launcher::run(Request {
-        command: invocation.command,
-        options,
-        positional: None,
-        arguments: Vec::new(),
-        typed: Vec::new(),
-    })
+    crate::launcher::run(
+        compiler,
+        Request {
+            command: invocation.command,
+            options,
+            positional: None,
+            arguments: Vec::new(),
+            typed: Vec::new(),
+        },
+    )
 }
 
 /// The Foreign and Exec approvals requested by the submitted source or recipe, sorted and unique.

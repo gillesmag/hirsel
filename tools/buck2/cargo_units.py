@@ -37,6 +37,11 @@ EXTRA_NATIVE_DEPS = {
 CARGO_ONLY_BUILD_SCRIPTS = {*EXTRA_NATIVE_DEPS, 'hirsel-llvm-lazy'}
 
 
+def executable_target_prefix(package):
+    """Use the CLI library's target prefix for its separate executable package."""
+    return 'hirsel-cli' if package == 'hirsel-cli-bin' else package
+
+
 def native_deps(package, features):
     dep, feature = EXTRA_NATIVE_DEPS.get(package, (None, None))
     return [dep] if dep and (feature is None or feature in features) else []
@@ -419,9 +424,9 @@ class Resolution:
         if kind in ('lib', 'rlib', 'staticlib', 'proc-macro'):
             return name + ('-unittest' if mode == 'test' else '')
         if kind == 'bin':
-            return name + '-bin-' + target['name'] + ('-unittest' if mode == 'test' else '')
+            return executable_target_prefix(name) + '-bin-' + target['name'] + ('-unittest' if mode == 'test' else '')
         if kind in ('test', 'example'):
-            return name + '-' + kind + '-' + target['name']
+            return executable_target_prefix(name) + '-' + kind + '-' + target['name']
         return None
 
     def deps(self, key, platform=None):

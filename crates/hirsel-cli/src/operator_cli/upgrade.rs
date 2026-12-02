@@ -43,7 +43,10 @@ pub(crate) fn resolve_install(query_managers: bool) -> Result<Install, Failure> 
     )
 }
 
-pub(crate) fn version(request: Request<VersionOption>) -> i32 {
+pub(crate) fn version(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<VersionOption>,
+) -> i32 {
     let machine = request.options.contains(&VersionOption::Json);
     let mut envelope = Envelope::read("version");
     let install = match resolve_install(false) {
@@ -63,7 +66,7 @@ pub(crate) fn version(request: Request<VersionOption>) -> i32 {
     let facts = VersionFacts {
         version,
         commit: install.commit,
-        compiler: &hirsel_compiler_id::IDENTITY.0.to_string(),
+        compiler: &compiler.0.to_string(),
         toolchain_sha256: install
             .receipt
             .as_ref()

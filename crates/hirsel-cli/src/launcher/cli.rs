@@ -26,6 +26,7 @@ fn resolve_lifecycle(value: Option<String>) -> Result<Lifecycle, Box<dyn std::er
 /// Lock `state`, recover any child cgroups in managed mode, then serve the control
 /// session on `SOCKET`.
 pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: hirsel_cli_args::Request<hirsel_cli_args::LauncherOption>,
 ) -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     use hirsel_cli_args::LauncherOption as Opt;
@@ -152,6 +153,7 @@ pub(crate) fn run(
     let mut admission = None;
     let mut launcher = Launcher::new(&state, lifecycle, || {
         let mut stores = Stores::open(
+            compiler,
             &state,
             std::time::Duration::from_secs(policy.publication_grace),
         )?;
@@ -161,8 +163,14 @@ pub(crate) fn run(
         if production {
             write_envelope(&state, &envelope, policy)?;
         }
-        let mut opened =
-            Admission::open(&state, stores.records(), envelope, STAGING_BYTES, policy)?;
+        let mut opened = Admission::open(
+            compiler,
+            &state,
+            stores.records(),
+            envelope,
+            STAGING_BYTES,
+            policy,
+        )?;
         if production {
             opened.tree_limits = super::admit::TreeLimits::admitted();
         }
@@ -199,6 +207,7 @@ pub(crate) fn run(
             std::process::exit(74);
         }
         launcher.supervise_telemetry(
+            compiler,
             file.as_ref().and_then(|host| host.telemetry.as_ref()),
             hirsel_host_tools::compiler_executable()?,
             state.clone(),

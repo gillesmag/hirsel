@@ -135,7 +135,7 @@ jobs:
           python3 tools/buck2/bootstrap_config_exporter.py --projections
           python3 tools/buck2/bootstrap_llvm.py
       - name: Build the release compiler with Cargo
-        run: cargo build --release -p hirsel-cli --locked
+        run: cargo build --release -p hirsel-cli-bin --locked
       - name: Run CoreIR laws with Cargo
         run: cargo test --release -p hirsel-core-ir --lib --locked
       - name: Check a package with the Cargo-built compiler and std

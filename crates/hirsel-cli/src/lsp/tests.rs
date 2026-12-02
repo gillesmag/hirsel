@@ -246,7 +246,7 @@ fn revision_cache_rechecks_owners_and_rebinds_sites() {
     write(&root.join("tail.hirsel"), "fn tail() -> u64 { 7u64 }");
     write(&path, original);
     cli(&driver, &root, &root, &["lock"], 0);
-    let mut session = EditorSession::default();
+    let mut session = EditorSession::new(hirsel_compiler_id::IDENTITY);
     let mut revision = 0;
     let mut check = |text: &str| {
         revision += 1;

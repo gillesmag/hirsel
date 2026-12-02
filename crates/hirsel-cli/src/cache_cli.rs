@@ -117,10 +117,13 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     Ok(result)
 }
 
-pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
+pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<CacheOption>,
+) -> Result<i32, Error> {
     let config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
     if request.command.name == "cache info" {
-        let capabilities = portable::info(hirsel_compiler_id::IDENTITY, config)?;
+        let capabilities = portable::info(compiler, config)?;
         println!("{}", info(capabilities, request.options)?);
         return Ok(0);
     }

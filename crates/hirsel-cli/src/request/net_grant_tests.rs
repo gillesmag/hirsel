@@ -1,6 +1,7 @@
 #[test]
 fn bare_net_grant_is_refused_before_discovery_with_the_rule_syntax() {
     let result = super::dispatch::run(
+        hirsel_compiler_id::IDENTITY,
         ["run", "unused", "--grant", "Net"]
             .map(str::to_owned)
             .to_vec(),

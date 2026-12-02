@@ -1,28 +1,21 @@
 //! Check/lower a program request through the native path, without native emission.
-//! Kept separate from profiling examples so the ordinary feature graph is measured.
 use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{CompilerIdentity, DefPath};
 use std::path::{Path, PathBuf};
-#[cfg(feature = "mimalloc")]
-hirsel_guard::install!(mimalloc::MiMalloc: mimalloc::MiMalloc);
-#[cfg(not(feature = "mimalloc"))]
-hirsel_guard::install!();
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+pub(super) fn run(
+    compiler: CompilerIdentity,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
     if (args.len() == 2 || args.len() == 3) && args[0] == "produce" {
         let mut meter = Meter::new(false);
-        PackageProduct::bundled(
-            hirsel_compiler_id::IDENTITY,
-            Path::new(&args[1]),
-            &mut meter,
-        )?;
+        PackageProduct::bundled(compiler, Path::new(&args[1]), &mut meter)?;
         if args.len() == 3 {
             let mut inputs: hirsel_core_resolve::CorpusManifest =
                 serde_json::from_slice(&std::fs::read(&args[2])?)?;
             inputs
                 .packages
                 .retain(|p| ["core", "std"].contains(&p.package.name.as_str()));
-            Driver::new(hirsel_compiler_id::IDENTITY).check_reachable_with_product(
+            Driver::new(compiler).check_reachable_with_product(
                 CheckRequest {
                     manifest: None,
                     inputs,
@@ -34,17 +27,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &mut meter,
             )?;
         } else {
-            PackageProduct::bundled_std(
-                hirsel_compiler_id::IDENTITY,
-                Path::new(&args[1]),
-                &mut meter,
-            )?;
+            PackageProduct::bundled_std(compiler, Path::new(&args[1]), &mut meter)?;
         }
         return Ok(());
     }
     if args.len() != 6 && args.len() != 7 {
         return Err(
-            "usage: hirsel-core-request-cost INPUTS ENTRY STORE PRODUCT-CACHE core|std METRICS [INSTANCE-DETAILS]"
+            "usage: hirsel --core-request-cost INPUTS ENTRY STORE PRODUCT-CACHE core|std METRICS [INSTANCE-DETAILS]"
                 .into(),
         );
     }
@@ -57,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library: LibraryInput::Sources,
     };
     meter.finish("startup/discovery");
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::new(compiler);
     let checked = match args[4].as_str() {
         "core" => {
             driver.check_reachable_with_core_product(request, Path::new(&args[3]), &mut meter)?

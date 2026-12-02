@@ -8,7 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", operator.display());
     let operator_wire = operator_schema::generate(&fs::read_to_string(operator).unwrap());
 
-    let (source, watched) = compiler_source::digest(&repository, "crates/hirsel-cli").unwrap();
+    let (source, watched) = compiler_source::digest(&repository, "crates/hirsel-cli-bin").unwrap();
     for path in watched {
         println!("cargo:rerun-if-changed={}", path.display());
     }

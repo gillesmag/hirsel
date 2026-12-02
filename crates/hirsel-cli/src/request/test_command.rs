@@ -99,6 +99,7 @@ impl Request<'_> {
             temporary_output,
             capture,
         } = self;
+        let compiler = options.compiler;
         // Failures are recorded per package directory.
         let scope =
             std::fs::canonicalize(&repro.dir).or_else(|_| std::path::absolute(&repro.dir))?;
@@ -223,6 +224,7 @@ impl Request<'_> {
                 .as_deref()
                 .map(|base| {
                     test_revision::baseline(
+                        compiler,
                         base,
                         &test_cache,
                         comparison.expect("a comparison has inputs"),

@@ -179,6 +179,7 @@ const ADAPTER: &str = "hirsel_evaluate.hirsel";
 /// checked with the export: the product and the export's selection, once the
 /// export is a public callable with the pinned signature (PACK-14).
 fn checked(
+    compiler: hirsel_core_ids::CompilerIdentity,
     s: &Submission<'_>,
     archive_limit: usize,
     evaluate: bool,
@@ -282,8 +283,7 @@ fn checked(
     .expect("the adapter path");
     let selection = ExportSelection::plain(path);
     let exports = std::slice::from_ref(&selection);
-    let checked =
-        Driver::new(hirsel_compiler_id::IDENTITY).check_pack_exports(request, exports, meter);
+    let checked = Driver::new(compiler).check_pack_exports(request, exports, meter);
     let product = match checked {
         Err(error) => {
             if let Some(rejected) = error
@@ -337,11 +337,16 @@ fn checked(
     Ok((product, selection, adapter))
 }
 
-fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
-    let (product, selection, _) = checked(&s, archive_limit, false, meter)?;
+fn build(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    s: Submission<'_>,
+    archive_limit: usize,
+    meter: &mut Meter,
+) -> Result<Vec<u8>, Failure> {
+    let (product, selection, _) = checked(compiler, &s, archive_limit, false, meter)?;
     let exports = std::slice::from_ref(&selection);
     let mut options = NativeOptions::development(
-        hirsel_compiler_id::IDENTITY,
+        compiler,
         hirsel_core_driver::host::HOST_TARGET.triple().into(),
         PathBuf::new(),
         Link::Driver(PathBuf::new()),
@@ -362,7 +367,12 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
 /// closed call graph under the hook rule and run it on the hook executor. The
 /// reply is the result tag, the steps taken, then the encoded result or the
 /// cause chain.
-fn evaluate(input: &[u8], cap: u64, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
+fn evaluate(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    input: &[u8],
+    cap: u64,
+    meter: &mut Meter,
+) -> Result<Vec<u8>, Failure> {
     let malformed = || Failure::Unsupported("malformed evaluate request".into());
     let (steps, rest) = input.split_first_chunk::<8>().ok_or_else(malformed)?;
     let (bytes, rest) = rest.split_first_chunk::<8>().ok_or_else(malformed)?;
@@ -375,7 +385,8 @@ fn evaluate(input: &[u8], cap: u64, meter: &mut Meter) -> Result<Vec<u8>, Failur
     let request = Submission::decode(rest).ok_or_else(malformed)?;
     let overhead = input.len() - request.archive.len();
     meter.finish("module/request");
-    let (product, selection, adapter) = checked(&request, cap as usize - overhead, true, meter)?;
+    let (product, selection, adapter) =
+        checked(compiler, &request, cap as usize - overhead, true, meter)?;
     let target = hirsel_core_driver::host::HOST_TARGET.into();
     let (module, entry) = match product.evaluate_code(&adapter, target) {
         Ok(code) => code,
@@ -430,15 +441,15 @@ fn evaluate(input: &[u8], cap: u64, meter: &mut Meter) -> Result<Vec<u8>, Failur
     Ok(reply)
 }
 
-pub(super) fn run_worker() -> i32 {
-    serve(false)
+pub(super) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+    serve(compiler, false)
 }
 
-pub(super) fn run_evaluate_worker() -> i32 {
-    serve(true)
+pub(super) fn run_evaluate_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+    serve(compiler, true)
 }
 
-fn serve(evaluating: bool) -> i32 {
+fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
     let mut diagnostic_limit = 0usize;
     let mut meter = Meter::new(false);
     let mut run = || -> Result<(), Failure> {
@@ -454,7 +465,7 @@ fn serve(evaluating: bool) -> i32 {
             return Err(Failure::Input);
         }
         if evaluating {
-            let reply = evaluate(&input, cap, &mut meter)?;
+            let reply = evaluate(compiler, &input, cap, &mut meter)?;
             io::stdout().lock().write_all(&reply)?;
             meter.finish("module/reply");
             return Ok(());
@@ -463,7 +474,7 @@ fn serve(evaluating: bool) -> i32 {
             .ok_or_else(|| Failure::Unsupported("malformed module request".into()))?;
         let overhead = input.len() - request.archive.len();
         meter.finish("module/request");
-        let module = build(request, cap as usize - overhead, &mut meter)?;
+        let module = build(compiler, request, cap as usize - overhead, &mut meter)?;
         io::stdout().lock().write_all(&module)?;
         meter.finish("module/reply");
         Ok(())

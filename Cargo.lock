@@ -1198,6 +1198,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-cli-bin"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-cli",
+ "hirsel-compiler-id",
+ "hirsel-core-driver",
+ "hirsel-core-eval",
+ "hirsel-core-front",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-resolve",
+ "hirsel-distribution",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-intern",
+ "hirsel-native-link",
+ "hirsel-test-runner",
+ "libc",
+ "mimalloc",
+ "object 0.40.0",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-client"
 version = "0.1.0"
 dependencies = [
@@ -1491,7 +1518,6 @@ dependencies = [
  "cranelift-object",
  "gimli",
  "hirsel-cli-args",
- "hirsel-compiler-id",
  "hirsel-config-schema",
  "hirsel-core-driver",
  "hirsel-core-eval",

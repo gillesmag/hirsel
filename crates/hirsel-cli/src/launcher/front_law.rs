@@ -240,7 +240,12 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
             },
         );
         rig.launcher
-            .supervise_telemetry(settings.as_ref(), compiler, work.clone())
+            .supervise_telemetry(
+                hirsel_compiler_id::IDENTITY,
+                settings.as_ref(),
+                compiler,
+                work.clone(),
+            )
             .unwrap();
 
         rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));

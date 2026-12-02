@@ -32,10 +32,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
-pub(crate) fn run() -> io::Result<i32> {
+pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity) -> io::Result<i32> {
     let server = Server::default();
     std::thread::scope(|scope| {
-        scope.spawn(|| server.compile());
+        scope.spawn(|| server.compile(compiler));
         let mut input = io::stdin().lock();
         let result = (|| {
             while let Some(message) = protocol::read(&mut input)? {
@@ -67,8 +67,8 @@ struct Server {
 }
 
 impl Server {
-    fn compile(&self) {
-        let mut session = EditorSession::default();
+    fn compile(&self, compiler: hirsel_core_ids::CompilerIdentity) {
+        let mut session = EditorSession::new(compiler);
         let trace = std::env::var_os("HIRSEL_LSP_STATS").is_some();
         loop {
             let inputs = {

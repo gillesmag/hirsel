@@ -129,8 +129,14 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     fs::create_dir(&store).unwrap();
     let options = native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, work);
     let helper = root.join(std::env::var_os("HIRSEL_STORE_RETAIN").unwrap());
-    let publications =
-        OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
+    let publications = OwnerPublications::open_with_tool(
+        hirsel_compiler_id::IDENTITY,
+        &store,
+        1 << 29,
+        tool.clone(),
+        helper.clone(),
+    )
+    .unwrap();
     let limits = limits();
     let (dependency, take_down) =
         crate::registry_laws::publication_dependency(&work.join("registry-cache"));
@@ -290,8 +296,14 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         candidate(old_key, &extra),
         &format!("Extra({})", hirsel_core_ids::ContentHash(unrelated.digest)),
     );
-    let reopened =
-        OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
+    let reopened = OwnerPublications::open_with_tool(
+        hirsel_compiler_id::IDENTITY,
+        &store,
+        1 << 29,
+        tool.clone(),
+        helper.clone(),
+    )
+    .unwrap();
     assert_eq!(store_account(&desk, &store), before);
     assert_inventory(
         &reopened.resolve(&old_hold, &limits).unwrap(),
@@ -325,7 +337,14 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
             fs::remove_dir_all(work.join(removed)).unwrap();
         }
     }
-    let publications = OwnerPublications::open_with_tool(&store, 1 << 29, tool, helper).unwrap();
+    let publications = OwnerPublications::open_with_tool(
+        hirsel_compiler_id::IDENTITY,
+        &store,
+        1 << 29,
+        tool,
+        helper,
+    )
+    .unwrap();
     assert_inventory(
         &publications.resolve(&old_hold, &limits).unwrap(),
         old_key,

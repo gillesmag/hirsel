@@ -130,13 +130,14 @@ impl Image {
     /// `code` exactly as the pack host admits it, with the launch services its plan
     /// needs. Its digest is its Place module's, which the pack host installs it under.
     pub(crate) fn packed(
+        identity: hirsel_core_ids::CompilerIdentity,
         code: PathBuf,
         root: hirsel_core_ids::ContentHash,
         module: PathBuf,
         assembly: [u8; 32],
     ) -> Result<Self, String> {
         let (release, plan) =
-            pack_host::admit_packed(&code, root).map_err(|error| error.to_string())?;
+            pack_host::admit_packed(identity, &code, root).map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
         if services.resolver.needed() {
             return Err("the release needs the launcher's resolver in its own process".into());
@@ -734,6 +735,7 @@ impl<I: Images> Launcher<I> {
     /// this. Settings the launcher refuses refuse the host start.
     pub(super) fn supervise_telemetry(
         &mut self,
+        identity: hirsel_core_ids::CompilerIdentity,
         settings: Option<&hirsel_config_schema::host_v1::TelemetrySettings>,
         compiler: PathBuf,
         cwd: PathBuf,
@@ -745,7 +747,7 @@ impl<I: Images> Launcher<I> {
         else {
             return Ok(());
         };
-        let unit = telemetry::Unit::new(plan, compiler, cwd);
+        let unit = telemetry::Unit::new(identity, plan, compiler, cwd);
         self.supervisor.sinks = Some(unit.sinks());
         self.telemetry = Some(unit);
         Ok(())

@@ -35,8 +35,14 @@ fn run_source_admit(
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
     fs::create_dir_all(&state).unwrap();
-    let stores = Stores::open(&state, Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        Duration::from_secs(86400),
+    )
+    .unwrap();
     let admission = super::super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
         &state,
         stores.records(),
         super::super::limits(),
@@ -541,8 +547,14 @@ fn open_publish_assembly_refuses_pack7_violation() {
     }
     .encode();
 
-    let stores = Stores::open(&state, Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        Duration::from_secs(86400),
+    )
+    .unwrap();
     let admission = super::super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
         &state,
         stores.records(),
         super::super::limits(),

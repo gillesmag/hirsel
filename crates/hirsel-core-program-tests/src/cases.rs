@@ -440,7 +440,7 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
         match words.as_slice() {
             ["accept"] => {}
             ["cached"] => {
-                let warm = crate::Driver::new(hirsel_compiler_id::IDENTITY)
+                let warm = crate::Driver::new(crate::FIXTURE_COMPILER)
                     .check(
                         crate::CheckRequest {
                             manifest: None,
@@ -1314,7 +1314,7 @@ fn flow_transform_rejects() {
         }],
         toolchain: false,
     });
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::new(crate::FIXTURE_COMPILER);
     let mut check = |helper| {
         std::fs::write(&dep, helper).unwrap();
         driver
@@ -1732,7 +1732,7 @@ fn foreign_case(name: &str) {
             sources.insert(file, (module, text));
         }
     }
-    let checked = crate::Driver::new(hirsel_compiler_id::IDENTITY)
+    let checked = crate::Driver::new(crate::FIXTURE_COMPILER)
         .check(request, &mut crate::Meter::new(false))
         .unwrap();
     let diagnostics = checked.machine_diagnostics().unwrap();

@@ -2,6 +2,10 @@
 #[cfg(test)]
 hirsel_guard::install!();
 
+// These source-only laws use private stores and do not open shipped products.
+const FIXTURE_COMPILER: hirsel_core_ids::CompilerIdentity =
+    hirsel_core_ids::CompilerIdentity::new(hirsel_core_ids::ContentHash([0; 32]));
+
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{Corpus, CorpusManifest, ModuleSource, PackageManifest};
@@ -213,7 +217,7 @@ impl Checked {
     }
     fn check(inputs: CorpusManifest, files: tempfile::TempDir, entry: Option<DefPath>) -> Self {
         let corpus = inputs.clone().load().unwrap();
-        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        let product = Driver::new(FIXTURE_COMPILER)
             .check(
                 CheckRequest {
                     manifest: None,

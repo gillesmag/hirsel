@@ -176,8 +176,9 @@ def build_driver(destination, inputs):
         ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-args", "--lib", "--no-run"],
         env, test=True,
     )
+    cli_bin = ["--locked", "--profile", "checked", "-p", "hirsel-cli-bin"]
     identity = cargo_executable(
-        ["cargo", "test", *cli, "--test", "compiler_identity", "--no-run"], env, test=True,
+        ["cargo", "test", *cli_bin, "--test", "compiler_identity", "--no-run"], env, test=True,
     )
     integrations = {
         suite: cargo_executable(
@@ -188,7 +189,7 @@ def build_driver(destination, inputs):
                                 ("hirsel-check-tests", ("check", "link")))
         for suite in suites
     }
-    compiler = cargo_executable(["cargo", "build", *cli, "--bin", "hirsel"], env, test=False)
+    compiler = cargo_executable(["cargo", "build", *cli_bin, "--bin", "hirsel"], env, test=False)
     subprocess.run(
         ["cargo", "rustc", "--locked", "--profile", "checked", "-p", "hirsel-core-rt", "--lib",
          "--features", "testing,memcheck,charge-observation,record", "--crate-type", "staticlib"],
@@ -375,7 +376,7 @@ def run_driver(source, inputs, shard=0, shards=1):
           f"(shard {shard + 1}/{shards}, inventory {len(all_cases)}).")
     if shard != 0:
         return bool(failures)
-    failure = run_driver_case(source / "compiler_identity", env, COMPILER_IDENTITY_LAW, cwd=CLI_DIR)
+    failure = run_driver_case(source / "compiler_identity", env, COMPILER_IDENTITY_LAW, cwd=CLI_DIR.with_name("hirsel-cli-bin"))
     if failure:
         print(f"FAIL {failure}", flush=True)
     else:

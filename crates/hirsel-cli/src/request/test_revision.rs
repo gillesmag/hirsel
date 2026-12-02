@@ -42,6 +42,7 @@ impl Inputs {
 }
 
 pub(super) fn baseline(
+    compiler: hirsel_core_ids::CompilerIdentity,
     base: &str,
     pass_store: &Path,
     inputs: Inputs,
@@ -56,11 +57,15 @@ pub(super) fn baseline(
     if base.starts_with("sha256:") {
         return Err(format!("comparison snapshot is unavailable: {base}").into());
     }
-    revision(base, inputs)
+    revision(compiler, base, inputs)
         .map_err(|error| format!("cannot check comparison revision {base}: {error}").into())
 }
 
-fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> {
+fn revision(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    base: &str,
+    mut inputs: Inputs,
+) -> Result<Snapshot, Box<dyn Error>> {
     inputs.request.options.retain(|opt| {
         !matches!(
             opt,
@@ -72,6 +77,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
     let mode = hirsel_pkg::package_lock::Mode::UPDATE;
     let mut snapshot = None;
     let exit = run_compiler_request(
+        compiler,
         inputs.request,
         "test",
         OutputKind::Executable,

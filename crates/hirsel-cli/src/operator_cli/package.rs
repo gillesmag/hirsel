@@ -275,15 +275,21 @@ struct SavedPlan {
     plan_digest: String,
 }
 
-pub(super) fn decide(req: Request<DecideOption>, reply: Value, machine: bool) -> i32 {
+pub(super) fn decide(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    req: Request<DecideOption>,
+    reply: Value,
+    machine: bool,
+) -> i32 {
     let mut envelope = EditReceipt::new("op decide", false, machine);
-    match resume(req, reply, &mut envelope) {
+    match resume(compiler, req, reply, &mut envelope) {
         Ok(()) => envelope.finish(Ok(())),
         Err(error) => envelope.finish(Err(error)),
     }
 }
 
 fn resume(
+    compiler: hirsel_core_ids::CompilerIdentity,
     req: Request<DecideOption>,
     reply: Value,
     receipt: &mut EditReceipt,
@@ -353,5 +359,5 @@ fn resume(
     receipt.decision = Some(decision);
     // Keep the public command as op decide, but digest the original edit.
     receipt.action = Some("update");
-    crate::package_update::execute(req, &intent.directory, receipt)
+    crate::package_update::execute(compiler, req, &intent.directory, receipt)
 }

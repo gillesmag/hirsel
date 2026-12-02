@@ -219,15 +219,20 @@ fn archive_capture_and_offline_build() {
     validate_unchanged();
     fs::remove_file(law.path(&package_entry("packages", PACKAGE_X))).unwrap();
 
-    let status = run_at(direct(&law, "../../vendor/pkg.hpkg"), &cwd, |point| {
-        if point == Checkpoint::ArchiveCaptured {
-            fs::rename(
-                law.path("work/vendor/replacement.hpkg"),
-                law.path("work/vendor/pkg.hpkg"),
-            )
-            .unwrap();
-        }
-    })
+    let status = run_at(
+        hirsel_compiler_id::IDENTITY,
+        direct(&law, "../../vendor/pkg.hpkg"),
+        &cwd,
+        |point| {
+            if point == Checkpoint::ArchiveCaptured {
+                fs::rename(
+                    law.path("work/vendor/replacement.hpkg"),
+                    law.path("work/vendor/pkg.hpkg"),
+                )
+                .unwrap();
+            }
+        },
+    )
     .unwrap();
     assert_eq!(status, 0);
     assert_eq!(
@@ -250,11 +255,16 @@ fn archive_capture_and_offline_build() {
         law.encoded(PACKAGE_X)
     );
 
-    let error = run_at(direct(&law, "../../vendor/pkg.hpkg"), &cwd, |point| {
-        if point == Checkpoint::ArchiveCaptured {
-            fs::write(&manifest, format!("{before}\n// edit while add runs\n")).unwrap();
-        }
-    })
+    let error = run_at(
+        hirsel_compiler_id::IDENTITY,
+        direct(&law, "../../vendor/pkg.hpkg"),
+        &cwd,
+        |point| {
+            if point == Checkpoint::ArchiveCaptured {
+                fs::write(&manifest, format!("{before}\n// edit while add runs\n")).unwrap();
+            }
+        },
+    )
     .unwrap_err();
     assert!(
         error.to_string().contains("changed while hirsel add ran"),
@@ -478,7 +488,7 @@ fn s6_add_interrupted_child() {
     else {
         panic!("expected an add invocation")
     };
-    run_at(invocation, &cwd, |point| {
+    run_at(hirsel_compiler_id::IDENTITY, invocation, &cwd, |point| {
         if point == Checkpoint::ManifestCommitted {
             std::process::exit(44);
         }
@@ -499,7 +509,10 @@ fn s6_add_memory_child() {
     else {
         panic!("expected an add invocation")
     };
-    assert_eq!(run_at(invocation, &cwd, |_| {}).unwrap(), 0);
+    assert_eq!(
+        run_at(hirsel_compiler_id::IDENTITY, invocation, &cwd, |_| {}).unwrap(),
+        0
+    );
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: getrusage initializes the supplied rusage when it succeeds.
     assert_eq!(
@@ -708,11 +721,16 @@ fn store_source_and_post_commit_failure() {
         "--root applies to a fetched source",
     );
     assert_eq!(
-        run_at(direct(&law, PACKAGE_X), &law.path("app"), |point| {
-            if point == Checkpoint::ManifestCommitted {
-                fs::create_dir(law.path("app/hirsel.lock")).unwrap();
+        run_at(
+            hirsel_compiler_id::IDENTITY,
+            direct(&law, PACKAGE_X),
+            &law.path("app"),
+            |point| {
+                if point == Checkpoint::ManifestCommitted {
+                    fs::create_dir(law.path("app/hirsel.lock")).unwrap();
+                }
             }
-        })
+        )
         .unwrap(),
         1
     );

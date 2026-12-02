@@ -12,22 +12,22 @@ mod check_library;
 mod compile_module;
 use hirsel_pkg::read_source;
 
-fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
+fn compiler_worker(compiler: hirsel_core_ids::CompilerIdentity, args: &[String]) -> Option<i32> {
     let [arg] = args else { return None };
     match arg.as_str() {
-        compiler::WORKER => Some(compiler::run_worker),
-        hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker),
+        compiler::WORKER => Some(compiler::run_worker(compiler)),
+        hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker(compiler)),
         hirsel_compiler::grant::module::EVALUATE_WORKER => {
-            Some(compile_module::run_evaluate_worker)
+            Some(compile_module::run_evaluate_worker(compiler))
         }
-        check_library::WORKER_ARG => Some(check_library::run_worker),
-        hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
-        crate::launcher::pack_host::WORKER => Some(crate::launcher::pack_host::run_worker),
-        hirsel_compiler::PUBLICATION_WORKER => Some(|| {
-            hirsel_core_driver::native::recipe_build::run_publication_worker(
-                hirsel_compiler_id::IDENTITY,
-            )
-        }),
+        check_library::WORKER_ARG => Some(check_library::run_worker(compiler)),
+        hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker()),
+        crate::launcher::pack_host::WORKER => {
+            Some(crate::launcher::pack_host::run_worker(compiler))
+        }
+        hirsel_compiler::PUBLICATION_WORKER => {
+            Some(hirsel_core_driver::native::recipe_build::run_publication_worker(compiler))
+        }
         _ => None,
     }
 }
@@ -35,7 +35,7 @@ fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
 /// `hirsel builtin-rules [REPO]`: rewrite the rule artifact of every hooked
 /// built-in root of the repository checkout at REPO (the current directory
 /// by default). A maintainer command, so it is not in the command table.
-fn builtin_rules(args: &[String]) -> i32 {
+fn builtin_rules(compiler: hirsel_core_ids::CompilerIdentity, args: &[String]) -> i32 {
     let repo = match args {
         [] => std::path::PathBuf::from("."),
         [repo] => std::path::PathBuf::from(repo),
@@ -44,7 +44,6 @@ fn builtin_rules(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let compiler = hirsel_compiler_id::IDENTITY;
     let artifacts = match hirsel_core_driver::validation::builtin::artifacts(compiler, &repo) {
         Ok(artifacts) => artifacts,
         Err(error) => {
@@ -66,16 +65,19 @@ fn builtin_rules(args: &[String]) -> i32 {
     0
 }
 
-pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::Error>> {
-    if let Some(worker) = compiler_worker(&args) {
-        return conclude(Outcome::Exit(worker()));
+pub(super) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    mut args: Vec<String>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if let Some(worker) = compiler_worker(compiler, &args) {
+        return conclude(Outcome::Exit(worker));
     }
     if let [command, root, target, source, packages @ ..] = args.as_slice()
         && command == "prepare-libraries"
     {
         let source = (source != "installed").then(|| Path::new(source));
         let digest = hirsel_core_driver::installation::Installed::prepare_libraries(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             Path::new(root),
             target,
             source,
@@ -92,7 +94,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             .ok_or("toolchain-images requires an installed prefix")?;
         let scratch = tempfile::tempdir()?;
         installed.produce_images(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             scratch.path(),
             &mut hirsel_core_driver::Meter::new(false),
         )?;
@@ -102,7 +104,11 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         && worker == "--stage-toolchain-package"
         && libraries.len() <= 1
     {
-        crate::package_add::edit::stage(Path::new(directory), libraries.first().map(Path::new))?;
+        crate::package_add::edit::stage(
+            compiler,
+            Path::new(directory),
+            libraries.first().map(Path::new),
+        )?;
         return conclude(Outcome::Exit(0));
     }
     let json = args
@@ -175,15 +181,17 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
         }
         hirsel_cli_args::Action::Version => {
-            crate::request::environment::print_version(hirsel_compiler_id::IDENTITY)?;
+            crate::request::environment::print_version(compiler)?;
             return conclude(Outcome::Exit(0));
         }
         hirsel_cli_args::Action::Invoke(invocation) => invocation,
     };
     match invocation {
-        Invocation::ComputeParity(request) => conclude(Outcome::Exit(compute::parity(request)?)),
+        Invocation::ComputeParity(request) => {
+            conclude(Outcome::Exit(compute::parity(compiler, request)?))
+        }
         Invocation::Version(request) => conclude(Outcome::Exit(
-            crate::operator_cli::upgrade::version(request),
+            crate::operator_cli::upgrade::version(compiler, request),
         )),
         Invocation::Upgrade(request) => conclude(Outcome::Exit(
             crate::operator_cli::upgrade::upgrade(request),
@@ -221,33 +229,43 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(0))
         }
         Invocation::Coverage(request) => conclude(crate::coverage::run(request)?),
-        Invocation::Lean(request) => conclude(lean::run(request).map(|()| Outcome::Exit(0))?),
+        Invocation::Lean(request) => {
+            conclude(lean::run(compiler, request).map(|()| Outcome::Exit(0))?)
+        }
         Invocation::RegistryPublish(request) => {
-            crate::registry_publish::run(request, check_registry_member)?;
+            crate::registry_publish::run(request, |resolution, id, libraries| {
+                check_registry_member(compiler, resolution, id, libraries)
+            })?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Add(request) => conclude(Outcome::Exit(crate::package_add::run(request)?)),
-        Invocation::Update(request) => {
-            conclude(Outcome::Exit(crate::package_update::run(request)?))
+        Invocation::Add(request) => {
+            conclude(Outcome::Exit(crate::package_add::run(compiler, request)?))
         }
-        Invocation::Audit(request) => conclude(Outcome::Exit(crate::package_audit::run(request)?)),
+        Invocation::Update(request) => conclude(Outcome::Exit(crate::package_update::run(
+            compiler, request,
+        )?)),
+        Invocation::Audit(request) => {
+            conclude(Outcome::Exit(crate::package_audit::run(compiler, request)?))
+        }
         Invocation::Vendor(request) => conclude(Outcome::Exit(crate::vendor::run(request)?)),
-        Invocation::Cache(request) => conclude(Outcome::Exit(crate::cache_cli::run(request)?)),
+        Invocation::Cache(request) => {
+            conclude(Outcome::Exit(crate::cache_cli::run(compiler, request)?))
+        }
         Invocation::PrepareClosure(request) => {
             super::packages::prepare_closure(request)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Launcher(request) => match crate::launcher::run(request)? {},
+        Invocation::Launcher(request) => match crate::launcher::run(compiler, request)? {},
         Invocation::Serve(request) => {
             if hirsel_core_driver::working_sets::serving() {
                 return Err("a resident compiler serves build and run requests only".into());
             }
             let serve = crate::resident::Serve::read(request)?;
-            conclude(Outcome::Exit(crate::resident::run(serve)?))
+            conclude(Outcome::Exit(crate::resident::run(compiler, serve)?))
         }
         Invocation::Adopt(request) => conclude(Outcome::Exit(operator_cli::adopt::run(request))),
         Invocation::Retire(request) => conclude(Outcome::Exit(operator_cli::retire::run(request))),
-        Invocation::Host(request) => match operator_cli::host(request)? {},
+        Invocation::Host(request) => match operator_cli::host(compiler, request)? {},
         Invocation::Fleet(request) => {
             conclude(Outcome::Launch(launch::fleet_cli::controller(request)?))
         }
@@ -255,7 +273,9 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(operator_cli::observe::run(request)))
         }
         Invocation::Deploy(request) => conclude(Outcome::Exit(operator_cli::deploy(request))),
-        Invocation::Decide(request) => conclude(Outcome::Exit(operator_cli::decide(request))),
+        Invocation::Decide(request) => {
+            conclude(Outcome::Exit(operator_cli::decide(compiler, request)))
+        }
         Invocation::Call(request) => conclude(Outcome::Exit(crate::call::run(
             crate::call::Options::read(request)?,
         )?)),
@@ -284,7 +304,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                     .iter()
                     .any(|opt| matches!(opt,SdkOption::Target(t) if compute::is_target(t)))
             {
-                compute::sdk(request)?;
+                compute::sdk(compiler, request)?;
                 return conclude(Outcome::Exit(0));
             }
             let emit = request
@@ -434,8 +454,12 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
                     DataCheckOption::Json => json = true,
                 }
             }
-            let checked =
-                crate::data_check::run(Path::new(&path), schema.as_deref(), package.as_deref())?;
+            let checked = crate::data_check::run(
+                compiler,
+                Path::new(&path),
+                schema.as_deref(),
+                package.as_deref(),
+            )?;
             if json {
                 println!("{}", checked.json());
             } else {
@@ -460,11 +484,11 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             std::io::Write::write_all(&mut std::io::stdout().lock(), composed.as_bytes())?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run()?)),
+        Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run(compiler)?)),
         Invocation::Compiler(request) if request.options.contains(&Opt::Workspace) => {
-            workspace::run(request)
+            workspace::run(compiler, request)
         }
-        Invocation::Compiler(request) => run_compiler(request, None),
+        Invocation::Compiler(request) => run_compiler(compiler, request, None),
     }
 }
 
@@ -472,16 +496,16 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
 /// exit with its status, through a resident compiler when one serves the
 /// request's store (`crate::resident`). Process setup (allocator guard,
 /// signal dispositions, inherited descriptors) is the caller's.
-pub fn main(mut args: Vec<String>) -> ! {
+pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) -> ! {
     if args.first().is_some_and(|arg| arg == "builtin-rules") {
-        std::process::exit(builtin_rules(&args[1..]));
+        std::process::exit(builtin_rules(compiler, &args[1..]));
     }
     if args
         .first()
         .is_some_and(|arg| arg == module::STORE_RETAIN_WORKER)
     {
         args[0] = "build".into();
-        let error = run(args)
+        let error = run(compiler, args)
             .err()
             .expect("a one-shot worker exits in conclude");
         std::process::exit(report_request_error(error.as_ref()));
@@ -491,7 +515,7 @@ pub fn main(mut args: Vec<String>) -> ! {
         .is_some_and(|arg| arg == hirsel_core_ids::module_build::WORKER)
     {
         args[0] = "build".into();
-        let error = run(args)
+        let error = run(compiler, args)
             .err()
             .expect("a one-shot worker exits in conclude");
         use hirsel_core_ids::module_build::ModuleBuild;
@@ -512,8 +536,8 @@ pub fn main(mut args: Vec<String>) -> ! {
         println!("{}", serde_json::to_string(&reply).unwrap());
         std::process::exit(report_request_error(error.as_ref()));
     }
-    if let Some(worker) = compiler_worker(&args) {
-        std::process::exit(worker());
+    if let Some(worker) = compiler_worker(compiler, &args) {
+        std::process::exit(worker);
     }
     let report = if args.first().is_some_and(|arg| arg == "test") {
         match hirsel_core_driver::meter::law_report::Report::from_env() {
@@ -531,7 +555,7 @@ pub fn main(mut args: Vec<String>) -> ! {
         std::process::exit(code);
     }
     let _timing = hirsel_core_driver::meter::law_report::enter(report);
-    let error = match run(args) {
+    let error = match run(compiler, args) {
         Ok(outcome) => match conclude(outcome) {
             Ok(_) => unreachable!("a one-shot request exits in conclude"),
             Err(e) => e,
@@ -567,6 +591,7 @@ fn structured_execution(args: &[String]) -> Option<&'static str> {
 }
 
 fn check_registry_member(
+    compiler: hirsel_core_ids::CompilerIdentity,
     resolution: &hirsel_pkg::package_resolve::Resolution,
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
@@ -592,6 +617,7 @@ fn check_registry_member(
         hirsel_core_driver::installation::installed_packages,
     )?;
     match run_compiler_request(
+        compiler,
         invocation,
         check.name,
         OutputKind::Executable,
@@ -615,6 +641,7 @@ fn check_registry_member(
 }
 
 pub(crate) fn build_for_dev(
+    compiler: hirsel_core_ids::CompilerIdentity,
     args: Vec<String>,
     build: &mut hirsel_core_driver::dev_build::Build<'_>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
@@ -622,13 +649,14 @@ pub(crate) fn build_for_dev(
         hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
             if request.command.name == "build" =>
         {
-            run_compiler(request, Some(build))
+            run_compiler(compiler, request, Some(build))
         }
         _ => Err("the dev compiler expects a build request".into()),
     }
 }
 
 fn run_compiler(
+    compiler: hirsel_core_ids::CompilerIdentity,
     mut invocation: Request<Opt>,
     dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
@@ -638,7 +666,7 @@ fn run_compiler(
             .iter()
             .any(|opt| matches!(opt,Opt::Target(t) if compute::is_target(t)))
     {
-        compute::build(invocation.positional, invocation.options, false)?;
+        compute::build(compiler, invocation.positional, invocation.options, false)?;
         return conclude(Outcome::Exit(0));
     }
     if invocation.command.name == "tape replay"
@@ -782,7 +810,14 @@ fn run_compiler(
     };
     let result = if matches!(command, "lock" | "fetch" | "pack") {
         let store = store(package_store, transport)?;
-        packages::run(invocation, store, package_mode, package_out, remote)
+        packages::run(
+            compiler,
+            invocation,
+            store,
+            package_mode,
+            package_out,
+            remote,
+        )
     } else if let Some(admit) = admit {
         let mut run = super::output::fix::Run::new(admit);
         loop {
@@ -795,6 +830,7 @@ fn run_compiler(
             };
             let store = store(package_store.clone(), transport.clone());
             let outcome = run_compiler_request(
+                compiler,
                 round,
                 command,
                 output_kind,
@@ -816,6 +852,7 @@ fn run_compiler(
         .flatten()
     {
         super::check_against::run(
+            compiler,
             invocation,
             reference,
             package_mode,
@@ -825,6 +862,7 @@ fn run_compiler(
     } else {
         let store = store(package_store, transport);
         run_compiler_request(
+            compiler,
             invocation,
             command,
             output_kind,

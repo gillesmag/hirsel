@@ -266,7 +266,10 @@ fn overlay(workspace: &Workspace, cwd: &Path, edits: &[Edit]) -> Result<Workspac
         .ok_or("workspace changed while hirsel update ran".into())
 }
 
-pub(crate) fn run(request: Request<UpdateOption>) -> Result<i32, Failure> {
+pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<UpdateOption>,
+) -> Result<i32, Failure> {
     let plan = request.options.contains(&UpdateOption::PackagePlan);
     let mut receipt = EditReceipt::new(
         "update",
@@ -275,11 +278,12 @@ pub(crate) fn run(request: Request<UpdateOption>) -> Result<i32, Failure> {
     );
     let outcome = std::env::current_dir()
         .map_err(Failure::from)
-        .and_then(|cwd| execute(request, &cwd, &mut receipt));
+        .and_then(|cwd| execute(compiler, request, &cwd, &mut receipt));
     Ok(receipt.finish(outcome))
 }
 
 pub(crate) fn execute(
+    compiler: hirsel_core_ids::CompilerIdentity,
     request: Request<UpdateOption>,
     cwd: &Path,
     receipt: &mut EditReceipt,
@@ -495,7 +499,7 @@ pub(crate) fn execute(
     }
     let mut findings = refresh.registry.graph(&trial, None)?;
     hirsel_pkg::registry_select::require_active(&findings)?;
-    let mut checked = crate::package_audit::check(&trial, None)?;
+    let mut checked = crate::package_audit::check(compiler, &trial, None)?;
     if let Some(shared) = Manifest::parse(
         &edits.last().unwrap().after.bytes,
         &workspace.directory.join(MANIFEST),
@@ -516,6 +520,7 @@ pub(crate) fn execute(
                 })
             {
                 let (unused, unbound) = crate::package_audit::registry::unbound(
+                    compiler,
                     &mut refresh.registry,
                     id,
                     *root,
@@ -557,7 +562,7 @@ pub(crate) fn execute(
     let prior = old
         .as_ref()
         .filter(|old| report.matches_previous(old))
-        .and_then(|old| crate::package_audit::check(old, None).ok());
+        .and_then(|old| crate::package_audit::check(compiler, old, None).ok());
     report.set_diffs(
         &prior
             .as_ref()

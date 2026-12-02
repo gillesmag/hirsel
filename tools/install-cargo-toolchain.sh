@@ -87,7 +87,7 @@ fi
 python3 -B tools/buck2/bootstrap_llvm.py
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
-cargo rustc --locked --release --target "$target" -p hirsel-cli --bin hirsel "${driver_flags[@]}"
+cargo rustc --locked --release --target "$target" -p hirsel-cli-bin --bin hirsel "${driver_flags[@]}"
 cargo rustc "${runtime_flags[@]}" --profile "$runtime_profile" --target "$target" -p hirsel-core-rt --lib --features standalone \
     --crate-type staticlib -- -C relocation-model=pic
 

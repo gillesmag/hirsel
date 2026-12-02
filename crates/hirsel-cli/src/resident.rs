@@ -511,7 +511,10 @@ pub(crate) use settings::Serve;
 
 /// `hirsel serve`: serve this toolchain's requests until stopped, idle, or
 /// its executable replaced. The exit status of the command.
-pub(crate) fn run(serve: Serve) -> Result<i32, Box<dyn std::error::Error>> {
+pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    serve: Serve,
+) -> Result<i32, Box<dyn std::error::Error>> {
     let toolchain = Toolchain::loaded()?;
     let Some(budget) = serve.0 else {
         let Ok(mut stream) = connect(toolchain) else {
@@ -553,7 +556,8 @@ pub(crate) fn run(serve: Serve) -> Result<i32, Box<dyn std::error::Error>> {
         let listener = with_socket_path(&directory, Path::new(&leaf), |p| UnixListener::bind(p))?;
         (lock, listener, Vec::new())
     };
-    let served = memo::serve(|| serve_requests(&listener, &lock, launched, toolchain, budget));
+    let served =
+        memo::serve(|| serve_requests(compiler, &listener, &lock, launched, toolchain, budget));
     let _ = std::fs::remove_file(&socket);
     served
 }
@@ -630,6 +634,7 @@ fn set_environment(env: &[(Vec<u8>, Vec<u8>)]) {
 }
 
 fn serve_requests(
+    compiler: hirsel_core_ids::CompilerIdentity,
     listener: &UnixListener,
     lock: &std::fs::File,
     mut launched: Vec<(UnixStream, Option<hirsel_core_driver::store::Scratch>)>,
@@ -734,7 +739,7 @@ fn serve_requests(
                         std::hint::black_box(0u64);
                     }
                 }
-                crate::request::serve(args)
+                crate::request::serve(compiler, args)
             })
         } else {
             eprintln!("hirsel: the working directory {} is gone", cwd.display());

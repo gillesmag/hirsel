@@ -237,7 +237,7 @@ def product_sample(compiler, inputs, entry, mode, directory, cache):
     manifest = directory.with_suffix('.inputs.json')
     manifest.write_text(json.dumps(inputs))
     admit()
-    observed = sample([str(compiler), str(manifest), entry,
+    observed = sample([str(compiler), "--core-request-cost", str(manifest), entry,
                       str(directory / 'store'), str(cache), mode,
                       str(directory / 'metrics.json')], directory, compiler_only=True)
     if observed['status'] != 'ok':
@@ -265,7 +265,7 @@ def run_product(compiler, directory, ceilings, library_tokens):
     admit()
     env = os.environ | {'HIRSEL_MEMORY_LIMIT': '2G', 'HIRSEL_JOBS': '1'}
     with (directory / 'prepare.log').open('w') as log:
-        subprocess.run([str(compiler), 'produce', str(cache), str(prepare)],
+        subprocess.run([str(compiler), "--core-request-cost", 'produce', str(cache), str(prepare)],
                        cwd=ROOT, env=env, stdout=log, stderr=log, check=True)
     source = directory / 'main.hirsel'
     source.write_text('pub fn main() -> Result[(), Exit] { Ok(()) }\n')

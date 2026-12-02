@@ -262,6 +262,7 @@ pub(super) fn flavour(
 }
 
 pub(super) fn installed_std_image(
+    compiler: hirsel_core_ids::CompilerIdentity,
     meter: &mut hirsel_core_driver::Meter,
     source_libraries: bool,
     image_path: Option<&std::path::Path>,
@@ -275,9 +276,9 @@ pub(super) fn installed_std_image(
         && let Some(installed) = installed
     {
         if let Some(build) = dev {
-            build.installed_product(installed, hirsel_compiler_id::IDENTITY, "std")?
+            build.installed_product(installed, compiler, "std")?
         } else {
-            installed.product(hirsel_compiler_id::IDENTITY, "std")?
+            installed.product(compiler, "std")?
         }
     } else {
         None

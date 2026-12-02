@@ -36,17 +36,11 @@ struct CheckedHeader<'a> {
     charge: &'a str,
 }
 
-pub(crate) fn run_worker() -> i32 {
-    if writeln!(
-        io::stderr().lock(),
-        "{ID_PREFIX}{}",
-        hirsel_compiler_id::IDENTITY.0
-    )
-    .is_err()
-    {
+pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+    if writeln!(io::stderr().lock(), "{ID_PREFIX}{}", compiler.0).is_err() {
         return 2;
     }
-    match execute() {
+    match execute(compiler) {
         Ok((json_bytes, files)) => {
             let mut stdout = io::stdout().lock();
             if let Err(error) = stdout.write_all(&json_bytes).and_then(|()| stdout.flush()) {
@@ -84,7 +78,7 @@ pub(crate) fn run_worker() -> i32 {
 }
 
 /// The canonical reply and the number of source files checked for it.
-fn execute() -> Result<(Vec<u8>, usize), Failure> {
+fn execute(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(Vec<u8>, usize), Failure> {
     hirsel_compiler::check_library::seal_worker()
         .map_err(|e| Failure::Unavailable(e.to_string()))?;
     let stdin = io::stdin();
@@ -120,11 +114,12 @@ fn execute() -> Result<(Vec<u8>, usize), Failure> {
             );
             Ok(())
         })?;
-    let (checked, files) = check_library(head, entries, history)?;
+    let (checked, files) = check_library(compiler, head, entries, history)?;
     Ok((bounded_canonical_json(&checked, reply_limit)?, files))
 }
 
 fn check_library(
+    compiler: hirsel_core_ids::CompilerIdentity,
     actual_head: Root,
     entries: BTreeMap<Root, Library>,
     rows: Vec<WireHistory<Root>>,
@@ -155,7 +150,7 @@ fn check_library(
     // Every package below the head is read from its image (PKG §10): one the
     // toolchain shipped, one this host checked before, or one checked now.
     let mut files = 0;
-    if needs_std && let Some((installed, image)) = discover_installed_std()? {
+    if needs_std && let Some((installed, image)) = discover_installed_std(compiler)? {
         check_request
             .use_image(image)
             .map_err(|error| Failure::Unavailable(format!("load installed std image: {error}")))?;
@@ -166,7 +161,7 @@ fn check_library(
             None => store.with_file_name("images"),
         };
         files = hirsel_core_driver::image::use_package_images(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             &mut check_request,
             &head_id.compiler_id(),
             &hirsel_core_driver::image::ImageStores {
@@ -179,7 +174,7 @@ fn check_library(
         .map_err(classify_driver_error)?
         .unwrap_or(0);
     }
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::new(compiler);
     let product = match driver.check_for_authority(check_request) {
         Ok(product) => product,
         Err(error) => return Err(classify_driver_error(error)),
@@ -386,7 +381,9 @@ fn worker_store_path() -> Result<PathBuf, Failure> {
 }
 
 /// The installation this worker runs from and its std image.
-fn discover_installed_std() -> Result<
+fn discover_installed_std(
+    compiler: hirsel_core_ids::CompilerIdentity,
+) -> Result<
     Option<(
         hirsel_core_driver::installation::Installed,
         std::sync::Arc<hirsel_core_driver::CoreImage>,
@@ -411,7 +408,7 @@ fn discover_installed_std() -> Result<
         }
     };
     let image = installed
-        .product(hirsel_compiler_id::IDENTITY, "std")
+        .product(compiler, "std")
         .map_err(|error| Failure::Unavailable(format!("load installed std product: {error}")))?;
     Ok(image.map(|image| (installed, image)))
 }

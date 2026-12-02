@@ -335,12 +335,13 @@ impl Held {
 /// Admit the release at `root` from the code store at `code` and take its launch plan,
 /// for a release whose launch plan a pool Execution can serve.
 pub(super) fn admit_packed(
+    compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
     root: ContentHash,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
     let release = admit_local(
-        hirsel_compiler_id::IDENTITY,
+        compiler,
         &store,
         root,
         &local_admission_limits(),
@@ -349,7 +350,7 @@ pub(super) fn admit_packed(
     // The plan takes every grant field from the admitted recipe.
     let plan = release
         .launch_plan(&NativeOptions::development(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             String::new(),
             PathBuf::new(),
             Link::Driver(PathBuf::new()),
@@ -364,6 +365,7 @@ pub(super) fn admit_packed(
 }
 
 struct Host<'a> {
+    compiler: hirsel_core_ids::CompilerIdentity,
     pool: &'a HostPool,
     installer: &'static hirsel_code::ServingInstaller,
     board: Arc<Mutex<Board>>,
@@ -379,7 +381,7 @@ impl Host<'_> {
         root: ContentHash,
         module: &std::path::Path,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
-        let (release, plan) = admit_packed(code, root)?;
+        let (release, plan) = admit_packed(self.compiler, code, root)?;
         let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
         let bytes = std::fs::read(module)?;
         let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))
@@ -648,7 +650,7 @@ fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
 
 /// The pack host's process: one pool, and the launcher's orders until its
 /// stream ends. The process's exit ends every Place it still serves.
-pub(crate) fn run_worker() -> i32 {
+pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
     // SAFETY: the worker has started no thread yet.
     if let Err(error) = unsafe { hirsel_rt_kernel::telemetry::bootstrap() } {
         eprintln!("hirsel pack host: {error}");
@@ -671,6 +673,7 @@ pub(crate) fn run_worker() -> i32 {
             places: BTreeMap::new(),
         }));
         let mut host = Host {
+            compiler,
             pool,
             installer,
             board,

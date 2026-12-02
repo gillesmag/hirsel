@@ -217,6 +217,7 @@ impl Editor {
 /// Rebind path edges only after checking the proposed installed graph against
 /// every original ceiling. The caller supplies an isolated copy of the package.
 pub(crate) fn stage(
+    compiler: hirsel_core_ids::CompilerIdentity,
     directory: &std::path::Path,
     libraries: Option<&std::path::Path>,
 ) -> Result<(), Failure> {
@@ -317,8 +318,12 @@ pub(crate) fn stage(
         member.ceilings = ceilings;
         let store = PackageStore::with_transport(None, Transport::offline())?;
         let resolution = Resolution::resolve(workspace, store, true)?;
-        let checked =
-            crate::package_audit::check_with_libraries(&resolution, Some(&id), libraries)?;
+        let checked = crate::package_audit::check_with_libraries(
+            compiler,
+            &resolution,
+            Some(&id),
+            libraries,
+        )?;
         if !checked.authority.is_empty() {
             return Err(checked.authority.join("\n").into());
         }

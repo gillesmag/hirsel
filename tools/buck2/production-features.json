@@ -14,6 +14,8 @@
     "hirsel-core-driver/comptime-g1": "test-only",
     "hirsel-core-driver/default": "runtime-option",
     "hirsel-core-driver/mimalloc": "runtime-option",
+    "hirsel-cli-bin/default": "runtime-option",
+    "hirsel-cli-bin/mimalloc": "runtime-option",
     "hirsel-cli/default": "runtime-option",
     "hirsel-cli/mimalloc": "runtime-option",
     "hirsel-core-contained/compile": "runtime-option",

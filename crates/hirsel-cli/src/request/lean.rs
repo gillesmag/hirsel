@@ -41,14 +41,18 @@ use checks::{audit, check_body, type_audit};
 use hirsel_cli_args::{LeanOption as Opt, Request};
 use syntax::*;
 
-fn check(inputs: &Path, store: &Path) -> R<Arc<CheckProduct>> {
+fn check(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    inputs: &Path,
+    store: &Path,
+) -> R<Arc<CheckProduct>> {
     let manifest = inputs
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let inputs = serde_json::from_slice(&std::fs::read(inputs).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+    let product = Driver::new(compiler)
         .check(
             CheckRequest {
                 manifest: Some(manifest.to_owned()),
@@ -895,7 +899,7 @@ fn emit_fn(fx: &mut Fx, out: &mut String) -> R<()> {
 
 // ---------------------------------------------------------------------------------------------
 
-pub(crate) fn run(invocation: Request<Opt>) -> R<()> {
+pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity, invocation: Request<Opt>) -> R<()> {
     let mut inputs = None;
     let mut store = None;
     let mut output = None;
@@ -919,7 +923,7 @@ pub(crate) fn run(invocation: Request<Opt>) -> R<()> {
     if target.is_some() && !coreir {
         bail!("--target requires --coreir");
     }
-    let product = check(Path::new(inputs), Path::new(store))?;
+    let product = check(compiler, Path::new(inputs), Path::new(store))?;
     if invocation.command.name == "lean probe" {
         return probe::probe(
             &product,

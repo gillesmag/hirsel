@@ -357,7 +357,11 @@ int main(int argc, char **argv) {
     fs::set_permissions(&replacement, fs::Permissions::from_mode(0o500)).unwrap();
     let launcher = Launcher::new(&state, Leader, || {
         Ok(SwapImage {
-            stores: Stores::open(&state, std::time::Duration::from_secs(86400))?,
+            stores: Stores::open(
+                hirsel_compiler_id::IDENTITY,
+                &state,
+                std::time::Duration::from_secs(86400),
+            )?,
             replacement,
         })
     })
@@ -668,8 +672,15 @@ fn session_admission() {
     let objects = rig.work().join("objects");
     fs::create_dir_all(&objects).unwrap();
     let records = Arc::new(super::objects::Records::open(&objects).unwrap());
-    let admission =
-        super::Admission::open(&state, records, limits(), 1 << 20, Default::default()).unwrap();
+    let admission = super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        records,
+        limits(),
+        1 << 20,
+        Default::default(),
+    )
+    .unwrap();
     rig.launcher.admit_with(admission).unwrap();
     let fixture = Fixture::leaf();
     let (root, frame) = fixture.request();

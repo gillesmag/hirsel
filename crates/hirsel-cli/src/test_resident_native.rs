@@ -15,7 +15,7 @@ fn resident_child() {
     if let Some(serve) = std::env::var_os("RESIDENT_CHILD_SERVE") {
         args.extend(serde_json::from_str::<Vec<String>>(serve.to_str().unwrap()).unwrap());
     }
-    crate::request::main(args)
+    crate::request::main(hirsel_compiler_id::IDENTITY, args)
 }
 
 /// S3 bug law: a test run through the resident compiler gives the rows,

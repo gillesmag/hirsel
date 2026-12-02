@@ -174,7 +174,10 @@ fn traces(options: Vec<ComputeParityOption>) -> Result<(Vec<Trace>, Option<Strin
     Ok((traces, state))
 }
 
-pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<i32, Error> {
+pub(in super::super) fn parity(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    request: Request<ComputeParityOption>,
+) -> Result<i32, Error> {
     let (traces, state) = traces(request.options)?;
     let roots: Vec<_> = traces
         .iter()
@@ -199,7 +202,7 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
     let runtime = crate::toolchain::installed_runtime(&installed, target, Flavour::PLAIN)?;
     let link = crate::toolchain::installed_link(&installed, target)?;
     let mut options = NativeOptions::development(
-        hirsel_compiler_id::IDENTITY,
+        compiler,
         target.into(),
         runtime,
         link,
@@ -208,7 +211,7 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
     );
     use hirsel_core_ir::release_recipe::GrantKind;
     options.grant_mask = (1 << GrantKind::Stdin as u8) | (1 << GrantKind::Stdout as u8);
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut driver = Driver::new(compiler);
     let mut meter = Meter::new(false);
     let (descriptor, wasm) = build_wasm(
         &mut driver,

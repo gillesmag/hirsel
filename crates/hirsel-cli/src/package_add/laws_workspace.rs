@@ -50,11 +50,16 @@ fn s8_add_interrupted_child() {
     let store = std::env::var(S8_CRASH_STORE).unwrap();
     let cwd = std::env::current_dir().unwrap();
     let args = ["add", &source, "--workspace", "--package-store", &store];
-    run_at(invocation(&args), &cwd, |point| {
-        if point == Checkpoint::ManifestCommitted {
-            std::process::exit(44);
-        }
-    })
+    run_at(
+        hirsel_compiler_id::IDENTITY,
+        invocation(&args),
+        &cwd,
+        |point| {
+            if point == Checkpoint::ManifestCommitted {
+                std::process::exit(44);
+            }
+        },
+    )
     .unwrap();
     panic!("the test child did not reach the manifest publication point");
 }
@@ -217,12 +222,17 @@ fn partial_completion() {
         store.to_str().unwrap(),
     ];
     let mut fired = false;
-    let status = run_at(invocation(&args), &law.path("work/apps/api"), |point| {
-        if point == Checkpoint::ManifestCommitted && !fired {
-            fired = true;
-            fs::write(law.path("work/apps/api/hirsel.hcfg"), &edited).unwrap();
-        }
-    })
+    let status = run_at(
+        hirsel_compiler_id::IDENTITY,
+        invocation(&args),
+        &law.path("work/apps/api"),
+        |point| {
+            if point == Checkpoint::ManifestCommitted && !fired {
+                fired = true;
+                fs::write(law.path("work/apps/api/hirsel.hcfg"), &edited).unwrap();
+            }
+        },
+    )
     .unwrap();
     assert_eq!(status, 1);
     assert_eq!(

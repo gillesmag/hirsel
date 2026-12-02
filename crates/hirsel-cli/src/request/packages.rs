@@ -110,6 +110,7 @@ pub(super) fn options(
 }
 
 pub(super) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
     store: PackageStore,
     mode: Mode,
@@ -145,6 +146,7 @@ pub(super) fn run(
                     typed: Vec::new(),
                 };
                 run_compiler_request(
+                    compiler,
                     invocation,
                     check.name,
                     OutputKind::Executable,
@@ -311,6 +313,7 @@ pub(super) fn image_remote<'a>(command: &str, remote: Option<&'a Remote>) -> Opt
 /// installed toolchain shipped are opened before the user's. `remote`, a
 /// build or test request's, may supply received images.
 pub(super) fn images(
+    compiler: hirsel_core_ids::CompilerIdentity,
     request: &hirsel_core_driver::CheckRequest,
     owner: &hirsel_core_ids::PackageId,
     product: &Path,
@@ -325,7 +328,6 @@ pub(super) fn images(
     if !request.inputs.packages.iter().any(imaged) {
         return Ok(None);
     }
-    let compiler = hirsel_compiler_id::IDENTITY;
     let mut composed = hirsel_core_driver::Driver::prepare_package_product(
         compiler,
         request.clone(),

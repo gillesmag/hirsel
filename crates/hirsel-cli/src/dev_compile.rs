@@ -107,14 +107,14 @@ pub(crate) fn in_worker() -> bool {
     std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(WORKER))
 }
 
-pub(crate) fn run_worker() -> i32 {
-    match hirsel_core_driver::working_sets::retain_for_dev(work) {
+pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+    match hirsel_core_driver::working_sets::retain_for_dev(|| work(compiler)) {
         Ok(()) => 0,
         Err(error) => report_request_error(error.as_ref()),
     }
 }
 
-fn work() -> Result<(), Error> {
+fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     use hirsel_core_driver::meter::trace;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let parent = hirsel_host_tools::peer_pid(&socket).ok_or("missing dev supervisor peer")?;
@@ -137,7 +137,7 @@ fn work() -> Result<(), Error> {
         if tracing {
             trace::begin();
         }
-        let answer = match crate::request::build_for_dev(args, &mut build) {
+        let answer = match crate::request::build_for_dev(compiler, args, &mut build) {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
             Ok(Outcome::Exit(0)) => ResultKind::Built(build.candidate()),
             Ok(_) => ResultKind::Failed,

@@ -372,7 +372,10 @@ fn commit(
     Ok(())
 }
 
-pub(crate) fn run(invocation: Request<AddOption>) -> Result<i32, Failure> {
+pub(crate) fn run(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    invocation: Request<AddOption>,
+) -> Result<i32, Failure> {
     let mut receipt = EditReceipt::new(
         "add",
         invocation.options.contains(&AddOption::PackagePlan),
@@ -380,18 +383,19 @@ pub(crate) fn run(invocation: Request<AddOption>) -> Result<i32, Failure> {
     );
     let outcome = std::env::current_dir()
         .map_err(Failure::from)
-        .and_then(|cwd| execute(invocation, &cwd, &mut |_| {}, &mut receipt));
+        .and_then(|cwd| execute(compiler, invocation, &cwd, &mut |_| {}, &mut receipt));
     Ok(receipt.finish(outcome))
 }
 
 #[cfg(test)]
 pub(crate) fn run_at(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<AddOption>,
     cwd: &Path,
     mut checkpoint: impl FnMut(Checkpoint),
 ) -> Result<i32, Failure> {
     let mut receipt = EditReceipt::new("add", false, false);
-    let outcome = execute(invocation, cwd, &mut checkpoint, &mut receipt);
+    let outcome = execute(compiler, invocation, cwd, &mut checkpoint, &mut receipt);
     if outcome.is_err() && !receipt.has_publication() {
         return outcome.map(|()| 0);
     }
@@ -399,6 +403,7 @@ pub(crate) fn run_at(
 }
 
 pub(crate) fn execute(
+    compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<AddOption>,
     cwd: &Path,
     checkpoint: &mut dyn FnMut(Checkpoint),
@@ -416,6 +421,7 @@ pub(crate) fn execute(
     let mut authority_refusal = None;
     loop {
         match add(
+            compiler,
             &options,
             cwd,
             &scope,
@@ -453,6 +459,7 @@ enum Attempt {
 }
 
 fn add(
+    compiler: hirsel_core_ids::CompilerIdentity,
     options: &Options,
     cwd: &Path,
     scope: &File,
@@ -839,6 +846,7 @@ fn add(
         (&options.source, &locator, root)
     {
         let (findings, audit) = crate::package_audit::registry::check_add(
+            compiler,
             registry,
             &trial,
             &id,
@@ -888,17 +896,17 @@ fn add(
     )?;
     // A changed non-toolchain binding changes its ceiling, so the check always runs.
     if checked.is_none() && (plan.checks_authority || (!unchanged && ceiling.is_some())) {
-        checked =
-            Some(crate::package_audit::check(&trial, None).map_err(|error| {
-                EditFailure::negative("PackageCheckFailed", &error.to_string())
-            })?);
+        checked = Some(
+            crate::package_audit::check(compiler, &trial, None)
+                .map_err(|error| EditFailure::negative("PackageCheckFailed", &error.to_string()))?,
+        );
     }
     plan.registry = crate::package_update::plan::registry_heads(&registry);
     let mut denial = None;
     if let Some(checked) = checked {
         let prior = baseline
             .as_ref()
-            .and_then(|old| crate::package_audit::check(old, None).ok());
+            .and_then(|old| crate::package_audit::check(compiler, old, None).ok());
         plan.authority(prior.as_ref().map(|old| &old.cards), &checked.cards);
         if !checked.authority.is_empty() {
             let card = checked.cards.get(&id.compiler_id());

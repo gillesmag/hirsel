@@ -205,7 +205,12 @@ fn source_publishes_with_the_normal_checker() {
 
     let state = root.join("state");
     fs::create_dir_all(&state).unwrap();
-    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        std::time::Duration::from_secs(86400),
+    )
+    .unwrap();
     let records = stores.records();
     let compile = Arc::clone(&child);
     let mode = Arc::new(Mutex::new(Compile::Normal));
@@ -242,6 +247,7 @@ fn source_publishes_with_the_normal_checker() {
         }
     });
     let admission = super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
         &state,
         records,
         super::limits(),
@@ -628,8 +634,14 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         .encode()
     };
     let toolchain = ContentHash([0x7c; 32]);
-    let stores = Stores::open(&state, std::time::Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        std::time::Duration::from_secs(86400),
+    )
+    .unwrap();
     let admission = super::Admission::open(
+        hirsel_compiler_id::IDENTITY,
         &state,
         stores.records(),
         super::limits(),

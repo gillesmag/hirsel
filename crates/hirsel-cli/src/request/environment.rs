@@ -69,6 +69,7 @@ pub(super) fn print_version(compiler: hirsel_core_ids::CompilerIdentity) -> io::
     Ok(())
 }
 pub(super) fn report(
+    compiler: hirsel_core_ids::CompilerIdentity,
     executable: &Path,
     installed: Option<&Installed>,
     cache: Option<PathBuf>,
@@ -79,7 +80,7 @@ pub(super) fn report(
     let recording_runtime =
         installed.and_then(|installed| installed.runtime(target, Flavour::RECORDING));
     let report = hirsel_core_driver::installation::environment(
-        hirsel_compiler_id::IDENTITY,
+        compiler,
         executable,
         installed,
         &core_product(cache)?,

@@ -66,6 +66,7 @@ fn own_compiler() -> Compiler {
 /// The admission side of the launcher's stores: the code store with its staging, and the
 /// assembly records the image store shares with launches.
 pub(crate) struct Admission {
+    identity: hirsel_core_ids::CompilerIdentity,
     pub(super) tree_limits: TreeLimits,
     diagnostics_bytes: u64,
     publish_limits: PublishLimits,
@@ -88,6 +89,7 @@ pub(crate) struct Admission {
 
 impl Admission {
     pub(crate) fn open(
+        identity: hirsel_core_ids::CompilerIdentity,
         state: &Path,
         records: Arc<Records>,
         limits: AdmissionLimits,
@@ -104,6 +106,7 @@ impl Admission {
         }
         let code = state.join("code");
         Ok(Self {
+            identity,
             tree_limits: TreeLimits::from(policy),
             diagnostics_bytes: policy.diagnostics_bytes,
             publish_limits: PublishLimits {
@@ -633,7 +636,7 @@ fn publish(
                     )));
                 }
                 Ok(gate::Verdict::Green) => {
-                    let toolchain = ad.toolchain.unwrap_or(hirsel_compiler_id::IDENTITY.0);
+                    let toolchain = ad.toolchain.unwrap_or(ad.identity.0);
                     Some(Green {
                         tree: digest.to_vec(),
                         root: Vec::new(),
@@ -714,7 +717,7 @@ fn work(
                 .spawn(move || send_release_until(&mut local, &ad.code, root, &ad.limits, deadline))
         });
         let mut admitted = ad.store.admit_for_runtime(
-            hirsel_compiler_id::IDENTITY,
+            ad.identity,
             &mut connection,
             &ad.limits,
             deadline,
@@ -912,7 +915,7 @@ fn assemble<'a>(
         .map_err(|e| unassembled(&e))?;
     let staging = tempfile::tempdir_in(ad.state.join("assemble")).map_err(|e| unassembled(&e))?;
     let mut native = NativeOptions::development(
-        hirsel_compiler_id::IDENTITY,
+        ad.identity,
         launch.target.clone(),
         runtime,
         link,
@@ -923,7 +926,7 @@ fn assemble<'a>(
     native.recording = recording;
     let library = if native.optimize {
         installed
-            .product(hirsel_compiler_id::IDENTITY, "std")
+            .product(ad.identity, "std")
             .map_err(|e| unassembled(&e))?
             .map(|image| image.store_root())
     } else {
@@ -957,7 +960,7 @@ fn assemble<'a>(
         .ok_or_else(|| Failure::Unassembled("assembly returned no record".into()))?;
     if let Some(audit) = audit {
         audit
-            .require_p3(hirsel_compiler_id::IDENTITY, record.link_closure)
+            .require_p3(ad.identity, record.link_closure)
             .map_err(|e| unassembled(&e))?;
     }
     let hub_image = hub

@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) struct Stores {
+    compiler: hirsel_core_ids::CompilerIdentity,
     publication_grace: std::time::Duration,
     records: Arc<Records>,
     code_root: std::path::PathBuf,
@@ -22,10 +23,15 @@ pub(crate) struct Stores {
 impl Stores {
     /// The objects under `state`: assembly records and images in `objects`, recipes in the
     /// code store `code`.
-    pub(crate) fn open(state: &Path, publication_grace: std::time::Duration) -> io::Result<Self> {
+    pub(crate) fn open(
+        compiler: hirsel_core_ids::CompilerIdentity,
+        state: &Path,
+        publication_grace: std::time::Duration,
+    ) -> io::Result<Self> {
         let objects = state.join("objects");
         std::fs::create_dir_all(&objects)?;
         Ok(Self {
+            compiler,
             publication_grace,
             records: Arc::new(Records::open(&objects)?),
             code_root: state.join("code"),
@@ -78,7 +84,7 @@ impl Stores {
             hirsel_core_driver::code_admission::read_stored_recipe(&self.code, record.recipe, None)
                 .map_err(|e| format!("recipe: {e}"))?;
         hirsel_core_driver::foreign_archive::late_load::require_stored_p3(
-            hirsel_compiler_id::IDENTITY,
+            self.compiler,
             &recipe,
             record.link_closure,
         )

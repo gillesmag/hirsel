@@ -8,6 +8,7 @@ use hirsel_pkg::{
 use std::collections::{BTreeMap, BTreeSet};
 type Failure = Box<dyn std::error::Error>;
 pub(crate) fn check_add(
+    compiler: hirsel_core_ids::CompilerIdentity,
     registry: &mut Registry,
     trial: &Resolution,
     id: &Id,
@@ -21,7 +22,7 @@ pub(crate) fn check_add(
     // the ceiling the add writes on a workspace row.
     let mut findings = registry.graph_of(trial, id, origin)?;
     require_active(&findings)?;
-    let mut checked = crate::package_audit::check(trial, None)?;
+    let mut checked = crate::package_audit::check(compiler, trial, None)?;
     if let Some(ceiling) = shared
         && !trial.workspace.members.values().any(|m| {
             matches!(
@@ -32,7 +33,7 @@ pub(crate) fn check_add(
     {
         // No member inherits the row, so the lock omits it; its card comes from the
         // declaration check.
-        let (unused, unbound) = unbound(registry, id, root, origin, ceiling, None)?;
+        let (unused, unbound) = unbound(compiler, registry, id, root, origin, ceiling, None)?;
         findings.extend(unused);
         checked.authority.extend(unbound.authority);
         let subject = id.compiler_id();
@@ -48,6 +49,7 @@ pub(crate) fn check_add(
 }
 
 pub(crate) fn unbound(
+    compiler: hirsel_core_ids::CompilerIdentity,
     registry: &mut Registry,
     id: &Id,
     root: Root,
@@ -82,7 +84,7 @@ pub(crate) fn unbound(
     )?;
     let findings = registry.graph(&res, None)?;
     require_active(&findings)?;
-    let checked = crate::package_audit::check(&res, None)?;
+    let checked = crate::package_audit::check(compiler, &res, None)?;
     Ok((findings, checked))
 }
 

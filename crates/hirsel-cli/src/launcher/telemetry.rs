@@ -411,9 +411,14 @@ pub(super) struct Unit {
 impl Unit {
     /// The Unit of `plan`, built with `compiler` and run in `cwd` (the state directory)
     /// from the launcher's next turn.
-    pub(super) fn new(plan: Plan, compiler: PathBuf, cwd: PathBuf) -> Self {
+    pub(super) fn new(
+        identity: hirsel_core_ids::CompilerIdentity,
+        plan: Plan,
+        compiler: PathBuf,
+        cwd: PathBuf,
+    ) -> Self {
         let mut key = ring::digest::Context::new(&ring::digest::SHA256);
-        key.update(&hirsel_compiler_id::IDENTITY.0.0);
+        key.update(&identity.0.0);
         for word in &plan.build {
             key.update(&(word.len() as u64).to_le_bytes());
             key.update(word.as_bytes());
