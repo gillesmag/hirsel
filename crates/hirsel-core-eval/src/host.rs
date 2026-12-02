@@ -105,6 +105,7 @@ impl Machine<'_> {
             | HostOp::SecretDeriveDigest
             | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
+            | HostOp::TlsDerive
             | HostOp::SecretDeriveArgon2id => {
                 return self.secret_derive(t, op, a);
             }
@@ -200,6 +201,7 @@ impl Machine<'_> {
             | HostOp::SecretDeriveDigest
             | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
+            | HostOp::TlsDerive
             | HostOp::SecretDeriveArgon2id
             | HostOp::SecretHmac
             | HostOp::SecretHmacSha1
@@ -223,6 +225,8 @@ impl Machine<'_> {
             | HostOp::ScheduleQuicInitial
             | HostOp::ScheduleImportTraffic
             | HostOp::ScheduleTls13
+            | HostOp::TlsHandshakePsk
+            | HostOp::TlsResumptionMaster
             | HostOp::ScheduleApplication
             | HostOp::ScheduleKeyUpdate
             | HostOp::ScheduleRetire

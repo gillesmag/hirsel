@@ -141,6 +141,7 @@ impl HostOp {
             | Self::SecretRedact
             | Self::SecretRedactFinish
             | Self::SecretDeriveHkdf
+            | Self::TlsDerive
             | Self::SecretDeriveArgon2id
             | Self::SecretHmacSha384
             | Self::SecretHmacSha512
@@ -157,6 +158,8 @@ impl HostOp {
             | Self::ScheduleImportSrtp
             | Self::ScheduleImportSframe
             | Self::ScheduleTls13
+            | Self::TlsHandshakePsk
+            | Self::TlsResumptionMaster
             | Self::SecretAgree
             | Self::ScheduleDtls12 => &[GrantKind::Secret],
             Self::NetClass

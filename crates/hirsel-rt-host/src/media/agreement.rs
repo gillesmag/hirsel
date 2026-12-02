@@ -31,6 +31,55 @@ pub unsafe extern "C" fn hirsel_core_schedule_tls13(
     hello_hash: *const Buffer,
     site: u64,
 ) -> Outcome {
+    unsafe {
+        tls13(
+            context, profile, suite, side, share, peer, hello_hash, None, site,
+        )
+    }
+}
+
+/// # Safety
+/// The checked caller lends the EarlySecret and both byte carriers and transfers the share.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_handshake_psk(
+    context: *mut Context,
+    profile: u64,
+    suite: u64,
+    side: u64,
+    share: u64,
+    peer: *const Buffer,
+    hello_hash: *const Buffer,
+    early: u64,
+    site: u64,
+) -> Outcome {
+    let early = unsafe { crate::secret::resolve(context, early) };
+    unsafe {
+        tls13(
+            context,
+            profile,
+            suite,
+            side,
+            share,
+            peer,
+            hello_hash,
+            Some(early),
+            site,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn tls13(
+    context: *mut Context,
+    profile: u64,
+    suite: u64,
+    side: u64,
+    share: u64,
+    peer: *const Buffer,
+    hello_hash: *const Buffer,
+    early: Option<crate::secret::Secret>,
+    site: u64,
+) -> Outcome {
     // SAFETY: the checked caller owns the share and lends both operands.
     unsafe { hirsel_rt_kernel::process::deny_describe_capability(context) };
     let (peer, hello_hash) =
@@ -42,7 +91,38 @@ pub unsafe extern "C" fn hirsel_core_schedule_tls13(
     if hello_hash.len() != hash.output_len() {
         return before_issue(IssueError::Invalid);
     }
+    if early.as_ref().is_some_and(|e| {
+        profile == 1
+            || !e.policy.uses().permits(hirsel_core_net::SecretUse::KDF)
+            || e.bytes
+                .as_ref()
+                .is_some_and(|b| b.len() != hash.output_len())
+    }) {
+        return before_issue(IssueError::Invalid);
+    }
+    let kind = [
+        if early.is_some() { 3 } else { 0 },
+        profile as u8,
+        suite as u8,
+    ];
+    let fields = [kind.as_slice(), hello_hash];
+    #[cfg(feature = "record")]
+    let mut designation = Vec::new();
+    #[cfg(feature = "record")]
+    let psk_fields;
+    #[cfg(feature = "record")]
+    let fields = if let Some(early) = &early {
+        early.origin.put(&mut designation);
+        psk_fields = [fields[0], fields[1], &designation];
+        &psk_fields[..]
+    } else {
+        &fields[..]
+    };
+    #[cfg(not(feature = "record"))]
+    let fields = &fields[..];
     let request = Constructor {
+        capture_psk: early.is_some(),
+        psk_opaque: early.as_ref().is_some_and(|e| e.origin.opaque()),
         context,
         side,
         share,
@@ -51,16 +131,20 @@ pub unsafe extern "C" fn hirsel_core_schedule_tls13(
     };
     // SAFETY: the call pins the public inputs and owns its KeyShare.
     unsafe {
-        request.issue(
-            [profile as u8, suite as u8],
-            &[&[0, profile as u8, suite as u8], hello_hash],
-            |side, shared| {
-                let labels = tls13_labels(format).unwrap();
-                let handshake = shared
-                    .map(|shared| Tls13Handshake::new(hash, labels, shared, hello_hash).unwrap());
-                packet_schedule::Schedule::tls13(format, algorithm, side, handshake)
-            },
-        )
+        request.issue([profile as u8, suite as u8], fields, |side, shared| {
+            let labels = tls13_labels(format).unwrap();
+            let handshake = shared.and_then(|shared| match &early {
+                Some(e) => Tls13Handshake::with_early(
+                    hash,
+                    labels,
+                    shared,
+                    hello_hash,
+                    e.bytes.as_deref()?,
+                ),
+                None => Tls13Handshake::new(hash, labels, shared, hello_hash),
+            });
+            packet_schedule::Schedule::tls13(format, algorithm, side, handshake)
+        })
     }
 }
 
@@ -97,6 +181,8 @@ pub unsafe extern "C" fn hirsel_core_schedule_dtls12(
         return before_issue(IssueError::Invalid);
     }
     let request = Constructor {
+        psk_opaque: false,
+        capture_psk: false,
         context,
         side,
         share,
@@ -126,6 +212,8 @@ pub unsafe extern "C" fn hirsel_core_schedule_dtls12(
 }
 
 struct Constructor<'a> {
+    capture_psk: bool,
+    psk_opaque: bool,
     context: *mut Context,
     side: u64,
     share: u64,
@@ -144,6 +232,8 @@ impl Constructor<'_> {
         make: impl FnOnce(Side, Option<&[u8; 32]>) -> packet_schedule::Schedule<super::schedule::Paid>,
     ) -> Outcome {
         let Self {
+            capture_psk,
+            psk_opaque,
             context,
             side,
             share,
@@ -231,14 +321,16 @@ impl Constructor<'_> {
                 return refusal(IssueError::Invalid);
             }
         }
-        owned(Schedule::new(
+        let mut schedule = Schedule::new(
             make(side, shared.as_deref()),
             answer.written,
-            opaque,
+            opaque || capture_psk,
             track(unsafe { &*context }, schedule_charge),
             profile,
             side_wire,
-        ))
+        );
+        schedule.resumption_opaque = opaque || psk_opaque;
+        owned(schedule)
     }
 }
 

@@ -147,6 +147,7 @@ pub(super) unsafe fn kdf_args(r: &Request) -> Args {
     put_varint(&mut head, child.len() as u64);
     put_varint(&mut head, kdf.salt_or_prefix.len() as u64);
     match kdf.derivation.as_ref().unwrap() {
+        Derivation::Tls13 { hash, step } => head.extend([hash.output_len() as u8, *step as u8]),
         Derivation::Hmac | Derivation::Base64 { .. } => {}
         Derivation::Digest { alg, inner } => head.extend([*alg as u8, *inner as u8]),
         Derivation::Hkdf { len } => put_varint(&mut head, *len as u64),

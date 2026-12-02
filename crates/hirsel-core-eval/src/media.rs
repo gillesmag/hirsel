@@ -34,6 +34,7 @@ fn opener_payload(issued: packet_epoch::Opener<'_, Limit>) -> Payload {
 }
 
 pub(super) struct Media {
+    resumption_opaque: bool,
     pub(super) owner: Limit,
     pub(super) payload: Payload,
 }
@@ -76,12 +77,16 @@ fn sender(tag: u64) -> Side {
 impl Machine<'_> {
     pub(super) fn media_hold(&mut self, owner: Limit, payload: Payload) -> Vec<u64> {
         let id = self.host.world.media.len() as u64;
-        self.host.world.media.push(Some(Media { owner, payload }));
+        self.host.world.media.push(Some(Media {
+            owner,
+            payload,
+            resumption_opaque: false,
+        }));
         vec![id, 0, 0, 0]
     }
 
     pub(super) fn drop_media(&mut self, id: u64) {
-        let Media { owner, payload } = self.host.world.media[id as usize].take().unwrap();
+        let Media { owner, payload, .. } = self.host.world.media[id as usize].take().unwrap();
         let bytes = match payload {
             Payload::Share(share) => {
                 drop(share);
@@ -143,7 +148,8 @@ impl Machine<'_> {
                     }))
             }
             HostOp::ScheduleSealerPair => Ok(self.sealer_pair(payer, a)),
-            HostOp::ScheduleTls13 => Ok(self.tls13(payer, a)),
+            HostOp::ScheduleTls13 | HostOp::TlsHandshakePsk => Ok(self.tls13(payer, a)),
+            HostOp::TlsResumptionMaster => Ok(self.resumption_master(payer, a)),
             HostOp::ScheduleDtls12 => Ok(self.dtls12(payer, a)),
             HostOp::ScheduleSframeSealer | HostOp::ScheduleSframeOpener => {
                 Ok(self.sframe_child(payer, op, a))
@@ -349,15 +355,72 @@ impl Machine<'_> {
             return return_share(IssueError::Invalid);
         }
         let side = sender(a[2]);
-        let shared = match self.agree(&payer, a[3], side, a[4]) {
+        let early = a.get(6).map(|key| self.secret(*key).unwrap().clone());
+        if early.as_ref().is_some_and(|e| {
+            a[0] == 1
+                || !e.policy.uses().permits(SecretUse::KDF)
+                || e.bytes.len() != hash.output_len()
+        }) {
+            return return_share(IssueError::Invalid);
+        }
+        let (shared, host_share) = match self.agree(&payer, a[3], side, a[4]) {
             Ok(shared) => shared,
             Err(error) => return error,
         };
         let labels = packet_epoch::tls13_labels(format).unwrap();
-        let handshake =
-            Tls13Handshake::new(hash, labels, &shared, self.carrier_bytes(a[5])).unwrap();
+        let hello = self.carrier_bytes(a[5]);
+        let handshake = match &early {
+            Some(e) => Tls13Handshake::with_early(hash, labels, &shared, hello, &e.bytes),
+            None => Tls13Handshake::new(hash, labels, &shared, hello),
+        }
+        .unwrap();
         let schedule = packet_schedule::Schedule::tls13(format, algorithm, side, Some(handshake));
-        self.media_hold(payer, Payload::Schedule(schedule))
+        let handle = self.media_hold(payer, Payload::Schedule(schedule));
+        self.host.world.media[handle[0] as usize]
+            .as_mut()
+            .unwrap()
+            .resumption_opaque = host_share || early.is_some_and(|e| e.opaque);
+        handle
+    }
+
+    fn resumption_master(&mut self, payer: Limit, a: &[u64]) -> Vec<u64> {
+        let hash = self.carrier_bytes(a[1]);
+        let held = self.host.world.media[a[0] as usize].as_ref().unwrap();
+        let Payload::Schedule(schedule) = &held.payload else {
+            unreachable!()
+        };
+        if let Err(error) = schedule.check_resumption(hash) {
+            return issue_error(error);
+        }
+        let opaque = held.resumption_opaque;
+        let hash = hash.to_vec();
+        let size = SecretGrant::logical_size(0, hash.len() as u64).unwrap();
+        if let Err(available) = self.admit(&payer, size) {
+            return issue_error(IssueError::Capacity {
+                requested: size,
+                available,
+            });
+        }
+        let Payload::Schedule(schedule) = &mut self.host.world.media[a[0] as usize]
+            .as_mut()
+            .unwrap()
+            .payload
+        else {
+            unreachable!()
+        };
+        let bytes = schedule.take_resumption_master(&hash).unwrap();
+        vec![
+            self.store_sealed(
+                SecretPolicy::parse("kdf").unwrap(),
+                bytes,
+                payer,
+                size,
+                opaque,
+            ),
+            0,
+            0,
+            0,
+        ]
     }
 
     fn dtls12(&mut self, payer: Limit, a: &[u64]) -> Vec<u64> {
@@ -375,7 +438,7 @@ impl Machine<'_> {
             return return_share(IssueError::Invalid);
         }
         let side = sender(a[1]);
-        let shared = match self.agree(&payer, a[3], side, a[4]) {
+        let (shared, _) = match self.agree(&payer, a[3], side, a[4]) {
             Ok(shared) => shared,
             Err(error) => return error,
         };
@@ -391,7 +454,7 @@ impl Machine<'_> {
         share: u64,
         side: Side,
         peer: u64,
-    ) -> Result<zeroize::Zeroizing<[u8; 32]>, Vec<u64>> {
+    ) -> Result<(zeroize::Zeroizing<[u8; 32]>, bool), Vec<u64>> {
         let requested = packet_epoch::SCHEDULE_CHARGE + REGISTRY_CHARGE;
         if let Err(available) = self.admit(payer, requested) {
             return Err(return_share(IssueError::Capacity {
@@ -400,7 +463,7 @@ impl Machine<'_> {
             }));
         }
         let result = self.agree_share(payer, share, Some(side), peer);
-        result.map(|(shared, _)| shared).map_err(|error| {
+        result.map_err(|error| {
             self.refund(payer.clone(), packet_epoch::SCHEDULE_CHARGE);
             issue_error(error)
         })
@@ -416,7 +479,7 @@ impl Machine<'_> {
         side: Option<Side>,
         peer: u64,
     ) -> Result<(zeroize::Zeroizing<[u8; 32]>, bool), IssueError> {
-        let Media { owner, payload } = self.host.world.media[share as usize].take().unwrap();
+        let Media { owner, payload, .. } = self.host.world.media[share as usize].take().unwrap();
         let Payload::Share(key_share::Share { key, ticket }) = payload else {
             unreachable!("checked KeyShare");
         };
@@ -519,7 +582,7 @@ impl Machine<'_> {
     }
 
     fn import_schedule(&mut self, payer: Limit, op: HostOp, args: &[u64]) -> Vec<u64> {
-        use hirsel_core_net::{ImportKind, ImportRefusal, ImportUse, SframeDirection};
+        use hirsel_core_net::{ImportKind, ImportRefusal, ImportUse};
         let (kind, profile, suite, key) = match op {
             HostOp::ScheduleImportTraffic => (ImportKind::Traffic, args[0], args[1], args[2]),
             HostOp::ScheduleImportSrtp => (ImportKind::Srtp, args[0], 0, args[1]),
@@ -530,9 +593,10 @@ impl Machine<'_> {
         if authority.is_none_or(|use_| use_.kind() != kind) {
             return vec![0, 1, 1, 0];
         }
-        let entry = match authority {
-            Some(ImportUse::Sframe(SframeDirection::Send { .. })) => REGISTRY_CHARGE,
-            _ => 0,
+        let entry = if authority.is_some_and(ImportUse::reserves_sender) {
+            REGISTRY_CHARGE
+        } else {
+            0
         };
         let mark = secret
             .import

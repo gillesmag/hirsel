@@ -44,6 +44,7 @@ pub fn restore(tag: u8, origin: Origin, c: &mut Cursor<'_>) -> Result<u64, Corru
         )
         .ok_or(Corrupt)?;
         return Ok(hold(Schedule {
+            resumption_opaque: true,
             state,
             origin,
             profile,

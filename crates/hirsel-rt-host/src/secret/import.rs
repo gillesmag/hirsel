@@ -74,10 +74,7 @@ impl<'a> SecretImport<'a> {
                     operation,
                     args,
                     Delivery::Import {
-                        send_key: matches!(
-                            self.authority,
-                            ImportUse::Sframe(hirsel_core_net::SframeDirection::Send { .. })
-                        ),
+                        send_key: self.authority.reserves_sender(),
                     },
                     &mut output,
                     |_| execute(),

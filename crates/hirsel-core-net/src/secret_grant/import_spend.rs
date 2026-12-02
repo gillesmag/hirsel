@@ -13,7 +13,10 @@ impl ImportUse {
     pub fn kind(self) -> ImportKind {
         match self {
             Self::SrtpSend | Self::SrtpReceive => ImportKind::Srtp,
-            Self::TrafficSend | Self::TrafficReceive => ImportKind::Traffic,
+            Self::TrafficSend
+            | Self::TrafficReceive
+            | Self::QuicEarlySend
+            | Self::QuicEarlyReceive => ImportKind::Traffic,
             Self::Sframe(_) => ImportKind::Sframe,
         }
     }

@@ -75,7 +75,7 @@ unsafe fn import(
             ..Outcome::default()
         };
     };
-    let send_key = matches!(authority, ImportUse::Sframe(SframeDirection::Send { .. }));
+    let send_key = authority.reserves_sender();
     let prepare = || {
         let shape = ImportProfile::from_case(kind, profile, suite).ok_or(IssueError::Invalid)?;
         let requested = SCHEDULE_CHARGE + if send_key { REGISTRY_CHARGE } else { 0 };
@@ -162,12 +162,21 @@ unsafe fn import(
     // SAFETY: this call still owns the admitted charge, tied to its running context.
     let charge = track(unsafe { &*context }, charge);
     let profile = match kind {
+        ImportKind::Traffic
+            if matches!(
+                authority,
+                ImportUse::QuicEarlySend | ImportUse::QuicEarlyReceive
+            ) =>
+        {
+            [8, suite as u8]
+        }
         ImportKind::Traffic => [profile as u8, suite as u8],
         ImportKind::Srtp => [5, profile as u8],
         ImportKind::Sframe => [7, 0],
     };
     let side = match authority {
-        ImportUse::TrafficSend
+        ImportUse::QuicEarlySend
+        | ImportUse::TrafficSend
         | ImportUse::SrtpSend
         | ImportUse::Sframe(SframeDirection::Send { .. }) => 2,
         _ => 3,

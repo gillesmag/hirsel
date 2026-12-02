@@ -80,6 +80,17 @@ impl<C> Schedule<C> {
                     DirectionKeys::Opaque,
                 ),
             ),
+            (8, 2..=3) => Self::import_traffic(
+                NonceFormat::Quic,
+                tls_suite(suite)?,
+                if side == 2 {
+                    ImportUse::QuicEarlySend
+                } else {
+                    ImportUse::QuicEarlyReceive
+                },
+                None,
+            )
+            .ok()?,
             (7, 2..=3) if suite == 0 => {
                 let direction = match (side, send_block) {
                     (2, Some((kid, bits)))
@@ -102,10 +113,17 @@ impl<C> Schedule<C> {
             return None;
         }
         if snapshot.exported {
-            let Kind::Dtls12 { srtp_issued, .. } = &mut schedule.kind else {
-                return None;
-            };
-            *srtp_issued = true;
+            match &mut schedule.kind {
+                Kind::Dtls12 { srtp_issued, .. } => *srtp_issued = true,
+                Kind::Tls13 {
+                    resumption_exported,
+                    format,
+                    ..
+                } if snapshot.application && *format != NonceFormat::Dtls13 => {
+                    *resumption_exported = true
+                }
+                _ => return None,
+            }
         }
         for space in Space::ALL {
             if snapshot.retired[space.index()] {
@@ -145,6 +163,7 @@ pub fn snapshot_packet_profile(
             }
             (format, Algorithm::Aead(algorithm))
         }
+        (8, Space::Application) => (NonceFormat::Quic, Algorithm::Aead(tls_suite(suite)?)),
         (4, Space::Application) => (
             NonceFormat::Dtls12 { epoch: 0 },
             Algorithm::Aead(tls_suite(suite)?),

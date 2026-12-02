@@ -419,8 +419,8 @@ fn media_origin(c: &mut Cursor<'_>) -> Result<(), Corrupt> {
 }
 
 fn profile(c: &mut Cursor<'_>) -> Result<u8, Corrupt> {
-    let family = tag(c, 7)?;
-    tag(c, if family >= 6 { 0 } else { 2 })?;
+    let family = tag(c, 8)?;
+    tag(c, if matches!(family, 6 | 7) { 0 } else { 2 })?;
     Ok(family)
 }
 

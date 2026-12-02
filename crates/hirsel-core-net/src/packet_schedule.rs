@@ -125,6 +125,7 @@ enum Kind<C> {
         side: Side,
         handshake: Option<Tls13Handshake>,
         application: Option<Tls13Traffic>,
+        resumption_exported: bool,
     },
     Dtls12 {
         algorithm: AeadAlg,
@@ -191,6 +192,7 @@ impl<C> Schedule<C> {
             side,
             handshake,
             application: None,
+            resumption_exported: false,
         };
         schedule
     }
@@ -310,6 +312,30 @@ impl<C> Schedule<C> {
         bytes: Option<&[u8]>,
     ) -> Result<Self, ImportError> {
         let labels = tls13_labels(format).ok_or(ImportError::Invalid)?;
+        if matches!(
+            authority,
+            ImportUse::QuicEarlySend | ImportUse::QuicEarlyReceive
+        ) {
+            if format != NonceFormat::Quic {
+                return Err(ImportError::Invalid);
+            }
+            let keys = match bytes {
+                Some(secret) => Some(
+                    Tls13PacketKeys::import(labels, algorithm, secret)
+                        .ok_or(ImportError::Invalid)?,
+                ),
+                None => None,
+            };
+            return Ok(Self::single(
+                Space::Application,
+                Epoch::directional(
+                    format,
+                    algorithm,
+                    authority == ImportUse::QuicEarlySend,
+                    keys,
+                ),
+            ));
+        }
         let local = match authority {
             ImportUse::TrafficSend => true,
             ImportUse::TrafficReceive => false,
@@ -389,6 +415,9 @@ impl<C> Schedule<C> {
                 Kind::Dtls12 {
                     srtp_issued: true,
                     ..
+                } | Kind::Tls13 {
+                    resumption_exported: true,
+                    ..
                 }
             ),
             domains,
@@ -441,6 +470,7 @@ impl<C> Schedule<C> {
             side,
             handshake,
             application,
+            ..
         } = &mut self.kind
         else {
             unreachable!("application admitted on a TLS 1.3 schedule")
@@ -454,6 +484,46 @@ impl<C> Schedule<C> {
             *side,
             application.as_ref(),
         )));
+    }
+
+    pub fn check_resumption(&self, transcript: &[u8]) -> Result<(), IssueError> {
+        let Kind::Tls13 {
+            format,
+            algorithm,
+            resumption_exported,
+            ..
+        } = self.kind
+        else {
+            return Err(IssueError::Invalid);
+        };
+        if format == NonceFormat::Dtls13
+            || self.view_epoch(Space::Application).is_err()
+            || transcript.len() != TlsHash::for_aead(algorithm).output_len()
+        {
+            return Err(IssueError::Invalid);
+        }
+        if resumption_exported {
+            return Err(IssueError::Issued);
+        }
+        Ok(())
+    }
+
+    pub fn take_resumption_master(
+        &mut self,
+        transcript: &[u8],
+    ) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        let Kind::Tls13 {
+            handshake,
+            resumption_exported,
+            ..
+        } = &mut self.kind
+        else {
+            unreachable!()
+        };
+        *resumption_exported = true;
+        handshake
+            .as_mut()
+            .map(|hs| hs.take_resumption_master(transcript))
     }
 
     pub fn check_update(&self, local: bool) -> Result<(), IssueError> {

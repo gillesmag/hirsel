@@ -190,6 +190,9 @@ pub enum HostOp {
     TlsConnectPresenting = 262,
     /// Typed cancellation over the same provider operation as SleepUntil.
     WaitUntil = 264,
+    TlsDerive = 265,
+    TlsHandshakePsk = 266,
+    TlsResumptionMaster = 267,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -348,6 +351,9 @@ impl HostOp {
         HostOp::SecretDeriveDigest,
         HostOp::SecretDeriveBase64,
         HostOp::SecretDeriveHkdf,
+        HostOp::TlsDerive,
+        HostOp::TlsHandshakePsk,
+        HostOp::TlsResumptionMaster,
         HostOp::SecretDeriveArgon2id,
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,
@@ -683,6 +689,7 @@ impl HostOp {
                 ],
                 outcome,
             ),
+            HostOp::TlsDerive => (vec![V(u64_), V(u64_), V(u64_), V(p), V(p)], outcome),
             HostOp::SecretDeriveHkdf => (vec![V(u64_), V(p), V(p), V(u64_), V(p)], outcome),
             HostOp::SecretDeriveArgon2id => {
                 let w = V(Ty::Scalar(Scalar::U32));
@@ -775,7 +782,13 @@ impl HostOp {
                 vec![V(u64_), V(u64_), V(u64_), V(u64_), V(p), V(p)],
                 outcome,
             ),
-            HostOp::ScheduleApplication => (vec![V(u64_), V(p)], outcome),
+            HostOp::TlsHandshakePsk => (
+                vec![V(u64_), V(u64_), V(u64_), V(u64_), V(p), V(p), V(u64_)],
+                outcome,
+            ),
+            HostOp::TlsResumptionMaster | HostOp::ScheduleApplication => {
+                (vec![V(u64_), V(p)], outcome)
+            }
             HostOp::ScheduleKeyUpdate => (vec![V(u64_), V(Ty::Scalar(Scalar::Bool))], outcome),
             HostOp::ScheduleRetire => (vec![V(u64_); 2], outcome),
             HostOp::ScheduleImportSrtp
@@ -913,6 +926,9 @@ impl HostOp {
     /// The run time's operation code (`hirsel_core_rt_host.h`).
     pub const fn code(self) -> u8 {
         match self {
+            Self::TlsDerive => hirsel_core_ids::host_op::SECRET_KDF,
+            Self::TlsHandshakePsk => hirsel_core_ids::host_op::MEDIA_AGREEMENT,
+            Self::TlsResumptionMaster => hirsel_core_ids::host_op::MEDIA_CAPTURE,
             Self::StdinTerminal | Self::StderrTerminal => Self::StdoutTerminal as u8,
             Self::StderrSize => Self::StdoutSize as u8,
             Self::WaitUntil => Self::SleepUntil as u8,
@@ -926,6 +942,8 @@ impl HostOp {
             HostOp::ScheduleQuicInitial
                 | HostOp::ScheduleImportTraffic
                 | HostOp::ScheduleTls13
+                | HostOp::TlsHandshakePsk
+                | HostOp::TlsResumptionMaster
                 | HostOp::ScheduleApplication
                 | HostOp::ScheduleKeyUpdate
                 | HostOp::ScheduleRetire

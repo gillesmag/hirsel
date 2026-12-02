@@ -717,6 +717,9 @@ tags!(HostOp {
     226 => SharedReserve,
     227 => SharedForget,
     228 => WaitUntil,
+    229 => TlsDerive,
+    230 => TlsHandshakePsk,
+    231 => TlsResumptionMaster,
 });
 
 tags!(RaiseCause {

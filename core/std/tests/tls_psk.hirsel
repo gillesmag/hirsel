@@ -1,0 +1,190 @@
+fn unhex(s: String) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(s)))
+    out
+}
+
+fn sealed(hex_key: String, uses: String) -> Secret {
+    let raw = unhex(hex_key)
+    result.unwrap(secret.seal(take raw, uses))
+}
+
+// RFC 8448 sections 3 and 4. A ticket issued by the first handshake authenticates
+// the truncated ClientHello in the second.
+// expect: run tls_psk_rfc8448() = true
+fn tls_psk_rfc8448() -> bool {
+    let serving = sealed("01", "tls_serve")
+    let Error(Invalid) = tls.early_secret(Aes128GcmSha256, serving) else {
+        return false
+    }
+    let scalar = unhex("49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005")
+    let peer = unhex("c9828876112095fe66762bdbf7c672e156d6cc253b833df1dd69b1b04e751f0f")
+    let random = provide.random_tape(take scalar)
+    let mut public: Bytes = list.with_capacity(32)
+    let share = result.unwrap(secret.key_share(random, X25519, mut public))
+    let mut conn = result.unwrap(schedule.tls13(Quic(Aes128GcmSha256), Client, take share, peer,
+        unhex("860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8")))
+    let client_finished = unhex("209145a96ee8e2a122ff810047cc952684658d6049e86429426db87c54ad143d")
+    let Error(Invalid) = tls.resumption_master_secret(mut conn, client_finished) else {
+        return false
+    }
+    result.unwrap(schedule.application(mut conn,
+        unhex("9608102a0f1ccc6db6250b7b7e417b1a000eaada3daae4777a7686c9ff83df13")))
+    let rms = result.unwrap(tls.resumption_master_secret(mut conn, client_finished))
+    let Error(Issued) = tls.resumption_master_secret(mut conn, client_finished) else {
+        return false
+    }
+    let mut overlong: Bytes = list.with_capacity(256)
+    while list.len(overlong) < 256 {
+        list.push(mut overlong, 0u8)
+    }
+    let Error(Invalid) = tls.ticket_psk(rms, overlong) else {
+        return false
+    }
+    let other_ticket = result.unwrap(tls.ticket_psk(rms, b"\x00\x01"))
+    let issued = result.unwrap(tls.ticket_psk(rms, b"\x00\x00"))
+    let kek = sealed("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "wrap")
+    let mut ticket: Bytes = list.with_capacity(256)
+    let _ = result.unwrap(secret.wrap(kek, issued, mut ticket))
+    let psk = result.unwrap(secret.unwrap(kek, ticket, "tls_psk(sha256)"))
+    let Error(Denied) = secret.hmac_sha256(psk, b"") else {
+        return false
+    }
+    let Error(Invalid) = tls.early_secret(Aes256GcmSha384, psk) else {
+        return false
+    }
+    let early = result.unwrap(tls.early_secret(Aes128GcmSha256, psk))
+    let binder = result.unwrap(tls.binder_key(early, Resumption))
+    let finished = result.unwrap(tls.binder_finished_key(binder))
+    let truncated = unhex("63224b2e4573f2d3454ca84b9d009a04f6be9e05711a8396473aefa01e924a14")
+    let want = unhex("3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d")
+    let mut actual: Bytes = list.with_capacity(32)
+    let n = result.unwrap(tls.binder(finished, truncated, mut actual))
+    let other = result.unwrap(tls.early_secret(Aes128GcmSha256, other_ticket))
+    let other_binder = result.unwrap(tls.binder_key(other, Resumption))
+    let other_key = result.unwrap(tls.binder_finished_key(other_binder))
+    let mut wrong: Bytes = list.with_capacity(32)
+    list.append(mut wrong, want)
+    wrong[31] = wrong[31] ^ 1u8
+    n == 32 && actual == want && result.unwrap(tls.verify_binder(finished, truncated, want)) &&
+        !result.unwrap(tls.verify_binder(finished, truncated, wrong)) && !result.unwrap(
+        tls.verify_binder(finished, truncated, list.slice(want, 0, 31))) && !result.unwrap(
+        tls.verify_binder(other_key, truncated, want)) && resumed_finished(early)
+}
+
+fn resumed_finished(early: tls.EarlySecret) -> bool {
+    let scalar = unhex("bff91188283846dd6a2134ef7180ca2b0b14fb10dce707b5098c0dddc813b2df")
+    let peer = unhex("121761ee42c333e1b9e77b60dd57c2053cd94512ab47f115e86eff50942cea31")
+    let random = provide.random_tape(take scalar)
+    let mut public: Bytes = list.with_capacity(32)
+    let share = result.unwrap(secret.key_share(random, X25519, mut public))
+    let mut s = result.unwrap(tls.handshake_psk(Quic(Aes128GcmSha256), early, Client, take share,
+        peer, unhex("f736cb34fe25e701551bee6fd24c1cc7102a7daf9405cb15d97aafe16f757d03")))
+    let verified = result.unwrap(schedule.verify_finished(s, Server,
+        unhex("04055455ef74b2322ba366cbc4cfe02723434b37b9b3671bb5a3006056d8f02f"),
+        unhex("48d3e0e1b3d907c6acff145e16090388c77b05c050b634ab1a88bbd0dd1a34b2")))
+    result.unwrap(schedule.application(mut s,
+        unhex("b0aeffc46a2cfe33114e6fd7d51f9f04b1ca3c497dab08934a774a9d9ad7dbf3")))
+    let master = result.unwrap(tls.resumption_master_secret(mut s,
+        unhex("c3c122e0bd907a4a3ff6112d8fd53dbf89c773d9552e8b6b9d56d361b3a97bf6")))
+    // Follow RFC 8448 section 4's resumption master with a second ticket.
+    let ticket = result.unwrap(tls.ticket_psk(master, b"\x01"))
+    let next = result.unwrap(tls.early_secret(Aes128GcmSha256, ticket))
+    let binder = result.unwrap(tls.binder_key(next, Resumption))
+    let key = result.unwrap(tls.binder_finished_key(binder))
+    verified && result.unwrap(tls.verify_binder(key,
+        unhex("227b1c2e53cfd4a3dc1cc26c83b9c4fccef2130f905aef3123fdc3dc2c9e4df6"),
+        unhex("8d3c5c1ddef1a6550b56a97842dd92d7555f03d07514229969a87ed83b84d6dc")))
+}
+
+// RFC 8448 section 4 supplies the SHA-256 PSK and ClientHello digest. The packet
+// and external binder answers use Python hmac and OpenSSL with RFC 9001 section 5.
+fn early_packet(suite: schedule.Suite13, uses: String, hello: Bytes, want: Bytes, hp: Bytes,
+    external_mac: Bytes) -> bool {
+    let psk = sealed("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3", uses)
+    let early = result.unwrap(tls.early_secret(suite, psk))
+    let ext = result.unwrap(tls.binder_key(early, External))
+    let fk = result.unwrap(tls.binder_finished_key(ext))
+    let mut short: Bytes = list.with_capacity(8)
+    let Error(Capacity(room)) = tls.binder(fk, hello, mut short) else {
+        return false
+    }
+    if room.requested != list.len(hello) || room.available != 8 || list.len(short) != 0 ||
+        !result.unwrap(tls.verify_binder(fk, hello, external_mac)) {
+        return false
+    }
+    let tx = result.unwrap(tls.client_early_traffic_secret(early, Client, hello))
+    let rx = result.unwrap(tls.client_early_traffic_secret(early, Server, hello))
+    let mut client = result.unwrap(tls.quic_early_keys(take tx))
+    let mut server = result.unwrap(tls.quic_early_keys(take rx))
+    let duplicate = result.unwrap(tls.client_early_traffic_secret(early, Client, hello))
+    let Error(Spent) = tls.quic_early_keys(take duplicate) else {
+        return false
+    }
+    let Error(Invalid) = schedule.opener(client, Application) else {
+        return false
+    }
+    let Error(Invalid) = schedule.sealer(mut server, Application, 0, 0) else {
+        return false
+    }
+    let Error(Invalid) = schedule.key_update(mut client, true) else {
+        return false
+    }
+    let mut sealer = result.unwrap(schedule.sealer(mut client, Application, 0, 0))
+    let opener = result.unwrap(schedule.opener(server, Application))
+    let mask = result.unwrap(schedule.header_mask(client, Application, true))
+    let mut wire: Bytes = list.with_capacity(64)
+    list.append(mut wire, b"header")
+    let _ = result.unwrap(packet.seal_into(mut sealer, 17, b"early payload", 0, mut wire, 0, b""))
+    let tag = packet.mask(mask, wire, 6)
+    let mut masked: Bytes = list.with_capacity(5)
+    let matches = bytebuf.append_inline(mut masked, tag, 0, 5) && masked == hp && wire == want
+    let _ = result.unwrap(packet.open(opener, 0, 17, mut wire, 0, 6, b""))
+    matches && wire == b"headerearly payload"
+}
+
+// expect: run tls_psk_quic_aes128() = true
+fn tls_psk_quic_aes128() -> bool {
+    early_packet(Aes128GcmSha256, "tls_psk(sha256)",
+        unhex("08ad0fa05d7c7233b1775ba2ff9f4c5b8b59276b7f227f13a976245f5d960913"),
+        unhex("6865616465728f9c23baa0127bf2e64d5638fae2930c48a507c3dfe2f8857817003ad9"),
+        unhex("f5e40f58c7"),
+        unhex("6257d876260497698f404560678d82d7b460bcb887e5c0dd4bac63aa2baecdfd"))
+}
+
+// expect: run tls_psk_quic_aes256() = true
+fn tls_psk_quic_aes256() -> bool {
+    early_packet(Aes256GcmSha384, "tls_psk(sha384)", unhex(
+        "c3465496e07e7e85cd6d00abade2762f809bba68b730189b7684f9e6ad1536a74ad6069c370a96457c68a749103c50da"),
+        unhex("6865616465724f7f71a8512a462f7cc10a24a9bceb1e34ba4c6242440214b491816154"),
+        unhex("e7d5bf1442"), unhex(
+        "5544c5c25a42ca85783ca386dcd7ef07323123f280d5097b430ed24bab42859a3d0abc93c602151c257ad3550a50d488"))
+}
+
+// expect: run tls_psk_quic_chacha() = true
+fn tls_psk_quic_chacha() -> bool {
+    early_packet(ChaCha20Poly1305Sha256, "tls_psk(sha256)",
+        unhex("08ad0fa05d7c7233b1775ba2ff9f4c5b8b59276b7f227f13a976245f5d960913"),
+        unhex("6865616465727948d5acf3fe15a681ba363a271339410ac79b22b25bb42af6c720ef62"),
+        unhex("f78c1f1b99"),
+        unhex("6257d876260497698f404560678d82d7b460bcb887e5c0dd4bac63aa2baecdfd"))
+}
+
+// A host X25519 share keeps its ticket PSKs opaque to the program.
+// expect: run tls_psk_host_opacity(random) = true
+fn tls_psk_host_opacity(random: Random) -> bool {
+    let peer = unhex("c9828876112095fe66762bdbf7c672e156d6cc253b833df1dd69b1b04e751f0f")
+    let mut public: Bytes = list.with_capacity(32)
+    let share = result.unwrap(secret.key_share(random, X25519, mut public))
+    let mut conn = result.unwrap(
+        schedule.tls13(Quic(Aes128GcmSha256), Client, take share, peer, peer))
+    result.unwrap(schedule.application(mut conn, peer))
+    let master = result.unwrap(tls.resumption_master_secret(mut conn, peer))
+    let psk = result.unwrap(tls.ticket_psk(master, b"ticket"))
+    let kek = sealed("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "wrap")
+    let mut out: Bytes = list.with_capacity(256)
+    let Error(Denied) = secret.wrap(kek, psk, mut out) else {
+        return false
+    }
+    list.len(out) == 0
+}

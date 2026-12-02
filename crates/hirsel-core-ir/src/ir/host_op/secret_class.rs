@@ -29,6 +29,7 @@ impl HostOp {
                 | Self::SecretDeriveDigest
                 | Self::SecretDeriveBase64
                 | Self::SecretDeriveHkdf
+                | Self::TlsDerive
                 | Self::SecretDeriveArgon2id
         )
     }

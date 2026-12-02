@@ -303,7 +303,7 @@ def wrapper(case, port=None, metering=False):
     call = call.replace('(dir)', '(native_dir)').replace('(out)', '(native_out)').replace('(err)', '(native_err)').replace('(clock)', '(native_clock)').replace('(tasks)', '(native_tasks)')
     call = call.replace('(dir, tasks)', '(native_dir,native_tasks)').replace('(network)', '(native_net,native_clock,native_tasks)').replace('(env)', '(native_env)')
     call = call.replace('(out, tasks)', '(native_out,native_tasks)')
-    call = call.replace('(compiler)', '(native_compiler)')
+    call = call.replace('(compiler)', '(native_compiler)').replace('(random)', '(native_random)')
     call = call.replace('(clock, tasks)', '(native_clock,native_tasks)')
     call = call.replace('(unix, dir, tasks)', '(native_net,native_dir,native_tasks)')
     call = call.replace('(exec, tasks)', '(native_exec,native_tasks)')
@@ -734,6 +734,8 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                     command.extend(['--grant', 'Compiler'])
                 if '(out)' in case.call or '(out, tasks)' in case.call:
                     command.extend(['--grant', 'Stdout'])
+                if '(random)' in case.call:
+                    command.extend(['--grant', 'Random'])
                 if '(err)' in case.call:
                     command.extend(['--grant', 'Stderr'])
                 if '(clock)' in case.call or '(clock, tasks)' in case.call:

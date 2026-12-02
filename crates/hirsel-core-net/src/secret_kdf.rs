@@ -21,6 +21,10 @@ pub enum Inner {
 }
 
 pub enum Derivation {
+    Tls13 {
+        hash: TlsHash,
+        step: tls_kdf::PskStep,
+    },
     Hmac,
     Digest {
         alg: DigestAlg,
@@ -55,6 +59,16 @@ pub const BASE64_AFFIX_MAX: usize = 1024;
 pub const BASE64_CHILD_MAX: usize = (BASE64_AFFIX_MAX + BASE64_PARENT_MAX) / 3 * 4;
 
 impl Derivation {
+    pub fn tls13(length: u64, step: u64, context: &[u8]) -> Option<Self> {
+        let hash = match length {
+            32 => TlsHash::Sha256,
+            48 => TlsHash::Sha384,
+            _ => return None,
+        };
+        let step = tls_kdf::PskStep::new(step, hash, context)?;
+        Some(Self::Tls13 { hash, step })
+    }
+
     pub fn digest(alg: u32, inner: u32, empty_affixes: bool) -> Option<Self> {
         let alg = match alg {
             0 => DigestAlg::Md5,
@@ -75,6 +89,7 @@ impl Derivation {
     /// The requested policy of the child, if the parent's allows it.
     pub fn child(&self, parent: &SecretPolicy, requested: &str) -> Option<SecretPolicy> {
         match self {
+            Self::Tls13 { hash, step } => step.child(*hash, parent, requested),
             Self::Base64 { affixes } => parent.encoded(requested, *affixes),
             Self::Digest { .. } => parent.derived(SecretUse::DIGEST, requested),
             // Only HKDF makes a sealed nonce, and only at exactly the
@@ -122,6 +137,7 @@ impl Derivation {
     /// Child length, extra steps and working bytes.
     pub fn charges(&self) -> (u64, u64, u64) {
         match self {
+            Self::Tls13 { hash, .. } => (hash.output_len() as u64, 0, 0),
             Self::Hmac => (32, 0, 0),
             Self::Digest { alg, .. } => match alg {
                 DigestAlg::Md5 => (16, 0, 0),
@@ -141,6 +157,9 @@ impl Derivation {
         info_or_data: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, Error> {
         match self {
+            Self::Tls13 { hash, step } => {
+                step.derive(hash, parent, info_or_data).ok_or(Error::Params)
+            }
             Self::Hmac => Ok(crate::derive_hmac_sha256(
                 parent,
                 salt_or_prefix,

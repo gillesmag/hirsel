@@ -12,6 +12,7 @@ impl Cx<'_, '_, '_> {
         if matches!(
             op,
             HostOp::ScheduleTls13
+                | HostOp::TlsHandshakePsk
                 | HostOp::ScheduleDtls12
                 | HostOp::ScheduleImportTraffic
                 | HostOp::ScheduleImportSrtp
@@ -158,7 +159,10 @@ impl Cx<'_, '_, '_> {
         let word = Ty::Scalar(Scalar::U64);
         let profile = self.case_as_word(at, n);
         let mut args = vec![Arg::Value(profile)];
-        if matches!(op, HostOp::ScheduleTls13 | HostOp::ScheduleImportTraffic) {
+        if matches!(
+            op,
+            HostOp::ScheduleTls13 | HostOp::TlsHandshakePsk | HostOp::ScheduleImportTraffic
+        ) {
             let suite_join = self.new_block(&[word]);
             for case in 0..4 {
                 let otherwise = if case < 3 {
@@ -202,7 +206,9 @@ impl Cx<'_, '_, '_> {
         let input = values[owned_index]?;
         args.push(Arg::Value(self.runtime_key(input, n)));
         for (i, value) in values.iter().enumerate().skip(owned_index + 1) {
-            let value = if op == HostOp::ScheduleDtls12 && i == 7 {
+            let value = if op == HostOp::TlsHandshakePsk && i == 5 {
+                self.runtime_key((*value)?, n)
+            } else if op == HostOp::ScheduleDtls12 && i == 7 {
                 self.runtime_optional_carrier(self.p.fns[f].params[i].ty, *value, n)?
             } else {
                 (*value)?

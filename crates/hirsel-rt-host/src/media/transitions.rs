@@ -317,3 +317,84 @@ pub unsafe extern "C" fn hirsel_core_schedule_verify_finished(
     let _ = (context, site);
     compute()
 }
+
+/// Export the RFC 8446 resumption master after the client Finished. A captured
+/// schedule issues a child designation. No key bytes enter the recording.
+///
+/// # Safety
+/// The checked caller lends its schedule exclusively and pins the transcript.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_resumption_master(
+    context: *mut Context,
+    handle: u64,
+    hash: *const Buffer,
+    site: u64,
+) -> Outcome {
+    use crate::secret::{Made, Origin, store_sealed};
+    use hirsel_core_net::{SecretGrant, SecretPolicy, secret_aead::SecretBytes};
+    let (schedule, hash) = unsafe { (loan_mut::<Schedule>(handle), crate::tls::bytes(&*hash)) };
+    if let Err(error) = schedule.state.check_resumption(hash) {
+        return refusal(error);
+    }
+    let size = SecretGrant::logical_size(0, hash.len() as u64).unwrap();
+    let charge = match super::schedule::admit(unsafe { &*context }, size) {
+        Ok(charge) => charge,
+        Err(available) => {
+            return refusal(IssueError::Capacity {
+                requested: size,
+                available,
+            });
+        }
+    };
+    let origin = schedule.resumption_opaque.then(|| {
+        Origin::here(Made::Derived {
+            ordinal: 0,
+            opaque: true,
+        })
+    });
+    #[cfg(feature = "record")]
+    let origin = if schedule.origin.captured() {
+        use super::capture::{self, Delivery};
+        const RESUMPTION_MASTER: u8 = 25;
+        let args = capture::arguments(
+            RESUMPTION_MASTER,
+            0,
+            &[schedule.origin.operand.wire(&mut [0; 9]), hash],
+        );
+        let mut out = crate::net::empty_buffer();
+        let reply = unsafe {
+            capture::issue(
+                context,
+                RESUMPTION_MASTER,
+                args,
+                Delivery::Child { refusals: &[] },
+                &mut out,
+                |_| Outcome::default(),
+                site,
+            )
+        };
+        if reply.status != 0 || reply.error != hirsel_rt_kernel::provider::IoError::OK {
+            return reply;
+        }
+        Some(Origin::here(Made::Derived {
+            ordinal: reply.value,
+            opaque: schedule.resumption_opaque || schedule.origin.arrival().is_some(),
+        }))
+    } else {
+        origin
+    };
+    let _ = site;
+    let bytes = schedule
+        .state
+        .take_resumption_master(hash)
+        .map(|bytes| std::sync::Arc::new(SecretBytes::new(bytes)));
+    unsafe {
+        store_sealed(
+            context,
+            SecretPolicy::parse("kdf").unwrap(),
+            bytes,
+            charge,
+            origin,
+        )
+    }
+}

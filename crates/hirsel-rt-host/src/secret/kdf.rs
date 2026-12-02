@@ -3,6 +3,7 @@ use hirsel_core_net::{argon2id::Error as Argon2Error, secret_kdf::Derivation};
 
 pub(crate) const HKDF_MODE: u8 = 0x80;
 pub const ARGON2ID_MODE: u8 = 0x81;
+pub const TLS13_MODE: u8 = 0x84;
 const DIGEST_MODE: u8 = 0x82;
 pub const BASE64_MODE: u8 = 0x83;
 
@@ -157,6 +158,32 @@ pub unsafe extern "C" fn hirsel_core_secret_derive_argon2id(
     }
 }
 
+/// # Safety
+/// The checked caller lends a live Secret and pins both byte carriers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_derive(
+    context: *mut Context,
+    parent: u64,
+    hash_len: u64,
+    step: u64,
+    transcript: *const Buffer,
+    uses: *const Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let transcript = crate::tls::bytes(&*transcript);
+        derive(
+            context,
+            parent,
+            Derivation::tls13(hash_len, step, transcript),
+            &[],
+            transcript,
+            uses,
+            site,
+        )
+    }
+}
+
 unsafe fn derive(
     context: *mut Context,
     s: u64,
@@ -191,6 +218,7 @@ unsafe fn derive(
         };
         let mode = match derivation {
             Derivation::Hmac => 0,
+            Derivation::Tls13 { .. } => TLS13_MODE,
             Derivation::Hkdf { .. } => HKDF_MODE,
             Derivation::Argon2id { .. } => ARGON2ID_MODE,
             Derivation::Digest { .. } => DIGEST_MODE,

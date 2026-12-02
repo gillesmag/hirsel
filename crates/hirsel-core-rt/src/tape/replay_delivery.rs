@@ -459,7 +459,9 @@ pub(super) unsafe fn replay_out(
             }
         } else if !matches!(
             r.mode,
-            hirsel_rt_host::secret::kdf::ARGON2ID_MODE | hirsel_rt_host::secret::kdf::BASE64_MODE
+            hirsel_rt_host::secret::kdf::ARGON2ID_MODE
+                | hirsel_rt_host::secret::kdf::BASE64_MODE
+                | hirsel_rt_host::secret::kdf::TLS13_MODE
         ) || out.error != (1, 0)
             || out.value != 0
         {

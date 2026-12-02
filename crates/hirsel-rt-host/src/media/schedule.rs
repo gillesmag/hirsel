@@ -18,6 +18,7 @@ pub(super) type Paid = media::Payment;
 type Cipher = packet_protection::Cipher<crate::os_tls::packet_cipher::PacketCipher>;
 
 pub struct Schedule {
+    pub(super) resumption_opaque: bool,
     pub(super) state: packet_schedule::Schedule<Paid>,
     pub(super) origin: Origin,
     #[cfg(feature = "record")]
@@ -39,6 +40,7 @@ impl Schedule {
         _side: u8,
     ) -> Self {
         Self {
+            resumption_opaque: opaque,
             state,
             origin: Origin::new(delivery, opaque, &charge),
             #[cfg(feature = "record")]

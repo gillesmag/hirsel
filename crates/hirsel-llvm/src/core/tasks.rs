@@ -131,6 +131,7 @@ impl FunctionEmitter<'_> {
             | HostOp::SecretDeriveDigest
             | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
+            | HostOp::TlsDerive
             | HostOp::SecretDeriveArgon2id
             | HostOp::SecretVerifyHmac
             | HostOp::SecretHmacSha384
@@ -151,6 +152,8 @@ impl FunctionEmitter<'_> {
             | HostOp::ScheduleQuicInitial
             | HostOp::ScheduleImportTraffic
             | HostOp::ScheduleTls13
+            | HostOp::TlsHandshakePsk
+            | HostOp::TlsResumptionMaster
             | HostOp::ScheduleApplication
             | HostOp::ScheduleKeyUpdate
             | HostOp::ScheduleRetire

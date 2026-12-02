@@ -479,6 +479,7 @@ most once:
 | Use | Permits |
 | --- | --- |
 | `tls_send(<patterns>)` | `tls.send_secret` and `secret.scram_sha256` on a stream whose verified name one of the comma-separated TLS-3 patterns covers |
+| `tls_psk(sha256)`, `tls_psk(sha384)` | TLS-8 PSK extraction with the named hash, as an exclusive use |
 | `tls_serve` | `tls.accept`, `tls.accept_verified`, and `secret.sign_tls_server_verify` with the secret as the server's private key ([TLS-9](#tls-9-server-handshake)) |
 | `mac` | the MAC signing and verification sinks below |
 | `verify` | the MAC verification sinks below |
@@ -1928,6 +1929,41 @@ The constructors and transitions:
   parent's opacity. Its sending key and salt belong to `side` and its receiving
   pair to the peer. A second export gives `Issued`.
 - The import operations take external material with the authority specified below.
+
+**TLS 1.3 PSKs and resumption.** The `tls` module takes a PSK as a `Secret`
+with the exclusive use `tls_psk(sha256)` or `tls_psk(sha384)`. The use fixes
+the hash for the lifetime of the PSK, including after wrapping or unwrapping
+a ticket. A serving key's `tls_serve` use grants no PSK operation. The
+following operations require no network, clock or random source.
+
+| Operation | Inputs and result |
+| --- | --- |
+| `tls.early_secret(suite, psk)` | Extracts the Early Secret with a zero salt. An empty PSK, a different hash or a missing PSK use gives `SecretError.Invalid`. |
+| `tls.binder_key(early, kind)` | Derives `"ext binder"` for `External` or `"res binder"` for `Resumption`, with the digest of the empty string as context. |
+| `tls.binder_finished_key(binder)` | Expands the binder key with `"finished"` and a zero-length context. |
+| `tls.binder(key, transcript, mut out)`, `tls.verify_binder(key, transcript, received)` | `transcript` is the HashLen-byte digest of RFC 8446 §4.2.11.2's truncated ClientHello transcript, including the prior messages after HelloRetryRequest. The first call appends the Finished MAC to spare capacity. The second compares the full tag in constant time for equal lengths. A wrong or short tag gives `Ok(false)`. A wrong transcript length gives `Invalid`. |
+| `tls.handshake_psk(profile, early, side, take share, peer, hello_hash)` | Combines the Early Secret with the ECDHE result for `psk_dhe_ke`. It accepts TLS 1.3 and both QUIC profiles with the PSK's hash and follows the `tls13` constructor's share-return and registry rules. |
+| `tls.resumption_master_secret(mut s, client_finished_hash)` | After `schedule.application`, derives `"res master"` from the master secret and the digest **through client Finished**. It erases the retained master. The first successful export consumes this right, including across unit boundaries. A repeated export gives `Issued`. |
+| `tls.ticket_psk(master, ticket_nonce)` | Expands the resumption master with `"resumption"` and the ticket's 0–255 nonce bytes as the context. Each ticket receives its hash-bound PSK as a `Secret`. The issuer chooses distinct nonces for tickets on one connection. |
+| `tls.client_early_traffic_secret(early, side, client_hello_hash)` | Derives `"c e traffic"` with the digest of the **complete ClientHello**, including its binders. `Client` selects send authority and `Server` selects receive authority. |
+| `tls.quic_early_keys(take traffic)` | Issues a single-direction QUIC v1 schedule for `Application`, the packet-number space that 0-RTT shares with 1-RTT. It applies the suite's `"quic key"`, `"quic iv"` and `"quic hp"` labels. Early keys use domain zero. The opposite direction, key update and next opener give `Invalid`. |
+
+Every transcript digest is supplied prehashed and must match the suite's
+HashLen. The early, binder, Finished, resumption master and early traffic
+holders expose no key bytes. A host or arrived key share, an opaque PSK,
+or a schedule received from another recorded unit makes the exported
+resumption master and its ticket PSKs opaque. TLS-5 then requires an
+opaque KEK to wrap the ticket PSK for storage. The two early traffic import uses
+(`quic_early_import(send)` and `quic_early_import(receive)`) spend their
+holder as in TLS-8. A send import also reserves its traffic-secret fingerprint
+in the run's send-key registry. Deriving it again for the same ClientHello
+cannot restart a sender at packet number zero. The caller retains the
+application-data packet number across the change to 1-RTT keys.
+
+The packet endpoint binds the ticket to the peer, original cipher suite,
+ALPN, QUIC transport parameters, lifetime and early-data limits. It verifies
+the binder and applies its replay policy before accepting 0-RTT. The
+key schedule alone makes no early-data acceptance decision. [RFC 8446 §§4.2.11, 4.6.1, 7.1 and 8](https://www.rfc-editor.org/rfc/rfc8446) and [RFC 9001 §§4.6 and 5](https://www.rfc-editor.org/rfc/rfc9001).
 
 **Space keys.** Labels, lengths and output purposes are fixed by each schedule.
 DTLS 1.3 uses RFC 9147 §5.9's label prefix including its exact spacing. Keys

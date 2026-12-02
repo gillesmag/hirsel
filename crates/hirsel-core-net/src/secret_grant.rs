@@ -20,14 +20,25 @@ pub enum ImportUse {
     SrtpReceive,
     TrafficSend,
     TrafficReceive,
+    QuicEarlySend,
+    QuicEarlyReceive,
     Sframe(SframeDirection),
 }
 
 impl ImportUse {
+    pub fn reserves_sender(self) -> bool {
+        matches!(
+            self,
+            Self::QuicEarlySend | Self::Sframe(SframeDirection::Send { .. })
+        )
+    }
+
     fn parse(text: &str) -> Option<Self> {
         Some(match text {
             "srtp_import(send)" => Self::SrtpSend,
             "srtp_import(receive)" => Self::SrtpReceive,
+            "quic_early_import(send)" => Self::QuicEarlySend,
+            "quic_early_import(receive)" => Self::QuicEarlyReceive,
             "traffic_import(send)" => Self::TrafficSend,
             "traffic_import(receive)" => Self::TrafficReceive,
             _ => Self::Sframe(SframeDirection::parse(text)?),
@@ -38,6 +49,8 @@ impl ImportUse {
         match self {
             Self::SrtpSend => "srtp_import(send)".to_owned(),
             Self::SrtpReceive => "srtp_import(receive)".to_owned(),
+            Self::QuicEarlySend => "quic_early_import(send)".to_owned(),
+            Self::QuicEarlyReceive => "quic_early_import(receive)".to_owned(),
             Self::TrafficSend => "traffic_import(send)".to_owned(),
             Self::TrafficReceive => "traffic_import(receive)".to_owned(),
             Self::Sframe(direction) => direction.text(),
@@ -125,6 +138,9 @@ impl SecretUse {
     /// (TLS-5, signing keys). A seed use stands alone in its policy.
     pub const SEED_ED25519: Self = Self(1 << 22);
     pub const SEED_MLDSA65: Self = Self(1 << 23);
+    pub const TLS_PSK_SHA256: Self = Self(1 << 24);
+    pub const TLS_PSK_SHA384: Self = Self(1 << 25);
+    const EXCLUSIVE: Self = Self(Self::SEED.0 | Self::TLS_PSK_SHA256.0 | Self::TLS_PSK_SHA384.0);
     const SEED: Self = Self(Self::SEED_ED25519.0 | Self::SEED_MLDSA65.0);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
@@ -142,8 +158,10 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 19] = [
+    const WORDS: [(&str, Self); 21] = [
         ("tls_serve", Self::TLS_SERVE),
+        ("tls_psk(sha256)", Self::TLS_PSK_SHA256),
+        ("tls_psk(sha384)", Self::TLS_PSK_SHA384),
         ("mac", Self::MAC),
         ("verify", Self::VERIFY),
         ("kdf", Self::KDF),
@@ -299,12 +317,9 @@ impl SecretPolicy {
         }
         let send: Arc<[Pattern]> = send.map_or_else(|| Arc::from([]), Into::into);
         let client: Arc<[Pattern]> = client.map_or_else(|| Arc::from([]), Into::into);
-        // A seed is one key's bytes, never also another use's (TLS-5).
-        if uses.0 & SecretUse::SEED.0 != 0
-            && (!send.is_empty()
-                || !client.is_empty()
-                || uses.0 & !SecretUse::SEED.0 != 0
-                || uses.0.count_ones() > 1)
+        // A seed or TLS PSK belongs to one algorithm and purpose.
+        if uses.0 & SecretUse::EXCLUSIVE.0 != 0
+            && (!send.is_empty() || !client.is_empty() || uses.0.count_ones() > 1)
         {
             return None;
         }
@@ -684,7 +699,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
     pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {

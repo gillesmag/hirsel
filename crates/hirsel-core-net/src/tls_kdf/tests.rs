@@ -104,6 +104,40 @@ fn tls_derivation_vectors() {
         assert_eq!(secret.as_bytes(), bytes(expected));
     }
     assert!(handshake.application(&finished).is_none());
+    // RFC 8448 sections 3 and 4 link the first handshake to its resumed ClientHello.
+    let hash = TlsHash::Sha256;
+    let transcript = bytes("209145a96ee8e2a122ff810047cc952684658d6049e86429426db87c54ad143d");
+    let master = handshake.take_resumption_master(&transcript);
+    assert_eq!(
+        *master,
+        bytes("7df235f2031d2a051287d02b0241b0bfdaf86cc856231f2d5aba46c434ec196c")
+    );
+    let psk = PskStep::Ticket.derive(hash, &master, &[0, 0]).unwrap();
+    assert_eq!(
+        *psk,
+        bytes("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3")
+    );
+    let early = PskStep::Early.derive(hash, &psk, &[]).unwrap();
+    assert_eq!(
+        *early,
+        bytes("9b2188e9b2fc6d64d71dc329900e20bb41915000f678aa839cbb797cb7d8332c")
+    );
+    let binder = PskStep::ResumptionBinder.derive(hash, &early, &[]).unwrap();
+    assert_eq!(
+        *binder,
+        bytes("69fe131a3bbad5d63c64eebcc30e395b9d8107726a13d074e389dbc8a4e47256")
+    );
+    let finished = PskStep::Finished.derive(hash, &binder, &[]).unwrap();
+    assert_eq!(
+        *finished,
+        bytes("5588673e72cb59c87d220caffe94f2dea9a3b1609f7d50e90a48227db9ed7eaa")
+    );
+    let hello = bytes("08ad0fa05d7c7233b1775ba2ff9f4c5b8b59276b7f227f13a976245f5d960913");
+    let traffic = PskStep::EarlyTraffic.derive(hash, &early, &hello).unwrap();
+    assert_eq!(
+        *traffic,
+        bytes("3fbbe6a60deb66c30a32795aba0eff7eaa10105586e7be5c09678d63b6caab62")
+    );
 }
 
 #[test]

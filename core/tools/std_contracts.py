@@ -285,7 +285,7 @@ def host_parameter(case):
     ):
         if pattern in case.call:
             return parameters, ''
-    for argument, kind in [('dir', 'Dir'), ('out', 'Stdout'), ('err', 'Stderr'), ('clock', 'Clock'), ('tasks', 'Tasks'), ('env', 'Env'), ('compiler', 'Compiler')]:
+    for argument, kind in [('dir', 'Dir'), ('out', 'Stdout'), ('err', 'Stderr'), ('clock', 'Clock'), ('random', 'Random'), ('tasks', 'Tasks'), ('env', 'Env'), ('compiler', 'Compiler')]:
         if '(' + argument + ')' in case.call:
             name = 'native_' + argument
             return name + ':' + kind, name

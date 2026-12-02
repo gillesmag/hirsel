@@ -67,6 +67,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::SecretRedactorAdd => &["u64", "u64"],
         HostOp::SecretRedact => &["u64", "ptr", "ptr"],
         HostOp::SecretDeriveDigest => &["u64", "u32", "ptr", "u32", "ptr", "ptr"],
+        HostOp::TlsDerive => &["u64", "u64", "u64", "ptr", "ptr"],
         HostOp::SecretDeriveHkdf => &["u64", "ptr", "ptr", "u64", "ptr"],
         HostOp::SecretDeriveArgon2id => &["u64", "ptr", "u32", "u32", "u32", "u64", "ptr"],
         HostOp::NetSplit
@@ -138,6 +139,8 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => &["u64", "u64", "ptr", "ptr"],
         HostOp::ScheduleQuicInitial => &["u64", "ptr"],
         HostOp::ScheduleImportTraffic => &["u64"; 3],
+        HostOp::TlsHandshakePsk => &["u64", "u64", "u64", "u64", "ptr", "ptr", "u64"],
+        HostOp::TlsResumptionMaster => &["u64", "ptr"],
         HostOp::ScheduleTls13 => &["u64", "u64", "u64", "u64", "ptr", "ptr"],
         HostOp::ScheduleApplication => &["u64", "ptr"],
         HostOp::ScheduleKeyUpdate => &["u64", "bool"],
