@@ -457,7 +457,7 @@ fn a_ready_listener_behind_a_full_sq_of_idle_watches_is_reported() {
 
     let bound = std::time::Duration::from_secs(5);
     let start = std::time::Instant::now();
-    let mut out = vec![crate::ready::Event::EMPTY; 2 * POLL_BATCH as usize];
+    let mut out = vec![crate::ready::Event::EMPTY; 2 * ReactorPlan::DEFAULT.poll_batch as usize];
     let mut reported = false;
     while !reported && start.elapsed() < bound {
         let left = bound.saturating_sub(start.elapsed()).as_nanos() as u64;
@@ -929,6 +929,9 @@ mod iowait_tests;
 mod shared_tests;
 #[path = "udp_tests.rs"]
 mod udp_tests;
+
+#[path = "readiness_batch_tests.rs"]
+mod readiness_batch_tests;
 
 #[cfg(target_os = "linux")]
 #[test]

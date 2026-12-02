@@ -21,9 +21,11 @@ const IFA_LOCAL: u16 = 2;
 const HEADER: usize = 16;
 const IFADDRMSG: usize = 8;
 
-/// The subscribed netlink socket.
+/// The subscribed netlink socket. Drains read into one buffer, allocated here, because every
+/// public-only connect drains under the table lock.
 pub(super) struct Changes {
     events: OwnedFd,
+    buffer: Box<[u8]>,
 }
 
 /// Subscribe to the address groups.
@@ -44,7 +46,10 @@ pub(super) fn subscribe() -> Result<Changes, i32> {
     if rc < 0 {
         return Err(errno());
     }
-    Ok(Changes { events })
+    Ok(Changes {
+        events,
+        buffer: vec![0u8; 1 << 16].into_boxed_slice(),
+    })
 }
 
 impl Changes {
@@ -53,9 +58,9 @@ impl Changes {
     /// when the kernel dropped messages and the table must be dumped again.
     pub(super) fn drain(&mut self, held: &mut BTreeSet<Key>) -> Result<bool, i32> {
         let mut lost = false;
-        let mut buffer = vec![0u8; 1 << 16];
+        let buffer = &mut self.buffer;
         loop {
-            match receive(&self.events, &mut buffer, libc::MSG_DONTWAIT) {
+            match receive(&self.events, buffer, libc::MSG_DONTWAIT) {
                 Ok(len) => {
                     // A message that does not parse is a lost change.
                     for message in messages(&buffer[..len]) {

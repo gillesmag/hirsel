@@ -2,7 +2,9 @@
 //! and the epoll backend of a [`Poller`]. Each watched descriptor has one
 //! edge-triggered interest; a poller's wake is an eventfd it watches
 //! edge-triggered and never reads.
-use super::{Backend, POLL_BATCH, PollEvents, PollOperations, Poller, TIMER, Turn, WAKE, checked};
+use super::{
+    Backend, PollEvents, PollOperations, Poller, ReadinessBatch, TIMER, Turn, WAKE, checked,
+};
 use crate::ready::{Event, Trigger};
 use std::{
     io,
@@ -266,12 +268,14 @@ pub(crate) fn wake_source(epoll: RawFd, token: u64) -> io::Result<OwnedFd> {
 impl Poller {
     pub(super) fn new_readiness_with(plan: super::ReactorPlan) -> io::Result<Arc<Self>> {
         let turn_plan = plan.turn;
+        let batch = ReadinessBatch::of(plan);
         let poller = Arc::new(Self {
             backend: Backend::Epoll {
                 epoll: selector()?,
                 wake: eventfd()?,
                 timer: timerfd()?,
                 sends: ManuallyDrop::new(Mutex::default()),
+                batch,
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
@@ -280,7 +284,7 @@ impl Poller {
             )),
             turn_plan,
             udp_deferred: ManuallyDrop::new(Mutex::new(super::udp_group::Deferred::new(turn_plan))),
-            events: Mutex::new(Vec::with_capacity(POLL_BATCH as usize)),
+            events: Mutex::new(Vec::with_capacity(batch.capacity)),
             operations: &PollOperations {
                 poll_registry: super::Sockets::poll_registry,
                 poll: Self::poll_epoll,
@@ -332,7 +336,13 @@ impl Poller {
         mut events: Turn<'a>,
         timeout_ns: Option<u64>,
     ) -> io::Result<Option<PollEvents<'a>>> {
-        let Backend::Epoll { epoll, timer, .. } = &self.backend else {
+        let Backend::Epoll {
+            epoll,
+            timer,
+            batch,
+            ..
+        } = &self.backend
+        else {
             unreachable!()
         };
         let timeout_ns = if self.readiness_sends_due() {
@@ -340,11 +350,11 @@ impl Poller {
         } else {
             timeout_ns
         };
-        events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
+        events.resize(batch.capacity, Event::EMPTY);
         crate::note_poll_wait();
         let len = match wait(
             (epoll.as_raw_fd(), timer.as_raw_fd()),
-            &mut events[..POLL_BATCH as usize],
+            &mut events[..batch.completions],
             timeout_ns,
         ) {
             Ok(len) => len,

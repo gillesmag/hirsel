@@ -8,9 +8,11 @@ use super::{Key, errno};
 use std::collections::BTreeSet;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-/// The subscribed routing socket.
+/// The subscribed routing socket. Drains read into one buffer, allocated here, because every
+/// public-only connect drains under the table lock.
 pub(super) struct Changes {
     events: OwnedFd,
+    buffer: Box<[u8]>,
 }
 
 /// Open the routing socket, which receives every routing message the kernel
@@ -27,7 +29,10 @@ pub(super) fn subscribe() -> Result<Changes, i32> {
     if unsafe { libc::fcntl(events.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
         return Err(errno());
     }
-    Ok(Changes { events })
+    Ok(Changes {
+        events,
+        buffer: vec![0u8; 1 << 16].into_boxed_slice(),
+    })
 }
 
 impl Changes {
@@ -35,7 +40,7 @@ impl Changes {
     /// was lost, and the table must be read again.
     pub(super) fn drain(&mut self, _held: &mut BTreeSet<Key>) -> Result<bool, i32> {
         let mut changed = false;
-        let mut buffer = vec![0u8; 1 << 16];
+        let buffer = &mut self.buffer;
         loop {
             // SAFETY: `buffer` is writable for its length.
             let rc = unsafe {

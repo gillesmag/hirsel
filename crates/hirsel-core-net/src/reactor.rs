@@ -59,8 +59,6 @@ pub enum TxState {
     Sent(i32),
 }
 
-const POLL_BATCH: i32 = ReactorPlan::DEFAULT.poll_batch as i32;
-
 /// A wake's tag: the eventfd's on epoll, a MSG_RING completion's on io_uring,
 /// the user event's on kqueue.
 const WAKE: u64 = u64::MAX;
@@ -317,6 +315,7 @@ enum Backend {
         wake: OwnedFd,
         timer: OwnedFd,
         sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
+        batch: ReadinessBatch,
     },
     /// Dropped by `PollOperations::release`.
     #[cfg(target_os = "linux")]
@@ -326,7 +325,27 @@ enum Backend {
     Kqueue {
         kq: OwnedFd,
         sends: ManuallyDrop<Mutex<socket_send::ReadySends>>,
+        batch: ReadinessBatch,
     },
+}
+
+/// A readiness poller's share of its plan: the turn buffer holds `2 * poll_batch` events and
+/// one kernel wait reports at most `completions` (at most `poll_batch`, checked by `bind`).
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[derive(Clone, Copy)]
+struct ReadinessBatch {
+    capacity: usize,
+    completions: usize,
+}
+
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+impl ReadinessBatch {
+    fn of(plan: ReactorPlan) -> Self {
+        Self {
+            capacity: 2 * plan.poll_batch as usize,
+            completions: plan.completions as usize,
+        }
+    }
 }
 
 /// The backend's operations, installed by its constructor: a program that

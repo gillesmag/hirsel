@@ -4,7 +4,7 @@
 //! report a token twice; dispatch handles each report on its own. A wake is
 //! an `EVFILT_USER` event, which needs no descriptor, and a child's exit is
 //! `EVFILT_PROC` in the same queue.
-use super::{Backend, POLL_BATCH, PollEvents, PollOperations, Poller, Turn, WAKE, checked};
+use super::{Backend, PollEvents, PollOperations, Poller, ReadinessBatch, Turn, WAKE, checked};
 use crate::ready::{Event, Trigger};
 use std::{
     io,
@@ -330,12 +330,14 @@ pub(crate) fn wake_source(kq: RawFd, token: u64) -> io::Result<WakeSource> {
 impl Poller {
     pub(super) fn new_readiness_with(plan: super::ReactorPlan) -> io::Result<Arc<Self>> {
         let turn_plan = plan.turn;
+        let batch = ReadinessBatch::of(plan);
         let kq = selector()?;
         apply(kq.as_raw_fd(), &mut [user_event(libc::EV_CLEAR, WAKE)], &[])?;
         Ok(Arc::new(Self {
             backend: Backend::Kqueue {
                 kq,
                 sends: ManuallyDrop::new(Mutex::default()),
+                batch,
             },
             udp_groups: ManuallyDrop::new(OnceLock::new()),
             udp_budget: Mutex::new(crate::udp::TurnBudget::new(
@@ -344,7 +346,7 @@ impl Poller {
             )),
             turn_plan,
             udp_deferred: ManuallyDrop::new(Mutex::new(super::udp_group::Deferred::new(turn_plan))),
-            events: Mutex::new(Vec::with_capacity(POLL_BATCH as usize)),
+            events: Mutex::new(Vec::with_capacity(batch.capacity)),
             operations: &PollOperations {
                 poll_registry: super::Sockets::poll_registry,
                 poll: Self::poll_kqueue,
@@ -359,6 +361,11 @@ impl Poller {
     fn kq(&self) -> RawFd {
         let Backend::Kqueue { kq, .. } = &self.backend;
         kq.as_raw_fd()
+    }
+
+    fn batch(&self) -> ReadinessBatch {
+        let Backend::Kqueue { batch, .. } = &self.backend;
+        *batch
     }
 
     /// Both directions edge-triggered (`EV_CLEAR`), as epoll's `EPOLLET`.
@@ -386,9 +393,10 @@ impl Poller {
         } else {
             timeout_ns
         };
-        events.resize(2 * POLL_BATCH as usize, Event::EMPTY);
+        let batch = self.batch();
+        events.resize(batch.capacity, Event::EMPTY);
         crate::note_poll_wait();
-        let len = match wait(self.kq(), &mut events[..POLL_BATCH as usize], timeout_ns) {
+        let len = match wait(self.kq(), &mut events[..batch.completions], timeout_ns) {
             Ok(len) => len,
             Err(err) if err.raw_os_error() == Some(libc::EINTR) => return Ok(None),
             Err(err) => return Err(err),
@@ -416,7 +424,8 @@ impl Poller {
         } else {
             timeout_ns
         };
-        let len = wait(self.kq(), out, timeout_ns)?;
+        let limit = out.len().min(self.batch().completions);
+        let len = wait(self.kq(), &mut out[..limit], timeout_ns)?;
         Ok(self.finish_readiness_turn(out, len))
     }
 
