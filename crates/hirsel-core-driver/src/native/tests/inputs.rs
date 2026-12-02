@@ -4,6 +4,14 @@ pub(crate) fn native_options(backend: Backend, dir: &Path) -> NativeOptions {
     crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir)
 }
 
+/// A delivered binary can be compared byte for byte across independent stores.
+pub(super) fn standalone_options(backend: Backend, dir: &Path) -> NativeOptions {
+    NativeOptions {
+        standalone: true,
+        ..native_options(backend, dir)
+    }
+}
+
 pub(super) fn source_request(source: &str, dir: &Path) -> crate::CheckRequest {
     crate::test_fixtures::source_request(
         hirsel_driver_fixtures::native_source_inputs(source, dir),

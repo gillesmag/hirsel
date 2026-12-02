@@ -1522,7 +1522,7 @@ pub(crate) mod tests {
         PACKAGE_Y_SOURCE, PROP_LAW_PACKAGE, PackageCommand, appending_driver, http_reply_bytes,
         observed_tape_run, package_bundle, package_entry, record_runtime, tape_run,
     };
-    use inputs::{env_record_runtime, native_options, source_request};
+    use inputs::{env_record_runtime, native_options, source_request, standalone_options};
 
     use hirsel_driver_fixtures::{assert_not_started, run_clean};
     use hirsel_native_fixtures::{

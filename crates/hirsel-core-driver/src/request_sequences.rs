@@ -442,7 +442,7 @@ fn run_sequence(
             let mut options = NativeOptions {
                 cas: dir.path().join(format!("{tag}-cas")),
                 output: dir.path().join(format!("{tag}-program")),
-                ..native_options(backend, dir.path())
+                ..standalone_options(backend, dir.path())
             };
             if let Some(change) = req.native {
                 change(&mut options);

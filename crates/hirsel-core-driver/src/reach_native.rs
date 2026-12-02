@@ -28,7 +28,7 @@ struct Step<'a> {
 /// no-change request's.
 fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
     let dir = tempfile::tempdir().unwrap();
-    let options = native_options(backend, dir.path());
+    let options = standalone_options(backend, dir.path());
     for (n, step) in steps.iter().enumerate() {
         let product = record_check(step.app, core, dir.path(), "store");
         let (built, bytes, status) = reach_build(&product, &options);
@@ -38,7 +38,7 @@ fn reach_steps(name: &str, backend: Backend, core: &Path, steps: &[Step]) {
             &NativeOptions {
                 cas: fresh_store.join("cas"),
                 output: dir.path().join(format!("fresh-program{n}")),
-                ..native_options(backend, dir.path())
+                ..standalone_options(backend, dir.path())
             },
         );
         assert_eq!(status, Some(step.exit), "{name} step {n}: exit");
@@ -256,7 +256,7 @@ fn reach_two_images_and_a_shadowing_name() {
     let dir = tempfile::tempdir().unwrap();
     let [a, b] =
         [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
-    let options = native_options(Backend::Cranelift, dir.path());
+    let options = standalone_options(Backend::Cranelift, dir.path());
     for (n, (core, exit)) in [(&a, 7), (&b, 8), (&a, 7), (&b, 8)].into_iter().enumerate() {
         let (built, bytes, status) =
             reach_build(&record_check(APP, core, dir.path(), "store"), &options);
@@ -265,7 +265,7 @@ fn reach_two_images_and_a_shadowing_name() {
             &NativeOptions {
                 cas: dir.path().join(format!("fresh-cas{n}")),
                 output: dir.path().join(format!("fresh-program{n}")),
-                ..native_options(Backend::Cranelift, dir.path())
+                ..standalone_options(Backend::Cranelift, dir.path())
             },
         );
         assert_eq!(status, Some(exit), "core {n}");
@@ -305,6 +305,8 @@ fn reach_two_cores_release() {
         [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
     let mut options = native_options(Backend::Llvm, dir.path());
     options.optimize = true;
+    // A link-slot hit skips release parts entirely. Exercise the unit store.
+    options.keep_image = false;
     let store = Store::cas(&options.cas).unwrap();
     for (n, (core, exit)) in [(&a, 7), (&b, 8), (&a, 7), (&b, 8)].into_iter().enumerate() {
         let product = record_check(APP, core, dir.path(), "store");
@@ -533,7 +535,7 @@ fn reach_damaged_record_walks_again() {
 fn reach_replaced_objects_build_a_fresh_stores_executable() {
     let core = core_sources();
     let dir = tempfile::tempdir().unwrap();
-    let options = native_options(Backend::Cranelift, dir.path());
+    let options = standalone_options(Backend::Cranelift, dir.path());
     reach_build(
         &record_check(REACH_APP, &core, dir.path(), "store"),
         &options,
@@ -559,7 +561,7 @@ fn reach_replaced_objects_build_a_fresh_stores_executable() {
         &NativeOptions {
             cas: dir.path().join("fresh-cas"),
             output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
+            ..standalone_options(Backend::Cranelift, dir.path())
         },
     );
     assert_eq!(status, Some(7));
@@ -662,7 +664,7 @@ fn reach_files_build(
         product.diagnostics,
         product.incomplete
     );
-    let mut options = native_options(backend, dir);
+    let mut options = standalone_options(backend, dir);
     options.cas = dir.join(store).join("native");
     options.output = dir.join(store).join("program");
     options.debug_lines = true;

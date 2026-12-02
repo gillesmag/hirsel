@@ -109,7 +109,7 @@ fn a_file_the_link_reads_keys_the_executable() {
             second.display()
         ),
     );
-    let mut options = native_options(Backend::Cranelift, dir.path());
+    let mut options = standalone_options(Backend::Cranelift, dir.path());
     options.link = Link::Driver(cc);
     let primed = product.build(&entry, &options).unwrap();
     run_clean(&primed.executable, 7);
@@ -118,7 +118,7 @@ fn a_file_the_link_reads_keys_the_executable() {
         let primed = product.build(&entry, &options).unwrap();
         let primed = std::fs::read(&primed.executable).unwrap();
         fresh += 1;
-        let mut empty = native_options(Backend::Cranelift, dir.path());
+        let mut empty = standalone_options(Backend::Cranelift, dir.path());
         empty.link = options.link.clone();
         empty.cas = dir.path().join(format!("fresh-{fresh}"));
         empty.output = dir.path().join(format!("fresh-program-{fresh}"));

@@ -103,10 +103,10 @@ fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let product = record_check(REACH_APP, &core, dir.path(), "store");
-    let options = native_options(Backend::Cranelift, dir.path());
+    let options = standalone_options(Backend::Cranelift, dir.path());
     let refused = NativeOptions {
         instance_limit: 0,
-        ..native_options(Backend::Cranelift, dir.path())
+        ..standalone_options(Backend::Cranelift, dir.path())
     };
     assert!(
         product.build(&entry, &refused).is_err(),
@@ -120,7 +120,7 @@ fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
     std::fs::write(&blocked, b"").unwrap();
     let unwritable = NativeOptions {
         output: blocked.join("program"),
-        ..native_options(Backend::Cranelift, dir.path())
+        ..standalone_options(Backend::Cranelift, dir.path())
     };
     assert!(
         product.build(&entry, &unwritable).is_err(),
@@ -132,7 +132,7 @@ fn reach_record_only_for_a_complete_walk_and_kept_past_an_output_failure() {
         &NativeOptions {
             cas: fresh_store.join("cas"),
             output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
+            ..standalone_options(Backend::Cranelift, dir.path())
         },
     );
     assert!(
@@ -172,7 +172,7 @@ fn reach_writer_crash_after_each_rename_then_builds_fresh() {
     let core = core_sources();
     let edited = REACH_APP.replace("5u8", "6u8");
     let dir = tempfile::tempdir().unwrap();
-    let base = native_options(Backend::Cranelift, dir.path());
+    let base = standalone_options(Backend::Cranelift, dir.path());
     reach_build(&record_check(REACH_APP, &core, dir.path(), "store"), &base);
     let fresh_store = dir.path().join("fresh-native");
     let (_, fresh, _) = reach_build(
@@ -180,7 +180,7 @@ fn reach_writer_crash_after_each_rename_then_builds_fresh() {
         &NativeOptions {
             cas: fresh_store.join("cas"),
             output: dir.path().join("fresh-program"),
-            ..native_options(Backend::Cranelift, dir.path())
+            ..standalone_options(Backend::Cranelift, dir.path())
         },
     );
     let product = record_check(&edited, &core, dir.path(), "store");
@@ -189,7 +189,7 @@ fn reach_writer_crash_after_each_rename_then_builds_fresh() {
         let options = NativeOptions {
             cas: dir.path().join(format!("crash-{k}-cas")),
             output: dir.path().join(format!("crash-program-{k}")),
-            ..native_options(Backend::Cranelift, dir.path())
+            ..standalone_options(Backend::Cranelift, dir.path())
         };
         copy_store(&base.cas, &options.cas);
         crate::store::CRASH
@@ -264,7 +264,7 @@ fn descriptor_build(
         product.diagnostics,
         product.incomplete
     );
-    let mut options = native_options(backend, dir);
+    let mut options = standalone_options(backend, dir);
     options.optimize = optimize;
     options.cas = dir.join(store).join("native");
     options.output = dir.join(store).join("program");
