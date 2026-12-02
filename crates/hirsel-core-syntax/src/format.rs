@@ -184,12 +184,6 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
             NodeKind::Attribute => roles[range.end - 1].line_after = true,
             NodeKind::Parameters => roles[range.start].attach = true,
             NodeKind::Array => roles[range.start].list_literal = true,
-            NodeKind::LabelledArgument => {
-                let value = tree.node(children[0]);
-                if value.kind == NodeKind::RepeatArray {
-                    roles[value.origin.tokens.start as usize].list_literal = true;
-                }
-            }
             NodeKind::Ascription => roles[node.token.unwrap().0 as usize].spaced_colon = true,
             NodeKind::BytesOf => {
                 let open = (range.start + 1..range.end)
@@ -198,6 +192,7 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
                 roles[open].attach = true;
             }
             NodeKind::RepeatArray => {
+                roles[range.start].list_literal = true;
                 let end = tree.node(children[0]).origin.tokens.end as usize;
                 let semicolon = (end..range.end)
                     .find(|&i| tree.tokens[i].kind == TokenKind::Semicolon)

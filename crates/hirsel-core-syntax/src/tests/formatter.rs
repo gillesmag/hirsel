@@ -196,3 +196,14 @@ fn formatter_breaks_variant_lists_at_every_variant() {
         assert_eq!(formatted(&input, ParseMode::Source), expected, "{input}");
     }
 }
+
+#[test]
+fn formatter_spaces_array_repeats() {
+    let source = r#"fn f() {
+    let both = [3u64; 8]
+    use_array(0u64, [3u64; 8], label: [3u64; 8])
+    both[0]
+}
+"#;
+    assert_eq!(formatted(source, ParseMode::Source), source);
+}
