@@ -669,7 +669,7 @@ fn wire_room_pass[C: send](mut st: WireRow[C]) -> Option[WireEvent] {
     if left == 0u64 {
         return None
     }
-    match deque.pop_front(mut st.mail) {
+    match wire_take_mail(mut st.mail) {
         Some(take received_event) => {
             st.room_pass = Some(left - 1u64)
             if wire_taken(mut st.run, WIRE_OWNER_INBOX) {

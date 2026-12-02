@@ -50,6 +50,14 @@ fn place_head_bytes(n_publisher: u64, grant: u64, own: u64) -> Result[u64, Capac
     add_place_bytes(head, grant)
 }
 
+// These handles and counted cells belong to n_publisher. The serving inbox
+// has one entry per publication slot in serve_inbox_capacity.
+fn publisher_join_slot_bytes() -> u64 {
+    let handles = option.unwrap(charge.seq(bytes[Arc[()]], WIRE_OWNER_INBOX))
+    let cell = option.unwrap(charge.counted(bytes[()]))
+    handles + WIRE_OWNER_INBOX * cell
+}
+
 fn charged_task(n: u64) -> u64 {
     option.unwrap(charge.task(bytes[()], n))
 }

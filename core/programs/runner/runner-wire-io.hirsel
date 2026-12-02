@@ -127,6 +127,17 @@ fn wire_event(take e: WireInput) -> WireEvent {
     WireEvent(e: take e)
 }
 
+// Return the publication slot before the drain wake can reach the publisher.
+fn wire_take_mail(mut mail: Deque[WireEvent]) -> Option[WireEvent] {
+    let mut arrived = deque.pop_front(mut mail)?
+    if let FromRunner(mut notice) = arrived.e {
+        if let Updated(mut publication) = notice.e {
+            publication.slot = None
+        }
+    }
+    Some(take arrived)
+}
+
 /// Where a session's events go.
 pub opaque type WirePort: send =
     OwnInbox(Sender[WireEvent])

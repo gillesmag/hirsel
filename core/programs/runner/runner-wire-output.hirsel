@@ -503,7 +503,7 @@ fn wire_update[G: send](mut s: WireSession[G], mut work: WireWork, take upd: Upd
 fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput],
     mut completed: List[u64], drain: Option[Latest[Option[DrainWindow]]], take upd: Update) ->
     Result[(), u16] {
-    let Update(version: at, content: take content, outcomes: take answers, exact) = take upd
+    let Update(version: at, content: take content, outcomes: take answers, exact, ..) = take upd
     let mut done: List[Done] = list.new()
     let mut local: List[LocalDone] = list.new()
     let mut marks: List[WireMark] = list.new()

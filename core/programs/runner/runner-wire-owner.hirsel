@@ -1157,7 +1157,10 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
                 continue
             }
         }
-        let Some(take mail) = deque.pop_front(mut st.mail) else {
+        let Some(take mail) = wire_take_mail(mut st.mail) else {
+            if st.run != 0u64 {
+                let _ = wire_owner_step(mut st, WDrained)
+            }
             st.run = 0u64
             st.idle = true
             return
@@ -1511,7 +1514,7 @@ fn wire_take_queued(mut mail: Deque[WireEvent], mut run: u64, capacity: u64, mut
     Update], mut held: Option[Box[WireEvent]]) -> u64 {
     let mut wakes = 0u64
     while list.len(updates) < capacity {
-        let Some(take e) = deque.pop_front(mut mail) else {
+        let Some(take e) = wire_take_mail(mut mail) else {
             return wakes
         }
         if wire_taken(mut run, capacity) {

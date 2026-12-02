@@ -180,6 +180,151 @@ fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]
     join_with(to, take ev, take mark, None)
 }
 
+// A and B share the serving inbox. Hold A's events as the serving task would
+// hold unread row mail, and take B's after every release to prevent coalescing.
+@test
+fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings())))
+    let h = result.unwrap(install_subs_data(mut db))
+    let table: store.Table[u64, u64] = clone(h.t)
+    let empty = store.snapshot(db)
+    set(mut db, table, 0u64, 1u64)
+    set(mut db, table, 1u64, 0u64)
+    set(mut db, table, 2u64, 0u64)
+    let base = store.snapshot(db)
+    let initial = store.version(base)
+    let churn = WIRE_OWNER_INBOX * 2u64
+    let mut keys: List[Bytes] = list.new()
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty,
+        base)).rows {
+        list.push(mut keys, clone(ch.tree_key))
+    }
+    let (take outbox, take publishing) = result.unwrap(start_publisher(db, true, result.unwrap(
+        placed(code.describe(subs_place), 1048576u64)), arc.new(take h), result.unwrap(mailbox(8u64,
+        RowsOnly)), tasks, 4194304u64, None, None))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(4u64 * churn)
+    let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let a_port = row_port(1u64, to)
+    let owner = 41u64
+    let (told, admit): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
+    result.unwrap(send_input(outbox, Joined(Join(to: copy_port(a_port), told: take told, mark: None,
+        closed: None, identity: Some(latest.new(arc.new(OwnerNumber(number: owner)))), fence: None,
+        progress: Some(take progress), taken: None, first: None, http_credit: None))))
+    let a = result.unwrap(channel.receive(admit)).who
+    let b = join_as(outbox, row_port(2u64, to), None)
+    if a == 0u64 || b == 0u64 {
+        return Error("the publisher refused a join")
+    }
+    let sub = 1u32
+    let key = query_key(code.describe(q1))
+    result.unwrap(send_input(outbox, Subscribed(a, sub, law_caller(a), clone(key), no_arg())))
+    result.unwrap(send_input(outbox, Subscribed(b, sub, law_caller(b), take key, no_arg())))
+    let mut stalled: List[WireEvent] = list.new()
+    let mut healthy = Client(caches: list.new(), last: list.new())
+    for i in 0u64 .. churn + 1u64 {
+        if i != 0u64 {
+            set(mut db, table, 1u64, i)
+            let snapshot = store.snapshot(db)
+            let mut owed = no_owed()
+            if i == churn {
+                owe_to(mut owed, owner, a_port, DeliveryRow(stream: b"stalled", p: i,
+                    outcome: Immediate(Returned(b"owed outcome")), credit: None))
+            }
+            let release = durable_release(RowsAt(take snapshot), take owed)
+            result.unwrap(send_input(outbox, Released(take release)))
+        }
+        loop {
+            match result.unwrap(channel.receive(inbox)) {
+                RowEvent(1u64, take held) => list.push(mut stalled, box.unbox(take held)),
+                RowEvent(2u64, take arrived) => {
+                    let publication = slot_law_content(slot_law_update(box.unbox(take arrived))?)?
+                    if publication.version != initial + i || !apply(mut healthy,
+                        take publication) || !holds(healthy, keys, b, sub, Some(int.narrow(i)),
+                        Some(0u8)) {
+                        return Error("the healthy row missed a release or received the wrong image")
+                    }
+                    break
+                },
+                _ => return Error("unexpected serving event"),
+            }
+        }
+    }
+    let (asked, rounds): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
+    result.unwrap(send_input(outbox, RoomRounds(take asked)))
+    let _ = result.unwrap(channel.receive(rounds))
+    if list.len(stalled) != WIRE_OWNER_INBOX || !slot_law_empty(inbox) {
+        return Error("the stalled join row did not retain exactly C updates")
+    }
+    let mut slow = Client(caches: list.new(), last: list.new())
+    let mut version = initial
+    for take arrived in take stalled {
+        let publication = slot_law_content(slot_law_update(take arrived)?)?
+        if publication.version != version || !apply(mut slow, take publication) || !holds(slow,
+            keys, a, sub, Some(int.narrow(version - initial)), Some(0u8)) {
+            return Error("the stalled row lost or reordered a staged publication")
+        }
+        version += 1u64
+    }
+    result.unwrap(channel.try_send(token, ()))
+    result.unwrap(send_input(outbox, Drained))
+    let mut replies: List[DeliveryRow] = list.new()
+    loop {
+        let RowEvent(1u64, take arrived) = result.unwrap(channel.receive(inbox)) else {
+            return Error("the repaired publication reached the wrong row")
+        }
+        let Update(content: take content, outcomes: take outcomes, ..) = slot_law_update(box.unbox(
+            take arrived))?
+        for take outcome in take outcomes {
+            list.push(mut replies, take outcome)
+        }
+        if let Some(take repaired) = take content {
+            if repaired.version != initial + churn || list.len(owe_completes(owe_content_view(
+                repaired))) != 1u64 || !apply(mut slow, take repaired) || !holds(slow, keys, a, sub,
+                Some(int.narrow(churn)), Some(0u8)) {
+                return Error("draining the stalled row did not deliver an exact repair")
+            }
+            break
+        }
+    }
+    if list.len(replies) != 1u64 {
+        return Error("the stalled row lost or duplicated its pending outcome")
+    }
+    if let DeliveryRow(stream: stream, p: p, outcome: Immediate(Returned(value)),
+        ..) = replies[0u64] {
+        if stream != b"stalled" || p != churn || value != b"owed outcome" {
+            return Error("the repair changed the pending outcome")
+        }
+    } else {
+        return Error("the repair changed the pending outcome kind")
+    }
+    result.unwrap(send_input(outbox, Halt))
+    result.unwrap(task.join(take publishing))
+    Ok(())
+}
+
+fn slot_law_empty(inbox: Receiver[ServeInput]) -> bool {
+    match channel.try_receive(inbox) {
+        Error(Empty) => true,
+        _ => false,
+    }
+}
+
+fn slot_law_update(take arrived: WireEvent) -> Result[Update, String] {
+    let Notice(e: take input) = publisher_notice(take arrived)
+    match take input {
+        Updated(take publication) => Ok(take publication),
+        _ => Error("expected a publisher update"),
+    }
+}
+
+fn slot_law_content(take publication: Update) -> Result[Owe, String] {
+    match take publication {
+        Update(content: Some(take content), ..) => Ok(take content),
+        _ => Error("expected subscription content"),
+    }
+}
+
 // Takes every event `from` holds: each Content's version, and whether any names `sub`.
 // True if the channel is then closed, false if it is only empty.
 fn drain_content(from: Receiver[WireEvent], mut versions: List[u64], sub: u32, mut named: bool) ->
@@ -348,14 +493,14 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     list.push(mut ended, TerminalUpdate(sub: 1u32, generation: 0u64, version: at, outcome: Refused(
         Overloaded), over: None))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take l_to), closed: None,
-        ended: list.new(), reset: None, mark: Some(take l_mark), identity: None, fence: None,
-        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
-    list.push(mut joined, Joiner(grants: None, who: 2u64, to: wire_port(take m_to), closed: None,
-        ended: take ended, reset: None, mark: Some(take m_mark), identity: None, fence: None,
-        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take l_to), closed: None, ended: list.new(),
+        reset: None, mark: Some(take l_mark), identity: None, fence: None, due: false,
+        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 2u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take m_to), closed: None, ended: take ended,
+        reset: None, mark: Some(take m_mark), identity: None, fence: None, due: false,
+        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut outcomes: List[DeliveryRow] = list.new()
     list.push(mut outcomes, DeliveryRow(stream: no_arg(), p: 0u64, outcome: Immediate(Refused(
         Overloaded)), credit: None))
@@ -672,10 +817,10 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let (full_to, _full_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (progressed, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 4u64, to: wire_port(take full_to), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: Some(take progress), progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 4u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take full_to), closed: None, ended: list.new(),
+        reset: None, mark: None, identity: None, fence: None, due: false, progress: Some(
+        take progress), progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut bounced = 0u64
     let mut i = 0u64
     while i < list.len(owes_c) {
@@ -901,7 +1046,7 @@ fn test_subs_main(c: Clock, r: Random) -> Result[(), ()] waits {
 
 fn queued_update(version: u64) -> WireEvent {
     wire_event(FromRunner(Notice(e: Updated(Update(version: version, content: None,
-        outcomes: list.new(), exact: false)))))
+        outcomes: list.new(), exact: false, slot: None)))))
 }
 
 // Whether `updates` holds Updates 1 to n, in order.

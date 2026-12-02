@@ -26,9 +26,10 @@ fn terminal_age_case(tasks: Tasks, clock: Clock, random: Random, replaced: bool)
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
     let _ = channel.try_send(to, wire_event(FromRunner(update(6u64, None, list.new()))))
-    list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take to), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take to), closed: None, ended: list.new(),
+        reset: None, mark: None, identity: None, fence: None, due: false, progress: None,
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     settle(mut active, mut joined, mut waiting, terminal_age_owe(1u64, 7u64, 1u32), 7u64)
@@ -108,9 +109,10 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     String] {
     let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take to), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 1u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take to), closed: None, ended: list.new(),
+        reset: None, mark: None, identity: None, fence: None, due: false, progress: None,
+        progressed: false, taken: None, handed: 0u64, http_credit: None))
     let mut active = subscriptions()
     let mut waiting: List[Replies] = list.new()
     let mut stale: List[SubRow] = list.new()

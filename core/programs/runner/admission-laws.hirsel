@@ -103,7 +103,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
             take reply_bytes)), credit: None))
     }
     result.unwrap(wire_update(mut s, mut work, Update(version: 7u64, content: None,
-        outcomes: take answers, exact: false)))
+        outcomes: take answers, exact: false, slot: None)))
     if wire_units(s) != 5u64 || list.len(work.state.output) != 1u64 {
         return false
     }
@@ -208,7 +208,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     list.push(mut unfit, DeliveryRow(stream: list.new(), p: 0u64, outcome: Immediate(Returned(
         take legacy)), credit: None))
     let refused_legacy = match wire_update(mut s, mut work, Update(version: 9u64, content: None,
-        outcomes: take unfit, exact: false)) {
+        outcomes: take unfit, exact: false, slot: None)) {
         Error(1009u16) => true,
         _ => false
     }
@@ -348,10 +348,10 @@ pub fn law_join_cleanup() -> bool {
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: share_post(pub_to)))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to), closed: Some(
-        take closed), ended: list.new(), reset: None, mark: None, identity: None, fence: None,
-        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 7u64, slots: result.unwrap(
+        reserve_publication_slots()), to: wire_port(take to), closed: Some(take closed),
+        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
+        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()

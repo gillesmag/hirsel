@@ -2028,6 +2028,7 @@ type Held =
 type Joiner {
     grants: Option[Box[RoomGrantPublisher]],
     who: u64,
+    slots: List[Arc[()]],
     to: WirePort,
     closed: Option[Receiver[()]],
     ended: List[TerminalUpdate],
@@ -2094,19 +2095,6 @@ fn publish_session_fence(mut j: Joiner, version: u64) {
 
 fn retire_read_failure(mut j: Joiner) {
     publish_session_fence(mut j, ROUND_HALTED)
-}
-
-fn reset_waiting(joined: List[Joiner], owner: u64) -> bool {
-    for j in joined {
-        if joiner_read_failed(j) || gap_waiting(j) {
-            if let Some(identity) = j.identity {
-                if latest.read(identity).number == owner {
-                    return true
-                }
-            }
-        }
-    }
-    false
 }
 
 fn publish_wire_subscription[G: send, H: shareable + inert + send](mut b: Board[G, H],
@@ -2238,7 +2226,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         } else {
             None
         }
-        match offer_content(joined[i], update_delivery(at, take content, take rows, indivisible)) {
+        match offer_joined(mut joined[i], update_delivery(at, take content, take rows,
+            indivisible)) {
             Took => {
                 joined[i].handed += handing
             },
@@ -2256,8 +2245,8 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                     continue
                 }
             },
-            Bounced(Notice(e: Updated(Update(version: _, content: take back,
-                outcomes: take outcomes, exact: was_exact)))) => {
+            Bounced(Notice(e: Updated(Update(content: take back, outcomes: take outcomes,
+                exact: was_exact, ..)))) => {
                 if let Some(take r) = take recipient {
                     list.push(mut bounced, Replies(recipient: take r, rows: take outcomes))
                 }
@@ -2280,12 +2269,16 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
     let retry = replace(mut waiting, take bounced)
     for take bucket in retry {
         let Replies(recipient: take recipient, rows: take rows) = take bucket
-        if reset_waiting(joined, recipient.owner) {
-            list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
-            continue
+        let offered = if let Some(joined_at) = reply_joiner(joined, recipient.owner) {
+            if joiner_read_failed(joined[joined_at]) || gap_waiting(joined[joined_at]) {
+                list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
+                continue
+            }
+            offer_joined(mut joined[joined_at], update(at, None, take rows))
+        } else {
+            offer(recipient.to, update(at, None, take rows))
         }
-        if let Bounced(Notice(e: Updated(Update(version: _, content: _, outcomes: take back,
-            ..)))) = offer(recipient.to, update(at, None, take rows)) {
+        if let Bounced(Notice(e: Updated(Update(outcomes: take back, ..)))) = take offered {
             list.push(mut waiting, Replies(recipient: take recipient, rows: take back))
         }
     }
@@ -2430,7 +2423,8 @@ type Update: send {
     version: u64,
     content: Option[Owe],
     outcomes: List[DeliveryRow],
-    exact: bool
+    exact: bool,
+    slot: Option[Arc[()]]
 }
 
 fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) -> Notice {
@@ -2439,7 +2433,8 @@ fn update(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow]) 
 
 fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[DeliveryRow],
     exact: bool) -> Notice {
-    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact)))
+    Notice(e: Updated(Update(version: at, content: take content, outcomes: take outcomes, exact,
+        slot: None)))
 }
 
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,

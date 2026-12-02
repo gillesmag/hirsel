@@ -215,21 +215,13 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                     Some(_) => Some(copy_port(to)),
                     _ => None
                 }
-                // A fenced session's Arcs are reserved here (§3 "Admission"); a refusal answers id 0.
-                let reserved: Result[Option[FenceSet], Capacity] = match take fence {
-                    Some(take root) => match fence_reserve(mut rounds, take root, list.len(joined) +
-                        1u64) {
-                        Ok(take fences) => Ok(Some(take fences)),
-                        Error(c) => Error(c)
-                    },
-                    None => Ok(None),
-                }
+                let reserved = reserve_join(mut rounds, take fence, list.len(joined) + 1u64)
                 match take reserved {
-                    Ok(take fences) => {
+                    Ok((take seats, take fences)) => {
                         minted += 1u64
-                        list.push(mut joined, Joiner(grants: None, who: minted, to: take to,
-                            closed: take closed, ended: list.new(), reset: None, mark: take mark,
-                            identity: take id, fence: take fences, due: false,
+                        list.push(mut joined, Joiner(grants: None, who: minted, slots: take seats,
+                            to: take to, closed: take closed, ended: list.new(), reset: None,
+                            mark: take mark, identity: take id, fence: take fences, due: false,
                             progress: take progress, progressed: false, taken: take taken,
                             handed: 0u64, http_credit: take http_credit))
                         let _ = channel.try_send(told, Admit(who: minted, round: latest.handle(
@@ -269,6 +261,52 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
         settle_round(mut mode, mut b, mut joined, mut waiting, owe_rows(take owes), at)
         tell_relay(mut relay, at)
     }
+}
+
+fn reserve_join(mut rounds: RoundRegister, take fence: Option[Latest[Fence]], live: u64) -> Result[(
+    List[Arc[()]], Option[FenceSet]), Capacity] {
+    let seats = reserve_publication_slots()?
+    let fences = match take fence {
+        Some(take root) => Some(fence_reserve(mut rounds, take root, live)?),
+        None => None,
+    }
+    Ok((take seats, take fences))
+}
+
+fn reserve_publication_slots() -> Result[List[Arc[()]], Capacity] {
+    bound bytes publisher_join_slot_bytes() {
+        let mut seats: List[Arc[()]] = list.with_capacity(WIRE_OWNER_INBOX)
+        for _ in 0u64 .. WIRE_OWNER_INBOX {
+            list.push(mut seats, arc.new(()))
+        }
+        take seats
+    }
+}
+
+// Each staged Update shares a slot until the receiver takes or drops it.
+// The publisher owns the only handles from which new shares can be made.
+fn offer_joined(mut owner: Joiner, take notice: Notice) -> Offered {
+    let mut pending = take notice
+    for i in 0u64 .. list.len(owner.slots) {
+        if let Some(()) = arc.with_unique(mut owner.slots[i], scoped fn(mut _slot: ()) {}) {
+            if let Updated(mut publication) = pending.e {
+                publication.slot = Some(arc.share(owner.slots[i]))
+            }
+            return offer_content(owner, take pending)
+        }
+    }
+    Bounced(take pending)
+}
+
+fn reply_joiner(joined: List[Joiner], owner: u64) -> Option[u64] {
+    for i in 0u64 .. list.len(joined) {
+        if let Some(identity) = joined[i].identity {
+            if latest.read(identity).number == owner {
+                return Some(i)
+            }
+        }
+    }
+    None
 }
 
 fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: EventTopics,

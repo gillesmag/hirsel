@@ -361,7 +361,7 @@ fn event_budget_update(sub: u32, generation: u64, at: u64, saved_call: Option[u6
         list.push(mut outcomes, LocalDelivery(id, Immediate(Returned(b"owed")), None))
     }
     Update(version: at, content: Some(Owe(session: 7u64, version: at, body: Content(take body))),
-        outcomes: take outcomes, exact: true)
+        outcomes: take outcomes, exact: true, slot: None)
 }
 
 fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result[(), String] {
