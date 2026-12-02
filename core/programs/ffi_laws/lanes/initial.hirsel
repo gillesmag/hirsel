@@ -1,0 +1,15 @@
+pub fn thread(f: Foreign[laws.Initial]) -> u64 waits
+
+pub fn make(f: Foreign[laws.Initial], number: u8) -> Option[foreign.Ptr[laws.InitialHandle]] waits
+
+pub fn release(f: Foreign[laws.Initial], take handle: foreign.Ptr[laws.InitialHandle]) -> i32 waits
+
+pub fn empty(f: Foreign[laws.Initial]) -> u64 waits
+
+pub fn hold(f: Foreign[laws.Initial], ready: i32, release_fd: i32) -> i32 waits
+
+pub fn tick(f: Foreign[laws.Initial], marker: u8) -> u64 waits
+
+pub fn use_handle(f: Foreign[laws.Initial], handle: foreign.Ptr[laws.InitialHandle]) -> i32 waits
+
+pub fn pump(f: Foreign[laws.Initial]) -> i32 waits

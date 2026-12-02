@@ -56,6 +56,10 @@ pub(super) fn emit(
         f.void_call("hirsel_core_stack_reserve", &[bytes])?;
     }
     let entry = f.object.declare_func_in_func(entry, f.b.func);
+    let foreign_pins = match tables.foreign_pins {
+        Some(id) => f.address(id),
+        None => f.constant(0),
+    };
     let args = [
         config,
         out,
@@ -71,6 +75,8 @@ pub(super) fn emit(
         f.address(revision),
         f.constant(u64::from(plan.place)),
         f.constant(u64::from(waits)),
+        foreign_pins,
+        f.constant(plan.foreign_pins.len() as u64),
         f.address(tables.sources),
         f.b.ins().func_addr(I64, entry),
     ];

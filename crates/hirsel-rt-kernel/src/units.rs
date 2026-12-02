@@ -851,6 +851,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
         }
         crate::unit::bind(std::ptr::null_mut(), UnitKey::NONE);
         TURN.set_here(ptr::null());
+        u.execution().exit_on_foreign_stop();
         let after = turn.after.get();
         let after = match after {
             After::Run if u.execution().is_ended() => After::Done(0),
@@ -909,7 +910,6 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
                     p.work.push(Some(ix), up);
                 }
             }
-
             After::Run => crate::run_stop::stop_static(b"UnitLeftWithoutReason"),
         }
         // Between units the slot's own thread takes its readiness and fires

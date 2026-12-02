@@ -427,7 +427,6 @@ pub fn thread_id() -> u64 {
     id
 }
 
-#[cfg(feature = "prof")]
 /// This thread's stack as `(lowest address, one past the highest)`. Darwin
 /// reports the stack's top address and its size.
 #[inline]
@@ -441,6 +440,18 @@ pub fn stack_bounds() -> Option<(usize, usize)> {
         )
     };
     Some((top.checked_sub(size)?, top))
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_initial_thread() -> bool {
+    // SAFETY: this query has no operands.
+    unsafe { libc::pthread_main_np() == 1 }
+}
+
+#[cfg(target_os = "ios")]
+pub fn is_initial_thread() -> bool {
+    // iOS images enter through an embedding host, which owns this thread.
+    false
 }
 
 #[cfg(feature = "record")]

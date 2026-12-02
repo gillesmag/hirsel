@@ -3,7 +3,8 @@
 //! Execution in its own process states each part.
 use super::{
     ENV, LaunchChannels, Metadata, NET, OsConfig, OsProcess, OsProvider, STDERR, STDIN, STDOUT,
-    StartupError, bytes, duplicate, duplicate_stream, launch_options, startup, take_inherited,
+    StartupError, View, arguments, bytes, duplicate, duplicate_stream, input_views, launch_options,
+    startup, take_inherited,
 };
 use hirsel_rt_kernel::units::{HostCall, off_slot};
 use std::{
@@ -52,7 +53,6 @@ pub(crate) struct Scope<'a> {
 }
 
 impl OsProcess {
-    #[cfg_attr(hirsel_runtime_size, optimize(size))]
     /// Collects a dedicated process's scope and builds its grants.
     /// Matching socket activation metadata is consumed during process startup,
     /// before other threads can access the environment.
@@ -61,12 +61,28 @@ impl OsProcess {
         probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
         launch_metadata: fn(&str, u64, bool) -> Metadata,
     ) -> Result<Box<Self>, StartupError> {
+        // SAFETY: forwarded caller contract.
+        unsafe {
+            Self::new_with_options(input, probe, launch_metadata, |views| {
+                launch_options::parse(arguments(views), input)
+            })
+        }
+    }
+
+    #[cfg_attr(hirsel_runtime_size, optimize(size))]
+    pub(super) unsafe fn new_with_options<'a>(
+        input: &'a OsConfig,
+        probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
+        launch_metadata: fn(&str, u64, bool) -> Metadata,
+        options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
+    ) -> Result<Box<Self>, StartupError> {
         // Host reads of a hooked schema, settings included, run its rules on the
         // canonical evaluator, whichever entry starts the process.
         hirsel_core_eval::validate::install();
         // SAFETY: copy launcher input before acquiring any program grant.
         unsafe {
-            let argv = (0..input.args_len).map(|index| bytes(*input.args.add(index)));
+            let views = input_views(input);
+            let argv = arguments(views);
             if let Some(ops) = input.exec_ops.as_ref() {
                 ops.enter_supervisor(argv.clone());
             }
@@ -76,8 +92,11 @@ impl OsProcess {
             for (index, value) in argv.clone().enumerate() {
                 std::str::from_utf8(value).map_err(|_| StartupError::NonUtf8Arg(index + 1))?;
             }
-            let options = launch_options::parse(argv.clone(), input)?;
-            let args: Vec<_> = argv.skip(options.prefix).map(<[u8]>::to_vec).collect();
+            let options = options(views)?;
+            let mut args = Vec::with_capacity(views.len() - options.prefix);
+            for value in argv.skip(options.prefix) {
+                args.push(value.to_vec());
+            }
             let place = match input.place_ops.as_ref() {
                 Some(ops) => (ops.words)(&options, &args, input.directories_len)?,
                 None => launch_options::PlaceWords::default(),

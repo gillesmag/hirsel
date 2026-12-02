@@ -182,7 +182,18 @@ pub unsafe fn on_host_stack<T>(
 /// # Safety
 /// The dispatcher has exited and no task of `run` is running.
 pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> EndReason {
-    if let Some(execution) = crate::run_stop::current_execution() {
+    let execution = crate::run_stop::current_execution();
+    // SAFETY: the stopped scheduler still owns its root and its caller's context.
+    let foreign = unsafe {
+        (*(*root).running.context)
+            .foreign
+            .cast::<crate::foreign::Run>()
+            .as_ref()
+    };
+    if let Some(foreign) = foreign {
+        (foreign.stop)(foreign, execution);
+    }
+    if let Some(execution) = execution {
         execution.generation.end.notify();
     }
     // SAFETY: exclusive ownership after dispatch_serial exited.
@@ -217,7 +228,7 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
         }
     }
     run.stacks.clear_all();
-    crate::run_stop::current_execution()
+    execution
         .and_then(|g| g.end_reason())
         .unwrap_or(EndReason::HostStop)
 }

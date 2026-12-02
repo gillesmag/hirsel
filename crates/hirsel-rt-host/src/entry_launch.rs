@@ -86,6 +86,7 @@ impl ServingStartup {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct LaunchOptions<'a> {
     pub(super) foreign: hirsel_core_ids::foreign_settings::ForeignSettings,
     pub(super) compiler_worker: Option<std::path::PathBuf>,
@@ -182,6 +183,7 @@ fn configure_place(
     Ok(launch)
 }
 
+#[inline(always)]
 pub(super) fn parse<'a>(
     argv: impl Iterator<Item = &'a [u8]>,
     config: &OsConfig,

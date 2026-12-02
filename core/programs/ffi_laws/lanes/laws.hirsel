@@ -1,0 +1,9 @@
+pub opaque type Initial
+
+pub opaque type Own
+
+pub opaque type Gate
+
+pub opaque type InitialHandle
+
+pub opaque type OwnHandle

@@ -618,6 +618,7 @@ impl LaunchedPlace {
         let bridge_for_worker = bridge.clone();
         let entry = program.entry;
         let foreign_waits = program.foreign_waits;
+        let foreign_pins = program.foreign_pins;
 
         let worker = thread::Builder::new()
             .name("hirsel-embed-place".into())
@@ -641,12 +642,12 @@ impl LaunchedPlace {
                 // SAFETY: `gen_for_worker` and `proc_state` live for the entire worker thread.
                 let res = unsafe {
                     let _scope = ExecutionScope::enter(&gen_for_worker);
-                    if foreign_waits {
+                    if foreign_waits || !foreign_pins.is_empty() {
                         crate::process::run_config_contained_with_foreign(
                             &proc_state.config,
                             entry,
-                            true,
-                            &gen_for_worker,
+                            foreign_waits,
+                            foreign_pins,
                         )
                     } else {
                         hirsel_rt_kernel::process::run_contained(&proc_state.config, entry)

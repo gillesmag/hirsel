@@ -64,6 +64,7 @@ fn reactor_plan(
     w: usize,
     host: HostEnvelope,
     choice: ReactorChoice,
+    foreign_threads: usize,
 ) -> Result<(ReactorPlan, usize, usize), String> {
     let readiness = || (ReactorPlan::readiness(), 0, 0);
     if choice == ReactorChoice::Readiness {
@@ -96,7 +97,7 @@ fn reactor_plan(
         };
     };
 
-    let base = w + 1 + THREAD_HEADROOM;
+    let base = w + 1 + THREAD_HEADROOM + foreign_threads;
     if let Some(limit) = host.thread_limit {
         if base + 2 * w + 1 > limit {
             return match choice {
@@ -122,6 +123,17 @@ impl UntiedPlan {
         host: HostEnvelope,
         choice: ReactorChoice,
     ) -> Result<Self, String> {
+        Self::with_foreign(k, w, root_limit, host, choice, Default::default())
+    }
+
+    pub(super) fn with_foreign(
+        k: usize,
+        w: usize,
+        root_limit: u64,
+        host: HostEnvelope,
+        choice: ReactorChoice,
+        foreign: crate::foreign::Reservation,
+    ) -> Result<Self, String> {
         if k > RESERVED_UNIT as usize || w == 0 || w > usize::MAX / (4 * MIB) {
             return Err(format!("invalid untied plan for {k} roots and {w} workers"));
         }
@@ -131,8 +143,8 @@ impl UntiedPlan {
         let memory_stack = 256 * KIB;
         let unit_stack = MIB;
         let commit = crate::fiber::commit_for_page(page);
-        let (reactor, pinned, io_workers) = reactor_plan(w, host, choice)?;
-        let fixed_threads = w + 1 + io_workers;
+        let (reactor, pinned, io_workers) = reactor_plan(w, host, choice, foreign.threads)?;
+        let fixed_threads = w + 1 + io_workers + foreign.threads;
         let occupied = fixed_threads + THREAD_HEADROOM;
         if let Some(limit) = host.thread_limit
             && occupied + 1 > limit
@@ -144,8 +156,15 @@ impl UntiedPlan {
         }
 
         let poll_events = w * (2 * reactor.poll_batch as usize) * size_of::<Event>();
-        let fixed_memory = w * (worker_stack + commit + page) + memory_stack + pinned + poll_events;
-        let fixed_physical = w * (2 * commit + page) + 64 * KIB + pinned + poll_events;
+        let stack_total = |bytes: usize| {
+            bytes
+                .checked_add(foreign.stack_bytes)
+                .ok_or_else(|| "foreign helpers: combined stack reservations overflow".to_owned())
+        };
+        let fixed_memory =
+            stack_total(w * (worker_stack + commit + page) + memory_stack + pinned + poll_events)?;
+        let fixed_physical =
+            stack_total(w * (2 * commit + page) + 64 * KIB + pinned + poll_events)?;
         for (limit, bytes, name) in [
             (host.address_space_limit, fixed_memory, "RLIMIT_AS"),
             (host.memory_limit, fixed_physical, "memory.max/RLIMIT_DATA"),

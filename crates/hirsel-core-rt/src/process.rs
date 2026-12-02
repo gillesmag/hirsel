@@ -277,7 +277,7 @@ pub(crate) unsafe fn run_taped(config: &Config, entry: Entry) -> u8 {
     // SAFETY: forwarded caller contract.
     unsafe {
         run_config(config, entry, |context, main| {
-            with_foreign(context, main, false)
+            with_foreign(context, main, false, &[])
         })
     }
 }
@@ -315,7 +315,18 @@ pub unsafe extern "C" fn hirsel_core_run_with_foreign(
     // SAFETY: caller pins the configuration and entry through the run.
     unsafe {
         run_config(&*config, entry, |context, main| {
-            with_foreign(context, main, waits)
+            with_foreign(context, main, waits, &[])
+        })
+    }
+}
+
+/// Run a sourced executable with the foreign resources prepared by its OS entry.
+#[unsafe(export_name = "hirsel_rt_process_run_foreign")]
+unsafe fn run_foreign(config: &Config, entry: Entry, state: &hirsel_rt_kernel::foreign::Run) -> u8 {
+    // SAFETY: the OS launch pins configuration and state through retirement.
+    unsafe {
+        run_config(config, entry, |context, main| {
+            Ok(enter_foreign(context, main, state))
         })
     }
 }
@@ -324,6 +335,7 @@ unsafe fn with_foreign(
     context: &mut Context,
     main: &mut RunMain<'_>,
     waits: bool,
+    pins: &[u8],
 ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>> {
     // SAFETY: the run pins its optional launch metadata until cleanup.
     let settings = unsafe {
@@ -334,8 +346,17 @@ unsafe fn with_foreign(
     }
     .map(|launch| launch.foreign)
     .unwrap_or_default();
-    let state = hirsel_rt_kernel::foreign::Run::new(waits, settings)?;
-    context.foreign = std::ptr::from_ref(&state).cast();
+    let state = hirsel_rt_kernel::foreign::Plan::new(waits, pins, settings)?.start()?;
+    // SAFETY: this scope owns the state and completes native calls before dropping it.
+    Ok(unsafe { enter_foreign(context, main, &state) })
+}
+
+unsafe fn enter_foreign(
+    context: &mut Context,
+    main: &mut RunMain<'_>,
+    state: &hirsel_rt_kernel::foreign::Run,
+) -> Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason> {
+    context.foreign = std::ptr::from_ref(state).cast();
     let result = main(context);
     if result.is_ok() {
         // SAFETY: the main runner has joined the tasks and delivered their calls.
@@ -343,9 +364,14 @@ unsafe fn with_foreign(
             hirsel_rt_kernel::foreign::contained::end_task(context);
             state.finish(context);
         }
+    } else if let Err(hirsel_rt_kernel::run_stop::EndReason::RunStop(reason)) = result
+        && !hirsel_rt_kernel::run_stop::is_contained()
+    {
+        state.close_lanes();
+        stop(reason.as_bytes());
     }
     context.foreign = std::ptr::null();
-    Ok(result)
+    result
 }
 
 fn map_hash_key() -> std::io::Result<[u8; 16]> {
@@ -438,12 +464,12 @@ pub(crate) unsafe fn run_config_contained_with_foreign(
     config: &Config,
     entry: Entry,
     waits: bool,
-    _generation: &hirsel_rt_kernel::run_stop::Execution,
+    pins: &[u8],
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: caller pinned config, entry, and entered ExecutionScope.
     unsafe {
         run_config_inner(config, entry, |context, main| {
-            with_foreign(context, main, waits)
+            with_foreign(context, main, waits, pins)
         })
     }
 }

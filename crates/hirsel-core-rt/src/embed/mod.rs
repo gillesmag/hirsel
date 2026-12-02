@@ -28,6 +28,7 @@ pub struct EmbedProgram {
     pub revision: Option<[u8; 32]>,
     pub place: bool,
     pub foreign_waits: bool,
+    pub foreign_pins: &'static [u8],
     pub sources: *const SourceTable,
     pub entry: Entry,
     /// Optional directory probe override (`None` runs `OsProvider::probe_directory`).
@@ -143,6 +144,17 @@ pub unsafe extern "C" fn hirsel_embed_harness_register(
         revision,
         place,
         foreign_waits: foreign_waits != 0,
+        // SAFETY: the harness supplies valid immutable compiler-emitted pin bytes.
+        foreign_pins: unsafe {
+            let cfg = &*input;
+            if cfg.foreign_pins_len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(cfg.foreign_pins, cfg.foreign_pins_len)
+                    .to_vec()
+                    .leak()
+            }
+        },
         sources,
         entry,
         probe_dir: None,

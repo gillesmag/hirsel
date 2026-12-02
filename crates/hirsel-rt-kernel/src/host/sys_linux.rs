@@ -263,7 +263,6 @@ pub fn thread_id() -> u64 {
     unsafe { libc::syscall(libc::SYS_gettid) as u64 }
 }
 
-#[cfg(feature = "prof")]
 /// This thread's stack as `(lowest address, one past the highest)`.
 #[inline]
 pub fn stack_bounds() -> Option<(usize, usize)> {
@@ -281,6 +280,11 @@ pub fn stack_bounds() -> Option<(usize, usize)> {
         libc::pthread_attr_destroy(&mut attributes);
         (result == 0).then(|| (address.addr(), address.addr() + size))
     }
+}
+
+pub fn is_initial_thread() -> bool {
+    // SAFETY: both syscalls query the calling thread or its process.
+    unsafe { libc::syscall(libc::SYS_gettid) == libc::c_long::from(libc::getpid()) }
 }
 
 #[cfg(feature = "record")]

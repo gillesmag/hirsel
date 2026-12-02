@@ -60,24 +60,73 @@ fn try_launch(
         return Err("program launch requires a root Unit".into());
     }
     let _reservation = reserve_pool()?;
-    let (plan, pollers) = prepare_pool(k, w, root_limit)?;
+    let (plan, pollers) = prepare_pool(k, w, root_limit, None)?;
     launch_planned(plan, pollers, run, IDLE_SPIN_NS)
+}
+
+pub fn launch_foreign(
+    configured_workers: u64,
+    root_limit: u64,
+    stderr_fd: i32,
+    foreign: &crate::foreign::Plan<'_>,
+    run: impl Fn(&crate::foreign::Run) -> u8 + Sync,
+) -> u8 {
+    let launch = || {
+        let _reservation = reserve_pool()?;
+        let w = resolve_workers(configured_workers, foreign.pinned);
+        let (plan, pollers) = prepare_pool(1, w, root_limit, Some(foreign))?;
+        let foreign = Arc::new(
+            foreign
+                .start_reserved()
+                .map_err(|e| format!("foreign helpers: {e}"))?,
+        );
+        let root = || {
+            // Root cleanup joins its descendants, including spawned units,
+            // and releases the remaining native handles before returning.
+            let status = run(&foreign);
+            foreign.close_initial();
+            status
+        };
+        launch_with_initial_lane(plan, pollers, &root, IDLE_SPIN_NS, Some(&foreign))
+    };
+    match launch() {
+        Ok(status) => status,
+        Err(error) => {
+            crate::process::diagnostic(stderr_fd, format!("not started: {error}\n").as_bytes());
+            crate::process::NOT_STARTED
+        }
+    }
 }
 
 fn prepare_pool(
     k: usize,
     w: usize,
     root_limit: u64,
+    foreign: Option<&crate::foreign::Plan<'_>>,
 ) -> Result<(UntiedPlan, Vec<Arc<hirsel_core_net::Poller>>), String> {
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
     let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
-    let mut plan = UntiedPlan::derive(k, w, root_limit, host, choice)?;
+    let reservation = foreign
+        .map(|foreign| foreign.reservation(host))
+        .transpose()
+        .map_err(|e| format!("foreign helpers: {e}"))?
+        .unwrap_or_default();
+    let derive = |choice| {
+        UntiedPlan::with_foreign(k, w, root_limit, host, choice, reservation).map_err(|error| {
+            if reservation.threads == 0 {
+                error
+            } else {
+                format!("foreign helpers: {error}")
+            }
+        })
+    };
+    let mut plan = derive(choice)?;
     // One poller per worker slot for the descriptors its units register.
     let pollers = hirsel_core_net::slot_pollers(w, plan.reactor, here)
         .map_err(|e| format!("untied pollers for {w} workers: {e}"))?;
     let uring = pollers[0].reactor().completes_files();
     if !uring && !plan.reactor.force_epoll {
-        plan = UntiedPlan::derive(k, w, root_limit, host, ReactorChoice::Readiness)?;
+        plan = derive(ReactorChoice::Readiness)?;
     }
     Ok((plan, pollers))
 }
@@ -88,11 +137,29 @@ pub fn launch_planned(
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
 ) -> Result<u8, String> {
+    launch_with_initial_lane(plan, pollers, run, spin_ns, None)
+}
+
+fn launch_with_initial_lane(
+    plan: UntiedPlan,
+    pollers: Vec<Arc<hirsel_core_net::Poller>>,
+    run: &(dyn Fn() -> u8 + Sync),
+    spin_ns: u64,
+    foreign: Option<&Arc<crate::foreign::Run>>,
+) -> Result<u8, String> {
     // SAFETY: launch_executions joins the workers before these roots go out of scope.
     let run: &'static (dyn Fn() -> u8 + Sync) = unsafe { std::mem::transmute(run) };
-    let execution = crate::run_stop::Execution::for_units(run);
+    let mut execution = crate::run_stop::Execution::for_units(run);
+    if let Some(foreign) = foreign {
+        let foreign = Arc::clone(foreign);
+        execution.bind_lane_wake(move || foreign.close_lanes());
+    }
     let roots = vec![&execution; plan.initial_units];
-    launch_executions(plan, pollers, &roots, spin_ns)?;
+    with_workers(plan, pollers, &roots, spin_ns, || {
+        if let Some(foreign) = foreign {
+            foreign.serve_initial();
+        }
+    })?;
     if let Some(stop) = execution.stop() {
         crate::process::uncontained_stop(stop);
     }
@@ -178,7 +245,7 @@ impl HostPool {
         serve: impl FnOnce(&Self) -> R,
     ) -> Result<R, String> {
         let _reservation = reserve_pool()?;
-        let (plan, pollers) = prepare_pool(0, workers, root_limit)?;
+        let (plan, pollers) = prepare_pool(0, workers, root_limit, None)?;
         with_workers(plan, pollers, &[], IDLE_SPIN_NS, || {
             pool().units.open_admission();
             let host = Self { _private: () };

@@ -70,6 +70,7 @@ pub struct RunEnd {
     ended: AtomicBool,
     len: AtomicU8,
     bytes: [AtomicU8; MAX_STOP_BYTES],
+    wake_lanes: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl RunEnd {
@@ -79,6 +80,7 @@ impl RunEnd {
             ended: AtomicBool::new(false),
             len: AtomicU8::new(0),
             bytes: [const { AtomicU8::new(0) }; MAX_STOP_BYTES],
+            wake_lanes: None,
         }
     }
     #[inline(always)]
@@ -127,6 +129,9 @@ impl RunEnd {
 
     /// Wake the workers that must observe this execution's published stop.
     pub fn notify(&self) {
+        if let Some(wake) = &self.wake_lanes {
+            wake();
+        }
         crate::readiness::wake_execution(self);
         crate::unit::wake_execution(self);
     }
@@ -430,6 +435,20 @@ impl Execution {
         let mut execution = Self::standalone();
         execution.launch = Some(Box::new(Launch { run }));
         execution
+    }
+
+    pub(crate) fn bind_lane_wake(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.generation.end.wake_lanes = Some(Box::new(wake));
+    }
+
+    /// A standalone stop cannot retire a call's stack while C can still use it.
+    pub(crate) fn exit_on_foreign_stop(&self) {
+        if let Some(wake) = &self.generation.end.wake_lanes
+            && let Some(stop) = self.stop()
+        {
+            wake();
+            crate::process::uncontained_stop(stop);
+        }
     }
 
     #[inline(always)]

@@ -12,6 +12,12 @@
     "_CFNumberGetValue": {"kind":"function"},
     "_CFRelease": {"kind":"function"},
     "_CFRetain": {"kind":"function"},
+    "_CFRunLoopAddSource": {"kind":"function"},
+    "_CFRunLoopGetCurrent": {"kind":"function"},
+    "_CFRunLoopRemoveSource": {"kind":"function"},
+    "_CFRunLoopRunInMode": {"kind":"function"},
+    "_CFRunLoopSourceCreate": {"kind":"function"},
+    "_CFRunLoopSourceSignal": {"kind":"function"},
     "_CFStringCreateWithBytesNoCopy": {"kind":"function"},
     "_CFStringGetBytes": {"kind":"function"},
     "_CFStringGetCStringPtr": {"kind":"function"},
@@ -27,6 +33,7 @@
     "___CFConstantStringClassReference": {"kind":"object"},
     "_kCFAllocatorDefault": {"kind":"object"},
     "_kCFAllocatorNull": {"kind":"object"},
+    "_kCFRunLoopDefaultMode": {"kind":"object"},
     "_kCFTypeArrayCallBacks": {"kind":"object"}
   }
 }

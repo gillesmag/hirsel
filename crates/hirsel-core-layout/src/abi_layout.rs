@@ -44,6 +44,7 @@ pub const PROCESS_CONFIG_GRANTS: i32 = 24;
 pub const FOREIGN_KIND_BYTES: usize = 24;
 pub const FOREIGN_KIND_RELEASE: u32 = 0;
 pub const FOREIGN_KIND_WAITS: usize = 8;
+pub const FOREIGN_KIND_INTERFACE: usize = 12;
 /// A contained kind's release call (FFI-12); null for a native kind.
 pub const FOREIGN_KIND_CONTAINED: u32 = 16;
 pub const FOREIGN_CALL_BYTES: usize = 40;
@@ -54,6 +55,7 @@ pub const FOREIGN_CALL_NEW: u32 = 24;
 pub const FOREIGN_CALL_RESULT: usize = 32;
 pub const FOREIGN_CALL_WAITS: usize = 33;
 pub const FOREIGN_CALL_RELEASE: usize = 34;
+pub const FOREIGN_CALL_INTERFACE: usize = 36;
 pub const FOREIGN_PARAMETER_BYTES: usize = 16;
 pub const FOREIGN_PARAMETER_DIR: usize = 8;
 pub const FOREIGN_RESULT_F32: u8 = 1;

@@ -16,6 +16,8 @@ pub(super) struct Function<'a> {
     hirsel_symbol: String,
     c_symbol: String,
     header: &'a str,
+    /// One-based index into the reached native interfaces' pin table.
+    interface: u32,
     /// The contained module (FFI-12) whose export `c_symbol` this calls.
     /// Absent from a native function's encoding, which keeps its link key.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,13 +51,21 @@ impl<'a> Function<'a> {
                 });
                 modules.len() - 1
             });
-            if contained.is_none() {
+            let interface = if contained.is_none() {
                 pins.push(leaf.thread() as u8);
-            }
+                if leaf.thread() == hirsel_core_ids::ForeignThread::Any {
+                    0
+                } else {
+                    u32::try_from(pins.len()).expect("foreign interface count fits u32")
+                }
+            } else {
+                0
+            };
             functions.extend(leaf.functions.iter().map(|function| Self {
                 hirsel_symbol: function.identity.symbol(),
                 c_symbol: format!("{}{}", leaf.symbols, function.identity.definition.0.name),
                 header: &function.header,
+                interface,
                 contained,
             }));
         }
@@ -108,7 +118,9 @@ pub(super) fn emit(
             } = argument
             {
                 let id = match route {
-                    Route::Native(thunk) => kind_data(object, index, thunk, parsed.waits)?,
+                    Route::Native(thunk) => {
+                        kind_data(object, index, thunk, parsed.waits, function.interface)?
+                    }
                     Route::Contained(_) => {
                         let id = object
                             .declare_data(
@@ -128,14 +140,22 @@ pub(super) fn emit(
                 release = true;
             }
         }
-        waits |= parsed.waits;
+        waits |= parsed.waits && function.interface == 0;
         entries.push((function, parsed, route, release));
     }
     let mut calls = Vec::with_capacity(entries.len());
     for (index, (function, parsed, route, release)) in entries.into_iter().enumerate() {
         let (descriptor, runtime) = match route {
             Route::Native(thunk) => (
-                descriptor(object, index, &parsed, thunk, release, &kinds)?,
+                descriptor(
+                    object,
+                    index,
+                    &parsed,
+                    thunk,
+                    release,
+                    function.interface,
+                    &kinds,
+                )?,
                 "hirsel_core_foreign_call",
             ),
             Route::Contained(module) => (
@@ -307,9 +327,11 @@ fn kind_data(
     index: usize,
     thunk: FuncId,
     waits: bool,
+    interface: u32,
 ) -> Result<DataId> {
     let mut bytes = vec![0; abi::FOREIGN_KIND_BYTES];
     bytes[abi::FOREIGN_KIND_WAITS] = u8::from(waits);
+    bytes[abi::FOREIGN_KIND_INTERFACE..][..4].copy_from_slice(&interface.to_le_bytes());
     let mut data = DataDescription::new();
     data.define(bytes.into_boxed_slice());
     data.set_align(8);
@@ -324,6 +346,7 @@ fn descriptor(
     parsed: &Abi<'_>,
     thunk: FuncId,
     release: bool,
+    interface: u32,
     kinds: &BTreeMap<&str, DataId>,
 ) -> Result<DataId> {
     let count = parsed.arguments().count();
@@ -338,6 +361,7 @@ fn descriptor(
     };
     bytes[abi::FOREIGN_CALL_WAITS] = u8::from(parsed.waits);
     bytes[abi::FOREIGN_CALL_RELEASE] = u8::from(release);
+    bytes[abi::FOREIGN_CALL_INTERFACE..][..4].copy_from_slice(&interface.to_le_bytes());
     let mut data = DataDescription::new();
     data.define(bytes.into_boxed_slice());
     data.set_align(8);

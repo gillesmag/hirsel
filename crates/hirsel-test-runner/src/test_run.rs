@@ -657,6 +657,11 @@ impl<'product> TestProduct<'product> {
             return false;
         };
         let options = &self.granted(test, options);
+        // Every launch is a child process. Keep a test that uses its child's
+        // initial thread in the process-only partition even with no grant parameter.
+        if self.0.test_reaches_initial_foreign(test, options) {
+            return true;
+        }
         let grants = |kind| options.grant_mask & (1 << hirsel_pkg::grant::kind(kind).unwrap()) != 0;
         entry
             .parameters

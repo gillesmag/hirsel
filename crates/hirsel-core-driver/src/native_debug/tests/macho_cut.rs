@@ -489,3 +489,150 @@ fn macho_llvm_release_parts_cut_link_and_stand_alone() {
     );
     macho_structure(&std::fs::read(&image).unwrap());
 }
+
+/// Split Mach-O arm64 release parts must keep the target machine's
+/// `+reserve-x21` context-register reservation instead of overriding
+/// `target-features` with `-align-cmp-csel-pairs` alone.
+#[test]
+fn macho_llvm_release_parts_preserve_context_register() {
+    use hirsel_core_layout::Target;
+    use hirsel_llvm_lazy::{Lend, Unheld, Unit, emit_program_parts};
+
+    let ir = r#"
+        declare void @hirsel_barrier()
+        define i64 @hirsel_pressure(ptr %p) noinline {
+            %v0 = load volatile i64, ptr %p
+            %p1 = getelementptr i64, ptr %p, i64 1
+            %v1 = load volatile i64, ptr %p1
+            %p2 = getelementptr i64, ptr %p, i64 2
+            %v2 = load volatile i64, ptr %p2
+            %p3 = getelementptr i64, ptr %p, i64 3
+            %v3 = load volatile i64, ptr %p3
+            %p4 = getelementptr i64, ptr %p, i64 4
+            %v4 = load volatile i64, ptr %p4
+            %p5 = getelementptr i64, ptr %p, i64 5
+            %v5 = load volatile i64, ptr %p5
+            %p6 = getelementptr i64, ptr %p, i64 6
+            %v6 = load volatile i64, ptr %p6
+            %p7 = getelementptr i64, ptr %p, i64 7
+            %v7 = load volatile i64, ptr %p7
+            %p8 = getelementptr i64, ptr %p, i64 8
+            %v8 = load volatile i64, ptr %p8
+            %p9 = getelementptr i64, ptr %p, i64 9
+            %v9 = load volatile i64, ptr %p9
+            %p10 = getelementptr i64, ptr %p, i64 10
+            %v10 = load volatile i64, ptr %p10
+            %p11 = getelementptr i64, ptr %p, i64 11
+            %v11 = load volatile i64, ptr %p11
+            call void @hirsel_barrier()
+            %s0 = add i64 %v0, %v1
+            %s1 = add i64 %s0, %v2
+            %s2 = add i64 %s1, %v3
+            %s3 = add i64 %s2, %v4
+            %s4 = add i64 %s3, %v5
+            %s5 = add i64 %s4, %v6
+            %s6 = add i64 %s5, %v7
+            %s7 = add i64 %s6, %v8
+            %s8 = add i64 %s7, %v9
+            %s9 = add i64 %s8, %v10
+            %s10 = add i64 %s9, %v11
+            ret i64 %s10
+        }
+        define i64 @hirsel_entry(ptr %p) {
+            %r = call i64 @hirsel_pressure(ptr %p)
+            ret i64 %r
+        }
+    "#;
+
+    let exports = vec!["hirsel_pressure".to_owned(), "hirsel_entry".to_owned()];
+    let direct = emit_program_parts(
+        &[Unit::Text(ir)],
+        &exports,
+        Target::Aarch64Darwin,
+        0,
+        &mut Unheld,
+        Lend::None,
+    )
+    .unwrap();
+    let [whole] = direct.objects.as_slice() else {
+        panic!("no jobs generates one object");
+    };
+    let direct_parts: Vec<_> = direct
+        .parts
+        .iter()
+        .map(|p| (p.name.as_str(), ContentHash::of_bytes(p.name.as_bytes())))
+        .collect();
+    let direct_cut =
+        hirsel_llvm_lazy::core::split_native_object(whole, &direct_parts, true, None).unwrap();
+    let direct_pressure = direct_parts
+        .iter()
+        .zip(direct_cut)
+        .find_map(|((name, _), part)| (*name == "hirsel_pressure").then_some(part.bytes))
+        .unwrap();
+
+    let lent = emit_program_parts(
+        &[Unit::Text(ir)],
+        &exports,
+        Target::Aarch64Darwin,
+        2,
+        &mut Unheld,
+        Lend::Lend {
+            limit: 0,
+            namespace: hirsel_llvm_lazy::LENT_NAMESPACE,
+        },
+    )
+    .unwrap();
+    let codes: Vec<&[u8]> = lent.deferred.iter().map(|p| p.code.as_slice()).collect();
+    let deferred_objects =
+        hirsel_llvm_lazy::generate_parts(&codes, Target::Aarch64Darwin, 2).unwrap();
+    let deferred_pressure = lent
+        .deferred
+        .iter()
+        .zip(deferred_objects)
+        .find_map(|(part, object)| {
+            (part.name == "hirsel_pressure").then(|| {
+                let key = ContentHash::of_bytes(part.name.as_bytes());
+                let cut = hirsel_llvm_lazy::core::split_native_object(
+                    &object,
+                    &[(&part.name, key)],
+                    true,
+                    None,
+                )
+                .unwrap();
+                let [cut] = <[_; 1]>::try_from(cut).ok().unwrap();
+                cut.bytes
+            })
+        })
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    for (label, bytes) in [("direct", direct_pressure), ("deferred", deferred_pressure)] {
+        let obj = dir.path().join(format!("{label}.o"));
+        std::fs::write(&obj, &bytes).unwrap();
+        let output = std::process::Command::new(bin().join("llvm-objdump"))
+            .args(["-d", obj.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{label}: llvm-objdump failed");
+        let asm = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            asm.contains("_hirsel_pressure"),
+            "{label}: missing symbol in disassembly:\n{asm}"
+        );
+        // AArch64 frame lowering may still pair x21 with x22 in a stack-aligned
+        // `stp`/`ldp` CSR pair, so check that no instruction allocates x21/w21
+        // outside prologue/epilogue stack save/restore pairs.
+        let bad: Vec<_> = asm
+            .lines()
+            .filter(|line| {
+                (line.contains("x21") || line.contains("w21"))
+                    && !((line.contains("\tstp\t") || line.contains("\tldp\t"))
+                        && line.contains("[sp"))
+            })
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{label}: reserved context register x21 was allocated in split Mach-O part:\n{asm}"
+        );
+    }
+}

@@ -1,0 +1,217 @@
+resource type InitialBox: send {
+    f: Foreign[laws.Initial],
+    handle: foreign.Ptr[laws.InitialHandle]
+} drop(box) {}
+
+resource type OwnBox: send {
+    f: Foreign[laws.Own],
+    handle: foreign.Ptr[laws.OwnHandle]
+} drop(box) {}
+
+fn make_initial(f: Foreign[laws.Initial], number: u8) -> foreign.Ptr[laws.InitialHandle] waits {
+    match initial.make(f, number) {
+        Some(handle) => handle,
+        None => fail("missing Initial handle"),
+    }
+}
+
+fn make_own(f: Foreign[laws.Own], number: u8) -> foreign.Ptr[laws.OwnHandle] waits {
+    match own.make(f, number) {
+        Some(handle) => handle,
+        None => fail("missing Own handle"),
+    }
+}
+
+fn box_initial(f: Foreign[laws.Initial], handle: foreign.Ptr[laws.InitialHandle]) -> InitialBox {
+    match InitialBox(f: f, handle: handle) {
+        Ok(take box) => take box,
+        Error(_) => fail("no room for Initial handle"),
+    }
+}
+
+fn box_own(f: Foreign[laws.Own], handle: foreign.Ptr[laws.OwnHandle]) -> OwnBox {
+    match OwnBox(f: f, handle: handle) {
+        Ok(take box) => take box,
+        Error(_) => fail("no room for Own handle"),
+    }
+}
+
+fn initial_child(take f: Foreign[laws.Initial]) -> u64 waits {
+    initial.thread(f)
+}
+
+fn own_child(take f: Foreign[laws.Own]) -> u64 waits {
+    own.thread(f)
+}
+
+@test
+pub fn one_thread_for_every_entry(f: Foreign[laws.Initial], other: Foreign[laws.Own],
+    tasks: Tasks) -> Result[(), ()] waits {
+    let second_unit = result.unwrap(task.spawn_unit(tasks, bytes 65536, f, initial_child))
+    let own_unit = result.unwrap(task.spawn_unit(tasks, bytes 65536, other, own_child))
+    assert(initial.thread(f) == 17 && own.thread(other) == 17)
+    assert(result.unwrap(task.join(take second_unit)) == 17)
+    assert(result.unwrap(task.join(take own_unit)) == 17)
+    let initial_finalized = box_initial(f, make_initial(f, 1))
+    let own_finalized = box_own(other, make_own(other, 1))
+    let _ = take initial_finalized
+    let _ = take own_finalized
+    assert(initial.release(f, make_initial(f, 2)) == 0)
+    assert(own.release(other, make_own(other, 2)) == 0)
+    let _ = initial.make(f, 3)
+    let _ = own.make(other, 3)
+    Ok(())
+}
+
+@test
+fn test_run_initial(f: Foreign[laws.Initial], other: Foreign[laws.Own], tasks: Tasks) -> Result[(),
+    ()] waits {
+    one_thread_for_every_entry(f, other, tasks)
+}
+
+@test
+fn test_run_other() -> Result[(), ()] {
+    Ok(())
+}
+
+fn read_fd(pair: u64) -> i32 {
+    int.narrow(pair & 4294967295u64)
+}
+
+fn write_fd(pair: u64) -> i32 {
+    int.narrow(pair >> 32)
+}
+
+fn release_initial(take args: (Foreign[laws.Gate], u64, u64)) -> i32 waits {
+    let (f, ready, release) = take args
+    assert(gate.read(f, read_fd(ready)) == 49)
+    let mut computed = 0u8
+    for i in 0u8 .. 10u8 {
+        computed = computed + i
+    }
+    gate.write(f, write_fd(release), computed)
+}
+
+@test
+fn held_initial_thread_holds_no_worker(f: Foreign[laws.Initial], g: Foreign[laws.Gate],
+    tasks: Tasks) -> Result[(), ()] waits {
+    let ready = gate.pipe(g)
+    let release = gate.pipe(g)
+    let other = result.unwrap(
+        task.spawn_unit(tasks, bytes 65536, (g, ready, release), release_initial))
+    assert(initial.hold(f, write_fd(ready), read_fd(release)) == 45)
+    assert(result.unwrap(task.join(take other)) == 0)
+    Ok(())
+}
+
+fn hold_shared(take g: Foreign[laws.Gate]) -> i32 waits {
+    gate.shared_hold(g)
+}
+
+fn hold_initial(take args: (Foreign[laws.Initial], u64, u64)) -> i32 waits {
+    let (f, ready, release) = take args
+    initial.hold(f, write_fd(ready), read_fd(release))
+}
+
+@test
+fn lanes_are_outside_the_shared_pool(f: Foreign[laws.Initial], g: Foreign[laws.Gate],
+    tasks: Tasks) -> Result[(), ()] waits {
+    assert(gate.shared_start(g) == 0)
+    let shared1 = task.spawn(tasks, bytes 65536, g, hold_shared)
+    let shared2 = task.spawn(tasks, bytes 65536, g, hold_shared)
+    let shared3 = task.spawn(tasks, bytes 65536, g, hold_shared)
+    let shared4 = task.spawn(tasks, bytes 65536, g, hold_shared)
+    let ready = gate.pipe(g)
+    let release = gate.pipe(g)
+    while gate.shared_held(g) != 4 {
+        assert(initial.empty(f) == 0)
+    }
+    assert(initial.thread(f) == 17)
+    for _ in 0u64 .. 4u64 {
+        assert(gate.shared_open(g) == 0)
+    }
+    assert(result.unwrap(task.join(take shared1)) == 29)
+    assert(result.unwrap(task.join(take shared2)) == 29)
+    assert(result.unwrap(task.join(take shared3)) == 29)
+    assert(result.unwrap(task.join(take shared4)) == 29)
+    let lane = task.spawn(tasks, bytes 65536, (f, ready, release), hold_initial)
+    assert(gate.read(g, read_fd(ready)) == 49)
+    assert(gate.shared_ping(g) == 35)
+    assert(gate.write(g, write_fd(release), 31) == 0)
+    assert(result.unwrap(task.join(take lane)) == 31)
+    Ok(())
+}
+
+fn tick(take args: (Foreign[laws.Initial], u8, Sender[()])) -> u64 waits {
+    let (f, marker, ready) = take args
+    result.unwrap(channel.send(ready, ()))
+    initial.tick(f, marker)
+}
+
+fn use_cancelled(take args: (InitialBox, Sender[()])) -> i32 waits {
+    let (take box, ready) = take args
+    let InitialBox(f: f, handle: handle) = take box
+    result.unwrap(channel.send(ready, ()))
+    initial.use_handle(f, handle)
+}
+
+fn competing_use(take box: InitialBox) -> i32 waits {
+    let InitialBox(f: f, handle: handle) = take box
+    initial.use_handle(f, handle)
+}
+
+@test
+fn queue_order_and_cancellation(f: Foreign[laws.Initial], g: Foreign[laws.Gate], tasks: Tasks) ->
+    Result[(), ()] waits {
+    let ready = gate.pipe(g)
+    let release = gate.pipe(g)
+    let (submitting, submitted): (Sender[()], Receiver[()]) = channel.new(4)
+    let handle = make_initial(f, 3)
+    let box = box_initial(f, handle)
+    let held = task.spawn(tasks, bytes 65536, (f, ready, release), hold_initial)
+    assert(gate.read(g, read_fd(ready)) == 49)
+    let mut cancelled = task.spawn(tasks, bytes 65536, (take box, channel.sender(submitting)),
+        use_cancelled)
+    result.unwrap(channel.receive(submitted))
+    let a = task.spawn(tasks, bytes 65536, (f, 1u8, channel.sender(submitting)), tick)
+    result.unwrap(channel.receive(submitted))
+    let b = task.spawn(tasks, bytes 65536, (f, 2u8, channel.sender(submitting)), tick)
+    result.unwrap(channel.receive(submitted))
+    let c = task.spawn(tasks, bytes 65536, (f, 3u8, take submitting), tick)
+    result.unwrap(channel.receive(submitted))
+    let probe = box_initial(f, handle)
+    let competing = task.spawn(tasks, bytes 65536, take probe, competing_use)
+    match task.join(take competing) {
+        Error(Failed(take causes)) => {
+            let mut observed = false
+            for cause in causes {
+                match cause.kind {
+                    Fail(message) => {
+                        assert(!observed && message == "foreign handle in use")
+                        observed = true
+                    },
+                    _ => return Error(()),
+                }
+            }
+            assert(observed)
+        },
+        _ => return Error(()),
+    }
+    task.cancel(mut cancelled)
+    match task.join(take cancelled) {
+        Error(Cancelled(_)) => {},
+        _ => return Error(()),
+    }
+    assert(gate.write(g, write_fd(release), 31) == 0)
+    assert(result.unwrap(task.join(take held)) == 31)
+    assert(result.unwrap(task.join(take a)) == 1)
+    assert(result.unwrap(task.join(take b)) == 12)
+    assert(result.unwrap(task.join(take c)) == 123)
+    Ok(())
+}
+
+@test
+fn pump_uses_initial_callback(f: Foreign[laws.Initial]) -> Result[(), ()] waits {
+    assert(initial.pump(f) == 1)
+    Ok(())
+}

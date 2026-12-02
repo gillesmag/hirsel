@@ -211,6 +211,8 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
     revision: *const [u8; 32],
     place: u64,
     foreign_waits: u64,
+    foreign_pins: *const u8,
+    foreign_pins_len: usize,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: hirsel_rt_kernel::process::Entry,
 ) -> HirselStatus {
@@ -225,6 +227,11 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
             revision: Some(*revision),
             place: place != 0,
             foreign_waits: foreign_waits != 0,
+            foreign_pins: if foreign_pins_len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(foreign_pins, foreign_pins_len)
+            },
             sources,
             entry,
             probe_dir: None,

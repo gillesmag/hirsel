@@ -15,6 +15,9 @@ pub mod grants;
 mod launch_options;
 pub use crate::stop_signals::StopRequest;
 pub use grants::{ExecutionGrants, ExecutionRefusal, ExecutionScope, ServingScope};
+#[path = "entry_foreign.rs"]
+mod foreign;
+pub use foreign::{hirsel_core_os_run_foreign_with_sources, hirsel_core_os_run_foreign_with_units};
 #[path = "entry_scope.rs"]
 mod scope;
 pub(crate) use scope::Scope;
@@ -157,8 +160,6 @@ pub use launch_options::ServingStartup;
 unsafe extern "C" {
     /// The runtime's run of a Config and its entry.
     fn hirsel_core_run(config: *const Config, entry: Entry) -> u8;
-    /// [`hirsel_core_run`] with a checked foreign interface.
-    fn hirsel_core_run_with_foreign(config: *const Config, entry: Entry, waits: bool) -> u8;
 }
 
 /// A test process's replacement for an OS launch's `hirsel_core_run`.
@@ -280,6 +281,21 @@ unsafe fn bytes<'a>(view: View) -> &'a [u8] {
     }
 }
 pub use launch_options::prepare_hex;
+
+unsafe fn input_views(input: &OsConfig) -> &[View] {
+    if input.args_len == 0 {
+        return &[];
+    }
+    // SAFETY: the OS launch supplies the table's declared extent.
+    unsafe { std::slice::from_raw_parts(input.args, input.args_len) }
+}
+
+unsafe fn arguments(views: &[View]) -> impl ExactSizeIterator<Item = &[u8]> + Clone {
+    views.iter().map(|view| {
+        // SAFETY: the OS launch pins the bytes of every declared view.
+        unsafe { bytes(*view) }
+    })
+}
 
 impl OsProcess {
     #[cfg(feature = "record")]
@@ -780,58 +796,6 @@ pub unsafe extern "C" fn hirsel_core_os_run_with_units(
     }
 }
 
-/// The sourced OS entry for a foreign-reaching program.
-///
-/// # Safety
-/// As hirsel_core_os_run_with_sources. The checked reach determines whether
-/// any of its foreign calls, releases included, require helpers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_sources(
-    input: *const OsConfig,
-    parameter_names: *const View,
-    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: hirsel_rt_kernel::process::Entry,
-    waits: bool,
-) -> u8 {
-    // SAFETY: the caller pins configuration and sources for the OS entry.
-    unsafe {
-        run_os_with_sources::<false>(
-            input,
-            parameter_names,
-            sources,
-            entry,
-            native_metadata,
-            |config, entry| hirsel_core_run_with_foreign(config, entry, waits),
-        )
-    }
-}
-
-/// The sourced OS entry for a program that reaches foreign code and can spawn
-/// a helper unit.
-///
-/// # Safety
-/// As hirsel_core_os_run_foreign_with_sources.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_os_run_foreign_with_units(
-    input: *const OsConfig,
-    parameter_names: *const View,
-    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
-    entry: hirsel_rt_kernel::process::Entry,
-    waits: bool,
-) -> u8 {
-    // SAFETY: the caller pins configuration and sources for the OS entry.
-    unsafe {
-        run_os_with_sources::<true>(
-            input,
-            parameter_names,
-            sources,
-            entry,
-            native_metadata,
-            |config, entry| hirsel_core_run_with_foreign(config, entry, waits),
-        )
-    }
-}
-
 pub fn native_metadata(target: &str, n_place: u64, describe: bool) -> Metadata {
     if let Some(memory) = hirsel_rt_kernel::units::memory() {
         memory.native_metadata(target, n_place, describe)
@@ -907,12 +871,35 @@ unsafe fn run_os_with_sources<const UNITS: bool>(
 
 // Both root launch modes share one instantiation of OS process setup.
 #[inline(never)]
-unsafe fn run_sourced(
-    input: &OsConfig,
+unsafe fn run_sourced<'a>(
+    input: &'a OsConfig,
     parameter_names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: hirsel_rt_kernel::process::Entry,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
+    run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
+) -> u8 {
+    // SAFETY: the launch pins the operation and diagnostic tables.
+    unsafe {
+        run_sourced_with_options(
+            input,
+            parameter_names,
+            sources,
+            entry,
+            launch_metadata,
+            |views| launch_options::parse(arguments(views), input),
+            run,
+        )
+    }
+}
+
+unsafe fn run_sourced_with_options<'a>(
+    input: &'a OsConfig,
+    parameter_names: *const View,
+    sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
+    entry: hirsel_rt_kernel::process::Entry,
+    launch_metadata: fn(&str, u64, bool) -> Metadata,
+    options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
     run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
 ) -> u8 {
     // SAFETY: the launch pins the operation, name and source tables.
@@ -925,6 +912,7 @@ unsafe fn run_sourced(
             entry,
             |os, handle| (operations.unwrap().probe)(os, handle),
             launch_metadata,
+            options,
             run,
         )
     }
@@ -938,29 +926,32 @@ pub unsafe fn run_with_probe(
 ) -> u8 {
     // SAFETY: original entry supplies no source table.
     unsafe {
+        let input = &input.with_default_operations();
         run_with_sources_and_probe(
-            &input.with_default_operations(),
+            input,
             names,
             std::ptr::null(),
             entry,
             probe,
             hirsel_rt_kernel::host::native_metadata,
+            |views| launch_options::parse(arguments(views), input),
             |config, entry| launch(config, entry),
         )
     }
 }
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
-unsafe fn run_with_sources_and_probe(
-    input: &OsConfig,
+unsafe fn run_with_sources_and_probe<'a>(
+    input: &'a OsConfig,
     names: *const View,
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     entry: hirsel_rt_kernel::process::Entry,
     probe: impl FnOnce(&OsProvider, u64) -> io::Result<()>,
     launch_metadata: fn(&str, u64, bool) -> Metadata,
+    options: impl FnOnce(&'a [View]) -> Result<launch_options::LaunchOptions<'a>, StartupError>,
     run: impl FnOnce(&Config, hirsel_rt_kernel::process::Entry) -> u8,
 ) -> u8 {
     // SAFETY: input tables are borrowed from the OS entry's configuration.
-    match unsafe { OsProcess::new(input, probe, launch_metadata) } {
+    match unsafe { OsProcess::new_with_options(input, probe, launch_metadata, options) } {
         Ok(mut process) => {
             // SAFETY: table is borrowed until this call completes reporting.
             unsafe { crate::abi_sites::hirsel_core_os_process_set_sources(&mut *process, sources) };

@@ -183,7 +183,7 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
     }
 
     use hirsel_core_ids::{foreign_settings::ForeignSettings, launch::Metadata};
-    use hirsel_rt_kernel::foreign::helpers::Helpers;
+    use hirsel_rt_kernel::foreign::Plan;
     use hirsel_rt_kernel::host::envelope::HostEnvelope;
     let policy = ForeignSettings {
         helper_width: 1,
@@ -213,7 +213,9 @@ fn foreign_helper_parks_the_issuer_and_delivers_its_writes() {
         ),
     ] {
         assert!(
-            Helpers::reservation(policy, host)
+            Plan::new(true, &[], policy)
+                .unwrap()
+                .reservation(host)
                 .unwrap_err()
                 .to_string()
                 .contains(key)
@@ -299,6 +301,7 @@ fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order
     static KIND: Kind = Kind {
         release,
         waits: true,
+        interface: 0,
         contained: ptr::null(),
     };
 
@@ -336,6 +339,7 @@ fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order
             waits: false,
             release: false,
             result_tag: 0,
+            interface: 0,
         };
         let closer = Call {
             thunk: release,
@@ -345,6 +349,7 @@ fn foreign_handles_retire_ordinals_and_release_remaining_owners_in_reverse_order
             waits: true,
             release: true,
             result_tag: 0,
+            interface: 0,
         };
         let mut word = 0;
         let cell_address = |i: usize| (&raw const CELLS[i]).expose_provenance() as u64;

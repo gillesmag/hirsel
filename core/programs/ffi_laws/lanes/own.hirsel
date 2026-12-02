@@ -1,0 +1,5 @@
+pub fn thread(f: Foreign[laws.Own]) -> u64 waits
+
+pub fn make(f: Foreign[laws.Own], number: u8) -> Option[foreign.Ptr[laws.OwnHandle]] waits
+
+pub fn release(f: Foreign[laws.Own], take handle: foreign.Ptr[laws.OwnHandle]) -> i32 waits

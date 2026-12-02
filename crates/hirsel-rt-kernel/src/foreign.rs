@@ -1,6 +1,8 @@
 //! Foreign-call descriptors pinned by a native execution, and the common
 //! native boundary for the C thunks emitted by the linker.
+use crate::host::envelope::HostEnvelope;
 use crate::{Context, cause, provider::Outcome, tasks};
+use hirsel_core_ids::{ForeignThread, foreign_settings::ForeignSettings};
 use hirsel_core_layout::abi_layout::{
     self, FOREIGN_RESULT_F32 as RESULT_F32, FOREIGN_RESULT_F64 as RESULT_F64,
 };
@@ -21,6 +23,7 @@ pub type Thunk = unsafe extern "C" fn(*mut u64) -> u64;
 pub struct Kind {
     pub release: Thunk,
     pub waits: bool,
+    pub interface: u32,
     /// A contained kind's release call (FFI-12). Its `release` thunk is
     /// never entered, and the run's end releases none of its handles.
     pub contained: *const contained::Call,
@@ -55,27 +58,183 @@ pub const RELEASE_WAIT_OP: u8 = u8::MAX - 1;
 /// Foreign execution resources owned by one native run.
 pub struct Run {
     pub handles: handles::Handles,
-    pub helpers: Option<helpers::Helpers>,
+    helpers: Option<helpers::Helpers>,
+    lanes: Vec<Option<helpers::Helpers>>,
+    initial: Option<usize>,
+    pub(crate) stop: fn(&Self, Option<&crate::run_stop::Execution>),
     /// The contained provider's fiber stack bytes and its engine, made on the
     /// run's first contained call. A host without that provider leaves it empty.
     pub wasm_stack: usize,
     pub engine: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-impl Run {
-    pub fn new(
-        waits: bool,
-        settings: hirsel_core_ids::foreign_settings::ForeignSettings,
-    ) -> std::io::Result<Self> {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reservation {
+    pub(crate) threads: usize,
+    pub(crate) stack_bytes: usize,
+}
+
+/// Reached interfaces and the host policy for one native execution.
+pub struct Plan<'a> {
+    pins: &'a [u8],
+    width: usize,
+    stack: usize,
+    wasm_stack: usize,
+    initial: Option<usize>,
+    pub pinned: usize,
+}
+
+impl<'a> Plan<'a> {
+    pub fn new(waits: bool, pins: &'a [u8], settings: ForeignSettings) -> std::io::Result<Self> {
         let settings = settings.check().map_err(std::io::Error::other)?;
+        let tag = ForeignThread::Initial as u8;
+        let initial = pins.iter().position(|pin| *pin == tag);
+        if initial.is_some() {
+            let here = 0u8;
+            let room = crate::host::sys::stack_bounds()
+                .and_then(|(bottom, _)| std::ptr::from_ref(&here).addr().checked_sub(bottom));
+            if !crate::host::sys::is_initial_thread() || room.is_none_or(|room| room < 2 << 20) {
+                return Err(std::io::Error::other(
+                    "initial thread or its native stack unavailable",
+                ));
+            }
+        }
         Ok(Self {
-            handles: handles::Handles::default(),
-            helpers: waits
-                .then(|| helpers::Helpers::start(settings))
-                .transpose()?,
-            engine: Default::default(),
+            pins,
+            width: if waits {
+                settings.helper_width as usize
+            } else {
+                0
+            },
+            stack: settings.helper_stack as usize,
             wasm_stack: settings.wasm_stack as usize,
+            initial,
+            pinned: pins
+                .iter()
+                .filter(|pin| **pin != ForeignThread::Any as u8)
+                .count(),
         })
+    }
+
+    pub fn claims_initial(&self) -> bool {
+        self.initial.is_some()
+    }
+
+    pub fn reservation(&self, host: HostEnvelope) -> std::io::Result<Reservation> {
+        use std::io::Error;
+        let threads = self
+            .width
+            .checked_add(self.pinned - usize::from(self.claims_initial()))
+            .ok_or_else(|| Error::other("host.foreign.helper_width plus owned lanes overflows"))?;
+        if threads == 0 {
+            return Ok(Reservation::default());
+        }
+        if host.thread_limit.is_some_and(|limit| threads > limit) {
+            return Err(Error::other(format!(
+                "host.foreign.helper_width and owned lanes need {threads} thread slots"
+            )));
+        }
+        let page = host.page_bytes;
+        let stack_bytes = self
+            .stack
+            .checked_next_multiple_of(page)
+            .and_then(|bytes| bytes.checked_add(page))
+            .and_then(|guarded| guarded.checked_mul(threads))
+            .ok_or_else(|| Error::other("host.foreign.helper_stack plus guards overflows"))?;
+        if [host.memory_limit, host.address_space_limit]
+            .into_iter()
+            .flatten()
+            .any(|limit| stack_bytes as u64 > limit)
+        {
+            return Err(Error::other(format!(
+                "host.foreign.helper_stack: {threads} stacks and their guards require {stack_bytes} bytes"
+            )));
+        }
+        Ok(Reservation {
+            threads,
+            stack_bytes,
+        })
+    }
+
+    pub fn start(&self) -> std::io::Result<Run> {
+        if self.width != 0 || self.pinned != 0 {
+            self.reservation(HostEnvelope::observe()?)?;
+        }
+        self.start_reserved()
+    }
+
+    pub(crate) fn start_reserved(&self) -> std::io::Result<Run> {
+        let mut lanes = Vec::new();
+        lanes
+            .try_reserve_exact(self.pins.len())
+            .map_err(std::io::Error::other)?;
+        for &pin in self.pins {
+            let pin = ForeignThread::from_byte(pin).expect("checked foreign thread pin");
+            let lane = (pin != ForeignThread::Any)
+                .then(|| helpers::Helpers::start(1, self.stack, pin == ForeignThread::Initial))
+                .transpose()?;
+            lanes.push(lane);
+        }
+        Ok(Run {
+            handles: handles::Handles::default(),
+            helpers: (self.width != 0)
+                .then(|| helpers::Helpers::start(self.width, self.stack, false))
+                .transpose()?,
+            lanes,
+            initial: self.initial,
+            stop: Run::stop,
+            engine: Default::default(),
+            wasm_stack: self.wasm_stack,
+        })
+    }
+}
+
+impl Run {
+    fn pool(&self, interface: u32) -> &helpers::Helpers {
+        match interface {
+            0 => self.helpers.as_ref(),
+            index => self.lanes[index as usize - 1].as_ref(),
+        }
+        .expect("a reached waits call has its helper pool or lane")
+    }
+
+    fn initial(&self) -> Option<&helpers::Helpers> {
+        self.initial.and_then(|index| self.lanes[index].as_ref())
+    }
+
+    pub(crate) fn serve_initial(&self) {
+        if let Some(lane) = self.initial() {
+            lane.serve_initial();
+        }
+    }
+
+    pub(crate) fn close_initial(&self) {
+        if let Some(lane) = self.initial() {
+            lane.close();
+        }
+    }
+
+    pub fn close_lanes(&self) {
+        for lane in self.lanes.iter().flatten() {
+            lane.close();
+        }
+    }
+
+    fn stop(&self, execution: Option<&crate::run_stop::Execution>) {
+        if let Some(stop) = execution.and_then(crate::run_stop::Execution::stop)
+            && !crate::run_stop::is_contained()
+        {
+            self.close_lanes();
+            crate::process::uncontained_stop(stop);
+        }
+        // Embedded teardown keeps issued native operands alive until C returns.
+        let pools = self.helpers.iter().chain(self.lanes.iter().flatten());
+        for pool in pools.clone() {
+            pool.close();
+        }
+        for pool in pools {
+            pool.wait_running();
+        }
     }
 }
 
@@ -177,7 +336,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_wait(
             return 1;
         }
         let run = &*(*context).foreign.cast::<Run>();
-        let outcome = run.helpers.as_ref().unwrap().call(
+        let outcome = run.pool(0).call(
             context,
             Invocation {
                 thunk,
@@ -206,6 +365,7 @@ pub struct Call {
     pub result_tag: u8,
     pub waits: bool,
     pub release: bool,
+    pub interface: u32,
 }
 
 const _: () = {
@@ -214,6 +374,7 @@ const _: () = {
     assert!(size_of::<Kind>() == FOREIGN_KIND_BYTES);
     assert!(offset_of!(Kind, release) == FOREIGN_KIND_RELEASE as usize);
     assert!(offset_of!(Kind, waits) == FOREIGN_KIND_WAITS);
+    assert!(offset_of!(Kind, interface) == FOREIGN_KIND_INTERFACE);
     assert!(offset_of!(Kind, contained) == FOREIGN_KIND_CONTAINED as usize);
     assert!(size_of::<Call>() == FOREIGN_CALL_BYTES);
     assert!(offset_of!(Call, thunk) == FOREIGN_CALL_THUNK as usize);
@@ -223,6 +384,7 @@ const _: () = {
     assert!(offset_of!(Call, result_tag) == FOREIGN_CALL_RESULT);
     assert!(offset_of!(Call, waits) == FOREIGN_CALL_WAITS);
     assert!(offset_of!(Call, release) == FOREIGN_CALL_RELEASE);
+    assert!(offset_of!(Call, interface) == FOREIGN_CALL_INTERFACE);
 };
 
 impl Run {
@@ -243,7 +405,7 @@ impl Run {
             };
             // SAFETY: the removed table row transfers its release obligation
             // to us, and the call cannot outlive these two argument words.
-            unsafe { self.perform(context, call, kind.waits, false, 0) };
+            unsafe { self.perform(context, call, (kind.interface, kind.waits), false, 0) };
         }
     }
 
@@ -253,17 +415,14 @@ impl Run {
         &self,
         context: *mut Context,
         call: Invocation,
-        waits: bool,
+        (interface, waits): (u32, bool),
         cancellable: bool,
         site: u64,
     ) -> Outcome {
         // SAFETY: perform transfers the unique issued call to the chosen stack.
         unsafe {
-            if waits {
-                self.helpers
-                    .as_ref()
-                    .unwrap()
-                    .call(context, call, cancellable, site)
+            if waits || interface != 0 {
+                self.pool(interface).call(context, call, cancellable, site)
             } else {
                 tasks::on_host_stack(
                     true,
@@ -317,7 +476,7 @@ impl Run {
                         handles: Some(handles),
                         result_tag: 0,
                     },
-                    kind.waits,
+                    (kind.interface, kind.waits),
                     false,
                     0,
                 );
@@ -427,7 +586,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_call(
     unsafe {
         crate::process::deny_describe_capability(context);
         let call = &*call;
-        let cancellable = call.waits && !call.release;
+        let cancellable = (call.waits || call.interface != 0) && !call.release;
         if cancellable && tasks::check_cancel(context, site) != 0 {
             return 1;
         }
@@ -451,7 +610,13 @@ pub unsafe extern "C" fn hirsel_core_foreign_call(
             result_tag: call.result_tag,
             handles: Some(handles),
         };
-        let outcome = run.perform(context, invocation, call.waits, cancellable, site);
+        let outcome = run.perform(
+            context,
+            invocation,
+            (call.interface, call.waits),
+            cancellable,
+            site,
+        );
         if outcome.status == 0 {
             result.write(outcome.value);
         } else if outcome.status != 1 {

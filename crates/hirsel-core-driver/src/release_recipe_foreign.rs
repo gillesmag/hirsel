@@ -63,6 +63,23 @@ pub(super) struct ForeignRelease {
 }
 
 impl CheckProduct {
+    /// Whether a checked test can reach an interface that owns the initial thread.
+    pub fn test_reaches_initial_foreign(&self, test: &DefPath, options: &NativeOptions) -> bool {
+        let initial = self
+            .foreign_inputs
+            .values()
+            .flat_map(|modules| modules.values())
+            .any(|capture| capture.thread() == hirsel_core_ids::ForeignThread::Initial);
+        initial
+            && self.reachable_recipe(test, options).is_ok_and(|reached| {
+                reached.foreign_functions().any(|function| {
+                    self.foreign_capture(function).is_ok_and(|(_, capture)| {
+                        capture.thread() == hirsel_core_ids::ForeignThread::Initial
+                    })
+                })
+            })
+    }
+
     pub(super) fn release_foreign(
         &self,
         entry: &DefPath,

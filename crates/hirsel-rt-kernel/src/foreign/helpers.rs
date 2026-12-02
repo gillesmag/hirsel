@@ -15,9 +15,6 @@ use std::{
     thread::JoinHandle,
 };
 
-use crate::host::envelope::HostEnvelope;
-use hirsel_core_ids::foreign_settings::ForeignSettings;
-
 pub struct Helpers {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
@@ -68,35 +65,7 @@ struct Call {
 }
 
 impl Helpers {
-    pub fn reservation(
-        settings: ForeignSettings,
-        host: HostEnvelope,
-    ) -> io::Result<(usize, usize)> {
-        let width = usize::try_from(settings.helper_width).map_err(io::Error::other)?;
-        let stack = usize::try_from(settings.helper_stack).map_err(io::Error::other)?;
-        let page = host.page_bytes;
-        let total = stack.checked_next_multiple_of(page).and_then(|bytes| bytes.checked_add(page))
-            .and_then(|guarded| guarded.checked_mul(width))
-            .ok_or_else(|| io::Error::other("host.foreign.helper_width times page-rounded host.foreign.helper_stack plus guards overflows"))?;
-        if host.thread_limit.is_some_and(|limit| width > limit) {
-            return Err(io::Error::other(format!(
-                "host.foreign.helper_width: {width} exceeds available thread slots"
-            )));
-        }
-        if [host.memory_limit, host.address_space_limit]
-            .into_iter()
-            .flatten()
-            .any(|n| total as u64 > n)
-        {
-            return Err(io::Error::other(format!(
-                "host.foreign.helper_stack: {width} stacks of {stack} bytes, page-rounded with {page}-byte guards, require {total} bytes"
-            )));
-        }
-        Ok((width, stack))
-    }
-
-    pub fn start(settings: ForeignSettings) -> io::Result<Self> {
-        let (width, stack) = Self::reservation(settings, HostEnvelope::observe()?)?;
+    pub(super) fn start(width: usize, stack: usize, initial: bool) -> io::Result<Self> {
         let mut state = State::default();
         state
             .slots
@@ -110,11 +79,12 @@ impl Helpers {
             }),
             workers: Vec::new(),
         };
+        let workers = if initial { 0 } else { width };
         helpers
             .workers
-            .try_reserve_exact(width)
+            .try_reserve_exact(workers)
             .map_err(io::Error::other)?;
-        for _ in 0..width {
+        for _ in 0..workers {
             let shared = helpers.shared.clone();
             let worker = std::thread::Builder::new()
                 .name("hirsel-foreign".into())
@@ -126,6 +96,26 @@ impl Helpers {
             helpers.workers.push(worker);
         }
         Ok(helpers)
+    }
+
+    pub(super) fn serve_initial(&self) {
+        self.shared.run();
+    }
+
+    pub(super) fn close(&self) {
+        self.shared.state.lock().unwrap().closing = true;
+        self.shared.work.notify_all();
+    }
+
+    pub(super) fn wait_running(&self) {
+        drop(
+            self.shared
+                .work
+                .wait_while(self.shared.state.lock().unwrap(), |state| {
+                    state.slots.iter().any(|slot| matches!(slot, Slot::Running))
+                })
+                .unwrap(),
+        );
     }
 
     /// # Safety
@@ -199,8 +189,7 @@ impl Helpers {
 
 impl Drop for Helpers {
     fn drop(&mut self) {
-        self.shared.state.lock().unwrap().closing = true;
-        self.shared.work.notify_all();
+        self.close();
         for worker in self.workers.drain(..) {
             worker.join().unwrap();
         }
@@ -317,7 +306,12 @@ impl Shared {
                 (*link.0).outcome = Some(outcome);
                 let outside = (*link.0).outside.take().unwrap();
                 outside.ready((*link.0).token);
-                state.wake_first();
+                if !state.closing {
+                    state.wake_first();
+                }
+            }
+            if state.closing {
+                self.work.notify_all();
             }
         }
     }

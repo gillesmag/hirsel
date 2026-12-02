@@ -1,0 +1,17 @@
+pub fn main(g: Foreign[laws.Gate]) -> Result[(), Exit] waits {
+    let _ = gate.fault(g)
+    Error(Exit(status: 1))
+}
+
+pub fn empty_calls(f: Foreign[laws.Initial], o: Stdout, clock: Clock) -> Result[(), Exit] waits {
+    for _ in 0u64 .. 10000u64 {
+        let start = host.mono_ns(clock)
+        assert(initial.empty(f) == 0)
+        let elapsed = host.mono_ns(clock) - start
+        let mut line = string.from("")
+        string.push_u64(mut line, elapsed)
+        string.push(mut line, "\n")
+        result.unwrap(stdout.write(o, line))
+    }
+    Ok(())
+}

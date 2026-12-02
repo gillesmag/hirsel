@@ -264,6 +264,7 @@ static PROGRAM: EmbedProgram = EmbedProgram {
     revision: None,
     place: true,
     foreign_waits: false,
+    foreign_pins: &[],
     sources: ptr::null(),
     entry: fixture_entry,
     probe_dir: Some(|_, _| Ok(())),

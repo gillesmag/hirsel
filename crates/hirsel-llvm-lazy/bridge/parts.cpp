@@ -926,6 +926,15 @@ void part_options(TargetMachine &tm) {
     tm.Options.EnableMachineOutliner = false;
 }
 
+bool has_feature(StringRef list, StringRef feature) {
+    while (!list.empty()) {
+        auto [item, rest] = list.split(',');
+        if (item == feature) return true;
+        list = rest;
+    }
+    return false;
+}
+
 // A Mach-O object records neither an atom's alignment nor its size: an atom
 // runs to the next symbol, and its section takes its widest member's
 // alignment. So the cut (`split_native_object`) could give a part neighbour-
@@ -939,15 +948,26 @@ void part_options(TargetMachine &tm) {
 // cut cannot give it. And no fused compare-select pair is aligned: Apple
 // tuning (`align-cmp-csel-pairs`, AArch64CodeLayoutOpt) puts a 32-bit CMP
 // and its CSEL at a 64-byte boundary and raises the function to 64 with
-// them, past what the cut can place. The parts' keys take all four.
-void macho_part_layout(Module &m) {
+// them, past what the cut can place. A function-level target-features
+// attribute overrides the target machine's features (including +reserve-x21),
+// so only add -align-cmp-csel-pairs when the effective feature list lacks it.
+// The parts' keys take all four.
+void macho_part_layout(Module &m, StringRef machine_features) {
     for (Function &f : m)
         if (!f.isDeclaration()) {
             f.addFnAttr("no-jump-tables", "true");
             f.addFnAttr(Attribute::NoOutline);
             StringRef features = f.getFnAttribute("target-features").getValueAsString();
-            f.addFnAttr("target-features", features.empty() ? std::string("-align-cmp-csel-pairs")
-                                                            : (features + ",-align-cmp-csel-pairs").str());
+            if (features.empty()) {
+                if (!has_feature(machine_features, "-align-cmp-csel-pairs")) {
+                    f.addFnAttr("target-features",
+                                machine_features.empty()
+                                    ? std::string("-align-cmp-csel-pairs")
+                                    : (machine_features + ",-align-cmp-csel-pairs").str());
+                }
+            } else if (!has_feature(features, "-align-cmp-csel-pairs")) {
+                f.addFnAttr("target-features", (features + ",-align-cmp-csel-pairs").str());
+            }
             f.setAlignment(Align(16));
         }
     for (GlobalVariable &g : m.globals())
@@ -1065,7 +1085,8 @@ extern "C" int hirsel_llvm_emit_parts(LLVMModuleRef module, LLVMTargetMachineRef
     }
     name_from_content(m);
     bool whole = !unsplittable(m, /*shared=*/true).empty();
-    if (!whole && tm.getTargetTriple().isOSBinFormatMachO()) macho_part_layout(m);
+    if (!whole && tm.getTargetTriple().isOSBinFormatMachO())
+        macho_part_layout(m, tm.getTargetFeatureString());
     if (lend) {
         // A library that lends its bodies defines no placeholder (`weak`):
         // the program's link defines over it, and a lent copy of its contents

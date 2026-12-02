@@ -1,0 +1,17 @@
+pub fn pipe(f: Foreign[laws.Gate]) -> u64
+
+pub fn read(f: Foreign[laws.Gate], fd: i32) -> i32 waits
+
+pub fn write(f: Foreign[laws.Gate], fd: i32, value: u8) -> i32
+
+pub fn shared_start(f: Foreign[laws.Gate]) -> i32
+
+pub fn shared_hold(f: Foreign[laws.Gate]) -> i32 waits
+
+pub fn shared_held(f: Foreign[laws.Gate]) -> u64
+
+pub fn shared_open(f: Foreign[laws.Gate]) -> i32
+
+pub fn shared_ping(f: Foreign[laws.Gate]) -> u64 waits
+
+pub fn fault(f: Foreign[laws.Gate]) -> i32 waits
