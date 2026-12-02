@@ -14,6 +14,12 @@
 //! collected directories: a stored script names its host by that path, so the
 //! path enters the script's key.
 //!
+//! Only a runtime archive that defines the host's start
+//! (`native_entry::slab_host::MAIN`) hosts slabs. The shipped runtime does; a
+//! runtime built from `hirsel-core-rt` alone (the native test fixtures, such as
+//! the scripted recording runtime) does not, and its programs keep the
+//! executable link.
+//!
 //! A `hirsel build` executable (`NativeOptions::standalone`) is delivered to run
 //! without this store, so it keeps the executable link and its detached debug
 //! file. Part 2 (ROC-R1) prelinks this host into such an executable and links
@@ -96,13 +102,14 @@ pub(super) fn runs(
 }
 
 /// The `#!` line of every script this build delivers: the path of its slab host,
-/// linked first when the store holds none under its key.
+/// linked first when the store holds none under its key. None when the runtime
+/// archive defines no host start, so this build links an executable.
 pub(super) fn host(
     store: &Store,
     options: &NativeOptions,
     toolchain: ContentHash,
     recipe: &LinkRecipe,
-) -> Result<Vec<u8>, NativeStop> {
+) -> Result<Option<Vec<u8>>, NativeStop> {
     let key = super::key(
         "hirsel.slab-host.v1",
         &(
@@ -121,17 +128,29 @@ pub(super) fn host(
             ))
         })?;
     // One link per host and process; another process's link of the same host
-    // writes the same bytes by the same rename.
-    static LINKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _linking = LINKING.lock().unwrap_or_else(|e| e.into_inner());
+    // writes the same bytes by the same rename. The set holds the keys whose
+    // runtime defines no host start, read once per process.
+    static LINKING: std::sync::Mutex<std::collections::BTreeSet<ContentHash>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut startless = LINKING.lock().unwrap_or_else(|e| e.into_inner());
     if path.is_file() {
-        return Ok(line);
+        return Ok(Some(line));
+    }
+    if startless.contains(&key) {
+        return Ok(None);
     }
     let _phase = crate::meter::trace::span("slab host link");
     let target = Target::from_triple(&options.target)
         .ok_or_else(|| NativeStop::Link(format!("no link target {}", options.target)))?;
     let names = runtime_names(&std::fs::read(&options.runtime)?)
         .map_err(|e| NativeStop::Link(format!("slab host runtime: {e}")))?;
+    if !names
+        .iter()
+        .any(|name| name == crate::native_entry::slab_host::MAIN)
+    {
+        startless.insert(key);
+        return Ok(None);
+    }
     let entry = crate::native_entry::slab_host::emit(target, &names)
         .map_err(|e| NativeStop::Link(format!("slab host entry: {e}")))?;
     let temp = store.scratch()?;
@@ -150,7 +169,7 @@ pub(super) fn host(
     let bytes = std::fs::read(&output)?;
     std::fs::create_dir_all(path.parent().expect("a host has a directory"))?;
     crate::executable::write(&path, &bytes, 0o755)?;
-    Ok(line)
+    Ok(Some(line))
 }
 
 /// Every global the runtime archive `archive` defines under the runtime's

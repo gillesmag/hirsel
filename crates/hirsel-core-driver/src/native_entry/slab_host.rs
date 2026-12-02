@@ -9,7 +9,9 @@ use cranelift_codegen::ir::InstBuilder;
 /// length, then the symbol's address.
 const ROW: usize = 24;
 
-const MAIN: &str = "hirsel_core_slab_main";
+/// The host's start: `hirsel_pack::slab_host`, which only the pack composition
+/// root (`hirsel-pack/src/native_archive.rs`) puts in a runtime archive.
+pub(crate) const MAIN: &str = "hirsel_core_slab_main";
 
 /// The object of a host that defines `names`.
 pub(crate) fn emit(target: Target, names: &[String]) -> Result<Vec<u8>> {

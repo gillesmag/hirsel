@@ -1134,7 +1134,7 @@ fn link_objects(
     // A pure development program is a script of its slab host (crate::slab),
     // whose `#!` line its key covers.
     let slab = match slab::runs(options, entry_plan, link_archives) {
-        true => Some(slab::host(&store, options, toolchain, &recipe)?),
+        true => slab::host(&store, options, toolchain, &recipe)?,
         false => None,
     };
     // The executable key includes the mode-specific lld options.
