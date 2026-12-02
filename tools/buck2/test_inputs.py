@@ -127,6 +127,7 @@ TEST_DATA = {
     "hirsel-core-front-unittest": ["core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**"],
     "hirsel-core-program-tests-unittest": [
         "core/front/**", "core/core/**", "core/std/**", "core/programs/m1/**",
+        "core/programs/hirsel.lock", "core/vendor/**",
         "crates/hirsel-core-front/src/testdata/**", "crates/hirsel-core-rt/fixtures/order/step-bounds.hirsel",
         "crates/hirsel-config-schema/schemas/**", "crates/hirsel-config-schema/fixtures/**",
         "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",

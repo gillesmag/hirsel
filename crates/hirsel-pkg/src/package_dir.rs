@@ -529,8 +529,9 @@ impl PackageDir {
         Ok(package)
     }
 
-    /// `bindings` are `(alias, identity, pin)`, with a pin for each published binding.
-    fn manifest_from_content<'a>(
+    /// Convert canonical package content to compiler inputs. `bindings` are
+    /// `(alias, identity, pin)`, with the resolved pin for each published binding.
+    pub fn manifest_from_content<'a>(
         content: &Content,
         selected: Option<&Id>,
         root: Option<Root>,

@@ -4,9 +4,14 @@ hirsel_guard::install!();
 
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, LibraryInput, Meter};
 use hirsel_core_ids::DefPath;
-use hirsel_core_resolve::{Containment, Corpus, CorpusManifest, ModuleSource, PackageManifest};
+use hirsel_core_resolve::{Corpus, CorpusManifest, ModuleSource, PackageManifest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+mod libraries;
+#[cfg(test)]
+use libraries::library_id;
+use libraries::load_libraries;
 
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -25,47 +30,6 @@ fn std_manifest() -> PackageManifest {
     manifest
 }
 
-fn library_manifest(name: &str) -> PackageManifest {
-    let root = repo().join("core/programs").join(name);
-    let path = root.join("hirsel.hcfg");
-    hirsel_core_eval::validate::install();
-    let manifest = hirsel_config_schema::read_file::<hirsel_config_schema::pkg_v1::Package>(&path)
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let dependencies = std::iter::once(package("core"))
-        .chain(manifest.dependencies.iter().map(|(name, _)| package(name)))
-        .collect();
-    let foreign = manifest
-        .foreign
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(module, how)| {
-            let how = match how {
-                hirsel_config_schema::pkg_v1::ForeignModule::Native { .. } => Containment::Native,
-                hirsel_config_schema::pkg_v1::ForeignModule::Contained { .. } => Containment::Wasm,
-            };
-            (module, how)
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let sources = manifest
-        .sources
-        .into_iter()
-        .map(|(file, module)| ModuleSource {
-            foreign: foreign.get(&module).copied(),
-            captured: None,
-            file: root.join(file),
-            modules: module.split('/').map(str::to_owned).collect(),
-            signatures: false,
-        })
-        .collect();
-    PackageManifest {
-        namespace: None,
-        package: package(name),
-        sources,
-        dependencies,
-        toolchain: true,
-    }
-}
-
 /// Fixtures can opt in to checking against library sources.
 pub(crate) fn source_manifest(
     source: &str,
@@ -77,17 +41,14 @@ pub(crate) fn source_manifest(
     let mut packages = vec![PackageManifest::directory(core, package("core"), true).unwrap()];
     let uses_runner = source.lines().any(|line| line == "// library: runner");
     let uses_std = source.lines().any(|line| line == "// library: std");
-    if uses_runner || uses_std {
-        packages.push(std_manifest());
-    }
     if uses_runner {
         // Runner signatures name Store types, so a case calling them can name them too.
         dependencies.extend([package("store"), package("runner")]);
-        packages.extend([library_manifest("store"), library_manifest("runner")]);
     }
     if uses_std {
         dependencies.push(package("std"));
     }
+    packages.extend(load_libraries(dependencies.iter().cloned()));
     packages.push(PackageManifest {
         namespace: None,
         package: package("app"),

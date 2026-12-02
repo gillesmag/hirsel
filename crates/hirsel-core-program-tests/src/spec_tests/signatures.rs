@@ -1,4 +1,4 @@
-use super::{Checked, Fence, diagnostic_location, load_libraries, package, repo};
+use super::{Checked, Fence, diagnostic_location, library_id, load_libraries, package, repo};
 use hirsel_core_driver::line_column;
 use hirsel_core_resolve::{CorpusManifest, PackageManifest};
 use hirsel_core_syntax::{Item, NodeId, NodeKind, ParseMode, Symbols, TokenId, parse};
@@ -10,7 +10,7 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
     }
     let mut failures = Vec::new();
     let mut modules = BTreeSet::new();
-    let mut pending = Vec::new();
+    let mut roots = BTreeMap::new();
     for fence in fences {
         let module = fence.signature_module.as_deref().unwrap();
         if !module.contains('/')
@@ -35,7 +35,7 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
             failures.push(format!("{}: unknown package {name}", fence.location()));
             continue;
         }
-        pending.push(package(name));
+        roots.insert(library_id(name), name);
         modules.insert(module);
     }
     if !failures.is_empty() {
@@ -43,7 +43,7 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
     }
 
     let core = package("core");
-    let mut packages = load_libraries(pending);
+    let mut packages = load_libraries(roots.keys().cloned());
     packages
         .push(PackageManifest::directory(&repo().join("core/core"), core.clone(), true).unwrap());
     let checked = Checked::check(
@@ -81,7 +81,10 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
     let mut exports = BTreeMap::<_, BTreeMap<_, _>>::new();
     for file in &product.files {
         let path = product.index.module_path(file.module);
-        let module = format!("{}/{}", path.package.name, path.modules.join("/"));
+        let Some(name) = roots.get(&path.package) else {
+            continue;
+        };
+        let module = format!("{name}/{}", path.modules.join("/"));
         if !modules.contains(module.as_str()) {
             continue;
         }

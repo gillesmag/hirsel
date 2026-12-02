@@ -1509,6 +1509,7 @@ dependencies = [
  "hirsel-intern",
  "hirsel-llvm",
  "hirsel-llvm-lazy",
+ "hirsel-pkg",
  "llvm-sys",
  "object 0.40.0",
  "serde_json",

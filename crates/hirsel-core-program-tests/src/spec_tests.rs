@@ -1,9 +1,9 @@
 //! Check the source and output in the spec without maintaining a second fixture corpus.
-use crate::{Checked, library_manifest, package, repo, std_manifest};
+use crate::{Checked, library_id, load_libraries, package, repo};
 use hirsel_core_driver::diagnostics::{DiagnosticPaths, headline};
 use hirsel_core_driver::{SourceSite, line_column};
 use hirsel_core_eval as eval;
-use hirsel_core_ids::{DefPath, PackageId};
+use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Layout, case_of, compute};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
@@ -282,7 +282,11 @@ fn read_fences(path: &Path, std_by_default: bool, failures: &mut Vec<String>) ->
                 .find(|&library| library == name)
                 .unwrap_or_else(|| panic!("{location}: {name} is not a fence library"));
             let modules = path.split('/').map(str::to_owned).collect::<Vec<_>>();
-            let host = library_manifest(library)
+            let id = library_id(library);
+            let host = load_libraries([id.clone()])
+                .into_iter()
+                .find(|manifest| manifest.package == id)
+                .unwrap()
                 .sources
                 .into_iter()
                 .find(|source| source.modules == modules)
@@ -442,7 +446,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         };
         let pkg = if let Some((name, host)) = &fence.context {
             assert_eq!(fences.len(), 1, "a package-context fence is checked alone");
-            let pkg = package(name);
+            let pkg = library_id(name);
             let module = format!("{}@{}/{}", pkg.name, pkg.version, host.modules.join("/"));
             origins.insert(module, fence);
             let file = source.file;
@@ -461,8 +465,8 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         } else {
             let name = package(&sample);
             let mut dependencies = vec![core.clone()];
-            dependencies.extend(fence.libraries.iter().map(|&library| package(library)));
-            libraries.extend(fence.libraries.iter().map(|&library| package(library)));
+            dependencies.extend(fence.libraries.iter().map(|&library| library_id(library)));
+            libraries.extend(dependencies.iter().skip(1).cloned());
             packages.push(PackageManifest {
                 namespace: None,
                 package: name.clone(),
@@ -577,25 +581,6 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         }
     }
     failures
-}
-
-/// The manifests of `roots` and everything they depend on, except `core`.
-fn load_libraries(roots: Vec<PackageId>) -> Vec<PackageManifest> {
-    let mut pending = roots;
-    let mut loaded = BTreeSet::new();
-    let mut packages = Vec::new();
-    while let Some(id) = pending.pop() {
-        if id.name == "core" || !loaded.insert(id.clone()) {
-            continue;
-        }
-        let manifest = match id.name.as_str() {
-            "std" => std_manifest(),
-            name => library_manifest(name),
-        };
-        pending.extend(manifest.dependencies.iter().cloned());
-        packages.push(manifest);
-    }
-    packages
 }
 
 fn evaluate(
