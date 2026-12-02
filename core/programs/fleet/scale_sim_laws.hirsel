@@ -133,6 +133,81 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: every desk step recomputes every principal's head over all classes
+/// and connections, so a step that changes nothing costs O(P * C * Conn).
+/// oracle: a step that changes no share, class or connection recomputes no
+/// head; and 64 connections each asking once for (c % 8, c % 32) against
+/// 64 offers of eight per class to all 32 principals are granted exactly
+/// once each, in their own bucket, before the desk reports NoCredit.
+@test
+fn sim_fleet_desk_step_cost() -> Result[(), ()] {
+    let mut shares: List[compute.desk.Share] = list.new()
+    for principal in 0u64 .. 32 {
+        list.push(mut shares, compute.desk.Share(principal: principal, weight: 1))
+    }
+    let cfg = compute.desk.Config(session: 4, workers: 8, slots_per_worker: 8, classes: 8,
+        connections: 64, pending_per_connection: 8, pending_per_principal: 64,
+        grants_per_connection: 8, grants_per_principal: 64, shares: take shares)
+    let mut desk: compute.desk.State[u64, u64] = compute.desk.init(take cfg)
+    for host in 0u64 .. 8 {
+        let (attached, _) = compute.desk.step(take desk, Attach(host, 8, 1))
+        let (owned, _) = compute.desk.step(take attached, Assume(host, 8, 1, 1))
+        desk = take owned
+    }
+    for conn in 1u64 .. 65 {
+        let (connected, _) = compute.desk.step(take desk, Connect(conn))
+        let (asked, _) = compute.desk.step(take connected, Demand(compute.desk.Ask(connection: conn,
+            class_id: conn % 8, principal: conn % 32, version: 1, count: 1)))
+        desk = take asked
+    }
+    for host in 0u64 .. 8 {
+        for slot in 0u64 .. 8 {
+            let credit = compute.protocol.Credit(host: host, run: 8u64, slot: slot, serial: 1,
+                owner_epoch: 1, desk_session: 4)
+            let mut principals: List[u64] = list.new()
+            for principal in 0u64 .. 32 {
+                list.push(mut principals, principal)
+            }
+            let (stocked, _) = compute.desk.step(take desk, Offer(compute.protocol.Offer(
+                credit: credit, class_id: slot, principals: take principals), 1))
+            desk = take stocked
+        }
+    }
+    let before = desk.refreshed
+    let (idle, _) = compute.desk.step(take desk, BoundExhausted)
+    let (stale, _) = compute.desk.step(take idle, Demand(compute.desk.Ask(connection: 1,
+        class_id: 1, principal: 1, version: 1, count: 1)))
+    let (unknown, _) = compute.desk.step(take stale, Withdraw(compute.protocol.Credit(host: 99u64,
+        run: 8u64, slot: 0, serial: 1, owner_epoch: 1, desk_session: 4), 1))
+    desk = take unknown
+    if desk.refreshed != before {
+        fail("a desk step that changed nothing recomputed principal heads")
+    }
+    let mut granted: List[bool] = list.new()
+    list.fill(mut granted, 65, false)
+    loop {
+        let (next, actions) = compute.desk.step(take desk, Pop(0, 0))
+        desk = take next
+        match actions[0] {
+            Grant(ask, _) => {
+                let conn = ask.connection
+                if conn == 0 || conn > 64 || granted[conn] || ask.class_id != conn % 8 ||
+                    ask.principal != conn % 32 {
+                    fail("the desk granted a credit outside a connection's one open ask")
+                }
+                granted[conn] = true
+            },
+            _ => break,
+        }
+    }
+    for conn in 1u64 .. 65 {
+        if !granted[conn] {
+            fail("the desk left a satisfiable ask ungranted")
+        }
+    }
+    Ok(())
+}
+
 fn single_fixture[T](take item: T) -> List[T] {
     let mut out: List[T] = list.new()
     list.push(mut out, take item)

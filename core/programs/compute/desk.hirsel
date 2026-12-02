@@ -48,6 +48,12 @@ type Position: codec {
     index: u64
 }
 
+// A principal's head: its virtual-time tag and the ask it would be granted.
+type Head: codec {
+    tag: u64,
+    ask: Ask
+}
+
 type GrantOwner: codec {
     connection: u64,
     principal: u64
@@ -74,7 +80,14 @@ pub type State[H: key + shareable, R: key + shareable]: codec {
     waiting_count: u64,
     ready_count: List[u64],
     scale: u64,
-    head_tags: Map[u64, u64]
+    head_tags: Map[u64, Head],
+    weights: Map[u64, u64],
+    // The connections with a positive demand for each (class, principal).
+    demanders: Map[(u64, u64), Map[u64, ()]],
+    // The principals whose head a change may have moved since the last refresh.
+    dirty: Map[u64, ()],
+    // Principals whose head eligibility a step recomputed, summed over steps.
+    refreshed: u64
 }
 
 pub type Event[H: key + shareable, R: key + shareable]: codec + send =
@@ -155,6 +168,7 @@ pub fn init[H: key + shareable, R: key + shareable](take config: Config) -> Stat
     let mut ready_count: List[u64] = list.new()
     list.fill(mut ready_count, config.classes, 0)
     let mut outstanding: Map[u64, u64] = map.new()
+    let mut weights: Map[u64, u64] = map.new()
     let mut scale = 1u64
     for share in config.shares {
         if share.weight == 0 || map.contains(outstanding, share.principal) {
@@ -166,13 +180,48 @@ pub fn init[H: key + shareable, R: key + shareable](take config: Config) -> Stat
         }
         scale = reduced * share.weight
         map.insert(mut outstanding, share.principal, 0)
+        map.insert(mut weights, share.principal, share.weight)
     }
     let slots = config.workers * config.slots_per_worker
     let entries: List[Option[Entry[H, R]]] = list.with_capacity(slots)
     State(config: take config, workers: map.new(), entries: take entries, ready: map.new(),
         connections: map.new(), last_connection: 0, outstanding: take outstanding,
         pending: map.new(), waiting_count: 0, ready_count: take ready_count, scale: scale,
-        head_tags: map.new())
+        head_tags: map.new(), weights: take weights, demanders: map.new(), dirty: map.new(),
+        refreshed: 0)
+}
+
+fn touch[H: key + shareable, R: key + shareable](mut s: State[H, R], principal: u64) {
+    if !map.contains(s.dirty, principal) {
+        map.insert(mut s.dirty, principal, ())
+    }
+}
+
+// A connection's grant room decides the heads of the principals it asks for.
+fn touch_asks[H: key + shareable, R: key + shareable](mut s: State[H, R], conn: Connection) {
+    for (bucket, demand) in conn.asks {
+        if demand.count != 0 {
+            touch(mut s, bucket.1)
+        }
+    }
+}
+
+fn set_demander[H: key + shareable, R: key + shareable](mut s: State[H, R], bucket: (u64, u64),
+    connection: u64, positive: bool) {
+    let mut held: Map[u64, ()] = match map.remove(mut s.demanders, bucket) {
+        Some(old) => take old,
+        None => map.new(),
+    }
+    if positive {
+        if !map.contains(held, connection) {
+            map.insert(mut held, connection, ())
+        }
+    } else {
+        let _ = map.remove(mut held, connection)
+    }
+    if map.len(held) != 0 {
+        map.insert(mut s.demanders, bucket, take held)
+    }
 }
 
 fn gcd(a: u64, b: u64) -> u64 {
@@ -198,6 +247,7 @@ fn retire[H: key + shareable, R: key + shareable](mut s: State[H, R], id: u64, m
     for position in entry.positions {
         let pid = position.principal
         let pos = position.index
+        touch(mut s, pid)
         let bucket = (entry.class_id, pid)
         let mut ready = option.unwrap(map.remove(mut s.ready, bucket))
         let last = list.len(ready) - 1
@@ -224,9 +274,11 @@ fn retire[H: key + shareable, R: key + shareable](mut s: State[H, R], id: u64, m
         entry.available = false
     }
     if let Some(ask) = entry.granted {
+        touch(mut s, ask.principal)
         if let Some(row) = map.remove(mut s.connections, ask.connection) {
             let mut conn = take row
             let _ = map.remove(mut conn.grants, id)
+            touch_asks(mut s, conn)
             map.insert(mut s.connections, ask.connection, take conn)
         }
         let count: u64 = grant_count(s.outstanding, ask.principal)
@@ -291,6 +343,7 @@ fn update_offer[H: key + shareable, R: key + shareable](mut s: State[H, R],
             list.push(mut positions, Position(principal: principal, index: list.len(ready)))
             list.push(mut ready, id)
             map.insert(mut s.ready, bucket, take ready)
+            touch(mut s, principal)
         }
     }
     s.ready_count[class_id] += 1
@@ -371,6 +424,17 @@ fn set_demand[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: A
             map.insert(mut s.pending, ask.principal, pending_left + count)
             map.insert(mut conn.asks, key, Demand(version: ask.version, count: count))
         }
+        let now = match map.get(conn.asks, key) {
+            Some(demand) => demand.count,
+            None => 0,
+        }
+        if now != old.count {
+            set_demander(mut s, key, ask.connection, now != 0)
+            touch(mut s, ask.principal)
+        } else if now != 0 && ask.version > old.version {
+            // A head's ask carries the demand version it answers.
+            touch(mut s, ask.principal)
+        }
         map.insert(mut s.connections, ask.connection, take conn)
     }
 }
@@ -382,20 +446,24 @@ fn waiting[H: key + shareable, R: key + shareable](s: State[H, R], class_id: u64
     if !map.contains(s.ready, bucket) || granted >= s.config.grants_per_principal {
         return None
     }
+    let Some(held) = map.get(s.demanders, bucket) else {
+        return None
+    }
     let mut choice: Option[Ask] = None
-    for (id, conn) in s.connections {
+    for (index, _) in held {
+        let id: u64 = index
+        let Some(conn) = map.get(s.connections, id) else {
+            fail("a demanding connection is not connected")
+        }
         if map.len(conn.grants) < s.config.grants_per_connection {
-            if let Some(demand) = map.get(conn.asks, bucket) {
-                if demand.count != 0 {
-                    let earlier = match choice {
-                        Some(old) => id < old.connection,
-                        None => true,
-                    }
-                    if earlier {
-                        choice = Some(Ask(connection: id, class_id: class_id, principal: principal,
-                            version: demand.version, count: 1))
-                    }
-                }
+            let demand = option.unwrap(map.get(conn.asks, bucket))
+            let earlier = match choice {
+                Some(old) => id < old.connection,
+                None => true,
+            }
+            if earlier {
+                choice = Some(Ask(connection: id, class_id: class_id, principal: principal,
+                    version: demand.version, count: 1))
             }
         }
     }
@@ -414,11 +482,14 @@ fn grant[H: key + shareable, R: key + shareable](mut s: State[H, R], ask: Ask, i
     let mut conn = option.unwrap(map.remove(mut s.connections, ask.connection))
     let left = option.unwrap(map.get(conn.asks, bucket)).count - 1
     map.insert(mut conn.asks, bucket, Demand(version: ask.version, count: left))
+    set_demander(mut s, bucket, ask.connection, left != 0)
+    touch(mut s, ask.principal)
     conn.pending -= 1
     s.waiting_count -= 1
     let pending = grant_count(s.pending, ask.principal)
     map.insert(mut s.pending, ask.principal, pending - 1)
     map.insert(mut conn.grants, id, ())
+    touch_asks(mut s, conn)
     map.insert(mut s.connections, ask.connection, take conn)
     let count: u64 = grant_count(s.outstanding, ask.principal)
     map.insert(mut s.outstanding, ask.principal, count + 1)
@@ -442,33 +513,42 @@ fn eligible[H: key + shareable, R: key + shareable](s: State[H, R], principal: u
 // A head tag is stored as an exact numerator over the common denominator,
 // relative to the shard's virtual time. Advancing V subtracts the winning
 // numerator from the other tags. A new head starts at V, regardless of idle time.
-fn refresh_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
-    if s.waiting_count == 0 {
+// Every change to a principal's pending demand, outstanding grants, ready
+// offers, or the grant room of a connection asking for it marks the principal
+// dirty, and a step recomputes the heads of its dirty principals only.
+fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
+    if map.len(s.dirty) == 0 {
         return
     }
-    for share in s.config.shares {
-        if let Some(_) = eligible(s, share.principal) {
-            if !map.contains(s.head_tags, share.principal) {
-                map.insert(mut s.head_tags, share.principal, s.scale / share.weight)
-            }
-        } else {
-            let _ = map.remove(mut s.head_tags, share.principal)
+    let dirty = replace(mut s.dirty, map.new())
+    for (index, _) in dirty {
+        let principal: u64 = index
+        s.refreshed += 1
+        match eligible(s, principal) {
+            Some(ask) => {
+                let tag = match map.get(s.head_tags, principal) {
+                    Some(head) => head.tag,
+                    None => s.scale / map.get_or(s.weights, principal, 1),
+                }
+                map.insert(mut s.head_tags, principal, Head(tag: tag, ask: ask))
+            },
+            None => {
+                let _ = map.remove(mut s.head_tags, principal)
+            },
         }
     }
 }
 
 fn select_head[H: key + shareable, R: key + shareable](s: State[H, R]) -> Option[(Ask, u64)] {
     let mut best: Option[(Ask, u64)] = None
-    for (principal, tag) in s.head_tags {
-        if let Some(ask) = eligible(s, principal) {
-            let earlier = match best {
-                Some((other, prior)) => tag < prior || (tag == prior && principal <
-                    other.principal),
-                None => true,
-            }
-            if earlier {
-                best = Some((ask, tag))
-            }
+    for (principal, head) in s.head_tags {
+        let earlier = match best {
+            Some((other, prior)) => head.tag < prior || (head.tag == prior && principal <
+                other.principal),
+            None => true,
+        }
+        if earlier {
+            best = Some((clone(head.ask), head.tag))
         }
     }
     best
@@ -492,9 +572,9 @@ pub fn try_pop[H: key + shareable, R: key + shareable, T](mut s: State[H, R], cl
         }
         let _ = map.remove(mut s.head_tags, ask.principal)
         if map.len(s.head_tags) != 0 {
-            let mut advanced: Map[u64, u64] = map.new()
+            let mut advanced: Map[u64, Head] = map.new()
             for (pid, other) in s.head_tags {
-                map.insert(mut advanced, pid, other - tag)
+                map.insert(mut advanced, pid, Head(tag: other.tag - tag, ask: clone(other.ask)))
             }
             s.head_tags = take advanced
         }
@@ -506,16 +586,6 @@ pub fn try_pop[H: key + shareable, R: key + shareable, T](mut s: State[H, R], cl
         Some(NoRight(class_id, principal))
     } else {
         Some(NoCredit(class_id))
-    }
-}
-
-fn update_tags[H: key + shareable, R: key + shareable](mut s: State[H, R]) {
-    if s.waiting_count == 0 {
-        if map.len(s.head_tags) != 0 {
-            s.head_tags = map.new()
-        }
-    } else {
-        refresh_tags(mut s)
     }
 }
 
@@ -631,6 +701,8 @@ pub fn step[H: key + shareable, R: key + shareable](take state: State[H, R], tak
                     let principal = bucket.1
                     let pending = grant_count(s.pending, principal)
                     map.insert(mut s.pending, principal, pending - ask.count)
+                    set_demander(mut s, bucket, conn, false)
+                    touch(mut s, principal)
                 }
                 for (index, _) in row.grants {
                     let id: u64 = index
