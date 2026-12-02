@@ -256,17 +256,6 @@ fn wire_remove_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput],
     wire_prune_output(mut s, mut output, Some(sub))
 }
 
-fn wire_forget_sub[G: send](mut s: WireSession[G], sub: u32) {
-    let mut i = 0u64
-    while i < list.len(s.pub_subs) {
-        if s.pub_subs[i] == sub {
-            let _ = list.remove(mut s.pub_subs, i)
-        } else {
-            i += 1u64
-        }
-    }
-}
-
 fn wire_stop_sub[G: send](mut s: WireSession[G], mut output: List[WireOutput], sub: u32) {
     wire_remove_sub(mut s, mut output, sub)
     let mut at = 0u64

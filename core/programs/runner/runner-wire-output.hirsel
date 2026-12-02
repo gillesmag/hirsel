@@ -640,8 +640,9 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
     }
     for take e in ended {
         let TerminalUpdate(sub, generation, version: checked_at, outcome: take why, ..) = take e
+        // The ended sub stays in pub_subs: its flush retires the publisher's ended entry with
+        // Unsubscribed, the same path as a client Unsubscribe (§3 "Ended entries").
         if sub_generation(s.subs, sub) == Some(generation) {
-            wire_forget_sub(mut s, sub)
             wire_end_checked(mut s, mut output, sub, take why, Some(checked_at))
         }
     }

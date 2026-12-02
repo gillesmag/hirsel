@@ -163,3 +163,46 @@ fn test_repair_complete_follows_delta(tasks: Tasks, clock: Clock, random: Random
     }
     Ok(())
 }
+
+fn terminal_law_admit(_tx: store.Tx, _u: (), _a: Caller, take _k: u32) -> Result[Answer[Grant],
+    Capacity] {
+    Ok(Answer(value: Join, covers: covers()))
+}
+
+fn terminal_law_plain(_tx: store.Tx, _u: (), take k: u32) -> Result[Answer[u32], Capacity] {
+    Ok(Answer(value: k, covers: covers()))
+}
+
+fn terminal_law_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
+    room(mut reg, code.describe(terminal_law_admit), slots(), std.codec.of_u32(),
+        std.codec.of_u32(), RoomBounds(peers: 2u32, spokes: 0u32, state: 4u32, message: 4u32),
+        4096u64, 1024u64, DEFAULT_STEPS)?
+    query(mut reg, code.describe(terminal_law_plain), slots(), 4096u64, DEFAULT_STEPS)
+}
+
+fn terminal_law_quota_used(mut quota: OwnerQuota) -> u64 {
+    let PlainQuota(take pen) = replace(mut quota, NoQuota) else {
+        return 0u64
+    }
+    let mut room_quota = take pen
+    while let Ok(charge) = channel.try_receive(room_quota.from) {
+        room_quota.held -= charge
+        room_quota.used -= 1u64
+    }
+    let used = room_quota.used
+    quota = PlainQuota(take room_quota)
+    used
+}
+
+fn terminal_law_sub(mut ctx: WireSession[()], mut work: WireWork, reg: Registry[(), ()],
+    mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver[RoomRelayIn], sub: u32,
+    wire_slot: u32) {
+    let mut arg: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of_u32(), mut arg, sub))
+    let plan = result.unwrap(wire_plan_subscribe(mut ctx, reg, sub, wire_slot, take arg, None))
+    result.unwrap(wire_apply_plan(mut ctx, mut work, take plan))
+    while let Ok(take ev) = channel.try_receive(inbox) {
+        room_relay_event(mut relay, rounds, take ev)
+    }
+    wire_room_drain(mut work)
+}
