@@ -16,6 +16,7 @@ for module in ('grants', 'pkg_v1', 'user_v1', 'host_v1'):
     print(std_paths.sub(lambda match: '' if match[0] == 'std.' else match[0], source))
 # host_v1.Host names Platform's settings records, which the schema build appends to host_v1.
 print((root / 'core/programs/platform/host-settings.hirsel').read_text())
+print((root / 'core/programs/runner/edge-policy-schema.hirsel').read_text())
 # The separate app has its own Grant declaration in the same test compilation unit.
 print(re.sub(r'\bGrant\b', 'SiteGrant', (schema / 'fixtures/orders_v1.hirsel').read_text()))
 for name, file in (('workspace', 'hirsel.hcfg'), ('package', 'app/hirsel.hcfg'),

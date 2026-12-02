@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import select
 import shutil
 import signal
 import socket
@@ -90,8 +91,22 @@ class Lines:
 
 
 def s_client(port, *flags):
-    return subprocess.Popen(['openssl', 's_client', '-connect', '%s:%d' % FRONT, '-bind', f'{CLIENT}:{port}', *flags],
+    return subprocess.Popen(['openssl', 's_client', '-nocommands', '-connect', '%s:%d' % FRONT, '-bind', f'{CLIENT}:{port}', *flags],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def check_echo(client, lines, token):
+    client.stdin.write(token)
+    client.stdin.flush()
+    echoed = b''
+    deadline = time.monotonic() + 5
+    while token not in echoed:
+        assert time.monotonic() < deadline, echoed[-200:]
+        echoed += client.stdout.read1(4096)
+    client.stdin.close()  # s_client sends close_notify and exits
+    assert client.wait(5) == 0
+    end = lines.next()
+    assert end == f'end {len(token)}', end
 
 
 def law(lines, port):
@@ -102,16 +117,7 @@ def law(lines, port):
     header = lines.next()
     assert header == f'header {CLIENT}:{port} 127.0.0.1:443', header
     token = f'ping {port}\n'.encode()
-    client.stdin.write(token)
-    client.stdin.flush()
-    echoed = b''
-    deadline = time.monotonic() + 5
-    while token not in echoed:
-        assert time.monotonic() < deadline, echoed[-200:]
-        echoed += client.stdout.read1(4096)
-    client.stdin.close()  # s_client sends close_notify and exits
-    assert client.wait(5) == 0
-    assert lines.next() == f'end {len(token)}'
+    check_echo(client, lines, token)
     print(f'PASS stream.test reached the stream listener as {CLIENT}:{port}, echoed, ended', flush=True)
 
     # An HTTPS name reaches the HTTP route with the client's address as its peer.
@@ -188,33 +194,16 @@ def direct(lines, stream_port):
     print('PASS a non-edge peer was refused Untrusted and closed', flush=True)
 
 
-def encode_edge_routes(rows):
-    """Value-codec List[EdgeFeedRow]: tag 0 Http(String), 1 Stream(String, u64), 2 Turn(String, u32)."""
-    def put_str(buf, text):
-        raw = text.encode()
-        buf.extend(struct.pack('<I', len(raw)))
-        buf.extend(raw)
-
+def stream_routes_table(rows):
+    """Value-codec List[EdgeFeedRow] with one DNS name per EdgeFeedStream row."""
     out = bytearray(struct.pack('<I', len(rows)))
-    for names, kind, target in rows:
-        out.extend(struct.pack('<I', len(names)))
-        for name in names:
-            put_str(out, name)
-        if kind == 'http':
-            out.extend(struct.pack('<I', 0))
-            put_str(out, target)
-        elif kind == 'stream':
-            listen, idle_ns = target
-            out.extend(struct.pack('<I', 1))
-            put_str(out, listen)
-            out.extend(struct.pack('<Q', idle_ns))
-        elif kind == 'turn':
-            listen, lifetime_s = target
-            out.extend(struct.pack('<I', 2))
-            put_str(out, listen)
-            out.extend(struct.pack('<I', lifetime_s))
-        else:
-            raise ValueError(kind)
+    for name, listener, idle_ns in rows:
+        out.extend(struct.pack('<I', 1))
+        name = name.encode()
+        listener = listener.encode()
+        out.extend(struct.pack('<I', len(name)) + name)
+        out.extend(struct.pack('<II', 1, len(listener)) + listener)  # EdgeFeedStream
+        out.extend(struct.pack('<Q', idle_ns))
     return bytes(out)
 
 
@@ -225,7 +214,7 @@ def send_routes_order(control, serial, table):
 
 def edge_feed_serial_and_gate(host_bin, lines, stream_port, work):
     """Direct ingress check: start gate holds 443 until first Routes, older/equal serials are dropped."""
-    rights_a, rights_b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    rights_a, rights_b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     ctrl_a, ctrl_b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     https = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     https.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -235,33 +224,39 @@ def edge_feed_serial_and_gate(host_bin, lines, stream_port, work):
     http.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     http.bind(('127.0.0.1', 80))
     http.listen(64)
+    quic = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    quic.bind(FRONT)
     state_dir = work / 'direct-ingress'
     (state_dir / 'catalog').mkdir(parents=True)
     proc = None
     try:
-        # Place descriptors in exact slots 3, 4, 5, 6 in the child.
-        slots = [rights_b.fileno(), ctrl_b.fileno(), https.fileno(), http.fileno()]
+        slots = [sock.fileno() for sock in (rights_b, ctrl_b, https, http, quic)]
 
         def bind_slots():
-            # Dup at >= 10 first so no slot overwrites another source fd (including 3..6).
+            # Dup at >= 10 first so no slot overwrites another source fd (including 3..7).
             temps = [fcntl.fcntl(fd, fcntl.F_DUPFD, 10) for fd in slots]
             for idx, temp in enumerate(temps):
                 os.dup2(temp, 3 + idx)
-                os.set_inheritable(3 + idx, True)
                 os.close(temp)
 
-        env = dict(os.environ, HIRSEL_INGRESS=f'{os.getpid()}:3:4:5:6')
+        env = dict(os.environ, HIRSEL_INGRESS=f'{os.getpid()}:3:4:5:6:7')
         proc = subprocess.Popen(
             [str(host_bin), 'ingress'],
             cwd=state_dir,
             env=env,
-            pass_fds=slots,
+            pass_fds=tuple(range(3, 8)),
             preexec_fn=bind_slots,
         )
         # Challenge on rights socket: version 1, kind 2, child pid u32 LE, 16-byte nonce.
         nonce = b'\x11' * 16
         rights_a.send(b'\x01\x02' + struct.pack('<I', proc.pid) + nonce)
-        reply = rights_a.recv(64)
+        pidfd = os.pidfd_open(proc.pid)
+        try:
+            ready, _, _ = select.select([rights_a, pidfd], [], [])
+            assert rights_a in ready, f'ingress exited during bootstrap ({proc.wait()})'
+            reply = rights_a.recv(64)
+        finally:
+            os.close(pidfd)
         assert reply == b'\x01\x03' + struct.pack('<I', proc.pid) + nonce, reply
 
         # Start gate: a client dialing 443 before any Routes waits in the backlog.
@@ -271,29 +266,24 @@ def edge_feed_serial_and_gate(host_bin, lines, stream_port, work):
         lines.none(wait=0.2)
 
         # First Routes (serial 2) opens the gate and routes the waiting connection to stream_port.
-        stream_table = encode_edge_routes([(['stream.test'], 'stream', (f'127.0.0.1:{stream_port}', 60_000_000_000))])
+        route = ('stream.test', f'127.0.0.1:{stream_port}', 60_000_000_000)
+        stream_table = stream_routes_table([route])
         send_routes_order(ctrl_a, 2, stream_table)
         accepted = lines.next()
         assert accepted.startswith('accept 127.0.0.1:'), accepted
         assert lines.next() == f'header {CLIENT}:41000 127.0.0.1:443'
-        gated.stdin.write(b'gated\n')
-        gated.stdin.flush()
-        gated.stdin.close()
-        assert gated.wait(5) == 0
-        assert lines.next() == 'end 6'
+        check_echo(gated, lines, b'gated\n')
 
         # Older serial (1) and equal serial (2) with an empty table must be dropped.
-        empty_table = encode_edge_routes([])
+        empty_table = stream_routes_table([])
         send_routes_order(ctrl_a, 1, empty_table)
         send_routes_order(ctrl_a, 2, empty_table)
+        # A conflicting candidate at serial 3 leaves serial 2 serving and serial 3 reusable.
+        send_routes_order(ctrl_a, 3, stream_routes_table([route, route]))
         kept = s_client(41001, '-servername', 'stream.test')
         assert lines.next().startswith('accept 127.0.0.1:')
         assert lines.next() == f'header {CLIENT}:41001 127.0.0.1:443'
-        kept.stdin.write(b'kept\n')
-        kept.stdin.flush()
-        kept.stdin.close()
-        assert kept.wait(5) == 0
-        assert lines.next() == 'end 5'
+        check_echo(kept, lines, b'kept\n')
 
         # Higher serial (3) with empty table removes the route.
         send_routes_order(ctrl_a, 3, empty_table)
@@ -302,11 +292,11 @@ def edge_feed_serial_and_gate(host_bin, lines, stream_port, work):
         out, _ = gone.communicate(b'ping\n', 10)
         assert b'unrecognized name' in out, out[-300:]
         lines.none()
-        print('PASS start gate held 443 until Routes(2), dropped serials 1 & 2, applied serial 3', flush=True)
+        print('PASS start gate held 443 until Routes(2), kept serial 2 through a conflicting candidate, applied corrected serial 3', flush=True)
     finally:
         if proc is not None:
             stop_process(proc)
-        for sock in (rights_a, rights_b, ctrl_a, ctrl_b, https, http):
+        for sock in (rights_a, rights_b, ctrl_a, ctrl_b, https, http, quic):
             sock.close()
 
 
@@ -418,8 +408,8 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         web2_port = free_loopback_port()
         stream_port = free_loopback_port()
         for name, port, front in [
-            ('web', web_port, 'Http(["web.test"])'),
-            ('web2', web2_port, 'Http(["web2.test"])'),
+            ('web', web_port, 'Http(["web.test"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
+            ('web2', web2_port, 'Http(["web2.test"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
             ('stream', stream_port, 'Stream(["stream.test"])'),
         ]:
             gstore = work / f'g-{name}/live'

@@ -1,6 +1,7 @@
 // The Front keeps the client descriptor and pipeline bytes for the lifetime of
 // the connection. A Place receives at most one HTTP message in a session.
 type FrontClient {
+    policy: Option[EdgeRequestPolicy],
     reader: ReadHalf,
     buffered: Bytes,
     head_left: u64,
@@ -12,7 +13,7 @@ type FrontClient {
     gzip: bool,
 }
 
-type FrontRead = Part(Bytes) | EndOfRequest | Gone
+type FrontRead = Part(Bytes) | EndOfRequest | ReadRefused(u16) | Gone
 
 fn host_front_peer(peer: Addr) -> FrontPeer {
     match std.net.v4_bits(peer.ip) {
@@ -61,7 +62,8 @@ fn announce_front(take opening: FrontHead, session: u64) -> FrontIn noalloc {
 
 fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
     index: std.router.RouteIndex, cfg: std.http.Config, c: Clock, accepted: u64, stop: Option[
-    EdgeStop]) -> Result[(FrontHead, FrontClient), u16] waits {
+    EdgeStop], binding: Option[EdgeBinding], routing: Option[FrontRouting]) -> Result[(FrontHead,
+    FrontClient), u16] waits {
     let mut input = take reader
     let mut data = take remainder
     let mut cursor = std.http1.cursor()
@@ -94,15 +96,34 @@ fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
     if head.count > cfg.fields_max {
         return Error(431u16)
     }
-    let req = std.http.front_request(data, head, index, cfg.body_max, cfg.head_max)?
+    let mut source_peer = peer
+    let mut maximum = cfg.body_max
+    let mut policy: Option[EdgeRequestPolicy] = None
+    if let Some(b) = binding {
+        let accepted_policy = edge_request_policy(b, data, head, peer, c, routing)?
+        source_peer = accepted_policy.peer
+        if let Some(n) = accepted_policy.configured_max {
+            maximum = n
+        }
+        if !edge_request_headers(mut data, mut head, accepted_policy) {
+            return Error(400u16)
+        }
+        policy = Some(take accepted_policy)
+    }
+    let req = std.http.front_request(data, head, index, maximum, cfg.head_max)?
     let std.http.FrontRequest(method: take method, target: take uri, route_key, body: take body,
         can_upgrade, close: close_after) = take req
-    let envelope = FrontHead(peer: host_front_peer(peer), method: take method, uri: take uri,
+    let mut decoder = take body
+    let body_done = match std.http.decode(mut decoder, b"") {
+        Done => true,
+        _ => false
+    }
+    let envelope = FrontHead(peer: host_front_peer(source_peer), method: take method, uri: take uri,
         route_key, accepted, trace: front_traceparent(data, head), caller: None)
     let gzip = head.version == 1u8 && front_accepts_gzip(data, head)
-    Ok((take envelope, FrontClient(reader: take input, buffered: take data, head_left: head.end,
-        target_at: head.target.start, body: take body, body_done: false, can_upgrade, close_after,
-        gzip)))
+    Ok((take envelope, FrontClient(policy: take policy, reader: take input, buffered: take data,
+        head_left: head.end, target_at: head.target.start, body: take decoder, body_done,
+        can_upgrade, close_after, gzip)))
 }
 
 // Return only the granted prefix of this exchange. The body decoder leaves the first
@@ -125,7 +146,7 @@ fn front_client_read(mut client: FrontClient, credit: u64, until: Until) -> Fron
         let limit = order.min(credit, list.len(client.buffered))
         let progress = std.http.decode(mut client.body, list.slice(client.buffered, 0u64, limit))
         match progress {
-            Failed(_) => return Gone,
+            Failed(problem) => return ReadRefused(problem.status),
             Done => {
                 client.body_done = true
             },
@@ -146,6 +167,7 @@ fn front_client_read(mut client: FrontClient, credit: u64, until: Until) -> Fron
         match host.recv_bounded(mut client.reader, mut client.buffered, credit, until) {
             Ok(0u64) => return Gone,
             Ok(_) => {},
+            Error(TimedOut) => return ReadRefused(408u16),
             Error(_) => return Gone,
         }
     }
@@ -234,12 +256,12 @@ type ClientReadOrder: send =
 // Drain ends the connection once the orders ahead of it are written.
 type ClientWriteOrder: send =
     WriteFrame(u64, Bytes)
-    | RefuseHead(u16, Sender[()])
+    | RefuseHead(u16, bool, Sender[()])
     | CloseFrame(Bytes, bool)
     | WriteUnit(u64, FrontRelease, Bytes, u64)
     | AnswerClose(Bytes, Sender[()])
     | ServeLeg(LegWriter)
-    | StartHttp1(Option[bool])
+    | StartHttp1(Option[bool], Option[EdgeResponsePolicy])
     | FinishHttp1
     | LegSwitched
     | LegDone
@@ -370,6 +392,7 @@ type FrontReadJob: send {
     routing: Option[FrontRouting],
     stop: Option[EdgeStop],
     prior: Bytes,
+    binding: Option[EdgeBinding],
 }
 
 fn front_deliver_part(events: Sender[FrontEvent], session: u64, take data: Bytes) -> bool waits {
@@ -451,20 +474,37 @@ fn front_row_reads(take reader: ReadHalf, take tail: Bytes, session: u64, events
 // How one exchange left its connection: with the read half and the bytes read past the
 // message, ended, or with the read half handed to a group's shared receive. A handed
 // connection lives on.
-type ExchangeEnd = NextExchange(ReadHalf, Bytes) | ExchangeOver | ExchangeHanded
+type ExchangeEnd =
+    NextExchange(ReadHalf, Bytes)
+    | ExchangeRefused(u16)
+    | ExchangeOver
+    | ExchangeHanded
 
 // Serve one admitted exchange from its order queue. The owner of that queue is the
 // Front loop of the Place that received the exchange, and `events` is that loop's inbox.
 fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder], events: Sender[
     FrontEvent], shared: bool) -> ExchangeEnd waits {
-    let Ok(Assigned(session)) = channel.receive(orders) else {
-        return ExchangeOver
-    }
     let mut client = take owned
+    let body_until: Until = match client.policy {
+        Some(p) if !client.body_done => p.body_until,
+        _ => Never,
+    }
+    let session = match channel.receive_until(orders, body_until) {
+        Ok(Assigned(id)) => id,
+        Error(Empty) => return ExchangeRefused(408u16),
+        _ => return ExchangeOver,
+    }
     let mut credit = 0u64
     loop {
-        let Ok(ordering) = channel.receive(orders) else {
-            return ExchangeOver
+        let received_order = if client.body_done {
+            channel.receive_until(orders, Never)
+        } else {
+            channel.receive_until(orders, body_until)
+        }
+        let ordering = match received_order {
+            Ok(command) => command,
+            Error(Empty) => return ExchangeRefused(408u16),
+            Error(Closed) => return ExchangeOver,
         }
         match ordering {
             Assigned(_) => return ExchangeOver,
@@ -496,8 +536,9 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
             ReadCredit(grant) => {
                 credit = int.saturating_add(credit, grant)
                 while credit > 0u64 {
-                    match front_client_read(mut client, credit, Never) {
+                    match front_client_read(mut client, credit, body_until) {
                         Gone => return ExchangeOver,
+                        ReadRefused(status) => return ExchangeRefused(status),
                         EndOfRequest => {
                             if !front_watch_end(mut client, credit) {
                                 return ExchangeOver
@@ -521,17 +562,18 @@ fn read_front_exchange(take owned: FrontClient, orders: Receiver[ClientReadOrder
 fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
     let FrontReadJob(connection, source: take source, peer, first, index: take index, cfg: take cfg,
         clock, mails: take orders, writes: take writes, events: take events, shared,
-        routing: take routing, stop: take stop, prior: take read_ahead) = take job
+        routing: take routing, stop: take stop, prior: take read_ahead, binding: take binding) =
+        take job
     let mut next = Some((take source, take read_ahead))
     let mut at = first
     let mut legs = 0u64
     while let Some((take input, take prior)) = replace(mut next, None) {
         let (take opening, take owned) = match open_front_client(take input, take prior, peer,
-            index, cfg, clock, at, stop) {
+            index, cfg, clock, at, stop, binding, routing) {
             Ok(take pair) => take pair,
             Error(status) => {
                 let (done, wait_done): (Sender[()], Receiver[()]) = channel.new(1u64)
-                if let Ok(()) = channel.send(writes, RefuseHead(status, take done)) {
+                if let Ok(()) = channel.send(writes, RefuseHead(status, true, take done)) {
                     let _ = channel.receive(wait_done)
                 }
                 return true
@@ -542,10 +584,14 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
         } else {
             Some(owned.gzip)
         }
-        if let Error(_) = channel.send(writes, StartHttp1(encoding)) {
+        let response: Option[EdgeResponsePolicy] = match owned.policy {
+            Some(p) => Some(clone(p.response)),
+            None => None,
+        }
+        if let Error(_) = channel.send(writes, StartHttp1(encoding, take response)) {
             return true
         }
-        let ended = match place_target(opening.uri) {
+        let ended = match edge_front_target(owned.policy, opening.uri) {
             OwnTarget => {
                 if let Error(_) = channel.send(events, BeginExchange(connection, take opening)) {
                     return true
@@ -572,6 +618,13 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                     return true
                 }
                 next = Some((take half, take rest))
+            },
+            ExchangeRefused(status) => {
+                let (done, ack): (Sender[()], Receiver[()]) = channel.new(1u64)
+                if let Ok(()) = channel.send(writes, RefuseHead(status, false, take done)) {
+                    let _ = channel.receive(ack)
+                }
+                return true
             },
             ExchangeOver => return true,
             ExchangeHanded => return false,
@@ -676,17 +729,20 @@ fn write_front_client(take job: FrontWriteJob) waits {
     let FrontWriteJob(sink: take sink, clock, write_ms, orders: take orders, events: take events,
         stop: take edge_stop) = take job
     let mut output = take sink
+    let mut started = false
     let mut encoding = FrontHttp1Pass
     while let Ok(take instruction) = channel.receive(orders) {
         let deadline = clamp_edge_deadline(edge_stop, std.clock.deadline_after_ms(host.mono_ns(
             clock), write_ms))
         match take instruction {
-            StartHttp1(gzip) => {
+            StartHttp1(gzip, take policy) => {
+                started = false
                 if !front_http1_reusable(encoding) {
                     return
                 }
                 encoding = match gzip {
-                    Some(wanted) => front_http1_start(wanted),
+                    Some(wanted) => front_http1_start(Some(wanted), take policy),
+                    None if !none(policy) => front_http1_start(None, take policy),
                     None => FrontHttp1Pass,
                 }
             },
@@ -695,6 +751,7 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 return
             },
             WriteFrame(session, take data) => {
+                started = true
                 let count = match front_http1_write(mut encoding, mut output, data, At(clock,
                     deadline)) {
                     Ok(n) if n > 0u64 => n,
@@ -719,9 +776,12 @@ fn write_front_client(take job: FrontWriteJob) waits {
                     _ => return,
                 }
             },
-            RefuseHead(code, take done) => {
-                if let Stream(mut half) = output {
-                    let _ = std.http_writer.reply_error_until(mut half, code, clock, deadline, None)
+            RefuseHead(code, new_request, take done) => {
+                if new_request || !started {
+                    if let Stream(mut half) = output {
+                        let _ = std.http_writer.reply_error_until(mut half, code, clock, deadline,
+                            None)
+                    }
                 }
                 let _ = channel.try_send(done, ())
                 return
@@ -961,9 +1021,10 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
     let cap = order.min(group.cfg.sockets_max, H2_DEFAULT_STREAMS_MAX)
     let h2_cfg = h2_front_defaults(cap)
     let budget = h2_driver_bytes(h2_cfg)
-    let job = H2ConnectionJob(id, reader: take reader, writer: take writer, peer, accepted,
-        cfg: h2_cfg, group_events: channel.sender(group.events), routing: share_front_routing(
-        group.routing), clock: group.clock, tasks: group.tasks, stop: take stop)
+    let job = H2ConnectionJob(binding: lease_binding(lease), id, reader: take reader,
+        writer: take writer, peer, accepted, cfg: h2_cfg, group_events: channel.sender(
+        group.events), routing: share_front_routing(group.routing), clock: group.clock,
+        tasks: group.tasks, stop: take stop)
     if let Ok(take running) = task.try_spawn(group.tasks, bytes budget, take job,
         serve_h2_front_connection) {
         map.insert(mut group.h2_connections, id, (take running, take lease))
@@ -989,7 +1050,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
                 group.events), shared, routing: share_front_routing(group.routing), stop: None,
-                prior: list.new())
+                prior: list.new(), binding: None)
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
@@ -1002,7 +1063,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
                 group.events), shared: false, routing: share_front_routing(group.routing),
-                stop: take stop, prior: take prior)
+                stop: take stop, prior: take prior, binding: lease_binding(lease))
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true

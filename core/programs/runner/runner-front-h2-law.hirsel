@@ -376,7 +376,7 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     let (take srv_r, take srv_w) = net.split(take server_sock)
     // The cap under test is this law's own number, configured into the front here.
     let h2_cfg = h2_front_defaults(cap)
-    let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(id: 1u64,
+    let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(binding: None, id: 1u64,
         reader: take srv_r, writer: take srv_w, peer, accepted: host.mono_ns(world.clock),
         cfg: h2_cfg, group_events: channel.sender(control.events), routing: None,
         clock: world.clock, tasks, stop: None), serve_h2_front_connection)
@@ -597,7 +597,35 @@ fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
     let mut routes: List[EdgeRoute] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("wire.test"))
-    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"app"))))
+    let mut fallback = edge_default_policy()
+    fallback.strip_cookie = true
+    fallback.allow_query = false
+    list.push(mut fallback.methods, "GET")
+    list.push(mut fallback.headers, EdgeField(name: "cross-origin-opener-policy",
+        value: "same-origin"))
+    let mut call_policy = edge_default_policy()
+    call_policy.prefix = Some("/call")
+    call_policy.body_max = Some(5u64)
+    call_policy.concurrent_max = Some(1u64)
+    call_policy.body_timeout_ms = Some(400u64)
+    list.push(mut call_policy.methods, "POST")
+    let mut stream_policy = edge_default_policy()
+    stream_policy.prefix = Some("/stream")
+    stream_policy.body_max = Some(5u64)
+    let mut limited = edge_default_policy()
+    limited.prefix = Some("/limited")
+    limited.rate = Some(EdgeRate(requests: 1u64, window_ms: 3600000u64, burst: 1u64,
+        clients_max: 1u64))
+    let mut cidrs: List[String] = list.new()
+    list.push(mut cidrs, "127.0.0.0/8")
+    limited.trusted_peer = Some(EdgePeer(cidrs: take cidrs, header: "x-real-ip"))
+    let mut policies: List[EdgePolicy] = list.new()
+    list.push(mut policies, take fallback)
+    list.push(mut policies, take stream_policy)
+    list.push(mut policies, take call_policy)
+    list.push(mut policies, take limited)
+    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"app"),
+        take policies)))
     publish_edge_routes(e, take routes)
     (take e, take roots_pem)
 }
@@ -657,6 +685,9 @@ fn h2_client_exchange(client: h2.conn.Client, method: String, path: String, extr
         result.unwrap(h2.conn.write(stream, body, true))
     }
     let mut status: u16 = 0u16
+    let mut private = false
+    let mut isolated = false
+    let mut retry = false
     let mut committed = false
     let mut resp_body: Bytes = list.new()
     loop {
@@ -665,6 +696,15 @@ fn h2_client_exchange(client: h2.conn.Client, method: String, path: String, extr
                 for i in 0u64 .. h2.hpack.count(fields) {
                     let nm = h2.hpack.name(fields, i)
                     let val = h2.hpack.value(fields, i)
+                    if nm == b"cache-control" && val == b"no-store" {
+                        private = true
+                    }
+                    if nm == b"cross-origin-opener-policy" && val == b"same-origin" {
+                        isolated = true
+                    }
+                    if nm == b"retry-after" && val == b"1" {
+                        retry = true
+                    }
                     if nm == b":status" {
                         let mut s: u16 = 0u16
                         for b in val {
@@ -688,6 +728,15 @@ fn h2_client_exchange(client: h2.conn.Client, method: String, path: String, extr
             Ok(Tail(_)) => break,
             Error(_) => break,
         }
+    }
+    if status == 201u16 && !private {
+        fail("H2 allowed caching of an authenticated response")
+    }
+    if path == "/" && status == 200u16 && !isolated {
+        fail("H2 omitted the hostname isolation header")
+    }
+    if (status == 429u16 || status == 503u16) && !retry {
+        fail("H2 omitted Retry-After")
     }
     (status, take resp_body, committed)
 }
@@ -725,8 +774,33 @@ fn h1_tls_exchange(n: Net, c: Clock, addr: Addr, roots: Bytes, request: Bytes) -
     if std.http1.resume(raw, mut head, mut cur) != Complete {
         fail("HTTP/1.1 response head incomplete")
     }
+    if head.status == 200u16 && edge_law_has(request, b"GET / HTTP") && !edge_law_has(raw,
+        b"cross-origin-opener-policy: same-origin") {
+        fail("H1 omitted the hostname isolation header")
+    }
+    if head.status == 201u16 && !edge_law_has(raw, b"Cache-Control: no-store") {
+        fail("H1 allowed caching of an authenticated response")
+    }
     let body: Bytes = clone(list.slice(raw, head.end, list.len(raw)))
     (head.status, take body)
+}
+
+fn h2_law_call_handler(req: std.http.Request, _scratch: Region, mut resp: std.http.Responder,
+    _s: ()) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let authorized = match std.http.field(req, b"authorization") {
+        Some(tok) => tok == b"Bearer ok",
+        None => false,
+    }
+    if !authorized {
+        return std.http.empty_reply(401u16, false)
+    }
+    let mut body: Bytes = list.new()
+    let _ = std.http.read_body(mut resp, mut body)
+    let mut out: Bytes = clone(b"called:")
+    list.append(mut out, body)
+    let mut rep = std.http.response(201u16, take out, false)?
+    std.http.header(mut rep, b"x-call-outcome", b"committed")?
+    Ok(Reply(take rep))
 }
 
 /// bug: an h2 connection negotiated via edge ALPN diverges from HTTP/1.1 or fails to reach
@@ -750,13 +824,16 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     let funding = result.unwrap(place_front_funding(4u64, 8u64, 262144u64))
     let mut group_cfg = std.http.defaults()
     group_cfg.sockets_max = 12u64
+    let (take dir, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let app_routing = option.unwrap(front_routing(dir, 1u64, Some(clone(b"app")), HolderRoute))
     let group_task = task.spawn(tasks, bytes funding.group_bytes, (take place_listener,
-        take host_link, take front_cmds, tasks, c, take group_cfg, funding), fn(take s) -> Result[
-        (), NetError] waits {
-        let (take l, take link, take cmds, t, clk, take cfg, f) = take s
+        take host_link, take front_cmds, tasks, c, take group_cfg, funding, take app_routing), fn(
+        take s) -> Result[(), NetError] waits {
+        let (take l, take link, take cmds, t, clk, take cfg, f, take routing) = take s
         run_front_group(NetworkListener(take l), take link, t, clk, take cfg, GroupLimits(
             generation: 1u64, frame: f.frame_limit, reader_bytes: f.reader_bytes,
-            writer_bytes: f.writer_bytes, scratch: 4u64 * f.frame_limit), Some(take cmds), None)
+            writer_bytes: f.writer_bytes, scratch: 4u64 * f.frame_limit), Some(take cmds), Some(
+            take routing))
     })
     // Run the Place's Front transport directly on place_link!
     let (take place_front, take front_tasks, take app_front) = result.unwrap(start_place_front(
@@ -769,29 +846,33 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     // `std.router.Router` served by `std.http.serve_ingress(Sessions(app_front), ...)`!
     let mut router_builder: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut router_builder, "GET", "/", std.router.raw(fn(
-        _req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
+        req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
         std.http.Outcome, std.http.HandlerError] {
+        let cookie_seen = match std.http.field(req, b"cookie") {
+            Some(_) => true,
+            None => false
+        }
+        let source_seen = match std.http.field(req, b"x-real-ip") {
+            Some(_) => true,
+            None => false
+        }
+        if cookie_seen || source_seen || std.http.peer_ip(req) == V4(192u8, 0u8, 2u8, 99u8) {
+            return std.http.empty_reply(403u16, false)
+        }
         let mut rep = std.http.response(200u16, b"runner asset", false)?
         std.http.header(mut rep, b"content-type", b"text/plain")?
         Ok(Reply(take rep))
     })))
-    result.unwrap(std.router.add(mut router_builder, "POST", "/call", std.router.raw(fn(
-        req: std.http.Request, _scratch: Region, mut resp: std.http.Responder, _s: ()) -> Result[
-        std.http.Outcome, std.http.HandlerError] waits {
-        let authorized = match std.http.field(req, b"authorization") {
-            Some(tok) => tok == b"Bearer ok",
-            None => false,
-        }
-        if !authorized {
-            return std.http.empty_reply(401u16, false)
-        }
-        let mut body: Bytes = list.new()
-        let _ = std.http.read_body(mut resp, mut body)
-        let mut out: Bytes = clone(b"called:")
-        list.append(mut out, body)
-        let mut rep = std.http.response(201u16, take out, false)?
-        std.http.header(mut rep, b"x-call-outcome", b"committed")?
-        Ok(Reply(take rep))
+    result.unwrap(std.router.add(mut router_builder, "POST", "/call", std.router.raw(
+        h2_law_call_handler)))
+    result.unwrap(std.router.add(mut router_builder, "POST", "/stream", std.router.raw(
+        h2_law_call_handler)))
+    result.unwrap(std.router.add(mut router_builder, "GET", "/limited", std.router.raw(fn(
+        req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
+        std.http.Outcome, std.http.HandlerError] {
+        let mut text = string.new()
+        std.net.push_ip(mut text, std.http.peer_ip(req))
+        Ok(Reply(std.http.response(200u16, clone(string.as_bytes(text)), false)?))
     })))
     let routes = result.unwrap(std.router.build(take router_builder))
     let mut pub_routes: List[(String, String)] = list.new()
@@ -826,7 +907,6 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     let _ = take place_cfg
     // Start the real TLS 1.3 edge offering ALPN ["h2", "http/1.1"].
     let (take edge, take roots_pem) = h2_edge_law_ca_and_edge(r, c)
-    let (take dir, take dir_task) = result.unwrap(front_directory(tasks, None))
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
     let dispatch_task = task.spawn(tasks, bytes 131072u64, H2EdgeDispatchJob(
         arrivals: take arrivals, control: take front_ctrl), h2_edge_dispatch_loop)
@@ -840,25 +920,39 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
         clock: c, tasks), h2_edge_server_loop)
     // 1. HTTP/1.1 client over TLS ALPN "http/1.1".
     let (h1_asset_st, h1_asset_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
-        b"GET / HTTP/1.1\r\nHost: wire.test\r\nConnection: close\r\n\r\n")
+        b"GET / HTTP/1.1\r\nHost: wire.test\r\nCookie: session=ignored\r\nX-Real-IP: 192.0.2.99\r\nConnection: close\r\n\r\n")
     let (h1_call_st, h1_call_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
         b"POST /call HTTP/1.1\r\nHost: wire.test\r\nAuthorization: Bearer ok\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
     let (h1_unauth_st, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
         b"POST /call HTTP/1.1\r\nHost: wire.test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     let (h1_missing_st, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
         b"GET /missing HTTP/1.1\r\nHost: wire.test\r\nConnection: close\r\n\r\n")
+    let (large, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"POST /call HTTP/1.1\r\nHost: wire.test\r\nContent-Length: 6\r\n\r\n")
+    let (timed, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"POST /call HTTP/1.1\r\nHost: wire.test\r\nAuthorization: Bearer ok\r\nContent-Length: 2\r\n\r\na")
+    let (wrong, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"GET / HTTP/1.1\r\nHost: other.test\r\nConnection: close\r\n\r\n")
+    let (first, ip) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"GET /limited HTTP/1.1\r\nHost: wire.test\r\nX-Real-IP: 192.0.2.7\r\nConnection: close\r\n\r\n")
+    if large != 413u16 || timed != 408u16 || wrong != 421u16 || first != 200u16 || ip !=
+        b"192.0.2.7" {
+        return Error("H1 body bounds, authority or trusted peer policy failed")
+    }
     // 2. HTTP/2 client over TLS ALPN "h2" via `hirsel.ai/h2`'s client driver.
     let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
     let mut cli_opts = h2.conn.options()
     cli_opts.task_bytes = 2097152u64
     cli_opts.io_bytes = 131072u64
     let (take h2_conn, h2_cli) = match h2.conn.connect(n, tasks, c, h2.conn.Target(addr: edge_addr,
-        name: string.from("wire.test"), trust: Roots(roots_pem)), take cli_opts, until) {
+        name: string.from("wire.test"), trust: Roots(clone(roots_pem))), take cli_opts, until) {
         Ok(take pair) => take pair,
         Error(_) => return Error("h2.conn.connect failed to negotiate h2 with edge"),
     }
-    let (h2_asset_st, h2_asset_body, _) = h2_client_exchange(h2_cli, "GET", "/", list.new(), b"",
-        until)
+    let mut spoof: List[(String, String)] = list.new()
+    list.push(mut spoof, ("cookie", "session=ignored"))
+    list.push(mut spoof, ("x-real-ip", "192.0.2.99"))
+    let (h2_asset_st, h2_asset_body, _) = h2_client_exchange(h2_cli, "GET", "/", spoof, b"", until)
     let mut call_headers: List[(String, String)] = list.new()
     list.push(mut call_headers, ("authorization", "Bearer ok"))
     let (h2_call_st, h2_call_body, h2_committed) = h2_client_exchange(h2_cli, "POST", "/call",
@@ -866,6 +960,48 @@ fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tas
     let (h2_unauth_st, _, _) = h2_client_exchange(h2_cli, "POST", "/call", list.new(), b"", until)
     let (h2_missing_st, _, _) = h2_client_exchange(h2_cli, "GET", "/missing", list.new(), b"",
         until)
+    let mut client_ip: List[(String, String)] = list.new()
+    list.push(mut client_ip, ("x-real-ip", "192.0.2.7"))
+    let (burst, ip2, _) = h2_client_exchange(h2_cli, "GET", "/limited", client_ip, b"", until)
+    let (spent, _, _) = h2_client_exchange(h2_cli, "GET", "/limited", client_ip, b"", until)
+    let (full, _, _) = h2_client_exchange(h2_cli, "GET", "/limited", list.new(), b"", until)
+    let (method, _, _) = h2_client_exchange(h2_cli, "DELETE", "/call", list.new(), b"", until)
+    let (query_status, _, _) = h2_client_exchange(h2_cli, "GET", "/?extra", list.new(), b"", until)
+    let (path, _, _) = h2_client_exchange(h2_cli, "GET", "/%2E%2E/call", list.new(), b"", until)
+    let mut length: List[(String, String)] = list.new()
+    list.push(mut length, ("content-length", "6"))
+    let (large2, _, _) = h2_client_exchange(h2_cli, "POST", "/call", length, b"123456", until)
+    if burst != 200u16 || ip2 != ip || spent != 429u16 || full != 429u16 || method != 405u16 ||
+        query_status != 400u16 || path != 400u16 || large2 != 413u16 {
+        return Error("H2 route, shared source bucket or streaming body policy failed")
+    }
+    let mut stalled = result.unwrap(h2.hpack.fields(4096u64, 16u64))
+    h2.hpack.push(mut stalled, b":method", b"POST", false)
+    h2.hpack.push(mut stalled, b":path", b"/call", false)
+    h2.hpack.push(mut stalled, b":scheme", b"https", false)
+    h2.hpack.push(mut stalled, b":authority", b"wire.test", false)
+    h2.hpack.push(mut stalled, b"authorization", b"Bearer ok", true)
+    let stream = result.unwrap(h2.conn.open(h2_cli, stalled, false, until))
+    let (busy, _, _) = h2_client_exchange(h2_cli, "POST", "/call", call_headers, b"", until)
+    if busy != 503u16 {
+        return Error("concurrent H2 stream escaped its route cap")
+    }
+    let (h1_busy, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"POST /call HTTP/1.1\r\nHost: wire.test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    if h1_busy != 503u16 {
+        return Error("H1 concurrency refusal returned \(h1_busy)")
+    }
+    let Ok(Head(fields, true)) = h2.conn.next(stream) else {
+        return Error("stalled H2 body missed its timeout response")
+    }
+    if h2.hpack.value(fields, 0u64) != b"408" {
+        return Error("wrong H2 body timeout")
+    }
+    let (stream_large, _, _) = h2_client_exchange(h2_cli, "POST", "/stream", call_headers,
+        b"123456", until)
+    if stream_large != 413u16 {
+        return Error("H2 streamed body refusal returned \(stream_large)")
+    }
     // Trigger Stop(D) on serve_edge_https while the H2 connection is still live: the edge
     // forwards Stop(D) into serve_h2_front_connection, which runs two-phase GOAWAY and drains
     // cleanly before deadline D without needing task cancellation.

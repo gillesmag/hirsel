@@ -4,6 +4,7 @@ use super::{
     StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
 };
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
+use hirsel_config_schema::host_v1::{EdgeField, EdgePeer, EdgePolicy, EdgeRate};
 use std::io;
 
 impl Wire for bool {
@@ -83,6 +84,41 @@ macro_rules! list {
         }
     };
 }
+// These fields use the same value codec as the catalog's EdgePolicy.
+macro_rules! policy_record {
+    ($record:ident { $($field:ident),+ }) => {
+        impl Wire for $record {
+            fn put(&self, w: &mut Writer) {
+                $(self.$field.put(w);)+
+            }
+            fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+                Ok(Self { $($field: Wire::get(r)?),+ })
+            }
+        }
+    };
+}
+policy_record!(EdgeField { name, value });
+policy_record!(EdgePeer { cidrs, header });
+policy_record!(EdgeRate {
+    requests,
+    window_ms,
+    burst,
+    clients_max
+});
+policy_record!(EdgePolicy {
+    prefix,
+    methods,
+    allow_query,
+    trusted_peer,
+    rate,
+    concurrent_max,
+    body_max,
+    body_timeout_ms,
+    headers,
+    strip_cookie
+});
+list!(EdgeField);
+list!(EdgePolicy);
 list!(EntryLine);
 list!(NodeReservation);
 list!(NodeAssignment);

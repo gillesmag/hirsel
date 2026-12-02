@@ -43,6 +43,8 @@ fn optional<T>(v: &Value, f: impl Fn(&Value) -> Option<T>) -> Option<Option<T>> 
 }
 include!(concat!(env!("OUT_DIR"), "/schemas.rs"));
 
+impl Eq for host_v1::EdgePolicy {}
+
 impl pkg_v1::Compute {
     /// The profile of a package that declares none: each field's schema default.
     pub fn omitted() -> Self {

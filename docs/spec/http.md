@@ -1749,6 +1749,54 @@ requests stay sound. A write adds its `Hirsel-Position`. A stream resumes with i
 batch id as `Last-Event-ID`. The client retries 503 `{"refused":"reset"}` on a subscription
 after jittered backoff, as after a Reset.
 
+### Public Front route policy
+
+A group registers an HTTP front with a list of names and a nonempty list of
+`EdgePolicy` records. Exact hostnames take precedence over single-label
+wildcards. Within the selected hostname the longest matching path prefix wins.
+A prefix ends at a segment boundary. The selected group receives the original
+target. One policy with `prefix: None` can serve the hostname's remaining
+paths. Only the fallback routes the reserved Place and challenge targets.
+Duplicate bindings and mixed stream and HTTP bindings for a name refuse registration.
+
+The Front checks the authority on each request, including requests on an
+existing connection. An unknown authority or a TLS authority different from
+the negotiated SNI receives 421. A known hostname with no matching policy
+receives 404. A malformed or repeated Host field receives 400. Canonical
+origin-form paths begin with a slash. Empty interior segments, dot segments,
+backslashes, fragments, encoded separators, escaped unreserved characters
+and noncanonical percent escapes receive 400. A route can forbid a query,
+including an empty query. A method outside a nonempty allowlist receives 405.
+
+A trusted-peer rule names immediate peer CIDRs and a single client-address
+header. The Front accepts one literal IP in that header only from a listed
+transport peer. A missing header leaves the socket peer as the client.
+Repeated or malformed claims from a trusted peer receive 400. The Place
+receives the selected address separately from the request fields. The Front
+removes the configured identity header and common forwarded-address headers.
+
+Rate admission is shared across transports for each group, path binding and
+client IP. The configured rate repays one request's debt per
+`window_ms / requests`. An idle client may send one request plus its burst
+immediately. A new source receives 429 when the route's client table is full.
+A full directory rate table also returns 429. Acknowledged, active exchanges
+hold a route concurrency slot through completion or cancellation. A full
+concurrency limit or unavailable admission service returns 503. Both refusals
+carry Retry-After. TLS handshake admission precedes these HTTP decisions.
+
+The route can bound decoded request-body bytes and time to read the body.
+An oversized declared or streamed body receives 413 and an expired body read
+receives 408 while a response can still start. Once response bytes have been
+sent, the Front ends the exchange on a body refusal. Bodies stream under the
+transport's existing credit.
+
+Each route can replace named response fields, including isolation headers.
+The Front removes cookies in both directions on an anonymous static route.
+Requests carrying Authorization or a retained Cookie, and responses carrying
+Set-Cookie or an upstream no-store directive, receive Cache-Control: no-store.
+A static cache header cannot override that decision.
+
+
 ### B-14: Dynamic reply content coding
 
 On HTTP/1.1 and HTTP/2, the Front can stream gzip for a dynamic reply relayed from a

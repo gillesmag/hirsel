@@ -1,7 +1,7 @@
 fn front_with(name: String, forward: operator.Forward) -> operator.Front {
     let mut names: List[String] = list.new()
     list.push(mut names, string.from(name))
-    operator.Front(names: take names, forward: forward)
+    operator.Front(names: take names, forward: clone(forward))
 }
 
 fn group_with_front(name: String, listen: String, take front: operator.Front) -> NewGroup {
@@ -12,7 +12,7 @@ fn group_with_front(name: String, listen: String, take front: operator.Front) ->
 
 fn refuse_front_registrations(mut r: Rig, name: String) waits {
     let reason = "SNI name already registered: \(name)"
-    let http: operator.Forward = Http
+    let http: operator.Forward = Http(runner.edge_default_routes())
     let stream: operator.Forward = Stream
     let turn: operator.Forward = Turn(3600u32)
     let forwards =[http, stream, turn]
@@ -56,7 +56,8 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
         launcher.no_grants()), ""))
     feed(mut r, take genesis_events)
     assembled_new(mut r)
-    let web = group_with_front("web", "127.0.0.1:8080", front_with("web.example", Http))
+    let web = group_with_front("web", "127.0.0.1:8080", front_with("web.example", Http(
+        runner.edge_default_routes())))
     let web_requests = must(add_group(mut r.h, web), "H1: valid HTTP group refused")
     pump(mut r, take web_requests)
     refuse_front_registrations(mut r, "web.example")
@@ -71,6 +72,40 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let turn_requests = must(add_group(mut reopened.h, turn), "H1: valid TURN group refused")
     pump(mut reopened, take turn_requests)
     refuse_front_registrations(mut reopened, "turn.example")
+    Ok(())
+}
+
+// A rejected edit must leave the published revision usable by new HTTP exchanges.
+@test
+fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let front = front_with("web.example", Http(runner.edge_default_routes()))
+    let root = group_with_front("root", "127.0.0.1:8081", take front)
+    let reqs = must(add_group(mut r.h, root), "fallback registration")
+    pump(mut r, take reqs)
+    let mut upload_policy = runner.edge_default_policy()
+    upload_policy.prefix = Some("/upload")
+    upload_policy.body_max = Some(65536u64)
+    let mut paths: List[runner.EdgePolicy] = list.new()
+    list.push(mut paths, take upload_policy)
+    let submit = group_with_front("submit", "127.0.0.1:8082", front_with("WEB.example", Http(clone(
+        paths))))
+    let reqs2 = must(add_group(mut r.h, submit), "distinct path registration")
+    pump(mut r, take reqs2)
+    let active_table = edge_routes_bytes(r.h)
+    let dup = group_with_front("duplicate", "127.0.0.1:8083", front_with("web.example", Http(clone(
+        paths))))
+    let Error(FrontConfig(NameTaken(_))) = add_group(mut r.h, dup) else {
+        fail("repeated path admitted")
+    }
+    paths[0u64].body_timeout_ms = Some(0u64)
+    let bad = group_with_front("invalid", "127.0.0.1:8084", front_with("other.example", Http(
+        take paths)))
+    let Error(FrontConfig(InvalidPolicy)) = add_group(mut r.h, bad) else {
+        fail("invalid timeout admitted")
+    }
+    expect(!is_none(active_table) && active_table == edge_routes_bytes(r.h),
+        "rejected edit changed the published table")
     Ok(())
 }
 
@@ -100,7 +135,8 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(list.len(decoded_initial) == 0u64, "A8a: initial edge routes table was not empty")
     // Unkeyed Http group name (contains a space, outside Place key alphabet) is refused
     // InvalidName; a Stream group with the same name is accepted.
-    let bad_http = group_with_front("bad name", "127.0.0.1:8081", front_with("bad.example", Http))
+    let bad_http = group_with_front("bad name", "127.0.0.1:8081", front_with("bad.example", Http(
+        runner.edge_default_routes())))
     let Error(FrontConfig(InvalidName(named))) = add_group(mut r.h, bad_http) else {
         fail("A8a: Http front on a non-Place-key group name was not refused InvalidName")
     }
@@ -125,7 +161,8 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "A8a: adding a front:None group sent a spurious EdgeRoutes")
     // Adding an Http group and a Turn group each send updated EdgeRoutes with exact targets.
     let mark2 = list.len(r.asked)
-    let web = group_with_front("web", "127.0.0.1:8082", front_with("web.example", Http))
+    let web = group_with_front("web", "127.0.0.1:8082", front_with("web.example", Http(
+        runner.edge_default_routes())))
     let reqs1 = must(add_group(mut r.h, web), "A8a: valid Http group refused")
     pump(mut r, take reqs1)
     let turn = group_with_front("turn", "127.0.0.1:5349", front_with("turn.example", Turn(3600u32)))
@@ -141,7 +178,7 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut saw_web_key = false
     for route in r3 {
         match route.forward {
-            EdgeHttp(key) if key == b"web" => {
+            EdgeHttp(key, _) if key == b"web" => {
                 saw_web_key = true
             },
             EdgeStream(_, ns) if ns == 3600000000000u64 => {
@@ -160,7 +197,7 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
         list.push(mut huge_names, take s)
     }
     let huge = group_with_front("huge", "127.0.0.1:8089", operator.Front(names: take huge_names,
-        forward: Http))
+        forward: Http(runner.edge_default_routes())))
     let Error(FrontConfig(TableFull)) = add_group(mut r.h, huge) else {
         fail("A8a: oversized front table was not refused TableFull")
     }

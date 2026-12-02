@@ -148,9 +148,9 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
             ),
         };
         let front = g.front.map(|f| match f {
-            h::Front::Http(names) => Front {
+            h::Front::Http(names, routes) => Front {
                 names,
-                forward: Forward::Http,
+                forward: Forward::Http(routes),
             },
             h::Front::Stream(names) => Front {
                 names,

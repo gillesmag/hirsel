@@ -86,6 +86,7 @@ impl<'a> Schema<'a> {
                     "launcher.Grants" => "Grants".into(),
                     "launcher.Wanted" => "Needed".into(),
                     "places.Fates" => "Fates".into(),
+                    "runner.EdgePolicy" => "hirsel_config_schema::host_v1::EdgePolicy".into(),
                     "runner.TriggerReport" => "TriggerReport".into(),
                     other => other.into(),
                 }
@@ -178,13 +179,7 @@ impl<'a> Schema<'a> {
             .collect();
         let copy = if matches!(
             name,
-            "Forward"
-                | "EntryChange"
-                | "Class"
-                | "DecisionStage"
-                | "Disposal"
-                | "Health"
-                | "OperationPhase"
+            "EntryChange" | "Class" | "DecisionStage" | "Disposal" | "Health" | "OperationPhase"
         ) {
             ", Copy"
         } else {

@@ -21,6 +21,7 @@ type LegWriter: send {
     frames: Receiver[ClientWriteOrder],
     port: Sender[FrontEvent],
     done: Sender[()],
+    refused: Receiver[u16],
 }
 
 /// What a group's registration is to its key (RUNNER-SPEC §16.6). A key has at most one
@@ -59,6 +60,7 @@ pub type PlaceFinding: send = FoundUnknown | FoundStopped | FoundWaking
 // A write leg carries the origin of the launcher stream on which the Front received its open.
 type DirectoryOrder: send =
     RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent])
+    | AdmitEdge(EdgeQuotaRequest)
     | StopPlace(Bytes, u64, RouteRole)
     | ResolvePlace(Bytes, Option[u64], Sender[PlaceAnswer])
     | FoundPlace(Bytes, PlaceFinding)
@@ -200,8 +202,14 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
     let mut places: Map[Bytes, PlaceEntry] = map.new()
     let mut waiting: Map[Bytes, PlaceWaiters] = map.new()
     let mut challenges: Map[Bytes, Bytes] = map.new()
+    let mut counters = EdgeCounters(buckets: list.new(), active: list.new())
     while let Ok(take order_in) = channel.receive(orders) {
         match take order_in {
+            AdmitEdge(take request) => {
+                let mut claim = take request
+                let result = claim_edge_slot(mut counters, mut claim)
+                let _ = channel.try_send(claim.reply, take result)
+            },
             RegisterChallenge(take token, take answer) => {
                 map.insert(mut challenges, take token, take answer)
             },
@@ -598,7 +606,8 @@ fn track_leg_frames(mut seen: LegFrames, data: Bytes, count: u64) {
 // of an upgraded session.
 fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding: FrontHttp1Encoding,
     clock: Clock, write_ms: u64) -> bool waits {
-    let LegWriter(id, frames: take frames, port: take port, done: take done) = take leg
+    let LegWriter(id, frames: take frames, port: take port, done: take done,
+        refused: take refused) = take leg
     let mut wrote = false
     let mut switched = false
     let mut seen = LegFrames(head: list.with_capacity(14u64), left: 0u64, closed: false)
@@ -663,6 +672,15 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, mut encoding:
                 return false
             },
             Error(_) => {
+                if let Ok(status) = channel.try_receive(refused) {
+                    if !wrote {
+                        if let Stream(mut half) = output {
+                            let _ = std.http_writer.reply_error_until(mut half, status, clock,
+                                deadline, None)
+                        }
+                    }
+                    return false
+                }
                 if !wrote {
                     let _ = write_front_bytes(mut output, place_refusal(true), At(clock, deadline))
                 } else if switched && !seen.closed && seen.left == 0u64 && list.len(seen.head) ==
@@ -843,8 +861,9 @@ fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], write
     if let Error(_) = channel.send(events, BeginRelay(connection, id, channel.sender(port))) {
         return ExchangeOver
     }
+    let (report, refused): (Sender[u16], Receiver[u16]) = channel.new(1u64)
     if let Error(_) = channel.send(writes, ServeLeg(LegWriter(id, frames: take frames,
-        port: channel.sender(port), done: take done))) {
+        port: channel.sender(port), done: take done, refused: take refused))) {
         return ExchangeOver
     }
     // A registrant that ended after the key resolved drops the exchange with its inbox,
@@ -854,6 +873,12 @@ fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], write
     match read_front_exchange(take client, orders, port, shared) {
         // The registrant's shared receive holds the read half and reports the peer's end.
         // The writer reports its own.
+        ExchangeRefused(status) => {
+            let _ = channel.try_send(report, status)
+            let _ = channel.send(port, RelayGone(id))
+            let _ = channel.receive(finished)
+            ExchangeOver
+        },
         ExchangeHanded => ExchangeHanded,
         NextExchange(take half, take rest) => {
             let _ = channel.send(port, RelayGone(id))
@@ -1051,5 +1076,50 @@ fn close_front_inbox(take inbox: Receiver[FrontEvent]) {}
 fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
     for (leg, port) in away {
         let _ = channel.send(port, RelayGone(leg))
+    }
+}
+
+// RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
+pub fn edge_name_valid(name: String) -> bool {
+    let label = match string.strip_prefix(name, "*.") {
+        Some(suffix) => string.from(suffix),
+        None => string.from(name),
+    }
+    if let Ok(_) = std.net.parse_ip(label) {
+        return false
+    }
+    let raw = string.as_bytes(label)
+    if list.len(string.as_bytes(name)) > 253u64 {
+        return false
+    }
+    let mut width = 0u64
+    let mut last_hyphen = false
+    for b in raw {
+        if b == b'.' {
+            if width == 0u64 || last_hyphen {
+                return false
+            }
+            width = 0u64
+        } else {
+            let hyphen = b == b'-'
+            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
+                width > 0u64)) {
+                return false
+            }
+            width += 1u64
+            last_hyphen = hyphen
+        }
+    }
+    width > 0u64 && !last_hyphen
+}
+
+pub fn edge_listener_valid(listen: String) -> bool {
+    let Ok(addr) = std.net.parse_addr(listen) else {
+        return false
+    }
+    // An unspecified address names no one listener the ingress could dial.
+    addr.port != 0u16 && match addr.ip {
+        V4(0u8, 0u8, 0u8, 0u8) => false,
+        _ => addr.ip != std.net.UNSPECIFIED_V6,
     }
 }

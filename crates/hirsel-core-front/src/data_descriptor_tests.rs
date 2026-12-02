@@ -27,6 +27,7 @@ fn compiler_and_bootstrap_descriptors_agree() {
             &[
                 include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel"),
                 include_str!("../../../core/programs/platform/host-settings.hirsel"),
+                include_str!("../../../core/programs/runner/edge-policy-schema.hirsel"),
                 GRANTS,
             ],
         ),

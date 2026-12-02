@@ -41,6 +41,7 @@ pub fn parts(module: &str, with_grants: bool) -> Vec<String> {
     }];
     if module == "host_v1" {
         parts.push("../../../core/programs/platform/host-settings.hirsel".into());
+        parts.push("../../../core/programs/runner/edge-policy-schema.hirsel".into());
     }
     if with_grants {
         parts.push("grants.hirsel".into());

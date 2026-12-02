@@ -1,7 +1,8 @@
 // test-vectors
 fn limits() -> data.Limits {
     data.Limits(input_bytes: 1048576, depth: 64, nodes: 131072, collection: 65536,
-        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 1, validation_steps: 4194304, validation_bytes: 4194304)
+        decoded_bytes: 4194304, comparison_bytes: 16777216, diagnostics: 1,
+        validation_steps: 4194304, validation_bytes: 4194304)
 }
 
 // expect: run proposal_roots() = true
@@ -60,7 +61,7 @@ fn proposal_roots() -> bool {
         _ => false
     }
     let front_ok = match g.front {
-        Some(Http(domains)) => list.len(domains) == 1 && domains[0] == "orders.example",
+        Some(Http(domains, _)) => list.len(domains) == 1 && domains[0] == "orders.example",
         _ => false,
     }
     let tape_ok = match g.tape {
@@ -131,9 +132,9 @@ fn duplicate_spans() -> bool {
     let Some(first) = e.issues[0].related else {
         return false
     }
-    invalid && e.issues[0].code == "data.duplicate_key" && list.len(e.issues[0].path) == 1 && e.issues[0].path[0] == "labels" &&
-        e.issues[0].primary.span.start == 29 && e.issues[0].primary.span.end == 37 && first.span.start == 19 &&
-        first.span.end == 22
+    invalid && e.issues[0].code == "data.duplicate_key" && list.len(e.issues[0].path) == 1 &&
+        e.issues[0].path[0] == "labels" && e.issues[0].primary.span.start == 29 &&
+        e.issues[0].primary.span.end == 37 && first.span.start == 19 && first.span.end == 22
 }
 
 fn refused(w: data.Witness[Keys], input: Bytes, l: data.Limits, why: String) -> bool {

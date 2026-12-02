@@ -156,7 +156,7 @@ pub type PlaceClass =
 /// What the approved class does with a removed child's store after it drains.
 pub type Retire = Keep | Delete
 
-pub type Front = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
+pub type Front = Http(List[String], List[EdgePolicy]) | Stream(List[String]) | Turn(List[String], u32)
 
 pub type Tape {
     dir: String,

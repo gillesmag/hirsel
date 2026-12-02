@@ -1,0 +1,569 @@
+/// An explicit fallback with unrestricted methods and the Front's normal body bounds.
+pub fn edge_default_policy() -> EdgePolicy {
+    EdgePolicy(prefix: None, methods: list.new(), allow_query: true, trusted_peer: None, rate: None,
+        concurrent_max: None, body_max: None, body_timeout_ms: None, headers: list.new(),
+        strip_cookie: false)
+}
+
+pub fn edge_default_routes() -> List[EdgePolicy] {
+    let mut routes: List[EdgePolicy] = list.new()
+    list.push(mut routes, edge_default_policy())
+    take routes
+}
+
+fn canonical_edge_path(path: Bytes) -> bool {
+    if list.len(path) == 0u64 || path[0u64] != b'/' {
+        return false
+    }
+    let mut at = 0u64
+    while at < list.len(path) {
+        let c = path[at]
+        if c == b'#' || c == b'?' || c == b'\\' || c <= 32u8 || c >= 127u8 {
+            return false
+        }
+        if c == b'%' {
+            let Ok((byte, end)) = std.uri.decode_next(path, at, list.len(path)) else {
+                return false
+            }
+            if byte == b'/' || byte == b'\\' || byte == b'%' || byte < 32u8 || byte == 127u8 ||
+                place_key_byte(byte) || path[at + 1u64] >= b'a' || path[at + 2u64] >= b'a' {
+                return false
+            }
+            at = end
+        } else {
+            at += 1u64
+        }
+    }
+    let mut segments: List[String] = list.new()
+    match std.router.request_segments(mut segments, path) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn edge_field_allowed(name: Bytes) -> bool {
+    if !std.http1.valid_field(name, b"") {
+        return false
+    }
+    for b in name {
+        if b >= b'A' && b <= b'Z' {
+            return false
+        }
+    }
+    !std.http_connection_fields.reserved_field(name) && !h2_is_hop_by_hop(name) && name !=
+        b"host" && name != b"expect" && name != b"upgrade" && name != b"trailer" && name !=
+        b"cookie" && name != b"authorization" && name != b"set-cookie" && name !=
+        b"content-encoding" && name != b"content-range" && name != b"retry-after"
+}
+
+pub fn edge_policies_valid(policies: List[EdgePolicy]) -> bool {
+    let mut seen: Map[Option[String], ()] = map.new()
+    for p in policies {
+        if let Some(prefix) = p.prefix {
+            let raw = string.as_bytes(prefix)
+            if !canonical_edge_path(raw) || list.len(raw) > 1u64 && raw[list.len(raw) - 1u64] ==
+                b'/' {
+                return false
+            }
+        }
+        if let Some(_) = map.get(seen, p.prefix) {
+            return false
+        }
+        map.insert(mut seen, clone(p.prefix), ())
+        for method in p.methods {
+            if !std.http1.valid_field(string.as_bytes(method), b"") {
+                return false
+            }
+        }
+        if let Some(trust) = p.trusted_peer {
+            if !edge_field_allowed(string.as_bytes(trust.header)) || list.len(trust.cidrs) == 0u64 {
+                return false
+            }
+            for cidr in trust.cidrs {
+                if none(std.ingress_policy.parse_prefix(cidr)) {
+                    return false
+                }
+            }
+        }
+        if let Some(rate) = p.rate {
+            if rate.requests == 0u64 || rate.window_ms == 0u64 || rate.clients_max == 0u64 ||
+                rate.requests > 0xffffffffffffffffu64 - rate.burst || rate.window_ms >
+                0xffffffffffffffffu64 / 1000000u64 {
+                return false
+            }
+            if rate.burst + 1u64 > 0xffffffffffffffffu64 / (rate.window_ms * 1000000u64) {
+                return false
+            }
+        }
+        if p.concurrent_max == Some(0u64) || p.body_timeout_ms == Some(0u64) {
+            return false
+        }
+        let mut fields: Map[String, ()] = map.new()
+        for f in p.headers {
+            if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(
+                string.as_bytes(f.name), string.as_bytes(f.value)) {
+                return false
+            }
+            if let Some(_) = map.get(fields, f.name) {
+                return false
+            }
+            map.insert(mut fields, clone(f.name), ())
+        }
+    }
+    list.len(policies) > 0u64
+}
+
+type EdgeBinding: send {
+    routes: Arc[List[EdgeRoute]],
+    sni: Option[String],
+    owner: Bytes,
+}
+
+fn edge_authority(raw: Bytes, head: std.http1.Head) -> Result[String, u16] {
+    let mut found: Option[String] = None
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"host") {
+            let value = list.slice(raw, f.value.start, f.value.end)
+            if !none(found) || !std.http.valid_authority(value) {
+                return Error(400u16)
+            }
+            let end = match std.http_connection_fields.authority_port(value) {
+                Some((colon, _)) => colon,
+                None => list.len(value),
+            }
+            let Ok(take name) = string.from_utf8(clone(list.slice(value, 0u64, end))) else {
+                return Error(400u16)
+            }
+            found = Some(take name)
+        }
+    }
+    match take found {
+        Some(take name) => Ok(take name),
+        None => Error(400u16),
+    }
+}
+
+fn edge_prefix_matches(prefix: Bytes, path: Bytes) -> bool {
+    starts_with_bytes(path, prefix) && (list.len(path) == list.len(prefix) || prefix == b"/" ||
+        path[list.len(prefix)] == b'/')
+}
+
+// Choose the hostname first. A wildcard fallback cannot serve an unmatched path on an exact host.
+fn edge_policy_route(routes: List[EdgeRoute], host_name: String, path: Bytes) -> Result[(u64, u64),
+    u16] {
+    let mut rank = 0u8
+    let mut width = 0u64
+    let mut selected: Option[(u64, u64)] = None
+    for i in 0u64 .. list.len(routes) {
+        let row = routes[i]
+        let mut kind = 0u8
+        for name in row.names {
+            if std.http1.equal_ascii(string.as_bytes(name), string.as_bytes(host_name)) {
+                kind = 2u8
+                break
+            } else if std.https.wildcard_covers(name, host_name) {
+                kind = 1u8
+            }
+        }
+        if kind == 0u8 || kind < rank {
+            continue
+        }
+        if kind > rank {
+            rank = kind
+            width = 0u64
+            selected = None
+        }
+        if let EdgeHttp(_, routes_for_host) = row.forward {
+            for j in 0u64 .. list.len(routes_for_host) {
+                let score = match routes_for_host[j].prefix {
+                    Some(prefix) if edge_prefix_matches(string.as_bytes(prefix), path) => list.len(
+                        string.as_bytes(prefix)) + 1u64,
+                    None => 1u64,
+                    _ => 0u64,
+                }
+                if score > width {
+                    width = score
+                    selected = Some((i, j))
+                }
+            }
+        }
+    }
+    match selected {
+        Some(pair) => Ok(pair),
+        None if rank == 0u8 => Error(421u16),
+        None => Error(404u16),
+    }
+}
+
+fn lease_binding(lease: Option[EdgeLease]) -> Option[EdgeBinding] {
+    if let Some(l) = lease {
+        return Some(EdgeBinding(routes: arc.share(l.binding.routes), sni: clone(l.binding.sni),
+            owner: clone(l.binding.owner)))
+    }
+    None
+}
+
+type EdgeResponsePolicy: send {
+    fields: List[EdgeField],
+    no_store: bool,
+    strip_cookie: bool,
+}
+
+type EdgeRequestPolicy: send {
+    peer: Addr,
+    target: Option[Bytes],
+    directory_paths: bool,
+    body_max: u64,
+    configured_max: Option[u64],
+    body_until: Until,
+    peer_header: Option[String],
+    response: EdgeResponsePolicy,
+    guard: Option[Sender[()]],
+}
+
+fn edge_request_policy(binding: EdgeBinding, raw: Bytes, head: std.http1.Head, peer: Addr,
+    clock: Clock, routing: Option[FrontRouting]) -> Result[EdgeRequestPolicy, u16] waits {
+    let name = edge_authority(raw, head)?
+    if let Some(sni) = binding.sni {
+        if !std.http1.equal_ascii(string.as_bytes(sni), string.as_bytes(name)) {
+            return Error(421u16)
+        }
+    }
+    let uri = list.slice(raw, head.target.start, head.target.end)
+    let end = uri_path_end(uri)
+    let path = list.slice(uri, 0u64, end)
+    if !canonical_edge_path(path) || !none(list.find_byte(uri, end, list.len(uri), b'#')) {
+        return Error(400u16)
+    }
+    let (row, policy_index) = edge_policy_route(binding.routes, name, path)?
+    let EdgeHttp(key, policies) = binding.routes[row].forward else {
+        return Error(421u16)
+    }
+    let p = policies[policy_index]
+    if !p.allow_query && end != list.len(uri) {
+        return Error(400u16)
+    }
+    let mut allowed = list.len(p.methods) == 0u64
+    for m in p.methods {
+        if string.as_bytes(m) == list.slice(raw, head.method.start, head.method.end) {
+            allowed = true
+        }
+    }
+    if !allowed {
+        return Error(405u16)
+    }
+    let mut source = peer
+    let mut trusted = false
+    if let Some(t) = p.trusted_peer {
+        let mut prefixes: List[std.net.Prefix] = list.new()
+        for cidr in t.cidrs {
+            if let Some(net) = std.ingress_policy.parse_prefix(cidr) {
+                list.push(mut prefixes, net)
+            }
+        }
+        trusted = std.ingress_policy.trusted(peer.ip, prefixes)
+    }
+    let mut authenticated = false
+    let mut claimed = false
+    let maximum = match p.body_max {
+        Some(n) => n,
+        None => 0xffffffffffffffffu64,
+    }
+    let (_, framing) = std.http_connection_fields.request_policy(raw, view head)?
+    let _ = std.http_connection_fields.frame_fields(raw, view head, framing,
+        maximum) ?=> |problem| problem.status
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        let nm = list.slice(raw, f.name.start, f.name.end)
+        let val = list.slice(raw, f.value.start, f.value.end)
+        if std.http1.equal_ascii(nm, b"authorization") || !p.strip_cookie && std.http1.equal_ascii(
+            nm, b"cookie") {
+            authenticated = true
+        }
+        if trusted {
+            if let Some(t) = p.trusted_peer {
+                if std.http1.equal_ascii(nm, string.as_bytes(t.header)) {
+                    if claimed {
+                        return Error(400u16)
+                    }
+                    let Ok(literal) = string.from_utf8(clone(val)) else {
+                        return Error(400u16)
+                    }
+                    let Some(ip) = std.ingress_policy.parse_ip(literal) else {
+                        return Error(400u16)
+                    }
+                    source = Addr(ip, port: 0u16)
+                    claimed = true
+                }
+            }
+        }
+    }
+    let now = host.mono_ns(clock)
+    let guard = edge_request_slot(routing, key, p, source.ip, now)?
+    let target: Option[Bytes] = if binding.owner == key {
+        None
+    } else {
+        Some(clone(key))
+    }
+    let until: Until = match p.body_timeout_ms {
+        Some(ms) => At(clock, std.clock.deadline_after_ms(now, ms)),
+        None => Never,
+    }
+    Ok(EdgeRequestPolicy(peer: source, target: take target, directory_paths: none(p.prefix),
+        body_max: maximum, configured_max: p.body_max, body_until: until,
+        peer_header: match p.trusted_peer {
+        Some(t) => Some(clone(t.header)),
+        None => None
+    }, response: EdgeResponsePolicy(fields: clone(p.headers), no_store: authenticated,
+        strip_cookie: p.strip_cookie), guard: take guard))
+}
+
+// The directory serializes admission for all HTTP transports. A live exchange owns
+// the only sender on its slot, including during cancellation or a peer reset.
+type EdgeQuotaKey: key + shareable + send {
+    group: Bytes,
+    prefix: Option[String],
+}
+
+type EdgeQuotaRequest: send {
+    key: Arc[EdgeQuotaKey],
+    client: Ip,
+    now: u64,
+    rate: Option[EdgeRate],
+    concurrent: Option[u64],
+    ended: Option[Receiver[()]],
+    reply: Sender[Result[(), u16]],
+}
+
+type EdgeActive {
+    key: Arc[EdgeQuotaKey],
+    ended: Receiver[()],
+}
+
+type EdgeBucket {
+    key: Arc[EdgeQuotaKey],
+    client: Ip,
+    at: u64,
+    debt: u64,
+    refill: u64,
+}
+
+type EdgeCounters {
+    buckets: List[EdgeBucket],
+    active: List[EdgeActive],
+}
+
+const EDGE_COUNTERS_MAX: u64 = 4096u64
+
+fn edge_request_slot(routing: Option[FrontRouting], group: Bytes, p: EdgePolicy, ip: Ip,
+    now: u64) -> Result[Option[Sender[()]], u16] waits {
+    if none(p.rate) && none(p.concurrent_max) {
+        return Ok(None)
+    }
+    let Some(directory) = view routing else {
+        return Error(503u16)
+    }
+    let (to, from): (Sender[Result[(), u16]], Receiver[Result[(), u16]]) = channel.new(1u64)
+    let (take guard, take watch): (Option[Sender[()]], Option[Receiver[()]]) = if none(
+        p.concurrent_max) {
+        (None, None)
+    } else {
+        let (live, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
+        (Some(take live), Some(take closed))
+    }
+    let key = EdgeQuotaKey(group: clone(group), prefix: clone(p.prefix))
+    let request = EdgeQuotaRequest(key: arc.new(take key), client: ip, now, rate: clone(p.rate),
+        concurrent: p.concurrent_max, ended: take watch, reply: take to)
+    if let Error(_) = channel.try_send(directory.orders, AdmitEdge(take request)) {
+        return Error(503u16)
+    }
+    match channel.receive(from) {
+        Ok(Ok(())) => Ok(take guard),
+        Ok(Error(status)) => Error(status),
+        Error(_) => Error(503u16),
+    }
+}
+
+fn claim_edge_slot(mut counters: EdgeCounters, mut request: EdgeQuotaRequest) -> Result[(), u16] {
+    if let Some(cap) = request.concurrent {
+        let mut live = 0u64
+        let mut i = 0u64
+        while i < list.len(counters.active) {
+            if let Error(Closed) = channel.try_receive(counters.active[i].ended) {
+                let _ = std.list.swap_remove(mut counters.active, i)
+                continue
+            }
+            if same_edge_quota(counters.active[i].key, request.key) {
+                live += 1u64
+            }
+            i += 1u64
+        }
+        if live >= cap || list.len(counters.active) >= EDGE_COUNTERS_MAX {
+            return Error(503u16)
+        }
+        if let Error(_) = list.try_reserve(mut counters.active, 1u64) {
+            return Error(503u16)
+        }
+    }
+    if let Some(rate) = request.rate {
+        let unit = rate.window_ms * 1000000u64
+        let capacity = int.saturating_mul(rate.burst + 1u64, unit)
+        let mut found: Option[u64] = None
+        let mut clients = 0u64
+        let mut i = 0u64
+        while i < list.len(counters.buckets) {
+            let at = counters.buckets[i].at
+            let now = order.max(at, request.now)
+            let paid = int.saturating_mul(now - at, counters.buckets[i].refill)
+            if paid >= counters.buckets[i].debt {
+                let _ = std.list.swap_remove(mut counters.buckets, i)
+                continue
+            }
+            counters.buckets[i].at = now
+            counters.buckets[i].debt -= paid
+            if same_edge_quota(counters.buckets[i].key, request.key) {
+                clients += 1u64
+                if counters.buckets[i].client == request.client {
+                    found = Some(i)
+                }
+            }
+            i += 1u64
+        }
+        if let Some(index) = found {
+            if counters.buckets[index].debt > capacity - unit {
+                return Error(429u16)
+            }
+            counters.buckets[index].debt += unit
+            counters.buckets[index].refill = rate.requests
+        } else {
+            if clients >= rate.clients_max || list.len(counters.buckets) >= EDGE_COUNTERS_MAX {
+                return Error(429u16)
+            }
+            if let Error(_) = list.try_reserve(mut counters.buckets, 1u64) {
+                return Error(503u16)
+            }
+            list.push(mut counters.buckets, EdgeBucket(key: arc.share(request.key),
+                client: request.client, at: request.now, debt: unit, refill: rate.requests))
+        }
+    }
+    if let Some(take ended) = replace(mut request.ended, None) {
+        list.push(mut counters.active, EdgeActive(key: arc.share(request.key), ended: take ended))
+    }
+    Ok(())
+}
+
+fn same_edge_quota(left: EdgeQuotaKey, right: EdgeQuotaKey) -> bool {
+    left == right
+}
+
+fn edge_cache_field(name: Bytes) -> bool {
+    std.http1.equal_ascii(name, b"cache-control") || std.http1.equal_ascii(name,
+        b"cdn-cache-control") || std.http1.equal_ascii(name, b"cloudflare-cdn-cache-control") ||
+        std.http1.equal_ascii(name, b"surrogate-control")
+}
+
+// Copy only retained header lines. The caller reparses offsets before using the rewritten head.
+fn edge_rewrite_head(mut raw: Bytes, head: std.http1.Head, omit: scoped fn(Bytes) -> bool,
+    extra: Bytes) -> bool {
+    let mut at = 0u64
+    let mut out: Bytes = list.new()
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        if omit(list.slice(raw, f.name.start, f.name.end)) {
+            list.append(mut out, list.slice(raw, at, f.name.start))
+            at = f.value.end
+            while raw[at] != b'\n' {
+                at += 1u64
+            }
+            at += 1u64
+        }
+    }
+    if at == 0u64 && list.len(extra) == 0u64 {
+        return true
+    }
+    let blank = if raw[head.end - 2u64] == b'\r' {
+        head.end - 2u64
+    } else {
+        head.end - 1u64
+    }
+    list.append(mut out, list.slice(raw, at, blank))
+    list.append(mut out, extra)
+    if list.len(out) + head.end - blank > std.http1.HEAD_MAX {
+        return false
+    }
+    list.append(mut out, list.slice(raw, blank, list.len(raw)))
+    raw = take out
+    true
+}
+
+fn edge_request_headers(mut raw: Bytes, mut head: std.http1.Head, policy: EdgeRequestPolicy) ->
+    bool {
+    if !edge_rewrite_head(mut raw, head, scoped fn(name: Bytes) -> bool {
+        std.http1.equal_ascii(name, b"forwarded") || std.http1.equal_ascii(name,
+            b"x-forwarded-for") || std.http1.equal_ascii(name, b"x-real-ip") ||
+            std.http1.equal_ascii(name, b"cf-connecting-ip") || std.http1.equal_ascii(name,
+            b"fly-client-ip") || policy.response.strip_cookie && std.http1.equal_ascii(name,
+            b"cookie") || match policy.peer_header {
+            Some(header) => std.http1.equal_ascii(name, string.as_bytes(header)),
+            None => false,
+        }
+    }, b"") {
+        return false
+    }
+    std.http1.request(raw, mut head) == Complete
+}
+
+fn edge_response_headers(mut raw: Bytes, mut head: std.http1.Head, policy: EdgeResponsePolicy) ->
+    bool {
+    let mut private = policy.no_store
+    for i in 0u64 .. head.count {
+        let f = head.fields[i]
+        let name = list.slice(raw, f.name.start, f.name.end)
+        if std.http1.equal_ascii(name, b"set-cookie") || edge_cache_field(name) &&
+            std.http1.contains(list.slice(raw, f.value.start, f.value.end), b"no-store") {
+            private = true
+        }
+    }
+    let mut extra: Bytes = list.new()
+    for field in policy.fields {
+        if private && edge_cache_field(string.as_bytes(field.name)) {
+            continue
+        }
+        list.append(mut extra, string.as_bytes(field.name))
+        list.append(mut extra, b": ")
+        list.append(mut extra, string.as_bytes(field.value))
+        list.append(mut extra, b"\r\n")
+    }
+    if private {
+        list.append(mut extra, b"Cache-Control: no-store\r\n")
+    }
+    let no_store = private
+    if !edge_rewrite_head(mut raw, head, scoped fn(name: Bytes) -> bool {
+        if no_store && edge_cache_field(name) || policy.strip_cookie && std.http1.equal_ascii(name,
+            b"set-cookie") {
+            return true
+        }
+        for f in policy.fields {
+            if std.http1.equal_ascii(name, string.as_bytes(f.name)) {
+                return true
+            }
+        }
+        false
+    }, extra) {
+        return false
+    }
+    std.http1.response(raw, mut head) == Complete
+}
+
+fn edge_front_target(policy: Option[EdgeRequestPolicy], uri: Bytes) -> FrontTarget {
+    if let Some(p) = policy {
+        if let Some(group) = p.target {
+            return PlaceTarget(clone(group), 0u64)
+        }
+        if !p.directory_paths {
+            return OwnTarget
+        }
+    }
+    place_target(uri)
+}

@@ -13,6 +13,7 @@ fn main() {
     let base = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("schemas");
     for path in [
         "../../../core/programs/platform/host-settings.hirsel",
+        "../../../core/programs/runner/edge-policy-schema.hirsel",
         "../../../core/programs/registry/policy-schema.hirsel",
     ] {
         println!("cargo:rerun-if-changed={}", base.join(path).display());

@@ -85,7 +85,8 @@ fn edge_for_localhost(r: Random, clock: Clock) -> Option[runner.Edge] waits {
     let mut routes: List[runner.EdgeRoute] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("localhost"))
-    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(b"h2spec"))))
+    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(b"h2spec"),
+        runner.edge_default_routes())))
     runner.publish_edge_routes(e, take routes)
     Some(take e)
 }

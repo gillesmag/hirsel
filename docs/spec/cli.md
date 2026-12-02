@@ -372,7 +372,7 @@ host_v1.Group(
     grants: [Clock, Random, Tasks],
     package_roots: [],
     args: [],
-    front: Some(Http(["ci.example"])),
+    front: Some(Http(["ci.example"], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])),
     places: [Class(param: "repos", template: "<64 hex digits>", grants: [Clock, Random, Tasks],
         children: 5000, memory_bytes: Some(67108864), retire: Keep)],
 )

@@ -9,6 +9,7 @@ pub type FrontError: send =
     | InvalidName(String)
     | NameTaken(String)
     | InvalidListener(String)
+    | InvalidPolicy
     | TableFull
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
@@ -39,55 +40,11 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
     Ok(take routes)
 }
 
-// RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
-fn front_name_valid(name: String) -> bool {
-    let raw = string.as_bytes(name)
-    if list.len(raw) > 253u64 {
-        return false
-    }
-    let mut width = 0u64
-    let mut last_hyphen = false
-    for b in raw {
-        if b == b'.' {
-            if width == 0u64 || last_hyphen {
-                return false
-            }
-            width = 0u64
-        } else {
-            let hyphen = b == b'-'
-            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
-                width > 0u64)) {
-                return false
-            }
-            width += 1u64
-            last_hyphen = hyphen
-        }
-    }
-    width > 0u64 && !last_hyphen
-}
-
-fn lower_front_name(name: String) -> String {
-    let mut lower = string.from(name)
-    string.make_ascii_lower(mut lower)
-    take lower
-}
-
-fn front_listener_valid(listen: String) -> bool {
-    let Ok(addr) = std.net.parse_addr(listen) else {
-        return false
-    }
-    // An unspecified address names no one listener the ingress could dial.
-    addr.port != 0u16 && match addr.ip {
-        V4(0u8, 0u8, 0u8, 0u8) => false,
-        _ => addr.ip != std.net.UNSPECIFIED_V6,
-    }
-}
-
 fn check_front(group: String, listen: String, front: operator.Front) -> Result[(), FrontError] {
-    if !front_listener_valid(listen) {
+    if !runner.edge_listener_valid(listen) {
         return Error(InvalidListener(string.from(listen)))
     }
-    if let Http = front.forward {
+    if let Http(_) = front.forward {
         if !runner.place_key(string.as_bytes(group)) {
             return Error(InvalidName(string.from(group)))
         }
@@ -95,13 +52,21 @@ fn check_front(group: String, listen: String, front: operator.Front) -> Result[(
     if list.len(front.names) == 0u64 {
         return Error(NoNames)
     }
+    let mut seen: Map[String, ()] = map.new()
     for name in front.names {
-        let is_ip = match std.net.parse_ip(name) {
-            Ok(_) => true,
-            Error(_) => false,
+        let mut lower = string.from(name)
+        string.make_ascii_lower(mut lower)
+        if let Some(_) = map.get(seen, lower) {
+            return Error(NameTaken(take lower))
         }
-        if !front_name_valid(name) || is_ip {
+        map.insert(mut seen, take lower, ())
+        if !runner.edge_name_valid(name) {
             return Error(InvalidName(string.from(name)))
+        }
+    }
+    if let Http(policies) = front.forward {
+        if !runner.edge_policies_valid(policies) {
+            return Error(InvalidPolicy)
         }
     }
     Ok(())
@@ -110,11 +75,25 @@ fn check_front(group: String, listen: String, front: operator.Front) -> Result[(
 fn edge_feed_row(group: String, listen: String, front: operator.Front, idle_ms: u64) ->
     runner.EdgeFeedRow {
     let forward: runner.EdgeFeedForward = match front.forward {
-        Http => EdgeFeedHttp(string.from(group)),
+        Http(routes) => EdgeFeedHttp(string.from(group), clone(routes)),
         Stream => EdgeFeedStream(string.from(listen), int.saturating_mul(idle_ms, 1000000u64)),
         Turn(lifetime_s) => EdgeFeedTurn(string.from(listen), lifetime_s),
     }
     runner.EdgeFeedRow(names: clone(front.names), forward: take forward)
+}
+
+fn front_paths_disjoint(left: operator.Forward, right: operator.Forward) -> bool {
+    if let (Http(a), Http(b)) = (view left, view right) {
+        for x in a {
+            for y in b {
+                if x.prefix == y.prefix {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    false
 }
 
 // Check in the same transaction that claims the group's name and inserts its row.
@@ -124,10 +103,6 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
         return Ok(())
     }
     check_front(group, listen, f) ?=> |e| FrontConfig(take e)
-    let mut proposed: Map[String, ()] = map.new()
-    for name in f.names {
-        map.insert(mut proposed, lower_front_name(name), ())
-    }
     let idle_ms = match st(store.fetch(tx, t.config, 0u64))? {
         Some(cfg) => cfg.idle_ms,
         None => 60000u64,
@@ -137,9 +112,13 @@ fn check_front_registration(tx: store.Tx, t: Tables, group: String, listen: Stri
     while let Some((other_name, g)) = st(store.next_in(tx, mut rows))? {
         if let Some(other) = g.front {
             for name in other.names {
-                let lower = lower_front_name(name)
-                if let Some(_) = map.get(proposed, lower) {
-                    return Error(FrontConfig(NameTaken(take lower)))
+                for proposed in f.names {
+                    if std.http1.equal_ascii(string.as_bytes(proposed), string.as_bytes(name)) &&
+                        !front_paths_disjoint(f.forward, other.forward) {
+                        let mut lower = string.from(name)
+                        string.make_ascii_lower(mut lower)
+                        return Error(FrontConfig(NameTaken(take lower)))
+                    }
                 }
             }
             if is_none(g.retiring) && is_none(g.class) && other_name != group {

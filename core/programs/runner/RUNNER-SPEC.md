@@ -2027,3 +2027,16 @@ Each law joins a harness that exists. Each names the bug it catches.
 - B3 hints (`test_reader_hint`). Two holder calls advance the Store under the virtual clock. With both Fronts registered, the reader applies the first released version before polling. With the reader's Front withdrawn, the reader reaches the second released version at the poll. The holder's released versions are the oracle.
 - B-L6 capture holds (F12). Under `retain = 1`, keep a reader's old publisher base while its tail advances to a second capture. Cut twice without advancing the branch version. Check the actual MARK and the objects a cold independent follower needs, including a pack unique to the old capture. Interleave holder takeover, a delayed renewal, a missed renewal, a cache hit and a parked read with reclaim. A granted tuple stays readable through its granting MARK. After omission no affected session publishes a new image from it, each receives its owed Outcome once on Reset over an intact transport, and a dead reader's last request cannot retain the tuple at a second cut. Oracles are the canonical checkpoint chain, literal rows at the holder, and ordered client frames. The Store follower and reclaim law `test_reader_capture_hold` covers MARK membership and cold reads. The client-frame half is open in B2, which supplies the reader session and write leg.
 - STORE-SPEC L23's follower pairs (`test_changes_follower`) are the Store law under the re-base round.
+
+### Public HTTP route admission
+
+The public Front applies the [HTTP route policy](../../../docs/spec/http.md#public-front-route-policy)
+to each exchange before forwarding its head or body. A connection retains its
+accepted route snapshot. The directory owns the shared rate buckets and
+concurrency slots. Dropping an exchange releases its slot, including on reset.
+Transport handshake counts and HTTP request counters have separate lifetimes.
+
+The ingress validates each complete, newer Routes proposal before publishing
+it or advancing its serial. An invalid table leaves the current revision
+available to new connections. A malformed control envelope, unknown order or
+lost control channel ends the supervised ingress and starts its normal drain.

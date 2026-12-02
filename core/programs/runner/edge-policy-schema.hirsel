@@ -1,0 +1,31 @@
+/// The CIDRs are immediate transport peers authorized to supply one literal client IP.
+pub type EdgePeer: codec + shareable + send {
+    cidrs: List[String],
+    header: String,
+}
+
+pub type EdgeRate: codec + shareable + send {
+    requests: u64,
+    window_ms: u64,
+    burst: u64,
+    clients_max: u64,
+}
+
+pub type EdgeField: codec + shareable + send {
+    name: String,
+    value: String,
+}
+
+/// A missing prefix selects the hostname's fallback. A prefix ends on a path segment boundary.
+pub type EdgePolicy: codec + shareable + send {
+    prefix: Option[String],
+    methods: List[String],
+    allow_query: bool,
+    trusted_peer: Option[EdgePeer],
+    rate: Option[EdgeRate],
+    concurrent_max: Option[u64],
+    body_max: Option[u64],
+    body_timeout_ms: Option[u64],
+    headers: List[EdgeField],
+    strip_cookie: bool,
+}

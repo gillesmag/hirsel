@@ -1139,7 +1139,7 @@ fn front_upgrade_keeps_the_client_and_read_ahead(n: Net, c: Clock) -> Result[(),
     let mut buffered: Bytes = clone(head)
     list.append(mut buffered, b"early")
     let (take envelope, take owned) = result.unwrap(open_front_client(take source, take buffered,
-        peer, index, std.http.defaults(), c, host.mono_ns(c), None))
+        peer, index, std.http.defaults(), c, host.mono_ns(c), None, None, None))
     let Open(session: 19u64, peer: remote, method: take method, uri: take uri, route_key: Some(
         1u64), trace, caller: None, ..) = announce_front(take envelope, 19u64) else {
         return Error(1u64)

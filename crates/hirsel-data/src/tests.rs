@@ -90,7 +90,8 @@ fn proposal_host_and_guest_values_and_error_spans_agree() {
     let package = include_str!("../../hirsel-config-schema/schemas/pkg_v1.hirsel");
     let host = include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel");
     let package = format!("{package}\n{grants}");
-    let host = format!("{host}\n{grants}");
+    let policy = include_str!("../../../core/programs/runner/edge-policy-schema.hirsel");
+    let host = format!("{host}\n{policy}\n{grants}");
     let schemas = [
         ("pkg_v1", "Package", package.as_str()),
         ("pkg_v1", "Workspace", package.as_str()),

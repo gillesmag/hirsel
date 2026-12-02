@@ -9,14 +9,13 @@
 // Port 80 parks idle connections with no head buffer, grows the request head buffer on
 // demand once bytes arrive, answers HTTP-01 from the directory and redirects everything
 // else to https. A host whose TLS ends upstream serves port 80 alone and plain: each
-// request head is routed the way 443 routes a name, by its Host without the port or else
-// by a `/place/<key>/` target, and handed to that group with the bytes already read.
+// request head is routed the way 443 routes a name, by its Host and path, and handed to that group with the bytes already read.
 /// The largest encoded edge routes table (docs/spec/launch.md "The edge feed").
 pub const EDGE_ROUTES_MAX: u64 = 262144u64
 
 /// How one catalog group's `front` is carried on the edge routes feed.
 pub type EdgeFeedForward: codec + send =
-    EdgeFeedHttp(String)
+    EdgeFeedHttp(String, List[EdgePolicy])
     | EdgeFeedStream(String, u64)
     | EdgeFeedTurn(String, u32)
 
@@ -30,10 +29,16 @@ pub type EdgeFeedRow: codec + send {
 pub fn encode_edge_routes(rows: List[EdgeFeedRow]) -> Option[Bytes] {
     let codec: std.codec.Codec[List[EdgeFeedRow]] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, mut out, rows) {
+    let Ok(size) = std.codec.encoded_len(codec, rows) else {
         return None
     }
-    if list.len(out) > EDGE_ROUTES_MAX {
+    if size > EDGE_ROUTES_MAX {
+        return None
+    }
+    if let Error(_) = list.try_reserve(mut out, size) {
+        return None
+    }
+    if let Error(_) = std.codec.encode(codec, mut out, rows) {
         return None
     }
     Some(take out)
@@ -49,29 +54,72 @@ pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
     let Ok(rows) = std.codec.decode(codec, raw) else {
         return None
     }
+    let mut by_name: Map[String, List[u64]] = map.new()
     let mut routes: List[EdgeRoute] = list.with_capacity(list.len(rows))
     for row in rows {
         let forward: EdgeForward = match row.forward {
-            EdgeFeedHttp(key) => {
+            EdgeFeedHttp(key, policies) => {
                 let key_bytes = string.as_bytes(key)
-                if !place_key(key_bytes) {
+                if !place_key(key_bytes) || !edge_policies_valid(policies) {
                     return None
                 }
-                EdgeHttp(clone(key_bytes))
+                EdgeHttp(clone(key_bytes), clone(policies))
             },
             EdgeFeedStream(listen, idle_ns) => {
+                if !edge_listener_valid(listen) {
+                    return None
+                }
                 let Ok(addr) = std.net.parse_addr(listen) else {
                     return None
                 }
                 EdgeStream(addr, idle_ns)
             },
             EdgeFeedTurn(listen, lifetime_s) => {
+                if !edge_listener_valid(listen) {
+                    return None
+                }
                 let Ok(addr) = std.net.parse_addr(listen) else {
                     return None
                 }
                 let lifetime: u64 = int.widen(lifetime_s)
                 EdgeStream(addr, lifetime * 1000000000u64)
             },
+        }
+        if list.len(row.names) == 0u64 {
+            return None
+        }
+        let row_number = list.len(routes)
+        let mut prefixes: Map[Option[String], ()] = map.new()
+        if let EdgeHttp(_, policies) = forward {
+            for policy in policies {
+                map.insert(mut prefixes, clone(policy.prefix), ())
+            }
+        }
+        for name in row.names {
+            if !edge_name_valid(name) {
+                return None
+            }
+            let mut lower = string.from(name)
+            string.make_ascii_lower(mut lower)
+            let mut owners: List[u64] = match map.remove(mut by_name, lower) {
+                Some(take previous) => take previous,
+                None => list.new(),
+            }
+            for previous in owners {
+                if previous == row_number || map.len(prefixes) == 0u64 {
+                    return None
+                }
+                let EdgeHttp(_, earlier) = view routes[previous].forward else {
+                    return None
+                }
+                for policy in earlier {
+                    if map.contains(prefixes, policy.prefix) {
+                        return None
+                    }
+                }
+            }
+            list.push(mut owners, row_number)
+            map.insert(mut by_name, take lower, take owners)
         }
         list.push(mut routes, EdgeRoute(names: clone(row.names), forward: take forward))
     }
@@ -81,7 +129,7 @@ pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
 /// How the edge forwards a name: into the Front of the group whose Place key is the
 /// bytes, or as a plaintext stream to a loopback stream listener, idle for at most the
 /// nanoseconds before the relay closes.
-pub type EdgeForward: shareable + send = EdgeHttp(Bytes) | EdgeStream(Addr, u64)
+pub type EdgeForward: shareable + send = EdgeHttp(Bytes, List[EdgePolicy]) | EdgeStream(Addr, u64)
 
 /// The names one group serves at the edge and how they are forwarded. A name is exact or
 /// a wildcard for one leftmost label; an exact name wins over a wildcard.
@@ -104,6 +152,19 @@ pub type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
 /// HTTP/1.1 handlers send `Connection: close` on the next reply and clamp I/O to D.
 pub opaque type EdgeStop: send {
     deadline: Latest[Option[u64]],
+}
+
+// A rejected table never consumes its serial. The next valid candidate can still replace it.
+fn install_edge_candidate(e: Edge, mut serial: u64, proposed: u64, table: Bytes) -> bool {
+    if proposed <= serial {
+        return false
+    }
+    let Some(take routes) = decode_edge_routes(table) else {
+        return false
+    }
+    publish_edge_routes(e, take routes)
+    serial = proposed
+    true
 }
 
 /// Another holder of the same edge stop signal.
@@ -145,6 +206,7 @@ type EdgeWake: send = HttpsWake(Sender[EdgeEvent]) | PlainWake(Sender[HttpEdgeEv
 /// Holds one admitted edge connection slot until the handed-off HTTP connection closes.
 pub opaque resource type EdgeLease: send {
     id: u64,
+    binding: EdgeBinding,
     closed: Sender[u64],
     wake: EdgeWake,
 } drop(lease) {
@@ -331,9 +393,10 @@ pub fn edge_idle_connection_bytes() -> u64 {
 type EdgeEvent: send =
     EdgeAccepted(Socket, Addr, u64)
     | EdgeListenerEnded
-    | EdgeHandshook(u64, ReadHalf, WriteHalf, EdgeForward, EdgeProtocol, Addr, Addr, u64)
+    | EdgeHandshook(u64, ReadHalf, WriteHalf, EdgeForward, Arc[List[EdgeRoute]], String,
+        EdgeProtocol, Addr, Addr, u64)
     | EdgeHandshakeEnded(u64)
-    | EdgeIdleReady(u64, ReadHalf, WriteHalf, Bytes, EdgeProtocol, Addr, u64)
+    | EdgeIdleReady(u64, ReadHalf, WriteHalf, EdgeBinding, EdgeProtocol, Addr, u64)
     | EdgeIdleEnded(u64)
     | EdgeStreamEnded(u64)
     | EdgeReleased
@@ -418,7 +481,7 @@ fn serve_https_handshake(take job: EdgeHttpsHandshake) waits {
         return
     }
     let mut alpn: List[String] = list.new()
-    if let EdgeHttp(_) = forward {
+    if let EdgeHttp(..) = forward {
         list.push(mut alpn, string.from("h2"))
         list.push(mut alpn, string.from("http/1.1"))
     }
@@ -432,15 +495,15 @@ fn serve_https_handshake(take job: EdgeHttpsHandshake) waits {
     } else {
         EdgeHttp1
     }
-    let _ = channel.send(events, EdgeHandshook(id, take reader, take writer, take forward, protocol,
-        peer, local, accepted))
+    let _ = channel.send(events, EdgeHandshook(id, take reader, take writer, take forward,
+        take routes, take name, protocol, peer, local, accepted))
 }
 
 type EdgeIdleHttps: send {
     id: u64,
     reader: ReadHalf,
     writer: WriteHalf,
-    key: Bytes,
+    binding: EdgeBinding,
     protocol: EdgeProtocol,
     peer: Addr,
     accepted: u64,
@@ -451,14 +514,14 @@ type EdgeIdleHttps: send {
 
 // Park an established HTTP TLS connection with zero read buffer until its first byte arrives.
 fn wait_https_idle(take job: EdgeIdleHttps) waits {
-    let EdgeIdleHttps(id, reader: take r, writer: take w, key: take key, protocol, peer, accepted,
-        stop: take stop, clock, events: take events) = take job
+    let EdgeIdleHttps(id, reader: take r, writer: take w, binding: take binding, protocol, peer,
+        accepted, stop: take stop, clock, events: take events) = take job
     let mut reader = take r
     let until = At(clock, clamp_edge_deadline(stop, host.mono_ns(clock) + EDGE_IDLE_NS))
     match host.recv_ready(mut reader, until) {
         Ok(()) => {
-            let _ = channel.send(events, EdgeIdleReady(id, take reader, take w, take key, protocol,
-                peer, accepted))
+            let _ = channel.send(events, EdgeIdleReady(id, take reader, take w, take binding,
+                protocol, peer, accepted))
         },
         Error(_) => {
             let _ = channel.send(events, EdgeIdleEnded(id))
@@ -583,8 +646,8 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     let _ = task.join(take ended)
                 }
             },
-            EdgeHandshook(id, take reader, take writer, take forward, protocol, peer, local,
-                accepted) => {
+            EdgeHandshook(id, take reader, take writer, take forward, take routes, take name,
+                protocol, peer, local, accepted) => {
                 if let Some(take ended) = map.remove(mut handshakes, id) {
                     let _ = task.join(take ended)
                 }
@@ -593,9 +656,10 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     let _ = take writer
                 } else {
                     match take forward {
-                        EdgeHttp(take key) => {
+                        EdgeHttp(take key, _) => {
                             let wait_job = EdgeIdleHttps(id, reader: take reader,
-                                writer: take writer, key: take key, protocol, peer, accepted,
+                                writer: take writer, binding: EdgeBinding(routes: take routes,
+                                sni: Some(take name), owner: take key), protocol, peer, accepted,
                                 stop: share_opt_edge_stop(stop_signal), clock,
                                 events: channel.sender(to))
                             if let Ok(take parked) = task.try_spawn(tasks, bytes EDGE_IDLE_BYTES,
@@ -621,15 +685,15 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                     let _ = task.join(take ended)
                 }
             },
-            EdgeIdleReady(id, take reader, take writer, take key, protocol, peer, accepted) => {
+            EdgeIdleReady(id, take reader, take writer, take binding, protocol, peer, accepted) => {
                 if let Some(take ended) = map.remove(mut idle, id) {
                     let _ = task.join(take ended)
                 }
                 if stopping {
                     let _ = take reader
                     let _ = take writer
-                } else if let Ok(take lease) = EdgeLease(id, closed: channel.sender(lease_closed),
-                    wake: HttpsWake(channel.sender(to))) {
+                } else if let Ok(take lease) = EdgeLease(id, binding: take binding,
+                    closed: channel.sender(lease_closed), wake: HttpsWake(channel.sender(to))) {
                     let h2_stop: Option[Receiver[u64]] = match (protocol, view stop_signal) {
                         (EdgeHttp2, Some(_)) => {
                             let (h2_tx, h2_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -639,9 +703,10 @@ pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirect
                         _ => None,
                     }
                     handed_count += 1u64
-                    let arrival = EdgeArrival(key: take key, protocol, reader: take reader,
-                        writer: take writer, peer, accepted, stop: share_opt_edge_stop(stop_signal),
-                        h2_stop: take h2_stop, lease: Some(take lease), prior: list.new())
+                    let arrival = EdgeArrival(key: clone(lease.binding.owner), protocol,
+                        reader: take reader, writer: take writer, peer, accepted,
+                        stop: share_opt_edge_stop(stop_signal), h2_stop: take h2_stop, lease: Some(
+                        take lease), prior: list.new())
                     let _ = channel.try_send(handoff, take arrival)
                     drain_closed_leases(closed_rx, mut handed_count, mut h2_stops)
                 }
@@ -919,7 +984,7 @@ type HttpEdgeEvent: send =
     | HttpIdleReady(u64, ReadHalf, WriteHalf, Addr, u64)
     | HttpIdleEnded(u64)
     | HttpWorkEnded(u64)
-    | HttpRouted(u64, ReadHalf, WriteHalf, Bytes, Bytes, Addr, u64)
+    | HttpRouted(u64, ReadHalf, WriteHalf, EdgeBinding, Bytes, Addr, u64)
     | HttpReleased
     | HttpStopSignal(u64)
     | HttpStopExpired
@@ -1109,7 +1174,7 @@ fn serve_edge_port80(take listener: Listener, take mode: HttpEdgeMode, limits: E
                     let _ = task.join(take ended)
                 }
             },
-            HttpRouted(id, take input, take output, take key, take prior, peer, accepted) => {
+            HttpRouted(id, take input, take output, take binding, take prior, peer, accepted) => {
                 if let Some(take ended) = map.remove(mut active, id) {
                     let _ = task.join(take ended)
                 }
@@ -1117,13 +1182,13 @@ fn serve_edge_port80(take listener: Listener, take mode: HttpEdgeMode, limits: E
                     if stopping {
                         let _ = take input
                         let _ = take output
-                    } else if let Ok(take lease) = EdgeLease(id, closed: channel.sender(
-                        lease_closed), wake: PlainWake(channel.sender(to))) {
+                    } else if let Ok(take lease) = EdgeLease(id, binding: take binding,
+                        closed: channel.sender(lease_closed), wake: PlainWake(channel.sender(to))) {
                         handed_count += 1u64
-                        let arrival = EdgeArrival(key: take key, protocol: EdgeHttp1,
-                            reader: take input, writer: take output, peer, accepted,
-                            stop: share_opt_edge_stop(stop_signal), h2_stop: None, lease: Some(
-                            take lease), prior: take prior)
+                        let arrival = EdgeArrival(key: clone(lease.binding.owner),
+                            protocol: EdgeHttp1, reader: take input, writer: take output, peer,
+                            accepted, stop: share_opt_edge_stop(stop_signal), h2_stop: None,
+                            lease: Some(take lease), prior: take prior)
                         let _ = channel.try_send(handoff, take arrival)
                         drain_closed_leases(closed_rx, mut handed_count, mut no_h2)
                     }
@@ -1207,12 +1272,22 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
     let until = At(clock, clamp_edge_deadline(stop, accepted + EDGE_HANDSHAKE_NS))
     let reply = match plain {
         Some(e) => {
-            if let Some(take key) = plain_edge_key(buffer, head, latest.read(e.routes)) {
-                let _ = channel.send(events, HttpRouted(id, take input, take output, take key,
-                    take buffer, peer, accepted))
-                return
+            let routes = latest.read(e.routes)
+            match plain_edge_key(buffer, head, routes) {
+                Ok(take key) => {
+                    let binding = EdgeBinding(routes: take routes, sni: None, owner: take key)
+                    let _ = channel.send(events, HttpRouted(id, take input, take output,
+                        take binding, take buffer, peer, accepted))
+                    return
+                },
+                Error(status) => {
+                    let _ = std.http_writer.reply_error_until(mut output, status, clock,
+                        clamp_edge_deadline(stop, std.clock.deadline_after_ms(accepted, 10000u64)),
+                        None)
+                    let _ = channel.send(events, HttpWorkEnded(id))
+                    return
+                },
             }
-            clone(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
         },
         None => http_edge_reply(buffer, head, routing),
     }
@@ -1220,27 +1295,18 @@ fn serve_http_request(take job: EdgeHttpWork) waits {
     let _ = channel.send(events, HttpWorkEnded(id))
 }
 
-// The group a plain request goes to: the Http route of its Host without the port, else
-// the Place key of a `/place/<key>/` target.
-fn plain_edge_key(buffer: Bytes, head: std.http1.Head, routes: List[EdgeRoute]) -> Option[Bytes] {
-    for i in 0u64 .. head.count {
-        let field = head.fields[i]
-        if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
-            let value = list.slice(buffer, field.value.start, field.value.end)
-            let end = match list.find_byte(value, 0u64, list.len(value), b':') {
-                Some(at) => at,
-                None => list.len(value),
-            }
-            if let Ok(name) = string.from_utf8(clone(list.slice(value, 0u64, end))) {
-                if let Some(EdgeHttp(key)) = edge_route(routes, name) {
-                    return Some(clone(key))
-                }
-            }
-        }
+// The initial handoff selects an attached group. Keep-alive requests select again.
+fn plain_edge_key(raw: Bytes, head: std.http1.Head, routes: List[EdgeRoute]) -> Result[Bytes, u16] {
+    let name = edge_authority(raw, head)?
+    let uri = list.slice(raw, head.target.start, head.target.end)
+    let path = list.slice(uri, 0u64, uri_path_end(uri))
+    if !canonical_edge_path(path) {
+        return Error(400u16)
     }
-    match place_target(clone(list.slice(buffer, head.target.start, head.target.end))) {
-        PlaceTarget(take key, _) => Some(take key),
-        _ => None,
+    let (row, _) = edge_policy_route(routes, name, path)?
+    match routes[row].forward {
+        EdgeHttp(key, _) => Ok(clone(key)),
+        _ => Error(421u16),
     }
 }
 

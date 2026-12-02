@@ -3750,9 +3750,9 @@ Port 80 serves two things and routes nothing: an HTTP-01 validation
 ([CERT-4](certs.md#cert-4-challenges)), and for every other request a `308` to the same
 host and target under `https`. A host whose TLS ends upstream, such as behind a
 Kubernetes Ingress, binds port 80 alone (`--edge-http` without `--edge-https`). Then port
-80 routes each plain request the way 443 routes a name: an `Http` route chosen by its
-`Host` without the port, or else by a `/place/<key>/` target, enters the Front route
-table. A request with neither gets `404`. `--edge-https` without `--edge-http` is refused,
+80 selects the HTTP group by the request's Host and path policy. An unknown
+host receives 421, including requests to a reserved Place path. A known host
+without a matching path receives 404. `--edge-https` without `--edge-http` is refused,
 because port 80 answers HTTP-01 for 443's certificates.
 
 Why the ingress terminates, and neither each group nor a separate product does:
@@ -3793,7 +3793,7 @@ Those prefixes come from the same place configuration as HTTP's `ingress` field 
 addresses, where the ingress dials from.
 
 For a hosted group, the catalog's `groups` row has `front: Option[Front]`, with
-`Front { names: List[FrontName], forward: Http | Stream | Turn(u32) }` and
+`Front { names: List[FrontName], forward: Http(List[EdgePolicy]) | Stream | Turn(u32) }` and
 `FrontName { name: String, challenge: Challenge }`. These are the SNI names the ingress
 routes to the group, the way it forwards them (as HTTP through the Front route table, or
 as a stream with a PROXY v2 header), and the ACME challenge that proves each name
@@ -3810,7 +3810,7 @@ is catalog data.
 
 ### Routing by SNI
 
-- One name maps to one group. The ingress reads the ClientHello's `server_name` (RFC 6066 §3)
+- A stream name maps to one group. HTTP groups may share a name with disjoint path bindings. The ingress reads the ClientHello's `server_name` (RFC 6066 §3)
   and picks the route from the name alone. No ALPN is required. Browsers send none for TURN,
   so TURN cannot depend on one. The one ALPN the ingress reads is `acme-tls/1`, offered
   alone, which marks a validation and never a client.
@@ -3820,7 +3820,7 @@ is catalog data.
   The order is therefore total: the exact name, else the one wildcard, else the
   connection is declined.
 - A wildcard is one `front` name of one group, written and checked as any other name.
-  Two groups cannot hold the same wildcard (`NameTaken`). A group may hold an exact name
+  Two groups cannot hold the same wildcard and path binding (`NameTaken`). A group may hold an exact name
   that another group's wildcard covers, and that name is then the exact group's alone.
 - The route and the certificate are each picked by this order, separately. A name whose
   exact certificate is not yet issued completes its handshake with a wildcard certificate
@@ -3834,12 +3834,11 @@ is catalog data.
 
 ### Wildcard names and the default group
 
-The group that holds a wildcard name with an `Http` forward is the **default group** of
+The group that holds a wildcard name with a fallback HTTP policy is the **default group** of
 every name the wildcard covers. No other field declares it. The ingress reads nothing
 from the label the wildcard matched, and no rule ties a label to a Place key.
 
-An `Http` connection belongs to the Front route table and to no group's process. The
-ingress serves each of its exchanges by the request target:
+An HTTP connection belongs to the Front. Each exchange first selects its [path policy](http.md#public-front-route-policy). An explicit prefix routes to its own group. For a fallback policy the target selects the destination as follows.
 
 | target | served by |
 |---|---|
@@ -3872,12 +3871,12 @@ legs, each from the process that owns the data:
 **Routes.** After every `Inventory`, and after every catalog commit that changes the
 routing table, the catalog host sends the launcher the whole table at its committed
 catalog position. For each group with a `front` it carries the group identity, each
-name with its resolved challenge, and one of `Http(key)`, `Stream(listen, idle_ns)` or
+name with its resolved challenge, and one of `Http(key, policies)`, `Stream(listen, idle_ns)` or
 `Turn(listen, lifetime_s)`. The launcher keeps the latest table and a serial that it
 raises for each one, and orders `Routes(4, serial, table)` on the control stream: to a
 started ingress after its challenge and before any `Attach`, and to a running ingress at
-each new table. The ingress replaces its routes with a table whose serial is above the
-one it holds and drops any other. The record carries the whole table and is never a
+each new table. The ingress validates the complete table before replacing its routes and
+advancing its serial. Stale or invalid candidates leave the active table in service. The record carries the whole table and is never a
 difference, so a lost or repeated record needs no repair beyond the next one. A table's
 encoding is at most 262,144 bytes; a `front` write that would pass that is refused
 `TableFull`.

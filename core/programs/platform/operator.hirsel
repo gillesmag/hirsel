@@ -39,7 +39,7 @@ pub type Record: codec + send {
     retention_s: u64
 }
 
-pub type Forward: codec + send = Http | Stream | Turn(u32)
+pub type Forward: codec + send = Http(List[runner.EdgePolicy]) | Stream | Turn(u32)
 
 pub type Front: codec + send {
     names: List[String],

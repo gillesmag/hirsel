@@ -259,7 +259,8 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     let mut routes: List[runner.EdgeRoute] = list.new()
     let mut web: List[String] = list.new()
     list.push(mut web, string.from("web.test"))
-    list.push(mut routes, runner.EdgeRoute(names: take web, forward: EdgeHttp(clone(b"web"))))
+    list.push(mut routes, runner.EdgeRoute(names: take web, forward: EdgeHttp(clone(b"web"),
+        runner.edge_default_routes())))
     let mut stream: List[String] = list.new()
     list.push(mut stream, string.from("stream.test"))
     list.push(mut routes, runner.EdgeRoute(names: take stream, forward: EdgeStream(

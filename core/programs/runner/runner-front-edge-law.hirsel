@@ -45,7 +45,8 @@ fn edge_law_setup(r: Random) -> (Edge, Bytes) waits {
     let mut routes: List[EdgeRoute] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
-    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"web"))))
+    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"web"),
+        edge_default_routes())))
     publish_edge_routes(e, take routes)
     (take e, take roots)
 }
@@ -165,7 +166,7 @@ fn run_edge_law_plain(take job: EdgeLawPlainJob) waits {
 }
 
 // Send `request` on a fresh plain connection: Some(key) when it must be handed to the group
-// under `key` as HTTP/1.1 with exactly the bytes sent, None when it must get 404 instead.
+// under `key` as HTTP/1.1 with exactly the bytes sent, None when the authority must receive 421.
 fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], request: Bytes,
     want: Option[Bytes]) -> bool waits {
     let Ok(take socket) = host.connect(n, addr, Never) else {
@@ -190,21 +191,40 @@ fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], requ
             let reply = edge_law_read_all(mut reader, 4096u64, Never)
             match channel.try_receive(arrivals) {
                 Ok(_) => false,
-                Error(_) => edge_law_has(reply, b"HTTP/1.1 404 "),
+                Error(_) => edge_law_has(reply, b"HTTP/1.1 421 "),
             }
         },
     }
 }
 
-// Plain port 80 (TLS ends upstream): a request head goes, with exactly the bytes the edge
-// read, to the group of the Http route its Host names without the port, else to the Place
-// key of its `/place/<key>/` target; a head with neither gets 404 and is handed nowhere.
-// Oracle: the route table `edge_law_setup` publishes (web.test -> web) and the bytes sent.
+// A valid Host owns the exchange. A Place path cannot supply a missing authority.
 @test
-fn edge_plain_routes_by_host_then_place(r: Random, tasks: Tasks) -> Result[(), u64] waits {
+fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
     let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
     let (take e, _roots) = edge_law_setup(r)
+    let mut serial = 1u64
+    let mut names: List[String] = list.new()
+    list.push(mut names, "web.test")
+    let mut candidate_rows: List[EdgeFeedRow] = list.new()
+    let mut prefix = edge_default_policy()
+    prefix.prefix = Some("/preview")
+    let mut paths: List[EdgePolicy] = list.new()
+    list.push(mut paths, take prefix)
+    list.push(mut candidate_rows, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("preview",
+        take paths)))
+    list.push(mut candidate_rows, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
+        edge_default_routes())))
+    if !install_edge_candidate(e, mut serial, 2u64, option.unwrap(encode_edge_routes(
+        candidate_rows))) {
+        return Error(4u64)
+    }
+    list.push(mut candidate_rows, EdgeFeedRow(names: take names, forward: EdgeFeedHttp("ambiguous",
+        edge_default_routes())))
+    if install_edge_candidate(e, mut serial, 3u64, option.unwrap(encode_edge_routes(
+        candidate_rows))) || serial != 2u64 {
+        return Error(5u64)
+    }
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(8u64)
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(80u16), 16u16))
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 4u64)
@@ -215,14 +235,19 @@ fn edge_plain_routes_by_host_then_place(r: Random, tasks: Tasks) -> Result[(), u
         Some(clone(b"web"))) {
         return Error(1u64)
     }
-    if !edge_law_plain_case(n, addr, arrivals,
-        b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n", Some(clone(
-        b"abc"))) {
-        return Error(2u64)
-    }
     if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: other.test\r\n\r\n",
         None) {
         return Error(3u64)
+    }
+    if !edge_law_plain_case(n, addr, arrivals,
+        b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n", None) {
+        return Error(2u64)
+    }
+    if !edge_law_plain_case(n, addr, arrivals,
+        b"GET /preview/page HTTP/1.1\r\nHost: web.test\r\n\r\n", Some(clone(b"preview"))) ||
+        !edge_law_plain_case(n, addr, arrivals,
+        b"GET /previewish HTTP/1.1\r\nHost: web.test\r\n\r\n", Some(clone(b"web"))) {
+        return Error(6u64)
     }
     let _ = task.cancel_join(take server)
     let _ = task.cancel_join(take sim_driver)

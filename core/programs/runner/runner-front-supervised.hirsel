@@ -355,16 +355,11 @@ pub fn serve_ingress_with(tasks: Tasks, clock: Clock, n: Net, r: Random,
                     found_front_place(directory, take key, finding)
                     continue
                 } else if wanted == INGRESS_ROUTES {
-                    if named <= routes_serial {
-                        continue
-                    }
                     let table: Bytes = clone(list.slice(order, at, list.len(order)))
-                    let Some(take routes) = decode_edge_routes(table) else {
-                        break
-                    }
-                    routes_serial = named
                     if let Some(e) = view edge {
-                        publish_edge_routes(e, take routes)
+                        if !install_edge_candidate(e, mut routes_serial, named, table) {
+                            continue
+                        }
                         if let Some((take https, take http)) = replace(mut pending_edge, None) {
                             let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) =
                                 channel.new(64u64)
