@@ -709,6 +709,8 @@ pub type ScriptCase: send {
 pub type CampaignResult {
     cases: u64,
     features: u64,
+    dropped_draws: u64,
+    features_saturated: bool,
     failure: Option[ScriptCase]
 }
 
@@ -727,7 +729,8 @@ type Observation: send {
 
 pub opaque type Feedback: send {
     draws: List[Observation],
-    max_draws: u64
+    max_draws: u64,
+    dropped_draws: u64
 }
 
 pub type ScriptRun: send {
@@ -755,6 +758,8 @@ pub fn pick_observed(mut p: Plan, mut feedback: Feedback, provider: u64, site: u
         }
         list.push(mut feedback.draws, Observation(point: DrawPoint(provider, site, slot, arity),
             word, outcome))
+    } else {
+        feedback.dropped_draws += 1
     }
     outcome
 }
@@ -827,6 +832,8 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
     let mut locations: set.Set[DrawPoint] = set.new()
     let mut pending: List[Mutation] = list.new()
     let max_draws = cfg.providers * cfg.max_draws
+    let mut dropped_draws: u64 = 0
+    let mut features_saturated = false
     for index in 0u64 .. cfg.cases {
         let choice = next_mutation(mut pending)
         let s = match take choice {
@@ -836,7 +843,7 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
         let sample = ScriptCase(script: take s, index, world_seed: prop.world_seed(cfg.seed, index))
         let saved: ScriptCase = clone(sample)
         let input = ScriptRun(trial: take sample, tasks, feedback: Feedback(draws: list.new(),
-            max_draws))
+            max_draws, dropped_draws: 0))
         let admitted = bound steps cfg.case_steps {
             task.try_spawn(tasks, bytes cfg.case_bytes, take input, law)
         }
@@ -846,14 +853,19 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
         let Ok((passed, take trace)) = task.join(take started) else {
             fail("sim.world: campaign case failed outside its law verdict")
         }
+        dropped_draws += trace.dropped_draws
         let trial = take saved
         if !passed {
-            return CampaignResult(cases: index + 1, features: set.len(coverage), failure: Some(
-                take trial))
+            return CampaignResult(cases: index + 1, features: set.len(coverage), dropped_draws,
+                features_saturated, failure: Some(take trial))
         }
         for observation in trace.draws {
             let key = feature(observation)
-            if set.len(coverage) >= cfg.max_features || set.contains(coverage, key) {
+            if set.contains(coverage, key) {
+                continue
+            }
+            if set.len(coverage) >= cfg.max_features {
+                features_saturated = true
                 continue
             }
             set.insert(mut coverage, key)
@@ -866,7 +878,8 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
             }
         }
     }
-    CampaignResult(cases: cfg.cases, features: set.len(coverage), failure: None)
+    CampaignResult(cases: cfg.cases, features: set.len(coverage), dropped_draws, features_saturated,
+        failure: None)
 }
 
 /// Appends the words and list continuations consumed by script_gen, reserved

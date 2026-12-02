@@ -143,6 +143,9 @@ A law calls `pick_observed` on a scripted plan and returns the resulting
 numbers. If tasks deliver feedback independently, the law must order it
 deterministically before it reaches the campaign. The campaign counts
 distinct `(provider, site, outcome bucket)` features up to `max_features`.
+The result reports whether that cap excluded a new feature. Each case records
+at most `providers * max_draws` draws in total. The result counts every draw
+that exceeded that recording limit, including draws in a failing case.
 It keeps the first successful witness for a new draw location when the
 observation adds a feature. It tries replacements at that provider's draw
 slot, appending previously consumed words to the prefix when needed. For a

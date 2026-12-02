@@ -1,4 +1,5 @@
 use hirsel_core_ids::DefPath;
+use hirsel_core_layout::law::{CALLEES, CAMPAIGN, OBSERVATION_HEADER};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::{path::PathBuf, process::Command};
@@ -42,6 +43,12 @@ impl LawRow {
         };
         let second = rest.first().copied().unwrap_or(0);
         let counts = match self.class.as_str() {
+            _ if self.callee == CALLEES[CAMPAIGN as usize] => {
+                format!(
+                    "{first} cases, {second} features, {} dropped draws",
+                    rest[1]
+                )
+            }
             "truncated" | "held" | "vacuous" if self.callee == "all" => {
                 format!("run {first}, discarded {second}")
             }
@@ -85,7 +92,7 @@ pub(crate) fn class_rank(class: &str) -> u8 {
         "falsified" | "failed" | "diverged" => 0,
         "gave up" | "unbounded" | "incomplete" => 1,
         "vacuous" => 2,
-        "truncated" | "to depth" => 3,
+        "truncated" | "to depth" | "saturated" => 3,
         "held" | "sampled" | "closed" | "conforms" => 4,
         _ => 5,
     }
@@ -218,10 +225,11 @@ impl LawCapture {
 
 fn parse(summary: &str, places: &Sites) -> Result<Observation, String> {
     let body = summary
-        .strip_prefix("hirsel-laws-observation 3\n")
+        .strip_prefix(OBSERVATION_HEADER)
+        .and_then(|body| body.strip_prefix('\n'))
         .ok_or_else(|| {
             let header = summary.lines().next().unwrap_or_default();
-            format!("law observation header {header:?} is not \"hirsel-laws-observation 3\"")
+            format!("law observation header {header:?} is not {OBSERVATION_HEADER:?}")
         })?
         .strip_suffix("end\n")
         .ok_or("law observation does not end with \"end\"")?;
@@ -270,6 +278,7 @@ fn parse_line(
         }
         "row" => prop_row(fields.by_ref(), places)?,
         "model" => model_row(fields.by_ref(), places)?,
+        "campaign" => campaign_row(fields.by_ref(), places)?,
         _ => return None,
     };
     if fields.next().is_some() {
@@ -295,6 +304,32 @@ fn combine(rows: &mut BTreeMap<(String, String), LawRow>, mut row: LawRow) -> Op
         rows.insert(key, row);
     }
     Some(())
+}
+
+fn campaign_row<'a>(mut fields: impl Iterator<Item = &'a str>, places: &Sites) -> Option<LawRow> {
+    let callee = fields.next()?;
+    if callee != CALLEES[CAMPAIGN as usize] {
+        return None;
+    }
+    let location = unhex(fields.next()?)?;
+    let (definition, ordinal) = places.get(callee)?.get(&location)?;
+    let class = fields.next()?;
+    if !matches!(class, "falsified" | "saturated" | "vacuous" | "sampled") {
+        return None;
+    }
+    let mut count = || fields.next()?.parse::<u64>().ok();
+    let numbers = vec![count()?, count()?, count()?];
+    let bound = fields.next()?;
+    Some(LawRow {
+        callee: callee.into(),
+        site: format!("{definition}#{ordinal}"),
+        class: class.into(),
+        numbers,
+        bound: (!bound.is_empty()).then(|| bound.to_owned()),
+        per_build: false,
+        witnessed: BTreeMap::new(),
+        kind: None,
+    })
 }
 
 fn model_row<'a>(mut fields: impl Iterator<Item = &'a str>, places: &Sites) -> Option<LawRow> {

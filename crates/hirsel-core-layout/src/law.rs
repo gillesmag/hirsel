@@ -2,6 +2,8 @@
 
 use crate::{Encoding, Tag};
 
+pub const OBSERVATION_HEADER: &str = "hirsel-laws-observation 4";
+
 pub const ENTER: u64 = 0;
 pub const OUTCOME: u64 = 1;
 pub const SETTLED_CHECK: u64 = 2;
@@ -20,7 +22,8 @@ pub const MODEL_EXPLORE: u64 = 6;
 pub const MODEL_CHECK: u64 = 7;
 pub const MODEL_CONFORMS: u64 = 8;
 pub const MODEL_CONFORMS_CHECK: u64 = 9;
-pub const CALLEES: [&str; 10] = [
+pub const CAMPAIGN: u64 = 10;
+pub const CALLEES: [&str; 11] = [
     "all",
     "search",
     "check",
@@ -31,6 +34,7 @@ pub const CALLEES: [&str; 10] = [
     "model.check",
     "model.conforms",
     "model.conforms_check",
+    "sim.world.campaign",
 ];
 
 pub fn model_engine(callee: u64) -> Option<u64> {

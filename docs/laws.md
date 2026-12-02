@@ -82,7 +82,8 @@ its row.
   `check_tasks_corpus`;
 - `std.prop.sometimes`;
 - `std.model.explore`, `check`, `conforms` and `conforms_check`
-  ([model](../core/std/api/model.md)).
+  ([model](../core/std/api/model.md));
+- [`std.sim.world.campaign`](../core/std/api/sim/world.md).
 
 When one engine call invokes another, for example `check` calling `search`, the observer
 records the outermost outcome. Explicit `sometimes` witnesses count even inside an engine call.
@@ -92,7 +93,8 @@ return or, for a failing check, immediately before the engine raises its own fai
 
 - the outcome the function computed, with its counts;
 - the configuration fields the outcome depends on: `Config.cases`, `max_choices`,
-  `max_rejects` and `gen_steps`, or `Bounds.depth` and `states`;
+  `max_rejects` and `gen_steps` for properties, `Bounds.depth` and `states` for models,
+  and `CampaignConfig.cases`, `max_features` and `max_draws` for campaigns;
 - the `FailureClass` of a `Found` (`Returned`, a cause kind, `OutOfTime` or `Capacity`);
 - for `sometimes`, the label and whether `cond` was true;
 - for a tripwire, that it was evaluated and whether it held ("Tripwire reach").
@@ -236,6 +238,11 @@ Classes, weakest first, for each family:
 | exhaustive (`all`) | `falsified` < `unbounded (at)` < `vacuous` (`Held(0, d)`) < `truncated (run, discarded; bound)` < `held (run, discarded)` |
 | model (`explore`, `check`) | `failed (kind, depth)` < `to depth (k; limit)` < `closed (states, edges, depth)` |
 | conformance (`conforms`, `conforms_check`) | `diverged (entry)` < `incomplete (entry; limit)` < `conforms (entries)` |
+| script campaign (`sim.world.campaign`) | `falsified` < `vacuous` < `saturated` < `sampled` |
+
+A campaign row carries `[cases, features, dropped_draws]` in `numbers`.
+A falsified case takes precedence over saturation. A saturated row names each limit that
+dropped draws or excluded a new feature.
 
 **Vacuous runs.**
 

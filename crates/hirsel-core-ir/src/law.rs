@@ -20,6 +20,12 @@ fn prop_name(definition: &DefPath) -> Option<&str> {
 }
 
 pub fn callee(definition: &DefPath) -> Option<u64> {
+    if definition.package_is("std", "1")
+        && definition.0.modules == ["sim", "world"]
+        && definition.0.name == "campaign"
+    {
+        return Some(law::CAMPAIGN);
+    }
     if definition.package_is("std", "1") && definition.0.modules == ["model"] {
         return match definition.0.name.as_str() {
             "explore" => Some(law::MODEL_EXPLORE),
@@ -81,7 +87,12 @@ impl Hooks {
         };
         if let Some(callee) = callee(definition) {
             let model = law::model_engine(callee);
-            let (config_name, fields) = if model.is_some() {
+            let (config_name, fields) = if callee == law::CAMPAIGN {
+                (
+                    "std@1/sim/world/CampaignConfig",
+                    ["cases", "max_features", "max_draws", "providers"],
+                )
+            } else if model.is_some() {
                 (
                     "std@1/model/Bounds",
                     ["depth", "states", "step_steps", "step_bytes"],
@@ -117,7 +128,7 @@ impl Hooks {
             };
             let result = matches!(
                 callee,
-                law::ALL | law::SEARCH | law::MODEL_EXPLORE | law::MODEL_CONFORMS
+                law::ALL | law::SEARCH | law::MODEL_EXPLORE | law::MODEL_CONFORMS | law::CAMPAIGN
             )
             .then(|| Hook {
                 operation: law::OUTCOME,
@@ -128,6 +139,7 @@ impl Hooks {
                     match callee {
                         law::MODEL_EXPLORE => model_outcome(module, layouts, ty),
                         law::MODEL_CONFORMS => conformance_outcome(module, layouts, ty),
+                        law::CAMPAIGN => campaign_outcome(module, layouts, ty),
                         _ => outcome(module, layouts, ty),
                     }
                 },
@@ -259,6 +271,22 @@ fn inline(ty: &FieldTy) -> TypeId {
         panic!("expected inline model data")
     };
     TypeId(ty.0)
+}
+
+fn campaign_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Vec<u64> {
+    let ShapeBody::Record(fields) = &module.types[ty.index()].body else {
+        panic!("expected a campaign outcome record")
+    };
+    let failure = field_index(module, ty, "failure");
+    let option = fixed(layouts, inline(&fields[failure].ty));
+    let mut words = ["cases", "features", "dropped_draws", "features_saturated"]
+        .map(|name| field(module, layouts, ty, name))
+        .to_vec();
+    words.push(fixed(layouts, ty).offsets[0][failure]);
+    words.extend(law::tag_words(
+        option.tag.expect("campaign failure option tag"),
+    ));
+    words
 }
 
 fn model_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Vec<u64> {

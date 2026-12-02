@@ -36,6 +36,13 @@ struct Row {
 enum Outcome {
     Prop(Prop),
     Model(model::Verdict),
+    Campaign(Campaign),
+}
+
+struct Campaign {
+    class: &'static str,
+    counts: [u64; 3],
+    bound: Option<String>,
 }
 
 struct Prop {
@@ -75,7 +82,7 @@ impl Run {
             .mode(0o600)
             .open(&self.0)?;
         let mut output = BufWriter::new(file);
-        writeln!(output, "hirsel-laws-observation 3")?;
+        writeln!(output, "{OBSERVATION_HEADER}")?;
         for row in rows {
             let name = CALLEES[row.callee as usize];
             // SAFETY: startup pins the source table until this guard finishes.
@@ -83,6 +90,7 @@ impl Run {
             let family = match &row.outcome {
                 Outcome::Prop(_) => "row",
                 Outcome::Model(_) => "model",
+                Outcome::Campaign(_) => "campaign",
             };
             write!(output, "{family}\t{name}\t")?;
             write_hex(&mut output, location.as_deref().unwrap_or_default())?;
@@ -96,6 +104,15 @@ impl Run {
                     )?;
                 }
                 Outcome::Model(verdict) => verdict.write(&mut output)?,
+                Outcome::Campaign(campaign) => {
+                    let [cases, features, dropped_draws] = campaign.counts;
+                    let bound = campaign.bound.as_deref().unwrap_or_default();
+                    writeln!(
+                        output,
+                        "\t{}\t{cases}\t{features}\t{dropped_draws}\t{bound}",
+                        campaign.class
+                    )?;
+                }
             }
         }
         for (label, count) in &observation.witnesses {
@@ -249,6 +266,41 @@ pub unsafe extern "C" fn hirsel_core_law_observe(
     let Some(call) = observation.calls.get(&context) else {
         return;
     };
+    if call.callee == CAMPAIGN {
+        if operation == OUTCOME && callee == CAMPAIGN && call.depth == 1 {
+            let counts = std::array::from_fn(|i| read(words[i], 8));
+            let [cases, _, dropped_draws] = counts;
+            let [case_limit, max_features, max_draws, _] = call.bounds;
+            let features_saturated = read(words[3], 1) != 0;
+            let tag = tag_from_words(&words[5..]);
+            let falsified = case_of(&tag, read(words[4] + tag.offset, tag.width)) == 1;
+            let (class, bound) = match (falsified, features_saturated, dropped_draws > 0) {
+                (true, _, _) => ("falsified", None),
+                (false, true, true) => (
+                    "saturated",
+                    Some(format!(
+                        "max_features={max_features}, max_draws={max_draws}"
+                    )),
+                ),
+                (false, true, false) => ("saturated", Some(format!("max_features={max_features}"))),
+                (false, false, true) => ("saturated", Some(format!("max_draws={max_draws}"))),
+                (false, false, false) => (
+                    if cases == 0 { "vacuous" } else { "sampled" },
+                    Some(format!("cases={case_limit}")),
+                ),
+            };
+            observation.rows.push(Row {
+                callee,
+                site: call.site,
+                outcome: Outcome::Campaign(Campaign {
+                    class,
+                    counts,
+                    bound,
+                }),
+            });
+        }
+        return;
+    }
     if let Some(engine) = model_engine(call.callee) {
         if operation == OUTCOME && callee == engine && call.depth == call.settling_depth {
             let verdict = if engine == MODEL_EXPLORE {

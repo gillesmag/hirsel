@@ -77,6 +77,13 @@ fn indirect(module: &Module, signature: &Signature) -> Option<u64> {
     let dest = signature
         .dest
         .map(|ty| module.types[ty.index()].name.as_str());
+    if dest == Some("std@1/sim/world/CampaignResult")
+        && signature.params.len() == 4
+        && matches!(signature.params.get(1), Some(Param::Address { place: PlaceTy::Declared(ty), .. })
+            if module.types[ty.index()].name == "std@1/sim/world/CampaignConfig")
+    {
+        return Some(law::CAMPAIGN);
+    }
     if matches!(signature.params.get(1), Some(Param::Address { place: PlaceTy::Declared(ty), .. })
         if module.types[ty.index()].name == "std@1/model/Bounds")
     {
