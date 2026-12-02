@@ -1,4 +1,4 @@
-//! Build a server, then generate bindings from its bounded describe launch.
+//! Generate bindings from a bounded native Place description.
 use crate::launch_settings as settings;
 use hirsel_bundled::FRAME_SCHEMA;
 use hirsel_cli_args::{Request, SdkOption as Opt};
@@ -10,6 +10,8 @@ use std::time::Duration;
 
 #[path = "sdk_swift.rs"]
 pub(crate) mod swift;
+
+pub(crate) const BUILD_DESCRIBE: &str = "--build-sdk-describe";
 
 type Error = Box<dyn std::error::Error>;
 
@@ -205,7 +207,7 @@ fn launch_and_generate(
     } else {
         let executable = work.path().join("server");
         let status = Command::new(std::env::current_exe()?)
-            .arg("build")
+            .arg(BUILD_DESCRIBE)
             .arg(&options.program)
             .args(&options.build)
             .arg("-o")

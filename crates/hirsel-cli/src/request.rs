@@ -46,6 +46,8 @@ fn run_compiler_request(
     mut dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
     mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let sdk_describe = command == "sdk describe";
+    let command = if sdk_describe { "build" } else { command };
     let _reads = hirsel_core_driver::meter::trace::code_reads();
     let discovery = hirsel_core_driver::meter::law_report::span("discovery");
     let historical = capture.is_some();
@@ -595,7 +597,7 @@ fn run_compiler_request(
     if test_command && let Some(path) = &mut logical_charge_report {
         *path = std::path::absolute(&*path)?;
     }
-    let selected_entry = request.entry.clone();
+    let mut selected_entry = request.entry.clone();
     request.capture_sources()?;
     let mut driver = Driver::new(compiler).with_diagnostic_paths(diagnostic_paths.clone());
     if recipe_command && let Some(install) = &installed {
@@ -763,11 +765,27 @@ fn run_compiler_request(
             );
         }
         meter.trace_build = recipe_command && hirsel_core_driver::meter::trace::enabled();
-        let checked = request.and_then(|request| match dev.as_deref_mut() {
-            Some(build) => {
-                driver.check_for_dev(request, &mut meter, build, request_key.as_ref(), record)
+        let checked = request.and_then(|request| {
+            if sdk_describe && let Some(package) = &test_owner {
+                let (checked, entry) = driver.check_for_sdk(request, package, &mut meter)?;
+                if let Some(entry) = entry {
+                    selected_entry = Some(entry);
+                    if let Some(Ok(options)) = &mut prepared {
+                        use hirsel_core_ir::release_recipe::GrantKind;
+                        options.apply_grants(&hirsel_pkg::package_dir::Grants {
+                            mask: 1 << GrantKind::Clock as u8,
+                            ..Default::default()
+                        });
+                    }
+                }
+                return Ok(checked);
             }
-            None => driver.check_recorded(request, &mut meter, record),
+            match dev.as_deref_mut() {
+                Some(build) => {
+                    driver.check_for_dev(request, &mut meter, build, request_key.as_ref(), record)
+                }
+                None => driver.check_recorded(request, &mut meter, record),
+            }
         });
         if output::fix::Run::after(fix.as_deref_mut(), &checked, &sources, json)? {
             return Ok(Outcome::Exit(0));
@@ -1089,36 +1107,15 @@ fn run_compiler_request(
             first_stops: &r.first_stops,
         }),
     };
-    if command == "build"
-        && let Some(build) = output.native.as_ref().or(undelivered.as_ref())
-    {
-        meter.finish(
-            if build.compiled == 0 && !build.linked && build.reach.std_lowered == 0 {
-                "build store/hit"
-            } else {
-                "build store/miss"
-            },
-        );
-    }
-    // A request that stopped is never recorded, except for the output
-    // write after a stored build.
-    if let Some(key) = key
-        && let Some(record) = record
-        && (output.stopped.is_none() || undelivered.is_some())
-        && let Some(value) = hirsel_core_driver::request_record::Value::of(
-            hirsel_core_driver::request_record::Answer {
-                product: &product,
-                diagnostics: &output.diagnostics,
-                incomplete: &output.incomplete,
-                resources: &output.resources,
-                reach: reach.as_ref(),
-                native: output.native.as_ref().or(undelivered.as_ref()),
-            },
-        )
-    {
-        hirsel_core_driver::request_record::publish(record.cas(), record.remote(), key, value)?;
-        meter.finish("request record/publish");
-    }
+    output.measure_build(command, undelivered.as_ref(), &mut meter);
+    output.publish_record(
+        key,
+        record,
+        &product,
+        reach.as_ref(),
+        undelivered.as_ref(),
+        &mut meter,
+    )?;
     finish(
         &output,
         command,

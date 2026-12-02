@@ -22,6 +22,23 @@ from the same manifest, over the C embed ABI instead of WebSocket.
 A server using `runner` lists `("runner", Toolchain(package: "runner", major: 1, authority: []))`
 in `Package.dependencies` in `hirsel.hcfg`.
 
+## Library Places
+
+`hirsel sdk ts DIR --locked -o OUT` can describe a library Place directly. The
+package exposes a closed `pub fn place(mut reg: runner.Registry[G, H]) ->
+Result[(), runner.RegisterError]`. Select it with `program.module` and
+`program.function` in `hirsel.hcfg`, or let the command discover the package's
+sole public registration when it has no executable entry. If several
+registrations match, pass `--entry PACKAGE@MAJOR/MODULE/DEFINITION`.
+
+The registration's module can define `schema(mut d: store.Declare) ->
+Result[H, store.Error]`. Otherwise, a single visible schema function with the
+same handle type `H` must exist in the package. Hirsel builds a temporary
+executable that runs the registration and schema through Runner's bounded
+Describe launch. Existing executable entries still provide their own Describe
+launch. `sdk json`, `sdk swift-remote`, and `sdk rust-remote` use the same
+selection and launch.
+
 ## Swift remote
 
 Run `hirsel sdk swift-remote <program> --output RemotePlace` with a native Place or its

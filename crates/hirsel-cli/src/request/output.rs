@@ -39,6 +39,55 @@ pub(super) struct ReachableOutput<'a> {
     pub(super) first_stops: &'a [hirsel_core_driver::GapStop],
 }
 
+impl Output<'_> {
+    pub(super) fn measure_build(
+        &self,
+        command: &str,
+        undelivered: Option<&BuildProduct>,
+        meter: &mut Meter,
+    ) {
+        if command == "build"
+            && let Some(build) = self.native.as_ref().or(undelivered)
+        {
+            meter.finish(
+                if build.compiled == 0 && !build.linked && build.reach.std_lowered == 0 {
+                    "build store/hit"
+                } else {
+                    "build store/miss"
+                },
+            );
+        }
+    }
+
+    pub(super) fn publish_record(
+        &self,
+        key: Option<hirsel_core_ids::ContentHash>,
+        record: Option<&hirsel_core_driver::request_record::Request>,
+        product: &hirsel_core_driver::CheckProduct,
+        reach: Option<&hirsel_core_driver::Reachable<'_>>,
+        undelivered: Option<&BuildProduct>,
+        meter: &mut Meter,
+    ) -> std::io::Result<()> {
+        use hirsel_core_driver::request_record::{Answer, Value, publish};
+        // A stopped request records only a failed output write after a stored build.
+        if let (Some(key), Some(record)) = (key, record)
+            && (self.stopped.is_none() || undelivered.is_some())
+            && let Some(value) = Value::of(Answer {
+                product,
+                diagnostics: &self.diagnostics,
+                incomplete: &self.incomplete,
+                resources: &self.resources,
+                reach,
+                native: self.native.as_ref().or(undelivered),
+            })
+        {
+            publish(record.cas(), record.remote(), key, value)?;
+            meter.finish("request record/publish");
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn render_check_diagnostics(
     product: &hirsel_core_driver::CheckProduct,
     sources: &hirsel_core_driver::SourceFiles,

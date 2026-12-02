@@ -106,6 +106,20 @@ impl CheckProduct {
 }
 
 impl CheckProduct {
+    pub(super) fn collect_foreign_headers(&mut self, program: &hirsel_core_front::Program<'_>) {
+        if !self.foreign_inputs.is_empty() {
+            self.foreign_headers = program
+                .fns
+                .iter()
+                .filter_map(|function| {
+                    program
+                        .foreign_function_header(function)
+                        .map(|header| (function.path.clone(), header))
+                })
+                .collect();
+        }
+    }
+
     pub fn definition_reads(&self, id: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {
         self.headers
             .row(id)
@@ -116,6 +130,7 @@ impl CheckProduct {
 
 pub(super) enum CheckReuse<'a, 'cache> {
     Ordinary,
+    Sdk(&'a mut crate::sdk_place::Selection),
     Editor(
         &'a mut crate::editor_cache::Cache,
         &'a mut crate::editor_cache::Check,
@@ -275,7 +290,7 @@ impl Driver {
         Ok(checked)
     }
 
-    fn check_reusing(
+    pub(super) fn check_reusing(
         &mut self,
         request: CheckRequest,
         meter: &mut Meter,

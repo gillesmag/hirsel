@@ -53,6 +53,53 @@ pub(in crate::body) fn registration_types(
     args.as_slice().try_into().ok()
 }
 
+fn schema_handles(p: &Program, t: &impl TyRead, callable: TyId) -> Option<TyId> {
+    let TyKind::Fn(parameters, output, Marks { waits: false, .. }, Callable::Plain) =
+        t.kind(callable)
+    else {
+        return None;
+    };
+    let [(Mode::Mut, declare)] = parameters.as_slice() else {
+        return None;
+    };
+    let TyKind::Adt(d, _) = t.kind(*declare) else {
+        return None;
+    };
+    let TyKind::Adt(result, parts) = t.kind(*output) else {
+        return None;
+    };
+    let [ok, error] = parts.as_slice() else {
+        return None;
+    };
+    let TyKind::Adt(e, _) = t.kind(*error) else {
+        return None;
+    };
+    let declaration = &p.decls[d.index()].path;
+    (p.decls[result.index()].path.is_core("core.Result")
+        && declaration == &DefPath::from_full("store@1/store/Declare")?
+        && p.index.supplied_by_toolchain(&declaration.0.package)
+        && p.decls[e.index()].path == DefPath::from_full("store@1/store/Error")?)
+    .then_some(*ok)
+}
+
+impl Program<'_> {
+    /// The handle type of a closed Runner registration or Store schema.
+    pub fn place_registration_handles(&self, function: &FnDecl) -> Option<TyId> {
+        if function.generics.iter().any(|g| !g.region) {
+            return None;
+        }
+        let [_, handles] = registration_types(self, &self.types, function.callable)?;
+        Some(handles)
+    }
+
+    pub fn place_schema_handles(&self, function: &FnDecl) -> Option<TyId> {
+        if function.generics.iter().any(|g| !g.region) {
+            return None;
+        }
+        schema_handles(self, &self.types, function.callable)
+    }
+}
+
 impl Emitter {
     /// Resolve the schema of an explicitly paired packed Place. Its handle type
     /// must equal the registration's H before either descriptor is erased.
@@ -70,33 +117,7 @@ impl Emitter {
         let registration = subst(&mut c.t, p.fns[reg].callable, &reg_args);
         let [_, handles] = registration_types(p, &c.t, registration)?;
         let callable = subst(&mut c.t, p.fns[item].callable, &types);
-        let TyKind::Fn(parameters, output, Marks { waits: false, .. }, Callable::Plain) =
-            c.t.kind(callable)
-        else {
-            return None;
-        };
-        let [(Mode::Mut, declare)] = parameters.as_slice() else {
-            return None;
-        };
-        let TyKind::Adt(d, _) = c.t.kind(*declare) else {
-            return None;
-        };
-        let TyKind::Adt(result, parts) = c.t.kind(*output) else {
-            return None;
-        };
-        let [ok, error] = parts.as_slice() else {
-            return None;
-        };
-        let TyKind::Adt(e, _) = c.t.kind(*error) else {
-            return None;
-        };
-        let declaration = &p.decls[d.index()].path;
-        if *ok != handles
-            || !p.decls[result.index()].path.is_core("core.Result")
-            || declaration != &DefPath::from_full("store@1/store/Declare")?
-            || !p.index.supplied_by_toolchain(&declaration.0.package)
-            || p.decls[e.index()].path != DefPath::from_full("store@1/store/Error")?
-        {
+        if schema_handles(p, &c.t, callable)? != handles {
             return None;
         }
         let (raw, _) = c.instance_row(item, &types, c.header).ok()?;

@@ -181,7 +181,7 @@ fn run_member(
             .collect(),
     };
     let (ran, printed) =
-        hirsel_guard::output::capture(|| match run_compiler(compiler, request, None) {
+        hirsel_guard::output::capture(|| match run_compiler(compiler, request, None, false) {
             Ok(Outcome::Exit(code)) => (code, None),
             Ok(Outcome::Test(session)) => (0, Some(session)),
             Ok(Outcome::Launch(_)) => unreachable!("a build or test request launches nothing"),

@@ -73,6 +73,12 @@ pub(super) fn run(
     if let Some(worker) = compiler_worker(compiler, &args) {
         return conclude(Outcome::Exit(worker));
     }
+    let sdk_describe = args
+        .first()
+        .is_some_and(|arg| arg == crate::sdk_command::BUILD_DESCRIBE);
+    if sdk_describe {
+        args[0] = "build".into();
+    }
     if let [command, root, target, source, packages @ ..] = args.as_slice()
         && command == "prepare-libraries"
     {
@@ -519,7 +525,7 @@ pub(super) fn run(
         Invocation::Compiler(request) if request.options.contains(&Opt::Workspace) => {
             workspace::run(compiler, request)
         }
-        Invocation::Compiler(request) => run_compiler(compiler, request, None),
+        Invocation::Compiler(request) => run_compiler(compiler, request, None, sdk_describe),
     }
 }
 
@@ -707,7 +713,7 @@ pub(crate) fn build_for_dev(
         hirsel_cli_args::Action::Invoke(Invocation::Compiler(request))
             if request.command.name == "build" =>
         {
-            run_compiler(compiler, request, Some(build))
+            run_compiler(compiler, request, Some(build), false)
         }
         _ => Err("the dev compiler expects a build request".into()),
     }
@@ -717,6 +723,7 @@ fn run_compiler(
     compiler: hirsel_core_ids::CompilerIdentity,
     mut invocation: Request<Opt>,
     dev: Option<&mut hirsel_core_driver::dev_build::Build<'_>>,
+    sdk_describe: bool,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     if invocation.command.name == "build"
         && invocation
@@ -926,7 +933,11 @@ fn run_compiler(
         run_compiler_request(
             compiler,
             invocation,
-            command,
+            if sdk_describe {
+                "sdk describe"
+            } else {
+                command
+            },
             output_kind,
             emit_recipe,
             profile,

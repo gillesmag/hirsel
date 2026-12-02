@@ -127,6 +127,7 @@ mod body_pool;
 pub mod compute;
 mod placement;
 mod program_exports;
+mod sdk_place;
 pub use program_exports::PackExportDecl;
 use program_exports::{ProgramExport, ProgramExportRole};
 #[derive(Clone)]
@@ -205,10 +206,11 @@ impl Driver {
         reuse: checked::CheckReuse<'_, '_>,
     ) -> io::Result<Checked> {
         use checked::CheckReuse;
-        let (mut editor, mut dev) = match reuse {
-            CheckReuse::Ordinary => (None, None),
-            CheckReuse::Editor(cache, check) => (Some((cache, check)), None),
-            CheckReuse::Dev(build, key) => (None, Some((build, key))),
+        let (mut editor, mut dev, sdk) = match reuse {
+            CheckReuse::Ordinary => (None, None, None),
+            CheckReuse::Editor(cache, check) => (Some((cache, check)), None, None),
+            CheckReuse::Dev(build, key) => (None, Some((build, key)), None),
+            CheckReuse::Sdk(selection) => (None, None, Some(selection)),
         };
         let trace_work = meter.trace_build;
         request.inputs.normalise(request.manifest.as_deref());
@@ -582,7 +584,11 @@ impl Driver {
                 build.session.declared = p.declared().map(|d| (publication.shape, d));
             }
             p.schema_limits = self.schema_limits;
-            p.entry = request.entry.clone();
+            p.entry = sdk_place::check_entry(
+                sdk.filter(|_| result.accepted()),
+                &p,
+                request.entry.as_ref(),
+            )?;
             if report_authority {
                 let test_sources = modules
                     .iter()
@@ -596,16 +602,7 @@ impl Driver {
             if self.fresh_rows {
                 p.build_rows_fresh();
             }
-            if !result.foreign_inputs.is_empty() {
-                result.foreign_headers = p
-                    .fns
-                    .iter()
-                    .filter_map(|function| {
-                        p.foreign_function_header(function)
-                            .map(|header| (function.path.clone(), header))
-                    })
-                    .collect();
-            }
+            result.collect_foreign_headers(&p);
             #[cfg(test)]
             if self.layers.law {
                 self.layers.tables = p.tables();
@@ -722,10 +719,10 @@ impl Driver {
                         // out of the shared environment key so another program does
                         // not recheck the library closure, while separating the
                         // entry body when its waits rule changes.
-                        if request.entry.as_ref() == Some(&fd.path) {
+                        if p.entry.as_ref() == Some(&fd.path) {
                             key.environment = ContentHash::of_parts(
                                 "hirsel.entry-policy.v1",
-                                [&encode(&request.entry)?[..], &key.environment.0],
+                                [&encode(&p.entry)?[..], &key.environment.0],
                             );
                         }
                         let hash = check_index::key_hash(&key)?;
@@ -880,11 +877,12 @@ impl Driver {
                 .iter()
                 .zip(&sources)
                 .filter_map(|(module, source)| source.5.then_some(module.source));
+            let entry = p.entry.clone();
             if let Err(error) = program_exports::check(
                 program_exports.as_ref(),
                 &mut p,
                 &mut result,
-                request.entry.as_ref(),
+                entry.as_ref(),
                 pack,
                 test_sources.clone(),
             ) {

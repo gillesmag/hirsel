@@ -394,6 +394,13 @@ A wait ends on install, failure, decision, ambiguity, deadline or local interrup
 
 Build, pack, vendor, and SDK generation accept `-o` or `--output`. Use a file
 path for `build` and `pack`, and a directory for `vendor` and `sdk ts`.
+
+For native Place bindings, `sdk ts`, `sdk json`, `sdk swift-remote`, and
+`sdk rust-remote` accept a library package directory. The manifest's
+`program.module` and `program.function` can name the public Runner registration.
+With no executable entry, the command discovers a sole public registration.
+Use `--entry DEFINITION` to choose among several registrations. See
+[Library Places](sdk.md#library-places) for Store schema selection.
 `vendor --archive FILE` writes one file in place of the directory.
 
 ## Output kinds

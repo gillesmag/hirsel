@@ -17,12 +17,146 @@ fn run(command: &mut Command) -> Vec<u8> {
 }
 
 #[test]
-fn sdk_manifest_round_trips_the_packed_consumer() {
+fn sdk_ts_describes_a_library_place() {
     let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = package_dir.join("../..").canonicalize().unwrap();
+    let hirsel = package_dir
+        .join(env!("CARGO_BIN_EXE_hirsel"))
+        .canonicalize()
+        .unwrap();
+    let runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap());
     let work = tempfile::tempdir().unwrap();
-    let store = work.path().join("store");
     let libraries = work.path().join("libraries");
+    let fixture = packed_consumer_workspace(&root, &libraries);
+    let source = root.join("sdk/client/tests/packed_consumer");
+    let consumer = std::fs::read_to_string(source.with_extension("hirsel")).unwrap();
+    let library = consumer
+        .split_once("type Publisher:")
+        .unwrap()
+        .0
+        .replace("type Handles", "pub type Handles")
+        .replace("type Item", "pub type Item")
+        .replace("fn place(", "pub fn place(");
+    let place = fixture.join("place.hirsel");
+    let config = fixture.join("hirsel.hcfg");
+    let manifest = std::fs::read_to_string(source.with_extension("hcfg"))
+        .unwrap()
+        .replace("main.hirsel", "place.hirsel");
+    let lock = || run(Command::new(&hirsel).arg("lock").arg(&fixture));
+    std::fs::write(&place, &library).unwrap();
+    std::fs::write(&config, &manifest).unwrap();
+    lock();
+
+    let sdk = |kind| {
+        let mut command = Command::new(&hirsel);
+        command
+            .current_dir(&root)
+            .args(["sdk", kind])
+            .arg(&fixture)
+            .args([
+                "--locked",
+                "--source-core",
+                "--source-std",
+                "--backend",
+                "cranelift",
+            ])
+            .arg("--libraries")
+            .arg(&libraries)
+            .arg("--runtime")
+            .arg(&runtime)
+            .arg("--store")
+            .arg(work.path().join("store"));
+        command
+    };
+    let bindings = work.path().join("library");
+    run(sdk("ts").arg("-o").arg(&bindings));
+    let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
+    assert_eq!(run(&mut sdk("json")), bytes);
+    for (kind, directory, file) in [
+        ("rust-remote", "rust_place", "Cargo.toml"),
+        ("swift-remote", "SwiftPlace", "Package.swift"),
+    ] {
+        let out = work.path().join(directory);
+        run(sdk(kind).arg("-o").arg(&out));
+        assert!(out.join(file).is_file());
+    }
+
+    let wrapper = r#"
+pub fn serve(a: Args, c: Clock) -> Result[(), Exit] waits {
+    runner.launch_server(a, c, code.describe(place), code.describe(schema),
+        scoped fn() -> Result[(), Exit] { fail("unexpected serving launch") })
+}
+"#;
+    let program = |function: &str| {
+        manifest.replacen(
+            "    dependencies:",
+            &format!("    program: Some(Program(module: Some(\"packed_consumer\"), function: Some(\"{function}\"), grants: Some([Clock]))),\n    dependencies:"),
+            1,
+        )
+    };
+    std::fs::write(&place, format!("{library}{wrapper}")).unwrap();
+    std::fs::write(&config, program("serve")).unwrap();
+    lock();
+    let wrapped = work.path().join("wrapped");
+    run(sdk("ts").arg("-o").arg(&wrapped));
+    let read = |dir: &Path| -> Value {
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap()
+    };
+    let direct = read(&bindings);
+    let via_wrapper = read(&wrapped);
+    assert_eq!(direct["tables"], via_wrapper["tables"]);
+    assert_eq!(direct["entries"], via_wrapper["entries"]);
+    for file in ["codec.js", "codec.d.ts", "entries.d.ts", "place.d.ts"] {
+        assert_eq!(
+            std::fs::read(bindings.join(file)).unwrap(),
+            std::fs::read(wrapped.join(file)).unwrap(),
+            "{file}"
+        );
+    }
+
+    let alternative = r#"
+pub fn another(mut _registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
+    Ok(())
+}
+"#;
+    std::fs::write(&place, format!("{library}{alternative}")).unwrap();
+    std::fs::write(&config, &manifest).unwrap();
+    lock();
+    let refused = work.path().join("refused");
+    let result = sdk("ts").arg("-o").arg(&refused).output().unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        stderr.contains("ambiguous Place registration; use --entry")
+            && stderr.contains("local/sdk_test@1/packed_consumer/another")
+            && stderr.contains("local/sdk_test@1/packed_consumer/place"),
+        "{stderr}"
+    );
+    assert!(!refused.exists());
+    let selected = run(sdk("json").args(["--entry", "local/sdk_test@1/packed_consumer/another"]));
+    let selected: Value = serde_json::from_slice(&selected).unwrap();
+    assert_eq!(selected["entries"], json!([]));
+    assert_eq!(selected["tables"], direct["tables"]);
+
+    std::fs::write(&config, program("place")).unwrap();
+    lock();
+    let named = run(&mut sdk("json"));
+    let named: Value = serde_json::from_slice(&named).unwrap();
+    assert_eq!(named["entries"], direct["entries"]);
+
+    std::fs::write(&place, library.replace("pub fn place(", "fn place(")).unwrap();
+    std::fs::write(&config, &manifest).unwrap();
+    lock();
+    let result = sdk("json").output().unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        stderr.contains("has no executable entry or public Runner Place registration"),
+        "{stderr}"
+    );
+}
+
+fn packed_consumer_workspace(root: &Path, libraries: &Path) -> std::path::PathBuf {
     let programs = libraries.join("programs");
     let fixture = programs.join("client");
     std::fs::create_dir_all(&fixture).unwrap();
@@ -37,6 +171,17 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
         "pkg_v1.Workspace(members: [\"store\", \"runner\", \"client\"])\n",
     )
     .unwrap();
+    fixture
+}
+
+#[test]
+fn sdk_manifest_round_trips_the_packed_consumer() {
+    let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = package_dir.join("../..").canonicalize().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let store = work.path().join("store");
+    let libraries = work.path().join("libraries");
+    let fixture = packed_consumer_workspace(&root, &libraries);
     let source = root.join("sdk/client/tests/packed_consumer");
     std::fs::copy(source.with_extension("hirsel"), fixture.join("main.hirsel")).unwrap();
     std::fs::copy(source.with_extension("hcfg"), fixture.join("hirsel.hcfg")).unwrap();
