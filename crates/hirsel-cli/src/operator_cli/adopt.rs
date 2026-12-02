@@ -104,8 +104,10 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (mut spec, mut context, mut request, mut wait, mut assembly) =
         (None, None, None, None, None);
     let mut plan = false;
+    let mut assignments = Vec::new();
     for opt in req.options {
         match opt {
+            O::Setting(v) => assignments.push(v),
             O::AdoptSpec(v) => spec = Some(v),
             O::Context(v) => context = Some(v),
             O::RequestId(v) => request = Some(v),
@@ -126,26 +128,34 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     } else {
         "submit"
     };
-    let spec = spec.ok_or_else(|| Failure::input("as", "a host_v1.Group is required"))?;
+    let spec = spec.ok_or_else(|| Failure::input("as", "a deployable manifest is required"))?;
     let path = req
         .positional
         .as_deref()
         .and_then(|p| p.strip_prefix('@'))
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
     let proof = read(Path::new(path), assembly)?;
-    let (reg, lines) = config::group(Path::new(&spec))?;
-    if reg.store != proof.directory {
+    let target = Target::resolve(context.as_deref())?;
+    let declaration = config::group(
+        Path::new(&spec),
+        target.name(),
+        target.state()?,
+        &assignments,
+    )?;
+    let mut reg = declaration.registration;
+    if assignments.iter().any(|s| s.starts_with("deploy.store=")) && reg.store != proof.directory {
         return Err(Failure::input(
-            "as",
-            "group store differs from the restored destination",
+            "store",
+            "binding differs from the restored Directory",
         ));
     }
+    reg.store = proof.directory.clone();
+    let lines = declaration.approvals;
     let mut grants = hirsel_pkg::package_dir::Grants::default();
     for line in lines {
         super::grant(&mut grants, &line).map_err(|e| Failure::input("grants", e))?
     }
     let approvals = super::approvals(grants);
-    let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
     let selection = super::observe::selection(&target, Some(&reg.name))?;
     let id = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
@@ -192,8 +202,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         input_digest,
         subject: pre,
         inputs: Inputs {
-            spec: Some(spec.into()),
-            create: true,
+            manifest: spec.into(),
             ..Default::default()
         },
     })?;

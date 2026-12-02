@@ -91,11 +91,13 @@ pub type Registration: codec + send {
     memory: Option[u64],
     args: List[String],
     record: Option[Record],
-    front: Option[Front],
+    fronts: List[Front],
     // The package roots the group's source may link (launch.md "Package roots per group").
     packages: List[Bytes],
     // The group's Place classes, one per `Places` entry parameter, in document order.
-    classes: List[ClassLine]
+    classes: List[ClassLine],
+    // Canonical desired catalog rows reviewed by the operator.
+    desired: Bytes,
 }
 
 // What a Begin or Register deploys (launch.md "The operator socket"): an attested recipe R,
@@ -162,6 +164,7 @@ pub type DeployPlan: codec + send {
     authority: CatalogStore,
     request: Bytes,
     intent_digest: Bytes,
+    desired_digest: Option[Bytes],
     subject: Precondition,
     incarnation: Option[u64],
     create: Option[Registration],

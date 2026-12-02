@@ -29,8 +29,8 @@ fn group(name: String) -> platform.NewGroup {
     let mut image: Bytes = list.with_capacity(32u64)
     list.fill(mut image, 32u64, 7u8)
     platform.NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name),
-        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
-        assembly: take image, activation: 1u64, args: list.new(), record: None)
+        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
+        memory: None, assembly: take image, activation: 1u64, args: list.new(), record: None)
 }
 
 fn has(h: platform.Host, name: String) -> bool waits {

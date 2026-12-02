@@ -1810,3 +1810,5 @@ give the input bytes and expected results. Each law links to its fixture owner.
 [package_image_native]: ../../crates/hirsel-core-driver/src/package_image_native.rs
 [package_command_laws]: ../../crates/hirsel-driver-tests/tests/command/packages.rs
 [test_run_namespace_native]: ../../crates/hirsel-cli/src/test_run_namespace_native.rs
+
+A deployable package declares `deploy: Some(Deploy(...))` beside its `program`. A stack member names an attested recipe and its package declaration. See [deployment declarations](hcfg.md#deployment-declarations).

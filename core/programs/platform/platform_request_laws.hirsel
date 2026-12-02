@@ -173,8 +173,8 @@ fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 wa
 fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
     let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: author, listen: "127.0.0.1:0",
-        front: None, store: string.new(), memory: memory, assembly: image(), activation: 1u64,
-        args: list.new(), record: None)
+        fronts: list.new(), store: string.new(), memory: memory, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     op_wake(mut r, "g")
@@ -535,9 +535,9 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "carried-over group lost its incarnation in subject_of")
     r4.conns += 1u64
     let legacy_conn = r4.conns
+    let candidate = fixture_policy(r4, "legacy")
     send(mut r4, legacy_conn, BeginAsk(request_id(107u64), take legacy_subject,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(),
-        registration("legacy", "legacy"), false))
+        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take candidate, false))
     expect(is_none(error_on(r4, legacy_conn)) && admits(r4) == 1u64,
         "BeginAsk against carried-over group was refused")
     unplug(mut r4)

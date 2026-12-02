@@ -3,7 +3,7 @@
 
 use super::super::readable;
 use super::super::ready::{NONE, Watch};
-use super::{ChildSupervisor, Group};
+use super::{ChildSupervisor, Event, Group};
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
 
@@ -65,6 +65,23 @@ impl Listening {
 }
 
 impl ChildSupervisor {
+    pub(super) fn bound(&self, group: Group) -> Event {
+        let address = self
+            .listener(&group)
+            .and_then(|held| held.socket.as_ref())
+            .map(|socket| socket.listener.local_addr())
+            .transpose();
+        match address {
+            Ok(address) => Event::Bound(group, address.map_or_else(String::new, |a| a.to_string())),
+            Err(error) => Event::BindFailed(group, error.to_string()),
+        }
+    }
+
+    pub(in crate::launcher) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
+        self.listener(group)
+            .and_then(|l| l.socket.as_ref()?.listener.local_addr().ok())
+    }
+
     pub(super) fn listener(&self, group: &Group) -> Option<&Listening> {
         self.listeners
             .get(group.name.as_str())

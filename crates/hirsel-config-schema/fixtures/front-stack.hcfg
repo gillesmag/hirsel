@@ -1,0 +1,19 @@
+pkg_v1.Stack(members: [
+    ("media", StackMember(role: Root, recipe: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        package: Package(name: "local/media", version: "1.0.0", min_hirsel: "0.4.4",
+            charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()),
+            deploy: Some(Deploy(places: [],
+                serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])))))),
+    ("control", StackMember(role: Root, recipe: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        package: Package(name: "local/control", version: "1.0.0", min_hirsel: "0.4.4",
+            charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()),
+            deploy: Some(Deploy(places: [],
+                serve: Some([Http(["example.org", "*.boards.example.org"])]),
+                edge_policy: Some([
+                    RoutePolicy(hostname: "example.org", policy: EdgePolicy(prefix: Some("/"), exposure: Public, methods: [], allow_query: true, strip_cookie: false, headers: [])),
+                    RoutePolicy(hostname: "example.org", policy: EdgePolicy(prefix: Some("/internal"), exposure: Private, methods: [], allow_query: true, strip_cookie: false, headers: [])),
+                    RoutePolicy(hostname: "*.boards.example.org", policy: EdgePolicy(prefix: Some("/internal"), exposure: Private, methods: [], allow_query: true, strip_cookie: false, headers: [])),
+                    RoutePolicy(hostname: "*.boards.example.org", policy: EdgePolicy(prefix: Some("/board"), exposure: Public, methods: ["GET"], allow_query: true, strip_cookie: false, headers: [])),
+                    RoutePolicy(hostname: "*.boards.example.org", policy: EdgePolicy(prefix: Some("/"), exposure: Public, methods: [], allow_query: true, strip_cookie: false, headers: [])),
+                ])))))),
+])

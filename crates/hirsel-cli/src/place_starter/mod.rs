@@ -69,7 +69,6 @@ impl Starter {
             ("main.hirsel", include_str!("main.hirsel")),
             ("auth.hirsel", self.auth.as_str()),
             ("tests.hirsel", include_str!("tests.hirsel")),
-            ("group.hcfg", include_str!("group.hcfg")),
             ("web/dist/index.html", include_str!("web/index.html")),
             ("web/dist/session.js", include_str!("web/session.js")),
             ("web/dist/app.js", include_str!("web/app.js")),

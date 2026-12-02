@@ -254,7 +254,7 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
     let work = rig.work();
     assert_eq!(
         rig.ask(Request::Bind(group(), String::new())),
-        [Event::Bound(group())]
+        [Event::Bound(group(), String::new())]
     );
     let mut opened = Vec::new();
     let ready = PlaceReady {
@@ -660,7 +660,7 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     let work = rig.work();
     assert_eq!(
         rig.ask(Request::Bind(group(), String::new())),
-        [Event::Bound(group())]
+        [Event::Bound(group(), String::new())]
     );
     let mut opened = Vec::new();
     let ready = PlaceReady {
@@ -833,10 +833,9 @@ open("rights_received", "x").close()
             certs: settings.certs,
         }));
         let mut launcher = Launcher::new(&state, Leader, || Ok(images)).unwrap();
-        assert_eq!(
-            launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into())),
-            [Event::Bound(group())],
-        );
+        let bound = launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into()));
+        let address = launcher.listener_addr(&group()).unwrap();
+        assert_eq!(bound, [Event::Bound(group(), address.to_string())]);
         let mut events = launcher.ask_request(launch(0, &work, Mode::Serving(1, serve(0, None))));
         loop {
             for event in events {

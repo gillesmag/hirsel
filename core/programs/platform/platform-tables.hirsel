@@ -148,7 +148,8 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         next_backup: 1u64, desks: map.new(), next_desk: 1u64, publishes: list.new(),
         upgrades: map.new(), next_publish: 1u64, toolchain: list.new(),
         node: NodeRow(enrolled: None, incarnation: 0u64), attestation_seed: list.new(),
-        link: link_idle(), placement: None, routes_sent: None, journal: journal_idle())
+        link: link_idle(), placement: None, routes_sent: None, listeners: map.new(),
+        journal: journal_idle())
     let (take node, take seed) = decided(mut h, take made)?
     h.node = take node
     h.attestation_seed = take seed

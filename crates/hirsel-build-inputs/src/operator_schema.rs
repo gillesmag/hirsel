@@ -86,7 +86,7 @@ impl<'a> Schema<'a> {
                     "launcher.Grants" => "Grants".into(),
                     "launcher.Wanted" => "Needed".into(),
                     "places.Fates" => "Fates".into(),
-                    "runner.EdgePolicy" => "hirsel_config_schema::host_v1::EdgePolicy".into(),
+                    "runner.EdgePolicy" => "hirsel_config_schema::pkg_v1::EdgePolicy".into(),
                     "runner.TriggerReport" => "TriggerReport".into(),
                     other => other.into(),
                 }

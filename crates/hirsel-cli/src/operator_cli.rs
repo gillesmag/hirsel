@@ -21,7 +21,7 @@ pub(crate) mod adopt;
 pub(crate) mod archive;
 mod archive_decision;
 mod bucket;
-mod config;
+pub(crate) mod config;
 mod context;
 
 pub(crate) fn secret_state(selected: Option<&str>) -> Result<PathBuf, finite::Failure> {
@@ -37,6 +37,7 @@ pub(crate) mod pitr_decision;
 pub(crate) mod preview_mount;
 mod receipt;
 pub(crate) mod retire;
+mod stack;
 pub(crate) mod store_desk;
 pub(crate) mod store_process;
 pub(crate) mod store_served;

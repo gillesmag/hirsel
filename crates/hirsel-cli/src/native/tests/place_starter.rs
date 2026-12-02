@@ -138,6 +138,9 @@ fn generated_place_builds_a_checked_serving_factory() {
         );
     };
     run(&["new", "app", "--place"]);
+    assert!(!law.path("app/group.hcfg").exists());
+    let manifest = fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap();
+    assert!(manifest.contains("deploy: Some(Deploy("));
     run(&[
         "build",
         "app",

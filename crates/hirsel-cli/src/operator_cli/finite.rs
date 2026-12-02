@@ -23,7 +23,7 @@ pub(crate) struct Failure {
     code: &'static str,
     detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    field: Option<&'static str>,
+    pub(super) field: Option<&'static str>,
     retry: &'static str,
 }
 

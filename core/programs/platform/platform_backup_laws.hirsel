@@ -31,8 +31,8 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let mut r = rig(c, rnd, 2u64)
     // Register a group with a store path; while cold, BackupAsk answers BackupOfflineAnswer.
     let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: "/var/hirsel/g", memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+        listen: "127.0.0.1:0", fronts: list.new(), store: "/var/hirsel/g", memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     r.conns += 1u64
@@ -136,8 +136,8 @@ fn link_send(mut r: Rig, conn: u64, a: operator.Ask) waits {
 fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
     let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: "/var/hirsel/g", memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+        listen: "127.0.0.1:0", fronts: list.new(), store: "/var/hirsel/g", memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
     op_wake(mut r, "g")
@@ -160,7 +160,7 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
     expect(!errored(r, node_conn, DeniedClass),
         "the Fleet link listener refused its relay's NodeAsk")
     let mut pin = 0u64
-    for (rows, read_bytes) in[(3u64, 40u64), (2u64, 25u64)] {
+    for (rows, read_bytes) in [(3u64, 40u64), (2u64, 25u64)] {
         r.conns += 1u64
         let conn = r.conns
         send(mut r, conn, DeskAsk("g", None, pin, clone(frame)))

@@ -609,7 +609,7 @@ def first_party(meta: dict, fixture_deps) -> str:
     std_schema_vectors = " + " + starlark([
         *(f"{schema}/schemas/{module}.hirsel" for module in ("grants", "pkg_v1", "user_v1", "host_v1")),
         *(f"{schema}/fixtures/{file}" for file in ("orders_v1.hirsel", "hirsel.hcfg", "app/hirsel.hcfg",
-                                                   "config.hcfg", "group.hcfg", "site.hcfg")),
+                                                   "config.hcfg", "stack.hcfg", "site.hcfg")),
     ])
     for phase in ("front", "std", "m1"):
         name = "core-llvm-aarch64-" + phase

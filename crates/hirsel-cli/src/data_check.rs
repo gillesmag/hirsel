@@ -67,7 +67,11 @@ pub(crate) enum Selection {
 pub(crate) fn select(path: &Path, root: Option<&DocumentRoot>) -> Selection {
     let role = match path.file_name().and_then(|name| name.to_str()) {
         Some(hirsel_pkg::package_dir::MANIFEST) => {
-            vec![pkg_v1::Package::schema(), pkg_v1::Workspace::schema()]
+            vec![
+                pkg_v1::Package::schema(),
+                pkg_v1::Workspace::schema(),
+                pkg_v1::Stack::schema(),
+            ]
         }
         Some("config.hcfg") => vec![user_v1::Config::schema()],
         Some("product.hcfg") => vec![product_v1::Product::schema()],

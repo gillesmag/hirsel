@@ -51,8 +51,8 @@ fn store_text(which: String, e: store.Error) -> String {
 
 fn group_spec(name: String) -> platform.NewGroup {
     platform.NewGroup(name: string.from(name), tenant: string.new(), workdir: string.from(name),
-        author: Trusted, listen: string.new(), front: None, store: string.new(), memory: None,
-        assembly: list.new(), activation: 0u64, args: list.new(), record: None)
+        author: Trusted, listen: string.new(), fronts: list.new(), store: string.new(),
+        memory: None, assembly: list.new(), activation: 0u64, args: list.new(), record: None)
 }
 
 // What a seeding open found. `Seeded` carries the pair the seed's open claimed the store
@@ -62,8 +62,8 @@ type Seeding = Seeded(Option[store.Claim]) | PastGenesis
 // The object authority of one session's Place: a client of its own at the session's prefix.
 fn session_authority(a: Actor, b: LocalBucket) -> Result[store.Authority, Refused] waits {
     let place = s3.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(b.aws_region),
-        bucket: string.from(b.bucket), prefix: string.from(b.prefix), style: bucket_style(
-        b.path_style))
+        bucket: string.from(b.bucket), prefix: string.from(b.prefix),
+        style: bucket_style(b.path_style))
     let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
         string.from(b.session_token))
     let lanes = bucket_lane_config(b)
@@ -185,23 +185,23 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
                     let slot = match store.journal_slot(mut svc) {
                         Ok(take s) => take s,
                         Error(Full(_)) => return Error(Full),
-                        Error(take e) => return Error(Failed(store_text("session stream slot: ",
-                            take e))),
+                        Error(take e) => return Error(
+                            Failed(store_text("session stream slot: ", take e))),
                     }
                     match store.streamed(take base, take slot) {
                         Ok(take attached) => take attached,
                         Error(Stream(_)) => return Error(Configuration),
                         Error(Foreign) => return Error(Configuration),
-                        Error(take e) => return Error(Failed(store_text("session stream: ",
-                            take e))),
+                        Error(take e) => return Error(
+                            Failed(store_text("session stream: ", take e))),
                     }
                 },
                 None => take base,
             }
             match store.open_authority(a.tasks, take authority, a.clock, a.random, take opening) {
                 Ok(take v) => take v,
-                Error(store.Refusal(error: take e, ..)) => return Error(Failed(store_text(
-                    "session store: ", take e))),
+                Error(store.Refusal(error: take e, ..)) => return Error(
+                    Failed(store_text("session store: ", take e))),
             }
         },
     }
@@ -231,9 +231,9 @@ fn add_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes, claim: Op
     store.Claim]) -> Result[List[launcher.Request], platform.Refused] waits {
     platform.add_group_with(mut h, group_spec(name_of(id)), claim, (store.copy_env(cat), id,
         store.copy_env(key)), fn(mut tx, env) -> Result[(), store.Error] {
-        store.put(mut tx, env.0 .sessions, env.1, clone(env.2))?
-        store.put(mut tx, env.0 .keys, clone(env.2), env.1)?
-        store.put(mut tx, env.0 .meta, NEXT_ID, env.1 + 1u64)
+        store.put(mut tx, env.0.sessions, env.1, clone(env.2))?
+        store.put(mut tx, env.0.keys, clone(env.2), env.1)?
+        store.put(mut tx, env.0.meta, NEXT_ID, env.1 + 1u64)
     })
 }
 
@@ -241,8 +241,8 @@ fn remove_listed(mut h: platform.Host, cat: Catalog, id: u64, key: Bytes) -> Res
     launcher.Request], platform.Refused] waits {
     platform.remove_with(mut h, name_of(id), Delete, (store.copy_env(cat), id, store.copy_env(key)),
         fn(mut tx, env) -> Result[(), store.Error] {
-        let _ = store.delete(mut tx, env.0 .keys, clone(env.2))?
-        let _ = store.delete(mut tx, env.0 .sessions, env.1)?
+        let _ = store.delete(mut tx, env.0.keys, clone(env.2))?
+        let _ = store.delete(mut tx, env.0.sessions, env.1)?
         Ok(())
     })
 }
@@ -675,8 +675,8 @@ fn on_project_pin(mut a: Actor, id: u64, take name: String, expected: Option[u64
         return
     }
     match live_serving_kid(a, id) {
-        Ok(kid) => send_pin_op(mut a, kid, debited, ShardProjectPin(take name, expected, budget,
-            take r), ProjectPinReply(take reply)),
+        Ok(kid) => send_pin_op(mut a, kid, debited,
+            ShardProjectPin(take name, expected, budget, take r), ProjectPinReply(take reply)),
         Error(take why) => {
             let _ = channel.try_send(reply, Error(take why))
         },
@@ -699,8 +699,8 @@ fn on_pin_answered(mut a: Actor, req: u64, take result: Shared[runner.LivePinRes
     a.shards[shard].room += charge
     match (take reply, result.answer) {
         (SetPinReply(to), PinSet(proof)) => {
-            let _ = channel.try_send(to, Ok(runner.PinProof(version: proof.version,
-                branch: proof.branch)))
+            let _ = channel.try_send(to,
+                Ok(runner.PinProof(version: proof.version, branch: proof.branch)))
         },
         (UnpinReply(to), PinRemoved) => {
             let _ = channel.try_send(to, Ok(()))

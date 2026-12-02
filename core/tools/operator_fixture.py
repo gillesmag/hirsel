@@ -36,13 +36,20 @@ def pin_host(state, path):
     return authority
 
 
-def group_spec(path, name, address, store, workdir, recording=None):
-    fields = dict(name=name, tenant="operator", listen=address, store=str(store), workdir=str(workdir))
-    items = [f"{k}: {json.dumps(v)}" for k, v in fields.items()]
-    items += ["trusted: true", "grants: []", "package_roots: []", "args: []", "places: []"]
+def deploy_fixture(directory, name, address, store, workdir, recording=None, front=None):
+    """Declare the fixture's release and select host bindings needed for its observations."""
+    directory.mkdir(exist_ok=True, parents=True)
+    serve = f", serve: Some([{front}])" if front else ""
+    keep = ", keep: Some(Keep(recordings_days: Some(30)))" if recording else ""
+    (directory / "hirsel.hcfg").write_text(
+        f'pkg_v1.Package(name: {json.dumps("local/" + name)}, version: "1.0.0", min_hirsel: "0.4.4", '
+        'charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()), '
+        f'deploy: Some(Deploy(places: []{serve}{keep})))\n')
+    bindings = ["--set", "deploy.trusted=true", "--set", f"deploy.listen={address}", "--set", f"deploy.store={store}",
+                "--set", f"deploy.workdir={workdir}"]
     if recording:
-        items.append(f"tape: Some(Tape(dir: {json.dumps(str(recording))})), recording_policy: Some(RecordingPolicy(retention_days: 30))")
-    path.write_text("host_v1.Group(" + ", ".join(items) + ")\n")
+        bindings.extend(["--set", f"deploy.recordings={recording}"])
+    return [str(directory), *bindings]
 
 
 def submit_fixture(command, *, run=subprocess.run, **kwargs):
@@ -56,7 +63,7 @@ def submit_fixture(command, *, run=subprocess.run, **kwargs):
         plan = output["result"]
         facts = plan["facts"]
         stage = facts["stage"]
-        if "--create" not in command or stage in seen or stage not in ("creation", "admission"):
+        if stage in seen or stage not in ("creation", "admission"):
             raise AssertionError(f"unexpected hold: {plan}")
         if stage == "admission" and (facts["root"] != command[command.index("--recipe") + 1]
                                      or facts["approvals"] is not None):
@@ -71,8 +78,10 @@ def submit_fixture(command, *, run=subprocess.run, **kwargs):
         raise AssertionError(f"operator returned {result.returncode}: {output}\n{result.stderr}")
     return output
 
-def check_creation_plan(command):
+def check_deploy_plans(command):
     pin = Path(command[command.index("--context") + 1])
+    check_stack_plan(command[0], pin, command[command.index("--recipe") + 1],
+                     command[command.index("--code-store") + 1], pin.parent)
     state = pin.parent / "operator-state"
     env = dict(os.environ, XDG_STATE_HOME=str(state))
     def call(args, code, **kwargs):
@@ -96,3 +105,42 @@ def check_creation_plan(command):
     assert refused["result"]["phase"] == "failed", refused
     observed, _ = call(args, 0)
     assert observed["result"]["phase"] == "failed", observed
+
+
+def check_stack_plan(compiler, pin, recipe, code_store, work):
+    """The CLI sends both checked roots to the pinned host and opens only the ready child."""
+    stack = work / "stack"
+    stack.mkdir()
+    def member(name, readiness):
+        package = (f'Package(name: "local/{name}", version: "1.0.0", min_hirsel: "0.4.4", '
+                   'charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()), '
+                   f'deploy: Some(Deploy(places: []{readiness})))')
+        return f'("{name}", StackMember(role: Root, recipe: "{recipe}", package: {package}))'
+    control = member("control", ', readiness: Some([Healthy("media")])')
+    media = member("media", ', serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])')
+    (stack / "hirsel.hcfg").write_text(f'pkg_v1.Stack(members: [{control}, {media}])\n')
+    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator-state"))
+    command = [compiler, "deploy", str(stack), "--context", str(pin), "--code-store", str(code_store),
+               "--set", "deploy.trusted=true", "--request-id", "ca" * 16, "--json", "--plan"]
+    def plan():
+        response = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert response.returncode == 0, (response.stdout, response.stderr)
+        output = json.loads(response.stdout)
+        assert output["outcome"]["kind"] == "StackSaved", output
+        return output["result"]
+    first = plan()
+    assert plan() == first, "repeating a saved stack changed the plan"
+    roots = {row["group"]: row for row in first["roots"]}
+    assert roots["control"]["blocked"] == ["media"], roots
+    observed = roots["media"]["result"]
+    assert roots["media"]["outcome"]["kind"] == "Planned" and observed["facts"]["stage"] == "creation", roots
+    assert observed["subject"]["name"] == "media" and observed["desired_digest"] == first["desired_digest"]
+    assert observed["create"]["fronts"] == [
+        {"names": [{"name": "media.example.org", "challenge": "tls-alpn-01"}], "forward": "http"},
+        {"names": [{"name": "turn.example.org", "challenge": "tls-alpn-01"}], "forward": "turn"},
+    ], observed
+    assert roots["control"]["operation"] != roots["media"]["operation"]
+    doc = f'host_v1.Decision(plan_digest: "{observed["plan_digest"]}", verdict: Refuse, entries: [])'
+    result = subprocess.run([compiler, "op", "decide", roots["media"]["operation"], "--context", str(pin),
+                             "--decision", "-", "--wait", "--json"], env=env, input=doc, capture_output=True, text=True)
+    assert result.returncode == 1 and json.loads(result.stdout)["result"]["phase"] == "failed", result

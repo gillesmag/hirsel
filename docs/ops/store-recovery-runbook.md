@@ -50,7 +50,7 @@ If publication loses its reply, use `hirsel op get "@$EVIDENCE/plan.json" --json
 
 ## Adopt a verified child
 
-For a Directory child, prepare a `host_v1.Group` with a fresh name and listener. Set its store to the receipt's absolute destination. Give its workdir and Dir grant access to that same Directory. Pin the host context that retains the original assembly. Keep the receipt and each decision outside both stores.
+For a Directory child, prepare a deployment manifest with a fresh group name. The restore receipt supplies the absolute Directory destination. Give its workdir and Dir grant access to that same Directory. Pin the host context that retains the original assembly. Keep the receipt and each decision outside both stores.
 
 ```sh
 hirsel host adopt "@$EVIDENCE/restore.json" --as "$GROUP" --context "$CONTEXT" --plan --json > "$EVIDENCE/adoption.json"

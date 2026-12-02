@@ -332,13 +332,6 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool) -> Result[H2Pars
         gzip: front_wants_gzip(weights), http1_head: take head))
 }
 
-fn h2_is_hop_by_hop(lower_name: Bytes) -> bool noalloc {
-    lower_name == string.as_bytes("connection") || lower_name == string.as_bytes("keep-alive") ||
-        lower_name == string.as_bytes("proxy-connection") || lower_name == string.as_bytes(
-        "transfer-encoding") || lower_name == string.as_bytes("upgrade") || lower_name ==
-        string.as_bytes("te")
-}
-
 fn h2_is_sensitive_response_header(lower_name: Bytes) -> bool noalloc {
     lower_name == string.as_bytes("set-cookie") || lower_name == string.as_bytes("authorization")
 }

@@ -53,7 +53,8 @@ fn slice3_rejects_retired_commands_and_declares_their_replacements() {
         }
     }
     for args in [
-        &["dry-run", "--help"][..],
+        &["publish", ".", "--code-store", "code"][..],
+        &["dry-run", "--help"],
         &["primer"],
         &["tapes", "check", "--help"],
         &[
@@ -76,6 +77,7 @@ fn slice3_rejects_retired_commands_and_declares_their_replacements() {
     assert!(parse(&["publish", "--help"]).is_ok());
     for args in [
         &["build", ".", "--emit", "recipe", "--code-store", "code"][..],
+        &["publish", "--help"],
         &["store", "rehearse", "state", "--release", "program"],
         &[
             "tape",
@@ -429,4 +431,23 @@ fn store_export_parses_options_and_collection_scope() {
         run(&["store", "export", "--help"]).unwrap(),
         Action::Help(Some(spec)) if spec.name == "store export"
     ));
+}
+
+#[test]
+fn deployment_rejects_operator_documents_and_creation_switch() {
+    for argv in [
+        &["deploy", "--spec", "group.hcfg"][..],
+        &["deploy", "--create"],
+        &["rollback", "1", "--spec", "group.hcfg"],
+        &["ps", "--spec", "group.hcfg"],
+        &["status", "--spec", "group.hcfg"],
+        &["logs", "--spec", "group.hcfg"],
+        &["host", "--admission", "admission.hcfg"],
+        &["launcher", "--admission", "admission.hcfg"],
+    ] {
+        assert!(
+            parse(argv.iter().copied().map(str::to_owned)).is_err(),
+            "{argv:?}"
+        );
+    }
 }

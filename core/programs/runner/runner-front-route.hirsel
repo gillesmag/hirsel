@@ -99,11 +99,6 @@ pub opaque type FrontRouting: send {
 /// The longest key a directory registers.
 pub const PLACE_KEY_MAX: u64 = 128u64
 
-fn place_key_byte(b: u8) -> bool noalloc {
-    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' ||
-        b == b'.' || b == b'_' || b == b'~'
-}
-
 /// A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`.
 pub fn place_key(key: Bytes) -> bool noalloc {
     let n = list.len(key)
@@ -1248,39 +1243,6 @@ fn release_front_legs(take away: List[(LegId, Sender[FrontEvent])]) waits {
 }
 
 // RFC 6066 HostName uses DNS labels in ASCII without a trailing dot.
-fn edge_name_valid(name: String) -> bool {
-    let label = match string.strip_prefix(name, "*.") {
-        Some(suffix) => string.from(suffix),
-        None => string.from(name),
-    }
-    if let Ok(_) = std.net.parse_ip(label) {
-        return false
-    }
-    let raw = string.as_bytes(label)
-    if list.len(string.as_bytes(name)) > 253u64 {
-        return false
-    }
-    let mut width = 0u64
-    let mut last_hyphen = false
-    for b in raw {
-        if b == b'.' {
-            if width == 0u64 || last_hyphen {
-                return false
-            }
-            width = 0u64
-        } else {
-            let hyphen = b == b'-'
-            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
-                width > 0u64)) {
-                return false
-            }
-            width += 1u64
-            last_hyphen = hyphen
-        }
-    }
-    width > 0u64 && !last_hyphen
-}
-
 pub fn edge_listener_valid(listen: String) -> bool {
     !none(edge_listener_addr(listen))
 }
@@ -1289,14 +1251,16 @@ fn edge_listener_addr(listen: String) -> Option[Addr] {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return None
     }
-    // An unspecified address names no one listener the ingress could dial.
-    let specific = match addr.ip {
-        V4(0u8, 0u8, 0u8, 0u8) => false,
-        _ => addr.ip != std.net.UNSPECIFIED_V6,
-    }
-    if addr.port == 0u16 || !specific {
+    if addr.port == 0u16 || !edge_bind_address(addr) {
         None
     } else {
         Some(addr)
+    }
+}
+
+pub fn edge_bind_address(addr: Addr) -> bool {
+    match addr.ip {
+        V4(0u8, 0u8, 0u8, 0u8) => false,
+        _ => addr.ip != std.net.UNSPECIFIED_V6,
     }
 }

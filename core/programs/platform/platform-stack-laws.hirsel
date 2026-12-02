@@ -2,7 +2,7 @@ fn stack_law_root(r: Rig, name: String, id: u64, dependencies: List[operator.Sta
     operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
     let frame = operator.ask_bytes(BeginAsk(request_id(id), take target,
-        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), registration(name, name),
+        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), fixture_policy(r, name),
         false))
     let digest = digest_of(frame)
     operator.StackRoot(begin: take frame, intent_digest: take digest,
@@ -28,6 +28,22 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
     add(mut r, "db", "t")
     add(mut r, "api", "t")
     add(mut r, "worker", "t")
+    let mut changed = fixture_policy(r, "api")
+    changed.memory = Some(17u64)
+    let target = must(subject_of(r.h, "api"), "observe group")
+    let intent = operator.ask_bytes(BeginAsk(request_id(509u64), take target,
+        AttestedBegin(image_two(), b"recipe"), list.new(), list.new(), take changed, false))
+    let changed_root = operator.StackRoot(begin: clone(intent), intent_digest: digest_of(intent),
+        dependencies: list.new(), job: false)
+    send(mut r, 97u64, StackSaveAsk(
+        operator.StackPlan(name: "app", previous: None, parallel: 1u64, roots: [
+        take changed_root])))
+    expect(errored(r, 97u64, ConflictClass), "stack accepted an unapplied group binding")
+    send(mut r, 98u64, option.unwrap(operator.decode_ask(intent)))
+    expect(errored(r, 98u64, ConflictClass) && admits(r) == 0u64,
+        "Begin admitted a changed binding")
+    send(mut r, 99u64, StatusAsk(request_id(509u64)))
+    expect(errored(r, 99u64, UnknownRequestClass), "binding refusal reserved a request")
     let db = stack_law_root(r, "db", 501u64, [stack_law_edge("api", StackStarted)])
     let api = stack_law_root(r, "api", 502u64, [stack_law_edge("worker", StackHealthy)])
     let worker = stack_law_root(r, "worker", 503u64, [stack_law_edge("db", StackStarted)])
@@ -63,7 +79,7 @@ fn stack_law_create(r: Rig, name: String, id: u64, listen: String, take front: o
     let target = must(subject_of(r.h, name), "read stack subject")
     let mut spec = registration(name, name)
     spec.listen = string.from(listen)
-    spec.front = Some(take front)
+    spec.fronts = [take front]
     let frame = operator.ask_bytes(RegisterAsk(request_id(id), take spec,
         AttestedInput(image_two(), b"recipe"), list.new(), list.new(), take target, false))
     let digest = digest_of(frame)

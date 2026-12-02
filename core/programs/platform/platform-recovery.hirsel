@@ -26,8 +26,8 @@ fn activation_schema(mut s: std.codec.Schema) -> Result[(), std.codec.EncodeErro
 }
 
 fn activation_key() -> std.codec.Key[(u64, u64)] {
-    std.codec.key_make(code.describe(put_activation), code.describe(take_activation), code.describe(
-        activation_schema))
+    std.codec.key_make(code.describe(put_activation), code.describe(take_activation),
+        code.describe(activation_schema))
 }
 
 fn launched(mut h: Host, c: launcher.Child) {
@@ -91,35 +91,35 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
             store.copy_env(name), store.copy_env(ready), store.copy_env(t), store.copy_env(gen),
             store.copy_env(claim), store.copy_env(accepting_restore), store.copy_env(fresh)), fn(
             mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.4 .groups, call_env.2))? else {
+            let Some(found) = st(store.fetch(tx, call_env.4.groups, call_env.2))? else {
                 return Error(Unknown)
             }
             if found.incarnation != call_env.1 {
                 return Error(Unknown)
             }
             if call_env.7 {
-                let Some(saved) = st(store.fetch(tx, call_env.4 .restored_groups,
+                let Some(saved) = st(store.fetch(tx, call_env.4.restored_groups,
                     found.incarnation))? else {
                     return Error(Unknown)
                 }
                 let mut intent = saved
-                if let Some(d) = st(store.fetch(tx, call_env.4 .active, call_env.2))? {
-                    if let Some(row) = st(store.fetch(tx, call_env.4 .requests, d))? {
+                if let Some(d) = st(store.fetch(tx, call_env.4.active, call_env.2))? {
+                    if let Some(row) = st(store.fetch(tx, call_env.4.requests, d))? {
                         if let Done(AwaitStorePhase(report)) = row.status {
                             if row.group.incarnation != found.incarnation {
                                 return Error(Unknown)
                             }
                             finish_request(mut tx, call_env.4, call_env.2, d, InstalledPhase(
-                                call_env.3 .version, clone(found.assembly), clone(report)))?
+                                call_env.3.version, clone(found.assembly), clone(report)))?
                         }
                     }
                 }
                 intent.accepted = true
-                intent.activation = call_env.3 .version
-                st(store.put(mut tx, call_env.4 .restored_groups, found.incarnation, intent))?
+                intent.activation = call_env.3.version
+                st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
             }
             let mut g = found
-            g.store_id = Some((call_env.3 .store_hi, call_env.3 .store_lo))
+            g.store_id = Some((call_env.3.store_hi, call_env.3.store_lo))
             if let Some(pair) = call_env.6 {
                 let newest = match g.store_claim {
                     Some((stored_gen, _)) => stored_gen <= call_env.5,
@@ -146,11 +146,11 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 }
             }
             if call_env.0 && g.activation == 0u64 {
-                g.activation = call_env.3 .version
+                g.activation = call_env.3.version
             }
-            if call_env.0 && g.activation == call_env.3 .version {
+            if call_env.0 && g.activation == call_env.3.version {
                 if !is_none(g.class_template) {
-                    if let Ok(description) = runner.decode_description(call_env.3 .describe) {
+                    if let Ok(description) = runner.decode_description(call_env.3.describe) {
                         g.open_binding = binding_of(description)
                     }
                 }
@@ -160,7 +160,7 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                     index_release(mut tx, call_env.4, g, g.activation, g.assembly)?
                 }
             }
-            st(store.put(mut tx, call_env.4 .groups, call_env.2, g))
+            st(store.put(mut tx, call_env.4.groups, call_env.2, g))
         })
     }
     decided(mut h, take made)
@@ -342,7 +342,7 @@ fn select_release(mut tx: store.Tx, t: Tables, mut g: GroupRow, d: DeployRow, ac
     // NEW's source becomes the installed manifest, which roots its blobs.
     if new {
         if let Some(request) = d.request {
-            g.source = installed_source(tx, t, request)?
+            select_input(mut g, tx, t, request)?
         }
         if let Some(selection) = d.class_rollout {
             g.class_root_limit = selection.root_limit
@@ -406,7 +406,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
         store.run(mut h.db, None, (store.copy_env(gen), store.copy_env(name), store.copy_env(
             opened), store.copy_env(selected), store.copy_env(version), store.copy_env(read),
             store.copy_env(t)), fn(mut tx, call_env) -> Result[bool, Refused] {
-            let Some(w) = st(store.fetch(tx, call_env.6 .wake, call_env.1))? else {
+            let Some(w) = st(store.fetch(tx, call_env.6.wake, call_env.1))? else {
                 return Ok(false)
             }
             let Dirty(active) = w.wake else {
@@ -415,10 +415,10 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
             if call_env.0 != active {
                 return Ok(false)
             }
-            let Some(found) = st(store.fetch(tx, call_env.6 .groups, call_env.1))? else {
+            let Some(found) = st(store.fetch(tx, call_env.6.groups, call_env.1))? else {
                 return Ok(false)
             }
-            let Some(deploy) = st(store.fetch(tx, call_env.6 .deploys, call_env.1))? else {
+            let Some(deploy) = st(store.fetch(tx, call_env.6.deploys, call_env.1))? else {
                 return Ok(false)
             }
             let mut g = found
@@ -426,11 +426,11 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
             if let Some(_) = g.retiring {
                 return Ok(false)
             }
-            if g.store_id != Some((call_env.5 .store_hi, call_env.5 .store_lo)) {
+            if g.store_id != Some((call_env.5.store_hi, call_env.5.store_lo)) {
                 return Ok(false)
             }
-            let mark = Unmatched(d.attempt, call_env.4, clone(call_env.5 .binding),
-                call_env.5 .n_place)
+            let mark = Unmatched(d.attempt, call_env.4, clone(call_env.5.binding),
+                call_env.5.n_place)
             match d.outcome {
                 Undecided(probe) => {
                     if !absence_is_final(call_env.2, call_env.5, d.old_claim) {
@@ -441,14 +441,14 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                         }
                         return Ok(false)
                     }
-                    let installed = call_env.5 .prepared == d.digest && list.len(d.digest) == 32u64
+                    let installed = call_env.5.prepared == d.digest && list.len(d.digest) == 32u64
                     if installed {
                         index_release(mut tx, call_env.6, g, d.activation, d.assembly)?
                     }
                     let picked = if !is_none(d.cold_due) {
                         Some(installed)
                     } else if call_env.2 {
-                        Some(call_env.3 .assembly == d.assembly)
+                        Some(call_env.3.assembly == d.assembly)
                     } else {
                         pick_release(g, d, call_env.5, installed, false)
                     }
@@ -460,7 +460,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                         retain_release(mut g, d.assembly)
                         g.recovery = Some(take mark)
                     }
-                    st(store.put(mut tx, call_env.6 .groups, call_env.1, g))?
+                    st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
                     if installed {
                         d.outcome = Installed
                         put_deploy(mut tx, call_env.6, call_env.1, d, StoreClass)?
@@ -499,25 +499,25 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                             // A replay before the end's acknowledgement still finishes the
                             // adoption that this start already committed.
                             return Ok(match prior {
-                                Adopted(_, _, _) => call_env.3 .activation != call_env.4 ||
-                                    call_env.3 .assembly != assembly,
+                                Adopted(_, _, _) => call_env.3.activation != call_env.4 ||
+                                    call_env.3.assembly != assembly,
                                 Unmatched(_, _, _, _) => false,
                             })
                         }
                         select_release(mut tx, call_env.6, mut g, d, call_env.4, new, installed)?
                         select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
                         g.recovery = Some(Adopted(d.attempt, call_env.4, clone(g.assembly)))
-                        st(store.put(mut tx, call_env.6 .groups, call_env.1, g))?
+                        st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
                         Ok(true)
                     } else {
                         if let Unmatched(_, at, identity, n_place) = prior {
-                            if at == call_env.4 && identity == call_env.5 .binding && n_place ==
-                                call_env.5 .n_place {
+                            if at == call_env.4 && identity == call_env.5.binding && n_place ==
+                                call_env.5.n_place {
                                 return Ok(false)
                             }
                         }
                         g.recovery = Some(take mark)
-                        st(store.put(mut tx, call_env.6 .groups, call_env.1, g))?
+                        st(store.put(mut tx, call_env.6.groups, call_env.1, g))?
                         Ok(false)
                     }
                 },
@@ -793,8 +793,8 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                             true)
                         let selected = launcher.Selection(activation: ready.version,
                             assembly: clone(run.selected.assembly))
-                        set_run(mut h, name, Some(Run(gen: gen, phase: Ready(now.mono_ns),
-                            selected: take selected)))
+                        set_run(mut h, name,
+                            Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)))
                         if let Ready(_) = run.phase {
                             ()
                         } else {
@@ -1097,16 +1097,17 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             continue
         }
         let p = Prep(control: !is_none(d.cold_due), attempt: d.attempt, retry_of: d.retry_of,
-            incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly), image: clone(
-            d.image), target: string.new(), n_place: 0u64, stage: Aborting(
-            "interrupted before the cutover", InvalidClass), describe: list.new(),
+            incarnation: g.incarnation, old: d.old, assembly: clone(d.assembly),
+            image: clone(d.image), target: string.new(), n_place: 0u64,
+            stage: Aborting("interrupted before the cutover", InvalidClass), describe: list.new(),
             release: list.new(), helper: None, aborting: run_gen(h, name) == Some(d.old) ||
             vol_read(h, name).control == Some(d.old), discarded: None, old_exported: list.new(),
             preview: clone(d.preview), scanned: false, required_entries: list.new(),
             old_binding: clone(d.old_binding), held: runner.fate.none(), holding: false)
         if p.aborting {
-            list.push(mut out, Command(deploy_owner(name, g.incarnation, d.old, !is_none(
-                d.cold_due)), abort_command(d.attempt, d.retry_of)))
+            list.push(mut out, Command(
+                deploy_owner(name, g.incarnation, d.old, !is_none(d.cold_due)),
+                abort_command(d.attempt, d.retry_of)))
         }
         prep_finish(mut h, name, take p)
     }
@@ -1141,7 +1142,7 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
                 let t = view h.t
                 store.run(mut h.db, None, (store.copy_env(name), store.copy_env(t)), fn(mut tx,
                     call_env) -> Result[(), Refused] {
-                    let Some(found_d) = st(store.fetch(tx, call_env.1 .deploys, call_env.0))? else {
+                    let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
                         return Error(Missing("deploy"))
                     }
                     let mut row = found_d
@@ -1152,8 +1153,9 @@ fn resume_cuts(mut h: Host, held: List[launcher.CutoverKey], mut out: List[
             let _ = decided(mut h, take made)
             continue
         }
-        list.push(mut resumed, launcher.CutoverKey(old: deploy_owner(name, g.incarnation, d.old,
-            !is_none(d.cold_due)), attempt: d.attempt))
+        list.push(mut resumed, launcher.CutoverKey(
+            old: deploy_owner(name, g.incarnation, d.old, !is_none(d.cold_due)),
+            attempt: d.attempt))
     }
     for k in held {
         let mut live = false

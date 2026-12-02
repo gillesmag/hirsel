@@ -7,7 +7,7 @@ pub type NewGroup: send {
     workdir: String,
     author: Author,
     listen: String,
-    front: Option[operator.Front],
+    fronts: List[operator.Front],
     store: String,
     memory: Option[u64],
     assembly: Bytes,
@@ -214,7 +214,7 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
     if let Some(_) = st(store.fetch(tx, t.deleting, spec.name))? {
         return Error(Retiring)
     }
-    check_front_registration(tx, t, spec.name, spec.listen, spec.front)?
+    check_front_registration(tx, t, spec.name, spec.listen, spec.fronts)?
     let mut u = usage_of(tx, t, spec.tenant)?
     if let Some(q) = quota_of(tx, t, spec.tenant)? {
         if u.groups >= q.groups {
@@ -234,13 +234,14 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
         None => (None, list.new()),
     }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), front: resolve_front(spec.front),
+        author: spec.author, listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: spec.activation, retained: list.new(), recovery: None, store_id: expected_id,
         store_claim: take store_claim, claim_attempt: take claim_attempt, moved: list.new(),
         incarnation: meta.next_incarnation, retiring: None, args: clone(spec.args),
         record: clone(spec.record), packages: list.new(), source: None, class: clone(class),
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
+        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
+        desired: list.new())
     meta.next_incarnation += 1u64
     st(store.put(mut tx, t.meta, 0u64, meta))?
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
@@ -278,13 +279,14 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         list.push(mut widest, 255u8)
     }
     let g = GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir),
-        author: spec.author, listen: string.from(spec.listen), front: resolve_front(spec.front),
+        author: spec.author, listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
         store: string.from(spec.store), memory: spec.memory, assembly: clone(spec.assembly),
         activation: max, retained: list.new(), recovery: None, store_id: Some((max, max)),
         store_claim: Some((max, (max, clone(widest)))), claim_attempt: take widest,
         moved: list.new(), incarnation: max, retiring: Some(Delete), args: clone(spec.args),
         record: clone(spec.record), packages: list.new(), source: None, class: None,
-        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None)
+        class_template: None, class_root_limit: 0u64, class_binding: list.new(), open_binding: None,
+        desired: list.new())
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
     let stores: std.codec.Codec[String] = std.codec.of()
@@ -432,8 +434,8 @@ fn hold_certs(mut h: Host) waits {
         return
     }
     let spec = NewGroup(name: string.from(CERTS_GROUP), tenant: "host", workdir: ".",
-        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
-        assembly: certs_assembly(), activation: 0u64, args: list.new(), record: None)
+        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
+        memory: None, assembly: certs_assembly(), activation: 0u64, args: list.new(), record: None)
     let _ = add_group_turn(mut h, spec, None, None, (), fn(mut tx: store.Tx, unused: ()) -> Result[
         (), store.Error] {
         Ok(())

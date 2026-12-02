@@ -171,8 +171,10 @@ impl<I: Images> Rig<I> {
 
     pub(super) fn bind(&mut self) -> std::net::SocketAddr {
         let bind = Request::Bind(group(), "127.0.0.1:0".into());
-        assert_eq!(self.ask(bind), [Event::Bound(group())]);
-        self.launcher.listener_addr(&group()).unwrap()
+        let events = self.ask(bind);
+        let address = self.launcher.listener_addr(&group()).unwrap();
+        assert_eq!(events, [Event::Bound(group(), address.to_string())]);
+        address
     }
 
     /// Run the loop until `done` holds for the events seen so far, and return them.
@@ -587,11 +589,9 @@ fn launcher_restart_stateless() {
         Event::Inventory(vec![], vec![], vec![])
     );
     let bind = Request::Bind(group(), "127.0.0.1:0".into());
-    assert_eq!(
-        exchange(&mut launcher, &mut host, bind),
-        Event::Bound(group())
-    );
+    let bound = exchange(&mut launcher, &mut host, bind);
     let address = launcher.listener_addr(&group()).unwrap();
+    assert_eq!(bound, Event::Bound(group(), address.to_string()));
     let start = launch(0, &work, Mode::Serving(1, serve(1, None)));
     assert_eq!(
         exchange(&mut launcher, &mut host, start),
@@ -654,7 +654,7 @@ fn launcher_restart_stateless() {
         successor.take_events(),
         [
             Event::Inventory(vec![], vec![], vec![]),
-            Event::Bound(group())
+            Event::Bound(group(), address.to_string())
         ]
     );
 }

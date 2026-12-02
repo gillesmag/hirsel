@@ -236,8 +236,7 @@ pub enum DeployOption {
     Recipe(String),
     SourceDir(String),
     CodeStore(String),
-    GroupSpec(String),
-    Create,
+    Setting(String),
     Plan,
     Wait(Option<std::time::Duration>),
     RequestId(String),
@@ -258,6 +257,7 @@ pub enum ObserveOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdoptOption {
+    Setting(String),
     AdoptSpec(String),
     AdoptAssembly(String),
     Context(String),

@@ -22,6 +22,7 @@ pub type Package: codec {
     /// Maps import aliases to dependency bindings.
     dependencies: Map[String, Dependency],
     program: Option[Program],
+    deploy: Option[Deploy],
     compute_exports: Option[List[String]],
     compute_state: Option[String],
     compute: Option[Compute],
@@ -36,10 +37,19 @@ pub type Package: codec {
 }
 
 fn check_package(p: Package, mut c: std.data.Check[Package]) -> () {
+    if let Some(d) = p.deploy {
+        if let None = p.program {
+            std.data.issue(mut c, "deploy.program", "Deploy requires Program",
+                std.data.path(p, "program"), None)
+        }
+        if let Some(problem) = deploy_problem(d) {
+            std.data.issue(mut c, "deploy.policy", problem, std.data.path(p, "deploy"), None)
+        }
+    }
     if let Some(text) = p.description {
         if !single_line(text) {
-            std.data.issue(mut c, "package.description", "description is not a nonempty single line",
-                std.data.path(p, "description"), None)
+            std.data.issue(mut c, "package.description",
+                "description is not a nonempty single line", std.data.path(p, "description"), None)
         }
     }
 }
@@ -90,9 +100,11 @@ pub type VectorTests: codec {
 
 pub type Charge: codec = ChargeV1 | WorkspaceCharge
 
-pub type Dependency: codec = Toolchain(package: String, major: u32, authority: List[Capability]) | Path(
-    package: String, major: u32, path: String, authority: List[Capability]) | Published(
-    package: String, major: u32, root: String, locator: Locator, authority: List[Capability])
+pub type Dependency: codec =
+    Toolchain(package: String, major: u32, authority: List[Capability])
+    | Path(package: String, major: u32, path: String, authority: List[Capability])
+    | Published(package: String, major: u32, root: String, locator: Locator, authority: List[
+        Capability])
     | Inherit
 
 pub type Selection: codec {
@@ -100,11 +112,34 @@ pub type Selection: codec {
     locator: Locator,
 }
 
-pub type Locator: codec = Store | Archive(String) | Url(String) | Git(url: String, rev: String,
-    reference: Option[String], dir: Option[String]) | Registry(String)
+pub type Locator: codec =
+    Store
+    | Archive(String)
+    | Url(String)
+    | Git(url: String, rev: String, reference: Option[String], dir: Option[String])
+    | Registry(String)
 
-pub type Capability: codec = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
-    | Exec | Foreign | Secret | Cred | Env | Process | Loader | Places | Seed | Telemetry
+pub type Capability: codec =
+    Args
+    | Compiler
+    | Clock
+    | Random
+    | Tasks
+    | Stdin
+    | Stdout
+    | Stderr
+    | Dir
+    | Net
+    | Exec
+    | Foreign
+    | Secret
+    | Cred
+    | Env
+    | Process
+    | Loader
+    | Places
+    | Seed
+    | Telemetry
 
 pub type Build: codec {
     root_limit: Option[u64],
@@ -159,13 +194,16 @@ pub type PlaceSeed: codec {
     body: Bytes,
 }
 
-pub type GrantChange: codec = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[
-    NonDirGrant])
+pub type GrantChange: codec =
+    ReplaceAll(List[Grant])
+    | ReplaceDirs(List[Directory])
+    | ReplaceNonDir(List[NonDirGrant])
 
 pub type Thread: codec = Any | Own | Initial
 
-pub type ForeignModule: codec = Native(symbols: String, thread: Option[Thread], archives: List[
-    ArchiveFile]) | Contained(symbols: String, file: String, sha256: String)
+pub type ForeignModule: codec =
+    Native(symbols: String, thread: Option[Thread], archives: List[ArchiveFile])
+    | Contained(symbols: String, file: String, sha256: String)
 
 pub type ArchiveFile: codec {
     target: String,
@@ -174,9 +212,386 @@ pub type ArchiveFile: codec {
     system: Option[List[String]],
 }
 
-pub type Directory: codec = Dir(String) | ScopedDir(kind: DirectoryKind, app: String) | ReadOnlyDir(String)
+pub type Directory: codec =
+    Dir(String)
+    | ScopedDir(kind: DirectoryKind, app: String)
+    | ReadOnlyDir(String)
 
-pub type NonDirGrant: codec = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
-    NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)
-    | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(
-    policy: String, profiles: List[String]) | Loader(String) | Telemetry
+pub type NonDirGrant: codec =
+    Compiler
+    | Clock
+    | Random
+    | Tasks
+    | Stdin
+    | Stdout
+    | Stderr
+    | Process
+    | Net(NetRule)
+    | Env(List[String])
+    | Secret(parameter: String, source: Binding, policy: String)
+    | Cred(parameter: String, source: String, policy: String)
+    | Foreign(String)
+    | Exec(policy: String, profiles: List[String])
+    | Loader(String)
+    | Telemetry
+
+/// The desired catalog policy of one Place. Listener addresses and directories are allocated by the host.
+pub type Deploy: codec {
+    serve: Option[List[Serve]],
+    memory_bytes: Option[u64],
+    places: List[DeployClass],
+    keep: Option[Keep],
+    spread: Option[Spread],
+    readiness: Option[List[Readiness]],
+    jobs: Option[List[String]],
+    edge_policy: Option[List[RoutePolicy]],
+}
+
+pub type Serve: codec = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
+
+pub type DeployClass: codec =
+    Class(param: String, template: Option[String], children: u64, memory_bytes: Option[u64],
+        retire: Disposition)
+    | Open(param: String, template: Option[String], templates: u32, children: u64,
+        memory_bytes: Option[u64], retire: Disposition)
+
+pub type Disposition: codec = Keep | Delete
+
+pub type Keep: codec {
+    pitr_days: Option[u32],
+    recordings_days: Option[u32],
+}
+
+pub type Spread: codec = Regions(List[String])
+
+pub type Readiness: codec =
+    Started(String)
+    | Healthy(String)
+    | CompletedJob(String)
+    | Optional(String)
+
+pub type RoutePolicy: codec {
+    hostname: String,
+    policy: EdgePolicy,
+}
+
+/// A release contains one package declaration per named root, class template or prerequisite job.
+@validate(check_stack)
+pub type Stack: codec {
+    toolchain: Option[ToolchainPin],
+    target: Option[String],
+    members: Map[String, StackMember],
+}
+
+pub type StackMember: codec {
+    package: Package,
+    /// Attested recipe root in the release code store.
+    recipe: String,
+    role: StackRole,
+    target: Option[String],
+    /// Local secret names keyed by the Program's Secret parameter, never secret bytes.
+    secrets: Option[Map[String, String]],
+}
+
+pub type StackRole: key + codec = Root | Template | Job
+
+fn serve_names(s: Serve) -> View[List[String]] in s {
+    match s {
+        Http(names) => view names,
+        Stream(names) => view names,
+        Turn(names, _) => view names,
+    }
+}
+
+fn readiness_name(r: Readiness) -> View[String] in r {
+    match r {
+        Started(n) => view n,
+        Healthy(n) => view n,
+        CompletedJob(n) => view n,
+        Optional(n) => view n,
+    }
+}
+
+fn deploy_problem(d: Deploy) -> Option[String] {
+    if d.memory_bytes == Some(0u64) {
+        return Some("memory_bytes must be positive")
+    }
+    if let Some(k) = d.keep {
+        if k.recordings_days == Some(0u32) || k.pitr_days == Some(0u32) {
+            return Some("retention days must be positive")
+        }
+    }
+    if let Some(Regions(regions)) = d.spread {
+        let mut seen: Map[String, bool] = map.new()
+        if list.len(regions) == 0 {
+            return Some("spread needs at least one region")
+        }
+        for label in regions {
+            if !single_line(label) || map.contains(seen, label) {
+                return Some("empty or duplicate spread region")
+            }
+            map.insert(mut seen, string.from(label), true)
+        }
+    }
+    let mut names: Map[String, bool] = map.new()
+    if let Some(fronts) = d.serve {
+        if list.len(fronts) == 0 {
+            return Some("serve needs at least one front")
+        }
+        for front in fronts {
+            if list.len(serve_names(front)) == 0 {
+                return Some("serve needs at least one hostname")
+            }
+            if let Turn(_, seconds) = front {
+                if seconds == 0 {
+                    return Some("TURN lifetime must be positive")
+                }
+            }
+            let http = match front {
+                Http(_) => true,
+                _ => false
+            }
+            for name in serve_names(front) {
+                if let Ok(_) = std.net.parse_ip(name) {
+                    return Some("serve hostname is an IP address")
+                }
+                let mut lower = string.from(name)
+                string.make_ascii_lower(mut lower)
+                if !edge_name_valid(name) || name != lower || map.contains(names, name) {
+                    return Some("duplicate or noncanonical serve hostname")
+                }
+                map.insert(mut names, string.from(name), http)
+            }
+        }
+    }
+    let mut params: Map[String, bool] = map.new()
+    for entry in d.places {
+        let (param, children, memory) = match entry {
+            Class(param: p, children: n, memory_bytes: m, ..) => (string.from(p), n, m),
+            Open(param: p, templates: templates, children: n, memory_bytes: m, ..) => {
+                if templates == 0 {
+                    return Some("templates must be positive")
+                }
+                (string.from(p), n, m)
+            },
+        }
+        if children == 0 || children > 4294967295u64 || memory == Some(0u64) || !single_line(
+            param) || map.contains(params, param) {
+            return Some("invalid or duplicate Place class")
+        }
+        map.insert(mut params, take param, true)
+    }
+    if let Some(routes) = d.edge_policy {
+        let mut seen: Map[(String, String), bool] = map.new()
+        for route in routes {
+            let path = match route.policy.prefix {
+                Some(p) => string.from(p),
+                None => "/",
+            }
+            let http: bool = match map.get(names, route.hostname) {
+                Some(allowed) => clone(allowed),
+                None => false
+            }
+            if !http || !std.string.starts_with(path, "/") {
+                return Some("edge route must name a served hostname and absolute path")
+            }
+            if !canonical_edge_path(string.as_bytes(path)) {
+                return Some("invalid route path")
+            }
+            let key = (string.from(route.hostname), string.from(path))
+            if map.contains(seen, key) {
+                return Some("duplicate edge route")
+            }
+            for ((host, prior), private) in seen {
+                if host == route.hostname && edge_route_shadows(prior, private, path,
+                    route.policy.exposure == Private) {
+                    return Some("public route shadows a private prefix")
+                }
+            }
+            map.insert(mut seen, take key, route.policy.exposure == Private)
+            if !edge_prefix_valid(route.policy.prefix) || !is_compilable_policy(route.policy) {
+                return Some("invalid edge path, methods, peer, rate limits or headers")
+            }
+        }
+    }
+    None
+}
+
+fn template_name(param: String, name: Option[String]) -> String {
+    match name {
+        Some(n) => string.from(n),
+        None => string.from(param),
+    }
+}
+
+fn member_name(name: String) -> bool {
+    if name == "." || name == ".." || string.byte_len(name) == 0 || string.byte_len(name) > 128 {
+        return false
+    }
+    for b in string.as_bytes(name) {
+        if !(int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'.' || b ==
+            b'_' || b == b'~') {
+            return false
+        }
+    }
+    true
+}
+
+fn stack_problem(s: Stack) -> Option[String] {
+    let mut roots = 0u64
+    let mut operations = 0u64
+    let mut edges = 0u64
+    let mut hostnames: Map[String, bool] = map.new()
+    let mut dependencies: Map[String, List[String]] = map.new()
+    for (name, member) in s.members {
+        if !member_name(name) {
+            return Some("invalid stack member name")
+        }
+        let mut digest: Bytes = list.new()
+        if string.byte_len(member.recipe) != 64 || !std.hex.decode(mut digest,
+            string.as_bytes(member.recipe)) {
+            return Some("invalid attested member recipe")
+        }
+        if member.role != Template {
+            operations += 1u64
+        }
+        if member.role == Root {
+            roots += 1
+        }
+        if let Some(target) = member.target {
+            if s.target != Some(string.from(target)) {
+                return Some("incompatible member target")
+            }
+        }
+        let Some(program) = member.package.program else {
+            return Some("stack member requires Program")
+        }
+        if let Some(secrets) = member.secrets {
+            for (parameter, scoped_name) in secrets {
+                let mut granted = false
+                if let Some(grants) = program.grants {
+                    for grant in grants {
+                        if let Secret(parameter: p, source: Sealed(id), ..) = grant {
+                            granted = granted || p == parameter && id == scoped_name
+                        }
+                    }
+                }
+                if !granted || !single_line(scoped_name) {
+                    return Some(
+                        "secret binding must name the Program parameter and its sealed host name")
+                }
+            }
+        }
+        let Some(d) = member.package.deploy else {
+            return Some("stack member requires Deploy")
+        }
+        if let Some(fronts) = d.serve {
+            for serve in fronts {
+                for hostname in serve_names(serve) {
+                    if map.contains(hostnames, hostname) {
+                        return Some("duplicate stack hostname")
+                    }
+                    map.insert(mut hostnames, string.from(hostname), true)
+                }
+            }
+        }
+        let mut deps: List[String] = list.new()
+        if let Some(rules) = d.readiness {
+            for rule in rules {
+                let id = readiness_name(rule)
+                let Some(other) = map.get(s.members, id) else {
+                    return Some("unknown readiness reference")
+                }
+                if let CompletedJob(_) = rule {
+                    if other.role != Job {
+                        return Some("completed-job reference must name a job")
+                    }
+                } else if other.role != Root {
+                    return Some("readiness reference must name a root")
+                }
+                list.push(mut deps, string.from(id))
+            }
+        }
+        if let Some(jobs) = d.jobs {
+            for id in jobs {
+                let Some(other) = map.get(s.members, id) else {
+                    return Some("unknown prerequisite job reference")
+                }
+                if other.role != Job {
+                    return Some("prerequisite must name a job")
+                }
+                list.push(mut deps, string.from(id))
+            }
+        }
+        let mut unique: Map[String, bool] = map.new()
+        for id in deps {
+            if map.contains(unique, id) {
+                return Some("duplicate stack dependency")
+            }
+            map.insert(mut unique, string.from(id), true)
+        }
+        edges += list.len(deps)
+        for entry in d.places {
+            let (id, open) = match entry {
+                Class(param: p, template: named, ..) => (template_name(p, named), false),
+                Open(param: p, template: named, ..) => (template_name(p, named), true),
+            }
+            let Some(other) = map.get(s.members, id) else {
+                return Some("unknown class template reference")
+            }
+            if other.role != Template {
+                return Some("class reference must name a template")
+            }
+            if open {
+                if let Some(child_program) = other.package.program {
+                    if let Some(grants) = child_program.grants {
+                        for grant in grants {
+                            let allowed = match grant {
+                                Clock => true,
+                                Random => true,
+                                Tasks => true,
+                                _ => false,
+                            }
+                            if !allowed {
+                                return Some("open class template requests an unsupported grant")
+                            }
+                        }
+                    }
+                }
+            }
+            list.push(mut deps, take id)
+        }
+        map.insert(mut dependencies, string.from(name), take deps)
+    }
+    if operations > 64u64 || edges > 256u64 {
+        return Some("stack exceeds host operation or dependency limit")
+    }
+    if roots == 0 {
+        return Some("stack needs a root Place")
+    }
+    let mut done: Map[String, bool] = map.new()
+    while map.len(done) < map.len(dependencies) {
+        let before = map.len(done)
+        for (name, deps) in dependencies {
+            if !map.contains(done, name) {
+                let mut ready = true
+                for dep in deps {
+                    ready = ready && map.contains(done, dep)
+                }
+                if ready {
+                    map.insert(mut done, string.from(name), true)
+                }
+            }
+        }
+        if before == map.len(done) {
+            return Some("stack dependency cycle")
+        }
+    }
+    None
+}
+
+fn check_stack(s: Stack, mut c: std.data.Check[Stack]) -> () {
+    if let Some(problem) = stack_problem(s) {
+        std.data.issue(mut c, "stack.members", problem, std.data.path(s, "members"), None)
+    }
+}

@@ -379,13 +379,12 @@ def fresh_witness(prefix, *, linux_only=False):
     accept_fresh(passed, prefix, targets)
     with tempfile.TemporaryDirectory(prefix='hirsel-host-') as home:
         work = Path(home)
-        shutil.copyfile(ROOT / 'tools/tests/fixtures/host-admission.hcfg', work / 'admission.hcfg')
         # A mount visible to the witness lets it check the real operator
         # socket while the launched host has neither a network nor a checkout.
         with (work / 'host.log').open('w+') as log:
             host = subprocess.Popen(
                 [*sandbox, *loader_files, '--bind', home, '/work', '--', f'{relocated}/hirsel',
-                 'host', '--state', '/work/state', '--admission', '/work/admission.hcfg',
+                 'host', '--state', '/work/state',
                  '--set', 'host.lifecycle=leader', '--set', 'host.max_places=4'],
                 stdout=log, stderr=log, env={},
             )

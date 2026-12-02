@@ -69,8 +69,8 @@ fn deleting(r: Rig) -> String {
 fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
     let spec = NewGroup(name: "g", tenant: "t", workdir: "/work/g", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: "/stores/g", memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+        listen: "127.0.0.1:0", fronts: list.new(), store: "/stores/g", memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
     let added = must(add_group(mut r.h, spec), "add g")
     pump(mut r, take added)
     add(mut r, "k", "t")
@@ -101,8 +101,8 @@ fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits 
     expect(owed(again) == "g" && deleting(again) == "g=/stores/g",
         "L4: a restart did not ask again for an unfinished deletion")
     let reused = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+        listen: "127.0.0.1:0", fronts: list.new(), store: string.new(), memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
     match add_group(mut again.h, reused) {
         Error(Retiring) => (),
         _ => fail("L4: a group was added over a store still owed its deletion"),
@@ -178,7 +178,8 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }
     let _ = must(decided(mut s.h, take marked), "mark the class ending")
     let mut resumed = restart(take s, 4u64)
-    expect(!has_group(resumed, PLACE_R1), "cascade: a restart did not retire an ending class's child")
+    expect(!has_group(resumed, PLACE_R1),
+        "cascade: a restart did not retire an ending class's child")
     expect(class_is_gone(mut resumed), "cascade: a dropped class's row stayed after its last child")
     expect(has_group(resumed, "hub"), "cascade: a dropped class took its Hub with it")
     Ok(())

@@ -198,8 +198,9 @@ fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) 
     r.conns += 1u64
     let conn = r.conns
     let target = original_subject(r, d, "g")
+    let candidate = fixture_policy(r, "g")
     send(mut r, conn, BeginAsk(clone(d), take target, clone(input), list.new(), list.new(),
-        registration("g", "g"), planned))
+        take candidate, planned))
     if let Some(p) = phase_on(r, conn) {
         if let Some(a) = attempt_of(p) {
             r.a = a
@@ -324,7 +325,7 @@ fn restart_with(take r: Rig, config: Settings) -> Rig waits {
 
 fn add(mut r: Rig, name: String, tenant: String) waits {
     let spec = NewGroup(name: string.from(name), tenant: string.from(tenant),
-        workdir: string.from(name), author: Trusted, listen: "127.0.0.1:0", front: None,
+        workdir: string.from(name), author: Trusted, listen: "127.0.0.1:0", fronts: list.new(),
         store: string.new(), memory: None, assembly: image(), activation: 1u64, args: list.new(),
         record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
@@ -683,8 +684,8 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
 // A group added for its genesis at activation 0, as `store.local` adds every group.
 fn add_genesis(mut r: Rig, name: String) waits {
     let spec = NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name),
-        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
-        assembly: image(), activation: 0u64, args: list.new(), record: None)
+        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
+        memory: None, assembly: image(), activation: 0u64, args: list.new(), record: None)
     let reqs = must(add_group(mut r.h, spec), "add_group")
     pump(mut r, take reqs)
 }
@@ -1353,13 +1354,13 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                     let mut name = string.from("bulk-")
                     string.push_uint(mut name, i, 10u32, 6u64, '0')
                     let g = GroupRow(tenant: "bulk", workdir: string.from(name), author: Trusted,
-                        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
-                        assembly: image(), activation: 1u64, retained: list.new(), recovery: None,
-                        store_id: None, store_claim: None, claim_attempt: list.new(),
-                        moved: list.new(), incarnation: 1000000u64 + i, retiring: None,
-                        args: list.new(), record: None, packages: list.new(), source: None,
-                        class: None, class_template: None, class_root_limit: 0u64,
-                        class_binding: list.new(), open_binding: None)
+                        listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
+                        memory: None, assembly: image(), activation: 1u64, retained: list.new(),
+                        recovery: None, store_id: None, store_claim: None,
+                        claim_attempt: list.new(), moved: list.new(), incarnation: 1000000u64 + i,
+                        retiring: None, args: list.new(), record: None, packages: list.new(),
+                        source: None, class: None, class_template: None, class_root_limit: 0u64,
+                        class_binding: list.new(), open_binding: None, desired: list.new())
                     st(store.put(mut tx, call_env.3.groups, name, g))?
                     let at: Option[u64] = if i < call_env.0 {
                         Some(T0 + 10u64)
@@ -1576,10 +1577,18 @@ fn released(r: Rig, a: launcher.Attempt) -> bool {
     false
 }
 
+fn fixture_policy(r: Rig, name: String) -> operator.Registration waits {
+    let g = option.unwrap(must(group_row(r.h, name), "read group policy"))
+    let mut spec = installed_policy(name, g)
+    spec.desired = b"test desired policy"
+    take spec
+}
+
 fn registration(name: String, store_dir: String) -> operator.Registration {
     operator.Registration(name: string.from(name), tenant: "t", workdir: string.from(name),
         trusted: true, listen: "127.0.0.1:0", store: string.from(store_dir), memory: None,
-        args: list.new(), record: None, front: None, packages: list.new(), classes: list.new())
+        args: list.new(), record: None, fronts: list.new(), packages: list.new(),
+        classes: list.new(), desired: b"test desired policy")
 }
 
 // Where in the rig's requests group `name` was first bound and first admitted, and whether

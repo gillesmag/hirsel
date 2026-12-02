@@ -12,7 +12,7 @@ from threading import Event
 from urllib.request import urlopen
 
 from fleet_deploy_delivery import (
-    address, assignment_key, controlling_host, descendants, enroll_host, place_host, group_spec, link_identity, pin_host,
+    address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
     process, serving, submit_fixture, until,
 )
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS
@@ -149,10 +149,10 @@ def run_case(hirsel, work, interrupt_close):
         for name, addr in addrs.items():
             cache = work / name / "live"
             cache.mkdir(parents=True)
-            spec = work / f"{name}.hcfg"
-            group_spec(spec, name, addr, cache, cache.parent)
+            spec = work / f"manifest-{name}"
+            binding = deploy_fixture(spec, name, addr, cache, cache.parent)
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                            "--context", str(pin), "--spec", str(spec), "--create", "--wait", "--json"], env=env)
+                            "--context", str(pin), *binding, "--wait", "--json"], env=env)
 
         def deploy(name, number):
             place_host(control, catalog, name, number)

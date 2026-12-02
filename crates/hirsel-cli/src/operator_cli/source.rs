@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 /// content"): the manifest goes in the Begin or Register, and each blob the host asks for
 /// by its SHA-256 follows as Data.
 pub(super) struct Source {
+    pub(super) roots: Vec<[u8; 32]>,
+    pub(super) manifest_digest: Option<[u8; 32]>,
     blobs: std::collections::HashMap<[u8; 32], Vec<u8>>,
 }
 
@@ -37,12 +39,37 @@ impl Source {
         walk(dir, "", &mut tree.files, &mut remaining, &mut room)?;
         tree.files.sort_by(|a, b| a.0.cmp(&b.0));
         let manifest = tree.manifest();
+        let manifest_path = if package == "." {
+            "hirsel.hcfg".to_owned()
+        } else {
+            format!("{package}/hirsel.hcfg")
+        };
+        let manifest_digest = tree
+            .files
+            .iter()
+            .find(|(path, _)| path == &manifest_path)
+            .map(|(_, bytes)| Sha256::digest(bytes).into());
+        let roots = match tree.files.iter().find(|(path, _)| path == "hirsel.lock") {
+            Some((_, bytes)) => hirsel_pkg::package_lock::pinned_roots(bytes)
+                .ok_or("source contains an invalid hirsel.lock")?
+                .into_iter()
+                .map(|(_, root, _)| root.0)
+                .collect(),
+            None => Vec::new(),
+        };
         let blobs = tree
             .files
             .into_iter()
             .map(|(_, bytes)| (Sha256::digest(&bytes).into(), bytes))
             .collect();
-        Ok((Self { blobs }, manifest))
+        Ok((
+            Self {
+                blobs,
+                roots,
+                manifest_digest,
+            },
+            manifest,
+        ))
     }
 
     /// The blobs a `Need` named, in its order, as one byte stream.
@@ -151,7 +178,7 @@ pub(super) fn submission(
     let (source, manifest) = Source::read(
         &dir,
         positional.unwrap_or("."),
-        lines,
+        Vec::new(),
         content_limit,
         manifest_limit,
     )?;

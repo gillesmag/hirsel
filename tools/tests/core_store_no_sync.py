@@ -29,7 +29,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'core/tools'))
-from operator_fixture import group_spec, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, pin_host, submit_fixture
 from loopback_peer import log_stray, owned_by
 
 SHIM = r"""
@@ -494,10 +494,10 @@ class StoreNoSync(unittest.TestCase):
             operator = state / "operator.sock"
             host_log = scratch / "host.log"
             env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(host_log))
-            spec = scratch / "group.hcfg"
+            spec = scratch / "deploy-package"
             pin = scratch / "host.toml"
-            group_spec(spec, "app", "127.0.0.1:0", scratch / "group-store", scratch)
-            command = [installed, "deploy", "--recipe", recipe, "--spec", spec, "--create", "--context", pin,
+            binding = deploy_fixture(spec, "app", "127.0.0.1:0", scratch / "group-store", scratch)
+            command = [installed, "deploy", "--recipe", recipe, *binding, "--context", pin,
                        "--code-store", code, "--json", "--wait"]
             with tempfile.TemporaryFile(mode="w+") as output, subprocess.Popen(
                 [installed, 'dev', 'launcher', '--control', str(state / 'launcher.sock'), '--operator-listen', str(state / 'operator.sock'), '--state', state, '--set', 'host.max_places=1'],

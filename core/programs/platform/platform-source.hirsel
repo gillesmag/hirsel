@@ -402,14 +402,25 @@ fn sweep_group_blobs(mut tx: store.Tx, t: Tables, name: String, incarnation: u64
 }
 
 // The manifest request d installs: its source's, or none for another input.
-fn installed_source(tx: store.Tx, t: Tables, d: Bytes) -> Result[Option[Bytes], Refused] {
+fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[(), Refused] {
     let Some(r) = st(store.fetch(tx, t.requests, d))? else {
-        return Ok(None)
+        g.source = None
+        return Ok(())
     }
-    match r.input {
-        SourceInput(b) => Ok(Some(clone(b))),
-        _ => Ok(None),
+    g.source = match r.input {
+        SourceInput(b) => Some(clone(b)),
+        _ => None,
     }
+    match operator.decode_ask(r.begin) {
+        Some(BeginAsk(_, _, _, _, _, spec, _)) => {
+            g.desired = clone(spec.desired)
+        },
+        Some(RegisterAsk(_, spec, _, _, _, _, _)) => {
+            g.desired = clone(spec.desired)
+        },
+        _ => (),
+    }
+    Ok(())
 }
 
 // Every blob key of group incarnation `incarnation`, for the laws.

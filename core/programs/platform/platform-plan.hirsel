@@ -1,3 +1,10 @@
+// A group registers until its first release is assembled: its catalog row exists and its
+// listener is bound, but it has no wake row, so nothing wakes it (launch.md "Registering a
+// group").
+fn registering(h: Host, name: String) -> bool waits {
+    is_none(wake_row(h, name))
+}
+
 // A name retains its last allocated incarnation after removal. Both ordinary
 // registration and restore adoption allocate in the same catalog transaction.
 fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] waits {
@@ -17,18 +24,29 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
             Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
             None => None,
         }
-        let trusted = match g.author {
-            Trusted => true,
-            Untrusted => false
-        }
-        let policy = operator.Registration(name: string.from(name), tenant: string.from(g.tenant),
-            workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
-            store: string.from(g.store), memory: g.memory, args: clone(g.args),
-            record: clone(g.record), front: clone(g.front), packages: clone(g.packages),
-            classes: list.new())
-        subject.policy_digest = digest_of(plan_bytes(policy))
+        subject.policy_digest = digest_of(plan_bytes(installed_policy(name, g)))
     }
     Ok(take subject)
+}
+
+fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
+    let trusted = match g.author {
+        Trusted => true,
+        Untrusted => false
+    }
+    operator.Registration(name: string.from(name), tenant: string.from(g.tenant),
+        workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
+        store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(g.record),
+        fronts: clone(g.fronts), packages: clone(g.packages), classes: list.new(),
+        desired: clone(g.desired))
+}
+
+// Classes have their own approval. A Begin can replace the desired revision only
+// when the existing host bindings will still implement its group policy.
+fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool {
+    let mut proposed = group_policy(spec)
+    proposed.desired = clone(g.desired)
+    plan_bytes(proposed) == plan_bytes(installed_policy(name, g))
 }
 
 // A registration's group policy: its Place classes are the class table's facts, not the
@@ -37,8 +55,8 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
     operator.Registration(name: string.from(spec.name), tenant: string.from(spec.tenant),
         workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
         store: string.from(spec.store), memory: spec.memory, args: clone(spec.args),
-        record: clone(spec.record), front: resolve_front(spec.front), packages: clone(
-        spec.packages), classes: list.new())
+        record: clone(spec.record), fronts: resolve_fronts(spec.fronts),
+        packages: clone(spec.packages), classes: list.new(), desired: clone(spec.desired))
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -84,11 +102,13 @@ fn stops_at_plan(row: RequestRow) -> bool {
 
 fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
     operator.DeployPlan {
-    let (subject, create): (operator.Precondition, Option[operator.Registration]) =
-        match option.unwrap(operator.decode_ask(row.begin)) {
-        RetireAsk(_, target, _) => (clone(target), None),
-        BeginAsk(_, target, _, _, _, _, _) => (clone(target), None),
-        RegisterAsk(_, spec, _, _, _, target, _) => (clone(target), Some(clone(spec))),
+    let (subject, create, desired): (operator.Precondition, Option[operator.Registration], Option[
+        Bytes]) = match option.unwrap(operator.decode_ask(row.begin)) {
+        RetireAsk(_, target, _) => (clone(target), None, None),
+        BeginAsk(_, target, _, _, _, spec, _) => (clone(target), None, Some(digest_of(
+            spec.desired))),
+        RegisterAsk(_, spec, _, _, _, target, _) => (clone(target), Some(clone(spec)), Some(
+            digest_of(spec.desired))),
         _ => fail("invalid stored deploy intent"),
     }
     let catalog = store.identity(h.db)
@@ -102,7 +122,7 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
     }
     operator.DeployPlan(domain: domain,
         authority: operator.CatalogStore(hi: catalog.hi, lo: catalog.lo), request: clone(d),
-        intent_digest: digest_of(row.begin), subject: take subject,
+        intent_digest: digest_of(row.begin), desired_digest: take desired, subject: take subject,
         incarnation: if row.group.incarnation == 0u64 {
         None
     } else {
@@ -445,7 +465,7 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
                 return Error(Exists)
             }
             check_front_registration(tx, call_env.5, call_env.3.name, call_env.3.listen,
-                call_env.3.front)?
+                call_env.3.fronts)?
             let mut u = usage_of(tx, call_env.5, call_env.3.tenant)?
             if let Some(q) = quota_of(tx, call_env.5, call_env.3.tenant)? {
                 if u.groups >= q.groups {
@@ -601,13 +621,13 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         Untrusted
     }
     GroupRow(tenant: string.from(spec.tenant), workdir: string.from(spec.workdir), author: author,
-        listen: string.from(spec.listen), front: resolve_front(spec.front),
+        listen: string.from(spec.listen), fronts: resolve_fronts(spec.fronts),
         store: string.from(spec.store), memory: spec.memory, assembly: list.new(), activation: 0u64,
         retained: list.new(), recovery: None, store_id: None, store_claim: None,
         claim_attempt: list.new(), moved: list.new(), incarnation: incarnation, retiring: None,
         args: clone(spec.args), record: clone(spec.record), packages: clone(spec.packages),
         source: None, class: None, class_template: None, class_root_limit: 0u64,
-        class_binding: list.new(), open_binding: None)
+        class_binding: list.new(), open_binding: None, desired: clone(spec.desired))
 }
 
 // A drop records its approval before retiring any child. The Hub's own deploy

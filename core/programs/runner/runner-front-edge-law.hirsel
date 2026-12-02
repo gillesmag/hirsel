@@ -165,10 +165,10 @@ fn run_edge_law_plain(take job: EdgeLawPlainJob) waits {
     serve_edge_plain(take l, e, h, limits, None, clock, tasks)
 }
 
-// Send `request` on a fresh plain connection: Some(key) when it must be handed to the group
-// under `key` as HTTP/1.1 with exactly the bytes sent, None when the authority must receive 421.
+type EdgeLawReply = Reach(Bytes) | RefusedWith(Bytes)
+
 fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], request: Bytes,
-    want: Option[Bytes]) -> bool waits {
+    want: EdgeLawReply) -> bool waits {
     let Ok(take socket) = host.connect(n, addr, Never) else {
         return false
     }
@@ -179,7 +179,7 @@ fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], requ
         return false
     }
     match want {
-        Some(key) => {
+        Reach(key) => {
             let Ok(take arrival) = channel.receive(arrivals) else {
                 return false
             }
@@ -188,14 +188,52 @@ fn edge_law_plain_case(n: Net, addr: Addr, arrivals: Receiver[EdgeArrival], requ
             }
             arrival.lease.binding.owner == key && prior == request
         },
-        None => {
+        RefusedWith(status) => {
             let reply = edge_law_read_all(mut reader, 4096u64, Never)
             match channel.try_receive(arrivals) {
                 Ok(_) => false,
-                Error(_) => edge_law_has(reply, b"HTTP/1.1 421 "),
+                Error(_) => edge_law_has(reply, status),
             }
         },
     }
+}
+
+@test
+fn edge_names_cover_each_front_of_one_owner() -> Result[(), u64] {
+    let catalog = store.StoreId(hi: 4u64, lo: 3u64)
+    let signal = EdgeFeedName(name: "media.example.org", challenge: TlsAlpn01)
+    let relay = EdgeFeedName(name: "turn.example.org", challenge: Dns01)
+    let http = EdgeFeedRow(group: "media", incarnation: 7u64, names: [clone(signal)],
+        forward: EdgeFeedHttp("media", edge_default_routes()))
+    let mut turn = EdgeFeedRow(group: "media", incarnation: 7u64, names: [clone(relay)],
+        forward: EdgeFeedTurn("127.0.0.1:0", 14400u32))
+    let pending = EdgeRoutesTable(catalog, position: 11u64, rows: [clone(http), clone(turn)])
+    let declarations = edge_names(pending)
+    let Some(routes) = decode_edge_routes(option.unwrap(encode_edge_routes(pending))) else {
+        return Error(1u64)
+    }
+    if list.len(routes) != 1u64 || list.len(declarations.groups) != 1u64 {
+        return Error(2u64)
+    }
+    let owner = declarations.groups[0u64]
+    if owner.group != "media" || owner.incarnation != 7u64 || list.len(owner.names) != 2u64 ||
+        owner.names[0u64].name != signal.name || owner.names[0u64].challenge != TlsAlpn01 ||
+        owner.names[1u64].name != relay.name || owner.names[1u64].challenge != Dns01 {
+        return Error(3u64)
+    }
+    turn.forward = EdgeFeedTurn("127.0.0.1:5349", 14400u32)
+    let active_table = EdgeRoutesTable(catalog, position: 11u64, rows: [take http, take turn])
+    let Some(live) = decode_edge_routes(option.unwrap(encode_edge_routes(active_table))) else {
+        return Error(4u64)
+    }
+    let next = edge_names(active_table)
+    if list.len(live) != 2u64 || next.catalog != declarations.catalog || next.position !=
+        declarations.position || list.len(next.groups) != 1u64 || list.len(
+        next.groups[0u64].names) != 2u64 || next.groups[0u64].names[1u64].name != relay.name ||
+        next.groups[0u64].names[1u64].challenge != Dns01 {
+        return Error(5u64)
+    }
+    Ok(())
 }
 
 // A valid Host owns the exchange. A Place path cannot supply a missing authority.
@@ -213,6 +251,10 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
     prefix.prefix = Some("/preview")
     let mut paths: List[EdgePolicy] = list.new()
     list.push(mut paths, take prefix)
+    let mut internal = edge_default_policy()
+    internal.prefix = Some("/internal")
+    internal.exposure = Private
+    list.push(mut paths, take internal)
     list.push(mut candidate_rows, EdgeFeedRow(group: "preview", incarnation: 1u64,
         names: clone(names), forward: EdgeFeedHttp("preview", take paths)))
     list.push(mut candidate_rows, EdgeFeedRow(group: "web", incarnation: 2u64, names: clone(names),
@@ -228,6 +270,8 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
         EdgePeer(cidrs: ["127.0.0.0/8", "127.0.0.1/33"], header: "x-real-ip"))
     let mut mixed_challenge = edge_default_policy()
     mixed_challenge.prefix = Some("/other")
+    let mut under_private = edge_default_policy()
+    under_private.prefix = Some("/internal/escape")
     let rejected: List[EdgeFeedRow] = [
         EdgeFeedRow(group: "ambiguous", incarnation: 3u64,
             names: [EdgeFeedName(name: "WEB.test", challenge: TlsAlpn01)],
@@ -241,6 +285,8 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
         EdgeFeedRow(group: "challenge", incarnation: 6u64,
             names: [EdgeFeedName(name: "web.test", challenge: Http01)],
             forward: EdgeFeedHttp("challenge", [take mixed_challenge])),
+        EdgeFeedRow(group: "escape", incarnation: 7u64, names: clone(names),
+            forward: EdgeFeedHttp("escape", [take under_private])),
     ]
     for extra in rejected {
         let mut invalid_rows: List[EdgeFeedRow] = clone(candidate_rows)
@@ -258,22 +304,34 @@ fn edge_plain_routes_by_host(r: Random, tasks: Tasks) -> Result[(), u64] waits {
         EdgeLawPlainJob(listener: take listener, edge: take e, handoff: take handoff, limits, clock,
         tasks), run_edge_law_plain)
     if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: web.test:80\r\n\r\n",
-        Some(clone(b"web"))) {
+        Reach(clone(b"web"))) {
         return Error(1u64)
     }
     if !edge_law_plain_case(n, addr, arrivals, b"GET /a HTTP/1.1\r\nHost: other.test\r\n\r\n",
-        None) {
+        RefusedWith(clone(b"HTTP/1.1 421 "))) {
         return Error(3u64)
     }
     if !edge_law_plain_case(n, addr, arrivals,
-        b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n", None) {
+        b"POST /place/abc/x HTTP/1.1\r\nHost: other.test\r\nContent-Length: 0\r\n\r\n",
+        RefusedWith(clone(b"HTTP/1.1 421 "))) {
         return Error(2u64)
     }
     if !edge_law_plain_case(n, addr, arrivals,
-        b"GET /preview/page HTTP/1.1\r\nHost: web.test\r\n\r\n", Some(clone(b"preview"))) ||
+        b"GET /preview/page HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"preview"))) ||
         !edge_law_plain_case(n, addr, arrivals,
-        b"GET /previewish HTTP/1.1\r\nHost: web.test\r\n\r\n", Some(clone(b"web"))) {
+        b"GET /previewish HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"web"))) {
         return Error(6u64)
+    }
+    for target in ["/internal", "/internal/config?token=1"] {
+        let request = "GET \(target) HTTP/1.1\r\nHost: web.test\r\n\r\n"
+        if !edge_law_plain_case(n, addr, arrivals, string.as_bytes(request),
+            RefusedWith(clone(b"HTTP/1.1 404 "))) {
+            return Error(7u64)
+        }
+    }
+    if !edge_law_plain_case(n, addr, arrivals,
+        b"GET /internalish HTTP/1.1\r\nHost: web.test\r\n\r\n", Reach(clone(b"web"))) {
+        return Error(8u64)
     }
     let _ = task.cancel_join(take server)
     let _ = task.cancel_join(take sim_driver)

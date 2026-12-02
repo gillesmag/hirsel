@@ -206,7 +206,29 @@ pub type EdgeRouteError: send =
     | EdgeInvalidPolicy
     | EdgeChallengeForIp(String)
 
-type EdgeHostClaim = HttpPaths(Map[Option[String], ()]) | StreamName
+type EdgeHostClaim = HttpPaths(Map[String, bool]) | StreamName
+
+fn edge_claim_conflict(paths: Map[String, bool], path: String, private: bool) -> bool {
+    if map.contains(paths, path) {
+        return true
+    }
+    for (prior, hidden) in paths {
+        if edge_route_shadows(prior, hidden, path, private) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn turn_bind_allowed(addr: Addr, lifetime: u32) -> bool {
+    if lifetime == 0u32 {
+        return false
+    }
+    match addr.ip {
+        V4(127u8, _, _, _) => true,
+        _ => addr.ip == std.net.LOCALHOST_V6,
+    }
+}
 
 /// Accumulates route identities for the catalog groups or feed rows a caller admits.
 pub opaque type EdgeRouteClaims {
@@ -229,19 +251,17 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
             if list.len(policies) == 0u64 {
                 return Error(EdgeInvalidPolicy)
             }
-            let mut keys: Map[Option[String], ()] = map.new()
+            let mut keys: Map[String, bool] = map.new()
             for policy in policies {
-                if let Some(prefix) = policy.prefix {
-                    let raw = string.as_bytes(prefix)
-                    if !canonical_edge_path(raw) || list.len(raw) > 1u64 && raw[list.len(raw) -
-                        1u64] == b'/' {
-                        return Error(EdgeInvalidPolicy)
-                    }
-                }
-                if map.contains(keys, policy.prefix) {
+                if !edge_prefix_valid(policy.prefix) {
                     return Error(EdgeInvalidPolicy)
                 }
-                map.insert(mut keys, clone(policy.prefix), ())
+                let path = edge_claim_path(policy.prefix)
+                let private = policy.exposure == Private
+                if edge_claim_conflict(keys, path, private) {
+                    return Error(EdgeInvalidPolicy)
+                }
+                map.insert(mut keys, take path, private)
             }
             HttpPaths(take keys)
         },
@@ -270,8 +290,8 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
             let (HttpPaths(old), HttpPaths(new)) = (view previous, view claim) else {
                 return Error(EdgeNameTaken(take lower))
             }
-            for (prefix, _) in new {
-                if map.contains(old, prefix) {
+            for (prefix, private) in new {
+                if edge_claim_conflict(old, prefix, private) {
                     return Error(EdgeNameTaken(take lower))
                 }
             }
@@ -283,8 +303,8 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
             Some((_, HttpPaths(take earlier))) => {
                 let mut paths = take earlier
                 if let HttpPaths(new) = view claim {
-                    for (prefix, _) in new {
-                        map.insert(mut paths, clone(prefix), ())
+                    for (prefix, private) in new {
+                        map.insert(mut paths, clone(prefix), private)
                     }
                 }
                 HttpPaths(take paths)
@@ -296,7 +316,7 @@ pub fn claim_edge_route(mut claims: EdgeRouteClaims, row: EdgeFeedRow) -> Result
     Ok(())
 }
 
-fn compile_edge_forward(forward: EdgeFeedForward) -> Result[EdgeForward, EdgeRouteError] {
+fn compile_edge_forward(forward: EdgeFeedForward) -> Result[Option[EdgeForward], EdgeRouteError] {
     match forward {
         EdgeFeedHttp(key, policies) => {
             let key_bytes = string.as_bytes(key)
@@ -310,22 +330,36 @@ fn compile_edge_forward(forward: EdgeFeedForward) -> Result[EdgeForward, EdgeRou
                 }
                 list.push(mut compiled, take p)
             }
-            Ok(EdgeHttp(clone(key_bytes), take compiled))
+            Ok(Some(EdgeHttp(clone(key_bytes), take compiled)))
         },
         EdgeFeedStream(listen, idle_ns) => {
-            let Some(addr) = edge_listener_addr(listen) else {
+            let Ok(addr) = std.net.parse_addr(listen) else {
                 return Error(EdgeInvalidListener(string.from(listen)))
             }
-            Ok(EdgeStream(addr, idle_ns))
+            edge_bound_stream(addr, listen, idle_ns)
         },
         EdgeFeedTurn(listen, lifetime_s) => {
-            let Some(addr) = edge_listener_addr(listen) else {
+            let Ok(addr) = std.net.parse_addr(listen) else {
+                return Error(EdgeInvalidListener(string.from(listen)))
+            }
+            if !turn_bind_allowed(addr, lifetime_s) {
                 return Error(EdgeInvalidListener(string.from(listen)))
             }
             let lifetime: u64 = int.widen(lifetime_s)
-            Ok(EdgeStream(addr, lifetime * 1000000000u64))
+            edge_bound_stream(addr, listen, lifetime * 1000000000u64)
         },
     }
+}
+
+fn edge_bound_stream(addr: Addr, listen: String, idle_ns: u64) -> Result[Option[EdgeForward],
+    EdgeRouteError] {
+    if !edge_bind_address(addr) {
+        return Error(EdgeInvalidListener(string.from(listen)))
+    }
+    if addr.port == 0u16 {
+        return Ok(None)
+    }
+    Ok(Some(EdgeStream(addr, idle_ns)))
 }
 
 /// Check the forwarding configuration of a row whose identity is checked by claim_edge_route.
@@ -341,8 +375,11 @@ fn compile_edge_routes(rows: List[EdgeFeedRow]) -> Option[List[EdgeRoute]] {
         if let Error(_) = claim_edge_route(mut claims, row) {
             return None
         }
-        let Ok(take forward) = compile_edge_forward(row.forward) else {
+        let Ok(take compiled) = compile_edge_forward(row.forward) else {
             return None
+        }
+        let Some(take forward) = take compiled else {
+            continue
         }
         let mut names: List[String] = list.with_capacity(list.len(row.names))
         for named in row.names {
@@ -370,10 +407,32 @@ pub fn decode_edge_routes(raw: Bytes) -> Option[List[EdgeRoute]] {
 }
 
 fn edge_names(table: EdgeRoutesTable) -> EdgeNames {
-    let mut groups: List[EdgeNameGroup] = list.with_capacity(list.len(table.rows))
+    let mut groups: List[EdgeNameGroup] = list.new()
+    let mut index: Map[(String, u64), u64] = map.new()
+    let mut seen: Map[(u64, String), ()] = map.new()
     for row in table.rows {
-        list.push(mut groups, EdgeNameGroup(group: clone(row.group), incarnation: row.incarnation,
-            names: clone(row.names)))
+        let id = (string.from(row.group), row.incarnation)
+        let prior: Option[u64] = match map.get(index, id) {
+            Some(existing) => Some(clone(existing)),
+            None => None,
+        }
+        let position = match prior {
+            Some(existing) => existing,
+            None => {
+                let added = list.len(groups)
+                map.insert(mut index, take id, added)
+                list.push(mut groups, EdgeNameGroup(group: clone(row.group),
+                    incarnation: row.incarnation, names: list.new()))
+                added
+            },
+        }
+        for name in row.names {
+            let key = (position, string.from(name.name))
+            if !map.contains(seen, key) {
+                map.insert(mut seen, take key, ())
+                list.push(mut groups[position].names, clone(name))
+            }
+        }
     }
     EdgeNames(catalog: table.catalog, position: table.position, groups: take groups)
 }

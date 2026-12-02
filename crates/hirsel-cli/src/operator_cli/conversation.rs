@@ -37,11 +37,13 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),
         "places":g.classes.iter().map(|c|json!({"param":c.param,"template":match &c.template{ClassTemplate::Fixed(r)=>Some(hex::encode(r)),ClassTemplate::Open(_)=>None},"open":match &c.template{ClassTemplate::Fixed(_)=>None,ClassTemplate::Open(o)=>Some(json!({"package_roots":o.package_roots.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),"templates":o.templates}))},"grants":c.grants,"children":c.children.to_string(),"memory_bytes":c.memory.map(|v|v.to_string()),"retire":super::preview::disposal_name(c.retire)})).collect::<Vec<_>>(),
-        "front":g.front.as_ref().map(|front| {
+        "fronts":g.fronts.iter().map(|front| {
             let names: Vec<_> = front.names.iter().map(|name| {
                 let challenge = match name.challenge.as_ref() {
                     Some(FrontChallenge::Http01) => "http-01",
-                    Some(FrontChallenge::TlsAlpn01) | None => "tls-alpn-01",
+                    Some(FrontChallenge::TlsAlpn01) => "tls-alpn-01",
+                    None if name.name.starts_with("*.") => "dns-01",
+                    None => "tls-alpn-01",
                     Some(FrontChallenge::Dns01) => "dns-01",
                 };
                 json!({"name": name.name, "challenge": challenge})
@@ -52,7 +54,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
                 Forward::Turn(_) => "turn",
             };
             json!({"names": names, "forward": forward})
-        }),
+        }).collect::<Vec<_>>(),
     }));
     let mut facts = super::decision_json(&p.facts);
     decimal_counters(&mut facts);
@@ -73,7 +75,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
     if p.entries.is_none() {
         facts["triggers"] = json!("uncomputed");
     }
-    json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(super::adopt::evidence),
+    json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"desired_digest":p.desired_digest.as_deref().map(hex::encode),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(super::adopt::evidence),
         "subject":{"name":p.subject.name,"generation":p.subject.generation.to_string(),"predecessor":p.subject.predecessor.map(|v|v.to_string()),"assembly":hex::encode(&p.subject.assembly),"store_id":p.subject.store_id.as_ref().map(|v|format!("{:016x}{:016x}",v.hi,v.lo)),"policy_digest":hex::encode(&p.subject.policy_digest)},
         "incarnation":p.incarnation.map(|i|i.to_string()),"create":create,"facts":facts,"entries":entries})
 }

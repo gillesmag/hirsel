@@ -447,7 +447,7 @@ pub type Event: codec + send =
     | Refused(Child, Refusal)
     | Ended(Child, End)
     | Arrived(Group)
-    | Bound(Group)
+    | Bound(Group, String)
     | BindFailed(Group, String)
     | Closed(Group)
     | Retired(Group)
@@ -810,12 +810,12 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             }
             push_event(mut out, Inventory(take states, take readable, take keys))
         },
-        Bind(take g, _) => {
+        Bind(take g, take address) => {
             if let None = find_listener(f, g) {
                 list.push(mut f.listeners, Listener(group: clone(g), selected: None,
                     readable: false, reported: false, retiring: false))
             }
-            push_event(mut out, Bound(take g))
+            push_event(mut out, Bound(take g, take address))
         },
         Close(take g) => {
             if let Some(i) = find_listener(f, g) {

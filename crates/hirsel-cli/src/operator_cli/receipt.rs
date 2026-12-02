@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Inputs {
     pub package: Option<String>,
     pub source: Option<PathBuf>,
@@ -20,8 +20,9 @@ pub(super) struct Inputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<u64>,
     pub code: Option<PathBuf>,
-    pub spec: Option<PathBuf>,
-    pub create: bool,
+    pub manifest: PathBuf,
+    pub member: Option<String>,
+    pub settings: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub(super) struct Receipt {

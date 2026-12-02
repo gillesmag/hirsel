@@ -32,7 +32,7 @@ from wire_process import in_docker_loopback, start_listening, stop_process
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/tools'))
-from operator_fixture import listening, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
 
 ANCHOR = 'nginx:1.31.4-alpine'
 CLIENT = '127.0.0.5'  # not the edge's address, so a direct dial is untrusted
@@ -548,23 +548,6 @@ def tcp_established_to_port(port):
     return False
 
 
-def write_front_group_spec(path, name, address, store_dir, workdir, front_hcfg):
-    items = [
-        f'name: {json.dumps(name)}',
-        'tenant: "operator"',
-        f'listen: {json.dumps(address)}',
-        f'store: {json.dumps(str(store_dir))}',
-        f'workdir: {json.dumps(str(workdir))}',
-        'trusted: true',
-        'grants: []',
-        'package_roots: []',
-        'args: []',
-        'places: []',
-        f'front: Some({front_hcfg})',
-    ]
-    path.write_text('host_v1.Group(' + ', '.join(items) + ')\n')
-
-
 def edge_feed_follows_catalog(hirsel, host_bin, work):
     """launch.md edge_feed_follows_catalog on production launcher + catalog host + ingress."""
     state = work / 'feed-state'
@@ -618,17 +601,17 @@ def edge_feed_follows_catalog(hirsel, host_bin, work):
         web2_port = free_loopback_port()
         stream_port = free_loopback_port()
         for name, port, front in [
-            ('web', web_port, 'Http([FrontName(name: "web.test", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
-            ('web2', web2_port, 'Http([FrontName(name: "web2.test", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])'),
-            ('stream', stream_port, 'Stream([FrontName(name: "stream.test", challenge: None)])'),
+            ('web', web_port, 'Http(["web.test"])'),
+            ('web2', web2_port, 'Http(["web2.test"])'),
+            ('stream', stream_port, 'Stream(["stream.test"])'),
         ]:
             gstore = work / f'g-{name}/live'
             gstore.mkdir(parents=True)
-            spec = work / f'g-{name}.hcfg'
-            write_front_group_spec(spec, name, f'127.0.0.1:{port}', gstore, gstore.parent, front)
+            spec = work / f'manifest-{name}'
+            binding = deploy_fixture(spec, name, f'127.0.0.1:{port}', gstore, gstore.parent, front=front)
             submit_fixture([
                 str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
-                '--context', str(pin), '--spec', str(spec), '--create', '--wait', '--json',
+                '--context', str(pin), *binding, '--wait', '--json',
             ], env=env)
 
         # Both Http names reach their groups' Places via 443 with no step on the ingress.

@@ -417,6 +417,7 @@ mod tests {
         }
         assert_eq!(store.as_os_str().len(), longest);
         let image = ImageRef {
+            root_limit: 65536,
             number: u64::MAX,
             identity: [0xff; 32],
         };

@@ -8,12 +8,14 @@ pub(super) struct Options {
     pub(super) server: PathBuf,
     pub(super) workdir: PathBuf,
     build: Vec<OsString>,
-    limit: bool,
+    pub(super) build_root: Option<u64>,
+    pub(super) release_memory: Option<u64>,
     net: bool,
     pub(super) arguments: Vec<String>,
     pub(super) store: Option<PathBuf>,
     pub(super) fresh: bool,
     pub(super) n_place: u64,
+    pub(super) desired_digest: Option<String>,
     pub(super) json: bool,
     pub(super) link: bool,
     pub(super) record: bool,
@@ -31,6 +33,7 @@ impl Options {
         use crate::launch_settings as settings;
         let mut settings = settings::Assignments::default();
         let mut timing_file = None;
+        let mut deploy_settings = Vec::new();
         for option in &invocation.options {
             match option {
                 Opt::SettingsFile(path) => {
@@ -41,11 +44,34 @@ impl Options {
                         hirsel_config_schema::host_v1::DevSession,
                     >(Path::new(path))?);
                 }
+                Opt::Setting(assignment)
+                    if manifest.deploy.is_some()
+                        && (assignment.starts_with("deploy.memory_bytes.")
+                            || assignment.starts_with("deploy.target=")) =>
+                {
+                    deploy_settings.push(assignment.clone());
+                }
                 Opt::Setting(assignment) => settings.insert(assignment)?,
                 _ => {}
             }
         }
+        let desired = if manifest.deploy.is_some() {
+            let path = server.join(hirsel_pkg::package_dir::MANIFEST);
+            let state = server.join(".hirsel-dev");
+            Some(crate::operator_cli::config::group(
+                &path,
+                None,
+                &state,
+                &deploy_settings,
+            )?)
+        } else {
+            None
+        };
         let mut options = Self {
+            release_memory: desired.as_ref().and_then(|plan| plan.registration.memory),
+            desired_digest: desired
+                .as_ref()
+                .map(|plan| hirsel_core_ids::hex::encode(&plan.desired_digest)),
             timing: DevTiming::resolve(
                 &mut settings,
                 timing_file.as_ref().and_then(|s| s.host.dev.as_ref()),
@@ -60,9 +86,19 @@ impl Options {
             workspace,
             sdk: Vec::new(),
             build: Vec::new(),
-            limit: false,
+            build_root: None,
             net: false,
-            arguments: invocation.arguments.clone(),
+            arguments: {
+                let mut args = invocation.arguments.clone();
+                if let Some(plan) = desired {
+                    for pair in plan.registration.args.chunks_exact(2) {
+                        if !args.windows(2).any(|existing| existing == pair) {
+                            args.extend_from_slice(pair);
+                        }
+                    }
+                }
+                args
+            },
             store: None,
             fresh: false,
             n_place: settings::PLACE_DEFAULT_BYTES,
@@ -98,6 +134,9 @@ impl Options {
                     options.record = true;
                     continue;
                 }
+                Opt::Grant(_) | Opt::Dir(_) if manifest.deploy.is_some() => {
+                    return Err("a deployed Place declares grants in Program".into());
+                }
                 Opt::Grant(value) => {
                     options.net |= value.starts_with("Net");
                     ("--grant", Some(value))
@@ -117,7 +156,7 @@ impl Options {
             .unwrap_or(settings::PLACE_DEFAULT_BYTES);
         let root = settings.number(settings::BUILD_ROOT)?;
         settings.finish()?;
-        options.limit = root.is_some();
+        options.build_root = root;
         if options.record {
             options.build.extend([
                 "--set".into(),
@@ -168,7 +207,7 @@ impl Options {
         }
         let mut build = vec!["--dir".into(), store.into()];
         build.extend(self.build.iter().cloned());
-        if !self.limit && !inputs.has_root {
+        if self.build_root.is_none() && inputs.root_limit.is_none() {
             use crate::launch_settings::{BUILD_ROOT, DEV_PLACE_ROOT};
             build.extend([
                 "--set".into(),

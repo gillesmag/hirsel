@@ -12,10 +12,13 @@ fn certs_child_keeps_its_store_across_ingress_restarts() {
         group: group.clone(),
         role: Role::Serving(5),
     };
-    assert_eq!(
-        rig.ask(Request::Bind(group.clone(), "127.0.0.1:0".into())),
-        [Event::Bound(group.clone())]
-    );
+    let bound = rig.ask(Request::Bind(group.clone(), "127.0.0.1:0".into()));
+    let [Event::Bound(owner, address)] = bound.as_slice() else {
+        panic!("group listener was not bound: {bound:?}");
+    };
+    assert_eq!(owner, &group);
+    let address: std::net::SocketAddr = address.parse().unwrap();
+    assert!(address.ip().is_loopback() && address.port() != 0);
     let ready = PlaceReady {
         version: 0,
         store_hi: 11,

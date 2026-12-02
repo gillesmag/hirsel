@@ -120,7 +120,8 @@ fn network(net: &mut net::NetGrant, rule: N) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
+/// Resolve the Program's typed grants using the package loader's binding rules.
+pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
     use hirsel_core_ir::release_recipe::GrantKind as Kind;
     let mut out = Grants::default();
     let mut net = net::NetGrant::default();

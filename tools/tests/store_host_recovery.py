@@ -12,7 +12,7 @@ import time
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
-from operator_fixture import group_spec, listening, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
 
 
@@ -54,10 +54,9 @@ def drill(hirsel, work, recipe, code):
         assert run("op", "get", plan["operation"]["id"], "--context", pin, "--json")["result"]["phase"] == "retired"
 
     def spec(name, addr, store):
-        path = work / (name + ".hcfg")
+        path = work / ("manifest-" + name)
         store.parent.mkdir(exist_ok=True)
-        group_spec(path, name, addr, store, store.parent)
-        return path
+        return deploy_fixture(path, name, addr, store, store.parent)
 
     def ready(addr):
         start = time.monotonic()
@@ -85,7 +84,7 @@ def drill(hirsel, work, recipe, code):
         registration = spec("original", old_addr, original)
         original.mkdir()
         installed = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                                    "--context", str(pin), "--spec", str(registration), "--create", "--wait", "--json"], env=env)
+                                    "--context", str(pin), *registration, "--wait", "--json"], env=env)
         image = ready(old_addr)
         write(old_addr, image, 1)
         run("store", "backup", original, work / "held", code=75)
@@ -102,7 +101,7 @@ def drill(hirsel, work, recipe, code):
         external = work / "receipt.json"
         saved_receipt = json.dumps(receipt)
         external.write_text(saved_receipt)
-        adopt = ["host", "adopt", "@" + str(external), "--context", pin, "--as", registration, "--plan", "--json"]
+        adopt = ["host", "adopt", "@" + str(external), "--context", pin, "--as", Path(registration[0]) / "hirsel.hcfg", *registration[1:], "--plan", "--json"]
         external.write_text(json.dumps(dict(receipt, result=dict(saved, child=saved["parent"]))))
         run(*adopt, code=2)
         external.write_text(saved_receipt)
@@ -149,7 +148,7 @@ def drill(hirsel, work, recipe, code):
                 bad["result"]["child"] = saved["parent"]
                 opts = []
             external.write_text(json.dumps(bad))
-            bad_plan = run("host", "adopt", "@" + str(external), "--as", bad_spec, "--context", pin,
+            bad_plan = run("host", "adopt", "@" + str(external), "--as", Path(bad_spec[0]) / "hirsel.hcfg", *bad_spec[1:], "--context", pin,
                            *opts, "--plan", "--json")
             denied = decide(bad_plan, host=True, code=1)
             assert denied["result"]["phase"] == "failed", denied

@@ -11,6 +11,7 @@ pkg_v1.Package(
         ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
     ],
     build: Some(Build(root_limit: Some(1610612736))),
+    deploy: Some(Deploy(memory_bytes: Some(3221225472), places: [])),
     program: Some(Program(
         exports: Some([("replay", Export(role: Replay, function: "replay"))]),
         grants: Some([

@@ -16,9 +16,12 @@ pub type EdgeField: codec + shareable + send {
     value: String,
 }
 
+pub type Exposure: key + codec + shareable + send = Public | Private
+
 /// A missing prefix selects the hostname's fallback. A prefix ends on a path segment boundary.
 pub type EdgePolicy: codec + shareable + send {
     prefix: Option[String],
+    exposure: Exposure,
     methods: List[String],
     allow_query: bool,
     trusted_peer: Option[EdgePeer],
@@ -28,4 +31,205 @@ pub type EdgePolicy: codec + shareable + send {
     body_timeout_ms: Option[u64],
     headers: List[EdgeField],
     strip_cookie: bool,
+}
+
+fn h2_is_hop_by_hop(lower_name: Bytes) -> bool noalloc {
+    lower_name == string.as_bytes("connection") || lower_name == string.as_bytes("keep-alive") ||
+        lower_name == string.as_bytes("proxy-connection") || lower_name == string.as_bytes(
+        "transfer-encoding") || lower_name == string.as_bytes("upgrade") || lower_name ==
+        string.as_bytes("te")
+}
+
+fn place_key_byte(b: u8) -> bool noalloc {
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' ||
+        b == b'.' || b == b'_' || b == b'~'
+}
+
+fn canonical_edge_path(path: Bytes) -> bool {
+    if list.len(path) == 0u64 || path[0u64] != b'/' {
+        return false
+    }
+    let mut at = 0u64
+    while at < list.len(path) {
+        let c = path[at]
+        if c == b'#' || c == b'?' || c == b'\\' || c <= 32u8 || c >= 127u8 {
+            return false
+        }
+        if c == b'%' {
+            let Ok((byte, end)) = std.uri.decode_next(path, at, list.len(path)) else {
+                return false
+            }
+            if byte == b'/' || byte == b'\\' || byte == b'%' || byte < 32u8 || byte == 127u8 ||
+                place_key_byte(byte) || path[at + 1u64] >= b'a' || path[at + 2u64] >= b'a' {
+                return false
+            }
+            at = end
+        } else {
+            at += 1u64
+        }
+    }
+    let mut segments: List[String] = list.new()
+    match std.router.request_segments(mut segments, path) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn edge_field_allowed(name: Bytes) -> bool {
+    if !std.http1.valid_field(name, b"") {
+        return false
+    }
+    for b in name {
+        if b >= b'A' && b <= b'Z' {
+            return false
+        }
+    }
+    !std.http_connection_fields.reserved_field(name) && !h2_is_hop_by_hop(name) && name !=
+        b"host" && name != b"expect" && name != b"upgrade" && name != b"trailer" && name !=
+        b"cookie" && name != b"authorization" && name != b"set-cookie" && name !=
+        b"content-encoding" && name != b"content-range" && name != b"retry-after"
+}
+
+type CompiledEdgePeer: shareable + send {
+    prefixes: List[std.net.Prefix],
+    header: String,
+}
+
+pub opaque type CompiledEdgePolicy: shareable + send {
+    prefix: Option[String],
+    exposure: Exposure,
+    methods: List[String],
+    allow_query: bool,
+    trusted_peer: Option[CompiledEdgePeer],
+    rate: Option[EdgeRate],
+    concurrent_max: Option[u64],
+    body_max: Option[u64],
+    body_timeout_ms: Option[u64],
+    headers: List[EdgeField],
+    strip_cookie: bool,
+}
+
+fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
+    for method in p.methods {
+        if !std.http1.valid_field(string.as_bytes(method), b"") {
+            return None
+        }
+    }
+    let peer = if let Some(trust) = p.trusted_peer {
+        if !edge_field_allowed(string.as_bytes(trust.header)) || list.len(trust.cidrs) == 0u64 {
+            return None
+        }
+        let mut prefixes: List[std.net.Prefix] = list.with_capacity(list.len(trust.cidrs))
+        for cidr in trust.cidrs {
+            let Some(net) = std.ingress_policy.parse_prefix(cidr) else {
+                return None
+            }
+            list.push(mut prefixes, net)
+        }
+        Some(CompiledEdgePeer(prefixes: take prefixes, header: clone(trust.header)))
+    } else {
+        None
+    }
+    if let Some(rate) = p.rate {
+        if rate.requests == 0u64 || rate.window_ms == 0u64 || rate.clients_max == 0u64 ||
+            rate.requests > 0xffffffffffffffffu64 - rate.burst || rate.window_ms >
+            0xffffffffffffffffu64 / 1000000u64 {
+            return None
+        }
+        if rate.burst + 1u64 > 0xffffffffffffffffu64 / (rate.window_ms * 1000000u64) {
+            return None
+        }
+    }
+    if p.concurrent_max == Some(0u64) || p.body_timeout_ms == Some(0u64) {
+        return None
+    }
+    let mut fields: Map[String, ()] = map.new()
+    for f in p.headers {
+        if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(
+            string.as_bytes(f.name), string.as_bytes(f.value)) || map.contains(fields, f.name) {
+            return None
+        }
+        map.insert(mut fields, clone(f.name), ())
+    }
+    Some(CompiledEdgePolicy(prefix: clone(p.prefix), exposure: p.exposure, methods: clone(
+        p.methods), allow_query: p.allow_query, trusted_peer: take peer, rate: clone(p.rate),
+        concurrent_max: p.concurrent_max, body_max: p.body_max, body_timeout_ms: p.body_timeout_ms,
+        headers: clone(p.headers), strip_cookie: p.strip_cookie))
+}
+
+fn is_compilable_policy(p: EdgePolicy) -> bool {
+    match compile_edge_policy(p) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn edge_prefix_valid(prefix: Option[String]) -> bool {
+    if let Some(path) = prefix {
+        let raw = string.as_bytes(path)
+        return canonical_edge_path(raw) && (list.len(raw) == 1u64 || raw[list.len(raw) - 1u64] !=
+            b'/')
+    }
+    true
+}
+
+fn edge_name_valid(name: String) -> bool {
+    let label = match string.strip_prefix(name, "*.") {
+        Some(suffix) => string.from(suffix),
+        None => string.from(name),
+    }
+    if let Ok(_) = std.net.parse_ip(label) {
+        return false
+    }
+    let raw = string.as_bytes(label)
+    if list.len(string.as_bytes(name)) > 253u64 {
+        return false
+    }
+    let mut width = 0u64
+    let mut last_hyphen = false
+    for b in raw {
+        if b == b'.' {
+            if width == 0u64 || last_hyphen {
+                return false
+            }
+            width = 0u64
+        } else {
+            let hyphen = b == b'-'
+            if width == 63u64 || (!(int.is_ascii_alpha(b) || int.is_ascii_digit(b)) && !(hyphen &&
+                width > 0u64)) {
+                return false
+            }
+            width += 1u64
+            last_hyphen = hyphen
+        }
+    }
+    width > 0u64 && !last_hyphen
+}
+
+fn edge_route_shadows(left: String, left_private: bool, right: String, right_private: bool) ->
+    bool {
+    if left_private == right_private {
+        return false
+    }
+    if left_private {
+        return edge_contains_path(left, right)
+    }
+    edge_contains_path(right, left)
+}
+
+fn edge_contains_path(parent: String, child: String) -> bool {
+    if parent == "/" {
+        return true
+    }
+    let Some(suffix) = string.strip_prefix(child, parent) else {
+        return false
+    }
+    suffix == "" || std.string.starts_with(suffix, "/")
+}
+
+fn edge_claim_path(prefix: Option[String]) -> String {
+    match prefix {
+        Some(path) => string.from(path),
+        None => "/",
+    }
 }

@@ -4,7 +4,11 @@
 
 /// Each built-in module, its roots and whether it joins `grants.hirsel`.
 pub const MODULES: &[(&str, &[&str], bool)] = &[
-    ("pkg_v1", &["Package", "Workspace", "VectorTests"], true),
+    (
+        "pkg_v1",
+        &["Package", "Workspace", "Stack", "VectorTests"],
+        true,
+    ),
     ("registry", &["Settings"], false),
     ("user_v1", &["Config"], true),
     (
@@ -12,7 +16,6 @@ pub const MODULES: &[(&str, &[&str], bool)] = &[
         &[
             "Host",
             "FleetDnsSteering",
-            "Group",
             "Decision",
             "Network",
             "DevSession",
@@ -42,6 +45,8 @@ pub fn parts(module: &str, with_grants: bool) -> Vec<String> {
     }];
     if module == "host_v1" {
         parts.push("../../../core/programs/platform/host-settings.hirsel".into());
+    }
+    if module == "pkg_v1" {
         parts.push("../../../core/programs/runner/edge-policy-schema.hirsel".into());
     }
     if with_grants {

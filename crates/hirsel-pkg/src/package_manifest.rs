@@ -203,46 +203,8 @@ pub struct Manifest {
 }
 
 /// Settings declared by the selected package, outside its content identity.
-#[derive(Clone, Default)]
-pub struct ManifestLaunch {
-    pub root_limit: Option<u64>,
-    pub n_place: Option<u64>,
-    pub recording: Option<bool>,
-    pub workers: Option<u32>,
-    /// The declared Wasm32 compute profile. Compute admission checks its extents.
-    pub compute: Option<cfg::Compute>,
-}
-
-impl ManifestLaunch {
-    fn read(
-        build: Option<cfg::Build>,
-        place: Option<cfg::Place>,
-        compute: Option<cfg::Compute>,
-    ) -> Result<Self, String> {
-        use hirsel_config_schema::launch::{BUILD_ROOT, BUILD_WORKERS, PLACE_BYTES};
-        let root_limit = build
-            .as_ref()
-            .and_then(|b| b.root_limit)
-            .map(|value| BUILD_ROOT.check(value))
-            .transpose()?;
-        let workers = build
-            .as_ref()
-            .and_then(|b| b.workers)
-            .map(|value| BUILD_WORKERS.check(u64::from(value)).map(|v| v as u32))
-            .transpose()?;
-        let n_place = place
-            .and_then(|p| p.n_place)
-            .map(|value| PLACE_BYTES.check(value))
-            .transpose()?;
-        Ok(Self {
-            root_limit,
-            n_place,
-            recording: build.and_then(|b| b.recording),
-            workers,
-            compute,
-        })
-    }
-}
+mod launch;
+pub use launch::ManifestLaunch;
 
 /// Decode a package manifest, a `pkg_v1.Package` or `pkg_v1.Workspace` root,
 /// with its validation rules; `is_workspace` reports which root it is. Every
@@ -433,7 +395,12 @@ impl Manifest {
         };
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true)?;
-        let launch = ManifestLaunch::read(package.build, package.place, package.compute)?;
+        let launch = ManifestLaunch::read(
+            package.deploy,
+            package.build,
+            package.place,
+            package.compute,
+        )?;
         let program = package.program;
         let module = program
             .as_ref()

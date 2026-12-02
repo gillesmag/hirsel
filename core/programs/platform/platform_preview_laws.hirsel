@@ -586,8 +586,10 @@ fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits
     r.conns += 1u64
     let conn = r.conns
     let target = original_subject(r, d, spec.name)
+    let mut candidate = fixture_policy(r, spec.name)
+    candidate.classes = clone(spec.classes)
     send(mut r, conn, BeginAsk(clone(d), take target, ungated(AttestedInput(image_two(),
-        b"recipe")), list.new(), list.new(), take spec, false))
+        b"recipe")), list.new(), list.new(), take candidate, false))
     conn
 }
 

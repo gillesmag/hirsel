@@ -36,6 +36,10 @@ LARGE_FILE_ALLOWLIST = {
     'core/std/tests/vectors/float/transcendental.txt',  # Float transcendental oracle vectors.
     'core/std/tests/vectors/sha512/SHA384LongMsg.rsp',  # NIST SHA-384 CAVP vector.
     'core/std/tests/vectors/sha512/SHA512LongMsg.rsp',  # NIST SHA-512 CAVP vector.
+    # Generated HCFG witnesses carry the checked deployment and edge-policy rule images.
+    'crates/hirsel-config-schema/rules/pkg_v1.Package.witness',
+    'crates/hirsel-config-schema/rules/pkg_v1.Stack.witness',
+    'crates/hirsel-config-schema/rules/pkg_v1.Workspace.witness',
     'crates/hirsel-core-rt/src/units_ledger_law.trace',  # Runtime units ledger law trace fixture.
     'editors/tree-sitter-hirsel/data/src/parser.c',  # Generated tree-sitter data grammar parser.
     'editors/tree-sitter-hirsel/src/parser.c',  # Generated tree-sitter Hirsel grammar parser.

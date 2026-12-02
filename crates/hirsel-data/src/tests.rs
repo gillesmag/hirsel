@@ -88,18 +88,15 @@ fn checked_data_laws() {
 fn host_and_guest_structure_preserve_values_and_error_spans() {
     let grants = include_str!("../../hirsel-config-schema/schemas/grants.hirsel");
     let package = include_str!("../../hirsel-config-schema/schemas/pkg_v1.hirsel");
-    let host = include_str!("../../hirsel-config-schema/schemas/host_v1.hirsel");
-    let package = format!("{package}\n{grants}");
     let policy = include_str!("../../../core/programs/runner/edge-policy-schema.hirsel");
-    let settings = include_str!("../../../core/programs/platform/host-settings.hirsel");
-    let host = format!("{host}\n{settings}\n{policy}\n{grants}");
+    let package = format!("{package}\n{policy}\n{grants}");
     let user = include_str!("../../hirsel-config-schema/schemas/user_v1.hirsel");
     let user = format!("{user}\n{grants}");
     let schemas = [
         ("pkg_v1", "Package", package.as_str()),
         ("pkg_v1", "Workspace", package.as_str()),
         ("user_v1", "Config", user.as_str()),
-        ("host_v1", "Group", host.as_str()),
+        ("pkg_v1", "Stack", package.as_str()),
         (
             "orders_v1",
             "Site",
@@ -115,7 +112,7 @@ fn host_and_guest_structure_preserve_values_and_error_spans() {
         include_bytes!("../../hirsel-config-schema/fixtures/app/hirsel.hcfg"),
         include_bytes!("../../hirsel-config-schema/fixtures/hirsel.hcfg"),
         include_bytes!("../../hirsel-config-schema/fixtures/config.hcfg"),
-        include_bytes!("../../hirsel-config-schema/fixtures/group.hcfg"),
+        include_bytes!("../../hirsel-config-schema/fixtures/stack.hcfg"),
         include_bytes!("../../hirsel-config-schema/fixtures/site.hcfg"),
     ];
     for (i, doc) in docs.into_iter().enumerate() {

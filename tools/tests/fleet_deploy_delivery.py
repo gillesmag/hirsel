@@ -35,7 +35,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as xml
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
-from operator_fixture import group_spec, listening, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, listening, pin_host, submit_fixture
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS, etag
 from tools.tests._support.harness import free_address as address, run_openssl as openssl
 
@@ -369,13 +369,13 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True):
         def register(name, listen, words=()):
             store = work / name / "live"
             store.mkdir(parents=True)
-            registration = work / f"{name}.hcfg"
-            group_spec(registration, name, listen, store, store.parent)
+            registration = work / f"manifest-{name}"
+            binding = deploy_fixture(registration, name, listen, store, store.parent)
             if objects is not None:
                 (store.parent / "proof").mkdir()
-                registration.write_text(registration.read_text().replace("args: []", f"args: {json.dumps(words)}"))
+                binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                            "--context", str(pin), "--spec", str(registration), "--create", "--wait",
+                            "--context", str(pin), *binding, "--wait",
                             "--json"], env=env)
 
         if objects is not None:

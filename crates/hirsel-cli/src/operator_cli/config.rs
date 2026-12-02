@@ -6,7 +6,7 @@ use crate::operator::{
 };
 use hirsel_config_schema::{
     Config,
-    host_v1::{self as h, Grant as G, NetRule as N},
+    pkg_v1::{self as h, Grant as G, NetRule as N},
 };
 use hirsel_core_ids::hex;
 use std::io::Read;
@@ -127,134 +127,491 @@ fn lines(grants: Vec<G>) -> Vec<String> {
     lines
 }
 
-pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure> {
-    let g: h::Group = decode(std::fs::File::open(path).map_err(Failure::io)?)?;
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let absolute = |s: String| -> Result<String, Error> {
-        let p: PathBuf = std::path::absolute(parent.join(s))?;
-        Ok(p.into_os_string()
-            .into_string()
-            .map_err(|_| "path must be UTF-8")?)
-    };
-    let make = || -> Result<_, Error> {
-        let record = match (g.tape, g.recording_policy) {
-            (None, None) => None,
-            (Some(tape), Some(policy)) => Some(Record {
-                dir: absolute(tape.dir)?,
-                retention_s: crate::launch_settings::RETENTION.check(policy.retention_days)?
-                    * 86_400,
-            }),
-            _ => return Err(
-                "a tape destination and host.recording.retention_days must be supplied together"
-                    .into(),
-            ),
-        };
-        let names = |names: Vec<h::FrontName>| {
-            names
-                .into_iter()
-                .map(|name| FrontName {
-                    name: name.name,
-                    challenge: name.challenge.map(|challenge| match challenge {
-                        h::FrontChallenge::Http01 => FrontChallenge::Http01,
-                        h::FrontChallenge::TlsAlpn01 => FrontChallenge::TlsAlpn01,
-                        h::FrontChallenge::Dns01 => FrontChallenge::Dns01,
-                    }),
-                })
-                .collect()
-        };
-        let front = g.front.map(|f| match f {
-            h::Front::Http(declared, routes) => Front {
-                names: names(declared),
-                forward: Forward::Http(routes),
-            },
-            h::Front::Stream(declared) => Front {
-                names: names(declared),
-                forward: Forward::Stream,
-            },
-            h::Front::Turn(declared, lifetime_max_s) => Front {
-                names: names(declared),
-                forward: Forward::Turn(lifetime_max_s),
-            },
-        });
-        let root = |v: &String| {
-            hirsel_pkg::package_content::Root::parse(v)
+pub(crate) struct GroupPlan {
+    pub registration: Registration,
+    pub desired_digest: [u8; 32],
+    pub approvals: Vec<String>,
+    pub sealed: Vec<(String, String)>,
+    pub dependencies: Vec<crate::operator::StackDependency>,
+    pub job: bool,
+    pub recipe: Option<String>,
+    pub manifest_digest: [u8; 32],
+}
+
+fn pins(package: &h::Package) -> Result<Vec<[u8; 32]>, Error> {
+    let explicit = package.dependencies.iter().filter_map(|(_, d)| match d {
+        h::Dependency::Published { root, .. } => Some(root),
+        _ => None,
+    });
+    let selected = package
+        .selections
+        .iter()
+        .flatten()
+        .map(|(_, selection)| &selection.root);
+    explicit
+        .chain(selected)
+        .map(|s| {
+            hirsel_pkg::package_content::Root::parse(s)
                 .map(|r| r.0)
-                .ok_or("invalid package root")
+                .ok_or_else(|| "invalid pinned package root".into())
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map(|roots| roots.into_iter().collect())
+}
+
+fn group_name<'a>(id: &'a str, row: &serde_json::Value) -> &'a str {
+    if row["recipe"].is_null() {
+        id.rsplit('/').next().unwrap_or(id)
+    } else {
+        id
+    }
+}
+
+pub(super) struct Declaration {
+    desired: hirsel_config_schema::deployment::DesiredPlan,
+    settings: hirsel_config_schema::launch::Assignments,
+    trusted: bool,
+    challenges: std::collections::BTreeMap<String, FrontChallenge>,
+    pub stack_name: Option<String>,
+    pub previous: Option<Vec<u8>>,
+    manifest_digest: [u8; 32],
+}
+
+pub(crate) fn group(
+    path: &Path,
+    selected: Option<&str>,
+    state: &Path,
+    assignments: &[String],
+) -> Result<GroupPlan, Failure> {
+    let declaration = Declaration::read(path, assignments)?;
+    let names = declaration.members();
+    let name = match (selected, names.as_slice()) {
+        (Some(name), _) => name,
+        (None, [only]) => only,
+        _ => return Err(Failure::input("group", "select a single root of the stack")),
+    };
+    declaration
+        .group(name, state)
+        .map_err(|why| Failure::input("manifest", why))
+}
+
+impl Declaration {
+    pub fn read(path: &Path, assignments: &[String]) -> Result<Self, Failure> {
+        Self::parse(path, assignments).map_err(|why| Failure::input("manifest", why))
+    }
+
+    fn parse(path: &Path, assignments: &[String]) -> Result<Self, Error> {
+        use hirsel_config_schema::{deployment, launch::Assignments};
+        hirsel_core_eval::validate::install();
+        let bytes = hirsel_config_schema::read_bounded(std::fs::File::open(path)?)?;
+        let mut settings = Assignments::default();
+        for assignment in assignments {
+            settings.insert(assignment)?;
+        }
+        let mut portable = deployment::Settings {
+            target: settings.take("deploy.target"),
+            ..Default::default()
         };
-        let packages = g
-            .package_roots
-            .iter()
-            .map(root)
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut classes: Vec<ClassLine> = Vec::new();
-        for class in g.places {
-            let (param, template, grants, children, memory, retire) = match class {
-                h::PlaceClass::Class {
-                    param,
-                    template,
-                    grants,
-                    children,
-                    memory_bytes,
-                    retire,
-                } => {
-                    let template = hex::decode(&template)
-                        .and_then(|v| <[u8; 32]>::try_from(v).ok())
-                        .ok_or("a Place class template is a recipe hash of 64 hex digits")?;
-                    let template = ClassTemplate::Fixed(template);
-                    (param, template, grants, children, memory_bytes, retire)
-                }
-                h::PlaceClass::Open {
-                    param,
-                    package_roots,
-                    grants,
-                    children,
-                    templates,
-                    memory_bytes,
-                    retire,
-                } => {
-                    let package_roots = package_roots
-                        .iter()
-                        .map(root)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let template = ClassTemplate::Open(OpenLine {
-                        package_roots,
-                        templates,
-                    });
-                    (param, template, grants, children, memory_bytes, retire)
+        for assignment in assignments {
+            let (key, _) = assignment.split_once('=').expect("checked assignment");
+            if let Some(name) = key.strip_prefix("deploy.memory_bytes.") {
+                let value = settings.take(key).expect("unique assignment");
+                portable.memory_bytes.insert(name.into(), value.parse()?);
+            }
+        }
+        let trusted = settings
+            .take("deploy.trusted")
+            .map(|v| v.parse::<bool>())
+            .transpose()?
+            .unwrap_or(false);
+        let desired = deployment::lower(&bytes, &portable)?;
+        for (member, row) in &desired.rows {
+            if row["target"]
+                .as_str()
+                .is_some_and(|t| t != hirsel_core_driver::host::HOST_TARGET.triple())
+            {
+                return Err(
+                    format!("{member}: target is incompatible with the selected host").into(),
+                );
+            }
+            let package = h::Package::from_value(&row["package"]).expect("checked package");
+            let grants = package
+                .program
+                .expect("checked Program")
+                .grants
+                .unwrap_or_default();
+            let deploy = package.deploy.expect("checked Deploy");
+            if row["role"] == "Template"
+                && (deploy.serve.is_some()
+                    || deploy.keep.is_some()
+                    || deploy.spread.is_some()
+                    || !deploy.places.is_empty()
+                    || deploy.jobs.is_some()
+                    || deploy.readiness.is_some()
+                    || deploy.edge_policy.is_some()
+                    || deploy.memory_bytes.is_some())
+            {
+                return Err(format!(
+                    "{member}: class resources belong in the parent's class declaration"
+                )
+                .into());
+            }
+            hirsel_pkg::package_dir::grants::decode(grants)
+                .map_err(|why| format!("{member}: {why}"))?;
+        }
+        let mut challenges = std::collections::BTreeMap::new();
+        for assignment in assignments {
+            let (key, _) = assignment.split_once('=').expect("checked assignment");
+            let Some(name) = key.strip_prefix("deploy.challenge.") else {
+                continue;
+            };
+            let value = settings.take(key).expect("unique assignment");
+            let challenge = match value.as_str() {
+                "dns-01" => FrontChallenge::Dns01,
+                "http-01" if !name.starts_with("*.") => FrontChallenge::Http01,
+                "tls-alpn-01" if !name.starts_with("*.") => FrontChallenge::TlsAlpn01,
+                _ => {
+                    return Err(
+                        format!("{name}: invalid certificate challenge for this name").into(),
+                    );
                 }
             };
-            if classes.iter().any(|c| c.param == param) {
-                return Err(format!("two Place classes bind parameter `{param}`").into());
+            let served = desired.rows.values().any(|row| {
+                let package = h::Package::from_value(&row["package"]).expect("checked package");
+                package
+                    .deploy
+                    .and_then(|d| d.serve)
+                    .into_iter()
+                    .flatten()
+                    .any(|front| {
+                        let names = match front {
+                            h::Serve::Http(names)
+                            | h::Serve::Stream(names)
+                            | h::Serve::Turn(names, _) => names,
+                        };
+                        names.iter().any(|served| served == name)
+                    })
+            });
+            if !served {
+                return Err(
+                    format!("{name}: certificate challenge names an undeclared listener").into(),
+                );
             }
+            challenges.insert(name.to_owned(), challenge);
+        }
+        let mut stack_name = None;
+        let mut previous = None;
+        if desired.rows.values().any(|row| row["recipe"].is_string()) {
+            stack_name = settings.take("deploy.stack.name");
+            previous = settings
+                .take("deploy.stack.previous")
+                .map(|raw| {
+                    hex::decode(&raw)
+                        .filter(|b| b.len() == 32)
+                        .ok_or("invalid previous stack revision digest")
+                })
+                .transpose()?;
+        }
+        Ok(Self {
+            desired,
+            settings,
+            trusted,
+            challenges,
+            stack_name,
+            previous,
+            manifest_digest: <sha2::Sha256 as sha2::Digest>::digest(&bytes).into(),
+        })
+    }
+
+    pub fn is_stack(&self) -> bool {
+        self.desired
+            .rows
+            .values()
+            .any(|row| row["recipe"].is_string())
+    }
+
+    pub fn members(&self) -> Vec<&str> {
+        self.desired
+            .rows
+            .iter()
+            .filter(|(_, row)| row["role"] != "Template")
+            .map(|(id, row)| group_name(id, row))
+            .collect()
+    }
+
+    pub fn group(&self, selected: &str, state: &Path) -> Result<GroupPlan, Error> {
+        let desired = &self.desired;
+        let (id, row) = desired
+            .rows
+            .iter()
+            .find(|(id, row)| row["role"] != "Template" && selected == group_name(id, row))
+            .ok_or("selected group is absent from the deployment")?;
+        let mut settings = self.settings.clone();
+        let name = group_name(id, row);
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
+        {
+            return Err("invalid group name".into());
+        }
+        let package = h::Package::from_value(&row["package"]).expect("checked package");
+        let packages = pins(&package)?;
+        let deploy = package.deploy.expect("checked Deploy");
+        let program = package.program.expect("checked Program");
+        let grants = program.grants.unwrap_or_default();
+        let sealed = grants
+            .iter()
+            .filter_map(|g| match g {
+                G::Secret {
+                    source: h::Binding::Sealed(name),
+                    policy,
+                    ..
+                } => Some((format!("sealed:{name}"), policy.clone())),
+                _ => None,
+            })
+            .collect();
+        let approvals = lines(grants)
+            .into_iter()
+            .filter(|s| s.starts_with("Foreign=") || s.starts_with("Exec="))
+            .collect();
+        let recipe = row["recipe"].as_str().map(str::to_owned);
+        let mut classes = Vec::new();
+        for class in deploy.places {
+            let (param, template, grants, children, memory, retire) = match class {
+                h::DeployClass::Class {
+                    param,
+                    template,
+                    children,
+                    memory_bytes,
+                    retire,
+                } => {
+                    let child = &desired.rows[template.as_ref().unwrap_or(&param)];
+                    let digest = child["recipe"]
+                        .as_str()
+                        .and_then(hex::decode)
+                        .and_then(|b| b.try_into().ok())
+                        .ok_or("invalid class template recipe")?;
+                    let package =
+                        h::Package::from_value(&child["package"]).expect("checked template");
+                    let grants = lines(
+                        package
+                            .program
+                            .expect("checked Program")
+                            .grants
+                            .unwrap_or_default(),
+                    );
+                    (
+                        param,
+                        ClassTemplate::Fixed(digest),
+                        grants,
+                        children,
+                        memory_bytes,
+                        retire,
+                    )
+                }
+                h::DeployClass::Open {
+                    param,
+                    template,
+                    children,
+                    memory_bytes,
+                    retire,
+                    templates,
+                } => {
+                    let child = &desired.rows[template.as_ref().unwrap_or(&param)];
+                    let package =
+                        h::Package::from_value(&child["package"]).expect("checked template");
+                    let package_roots = pins(&package)?;
+                    let grants = lines(
+                        package
+                            .program
+                            .expect("checked Program")
+                            .grants
+                            .unwrap_or_default(),
+                    );
+                    (
+                        param,
+                        ClassTemplate::Open(OpenLine {
+                            package_roots,
+                            templates,
+                        }),
+                        grants,
+                        children,
+                        memory_bytes,
+                        retire,
+                    )
+                }
+            };
             classes.push(ClassLine {
                 param,
                 template,
-                grants: lines(grants),
+                grants,
                 children,
                 memory,
                 retire: match retire {
-                    h::Retire::Keep => Disposal::Keep,
-                    h::Retire::Delete => Disposal::Delete,
+                    h::Disposition::Keep => Disposal::Keep,
+                    h::Disposition::Delete => Disposal::Delete,
                 },
             });
         }
-        Ok((
-            Registration {
-                name: g.name,
-                tenant: g.tenant,
-                workdir: absolute(g.workdir)?,
-                trusted: g.trusted,
-                listen: g.listen,
-                store: absolute(g.store)?,
-                memory: g.memory_bytes,
-                args: g.args,
-                record,
-                front,
+        if deploy.keep.as_ref().and_then(|k| k.pitr_days).is_some() || deploy.spread.is_some() {
+            return Err(
+                "the host cannot apply the declared PITR retention or region spread".into(),
+            );
+        }
+        let group_dir = state.join("groups").join(name);
+        let workdir = settings
+            .take("deploy.workdir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| group_dir.clone());
+        let store = settings
+            .take("deploy.store")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| workdir.join("live"));
+        if !workdir.is_absolute() || !store.is_absolute() {
+            return Err("host binding paths must be absolute".into());
+        }
+        let listen = settings
+            .take("deploy.listen")
+            .unwrap_or_else(|| "127.0.0.1:0".into())
+            .parse::<std::net::SocketAddr>()?;
+        let front_name = |name: String| FrontName {
+            challenge: self.challenges.get(&name).cloned(),
+            name,
+        };
+        let mut fronts = Vec::new();
+        let routes = deploy.edge_policy.unwrap_or_default();
+        let mut args = Vec::new();
+        for serve in deploy.serve.into_iter().flatten() {
+            match serve {
+                h::Serve::Http(names) => {
+                    for name in names {
+                        let mut policies: Vec<_> = routes
+                            .iter()
+                            .filter(|r| r.hostname == name)
+                            .map(|r| r.policy.clone())
+                            .collect();
+                        if policies.is_empty() {
+                            policies.push(default_route(if routes.is_empty() {
+                                h::Exposure::Public
+                            } else {
+                                h::Exposure::Private
+                            }));
+                        }
+                        for policy in &mut policies {
+                            if policy.prefix.as_deref() == Some("/") {
+                                policy.prefix = None;
+                            }
+                        }
+                        policies.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+                        args.extend(["--origin".into(), format!("https://{name}")]);
+                        fronts.push(Front {
+                            names: vec![front_name(name)],
+                            forward: Forward::Http(policies),
+                        });
+                    }
+                }
+                h::Serve::Stream(names) => fronts.push(Front {
+                    names: names.into_iter().map(&front_name).collect(),
+                    forward: Forward::Stream,
+                }),
+                h::Serve::Turn(names, max) => {
+                    if !listen.ip().is_loopback() {
+                        return Err("TURN requires a loopback listener for PROXY v2".into());
+                    }
+                    fronts.push(Front {
+                        names: names.into_iter().map(&front_name).collect(),
+                        forward: Forward::Turn(max),
+                    });
+                }
+            }
+        }
+        if !fronts.is_empty() && listen.ip().is_unspecified() {
+            return Err("serving a front requires a reachable deploy.listen binding".into());
+        }
+        args.extend(["--origin".into(), "{origin}".into()]);
+        if let Some(raw) = settings.take("deploy.arguments") {
+            args.extend(serde_json::from_str::<Vec<String>>(&raw)?);
+        }
+        let tape_dir = settings
+            .take("deploy.recordings")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| group_dir.join("recordings"));
+        let record = deploy
+            .keep
+            .and_then(|k| k.recordings_days)
+            .map(|days| Record {
+                dir: tape_dir.to_string_lossy().into_owned(),
+                retention_s: u64::from(days) * 86400,
+            });
+        settings.finish()?;
+        use crate::operator::{StackCondition, StackDependency};
+        let mut dependencies = Vec::new();
+        for condition in deploy.readiness.into_iter().flatten() {
+            let (group, condition, optional) = match condition {
+                h::Readiness::Started(n) => (n, StackCondition::StackStarted, false),
+                h::Readiness::Healthy(n) => (n, StackCondition::StackHealthy, false),
+                h::Readiness::Optional(n) => (n, StackCondition::StackStarted, true),
+                h::Readiness::CompletedJob(n) => (n, StackCondition::StackCompletedJob, false),
+            };
+            dependencies.push(StackDependency {
+                group,
+                condition,
+                optional,
+            });
+        }
+        dependencies.extend(
+            deploy
+                .jobs
+                .into_iter()
+                .flatten()
+                .map(|group| StackDependency {
+                    group,
+                    condition: StackCondition::StackCompletedJob,
+                    optional: false,
+                }),
+        );
+        Ok(GroupPlan {
+            dependencies,
+            job: row["role"] == "Job",
+            registration: Registration {
+                desired: desired.canonical.clone(),
+                name: name.into(),
+                tenant: name.into(),
+                listen: listen.to_string(),
+                store: store.to_str().ok_or("non-UTF-8 store path")?.into(),
+                workdir: workdir.to_str().ok_or("non-UTF-8 workdir")?.into(),
+                trusted: self.trusted,
+                memory: deploy.memory_bytes,
+                args,
                 packages,
                 classes,
+                record,
+                fronts,
             },
-            lines(g.grants),
-        ))
-    };
-    make().map_err(|e| Failure::input("create", e))
+            desired_digest: desired.digest,
+            approvals,
+            sealed,
+            recipe,
+            manifest_digest: self.manifest_digest,
+        })
+    }
+}
+
+fn default_route(exposure: h::Exposure) -> h::EdgePolicy {
+    h::EdgePolicy {
+        prefix: None,
+        exposure,
+        methods: vec![],
+        allow_query: true,
+        trusted_peer: None,
+        rate: None,
+        concurrent_max: None,
+        body_max: None,
+        body_timeout_ms: None,
+        headers: vec![],
+        strip_cookie: false,
+    }
 }

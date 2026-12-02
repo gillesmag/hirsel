@@ -363,13 +363,25 @@ authority, completion, receipt and output properties. Both work offline.
 
 ### Submitting a release
 
-`hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]`
+`hirsel deploy [DIR] [--source ROOT | --recipe R] [--plan] [--wait[=DURATION]] [--request-id D]`
+reads the deployment from `DIR/hirsel.hcfg` (the current directory by default).
+A source deployment publishes that package. Supply `--source ROOT` to publish a member of a larger source tree.
+For an attested recipe, `--code-store DIR` selects its local object store. The Program declares its grants.
+The operator admits an attested publisher with `--set deploy.trusted=true`. The default author class admits source only.
+A Stack deploy uses a whole-host context. It saves the complete revision, then submits
+the roots and jobs whose dependencies the catalog has satisfied. The reply includes
+each child operation ID and the names of any dependencies still blocking submission.
+Resume with the same arguments and `--request-id` after a dependency becomes ready.
+Use `deploy.stack.name` for a stable stack name. The default is its first root in
+member-name order. A replacement supplies the last revision digest as
+`deploy.stack.previous`. Decisions use the individual child operation IDs.
+The desired catalog digest in `desired_digest` covers the checked rows of the whole declaration.
+The host's `plan_digest` also binds the decision to its catalog, request and observed predecessor.
+
 Before exporting the Store, the running release sends its catalog snapshot to the
 candidate's planner. A refusal ends the deploy while the running release continues
 serving. A prepared deploy plan includes the evolution digest under
 `facts.migration.plan_digest`.
-
-uses the selected host context. Select a group with the context, `--group NAME` or the document's name. For an attested recipe, `--code-store DIR` selects its local object store.
 Begin or Register includes the encoded recipe with its root. The host hashes the
 recipe and answers with the exact missing object keys. The CLI sends those objects,
 then ends the input. For source it sends only the manifest blobs the host requests.
@@ -377,29 +389,23 @@ The host checks the received bytes against their declared hashes before a releas
 can reach confirmation. A mismatch or incomplete closure leaves the installed
 release in place and the request records an Invalid failure. An authorized Wire
 exchange uses the same frames, request ID and receipt as the Unix socket.
-`--spec` reads the group's `host_v1.Group` document. Every deploy and every `hirsel rollback` carries it, and the host compares its class lines with the classes it recorded: a line the document adds, changes or drops holds the deploy for a decision before anything is admitted, and an unchanged line needs none ([The class line](launch.md#the-class-line)).
-`--create` proposes the document's group against its observed absence. Creation requires a decision on the proposed name, listener, store and group policy. The first release shows its grants against empty authority.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 
-A group that holds `Places` grants lists one class per grant in the `places` field of its `host_v1.Group` document ([Place classes](launch.md#place-classes)). Each entry names the entry parameter it binds, the template recipe, the child's grant bindings in full, the child bound, each child's memory allowance and the removal disposition. The field is empty for a group with no `Places` parameter. An entry with no matching `Places` parameter, a `Places` parameter with no entry, and two entries for one parameter each refuse the document. A document cannot create a class child: its name, store and listener are never written by hand. An open class is written `Open(param, package_roots, grants, children, templates, memory_bytes, retire)` in the same list and names no template ([Open classes](launch.md#open-classes)). Its `package_roots` are written as the group's are, and its `grants` may name only `Clock`, `Random` and `Tasks`.
+The host binds a loopback listener on an available port and uses `STATE/groups/NAME` as its working
+directory, with its store in `live` and recordings in `recordings`. Operator settings
+`deploy.listen`, `deploy.workdir`, `deploy.store` and `deploy.recordings` select these local bindings.
+Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
+standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
+target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.
 
-```hcfg
-host_v1.Group(
-    name: "ci",
-    tenant: "ci",
-    listen: "127.0.0.1:8400",
-    store: "/srv/ci/store",
-    workdir: "/srv/ci",
-    trusted: true,
-    memory_bytes: Some(268435456),
-    grants: [Clock, Random, Tasks],
-    package_roots: [],
-    args: [],
-    front: Some(Http([FrontName(name: "ci.example", challenge: None)], [EdgePolicy(methods: [], allow_query: true, headers: [], strip_cookie: false)])),
-    places: [Class(param: "repos", template: "<64 hex digits>", grants: [Clock, Random, Tasks],
-        children: 5000, memory_bytes: Some(67108864), retire: Keep)],
-)
-```
+The host reports either an existing predecessor or an absent group at its last observed incarnation.
+A new group requires a decision on its proposed name, listener, store and policy.
+The first release shows its grants against empty authority. A hold returns 75.
+An explicit plan returns 0 at the hold with effect `none`.
+
+A Stack binds a Hub's `Places` parameters to template members. The template's Program supplies the child's grants.
+The deploy preview includes these grants, the child bound, memory allowance and removal disposition.
+See the [deployment schema](hcfg.md#deployment-declarations) and [Place classes](launch.md#place-classes).
 
 The plan of a deploy that adds or changes a class shows its class line, with the child's whole grant set and its executor, and holds for a decision. The plan's text form prints the grant diff line by line, `+` for a line added and `-` for one dropped, so a class line shows the multi-line preview of [The class line](launch.md#the-class-line). A deploy that drops a class, and a retirement of a group that holds one, hold for a decision that states the class and its count of registered children.
 
@@ -1161,7 +1167,7 @@ incarnation. Use the cursor to resume. A `gap` record requires a fresh snapshot.
 The controlled final `end` record carries the finite result and exit. Diagnostic
 text, guest bytes and tape frames are excluded.
 
-`hirsel rollback ACTIVATION --group NAME[@INCARNATION] --spec SPEC [--wait] [--json]` resolves a
+`hirsel rollback ACTIVATION --group NAME[@INCARNATION] [--wait] [--json]` resolves a
 retained release in this incarnation and submits it through the deploy path against
 the current predecessor and store. A retained release that cannot read what the
 current release stored is refused as any deploy is: `migration refused: ` and the

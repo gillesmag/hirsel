@@ -703,7 +703,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes, templ
                 Untrusted
             }
             let spec = NewGroup(name: string.from(place), tenant: string.from(hub.tenant),
-                workdir: string.from(dir), author: author, listen: string.new(), front: None,
+                workdir: string.from(dir), author: author, listen: string.new(), fronts: list.new(),
                 store: take dir, memory: c.memory, assembly: take assembly, activation: 0u64,
                 args: list.new(), record: None)
             let mut g = place_refusal(

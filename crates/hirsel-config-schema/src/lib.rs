@@ -1,5 +1,6 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
 pub use hirsel_data::Report;
+pub mod deployment;
 pub mod launch;
 pub mod rules;
 mod vector;
@@ -43,7 +44,7 @@ fn optional<T>(v: &Value, f: impl Fn(&Value) -> Option<T>) -> Option<Option<T>> 
 }
 include!(concat!(env!("OUT_DIR"), "/schemas.rs"));
 
-impl Eq for host_v1::EdgePolicy {}
+impl Eq for pkg_v1::EdgePolicy {}
 
 impl pkg_v1::Compute {
     /// The profile of a package that declares none: each field's schema default.
@@ -170,7 +171,11 @@ pub fn project_toolchain(
 ) -> Result<(bool, Option<pkg_v1::ToolchainPin>), Report> {
     let (root, value, _) = hirsel_data::project_field(
         bytes,
-        &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],
+        &[
+            pkg_v1::Package::schema(),
+            pkg_v1::Workspace::schema(),
+            pkg_v1::Stack::schema(),
+        ],
         (!root_only).then_some("toolchain"),
         Limits::default(),
     )?;
@@ -182,7 +187,11 @@ pub fn project_toolchain(
 
 /// Replace only the projected field. Unrelated future fields stay byte-exact.
 pub fn set_project_toolchain(bytes: &[u8], pin: &pkg_v1::ToolchainPin) -> Result<Vec<u8>, Report> {
-    let roots = [pkg_v1::Package::schema(), pkg_v1::Workspace::schema()];
+    let roots = [
+        pkg_v1::Package::schema(),
+        pkg_v1::Workspace::schema(),
+        pkg_v1::Stack::schema(),
+    ];
     let (_, existing, span) =
         hirsel_data::project_field(bytes, &roots, Some("toolchain"), Limits::default())?;
     let value = format!(

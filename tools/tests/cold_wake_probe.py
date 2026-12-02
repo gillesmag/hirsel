@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from fleet_deploy_delivery import address, descendants, process, until
-from operator_fixture import group_spec, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, pin_host, submit_fixture
 
 COLD_WAKE_BUDGET_MS = 1_000  # docs/spec/launch.md, Cold-wake budget
 
@@ -77,11 +77,10 @@ def measure(hirsel, idle_ms, work):
         pin_host(state, pin)
         store = work / "web" / "live"
         store.mkdir(parents=True)
-        registration = work / "web.hcfg"
-        group_spec(registration, "web", addr, store, store.parent)
+        binding = deploy_fixture(work / "web-manifest", "web", addr, store, store.parent)
         deploy_start = time.monotonic()
         deployment = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                                     "--context", str(pin), "--spec", str(registration), "--create",
+                                     "--context", str(pin), *binding,
                                      "--wait", "--json"], env=env)
         print(f"deployed in {time.monotonic() - deploy_start:.3f} s, "
               f"report={deployment['result'].get('report', {})}", flush=True)

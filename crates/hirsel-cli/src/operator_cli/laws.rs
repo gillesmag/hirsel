@@ -65,7 +65,7 @@ fn source_walk_manifest_approvals_and_refusals() {
     let digests = files.map(|(_, content)| <[u8; 32]>::from(Sha256::digest(content)));
     let mut expected = Writer::default();
     expected.bytes(b".");
-    expected.strings(&grants);
+    expected.strings(&[]);
     expected.len(0); // dirs
     expected.len(0); // required entries
     expected.len(files.len());

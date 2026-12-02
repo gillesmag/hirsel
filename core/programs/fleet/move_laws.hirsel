@@ -241,8 +241,8 @@ fn fleet_host(clock: Clock, random: Random, node: u64, incarnation: u64, group: 
     let mut image: Bytes = list.new()
     list.fill(mut image, 32, 7u8)
     let spec = platform.NewGroup(name: string.from(group), tenant: "t", workdir: string.from(group),
-        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
-        assembly: take image, activation: 1u64, args: list.new(), record: None)
+        author: Trusted, listen: "127.0.0.1:0", fronts: list.new(), store: string.new(),
+        memory: None, assembly: take image, activation: 1u64, args: list.new(), record: None)
     let Ok(()) = platform.enroll(mut h, node, platform.operator.Seed(controller: list.new(),
         fleet_key: unhex(FLEET_PUBLIC), bucket: None)) else {
         fail("fixture: the platform host did not enroll")

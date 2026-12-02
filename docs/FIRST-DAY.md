@@ -55,16 +55,16 @@ Paste the token into the page and add a note. Dev rebuilds as you save edits and
 
 ## Deploy a Place
 
-Use a [running host](spec/launch.md#starting-the-host) and a [pinned operator context](spec/cli.md#operator-reads). In `notes`, edit `group.hcfg` to set the group's tenant, listener, store and working directory for that host. Copy `web/`, including the generated SDK, into the group's working directory on the host. Keep the starter issuer private and set the allowed browser origin in the group's `args` to the URL users will open. Set `HIRSEL_CONTEXT` to the context name or absolute pin file.
+Use a [running host](spec/launch.md#starting-the-host) and a [pinned operator context](spec/cli.md#operator-reads). In `notes`, edit `deploy` in `hirsel.hcfg` to name the hostnames to serve. Copy `web/`, including the generated SDK, into the group's working directory on the host. Keep the starter issuer private. Set `HIRSEL_CONTEXT` to the context name or absolute pin file.
 
 ```sh
-hirsel config export group.hcfg --json
-hirsel deploy . --spec group.hcfg --create --context "$HIRSEL_CONTEXT" --plan --json > deploy-plan.json
+hirsel data check hirsel.hcfg --json
+hirsel deploy . --context "$HIRSEL_CONTEXT" --plan --json > deploy-plan.json
 hirsel op inspect @deploy-plan.json
 hirsel op decide @deploy-plan.json --context "$HIRSEL_CONTEXT" --wait
 ```
 
-Approve only after checking the plan. Review any later held stage before deciding it. When updating an existing group, leave out `--create`.
+Approve only after checking the plan. Review any later held stage before deciding it.
 
 ## Publish a library
 

@@ -22,7 +22,7 @@ pub type GroupRow: codec + send {
     workdir: String,
     author: Author,
     listen: String,
-    front: Option[operator.Front],
+    fronts: List[operator.Front],
     store: String,
     memory: Option[u64],
     assembly: Bytes,
@@ -54,6 +54,7 @@ pub type GroupRow: codec + send {
     class_root_limit: u64,
     class_binding: Bytes,
     open_binding: Option[Binding],
+    desired: Bytes,
 }
 
 // Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's
@@ -321,6 +322,7 @@ pub opaque type Host {
     placement: Option[Sender[PlacementCall]],
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
+    listeners: Map[String, (u64, String)],
     journal: JournalState,
 }
 
@@ -397,10 +399,6 @@ fn group_of(name: String, incarnation: u64) -> launcher.Group {
 }
 
 // The one place a Bind is built.
-fn bind_request(name: String, g: GroupRow) -> launcher.Request {
-    Bind(group_of(name, g.incarnation), string.from(g.listen))
-}
-
 fn deploy_owner(name: String, incarnation: u64, gen: u64, control: bool) -> launcher.Child {
     if control {
         return launcher.Child(group: group_of(name, incarnation), role: StoreControl(gen))
@@ -1434,9 +1432,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             roll_class_child(mut h, c.group.name, None, mut out)
         },
         Arrived(g) => arrived(mut h, g, now, mut out),
-        Bound(_) => (),
+        Bound(g, address) => bound_listener(mut h, g, address, mut out),
         BindFailed(g, why) => bind_failed(mut h, g, why),
-        Closed(_) => (),
+        Closed(g) => closed_listener(mut h, g),
         Retired(g) => finish_retire(mut h, g, now, mut out),
         StoreDeleted(name) => {
             let _ = store_deleted(mut h, name)
@@ -1807,13 +1805,6 @@ fn admit_request(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.A
     }
     start_admission(mut h, name, g, d, a, input, foreign, exec, added, genesis, deadline_ms,
         mut out)
-}
-
-// A group registers until its first release is assembled: its catalog row exists and its
-// listener is bound, but it has no wake row, so nothing wakes it (launch.md "Registering a
-// group").
-fn registering(h: Host, name: String) -> bool waits {
-    is_none(wake_row(h, name))
 }
 
 // An identical Begin for a known D. While another connection owns it, this one gets the

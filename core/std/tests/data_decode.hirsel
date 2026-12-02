@@ -10,7 +10,7 @@ fn proposal_roots() -> bool {
     let pkg: data.Witness[Package] = data.witness("pkg_v1")
     let ws: data.Witness[Workspace] = data.witness("pkg_v1")
     let user: data.Witness[Config] = data.witness("user_v1")
-    let host: data.Witness[Group] = data.witness("host_v1")
+    let stack: data.Witness[Stack] = data.witness("pkg_v1")
     let app: data.Witness[Site] = data.witness("orders_v1")
     let Ok(p) = data.decode(pkg, package_bytes(), limits()) else {
         return false
@@ -21,7 +21,7 @@ fn proposal_roots() -> bool {
     let Ok(c) = data.decode(user, config_bytes(), limits()) else {
         return false
     }
-    let Ok(g) = data.decode(host, group_bytes(), limits()) else {
+    let Ok(g) = data.decode(stack, stack_bytes(), limits()) else {
         return false
     }
     let Ok(s) = data.decode(app, site_bytes(), limits()) else {
@@ -56,26 +56,36 @@ fn proposal_roots() -> bool {
     }
     let config_ok = context_ok && map.len(c.contexts) == 1 && c.default_context == Some("lab") &&
         list.len(c.routes) == 0 && absent(c.cache)
-    let clock = match g.grants[0] {
+    let Some(member) = map.get(g.members, "orders") else {
+        return false
+    }
+    let Some(d) = member.package.deploy else {
+        return false
+    }
+    let Some(prog) = member.package.program else {
+        return false
+    }
+    let Some(grants) = prog.grants else {
+        return false
+    }
+    let clock = match grants[0] {
         Clock => true,
-        _ => false
-    }
-    let front_ok = match g.front {
-        Some(Http(domains, _)) => list.len(domains) == 1 && domains[0] == "orders.example",
         _ => false,
     }
-    let tape_ok = match g.tape {
-        Some(Tape(dir: tape_dir)) => tape_dir == "/srv/orders/recordings",
+    let front_ok = match d.serve {
+        Some(fronts) if list.len(fronts) == 1 => match fronts[0] {
+            Http(domains) => list.len(domains) == 1 && domains[0] == "orders.example",
+            _ => false,
+        },
         _ => false,
     }
-    let policy_ok = match g.recording_policy {
-        Some(RecordingPolicy(retention_days: 30)) => true,
+    let keep_ok = match d.keep {
+        Some(Keep(recordings_days: Some(30), ..)) => true,
         _ => false,
     }
-    let group_ok = g.name == "orders" && g.tenant == "sales" && g.listen == "127.0.0.1:8400" &&
-        g.store == "/srv/orders/store" && g.workdir == "/srv/orders" && !g.trusted &&
-        g.memory_bytes == Some(268435456u64) && list.len(g.grants) == 1 && clock && list.len(
-        g.package_roots) == 0 && list.len(g.args) == 0 && front_ok && tape_ok && policy_ok
+    let group_ok = member.role == Root && member.package.name == "local/orders" && d.memory_bytes ==
+        Some(268435456u64) && list.len(grants) == 1 && clock && list.len(d.places) == 0 &&
+        front_ok && keep_ok
     let mut keys: List[String] = list.new()
     let mut values: List[String] = list.new()
     for (key, value) in s.labels {
@@ -185,10 +195,10 @@ fn fixture_errors() -> bool {
     let pkg: data.Witness[Package] = data.witness("pkg_v1")
     let ws: data.Witness[Workspace] = data.witness("pkg_v1")
     let user: data.Witness[Config] = data.witness("user_v1")
-    let group: data.Witness[Group] = data.witness("host_v1")
+    let stack: data.Witness[Stack] = data.witness("pkg_v1")
     let app: data.Witness[Site] = data.witness("orders_v1")
     wrong_root(ws, package_bytes(), 14) && wrong_root(user, workspace_bytes(), 16) && wrong_root(
-        group, config_bytes(), 14) && wrong_root(app, group_bytes(), 13) && wrong_root(pkg,
+        stack, config_bytes(), 14) && wrong_root(app, stack_bytes(), 12) && wrong_root(pkg,
         site_bytes(), 14)
 }
 

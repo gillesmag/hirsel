@@ -24,7 +24,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "core/tools"))
-from operator_fixture import group_spec, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, pin_host, submit_fixture
 from bench_cpus import busy_percent, cpu_list, cpu_ticks, sibling_cpus
 from scratch_xdg import scratch_xdg
 from timing_shield import BOARD, REGIMES, RESERVED, cgroup, hold, in_timing_slice, local_host, scoped_command
@@ -238,10 +238,10 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
     pin = scratch / "job-context.hcfg"
     pin_host(state, pin)
     def register(work):
-        spec = work / "group.hcfg"
-        group_spec(spec, work.name, f"127.0.0.1:{addresses[work]}", work / "live", work)
+        spec = work / "deploy-package"
+        binding = deploy_fixture(spec, work.name, f"127.0.0.1:{addresses[work]}", work / "live", work)
         answer = submit_fixture([
-            compiler, "deploy", "--recipe", recipe, "--spec", spec, "--create", "--context", pin,
+            compiler, "deploy", "--recipe", recipe, *binding, "--context", pin,
             "--code-store", scratch / "code", "--json", "--wait",
         ], timeout=120)["result"]
         if answer["phase"] != "installed":

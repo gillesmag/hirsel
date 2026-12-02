@@ -171,20 +171,20 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
         Ok(take pair) => take pair,
         Error(_) => return Error(Exit(status: 65u8)),
     }
-    let db = match store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings())) {
+    let db = match store.memory(c, rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())) {
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let (take opened, _) = match platform.open(take db, rnd, platform.settings(Some(1u64), Some(
-        1000u64))) {
+    let (take opened, _) = match platform.open(take db, rnd,
+        platform.settings(Some(1u64), Some(1000u64))) {
         Ok(take opened) => take opened,
         Error(_) => return Error(Exit(status: 74u8))
     }
     let mut h = take opened
     let hub = platform.NewGroup(name: HUB, tenant: "harness", workdir: HUB, author: Trusted,
-        listen: string.new(), front: None, store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: None)
+        listen: string.new(), fronts: list.new(), store: string.new(), memory: None,
+        assembly: image(), activation: 1u64, args: list.new(), record: None)
     if let Error(_) = platform.add_group(mut h, hub) {
         return Error(Exit(status: 74u8))
     }
@@ -199,16 +199,16 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, input: Stdin, out: Stdo
         return Error(Exit(status: 74u8))
     }
     let (to, from): (Sender[Input], Receiver[Input]) = channel.new(64u64)
-    let accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take listener,
-        to: channel.sender(to)), accept)
+    let accepting = task.spawn(tasks, bytes 1048576u64,
+        Accepter(listener: take listener, to: channel.sender(to)), accept)
     let mut approved: List[u64] = list.new()
     let mut conns: List[Task[()]] = list.new()
     while let Ok(take next) = channel.receive(from) {
         match take next {
             Joined(take s) => {
                 // A harness without room for one more connection closes it.
-                if let Ok(take t) = task.try_spawn(tasks, bytes FRAME_BYTES + 1048576u64, Conn(
-                    socket: take s, to: channel.sender(to)), serve) {
+                if let Ok(take t) = task.try_spawn(tasks, bytes FRAME_BYTES + 1048576u64,
+                    Conn(socket: take s, to: channel.sender(to)), serve) {
                     list.push(mut conns, take t)
                 }
             },

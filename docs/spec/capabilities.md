@@ -88,7 +88,7 @@ A `Places` parameter is granted one **Place class**
 template, up to the class's bound. An open class approves the grants and no template:
 its Hub publishes templates from source, and none may bind a grant the class line does
 not state ([Open classes](launch.md#open-classes); planned). Only a platform host grants it. The grant is one entry of
-the `places` list in the group's `host_v1.Group` document, and the operator approves it in
+the `places` list in the package's Deploy declaration, and the operator approves it in
 the group's deploy decision. A `places.Seed` parameter is granted only to a class child,
 by its host, at every start. It carries the seed bytes of the first `ensure` for the
 child, the child's application key and its `PlaceKey`. No configuration a person writes

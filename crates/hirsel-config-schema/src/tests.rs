@@ -1,7 +1,7 @@
 use super::*;
 const MEMBER: &[u8] = include_bytes!("../fixtures/app/hirsel.hcfg");
 const WORKSPACE: &[u8] = include_bytes!("../fixtures/hirsel.hcfg");
-const GROUP: &[u8] = include_bytes!("../fixtures/group.hcfg");
+const STACK: &[u8] = include_bytes!("../fixtures/stack.hcfg");
 const CONFIG: &[u8] = include_bytes!("../fixtures/config.hcfg");
 #[test]
 fn proposal_roots_and_app_edits() {
@@ -26,9 +26,17 @@ fn proposal_roots_and_app_edits() {
             ..
         }
     ));
-    let group = host_v1::Group::read(GROUP, limits).unwrap();
-    assert_eq!(group.memory_bytes, Some(268435456));
-    assert_eq!(group.grants, [host_v1::Grant::Clock]);
+    let stack = pkg_v1::Stack::read(STACK, limits).unwrap();
+    let (name, member) = &stack.members[0];
+    assert_eq!(name, "orders");
+    assert_eq!(
+        member.package.deploy.as_ref().unwrap().memory_bytes,
+        Some(268435456)
+    );
+    assert_eq!(
+        member.package.program.as_ref().unwrap().grants.as_deref(),
+        Some([pkg_v1::Grant::Clock].as_slice())
+    );
     let s = Descriptor::lower(
         "orders_v1",
         include_str!("../fixtures/orders_v1.hirsel"),
@@ -102,15 +110,10 @@ fn launch_settings_law() {
         assert_eq!(root, bytes);
         assert_eq!(launch::BUILD_ROOT.check(root).is_ok(), bytes >= 288);
     }
-    let group = std::str::from_utf8(GROUP).unwrap();
-    let retired = "recording: Some(Recording(dir: \"/srv/orders/recordings\", retention_days: 30))";
-    let current = group
-        .lines()
-        .find(|line| line.contains("recording_policy:"))
-        .unwrap();
-    for replacement in [format!("{retired},"), format!("{current}\n{retired},")] {
-        let input = group.replace(current, &replacement);
-        assert!(host_v1::Group::read(input.as_bytes(), Limits::default()).is_err());
+    for old in ["host_v1.Group", "host_v1.Admission"] {
+        assert!(schema(old).is_none());
+        let doc = format!("{old}()");
+        assert!(hirsel_data::decode(doc.as_bytes(), &catalog(), Limits::default()).is_err());
     }
     for key in ["record_bytes", "blob_bytes", "work_bytes"] {
         for replacement in [
@@ -176,5 +179,256 @@ fn launch_settings_law() {
     assert_eq!(
         launch::reference(),
         include_str!("../../../docs/launch-settings.md")
+    );
+}
+
+#[test]
+fn deployment_roots_keep_grants_in_the_program() {
+    hirsel_core_eval::validate::install();
+    let package = |deploy: &str| {
+        format!(
+            r#"pkg_v1.Package(name:"local/app", version:"1.0.0", min_hirsel:"0.4.4", charge:ChargeV1, sources:[], dependencies:[], program:Some(Program(grants:Some([Clock]))), deploy:Some(Deploy({deploy})))"#
+        )
+    };
+    let read = |s: &str| pkg_v1::Package::read(s.as_bytes(), Limits::default());
+    read(&package(
+        "places:[], serve:Some([Http([\"app.example.org\"])]), memory_bytes:Some(268435456)",
+    ))
+    .unwrap();
+    for field in [
+        "places:[], grants:[Clock]",
+        "places:[Class(param:\"children\", children:1, retire:Keep, grants:[Clock])]",
+    ] {
+        let refusal = read(&package(field)).unwrap_err();
+        assert_eq!(refusal.issues[0].message, "unknown field");
+    }
+}
+
+#[test]
+fn same_owner_signaling_turn_and_private_shell_paths() {
+    hirsel_core_eval::validate::install();
+    let fixture = include_str!("../fixtures/front-stack.hcfg");
+    let plan = deployment::lower(fixture.as_bytes(), &Default::default()).unwrap();
+    let media = pkg_v1::Package::from_value(&plan.rows["media"]["package"]).unwrap();
+    let bindings = media.deploy.unwrap().serve.unwrap();
+    assert!(
+        matches!(bindings.as_slice(), [pkg_v1::Serve::Http(http), pkg_v1::Serve::Turn(turn, 14400)]
+        if http == &["media.example.org"] && turn == &["turn.example.org"])
+    );
+    let control = pkg_v1::Package::from_value(&plan.rows["control"]["package"]).unwrap();
+    let routes = control.deploy.unwrap().edge_policy.unwrap();
+    assert!(routes.iter().any(|r| r.hostname == "example.org"
+        && r.policy.prefix.as_deref() == Some("/internal")
+        && matches!(r.policy.exposure, pkg_v1::Exposure::Private)));
+    for (good, bad, reason) in [
+        ("turn.example.org", "media.example.org", "duplicate"),
+        (
+            "prefix: Some(\"/internal\")",
+            "prefix: Some(\"/\")",
+            "duplicate",
+        ),
+        (
+            "prefix: Some(\"/\")",
+            "prefix: Some(\"/internal/escape\")",
+            "shadow",
+        ),
+    ] {
+        let err = deployment::lower(fixture.replace(good, bad).as_bytes(), &Default::default())
+            .err()
+            .unwrap();
+        assert!(err.contains(reason), "{err}");
+    }
+}
+
+#[test]
+fn deployment_stack_checks_dependencies_and_routes() {
+    hirsel_core_eval::validate::install();
+    let root = schema("pkg_v1.Stack").expect("built-in stack root");
+    let place = |name: &str, host: &str, dependency: &str| {
+        format!(
+            r#"("{name}", StackMember(package:Package(name:"local/{name}", version:"1.0.0", min_hirsel:"0.4.4", charge:ChargeV1, sources:[("main.hirsel","main")], dependencies:[], program:Some(Program(grants:Some([Clock]))), deploy:Some(Deploy(places:[], serve:Some([Http(["{host}"])]), readiness:Some([{dependency}])))), role:Root, recipe:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))"#
+        )
+    };
+    let stack = |host, dependency, peer| {
+        format!(
+            r#"pkg_v1.Stack(members:[{},{}])"#,
+            place("app", "app.example.org", dependency),
+            place("db", host, peer)
+        )
+    };
+    let check = |input: String| {
+        hirsel_data::decode(input.as_bytes(), &[root], Limits::default()).map(|_| ())
+    };
+    check(stack("db.example.org", "Healthy(\"db\")", "")).unwrap();
+    for (input, message) in [
+        (stack("app.example.org", "", ""), "hostname"),
+        (
+            stack("db.example.org", "Healthy(\"db\")", "Started(\"app\")"),
+            "cycle",
+        ),
+        (
+            stack("db.example.org", "Started(\"missing\")", ""),
+            "reference",
+        ),
+        (stack("db.example.org", "CompletedJob(\"db\")", ""), "job"),
+    ] {
+        let refusal = check(input).unwrap_err();
+        assert!(
+            refusal.issues.iter().any(|e| e.message.contains(message)),
+            "{refusal:?}"
+        );
+    }
+    let stack = include_str!("../fixtures/stack.hcfg");
+    check(stack.to_owned()).unwrap();
+    let pin = pkg_v1::ToolchainPin {
+        request: "stable".into(),
+        release: "0.4.4".into(),
+        record_sha256: "a".repeat(64),
+    };
+    let pinned = set_project_toolchain(stack.as_bytes(), &pin).unwrap();
+    let (workspace, found) = project_toolchain(&pinned, false).unwrap();
+    assert!(!workspace);
+    assert_eq!(found.unwrap().record_sha256, pin.record_sha256);
+    check(String::from_utf8(pinned).unwrap()).unwrap();
+    let route = |fields: &str| {
+        stack.replace("places: [],",&format!("places: [], edge_policy: Some([RoutePolicy(hostname: \"orders.example\", policy: EdgePolicy(exposure: Private, prefix: Some(\"/api\"), methods: [], allow_query: true, strip_cookie: false, {fields}))]),"))
+    };
+    check(route(
+        r#"headers:[EdgeField(name:"x-private",value:"1")], concurrent_max:Some(2)"#,
+    ))
+    .unwrap();
+    for (source, reason) in [
+        (
+            route(r#"headers:[EdgeField(name:"Content-Length",value:"1")]"#),
+            "header",
+        ),
+        (route("headers:[], concurrent_max:Some(0)"), "limits"),
+        (
+            route("headers:[]").replace("/api", "/api/../private"),
+            "path",
+        ),
+        (stack.replace("orders.example", "127.0.0.1"), "IP address"),
+        (stack.replace("orders.example", "bad_.example"), "hostname"),
+        (
+            stack.replace(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "unknown",
+            ),
+            "recipe",
+        ),
+        (
+            stack.replace(
+                "places: [],",
+                r#"places:[Class(param:"tenant", children:1, retire:Keep)],"#,
+            ),
+            "template",
+        ),
+        (
+            stack.replace(
+                "role: Root,",
+                r#"role:Root, secrets:Some([("unknown","db_password")]),"#,
+            ),
+            "secret",
+        ),
+    ] {
+        let refusal = check(source).unwrap_err();
+        assert!(
+            refusal
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains(reason)),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn deployment_desired_rows_exclude_the_host_environment() {
+    hirsel_core_eval::validate::install();
+    let bytes = br#"pkg_v1.Package(name:"local/app",version:"1.0.0",min_hirsel:"0.4.4",charge:ChargeV1,sources:[],dependencies:[],program:Some(Program(grants:Some([Clock]))),deploy:Some(Deploy(memory_bytes:Some(268435456),places:[])))"#;
+    let compile =
+        |manifest: &[u8]| crate::deployment::lower(manifest, &Default::default()).unwrap();
+    let first = compile(bytes);
+    let second = compile(
+        format!(
+            "// another checkout\n{}",
+            std::str::from_utf8(bytes).unwrap()
+        )
+        .as_bytes(),
+    );
+    assert_eq!(first.rows, second.rows);
+    assert_eq!(first.digest, second.digest);
+    const HOST_RECEIPT: &str = "HIRSEL_TEST_DEPLOY_RECEIPT";
+    if let Some(output) = std::env::var_os(HOST_RECEIPT) {
+        std::fs::write(
+            output,
+            serde_json::to_vec(&(first.rows, first.digest)).unwrap(),
+        )
+        .unwrap();
+        return;
+    }
+    let hosts = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("hirsel-deploy-law-{}", std::process::id()));
+    std::fs::create_dir(&hosts).unwrap();
+    // Two live sockets guarantee distinct allocated ports even if the kernel immediately reuses one.
+    let bindings = [
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+    ];
+    for (number, socket) in bindings.iter().enumerate() {
+        let home = hosts.join(number.to_string());
+        std::fs::create_dir(&home).unwrap();
+        let receipt = home.join("receipt");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::deployment_desired_rows_exclude_the_host_environment",
+            ])
+            .current_dir(&home)
+            .env("XDG_STATE_HOME", &home)
+            .env("HOME", &home)
+            .env("PORT", socket.local_addr().unwrap().port().to_string())
+            .env(HOST_RECEIPT, &receipt)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read(&receipt).unwrap(),
+            serde_json::to_vec(&(&first.rows, first.digest)).unwrap()
+        );
+    }
+    std::fs::remove_dir_all(hosts).unwrap();
+    let mut settings = crate::deployment::Settings::default();
+    settings.memory_bytes.insert("local/app".into(), 4294967296);
+    let larger = crate::deployment::lower(bytes, &settings).unwrap();
+    assert_ne!(first.digest, larger.digest);
+    assert_eq!(
+        larger.rows["local/app"]["package"]["deploy"]["fields"][0]["memory_bytes"]["fields"][0],
+        "4294967296"
+    );
+    settings.memory_bytes.insert("missing".into(), 1);
+    assert!(
+        matches!(crate::deployment::lower(bytes,&settings),Err(e) if e.contains("unknown Place"))
+    );
+    let mut settings = crate::deployment::Settings::default();
+    settings.target = Some("wasm32-unknown-unknown".into());
+    assert!(matches!(crate::deployment::lower(bytes,&settings),Err(e) if e.contains("target")));
+    let clock = std::str::from_utf8(bytes)
+        .unwrap()
+        .replace("[Clock]", "[Random]");
+    assert_ne!(first.digest, compile(clock.as_bytes()).digest);
+    assert_eq!(
+        first.rows["local/app"]["package"]["deploy"]["fields"][0]["memory_bytes"]["fields"][0],
+        "268435456"
+    );
+    assert_eq!(
+        first.rows["local/app"]["package"]["program"]["fields"][0]["grants"]["fields"][0][0]["case"],
+        "Clock"
     );
 }

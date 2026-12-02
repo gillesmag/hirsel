@@ -53,13 +53,13 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bu
     let namespaces = store.RestoreNamespaces(source_place: None, host_stream: None)
     let scratch = restore_law_dir(d)
     match store.restore_to_bucket(tasks, StampedBackup(captured), mut bucket_client, "bucket",
-        namespaces, scratch, sim.time, rnd, opts, Latest,[99; 16], 30000,
+        namespaces, scratch, sim.time, rnd, opts, Latest, [99; 16], 30000,
         store.plain_restore_release) {
         Error(Store(Missing(_))) => (),
         _ => fail("plain verifier admitted a Runner catalog"),
     }
     let receipt = result.unwrap(store.restore_to_bucket(tasks, StampedBackup(captured),
-        mut bucket_client, "bucket", namespaces, scratch, sim.time, rnd, opts, Latest,[99; 16],
+        mut bucket_client, "bucket", namespaces, scratch, sim.time, rnd, opts, Latest, [99; 16],
         30000, runner.restored_release))
     if receipt.point.activation != 1 {
         fail("Directory Runner activation was lost on Bucket publication")
@@ -101,15 +101,16 @@ fn restored_routed(h: Host) -> bool waits {
 
 fn restore_group_spec(restored: store.Restored) -> NewGroup {
     NewGroup(name: "restored", tenant: "t", workdir: "group", author: Trusted,
-        listen: "127.0.0.1:8020", front: None, store: "restored/", memory: None, assembly: image(),
-        activation: restored.point.activation, args: list.new(), record: None)
+        listen: "127.0.0.1:8020", fronts: list.new(), store: "restored/", memory: None,
+        assembly: image(), activation: restored.point.activation, args: list.new(), record: None)
 }
 
 fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
     mut client: s3.Client) -> store.ClaimAuth waits {
     let spec = restore_group_spec(restored)
-    let added = must(add_restored_bucket_group(mut fixture.h, spec, mut client, 30000, restored,
-        desc), "restore registration")
+    let added = must(
+        add_restored_bucket_group(mut fixture.h, spec, mut client, 30000, restored, desc),
+        "restore registration")
     pump(mut fixture, take added)
     op_wake(mut fixture, "restored")
     let launch = view fixture.sent[list.len(fixture.sent) - 1]
@@ -143,8 +144,8 @@ fn open_restored_claim(tasks: Tasks, rnd: Random, sim: s3.bucket.Bucket, restore
     opts.activation = Some(restored.point.activation)
     opts.settings.create = Some(false)
     opts.claim_auth = Some(clone(auth))
-    let Ok(take opened) = store.open_authority(tasks, store.object_authority(take client, "bucket",
-        30000), sim.time, rnd, opts) else {
+    let Ok(take opened) = store.open_authority(tasks,
+        store.object_authority(take client, "bucket", 30000), sim.time, rnd, opts) else {
         fail("the verified predecessor did not open")
     }
     let mut db = take opened
@@ -214,7 +215,7 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     let restored = restored_setup(d, c, rnd, tasks, sim, desc)
     expect(restored.child != restored.point.token.parent, "restore kept the Directory StoreId")
     let mut unverified: store.Restored = clone(restored)
-    unverified.attempt =[98; 16]
+    unverified.attempt = [98; 16]
     let mut rejected = rig(c, rnd, 2)
     let mut refused_client = restored_client(sim, tasks, 3354)
     match add_restored_bucket_group(mut rejected.h, restore_group_spec(restored),
@@ -241,8 +242,8 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
         } else if case == 2 {
             None
         } else {
-            Some(runner.PlaceClaim(epoch: 2u64, holder: bytes_of(16u64, 1u8), attempt: clone(
-                auth.attempt)))
+            Some(runner.PlaceClaim(epoch: 2u64, holder: bytes_of(16u64, 1u8),
+                attempt: clone(auth.attempt)))
         }
         let mut report = restored_report(restored, desc, claim)
         if case == 0 {
@@ -257,8 +258,8 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
         expect(restored_routed(fixture.h) == (case == 3), "route did not follow durable acceptance")
         if case == 3 {
             let mut recovered_host = restart(take fixture, 2)
-            let replay = apply(mut recovered_host, Got(Placed(clone(ch), PlaceOpened(clone(
-                report)))))
+            let replay = apply(mut recovered_host,
+                Got(Placed(clone(ch), PlaceOpened(clone(report)))))
             expect(saw_accept(replay), "host lost durable acceptance of repeated PlaceOpened")
             unplug(mut recovered_host)
         }

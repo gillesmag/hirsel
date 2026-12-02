@@ -6,7 +6,7 @@ fn front_with(name: String, forward: operator.Forward) -> operator.Front {
 
 fn group_with_front(name: String, listen: String, take front: operator.Front) -> NewGroup {
     NewGroup(name: string.from(name), tenant: "t", workdir: string.from(name), author: Trusted,
-        listen: string.from(listen), front: Some(take front), store: string.new(), memory: None,
+        listen: string.from(listen), fronts: [take front], store: string.new(), memory: None,
         assembly: image(), activation: 1u64, args: list.new(), record: None)
 }
 
@@ -19,7 +19,7 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
     for forward in forwards {
         let mut other = registration("other", "/other")
         other.listen = "127.0.0.1:8443"
-        other.front = Some(front_with(name, forward))
+        other.fronts = [front_with(name, forward)]
         let d = request_id(r.conns + 1u64)
         let conn = register_as(mut r, d, take other)
         let Some(FailedPhase(ConflictClass, why, _)) = phase_on(r, conn) else {
@@ -40,7 +40,7 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let mut stream = registration("audio", "/audio")
     stream.listen = "127.0.0.1:6443"
-    stream.front = Some(front_with("Audio.Example", Stream))
+    stream.fronts = [front_with("Audio.Example", Stream)]
     let d = request_id(1u64)
     let _ = register_as(mut r, d, take stream)
     expect(bind_then_admit(r, "audio"), "H1: a valid stream registration never bound its listener")
@@ -72,6 +72,36 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let turn_requests = must(add_group(mut reopened.h, turn), "H1: valid TURN group refused")
     pump(mut reopened, take turn_requests)
     refuse_front_registrations(mut reopened, "turn.example")
+    Ok(())
+}
+
+@test
+fn media_fronts_share_a_catalog_owner(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut media = group_with_front("media", "127.0.0.1:5349",
+        front_with("media.example.org", Http(runner.edge_default_routes())))
+    list.push(mut media.fronts, front_with("turn.example.org", Turn(14400u32)))
+    let reqs = must(add_group(mut r.h, media), "media registration refused")
+    pump(mut r, take reqs)
+    let routes = must(routing_table(r.h), "unreadable media registration")
+    expect(list.len(routes) == 1u64 && routes[0].group == "media" && list.len(routes[0].fronts) ==
+        2u64, "media has more than one live owner")
+    let table = option.unwrap(runner.decode_edge_routes(option.unwrap(edge_routes_bytes(r.h))))
+    expect(list.len(table) == 2u64, "the owner did not publish both fronts")
+    let EdgeHttp(key, _) = table[0].forward else {
+        fail("missing HTTP binding")
+    }
+    expect(key == b"media" && table[0].names[0] == "media.example.org", "wrong signaling owner")
+    let EdgeStream(addr, duration) = table[1].forward else {
+        fail("missing TURN binding")
+    }
+    expect(addr == std.net.localhost(5349u16) && duration == 14400000000000u64 &&
+        table[1].names[0] == "turn.example.org", "wrong TURN listener or lifetime")
+    let external = group_with_front("outside", "192.0.2.1:5349",
+        front_with("other.example.org", Turn(14400u32)))
+    let Error(FrontConfig(InvalidListener(_))) = add_group(mut r.h, external) else {
+        fail("TURN accepted a non-loopback PROXY handoff")
+    }
     Ok(())
 }
 
@@ -114,7 +144,7 @@ fn wildcard_front_names(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let mut wild = registration("wild", "/wild")
     wild.listen = "127.0.0.1:8081"
-    wild.front = Some(front_with("*.W.Test", Http(runner.edge_default_routes())))
+    wild.fronts = [front_with("*.W.Test", Http(runner.edge_default_routes()))]
     let _ = register_as(mut r, request_id(1u64), take wild)
     expect(bind_then_admit(r, "wild"), "wildcard HTTP registration did not bind")
     refuse_front_registrations(mut r, "*.w.test")
@@ -145,7 +175,7 @@ fn edge_routes_in(reqs: List[launcher.Request], from: u64) -> List[Bytes] {
 
 // launch.md "The edge feed" (A8a): the catalog host sends the whole routes table after
 // every Inventory and after every commit that changes `routing_table` (and never on a
-// `front: None` commit), refuses an unkeyed Http group `InvalidName`, and refuses a
+// `fronts: list.new()` commit), refuses an unkeyed Http group `InvalidName`, and refuses a
 // `front` write that would pass 262,144 bytes `TableFull`.
 @test
 fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
@@ -178,7 +208,7 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(list.len(r1) == 1u64 && r1[0u64].names[0u64] == "stream.example",
         "A8a: Stream route missing from EdgeRoutes")
-    // Adding a `front: None` group commits without sending a redundant EdgeRoutes.
+    // Adding a `fronts: list.new()` group commits without sending a redundant EdgeRoutes.
     let mark1 = list.len(r.asked)
     add(mut r, "plain", "t")
     expect(list.len(edge_routes_in(r.asked, mark1)) == 0u64,

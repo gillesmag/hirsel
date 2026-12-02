@@ -1,7 +1,7 @@
 use super::{Number, RECORDING};
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Assignments(BTreeMap<String, String>);
 
 impl Assignments {

@@ -1,125 +1,14 @@
 /// An explicit fallback with unrestricted methods and the Front's normal body bounds.
 pub fn edge_default_policy() -> EdgePolicy {
-    EdgePolicy(prefix: None, methods: list.new(), allow_query: true, trusted_peer: None, rate: None,
-        concurrent_max: None, body_max: None, body_timeout_ms: None, headers: list.new(),
-        strip_cookie: false)
+    EdgePolicy(prefix: None, exposure: Public, methods: list.new(), allow_query: true,
+        trusted_peer: None, rate: None, concurrent_max: None, body_max: None, body_timeout_ms: None,
+        headers: list.new(), strip_cookie: false)
 }
 
 pub fn edge_default_routes() -> List[EdgePolicy] {
     let mut routes: List[EdgePolicy] = list.new()
     list.push(mut routes, edge_default_policy())
     take routes
-}
-
-fn canonical_edge_path(path: Bytes) -> bool {
-    if list.len(path) == 0u64 || path[0u64] != b'/' {
-        return false
-    }
-    let mut at = 0u64
-    while at < list.len(path) {
-        let c = path[at]
-        if c == b'#' || c == b'?' || c == b'\\' || c <= 32u8 || c >= 127u8 {
-            return false
-        }
-        if c == b'%' {
-            let Ok((byte, end)) = std.uri.decode_next(path, at, list.len(path)) else {
-                return false
-            }
-            if byte == b'/' || byte == b'\\' || byte == b'%' || byte < 32u8 || byte == 127u8 ||
-                place_key_byte(byte) || path[at + 1u64] >= b'a' || path[at + 2u64] >= b'a' {
-                return false
-            }
-            at = end
-        } else {
-            at += 1u64
-        }
-    }
-    let mut segments: List[String] = list.new()
-    match std.router.request_segments(mut segments, path) {
-        Ok(()) => true,
-        Error(_) => false,
-    }
-}
-
-fn edge_field_allowed(name: Bytes) -> bool {
-    if !std.http1.valid_field(name, b"") {
-        return false
-    }
-    for b in name {
-        if b >= b'A' && b <= b'Z' {
-            return false
-        }
-    }
-    !std.http_connection_fields.reserved_field(name) && !h2_is_hop_by_hop(name) && name !=
-        b"host" && name != b"expect" && name != b"upgrade" && name != b"trailer" && name !=
-        b"cookie" && name != b"authorization" && name != b"set-cookie" && name !=
-        b"content-encoding" && name != b"content-range" && name != b"retry-after"
-}
-
-type CompiledEdgePeer: shareable + send {
-    prefixes: List[std.net.Prefix],
-    header: String,
-}
-
-pub opaque type CompiledEdgePolicy: shareable + send {
-    prefix: Option[String],
-    methods: List[String],
-    allow_query: bool,
-    trusted_peer: Option[CompiledEdgePeer],
-    rate: Option[EdgeRate],
-    concurrent_max: Option[u64],
-    body_max: Option[u64],
-    body_timeout_ms: Option[u64],
-    headers: List[EdgeField],
-    strip_cookie: bool,
-}
-
-fn compile_edge_policy(p: EdgePolicy) -> Option[CompiledEdgePolicy] {
-    for method in p.methods {
-        if !std.http1.valid_field(string.as_bytes(method), b"") {
-            return None
-        }
-    }
-    let peer = if let Some(trust) = p.trusted_peer {
-        if !edge_field_allowed(string.as_bytes(trust.header)) || list.len(trust.cidrs) == 0u64 {
-            return None
-        }
-        let mut prefixes: List[std.net.Prefix] = list.with_capacity(list.len(trust.cidrs))
-        for cidr in trust.cidrs {
-            let Some(net) = std.ingress_policy.parse_prefix(cidr) else {
-                return None
-            }
-            list.push(mut prefixes, net)
-        }
-        Some(CompiledEdgePeer(prefixes: take prefixes, header: clone(trust.header)))
-    } else {
-        None
-    }
-    if let Some(rate) = p.rate {
-        if rate.requests == 0u64 || rate.window_ms == 0u64 || rate.clients_max == 0u64 ||
-            rate.requests > 0xffffffffffffffffu64 - rate.burst || rate.window_ms >
-            0xffffffffffffffffu64 / 1000000u64 {
-            return None
-        }
-        if rate.burst + 1u64 > 0xffffffffffffffffu64 / (rate.window_ms * 1000000u64) {
-            return None
-        }
-    }
-    if p.concurrent_max == Some(0u64) || p.body_timeout_ms == Some(0u64) {
-        return None
-    }
-    let mut fields: Map[String, ()] = map.new()
-    for f in p.headers {
-        if !edge_field_allowed(string.as_bytes(f.name)) || !std.http1.valid_field(
-            string.as_bytes(f.name), string.as_bytes(f.value)) || map.contains(fields, f.name) {
-            return None
-        }
-        map.insert(mut fields, clone(f.name), ())
-    }
-    Some(CompiledEdgePolicy(prefix: clone(p.prefix), methods: clone(p.methods),
-        allow_query: p.allow_query, trusted_peer: take peer, rate: clone(p.rate),
-        concurrent_max: p.concurrent_max, body_max: p.body_max, body_timeout_ms: p.body_timeout_ms,
-        headers: clone(p.headers), strip_cookie: p.strip_cookie))
 }
 
 type EdgeBinding: send {
@@ -203,7 +92,10 @@ fn edge_policy_route(routes: List[EdgeRoute], host_name: String, path: Bytes) ->
         }
     }
     match selected {
-        Some(pair) => Ok(pair),
+        Some((i, j)) => match routes[i].forward {
+            EdgeHttp(_, policies) if policies[j].exposure == Public => Ok((i, j)),
+            _ => Error(404u16),
+        },
         None if rank == 0u8 => Error(421u16),
         None => Error(404u16),
     }

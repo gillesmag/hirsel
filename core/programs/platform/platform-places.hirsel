@@ -343,10 +343,14 @@ fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[Str
 // The Front origin of a Hub's class children: the Hub's first Front name, or its listener
 // address when it has none.
 fn front_origin(row: GroupRow) -> String {
-    match row.front {
-        Some(f) if list.len(f.names) > 0u64 => "https://\(f.names[0u64].name)",
-        _ => "http://\(row.listen)",
+    for f in row.fronts {
+        if let Http(_) = f.forward {
+            if list.len(f.names) > 0u64 {
+                return "https://\(f.names[0u64].name)"
+            }
+        }
     }
+    "http://\(row.listen)"
 }
 
 // Applies a relayed `places` request of child `c`: the class is the Hub group's `Places`

@@ -1505,7 +1505,7 @@ This section specifies how many programs from many authors are run on one machin
 ratified as Agent Platform 2027, Topics 2 and 3 (2026-11-22). The launcher is built as
 `hirsel launcher` ("The launcher" below says which of its parts), and the platform host
 and its catalog as the store package's `platform` and `platform_main` modules. `hirsel up`
-starts the pair, and `hirsel deploy --spec SPEC --create`, `hirsel deploy` and `hirsel tape replay --state` are its
+starts the pair, and `hirsel deploy DIR`, `hirsel deploy` and `hirsel tape replay --state` are its
 operator clients ("The operator CLI" below). The cold-place wake contract they rely on is
 RUNNER-SPEC §14.
 
@@ -1920,7 +1920,7 @@ can be run again with the same D and reads the recorded outcome. A terminal outc
 one JSON object on stdout: the request, group, incarnation, phase and, when installed, the
 activation, assembly and report.
 
-The CLI submits with `hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create]`. Every deploy carries the group's document. For creation the host records the observed absence and name generation before the first decision. Approval reserves the name, incarnation and tenant quota in one catalog transaction. A definitive genesis failure releases the reservation. The name retains its last generation after removal.
+The CLI submits with `hirsel deploy [DIR] [--source ROOT | --recipe R]`. Every deploy carries the group policy lowered from the manifest. For creation the host records the observed absence and name generation before the first decision. Approval reserves the name, incarnation and tenant quota in one catalog transaction. A definitive genesis failure releases the reservation. The name retains its last generation after removal.
 
 The operator reads `hirsel op get OP` and decides with `hirsel op decide OP [--decision FILE]`. Both require the pinned catalog identity. Each plan uses SHA-256 of the canonical value-codec encoding of `DeployPlan`, including its versioned domain, authority, original intent, subject, input and computed stage facts. A fresh attempt preserves the digest when those facts match. An approval covers only that stage. The host compares the exact Foreign/Exec display bytes again at admission and the client flushes them to stderr before Confirm. At prepare the host compares the observed entries, trigger inventory and OLD's validated migration. OLD verifies held identities and fates against its exported pending table before reserving the import.
 
@@ -2368,13 +2368,13 @@ The Hub holds the class as a `Places` entry grant and uses it through `places.en
 
 #### The class line
 
-The Hub's recipe declares a `Places` entry parameter. The Hub's `host_v1.Group` document
+The Hub's recipe declares a `Places` entry parameter. The Hub's Deploy declaration
 binds it with one entry of its `places` list ([CLI](cli.md#submitting-a-release)). The
 entry states:
 
 - `param`: the Hub's entry parameter.
 - `template`: the release recipe every child runs, or `Open` ("Open classes" below).
-- `grants`: the child's grant bindings, written out in full. A child's store is not in
+- `grants`: the child template's Program grant bindings. A child's store is not in
   this list. The host derives it (below).
 - `children`: how many children the class may hold.
 - `memory_bytes`: the release memory allowance of each child, as for any group.
@@ -3196,7 +3196,7 @@ answers with no child. The host binds the groups' addresses again and probes eve
 authority boundary, as the control socket of "Authority" is. Its filesystem permission
 admits only the host's OS user. Operators and tenants reach the platform through the host,
 which decides and records each request before it asks the launcher. `hirsel host run` is this
-pair: the launcher, plus the platform host it starts as its first group. `hirsel deploy --spec SPEC --create`
+pair: the launcher, plus the platform host it starts as its first group. `hirsel deploy DIR`
 and `hirsel deploy` send their requests to the host.
 
 **The launcher is the parent, not an `Exec` child.** The host does not start groups
@@ -3883,16 +3883,16 @@ Those prefixes come from the same place configuration as HTTP's `ingress` field 
 `Config.ingress`, "configured proxies"). For a hosted place they are the loopback
 addresses, where the ingress dials from.
 
-For a hosted group, the catalog's `groups` row has `front: Option[Front]`, with
-`Front { names: List[FrontName], forward: Http(List[EdgePolicy]) | Stream | Turn(u32) }` and
-`FrontName { name: String, challenge: Challenge }`. These are the SNI names the ingress
+For a hosted group, the catalog's `groups` row has `fronts: List[Front]`, with
+`Front { names: List[FrontName], forward: Http(List[EdgePolicy]) | Stream | Turn(u32) }`. These are the SNI names the ingress
 routes to the group, the way it forwards them (as HTTP through the Front route table, or
-as a stream with a PROXY v2 header), and the ACME challenge that proves each name
+as a stream with a PROXY v2 header), with the host selecting the ACME challenge for each name
 ([CERT-4](certs.md#cert-4-challenges)). A `Turn` forward carries the
 Place's resolved [`place.turn.lifetime_max_s`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/turn/relay.hirsel#L39)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
-A group serves either HTTP or one stream protocol on its listener, never both. The host's
-routing table carries `front`. The ingress receives that table over the edge feed
+A group can own an HTTP signaling name and a TURN/TLS name together. HTTP routes by
+the group key, while TURN receives PROXY v2 on that group's loopback listener. The host's
+routing table carries every binding in `fronts`. The ingress receives that table over the edge feed
 (below). The holder of `certs@1` projects its names in the certificate Store
 ([CERT-1](certs.md#cert-1-tables)). An
 `Http` front is refused `InvalidName` on a group whose name is not a Place key ("Place

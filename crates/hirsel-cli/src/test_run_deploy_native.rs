@@ -27,14 +27,14 @@ fn operator_state() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (root, state, pin)
 }
 
-fn group_spec(law: &PackageLaw, grants: &str, recording: bool) -> PathBuf {
-    let recording = if recording {
-        ", tape: Some(Tape(dir: \"recordings\")), recording_policy: Some(RecordingPolicy(retention_days: 30))"
+fn deploy_manifest(law: &PackageLaw, grants: &str, recording: bool) -> PathBuf {
+    let keep = if recording {
+        ", keep: Some(Keep(recordings_days: Some(30)))"
     } else {
         ""
     };
-    law.write("group.hcfg",&format!("host_v1.Group(name: \"app\", tenant: \"operator\", listen: \"127.0.0.1:0\", store: \"store\", workdir: \".\", trusted: true, grants: [{grants}], package_roots: [], args: [], places: []{recording})"));
-    law.path("group.hcfg")
+    law.write("deploy/hirsel.hcfg",&format!(r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], dependencies: [], program: Some(Program(grants: Some([{grants}]))), deploy: Some(Deploy(places: []{keep})))"#));
+    law.path("deploy")
 }
 
 #[test]
@@ -97,16 +97,16 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
                 REFUSAL.to_owned(),
             ),
         ] {
-            let spec = group_spec(&law, grants, record);
+            let spec = deploy_manifest(&law, grants, record);
             let (status, out, error) = request(&[
                 "deploy",
+                "--set",
+                "deploy.trusted=true",
                 "--recipe",
                 root,
                 "--context",
                 pin.to_str().unwrap(),
-                "--spec",
                 spec.to_str().unwrap(),
-                "--create",
                 "--code-store",
                 source.to_str().unwrap(),
                 "--json",
@@ -220,7 +220,7 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         "Exec=profiles.hcfg git",
     ]));
     let (_operator_root, _state, pin) = operator_state();
-    let spec = group_spec(
+    let spec = deploy_manifest(
         &law,
         "Exec(policy: \"./profiles.hcfg\", profiles: [\"git\"])",
         false,
@@ -233,9 +233,7 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         source,
         "--context",
         pin.to_str().unwrap(),
-        "--spec",
         spec.to_str().unwrap(),
-        "--create",
         "--json",
     ]
     .map(str::to_owned);
@@ -247,4 +245,43 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         envelope["error"]["detail"],
         "the recipe grants Exec=profiles.hcfg git"
     );
+}
+
+#[test]
+fn invalid_stack_is_refused_before_a_host_request() {
+    let law = PackageLaw::new();
+    let (_root, state, pin) = operator_state();
+    std::fs::remove_file(&pin).unwrap();
+    let member = include_str!("../../hirsel-config-schema/fixtures/stack.hcfg");
+    let invalid = member.replace(
+        "places: [],",
+        r#"places: [], readiness: Some([Healthy("missing")]),"#,
+    );
+    law.write("deploy/hirsel.hcfg", &invalid);
+    let envelope = std::fs::read(state.join("admission")).unwrap();
+    let directory = law.path("deploy");
+    let args = [
+        "deploy",
+        directory.to_str().unwrap(),
+        "--plan",
+        "--context",
+        pin.to_str().unwrap(),
+        "--json",
+    ]
+    .map(str::to_owned);
+    let (status, out, error) = hirsel_native_fixtures::process::tape_request(&args, law.dir.path());
+    assert_eq!(status, Some(2), "{out}\n{error}");
+    let result: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(result["error"]["field"], "manifest", "{result}");
+    assert!(
+        result["error"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("unknown readiness reference"),
+        "{result}"
+    );
+    assert_eq!(result["outcome"]["effect"], "none");
+    assert!(result["operation"].is_null());
+    assert_eq!(std::fs::read(state.join("admission")).unwrap(), envelope);
+    assert!(!state.join("catalog").exists());
 }

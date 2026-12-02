@@ -601,10 +601,12 @@ fn open_publish_assembly_refuses_pack7_violation() {
         session.read_exact(&mut frame).unwrap();
         Event::decode(&frame).unwrap()
     };
-    assert_eq!(
-        ask(Request::Bind(group(), "127.0.0.1:0".into())),
-        Event::Bound(group())
-    );
+    let Event::Bound(owner, address) = ask(Request::Bind(group(), "127.0.0.1:0".into())) else {
+        panic!("group listener was not bound");
+    };
+    assert_eq!(owner, group());
+    let bound: std::net::SocketAddr = address.parse().unwrap();
+    assert!(bound.ip().is_loopback() && bound.port() != 0);
     let admitted = ask(Request::Admit(
         group(),
         attempt(1),

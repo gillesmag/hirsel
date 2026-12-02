@@ -223,7 +223,7 @@ impl ChildSupervisor {
                 let held = held.incarnation;
                 Event::BindFailed(group, format!("the name is bound at incarnation {held}"))
             } else {
-                Event::Bound(group)
+                self.bound(group)
             };
         }
         if self.group_live_count(&group) > 0 {
@@ -249,7 +249,7 @@ impl ChildSupervisor {
             group.name.clone().into_boxed_str(),
             Listening::new(group.incarnation, socket),
         );
-        Event::Bound(group)
+        self.bound(group)
     }
 
     pub(super) fn close(&mut self, group: Group) -> Event {
@@ -323,7 +323,7 @@ impl ChildSupervisor {
     fn begin_spawn(
         &mut self,
         poll: &Readiness,
-        launch: Launch,
+        mut launch: Launch,
         program: ChildProgram,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
@@ -331,6 +331,13 @@ impl ChildSupervisor {
         let child = launch.child();
         if self.listener(&launch.group).is_none() {
             return self.fail_active_start(&child, Refusal::UnknownGroup, notices);
+        }
+        if let Some(address) = self.listener_addr(&launch.group) {
+            for arg in &mut launch.args {
+                if arg == "{origin}" {
+                    *arg = format!("http://{address}");
+                }
+            }
         }
         let Some(started) = self.start_program(poll, launch, program, pending_signal, notices)
         else {
@@ -945,12 +952,6 @@ impl ChildSupervisor {
     #[cfg(test)]
     pub(super) fn has_cgroup_root(&self) -> bool {
         self.cgroup_root.is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
-        self.listener(group)
-            .and_then(|l| l.socket.as_ref()?.listener.local_addr().ok())
     }
 
     #[cfg(test)]

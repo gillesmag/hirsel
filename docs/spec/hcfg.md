@@ -716,3 +716,55 @@ Store's workload tools read `workloads.hcfg` with the
 [dev-planner]: ../../crates/hirsel-cli/src/dev_workspace.rs
 [inventory]: ../../core/programs/toolchain-packages.hcfg
 [workloads-schema]: ../../crates/hirsel-config-schema/schemas/workloads_v1.hirsel
+
+### Deployment declarations
+
+A runnable package can declare its desired Place as `deploy: Some(Deploy(...))` in
+`pkg_v1.Package`. Its Program supplies the grant bindings. A deployment declaration
+contains serving names, a memory allowance, class parameters, retention, regions,
+readiness dependencies, prerequisite jobs and route policy.
+
+```hcfg
+pkg_v1.Package(
+    name: "local/orders", version: "1.0.0", min_hirsel: "0.4.4",
+    charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [],
+    program: Some(Program(grants: Some([Clock]))),
+    deploy: Some(Deploy(serve: Some([Http(["orders.example"])]),
+                        memory_bytes: Some(268435456), places: [])),
+)
+```
+
+A `pkg_v1.Stack` contains a map of stable member names to
+`StackMember(package: Package(...), recipe: "...", role: Root | Template | Job)`.
+Each entry identifies its attested release recipe by its 64-digit hexadecimal root. A class binds `param` to a Template member.
+Omitting the template name selects the member named by the parameter.
+`Started(name)`, `Healthy(name)` and `Optional(name)` refer to roots.
+`CompletedJob(name)` and the names in `jobs` refer to Job members.
+A secret binding maps a Program Secret parameter to the host-local name in its
+`Sealed(name)` source. The launcher resolves that name when the Place starts.
+The declared target, when present on a member, agrees with its stack target.
+
+The checked root refuses cycles, unknown or mismatched references, conflicting
+serving names and invalid route limits. Each HTTP route selects a served hostname
+and path, an exposure, optional body, concurrency and rate limits, and response
+headers. Class templates and prerequisite jobs retain distinct roles in the
+desired catalog. The host refuses PITR retention and region spread until it can
+apply them. A Place may serve HTTP and TURN on distinct SNI names. For example,
+`serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])`
+selects the same owner for signaling and the four-hour TURN binding. The edge
+sends PROXY v2 to its loopback listener. Exact hostnames default to TLS-ALPN-01
+and wildcard hostnames use DNS-01. The operator can select the challenge for a
+declared name with `--set deploy.challenge.NAME=METHOD`. Each HTTP hostname has
+its own policies.
+A public `/` fallback preserves directory routing. A private `/internal` prefix
+returns 404 at the edge for that path and its descendants. Duplicate paths and
+public descendants of a private prefix are refused. Replacing a release may
+change its class declaration. Changing an existing group binding requires a new
+group.
+
+Desired rows are keyed by member name (by package name for a standalone Place).
+Their SHA-256 covers the UTF-8 JSON encoding of the pair
+`["hirsel.deploy.desired.v1", rows]`, with object keys in sorted order and HCFG
+integers in their decimal projection. Explicit target and memory settings take
+part in lowering. Host allocation occurs after this step. The host separately
+binds approval to the request, catalog, observed predecessor and reviewed facts.

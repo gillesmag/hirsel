@@ -6,15 +6,7 @@ fn submit_and_decide_commands() {
     let accepts =
         |args: &[&str]| hirsel_cli_args::parse(args.iter().map(|word| word.to_string())).is_ok();
     for args in [
-        vec![
-            "deploy",
-            "--recipe",
-            &recipe,
-            "--spec",
-            "group.hcfg",
-            "--create",
-            "--plan",
-        ],
+        vec!["deploy", "--recipe", &recipe, "--plan"],
         vec!["deploy", "member", "--source", "root", "--wait=5s"],
         vec!["op", "decide", &operation, "--decision", "-"],
         vec!["op", "get", &operation, "--wait"],
@@ -54,6 +46,7 @@ fn terminal_and_document_choose_identical_wire_bytes() {
         authority: CatalogStore { hi: 1, lo: 2 },
         request: operation.clone(),
         intent_digest: vec![3; 32],
+        desired_digest: Some(vec![5; 32]),
         input_digest: vec![4; 32],
         create: None,
         entries: Some(vec![]),

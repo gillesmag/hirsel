@@ -182,7 +182,7 @@ type StackRoutes {
 }
 
 fn stack_route(mut routes: StackRoutes, name: String, incarnation: u64, listen: String,
-    front: Option[operator.Front], idle_ms: u64) -> Result[(), StackError] {
+    fronts: List[operator.Front], idle_ms: u64) -> Result[(), StackError] {
     let Ok(addr) = std.net.parse_addr(listen) else {
         return Error(StackInvalid("invalid stack listener \(listen) for \(name)"))
     }
@@ -196,7 +196,7 @@ fn stack_route(mut routes: StackRoutes, name: String, incarnation: u64, listen: 
         }
         list.push(mut routes.listeners, (string.from(name), addr))
     }
-    if let Some(f) = front {
+    for f in fronts {
         let row = edge_feed_row(name, incarnation, listen, f, idle_ms)
         check_front(mut routes.claims, listen, row) ?=> |e| StackStore(FrontConfig(take e))
         list.push(mut routes.edge, take row)
@@ -214,7 +214,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         take e)
     while let Some((name, g)) = st(store.next(rd, mut cursor)) ?=> |e| StackStore(take e) {
         if is_none(g.class) {
-            stack_route(mut routes, name, g.incarnation, g.listen, g.front, h.policy.idle_ms)?
+            stack_route(mut routes, name, g.incarnation, g.listen, g.fronts, h.policy.idle_ms)?
         }
     }
     let mut tenants: Map[String, u64] = map.new()
@@ -234,7 +234,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
             return Error(StackConflict("duplicate Store directory \(spec.store)"))
         }
         map.insert(mut stores, string.from(spec.store), ())
-        stack_route(mut routes, subject.name, 0u64, spec.listen, spec.front, h.policy.idle_ms)?
+        stack_route(mut routes, subject.name, 0u64, spec.listen, spec.fronts, h.policy.idle_ms)?
         let added = 1u64 + match map.get(tenants, spec.tenant) {
             Some(n) => n,
             None => 0u64,
@@ -276,6 +276,9 @@ fn stack_new_member(h: Host, name: String, root: operator.StackRoot, id: Bytes,
         Some(g) => {
             if create || !is_none(g.class) || !is_none(g.retiring) || registering(h, subject.name) {
                 return Error(StackConflict("\(subject.name) is not an available stack root"))
+            }
+            if !same_bindings(subject.name, g, spec) {
+                return Error(StackConflict("the release changes an existing group binding"))
             }
             Some(stack_selection(h, subject.name, g)?)
         },
@@ -530,7 +533,7 @@ fn stack_status(h: Host, digest: Bytes) -> Result[operator.Answer, StackError] w
         let readiness = match actual {
             Some(s) => {
                 let public = match group_row(h, member.name) ?=> |e| StackStore(take e) {
-                    Some(g) => !is_none(g.front),
+                    Some(g) => list.len(g.fronts) > 0u64,
                     None => false,
                 }
                 stack_live(h, member.name, s, public)

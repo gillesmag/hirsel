@@ -1,0 +1,21 @@
+pkg_v1.Stack(
+    members: [("orders", StackMember(
+        role: Root,
+        recipe: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        package: Package(
+            name: "local/orders",
+            version: "1.0.0",
+            min_hirsel: "0.4.4",
+            charge: ChargeV1,
+            sources: [("main.hirsel", "main")],
+            dependencies: [],
+            program: Some(Program(grants: Some([Clock]))),
+            deploy: Some(Deploy(
+                serve: Some([Http(["orders.example"])]),
+                memory_bytes: Some(268435456),
+                places: [],
+                keep: Some(Keep(recordings_days: Some(30))),
+            )),
+        ),
+    ))],
+)

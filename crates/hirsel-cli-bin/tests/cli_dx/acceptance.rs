@@ -49,8 +49,8 @@ fn first_day_errors_name_the_correction() {
     let cases: &[(&[&str], &str, &str)] = &[
         (
             &["deploy"],
-            "spec",
-            "deploy requires the group specification (--spec SPEC). See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
+            "manifest",
+            "deploy requires hirsel.hcfg in the selected directory. See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
         ),
         (
             &["deply"],

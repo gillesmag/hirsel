@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from operator_fixture import check_creation_plan, group_spec, listening, pin_host, submit_fixture
+from operator_fixture import check_deploy_plans, deploy_fixture, listening, pin_host, submit_fixture
 from case_progress import run_case
 from std_native import ROOT, simulation_support
 from runner_rest import crash_part, no_jwt_at_rest, no_secret_at_rest
@@ -388,14 +388,13 @@ def host_law(args, root, work, engine, name):
         probe.bind(('127.0.0.1', 0))
         address = f'127.0.0.1:{probe.getsockname()[1]}'
     context = work / 'job-context.hcfg'
-    spec = work / 'group.hcfg'
+    spec = work / 'deploy-package'
     def create(store=work / 'group-store', recording=None):
-        group_spec(spec, 'app', address, store, launch_store, recording)
-        return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), '--spec',
-                str(spec), '--create', '--code-store', str(publish_store), '--wait', '--json']
+        binding = deploy_fixture(spec, 'app', address, store, launch_store, recording)
+        return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), *binding, '--code-store', str(publish_store), '--wait', '--json']
     register = create()
     deploy = [compiler, 'deploy', '--recipe', new_recipe, '--context', str(context),
-              '--group', 'app', '--spec', str(spec), '--code-store', str(publish_store), '--wait', '--json']
+              '--group', 'app', *register[register.index(str(spec)):register.index('--code-store')], '--code-store', str(publish_store), '--wait', '--json']
 
     def ready():
         return wait_ready(address)
@@ -575,7 +574,7 @@ def host_law(args, root, work, engine, name):
         return
 
     with running_host():
-        check_creation_plan(register)
+        check_deploy_plans(register)
         _, registered = outcome(register, f'{name}:register')
         assert registered['phase'] == 'installed', registered
         old = ready()

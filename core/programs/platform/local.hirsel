@@ -641,7 +641,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             }
             list.push(mut events, Inventory(take children, list.new(), list.new()))
         },
-        Bind(take g, _) => list.push(mut events, Bound(take g)),
+        Bind(take g, take address) => list.push(mut events, Bound(take g, take address)),
         Close(take g) => closed(mut a, take g),
         // A session's store is named by its id, which is its workdir and its Bucket prefix.
         DeleteStore(take name, _) => delete_store(mut a, take name, mut events),

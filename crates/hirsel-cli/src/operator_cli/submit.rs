@@ -25,35 +25,104 @@ pub(super) struct Prepared {
 }
 impl Inputs {
     pub fn open(&self, state: &Path, saved_digest: Option<&str>) -> Result<Prepared, Failure> {
-        // Every deploy carries the group document; only a creation binds its grants.
-        let spec = self.spec.as_deref().ok_or_else(|| {
-            Failure::input("spec", "deployment receipt has no group specification")
-        })?;
-        let (registration, mut grants) = config::group(spec)?;
-        if !self.create {
-            grants.clear();
+        let declaration = config::group(
+            &self.manifest,
+            self.member.as_deref(),
+            state,
+            &self.settings,
+        )?;
+        self.prepare(state, saved_digest, declaration)
+    }
+
+    pub(super) fn prepare(
+        &self,
+        state: &Path,
+        saved_digest: Option<&str>,
+        declaration: config::GroupPlan,
+    ) -> Result<Prepared, Failure> {
+        let mut registration = declaration.registration;
+        if let (Some(root), Some(recipe)) = (declaration.recipe.as_deref(), self.recipe.as_deref())
+            && root != recipe
+            && self.rollback.is_none()
+        {
+            return Err(Failure::input(
+                "recipe",
+                "recipe differs from the declared member",
+            ));
         }
-        let (input, upload, source, mut approvals) = submission(
-            self.source.clone(),
-            self.recipe.as_deref().or(self.package.as_deref()),
-            self.code.clone(),
-            grants,
+        let recipe = self.recipe.as_deref().or(declaration.recipe.as_deref());
+        if recipe.is_some() && self.source.is_some() {
+            return Err(Failure::input(
+                "source",
+                "a Stack member declares its attested recipe",
+            ));
+        }
+        let (source_dir, operand, code) = if let Some(recipe) = recipe {
+            let code = match &self.code {
+                Some(path) => path.clone(),
+                None => hirsel_pkg::user_config::compiler_store()
+                    .map_err(Failure::io)?
+                    .join("code-store"),
+            };
+            (None, Some(recipe), Some(code))
+        } else {
+            if self.code.is_some() {
+                return Err(Failure::input(
+                    "code-store",
+                    "a code store requires an attested recipe",
+                ));
+            }
+            match &self.source {
+                Some(root) => (Some(root.clone()), self.package.as_deref(), None),
+                None => (self.manifest.parent().map(Path::to_owned), Some("."), None),
+            }
+        };
+        let (input, upload, source, approvals) = submission(
+            source_dir,
+            operand,
+            code,
+            declaration.approvals,
             state,
             saved_digest,
         )
         .map_err(|e| Failure::input("input", e))?;
+        if let Some(source) = &source {
+            if source.manifest_digest != Some(declaration.manifest_digest) {
+                return Err(Failure::input(
+                    "manifest",
+                    "package declaration changed during capture",
+                ));
+            }
+            registration.packages.extend_from_slice(&source.roots);
+            registration.packages.sort_unstable();
+            registration.packages.dedup();
+        }
         if let Some(u) = &upload {
-            if !self.create {
-                approvals.foreign = hirsel_core_driver::foreign_archive::native_bindings(&u.recipe)
-                    .filter_map(|g| g.values.first().cloned())
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-                approvals.exec = hirsel_core_driver::exec_launch::arguments(&u.recipe)
-                    .filter_map(|s| s.strip_prefix("--hirsel-exec=").map(str::to_owned))
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
+            use hirsel_core_ir::release_recipe::GrantKind;
+            if u.recipe.launch.target != hirsel_core_driver::host::HOST_TARGET.triple() {
+                return Err(Failure::input(
+                    "target",
+                    "attested recipe cannot run on the selected host",
+                ));
+            }
+            let attested = u
+                .recipe
+                .launch
+                .grants
+                .iter()
+                .filter(|g| g.kind == GrantKind::Secret)
+                .filter_map(|g| match g.values.as_slice() {
+                    [source, policy] if source.starts_with("sealed:") => {
+                        Some((source.clone(), policy.clone()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if attested != declaration.sealed {
+                return Err(Failure::input(
+                    "grants",
+                    "sealed Secret bindings differ from the attested recipe",
+                ));
             }
             if let Some(why) = approvals.check(&u.recipe) {
                 return Err(Failure::input(
@@ -61,8 +130,7 @@ impl Inputs {
                     why.split("; pass --grant").next().unwrap_or(&why),
                 ));
             }
-            if self.create
-                && registration.record.is_some()
+            if registration.record.is_some()
                 && let Some(why) =
                     hirsel_core_driver::reachability::foreign_recording_refusal(&u.recipe)
             {
@@ -82,22 +150,12 @@ pub(crate) fn deploy(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
     env.contract = "submit";
-    if !req
-        .options
-        .iter()
-        .any(|option| matches!(option, O::GroupSpec(_)))
-    {
-        env.fail(Failure::input(
-            "spec",
-            format!(
-                "{} requires the group specification (--spec SPEC). See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
-                req.command.name
-            ),
-        ));
-        return env.render_usage_error(json);
-    }
     if let Err(error) = submit(req, &mut env) {
+        let usage = error.field == Some("manifest");
         env.fail(error);
+        if usage {
+            return env.render_usage_error(json);
+        }
     }
     env.render(json)
 }
@@ -123,8 +181,9 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         },
         rollback,
         source: None,
-        spec: None,
-        create: false,
+        manifest: PathBuf::new(),
+        member: None,
+        settings: Vec::new(),
         recipe: None,
         code: None,
     };
@@ -140,37 +199,38 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             O::RequestId(v) => request = Some(v),
             O::Recipe(v) => inputs.recipe = Some(v),
             O::CodeStore(v) => inputs.code = Some(abs(v)?),
-            O::GroupSpec(v) => inputs.spec = Some(abs(v)?),
-            O::Create => inputs.create = true,
+            O::Setting(v) => inputs.settings.push(v),
             O::SourceDir(v) => inputs.source = Some(abs(v)?),
         }
     }
-    if inputs.recipe.is_some() && (inputs.package.is_some() || inputs.source.is_some())
-        || inputs.code.is_some() && inputs.recipe.is_none()
-    {
+    if inputs.source.is_some() && (inputs.recipe.is_some() || inputs.code.is_some()) {
         return Err(Failure::input(
             "input",
             "choose DIR [--source ROOT] or --recipe R [--code-store DIR]",
         ));
     }
-    if rollback.is_none() && inputs.recipe.is_none() && inputs.source.is_none() {
-        inputs.source = Some(
-            std::path::absolute(
-                inputs
-                    .package
-                    .take()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| ".".into()),
-            )
-            .map_err(Failure::io)?,
-        );
-    }
-    if inputs.recipe.is_some() && inputs.code.is_none() {
-        inputs.code = Some(
-            hirsel_pkg::user_config::compiler_store()
-                .map_err(Failure::io)?
-                .join("code-store"),
-        );
+    let package_dir = Path::new(inputs.package.as_deref().unwrap_or("."));
+    let directory = if let Some(root) = &inputs.source {
+        if package_dir != Path::new(".")
+            && !package_dir
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(Failure::input(
+                "source",
+                "package must be relative to the source root",
+            ));
+        }
+        root.join(package_dir)
+    } else {
+        std::path::absolute(package_dir).map_err(Failure::io)?
+    };
+    inputs.manifest = directory.join("hirsel.hcfg");
+    if !inputs.manifest.try_exists().map_err(Failure::io)? {
+        return Err(Failure::input(
+            "manifest",
+            "deploy requires hirsel.hcfg in the selected directory. See https://github.com/hirsel-lang/hirsel/blob/main/docs/FIRST-DAY.md#deploy-a-place",
+        ));
     }
     env.contract = if plan {
         "plan"
@@ -180,6 +240,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         "submit"
     };
     let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
+    let declaration = config::Declaration::read(&inputs.manifest, &inputs.settings)?;
     if context.as_deref() == Some("dev") {
         return Err(Failure::input(
             "context",
@@ -187,6 +248,17 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         ));
     }
     let target = Target::resolve(context.as_deref())?;
+    if declaration.is_stack() && rollback.is_none() {
+        if name.is_some() || target.name().is_some() {
+            return Err(Failure::input(
+                "group",
+                "a stack deployment requires a whole-host context and includes every root",
+            ));
+        }
+        return super::stack::submit(inputs, declaration, &target, &d, plan, wait.as_ref(), env);
+    }
+    inputs.member =
+        super::observe::selection(&target, name.as_deref())?.map(|(name, _)| name.to_owned());
     let authority = target.authority()?;
     let loc = Location::new(authority, &d)?;
     let prior = loc.read()?;
@@ -249,9 +321,20 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             historical_subject = Some(subject);
         }
     }
-    let prepared = inputs.open(
-        target.state()?,
+    let names = declaration.members();
+    let single = match (inputs.member.as_deref(), names.as_slice()) {
+        (Some(name), _) => name,
+        (None, [name]) => name,
+        _ => return Err(Failure::input("group", "select a root")),
+    };
+    let state = target.state()?;
+    let group = declaration
+        .group(single, state)
+        .map_err(|why| Failure::input("manifest", why))?;
+    let prepared = inputs.prepare(
+        state,
         prior.as_ref().map(|r| r.input_digest.as_str()),
+        group,
     )?;
     let selected = name
         .as_deref()
@@ -278,7 +361,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     if incarnation.is_some_and(|id| id != subject.generation) {
         return Err(Failure::input("group", "group incarnation changed"));
     }
-    if subject.name != name || subject.predecessor.is_some() == inputs.create {
+    if subject.name != name || rollback.is_some() && subject.predecessor.is_none() {
         return Err(Failure::input(
             "group",
             "target does not match the requested group or expected absence",
@@ -288,41 +371,16 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         name: subject.name.clone(),
         incarnation: subject.generation,
     })?;
-    let pre = hex::encode(&subject.encode());
-    let input_digest = digest(&prepared.input);
-    let Approvals { foreign, exec } = prepared.approvals;
-    let registration = Box::new(prepared.registration);
-    let ask = if inputs.create {
-        Ask::Register(
-            d.clone(),
-            registration,
-            prepared.input,
-            foreign,
-            exec,
-            subject,
-            plan,
-        )
-    } else {
-        Ask::Begin(
-            d.clone(),
-            subject,
-            prepared
-                .input
-                .try_into()
-                .map_err(|e| Failure::input("input", e))?,
-            foreign,
-            exec,
-            registration,
-            plan,
-        )
-    };
-    loc.save(&Receipt {
-        id: loc.id.clone(),
-        intent_digest: digest(&ask),
-        input_digest,
-        subject: pre,
+    let ask = save_intent(
+        &loc,
+        &d,
+        subject,
         inputs,
-    })?;
+        prepared.registration,
+        prepared.input,
+        prepared.approvals,
+        plan,
+    )?;
     loc.announce()?;
     locate(env, &target, &loc, authority, &d);
     Exchange {
@@ -336,4 +394,49 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         plan,
     }
     .run(&ask, env)
+}
+
+pub(super) fn save_intent(
+    loc: &Location,
+    d: &[u8],
+    subject: crate::operator::Precondition,
+    inputs: Inputs,
+    registration: Registration,
+    input: Input,
+    approvals: Approvals,
+    plan: bool,
+) -> Result<Ask, Failure> {
+    let pre = hex::encode(&subject.encode());
+    let input_digest = digest(&input);
+    let Approvals { foreign, exec } = approvals;
+    let registration = Box::new(registration);
+    let ask = if subject.predecessor.is_none() {
+        Ask::Register(
+            d.to_vec(),
+            registration,
+            input,
+            foreign,
+            exec,
+            subject,
+            plan,
+        )
+    } else {
+        Ask::Begin(
+            d.to_vec(),
+            subject,
+            input.try_into().map_err(|e| Failure::input("input", e))?,
+            foreign,
+            exec,
+            registration,
+            plan,
+        )
+    };
+    loc.save(&Receipt {
+        id: loc.id.clone(),
+        intent_digest: digest(&ask),
+        input_digest,
+        subject: pre,
+        inputs,
+    })?;
+    Ok(ask)
 }

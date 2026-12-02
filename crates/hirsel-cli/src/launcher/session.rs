@@ -296,7 +296,7 @@ pub(crate) enum Event {
     Refused(Child, Refusal),
     Ended(Child, End),
     Arrived(Group),
-    Bound(Group),
+    Bound(Group, String),
     BindFailed(Group, String),
     Closed(Group),
     Retired(Group),
@@ -849,7 +849,7 @@ session_wire!(Event, "event tag", w, r;
         end.put(w);
     } => Self::Ended(Child::get(r)?, End::get(r)?),
     4 => Arrived(g) { g.put(w); } => Self::Arrived(Group::get(r)?),
-    5 => Bound(g) { g.put(w); } => Self::Bound(Group::get(r)?),
+    5 => Bound(g, address) { g.put(w); w.bytes(address.as_bytes()); } => Self::Bound(Group::get(r)?, r.string()?),
     6 => BindFailed(g, why) {
         g.put(w);
         w.bytes(why.as_bytes());

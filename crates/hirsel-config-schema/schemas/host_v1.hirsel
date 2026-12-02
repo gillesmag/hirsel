@@ -142,55 +142,6 @@ pub type NetSettings {
 
 pub type PollOrder = Rotating | RotatingGroupsFirst
 
-pub type Group {
-    name: String,
-    tenant: String,
-    listen: String,
-    store: String,
-    workdir: String,
-    trusted: bool,
-    memory_bytes: Option[u64],
-    /// Capabilities granted to the running group.
-    grants: List[Grant],
-    package_roots: List[String],
-    args: List[String],
-    front: Option[Front],
-    tape: Option[Tape],
-    recording_policy: Option[RecordingPolicy],
-    /// One Place class per `Places` entry parameter of the group's recipe (launch.md "Place classes"). Empty for a group with no `Places` parameter.
-    places: List[PlaceClass],
-}
-
-/// A Place class. `Class` names its template recipe (64 hex digits). `Open` names none: the Hub publishes the class's templates from source (launch.md "Open classes"), each linking only `package_roots`, and the class holds at most `templates` of them at once. An open class's `grants` may name only Clock, Random and Tasks. Both state the entry parameter they bind, the child's grant bindings in full, the child bound, each child's release memory allowance and the removal disposition.
-pub type PlaceClass =
-    Class(param: String, template: String, grants: List[Grant], children: u64, memory_bytes: Option[
-        u64], retire: Retire)
-    | Open(param: String, package_roots: List[String], grants: List[Grant], children: u64,
-        templates: u32, memory_bytes: Option[u64], retire: Retire)
-
-/// What the approved class does with a removed child's store after it drains.
-pub type Retire = Keep | Delete
-
-pub type FrontChallenge = Http01 | TlsAlpn01 | Dns01
-
-pub type FrontName {
-    name: String,
-    challenge: Option[FrontChallenge],
-}
-
-pub type Front =
-    Http(List[FrontName], List[EdgePolicy])
-    | Stream(List[FrontName])
-    | Turn(List[FrontName], u32)
-
-pub type Tape {
-    dir: String,
-}
-
-pub type RecordingPolicy {
-    retention_days: u64,
-}
-
 pub type Decision {
     plan_digest: String,
     verdict: Verdict,

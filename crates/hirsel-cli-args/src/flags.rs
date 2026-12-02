@@ -16,8 +16,6 @@ flags! {
     SetupCatalog ["--catalog"] "DIR" => "Read signed release statements from this directory instead of the network.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
-    GroupSpec ["--spec"] "SPEC" => "Read the group's host_v1.Group document, which every deploy carries.";
-    Create ["--create"] => "Create the group from its --spec document if its observed name is absent.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";
     DeleteStore ["--delete-store"] => "Delete the retired group's store directory once the group has drained.";
     Approve ["--approve"] "FILE" => "Write an approval for the saved plan to a new file and submit it.";
@@ -50,7 +48,7 @@ flags! {
     RegistryRetireUnexpected ["--retire-unexpected"] => "Retire unexpected releases using an owner signer.";
     PublishSourceCommit ["--source-commit"] "HEX" => "Include this Git object name in each release intent.";
     AddRoot ["--root"] "sha256:HEX" => "Require this archive head root.";
-    AdoptSpec ["--as"] "GROUP.hcfg" => "Read the fresh group registration.";
+    AdoptSpec ["--as"] "hirsel.hcfg" => "Read the restored Place deployment declaration.";
     AdoptAssembly ["--assembly"] "HEX" => "Select a retained assembly for the restored release.";
     AddAs ["--as"] "ALIAS" => "Bind the dependency under this alias.";
     AddAllow ["--allow"] "KIND,..." => "Consent to these authority kinds and write them as the binding's ceiling; required when the package reaches any kind.";

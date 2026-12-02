@@ -81,7 +81,7 @@ struct Sources {
     files: Vec<PathBuf>,
     protected: Vec<PathBuf>,
     has_grants: bool,
-    has_root: bool,
+    root_limit: Option<u64>,
 }
 
 fn sources(server: &Path) -> Result<Sources, Error> {
@@ -142,7 +142,7 @@ fn sources(server: &Path) -> Result<Sources, Error> {
         files,
         protected,
         has_grants: selected.is_some_and(|m| m.package.program.is_some()),
-        has_root: selected.is_some_and(|m| m.package.launch.root_limit.is_some()),
+        root_limit: selected.and_then(|m| m.package.launch.root_limit),
     })
 }
 
@@ -150,6 +150,7 @@ use directory::source_state;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct ImageRef {
+    root_limit: u64,
     number: u64,
     identity: [u8; 32],
 }
@@ -161,7 +162,7 @@ struct Image {
 }
 
 impl Image {
-    fn read(path: &Path, options: &Options, number: u64) -> Result<Self, Error> {
+    fn read(path: &Path, options: &Options, number: u64, root_limit: u64) -> Result<Self, Error> {
         let mut file = fs::File::open(path)?;
         let (describe, identity) = if hirsel_launch::is_place(&file) {
             let response = crate::sdk_command::describe_at(
@@ -185,7 +186,11 @@ impl Image {
             (None, identity.0)
         };
         Ok(Self {
-            reference: ImageRef { number, identity },
+            reference: ImageRef {
+                number,
+                identity,
+                root_limit,
+            },
             describe,
             build: None,
         })
@@ -465,7 +470,7 @@ impl Supervisor<'_> {
 
     fn retained(&self, image: ImageRef) -> Result<Image, Error> {
         let executable = self.directory.image(image.number);
-        let found = Image::read(&executable, self.options, image.number)?;
+        let found = Image::read(&executable, self.options, image.number, image.root_limit)?;
         if found.reference.identity != image.identity {
             return Err("retained executable has another release identity".into());
         }
@@ -666,6 +671,24 @@ impl Supervisor<'_> {
                 active.image.build = candidate.build;
                 return Ok(true);
             }
+        }
+        if let Some(memory) = self.options.release_memory {
+            let old = self
+                .active
+                .as_ref()
+                .map_or(0, |s| s.image.reference.root_limit);
+            if candidate.reference.root_limit > memory
+                || old > memory - candidate.reference.root_limit
+            {
+                self.directory.discard(candidate.reference.number)?;
+                self.broken(
+                    "admission refused",
+                    "OLD and NEW exceed deploy.memory_bytes",
+                );
+                return Ok(false);
+            }
+        }
+        if let Some(active) = &self.active {
             let old = active.image.reference;
             if let Some(id) = active.store().0
                 && candidate.describe.is_some()
@@ -778,7 +801,12 @@ impl Supervisor<'_> {
                 use hirsel_core_driver::meter::trace;
                 let image = {
                     let _phase = trace::span("assemble/admit");
-                    Image::read(&path, self.options, number)
+                    let root_limit = self
+                        .options
+                        .build_root
+                        .or(inputs.root_limit)
+                        .unwrap_or(crate::launch_settings::DEV_PLACE_ROOT);
+                    Image::read(&path, self.options, number, root_limit)
                 };
                 match image {
                     Ok(_) if changed() => {
@@ -917,6 +945,9 @@ fn serve_place(
     recorded["session"] = control.session().into();
     recorded["pid"] = std::process::id().into();
     hirsel_pkg::fs::atomic_write(&state, &serde_json::to_vec(&recorded)?)?;
+    if let Some(digest) = &options.desired_digest {
+        eprintln!("hirsel dev desired plan {digest}");
+    }
     let control_server = control::Server::start(&options.server, control.clone())?;
     let proxy = proxy::Proxy::start(public, proxy::Front::Member(backend, Arc::clone(&current)))?;
     let mut dev = Supervisor {

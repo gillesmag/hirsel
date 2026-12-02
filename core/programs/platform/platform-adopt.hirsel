@@ -58,7 +58,7 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
     if list.len(hash) != 32 {
         return Error(Denied("invalid release binding"))
     }
-    let mut binding: Inline[u8, 32] =[0; 32]
+    let mut binding: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         binding[i] = hash[i]
     }
@@ -74,13 +74,13 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
         store.run(mut h.db, None, (store.copy_env(assemble_ns), store.copy_env(d), store.copy_env(
             fetch_ns), store.copy_env(key), store.copy_env(name), store.copy_env(t), store.copy_env(
             restored)), fn(mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.5 .groups, call_env.4))? else {
+            let Some(found) = st(store.fetch(tx, call_env.5.groups, call_env.4))? else {
                 return Error(Unknown)
             }
-            if found.incarnation != call_env.1 .incarnation {
+            if found.incarnation != call_env.1.incarnation {
                 return Error(Unknown)
             }
-            if let Some(_) = st(store.fetch(tx, call_env.5 .wake, call_env.4))? {
+            if let Some(_) = st(store.fetch(tx, call_env.5.wake, call_env.4))? {
                 return Error(Exists)
             }
             let mut g = found
@@ -90,25 +90,25 @@ fn install_first(mut h: Host, name: String, d: Admitting, key: Bytes, fetch_ns: 
                 check_restored_peers(tx, call_env.5, call_env.4, g.listen, child)?
                 g.activation = intent.activation
                 g.store_id = Some((child.hi, child.lo))
-                st(store.put(mut tx, call_env.5 .restored_groups, g.incarnation, intent))?
+                st(store.put(mut tx, call_env.5.restored_groups, g.incarnation, intent))?
             }
-            g.source = installed_source(tx, call_env.5, call_env.1 .request)?
-            st(store.put(mut tx, call_env.5 .groups, call_env.4, g))?
-            st(store.put(mut tx, call_env.5 .wake, call_env.4, WakeRow(wake: Clean(None),
+            select_input(mut g, tx, call_env.5, call_env.1.request)?
+            st(store.put(mut tx, call_env.5.groups, call_env.4, g))?
+            st(store.put(mut tx, call_env.5.wake, call_env.4, WakeRow(wake: Clean(None),
                 gen: 0u64)))?
             let report = operator.Report(fetch_ns: Some(call_env.2), assemble_ns: Some(call_env.0),
                 pause: NotStarted, preview: operator.no_preview())
             if let Some(_) = call_env.6 {
-                let Some(found_request) = st(store.fetch(tx, call_env.5 .requests,
-                    call_env.1 .request))? else {
+                let Some(found_request) = st(
+                    store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
                     return Error(Unknown)
                 }
                 let mut saved = found_request
                 saved.status = Done(AwaitStorePhase(report))
-                return st(store.put(mut tx, call_env.5 .requests, call_env.1 .request, saved))
+                return st(store.put(mut tx, call_env.5.requests, call_env.1.request, saved))
             }
-            finish_request(mut tx, call_env.5, call_env.4, call_env.1 .request, InstalledPhase(
-                g.activation, clone(call_env.3), report))
+            finish_request(mut tx, call_env.5, call_env.4, call_env.1.request,
+                InstalledPhase(g.activation, clone(call_env.3), report))
         })
     }
     list.push(mut out, Release(d.attempt))

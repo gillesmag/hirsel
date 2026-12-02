@@ -782,6 +782,10 @@ fn begin(mut h: Host, conn: u64, principal: OperatorIdentity, ask: operator.Ask,
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
+    if !same_bindings(g.name, row, spec) {
+        refuse(mut h, conn, ConflictClass, "the release changes an existing group binding")
+        return
+    }
     if registering(h, g.name) {
         refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
         return

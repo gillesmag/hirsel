@@ -4,7 +4,7 @@ use super::{
     NodeReservation, StackApproval, StackDependency, StackReceipt, StackRoot, Workload,
 };
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
-use hirsel_config_schema::host_v1::{EdgeField, EdgePeer, EdgePolicy, EdgeRate};
+use hirsel_config_schema::pkg_v1::{EdgeField, EdgePeer, EdgePolicy, EdgeRate};
 use std::io;
 
 impl Wire for bool {
@@ -97,6 +97,21 @@ macro_rules! policy_record {
         }
     };
 }
+impl Wire for hirsel_config_schema::pkg_v1::Exposure {
+    fn put(&self, w: &mut Writer) {
+        w.u32(match self {
+            Self::Public => 0,
+            Self::Private => 1,
+        });
+    }
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        match r.u32()? {
+            0 => Ok(Self::Public),
+            1 => Ok(Self::Private),
+            _ => Err(malformed("invalid route exposure")),
+        }
+    }
+}
 policy_record!(EdgeField { name, value });
 policy_record!(EdgePeer { cidrs, header });
 policy_record!(EdgeRate {
@@ -107,6 +122,7 @@ policy_record!(EdgeRate {
 });
 policy_record!(EdgePolicy {
     prefix,
+    exposure,
     methods,
     allow_query,
     trusted_peer,
@@ -120,6 +136,7 @@ policy_record!(EdgePolicy {
 list!(u64);
 list!(EdgeField);
 list!(EdgePolicy);
+list!(super::Front);
 list!(EntryLine);
 list!(FrontName);
 list!(NodeReservation);
