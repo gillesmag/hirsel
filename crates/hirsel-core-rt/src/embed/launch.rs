@@ -152,7 +152,9 @@ pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Clien
     let mut dial = bridge.dial.lock().unwrap();
     if dial.armed == Some(hirsel_rt_kernel::unit::current_key()) {
         dial.armed = None;
-        dial.captured = Some(OwnedClient::new(client.clone_client()));
+        if super::dial::is_dialer(client) {
+            dial.captured = Some(OwnedClient::new(client.clone_client()));
+        }
     }
 }
 
@@ -854,9 +856,9 @@ fn a_place_captures_only_the_dialer_its_own_execution_opens() {
     let dialing = Dialing::enter(&place, &bridge);
     bridge.on_emit(&[1]);
     let mut unit = UnitCtx::unfunded();
-    let rows = &super::dial::server::DIAL_ROWS;
+    let rows = &super::dial::DIAL_ROWS;
     let opened: Vec<_> = (0..3)
-        .map(|_| unit.conn_open(16, 16, 0, 16, rows))
+        .map(|_| unit.conn_open(16, 40, 0, 40, rows))
         .collect();
     // A host thread and a sibling place open connections while the place is armed.
     maybe_capture_dialer(&opened[0].1);

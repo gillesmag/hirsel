@@ -37,6 +37,24 @@ pub(super) const LOCAL_ROOM: u64 = 64 * 1024;
 const BYTES_ROWS: [[u64; 4]; 1] = [[0, SEQ, 1, 1]];
 /// `Accepted` crossing rows: `to: Client[Bytes]` at offset 0 (align 8), `code: u16` at offset 8.
 const ACCEPTED_ROWS: [[u64; 4]; 1] = [[0, CLIENT, 0, 0]];
+/// Native record layout of `std.wsock.Dial`.
+#[repr(C)]
+pub(super) struct Dial {
+    credential: [u64; 3],
+    back: *mut ClientH,
+    accept: *mut ClientH,
+}
+
+// Crossing rows follow declaration order, while the native fields are size-sorted.
+pub(super) const DIAL_ROWS: [[u64; 4]; 3] = [
+    [std::mem::offset_of!(Dial, back) as u64, CLIENT, 0, 0],
+    [std::mem::offset_of!(Dial, accept) as u64, CLIENT, 0, 0],
+    [std::mem::offset_of!(Dial, credential) as u64, SEQ, 1, 1],
+];
+pub(super) fn is_dialer(client: &Client) -> bool {
+    client.0.stride() == size_of::<Dial>() && client.0.rows() == DIAL_ROWS
+}
+
 /// Empty wake connection rows.
 const EMPTY_ROWS: [[u64; 4]; 0] = [];
 
@@ -271,20 +289,21 @@ fn run_io_loop(
                         unit.conn_open(1, 16, 0, 16, &ACCEPTED_ROWS);
                     let back_ptr = ClientH::publish(back_client);
                     let accept_ptr = ClientH::publish(accept_client);
-                    let dial_flat: [u64; 5] = [
-                        back_ptr as u64,
-                        accept_ptr as u64,
-                        credential.as_ptr() as u64,
-                        credential.len() as u64,
-                        credential.len() as u64,
-                    ];
-                    // SAFETY: `dial_flat` matches `std.wsock.Dial`: two initialized `ClientH*`
-                    // pointers, then `credential: Bytes` as `[ptr, len, cap]` over bytes this
-                    // arm owns until the send returns.
+                    let dial = Dial {
+                        credential: [
+                            credential.as_ptr() as u64,
+                            credential.len() as u64,
+                            credential.capacity() as u64,
+                        ],
+                        back: back_ptr,
+                        accept: accept_ptr,
+                    };
+                    // SAFETY: the published clients and credential remain live through
+                    // this non-blocking send on the captured Dial connection.
                     let sent = unsafe {
                         UnitCtx::send_cross(
                             &dialer.client().0,
-                            CrossSend::new(dial_flat.as_ptr().cast()),
+                            CrossSend::new(std::ptr::from_ref(&dial).cast()),
                             round8(credential.len() as u64),
                             false,
                             || &mut unit,

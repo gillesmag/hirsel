@@ -1,6 +1,5 @@
 //! Place-side dialer for the native embed ABI fixtures.
-use super::{BYTES_ROWS, push_released, round8, wait_on_thread};
-use hirsel_core_layout::cross::{CLIENT, SEQ};
+use super::{BYTES_ROWS, DIAL_ROWS, Dial, push_released, round8, wait_on_thread};
 use hirsel_rt_kernel::unit::ledger::{
     Took, UnitCtx,
     conn::{Client, Inbox, Sent},
@@ -17,10 +16,6 @@ fn begin_seal(unit: &mut UnitCtx, inbox: Inbox, sealing: &mut HashMap<usize, Inb
     unit.seal(&inbox);
     sealing.insert(key, inbox);
 }
-
-/// `std.wsock.Dial` crossing rows: `back`, `accept`, then `credential: Bytes` at offset 16.
-pub(in crate::embed) const DIAL_ROWS: [[u64; 4]; 3] =
-    [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0], [16, SEQ, 1, 1]];
 
 /// Events produced by [`DialServer::poll_event`].
 pub enum DialServerEvent {
@@ -95,14 +90,11 @@ impl DialServer {
                 Took::Item if ident == self.dial_key => {
                     let mut pair: Option<(Client, Client)> = None;
                     let _ = self.dial_inbox.receive_cross(|_, flat, _, _| {
-                        // SAFETY: `Dial` begins `[back: *mut ClientH, accept: *mut ClientH]`; this
-                        // fixture binds nobody and leaves the credential unread.
-                        unsafe {
-                            let back = ClientH::take(flat.cast::<*mut ClientH>().read_unaligned());
-                            let acc =
-                                ClientH::take(flat.add(8).cast::<*mut ClientH>().read_unaligned());
-                            pair = Some((back, acc));
-                        }
+                        // SAFETY: the inbox was opened with the native Dial layout.
+                        // Each client is transferred to the receiver once.
+                        let dial = unsafe { flat.cast::<Dial>().read_unaligned() };
+                        pair =
+                            Some(unsafe { (ClientH::take(dial.back), ClientH::take(dial.accept)) });
                         Ok::<(), ()>(())
                     });
                     if let Some((back, acc)) = pair {
