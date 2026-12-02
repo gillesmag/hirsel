@@ -43,7 +43,7 @@ impl CheckProduct {
             diagnostic_paths: Default::default(),
             diagnostic_files: BTreeMap::new(),
             definitions: BTreeMap::new(),
-            columns_refused: BTreeMap::new(),
+            columns: Default::default(),
             diagnostics: vec![],
             incomplete: vec![],
             resources: vec![],

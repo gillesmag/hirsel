@@ -4,12 +4,18 @@
 use super::*;
 use hirsel_core_front::{ColumnsArgument, columns_message};
 
+#[derive(Clone, Default)]
+pub(super) struct Columns {
+    pub(super) refused: BTreeMap<DefPath, String>,
+    pub(super) requirements: BTreeMap<DefPath, Vec<u32>>,
+}
+
 impl CheckProduct {
     pub(crate) fn check_columns_instance(
         &self,
         definition: &DefPath,
     ) -> Result<(), crate::instances::InstanceStop> {
-        if let Some(message) = self.columns_refused.get(definition) {
+        if let Some(message) = self.columns.refused.get(definition) {
             return Err(crate::instances::InstanceStop::Incomplete {
                 definition: definition.clone(),
                 message: format!("FAIL-8: {message}"),
@@ -20,9 +26,11 @@ impl CheckProduct {
 
     pub(crate) fn check_body_constraints(
         &mut self,
+        produce: bool,
         mut bind: impl FnMut(&DefinitionProduct, &mut Site),
     ) -> io::Result<()> {
-        let columns = self.columns_refusals(&mut bind)?;
+        let columns =
+            hirsel_core_ids::published::catch_io(|| self.columns_refusals(produce, &mut bind))?;
         let flow = self.flow_refusals(&mut bind);
         self.diagnostics.extend(flow);
         self.diagnostics.extend(columns);
@@ -32,6 +40,7 @@ impl CheckProduct {
 
     fn columns_refusals(
         &mut self,
+        produce: bool,
         mut bind: impl FnMut(&DefinitionProduct, &mut Site),
     ) -> io::Result<Vec<Refusal>> {
         type Parameter = (DefPath, u32);
@@ -39,28 +48,25 @@ impl CheckProduct {
         let mut concrete = Vec::new();
         let mut required = BTreeSet::new();
         let mut pending = Vec::new();
-        let mut queue = self
-            .definitions
-            .values()
-            .filter(|body| !body.check.columns.is_empty())
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut missing = BTreeSet::new();
-        while let Some(body) = queue.pop() {
-            if body.check.resource_refusal.is_some() || !body.check.refusals.is_empty() {
+        let mut imported = BTreeSet::new();
+        for body in self.definitions.values() {
+            if body.check.columns.is_empty()
+                || body.check.resource_refusal.is_some()
+                || !body.check.refusals.is_empty()
+            {
                 continue;
             }
             for &parameter in &body.check.columns.parameters {
                 pending.push((body.definition.clone(), parameter));
             }
             for call in &body.check.columns.calls {
-                if !self.definitions.contains_key(&call.callee)
-                    && missing.insert(call.callee.clone())
-                    && let Some(image) = &self.image
-                    && image.has_body(&call.callee)?
+                // The image already closed each callee's requirements over its calls.
+                if let Some(image) = &self.image
+                    && !self.definitions.contains_key(&call.callee)
+                    && imported.insert(call.callee.clone())
+                    && let Some(parameters) = image.directory()?.columns.get(&call.callee)
                 {
-                    let callee = image.demand(&call.callee)?;
-                    queue.push(callee);
+                    pending.extend(parameters.iter().map(|&i| (call.callee.clone(), i)));
                 }
                 for (i, argument) in &call.arguments {
                     let target = (call.callee.clone(), *i);
@@ -94,7 +100,8 @@ impl CheckProduct {
             bind(&body, &mut site);
             if reported.insert((site.source, site.item, site.span.start, row.clone())) {
                 let message = columns_message(&row);
-                self.columns_refused
+                self.columns
+                    .refused
                     .entry(body.definition.clone())
                     .or_insert_with(|| message.clone());
                 refusals.push(Refusal {
@@ -107,6 +114,17 @@ impl CheckProduct {
                     unresolved: None,
                     detail: None,
                 });
+            }
+        }
+        if produce {
+            for (definition, parameter) in required {
+                if !imported.contains(&definition) {
+                    self.columns
+                        .requirements
+                        .entry(definition)
+                        .or_default()
+                        .push(parameter);
+                }
             }
         }
         Ok(refusals)

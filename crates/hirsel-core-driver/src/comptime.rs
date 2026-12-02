@@ -134,7 +134,7 @@ impl CheckProduct {
             Err(stop) => {
                 let refused_elsewhere = match &stop {
                     crate::instances::InstanceStop::Incomplete { definition, .. } => {
-                        self.columns_refused.contains_key(definition)
+                        self.columns.refused.contains_key(definition)
                             || self.demand_body(definition).is_ok_and(|p| {
                                 !p.check.refusals.is_empty()
                                     || !p.incomplete.is_empty()

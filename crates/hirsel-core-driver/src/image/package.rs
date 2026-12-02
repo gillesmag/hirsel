@@ -15,8 +15,8 @@ use producing::Producing;
 
 const KINDS: usize = Kind::ALL.len();
 type Counts = [u32; KINDS];
-/// The image format an image key names: 2 holds its packages' authority facts.
-const FORMAT: u32 = 2;
+/// The image format an image key names.
+const FORMAT: u32 = 3;
 
 /// One composed package image: where its records are and how they are read.
 pub(crate) struct Layer {
@@ -245,6 +245,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
     let mut anchors = base.anchors.clone();
     let mut offsets = base.offsets.clone();
     let mut definitions = base.definitions.clone();
+    let mut columns = base.columns.clone();
     let mut values = base.values.clone();
     let mut authority = base.authority.clone();
     // The rows of the composed images, by the identity an image names them by.
@@ -367,6 +368,9 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
         for (path, record) in own.definitions.iter() {
             definitions.insert(path.clone(), *record);
         }
+        for (path, parameters) in own.columns.iter() {
+            columns.insert(path.clone(), parameters.clone());
+        }
         for (address, value) in own.values.iter() {
             values.insert(*address, value.clone());
         }
@@ -440,6 +444,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
         offsets,
         declarations: base.declarations,
         definitions,
+        columns,
         values,
         diagnostics: base.diagnostics.clone(),
         incomplete: base.incomplete.clone(),
@@ -610,6 +615,8 @@ impl Driver {
                     offsets: writer.map(&offsets)?,
                     declarations: store.put(&encode(&library.publish_own(&mut writer)?)?)?,
                     definitions: writer.map(&definitions)?,
+                    columns: writer
+                        .map(&product.columns.requirements.clone().into_iter().collect())?,
                     values: writer.map(&product.constant_values.published())?,
                     diagnostics: Table::default(),
                     incomplete: Table::default(),

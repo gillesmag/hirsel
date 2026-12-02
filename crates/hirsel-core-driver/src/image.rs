@@ -149,6 +149,8 @@ pub(crate) struct ImageDirectory {
     pub offsets: Map<ItemAt, u32>,
     pub declarations: ContentHash,
     pub definitions: Map<DefPath, ContentHash>,
+    /// Type parameters that must be finalizer-free, closed over the package's calls.
+    pub columns: Map<DefPath, Vec<u32>>,
     /// Each computed constant's value, by its initialiser's code address
     /// (PROG-10): an importer reads it there and runs nothing.
     pub values: Map<ContentHash, crate::comptime::Value>,
@@ -817,6 +819,7 @@ impl Driver {
             offsets: writer.map(&offsets)?,
             declarations: store.put(&encode(&library.publish(&mut writer, &outward)?)?)?,
             definitions: writer.map(&definitions)?,
+            columns: writer.map(&product.columns.requirements.clone().into_iter().collect())?,
             values: writer.map(&values)?,
             diagnostics: writer.table(&product.diagnostics.clone().into())?,
             incomplete: writer.table(&product.incomplete.clone().into())?,

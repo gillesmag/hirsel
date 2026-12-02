@@ -280,7 +280,9 @@ impl Program<'_> {
     /// counting each definition's own path and every path it `was`.
     fn check_shared_paths(&mut self) {
         let aliased = |decl: &TypeDecl| decl.codec().is_some_and(|c| !c.was.is_empty());
-        if !self.decls.iter().any(aliased) {
+        if !self.decls.own_iter().any(|decl| decl.declared & CODEC != 0)
+            || !self.decls.iter().any(aliased)
+        {
             return;
         }
         let mut out = vec![];

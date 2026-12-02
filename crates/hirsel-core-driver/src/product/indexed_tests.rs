@@ -64,3 +64,51 @@ fn one_name_does_not_walk_unrelated_library_rows() {
     }
     assert_eq!(demanded[0], demanded[1]);
 }
+
+#[test]
+fn imported_columns_validate_transitive_rows_without_decoding_library_bodies() {
+    use crate::tests::{library_request, request};
+
+    let lib = tempfile::tempdir().unwrap();
+    let mut library = library_request(
+        "type Item[T] { value: T }\nfn make[U](take row: U) { let _rows: Option[Columns[U]] = None }\npub fn forward[V](take row: V) { make(Item(value: take row)) }\n",
+        lib.path(),
+    );
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
+    library.inputs.packages[0].sources.extend(
+        PackageManifest::directory(&core, package("core"), true)
+            .unwrap()
+            .sources,
+    );
+    let (_, produced) = Driver::new(hirsel_compiler_id::IDENTITY)
+        .produce_image(library, &mut Meter::new(false))
+        .unwrap();
+    assert!(produced.is_some());
+    let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+        .unwrap()
+        .unwrap();
+    let check = |source| {
+        let app = tempfile::tempdir().unwrap();
+        let mut req = request(source, app.path());
+        req.library = LibraryInput::Image(Arc::clone(&image));
+        Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(req, &mut Meter::new(false))
+            .unwrap()
+    };
+    let allowed = check("fn root() { lib.forward(7u64) }\n");
+    assert!(
+        allowed.accepted(),
+        "{:?} {:?}",
+        allowed.diagnostics,
+        allowed.incomplete
+    );
+    let refused = check(
+        "resource type Row { value: u64 } drop(row) { let _ = row.value }\nfn root(take row: Row) { lib.forward(take row) }\n",
+    );
+    let [refusal] = refused.diagnostics.as_slice() else {
+        panic!("{:?}", refused.diagnostics)
+    };
+    assert_eq!(refusal.rule, "FAIL-8");
+    assert!(refusal.message.contains("declares a finalizer"));
+    assert_eq!(image.decoded_bodies(), 0);
+}

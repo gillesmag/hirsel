@@ -142,7 +142,7 @@ pub struct CheckProduct {
     diagnostic_paths: diagnostics::DiagnosticPaths,
     diagnostic_files: BTreeMap<SourceId, PathBuf>,
     pub definitions: BTreeMap<DefPath, Arc<DefinitionProduct>>,
-    columns_refused: BTreeMap<DefPath, String>,
+    columns: columns_check::Columns,
     pub diagnostics: Vec<Refusal>,
     pub incomplete: Vec<Incomplete>,
     pub resources: Vec<ResourceRefusal>,
@@ -869,7 +869,7 @@ impl Driver {
                 publication.body(&store, product, key_hash, None)?;
             }
             meter.finish("publish/body records");
-            result.check_body_constraints(|definition, site| {
+            result.check_body_constraints(produce, |definition, site| {
                 keys.bind_site(&definition.anchors, site);
             })?;
             result.admit_checked_code(&p.computed_constants(), &p.validation_hooks());
