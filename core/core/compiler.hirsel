@@ -195,7 +195,7 @@ pub type IndexBounds {
     output_bytes: u64
 }
 
-pub type Member {
+pub type Member: send {
     ordinal: u64,
     path: String,
     modules: List[String],
@@ -203,13 +203,13 @@ pub type Member {
     lines: u64
 }
 
-pub type Declaration {
+pub type Declaration: send {
     kind: String,
     name: String,
     offset: u64
 }
 
-pub type IndexedMember {
+pub type IndexedMember: send {
     file: Member,
     source: String,
     declarations: List[Declaration]
@@ -237,7 +237,7 @@ pub fn index_release(c: Compiler, content: Bytes, bounds: IndexBounds) -> Result
     IndexedMember], SourceReadError] waits {
     let mut request: Bytes = list.new()
     list.push(mut request, 1)
-    for n in[bounds.files, bounds.byte_count, bounds.file_bytes, bounds.lines, bounds.line_bytes,
+    for n in [bounds.files, bounds.byte_count, bounds.file_bytes, bounds.lines, bounds.line_bytes,
         bounds.exports] {
         list.put_word_le(mut request, n)
     }
@@ -258,11 +258,11 @@ pub fn index_release(c: Compiler, content: Bytes, bounds: IndexBounds) -> Result
                 1u8 => "constant",
                 _ => "type",
             }
-            list.push(mut declarations, Declaration(kind: string.from(kind), name: read_text(data,
-                mut at), offset: count(data, mut at)))
+            list.push(mut declarations, Declaration(kind: string.from(kind),
+                name: read_text(data, mut at), offset: count(data, mut at)))
         }
-        list.push(mut items, IndexedMember(file: take file, source: take source,
-            declarations: take declarations))
+        list.push(mut items,
+            IndexedMember(file: take file, source: take source, declarations: take declarations))
     }
     Ok(take items)
 }
@@ -309,8 +309,9 @@ pub fn read_window(c: Compiler, content: Bytes, path: String, first_line: u64, s
     list.append(mut request, string.as_bytes(path))
     let data = archive(c, content, request, limit)?
     let mut at = 0u64
-    Ok(MemberWindow(sidebar: sidebar(data, mut at), file: member(data, mut at), previous: neighbor(
-        data, mut at), next: neighbor(data, mut at), source: read_text(data, mut at)))
+    Ok(MemberWindow(sidebar: sidebar(data, mut at), file: member(data, mut at),
+        previous: neighbor(data, mut at), next: neighbor(data, mut at),
+        source: read_text(data, mut at)))
 }
 
 fn put_bytes(mut out: Bytes, b: Bytes) {
@@ -506,8 +507,8 @@ fn read_binding(b: Bytes, mut at: u64) -> Binding {
     if tag == 1 {
         Exact(alias: take local, id: take id, tested_root: take root)
     } else {
-        Floor(alias: take local, id: take id, tested_root: take root, bound_version: read_text(b,
-            mut at))
+        Floor(alias: take local, id: take id, tested_root: take root,
+            bound_version: read_text(b, mut at))
     }
 }
 
@@ -525,12 +526,12 @@ fn read_interface(b: Bytes, mut at: u64) -> InterfaceV1 {
         let mut items: List[InterfaceItem] = list.with_capacity(size)
         for _ in 0u64 .. size {
             work_steps(0, 1)
-            list.push(mut items, InterfaceItem(definition: read_text(b, mut at), name: read_text(b,
-                mut at), kind: read_text(b, mut at), signature: read_text(b, mut at),
-                doc: optional_text(b, mut at)))
+            list.push(mut items, InterfaceItem(definition: read_text(b, mut at),
+                name: read_text(b, mut at), kind: read_text(b, mut at),
+                signature: read_text(b, mut at), doc: optional_text(b, mut at)))
         }
-        list.push(mut modules, InterfaceModule(path: take path, extends_core: extends,
-            items: take items))
+        list.push(mut modules,
+            InterfaceModule(path: take path, extends_core: extends, items: take items))
     }
     InterfaceV1(version: version, package: take pkg, modules: take modules)
 }
@@ -541,17 +542,17 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
     for _ in 0u64 .. nc {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut carried, take key, Carried(takes: strings(b, mut at), returns: strings(b,
-            mut at)))
+        map.insert(mut carried, take key,
+            Carried(takes: strings(b, mut at), returns: strings(b, mut at)))
     }
     let mut reached: Map[String, Reached] = map.new()
     let nr = count(b, mut at)
     for _ in 0u64 .. nr {
         work_steps(0, 1)
         let key = read_text(b, mut at)
-        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at), operations: strings(b,
-            mut at), provided: strings(b, mut at), contained: strings(b, mut at),
-            unresolved: optional_text(b, mut at)))
+        map.insert(mut reached, take key, Reached(kinds: strings(b, mut at),
+            operations: strings(b, mut at), provided: strings(b, mut at),
+            contained: strings(b, mut at), unresolved: optional_text(b, mut at)))
     }
     let tag = byte(b, mut at)
     let verdict: Verdict = if tag == 0 {
@@ -707,7 +708,7 @@ pub fn admit_module[F](c: Compiler, pool: Loader, reference: ExportRef[F]) -> Re
 }
 
 fn read_digest(b: Bytes, mut at: u64) -> Inline[u8, 32] noalloc {
-    let mut digest: Inline[u8, 32] =[0; 32]
+    let mut digest: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         work_steps(0, 1)
         digest[i] = byte(b, mut at)
@@ -722,8 +723,8 @@ fn word(b: Bytes, mut at: u64) -> u64 noalloc {
 }
 
 fn read_span(b: Bytes, mut at: u64) -> Span {
-    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at), end_line: word(
-        b, mut at), end_column: word(b, mut at))
+    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at),
+        end_line: word(b, mut at), end_column: word(b, mut at))
 }
 
 fn read_fix(b: Bytes, mut at: u64) -> Fix {
@@ -791,7 +792,7 @@ fn guest_request[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[Bytes
         return Error(Limit(Input))
     }
     let mut total: u64 = 32 + list.len(k.archive)
-    for n in[string.byte_len(abi.spelling), string.byte_len(guest.module), string.byte_len(
+    for n in [string.byte_len(abi.spelling), string.byte_len(guest.module), string.byte_len(
         guest.export), 0u64] {
         work_steps(0, 1)
         if n + 8 > cap - total {
@@ -801,7 +802,7 @@ fn guest_request[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[Bytes
     }
     for s in guest.sources {
         work_steps(0, 1)
-        for n in[string.byte_len(s.path), string.byte_len(s.text)] {
+        for n in [string.byte_len(s.path), string.byte_len(s.text)] {
             work_steps(0, 1)
             if n + 8 > cap - total {
                 return Error(Limit(Input))
