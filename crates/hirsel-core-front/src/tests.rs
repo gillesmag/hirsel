@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod inputs;
 mod work;
-pub(crate) use inputs::inputs_for_package;
+pub(crate) use inputs::{inputs_for_package, inputs_with_std};
 use work::work;
 
 fn line_col(modules: &[ModuleInput], site: &Site) -> String {

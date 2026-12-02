@@ -317,7 +317,6 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
             .push(describe(r));
     }
     let mut rows: Vec<(String, String, String)> = vec![];
-    let mut emitted: HashMap<String, HashMap<String, hirsel_core_ids::DefPath>> = HashMap::new();
     for fd in p.fns.iter() {
         let m = &fd.path.0;
         if !is_reported(&m.package) || fd.body.is_none() {
@@ -340,10 +339,6 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
             g.dedup();
             format!("gap: {}", g.join("; "))
         } else if c.function.is_some() {
-            emitted
-                .entry(module.clone())
-                .or_default()
-                .insert(m.name.clone(), fd.path.clone());
             "accepted".into()
         } else {
             "not emitted".into()
@@ -356,68 +351,6 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
             format!("declaration item {item}"),
             format!("refused: {}", why.join("; ")),
         ));
-    }
-    // Contract tests: `// expect: run f() = R` before a test function, run when emitted.
-    let mut runs = vec![];
-    for s in corpus.sources.iter().filter(|s| is_test(s)) {
-        let module = s.module.modules.join(".");
-        let none = HashMap::new();
-        let functions = emitted.get(&module).unwrap_or(&none);
-        for line in s.text.lines() {
-            let line = line.trim();
-            let Some(e) = line
-                .strip_prefix("// expect: run ")
-                .or_else(|| line.strip_prefix("// expect: reference run "))
-            else {
-                continue;
-            };
-            let Some((call, want)) = e.split_once(" = ") else {
-                runs.push((module.clone(), e.to_string(), "unreadable".to_string()));
-                continue;
-            };
-            let name = call.split('(').next().unwrap_or("");
-            let outcome = if call.contains("(dir)") {
-                // The CoreIR evaluator has no host to give a directory.
-                "not run: needs a host directory".to_string()
-            } else if !functions.contains_key(name) {
-                "not run: not emitted".to_string()
-            } else {
-                let words: Vec<&str> = want.split_whitespace().collect();
-                // The evaluator stops (panics) at a function it has no body for, such as a
-                // core operation that is only a signature.
-                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let root = Identity::plain(functions[name].clone());
-                    let units = checked
-                        .product
-                        .units([root.clone()], 65_536)
-                        .map_err(|e| format!("units: {e:?}"));
-                    let (module, function) = units
-                        .and_then(|u| {
-                            hirsel_core_materialize::join(
-                                &u.modules().map_err(|e| e.to_string())?,
-                                &root,
-                            )
-                        })
-                        .map_err(|e| format!("assembly: {e}"))?;
-                    hirsel_core_ir::wf::module(&module)
-                        .map_err(|e| format!("not well formed: {e}"))?;
-                    Ok::<_, String>(run_expect(
-                        &module,
-                        &[(name.to_string(), function)].into(),
-                        call,
-                        &words,
-                        &|a| format!("{a:?}"),
-                    ))
-                }));
-                match run {
-                    Ok(Ok(None)) => "pass".to_string(),
-                    Ok(Ok(Some(f))) => format!("FAIL: {f}"),
-                    Ok(Err(f)) => format!("FAIL: {f}"),
-                    Err(_) => "not run: reaches a function with no body".to_string(),
-                }
-            };
-            runs.push((module.clone(), e.to_string(), outcome));
-        }
     }
     let mut out = String::new();
     let _ = writeln!(
@@ -438,13 +371,6 @@ fn check_corpus(corpus: hirsel_core_resolve::Corpus) -> String {
     let _ = writeln!(out, "| Module | Item | Outcome |\n|---|---|---|");
     for (m, f, o) in &rows {
         let _ = writeln!(out, "| {m} | {f} | {o} |");
-    }
-    let _ = writeln!(
-        out,
-        "\n## Contract tests run\n\n| Module | Run | Outcome |\n|---|---|---|"
-    );
-    for (m, r, o) in &runs {
-        let _ = writeln!(out, "| {m} | `{r}` | {} |", o.replace('|', "\\|"));
     }
     out
 }

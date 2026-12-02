@@ -8,8 +8,27 @@ pub(crate) fn inputs_for_package(
     name: &str,
     toolchain: bool,
 ) -> (NameIndex, Vec<ModuleInput>) {
-    let mut symbols = Symbols::default();
     let core = PackageManifest::directory(dir, package("core"), true).unwrap();
+    inputs_with_libraries(source, module, name, toolchain, vec![core])
+}
+
+pub(crate) fn inputs_with_std(source: &str, module: &str) -> (NameIndex, Vec<ModuleInput>) {
+    let dir = core_dir();
+    let core = PackageManifest::directory(&dir, package("core"), true).unwrap();
+    let std_dir = dir.with_file_name("std");
+    let mut std = PackageManifest::directory(&std_dir, package("std"), true).unwrap();
+    std.dependencies.push(core.package.clone());
+    inputs_with_libraries(source, module, "app", false, vec![core, std])
+}
+
+fn inputs_with_libraries(
+    source: &str,
+    module: &str,
+    name: &str,
+    toolchain: bool,
+    mut libraries: Vec<PackageManifest>,
+) -> (NameIndex, Vec<ModuleInput>) {
+    let mut symbols = Symbols::default();
     let app = PackageManifest {
         namespace: None,
         package: package(name),
@@ -20,15 +39,19 @@ pub(crate) fn inputs_for_package(
             modules: vec![module.into()],
             signatures: false,
         }],
-        dependencies: vec![package("core")],
+        dependencies: libraries.iter().map(|p| p.package.clone()).collect(),
         toolchain,
     };
-    core.intern(&mut symbols);
+    let has_std = libraries
+        .iter()
+        .any(|lib| lib.package.package_is("std", "1"));
+    for lib in &libraries {
+        lib.intern(&mut symbols);
+    }
     app.intern(&mut symbols);
-    let mut syntax = core
-        .read(&mut symbols, false)
-        .unwrap()
-        .into_iter()
+    let mut syntax = libraries
+        .iter()
+        .flat_map(|lib| lib.read(&mut symbols, has_std).unwrap())
         .map(|m| {
             assert!(
                 m.parsed.diagnostics.is_empty(),
@@ -41,8 +64,9 @@ pub(crate) fn inputs_for_package(
     let parsed = parse(source, ParseMode::Source, &mut symbols);
     let diagnostics = parsed.diagnostics;
     syntax.push(parsed.syntax);
+    libraries.push(app);
     let mut index = NameIndex::new(std::sync::Arc::new(symbols));
-    let ids = index.add_manifests(&[core, app]).unwrap();
+    let ids = index.add_manifests(&libraries).unwrap();
     let modules = ids
         .into_iter()
         .zip(syntax)

@@ -47,3 +47,12 @@ type Orphan { n: u64 }
 // Bug: a hook attached to a function validates nothing.
 @validate(check_pool) // not-a-type
 fn stray() -> u64 { 1 }
+
+fn use_lease_witness(w: std.data.Witness[Lease]) -> u64 { 7 }
+
+// Bug: a refused hook leaves no witness value, so lowering its consumer used
+// to panic while carrying that argument instead of reporting the hook refusal.
+fn refused_witness() -> u64 {
+    let w: std.data.Witness[Lease] = std.data.witness("lease")
+    use_lease_witness(w)
+}

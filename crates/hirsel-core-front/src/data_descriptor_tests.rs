@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{core_dir, inputs_in};
+use crate::tests::inputs_with_std;
 use hirsel_core_ids::PackageId;
 use std::collections::BTreeMap;
 
@@ -74,7 +74,7 @@ fn compiler_and_bootstrap_descriptors_agree() {
     }
     for &(module, fragments) in sources {
         let source = fragments.join("\n");
-        let (index, modules) = inputs_in(&source, &core_dir(), module);
+        let (index, modules) = inputs_with_std(&source, module);
         assert!(
             index.diagnostics.is_empty(),
             "{module}: {:?}",

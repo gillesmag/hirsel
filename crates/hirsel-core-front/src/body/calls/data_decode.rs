@@ -98,7 +98,12 @@ impl Cx<'_, '_, '_> {
                 return None;
             }
             let decl = &self.p.decls[d.index()];
-            let hook = decl.validate_hook()?.function?;
+            let Some(hook) = decl.validate_hook().and_then(|hook| hook.function) else {
+                // The authored descriptor includes hooks rejected at declaration checking.
+                self.inherited_refusal = true;
+                self.halt();
+                return None;
+            };
             let hook = &self.p.fns[hook as usize].path;
             entries.push(format!(
                 "{}:{}:{}",
