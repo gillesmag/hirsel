@@ -465,12 +465,15 @@ impl<I: Images> Launcher<I> {
                         if matches!(reply, HostReply::Deposed(..)) {
                             // A deposed child's assignment is parked whether or not it opened.
                             self.supervisor.record_deposed(&child, &reply);
-                        } else if matches!(
-                            reply,
-                            HostReply::Current(..)
-                                | HostReply::Refused(_)
-                                | HostReply::StoreMismatch(..)
-                        ) {
+                        } else if (matches!(child.role, Role::StoreControl(_))
+                            && matches!(reply, HostReply::Opened(_)))
+                            || matches!(
+                                reply,
+                                HostReply::Current(..)
+                                    | HostReply::Refused(_)
+                                    | HostReply::StoreMismatch(..)
+                            )
+                        {
                             self.supervisor.record_answer(&child, &reply);
                         }
                         self.session.emit(Event::Placed(child, reply));
@@ -649,7 +652,7 @@ impl<I: Images> Launcher<I> {
 
     fn start(&mut self, launch: Launch) {
         let child = launch.child();
-        let image = match self.supervisor.check_start(&launch, &mut self.objects) {
+        let program = match self.supervisor.check_start(&launch, &mut self.objects) {
             StartCheck::Existing(phase, install_reply) => {
                 self.emit(Event::Launched(child.clone(), phase));
                 if let Some(reply) = install_reply {
@@ -659,11 +662,11 @@ impl<I: Images> Launcher<I> {
             }
             StartCheck::Pending => return,
             StartCheck::Refused(why) => return self.emit(Event::Refused(child, why)),
-            StartCheck::Ready(image) => image,
+            StartCheck::Ready(program) => program,
         };
         let mut notices = Vec::new();
         self.supervisor
-            .start_reserved(&self.poll, launch, image, &mut notices);
+            .start_reserved(&self.poll, launch, program, &mut notices);
         self.apply_notices(notices);
     }
 

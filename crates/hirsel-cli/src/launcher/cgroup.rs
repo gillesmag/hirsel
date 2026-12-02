@@ -85,6 +85,7 @@ fn child_name(child: &Child) -> String {
         Role::Serving(generation) => ("serving", u128::from(generation)),
         Role::Describe(attempt) => ("describe", u128::from_le_bytes(attempt.bytes())),
         Role::Preview(attempt) => ("preview", u128::from_le_bytes(attempt.bytes())),
+        Role::StoreControl(generation) => ("control", u128::from(generation)),
         Role::Prepare(attempt) => ("prepare", u128::from_le_bytes(attempt.bytes())),
     };
     let group = hex::encode(child.group.name.as_bytes());
@@ -105,7 +106,7 @@ fn is_child_name(name: &str) -> bool {
     };
     if !matches!(
         role,
-        "install" | "serving" | "describe" | "preview" | "prepare"
+        "install" | "serving" | "describe" | "preview" | "prepare" | "control"
     ) {
         return false;
     }

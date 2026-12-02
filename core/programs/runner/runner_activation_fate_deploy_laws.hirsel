@@ -170,3 +170,284 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     result.unwrap(store.close(take db))
     Ok(())
 }
+
+fn cold_takeover(mut tx: store.Tx, h: TriggerLawTables, _boot: u64) -> Result[(), store.Error] {
+    store.put(mut tx, h.effects, 2u64, 1u64)
+}
+
+fn cold_old(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(), RegisterError] {
+    fate_law_r1(mut reg)?
+    takeover(mut reg, code.describe(cold_takeover))
+}
+
+fn cold_entries(old: bool) -> triggers.Entries {
+    let mut entries = fate_law_entries(old)
+    result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.transact(code.describe(
+        trigger_law_body)))))
+    take entries
+}
+
+fn cold_due(mut db: store.Db, tables: triggers.Tables) -> triggers.Id waits {
+    let wrote = store.run(mut db, None, (store.copy_env(tables), store.copy_env(cold_entries(
+        true))), fn(mut tx, env) -> Result[triggers.Id, triggers.Error] {
+        let entry = triggers.transact(code.describe(trigger_law_body)) ?=> |_| MissingEntry
+        triggers.write(mut tx, env.0, env.1, entry, 9u64, At(1u64))
+    })
+    result.unwrap(trigger_commit(take wrote)).value
+}
+
+type ControlLaw: send {
+    tasks: Tasks,
+    dir: Dir,
+    scratch: Dir,
+    clock: Clock,
+    random: Random,
+    selected: StoreControl,
+    commands: Receiver[HostCommand],
+    replies: Sender[HostReply],
+    lost: bool
+}
+
+fn control_law_run(take test: ControlLaw) -> Result[(), store.Error] waits {
+    let ControlLaw(tasks, dir, scratch, clock, random, selected: take selected,
+        commands: take commands, replies: take replies, lost) = take test
+    serve_store_control(tasks, dir, scratch, clock, random, selected, scoped fn() -> Option[
+        HostCommand] waits {
+        match channel.receive(commands) {
+            Ok(take command) => Some(take command),
+            _ => None,
+        }
+    }, scoped fn(reply: HostReply) -> bool waits {
+        if lost {
+            if let PlaceInstalled(_, _) = reply {
+                return false
+            }
+        }
+        match channel.send(replies, clone(reply)) {
+            Ok(()) => true,
+            _ => false,
+        }
+    })
+}
+
+fn control_law_start(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, random: Random,
+    selected: StoreControl, lost: bool) -> (Task[Result[(), store.Error]], Sender[HostCommand],
+    Receiver[HostReply]) {
+    let (to, commands): (Sender[HostCommand], Receiver[HostCommand]) = channel.new(1u64)
+    let (replies, from): (Sender[HostReply], Receiver[HostReply]) = channel.new(1u64)
+    let control = task.spawn(tasks, bytes 50331648u64, ControlLaw(tasks: tasks, dir: d,
+        scratch: scratch, clock: clock, random: random, selected: clone(selected),
+        commands: take commands, replies: take replies, lost: lost), control_law_run)
+    (take control, take to, take from)
+}
+
+fn control_law_effect(db: store.Db, h: TriggerLawTables, key: u64) -> Option[u64] waits {
+    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    result.unwrap(store.get(read, store.snapshot(db), h.effects, key))
+}
+
+@test
+fn cold_store_owner_fences_and_installs(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    ()] waits {
+    let dir = triggers.law_directory(d)
+    let n_place = 1048576u64
+    let options = triggers.law_options()
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+    let (take reg, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), true,
+        code.describe(cold_old), code.describe(trigger_law_schema), n_place, tasks))
+    let tables: triggers.Tables = clone(h.triggers)
+    let r1 = result.unwrap(trigger_stamp(reg, n_place))
+    let (rows, _) = fate_law_setup(mut db, tables, h, reg, r1)
+    let _ = cold_due(mut db, tables)
+    let before = fate_law_bytes(db, tables, rows)
+    let version = store.version(store.snapshot(db))
+    let selected_at = result.unwrap(activation_version(db))
+    let recorded = option.unwrap(result.unwrap(release_record(db, selected_at)))
+    let selected = StoreControl(activation: selected_at, store_id: store.identity_words(db),
+        binding: clone(recorded.binding), allowance: options.share, n_place: n_place, witness: None)
+    let effects = control_law_effect(db, h, 0u64)
+    result.unwrap(store.close(take db))
+    let choices = fate_crash_flags()
+    let codec: std.codec.Codec[Settlement] = std.codec.of()
+    for refused in[true, false] {
+        let (control, to, from) = control_law_start(tasks, dir, d, c, r, selected, !refused)
+        let PlaceOpened(ready) = result.unwrap(channel.receive(from)) else {
+            fail("control owner did not open the recorded release")
+        }
+        if ready.version != selected_at || ready.release != recorded.release {
+            fail("control owner selected another release")
+        }
+        let attempt = trigger_scan_law_bytes(16u64, if refused {
+            8u8
+        } else {
+            9u8
+        })
+        result.unwrap(channel.send(to, HostExport(clone(attempt), false)))
+        let PlaceExported(base, exported) = result.unwrap(channel.receive(from)) else {
+            fail("control owner did not export")
+        }
+        if base != version {
+            fail("OLD wrote before exporting")
+        }
+        let scratch = result.unwrap(host.open_dir(d, exported))
+        let mut source = result.unwrap(store.open_export(scratch, c, clone(attempt), clone(
+            options)))
+        let setup = PrepareConfig(scratch: scratch, options: clone(options), attempt: clone(
+            attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks,
+            n_place: n_place, place: code.describe(fate_law_r2), schema: code.describe(
+            trigger_law_schema), triggers: cold_entries(false), fates: clone(choices))
+        result.unwrap(prepare_export(setup, mut source))
+        let report = trigger_scan_report(scratch)
+        let new_registry = result.unwrap(placed(code.describe(fate_law_r2), n_place))
+        let declared = result.unwrap(store.describe_declarations(c, code.describe(
+            trigger_law_schema)))
+        let (description, new_record) = result.unwrap(prepare_activation(new_registry, n_place,
+            take declared))
+        let mut approved: Bytes = list.new()
+        result.unwrap(std.codec.encode(codec, mut approved, Settlement(choices: if refused {
+            fate.none()
+        } else {
+            clone(choices)
+        }, rows: clone(report.rows))))
+        result.unwrap(channel.send(to, HostImport(take description, clone(new_record.release),
+            clone(new_record.digest), take approved)))
+        let reply = result.unwrap(channel.receive(from))
+        if refused {
+            if let PlaceRefused("Unsettled") = reply {} else {
+                fail("control owner accepted unapproved fates")
+            }
+            result.unwrap(channel.send(to, HostAbort(clone(attempt), None)))
+            if let PlaceAborted = result.unwrap(channel.receive(from)) {} else {
+                fail("control owner did not acknowledge abort")
+            }
+            result.unwrap(result.unwrap(task.join(take control)))
+            let read = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+            if store.version(store.snapshot(read)) != version || fate_law_bytes(read, tables,
+                rows) != before || control_law_effect(read, h, 2u64) != None {
+                fail("a refused cold move let OLD write")
+            }
+            result.unwrap(store.close(take read))
+        } else {
+            let PlaceImported(digest, _) = reply else {
+                fail("control owner refused approved fates")
+            }
+            result.unwrap(channel.send(to, HostCutover(clone(attempt), clone(digest), 30000u64,
+                false)))
+            if let Error(Closed(..)) = channel.receive(from) {} else {
+                fail("the simulated lost cutover reply reached the host")
+            }
+            result.unwrap(result.unwrap(task.join(take control)))
+            let mut probe: StoreControl = clone(selected)
+            probe.witness = Some(version + 1u64)
+            let (reading, _, seen) = control_law_start(tasks, dir, d, c, r, probe, false)
+            let PlaceCurrent(installed, raw) = result.unwrap(channel.receive(seen)) else {
+                fail("the control probe did not find the installed activation")
+            }
+            let read_codec: std.codec.Codec[PlaceRead] = std.codec.of()
+            let evidence = result.unwrap(std.codec.decode(read_codec, raw))
+            if installed != version + 1u64 || !evidence.witness_present || evidence.prepared !=
+                digest || evidence.binding != new_record.binding {
+                fail("the Store witness did not prove the cutover")
+            }
+            result.unwrap(result.unwrap(task.join(take reading)))
+            let read = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+            let released = fate_law_row(read, tables, rows.a)
+            let canceled = fate_law_row(read, tables, rows.c)
+            if !triggers.waiting(released) || !triggers.stamped(released, new_record.binding) ||
+                triggers.cancelling(released) || !triggers.waiting(canceled) ||
+                !triggers.cancelling(canceled) || triggers.stamped(canceled, new_record.binding) {
+                fail("released and canceled runs were not installed")
+            }
+            if control_law_effect(read, h, 0u64) != effects || control_law_effect(read, h, 2u64) !=
+                None || fate_law_bytes(read, tables, rows)[3u64] != before[3u64] {
+                fail("OLD ran the takeover hook or the due trigger")
+            }
+            result.unwrap(store.close(take read))
+        }
+    }
+    Ok(())
+}
+
+fn cold_control_pair(n: Net) -> (Socket, Socket) waits {
+    let (take listening, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let other = result.unwrap(host.connect(n, address, Never))
+    let (take accepted, _) = result.unwrap(host.accept(mut listener, Never))
+    (take accepted, take other)
+}
+
+type ColdServing: send {
+    config: PlaceConfig[TriggerContext, TriggerLawTables, (), ()],
+    stop: Receiver[()]
+}
+
+fn cold_serving_run(take test: ColdServing) -> Result[Ended, StartError] waits {
+    let ColdServing(config: take config, stop: take stop) = take test
+    operate(take config, take stop, result.unwrap(status_root()), None)
+}
+
+@test
+fn hosted_cold_recovery_waits_for_store_acceptance(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    n: Net, tel: Telemetry) -> Result[(), ()] waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+    let (take reg, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), true,
+        code.describe(cold_old), code.describe(trigger_law_schema), n_place, tasks))
+    let tables: triggers.Tables = clone(h.triggers)
+    let r1 = result.unwrap(trigger_stamp(reg, n_place))
+    let (rows, _) = fate_law_setup(mut db, tables, h, reg, r1)
+    let _ = cold_due(mut db, tables)
+    let before = fate_law_bytes(db, tables, rows)
+    let version = store.version(store.snapshot(db))
+    let activation = result.unwrap(activation_version(db))
+    let mut fields = standalone_fields(launch_env())
+    fields.store_id = Some(store.identity_words(db))
+    fields.n_place = n_place
+    fields.n_place_explicit = true
+    result.unwrap(store.close(take db))
+    let (take front, take _front_peer) = cold_control_pair(n)
+    let (take stream, take private) = cold_control_pair(n)
+    let (take input, take _output) = net.split(take private)
+    let mut lifecycle = take input
+    let startup = ServingStartup(front: take front, lifecycle: LifecycleStartup(stream: take stream,
+        scratch: d), fields: take fields)
+    let mut wire_config = wire_defaults(65536u64, std.http_origin.native_origin())
+    wire_config.n_pool = 4194304u64
+    let config: PlaceConfig[TriggerContext, TriggerLawTables, (), ()] = PlaceConfig(startup: Some(
+        take startup), backing: disk_backing(dir), sizes: clone(options.settings),
+        selection: Current(activation), place: code.describe(cold_old), n_place: n_place,
+        schema: code.describe(trigger_law_schema), session: take wire_config, max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
+        0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: tel, stop: Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: None, grants: Some(trigger_law_mints()), triggers: Some(
+        trigger_law_config(cold_entries(true))), idle: None, http: None, members: None)
+    let (stop, from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let serving = task.spawn(tasks, bytes 134217728u64, ColdServing(config: take config,
+        stop: take from), cold_serving_run)
+    let Some(raw) = read_frame(mut lifecycle, n_place, Never) else {
+        match task.join(take serving) {
+            Ok(Error(why)) => fail(start_text(why)),
+            _ => fail("normal OLD startup closed its lifecycle stream"),
+        }
+    }
+    let codec: std.codec.Codec[HostReply] = std.codec.of()
+    let PlaceOpened(ready) = result.unwrap(std.codec.decode(codec, raw)) else {
+        fail("normal OLD startup did not ask for Store acceptance")
+    }
+    if ready.version != activation {
+        fail("normal OLD startup opened another activation")
+    }
+    result.unwrap(channel.send(stop, ()))
+    if let Ok(Ok(Unstarted)) = task.join(take serving) {} else {
+        fail("normal OLD startup served without Store acceptance")
+    }
+    let recovered = result.unwrap(store.open(tasks, dir, c, r, options))
+    if store.version(store.snapshot(recovered)) != version || fate_law_bytes(recovered, tables,
+        rows) != before || control_law_effect(recovered, h, 2u64) != None {
+        fail("normal OLD startup ran its hook or due trigger before Store acceptance")
+    }
+    result.unwrap(store.close(take recovered))
+    Ok(())
+}

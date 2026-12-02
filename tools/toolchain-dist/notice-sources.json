@@ -78,6 +78,9 @@
     "libexec/hirsel/store_desk": {
       "contents": "the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/store_control": {
+      "contents": "the Runner's cold cutover Store owner, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/store_retain": {
       "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry"
     },

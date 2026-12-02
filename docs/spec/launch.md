@@ -2567,7 +2567,8 @@ per-class template cache, tenant byte charges and collection roots. `on` selects
 template for `ensure` and `list`. Live-child upgrades use the deploy settler below.
 A child without a ready serving head currently answers `Busy`. An upgrade whose OLD
 template was revoked answers `Denied` and does not start OLD. The cold wake below
-requires a Store owner that can run the cutover without running OLD's application.*
+uses the launcher and Runner Store-control mode described in "Child modes".
+The platform's cold-child upgrade dispatch is still pending.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any
@@ -2722,7 +2723,12 @@ The move is one deploy request of the child's group. Its D is derived from the c
 again and joins the same request or reads `Current`. The request records the principal
 `Hub(class)`. The template is admitted and assembled, so the request starts at Preparing
 and follows the deploy steps of any group (RUNNER-SPEC §14.3). For a cold child,
-`upgrade` is a wake cause, and the move runs at that wake before the child serves.
+`upgrade` starts the Store-control owner at the recorded StoreId and activation. This
+also applies when OLD's template has been revoked. The host uses OLD's recorded
+Describe for preview. NEW's prepare child and the owner then run the ordinary
+prepare, import, and cutover sequence. Arrival and due-time wakes stay behind the
+owner. On install, the catalog selects NEW and writes both child template references
+before the host accepts NEW's serving generation.
 
 The settler evaluates the same five facts ("The settler") under this rule:
 
@@ -2746,9 +2752,11 @@ The settler evaluates the same five facts ("The settler") under this rule:
   against the fates the Hub gave, and the cutover names the PREPARED digest the settler
   cleared.
 
-Every refusal leaves OLD serving on its store, unchanged, with the child on the template
-it had. There is no rollback operation: moving back is an `upgrade` to the earlier
-template, with that template's own migration. Each `upgrade` counts against the
+A refusal leaves the Store and selected template at OLD. For a cold child the host
+disposes of the Store-control owner. A later wake can open OLD while the class still
+holds its template. If the class withdrew it, the child stays cold and its route
+answers 503. Moving back is an `upgrade` to an earlier held template, with that
+template's own migration. Each `upgrade` counts against the
 tenant's deploy rate and answers `Error(Full(Rate))` over it.
 
 A Hub that keeps its children with `hirsel.ai/tenants@1` records on each directory row the template
@@ -3066,8 +3074,8 @@ read it from the same serving record. Fleet's claim protocol is specified in
   `AdmissionFailed(attempt, failure)` (`Denied`, `Invalid`, `Unassembled`, `Uncompiled`,
   `Exhausted`, `Red(rows)` or `GateLost`) ends an attempt at any step. `Release(attempt)` or a new session cancels a running attempt.
 - **Launch.** It starts a group's children: install (genesis and standalone install),
-  describe, preview, prepare and serving. Each child runs a retained image by digest, from
-  the image store, in the group's working directory, with descriptors for its mode
+  describe, preview, prepare, serving and Store control. Application children run a retained
+  image by digest in the group's working directory with descriptors for their mode
   ("Child modes" below). Each
   launch is keyed by the child's identity, and the launcher holds at most one serving
   launch per group outside a cutover (RUNNER-SPEC §14.3). It reports each child's end to
@@ -3542,6 +3550,21 @@ host start. Every default is policy.
 | preview | `place` | none | none | its answer on stdout |
 | prepare | `place`, `migrate`, `handles` | the export directory | none | none |
 | serving | the place | the group's store | none for HTTP/SSE | its private lifecycle endpoint (4) |
+| Store control | the installed Runner helper | the group's existing Directory Store | none | its lifecycle stream (0 and 1), Store (8) and scratch (9) |
+
+A Store-control start names the StoreId, activation, release binding and allowance.
+The helper reads the active Describe from the Store after recovery under LOCK. The
+launcher opens the Store and scratch descriptors and holds the group's Store slot
+for the helper's generation. This start grants no application capabilities. The
+launcher never selects the helper for Front routing. The helper speaks the normal
+export, import, cutover and abort protocol and can capture a prepared digest for
+recovery. See RUNNER-SPEC §14.3.
+
+A serving start sends `PlaceOpened` after opening and checking its Store. It waits
+for `HostStoreAccepted` before application takeover, orphan-session recovery, keyed
+recovery or due triggers. The Runner starts serving once its publisher and Front
+are ready.
+
 
 After the Front idle fence and the serving and head tasks have both joined, the
 managed drain sends one `WakeReport(Option[u64])` on its lifecycle stream and

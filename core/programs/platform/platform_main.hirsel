@@ -454,3 +454,83 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let _ = platform.close(take h)
     Error(Exit(status: 75u8))
 }
+
+fn control_read_to(input: Stdin, mut raw: Bytes, end: u64) -> bool waits {
+    while list.len(raw) < end {
+        let mut chunk: Bytes = list.with_capacity(order.min(end - list.len(raw), 65536u64))
+        match stdin.read(input, mut chunk, Never) {
+            Ok(0u64) => return false,
+            Ok(_) => list.append(mut raw, chunk),
+            Error(_) => return false,
+        }
+    }
+    true
+}
+
+fn control_read_frame(input: Stdin, maximum: u64) -> Option[runner.HostCommand] waits {
+    let mut header: Bytes = list.with_capacity(4u64)
+    if !control_read_to(input, mut header, 4u64) {
+        return None
+    }
+    let width: u32 = list.word_le(header, 0u64)
+    let count: u64 = int.widen(width)
+    if count > maximum {
+        return None
+    }
+    let mut body: Bytes = list.new()
+    if let Error(_) = list.try_reserve(mut body, count) {
+        return None
+    }
+    if !control_read_to(input, mut body, count) {
+        return None
+    }
+    let codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
+    match std.codec.decode(codec, body) {
+        Ok(take command) => Some(take command),
+        Error(_) => None,
+    }
+}
+
+fn control_send_frame(output: Stdout, reply: runner.HostReply) -> bool waits {
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    let mut frame: Bytes = list.new()
+    std.codec.put_u32(mut frame, 0u32)
+    if let Error(_) = std.codec.encode(codec, mut frame, reply) {
+        return false
+    }
+    let count = list.len(frame) - 4u64
+    if count > 4294967295u64 {
+        return false
+    }
+    for i in 0u64 .. 4u64 {
+        frame[i] = int.truncate(count >> (i * 8u64))
+    }
+    match stdout.write_bytes(output, frame) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+pub fn store_control(d: Dir, scratch: Dir, clock: Clock, random: Random, tasks: Tasks, input: Stdin,
+    output: Stdout, argv: Args) -> Result[(), Exit] waits {
+    let invalid = Exit(status: 64u8)
+    let Some(hex) = args.get(argv, 0u64) else {
+        return Error(invalid)
+    }
+    let mut raw: Bytes = list.new()
+    if !std.hex.decode(mut raw, string.as_bytes(hex)) {
+        return Error(invalid)
+    }
+    let codec: std.codec.Codec[runner.StoreControl] = std.codec.of()
+    let selected = std.codec.decode(codec, raw) ?=> |_| invalid
+    if selected.activation == 0u64 || list.len(selected.binding) != 32u64 {
+        return Error(invalid)
+    }
+    runner.serve_store_control(tasks, d, scratch, clock, random, selected, scoped fn() -> Option[
+        runner.HostCommand] waits {
+        control_read_frame(input, selected.allowance)
+    }, scoped fn(reply: runner.HostReply) -> bool waits {
+        control_send_frame(output, reply)
+    }) ?=> |_| Exit(status: 74u8)
+    Ok(())
+}

@@ -1,6 +1,6 @@
 use super::ready::Readiness;
 use super::secret_rights::SecretDelivery;
-use super::session::{InstallKind, Launch, Mode, Selection, Status};
+use super::session::{InstallKind, Launch, Mode, Selection, Status, Wire};
 use super::{Artifact, Conn, Image, ImageFile, above_launch_slots, cgroup, wait_pid};
 use hirsel_core_ids::{hex, launch::LAUNCH_IMAGE_ENV};
 use std::collections::BTreeMap;
@@ -247,6 +247,81 @@ pub(super) struct PreparedChild {
     pub(super) telemetry: Option<super::telemetry::Lease>,
 }
 
+/// Start only the installed Runner helper, with the selected Store and group scratch
+/// descriptors and the lifecycle stream. The OLD assembly is never resolved here.
+pub(super) fn spawn_store_control(
+    poll: &Readiness,
+    cgroup_root: Option<&Path>,
+    scratch: &Path,
+    launch: &Launch,
+    program: &Path,
+) -> io::Result<(StartOutcome, PreparedChild)> {
+    let Mode::StoreControl(_, selected) = &launch.mode else {
+        unreachable!("Store control launch")
+    };
+    let workdir = Path::new(&launch.workdir);
+    std::fs::create_dir_all(scratch)?;
+    let store = File::open(workdir)?;
+    let scratch = File::open(scratch)?;
+    let (ours, theirs) = UnixStream::pair()?;
+    let null = File::options().write(true).open("/dev/null")?;
+    let mut slots = [
+        (above_launch_slots(theirs.as_raw_fd())?, 0),
+        (above_launch_slots(theirs.as_raw_fd())?, 1),
+        (above_launch_slots(null.as_raw_fd())?, 2),
+        (
+            above_launch_slots(store.as_raw_fd())?,
+            hirsel_core_ids::launch::FIRST_INHERITED_FD,
+        ),
+        (
+            above_launch_slots(scratch.as_raw_fd())?,
+            hirsel_core_ids::launch::FIRST_INHERITED_FD + 1,
+        ),
+    ];
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        command.env_remove(name);
+    }
+    command.arg(hex::encode(&selected.encode()));
+    let (prepared, raw) = prepare(&command, &mut slots, None)?;
+    let endpoint = Conn::new(poll, ours)?;
+    let group = cgroup_root
+        .map(|root| cgroup::Group::create(root, &launch.child()))
+        .transpose()?;
+    let started = (|| {
+        let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
+        platform::begin(&prepared, workdir, raw, directory.as_ref(), false)
+    })();
+    match started {
+        Ok(outcome) => Ok((
+            outcome,
+            PreparedChild {
+                secret_delivery: None,
+                opening: Some(super::store_open::ServingOpen {
+                    version: Some(selected.activation),
+                    store: Some(selected.store),
+                    n_place: selected.n_place,
+                }),
+                selection: Some(Selection::new(selected.activation, launch.assembly.clone())),
+                endpoint: Some(endpoint),
+                front: None,
+                answer: None,
+                install_target: None,
+                triggers: None,
+                cgroup: group,
+                places: None,
+                telemetry: None,
+            },
+        )),
+        Err(error) => {
+            if let Some(group) = group {
+                cleanup_cgroup(group)?;
+            }
+            Err(error)
+        }
+    }
+}
+
 /// Build the mode-specific command, fd slots, and optional cgroup, then start the child
 /// via `begin` (nonblocking exec-ack on Linux, synchronous `posix_spawn` on Darwin).
 pub(super) fn spawn_child(
@@ -299,6 +374,7 @@ pub(super) fn spawn_child(
         places = Some((Conn::new(poll, ours)?, params.clone()));
     }
     match &launch.mode {
+        Mode::StoreControl(..) => unreachable!("a Store control launch has no app image"),
         Mode::Serving(generation, serve) => {
             command.arg("--hirsel-wake");
             command.arg(format!("--hirsel-generation={generation}"));

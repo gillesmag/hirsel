@@ -47,6 +47,42 @@ impl Wire for Seat {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoreControl {
+    pub(crate) activation: u64,
+    pub(crate) store: (u64, u64),
+    pub(crate) binding: [u8; 32],
+    pub(crate) allowance: u64,
+    pub(crate) n_place: u64,
+    pub(crate) witness: Option<u64>,
+}
+
+impl Wire for StoreControl {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.activation);
+        w.u64(self.store.0);
+        w.u64(self.store.1);
+        w.bytes(&self.binding);
+        w.u64(self.allowance);
+        w.u64(self.n_place);
+        w.option(&self.witness, |w, &version| w.u64(version));
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            activation: r.u64()?,
+            store: (r.u64()?, r.u64()?),
+            binding: r
+                .bytes()?
+                .try_into()
+                .map_err(|_| malformed("Store binding"))?,
+            allowance: r.u64()?,
+            n_place: r.u64()?,
+            witness: r.option(Reader::u64)?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Install(u64, InstallKind, Vec<u8>),
     Serving(u64, Serve),
@@ -54,6 +90,7 @@ pub(crate) enum Mode {
     Preview(Attempt, Vec<u8>),
     /// The export directory's name and the deploy's value-codec `Fates`.
     Prepare(Attempt, String, Vec<u8>),
+    StoreControl(u64, StoreControl),
 }
 
 impl Mode {
@@ -64,6 +101,7 @@ impl Mode {
             Self::Describe(a) => Role::Describe(a),
             Self::Preview(a, _) => Role::Preview(a),
             Self::Prepare(a, _, _) => Role::Prepare(a),
+            Self::StoreControl(g, _) => Role::StoreControl(g),
         }
     }
 
@@ -144,6 +182,11 @@ impl Wire for Mode {
                 w.bytes(export.as_bytes());
                 w.bytes(fates);
             }
+            Self::StoreControl(g, selected) => {
+                w.u32(5);
+                w.u64(*g);
+                selected.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -173,6 +216,7 @@ impl Wire for Mode {
             2 => Self::Describe(Attempt::get(r)?),
             3 => Self::Preview(Attempt::get(r)?, r.bytes()?),
             4 => Self::Prepare(Attempt::get(r)?, r.string()?, r.bytes()?),
+            5 => Self::StoreControl(r.u64()?, StoreControl::get(r)?),
             _ => return Err(malformed("mode tag")),
         })
     }

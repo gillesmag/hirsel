@@ -19,19 +19,8 @@ pub type Settlement: codec + send {
 fn host_import(head: Sender[HeadInput], exported: store.Exported, description: Bytes,
     release: Bytes, digest: Bytes, fates: Bytes) -> Result[(Bytes, ImportedMigration),
     store.DeployError] waits {
-    let checked = store.validate_prepared(exported.dir)?
-    if !store.prepared_matches(checked, description, release, digest) {
-        return Error(ImportMalformed)
-    }
-    let codec: std.codec.Codec[Settlement] = std.codec.of()
-    let Ok(approved) = std.codec.decode(codec, fates) else {
-        return Error(ImportMalformed)
-    }
-    if !fate.well_formed(approved.choices) {
-        return Error(ImportMalformed)
-    }
-    let image = import_image(description)?
-    let (take migrated, take changes) = store.import_migration(checked)?
+    let (take checked, take image, take approved, take migration) = checked_host_import(exported,
+        description, release, digest, fates)?
     let mut awaiting = Some(take checked)
     let mut chosen = Some(take approved)
     let reserved = host_head(head, scoped fn(take answer: Sender[Result[store.ImportWork,
@@ -57,11 +46,48 @@ fn host_import(head: Sender[HeadInput], exported: store.Exported, description: B
         Some(take answer) => answer?,
         None => return Error(AttemptBusy),
     }
+    Ok((import_hash(hash), take migration))
+}
+
+fn checked_host_import(exported: store.Exported, description: Bytes, release: Bytes, digest: Bytes,
+    fates: Bytes) -> Result[(store.ValidatedImport, Bytes, Settlement, ImportedMigration),
+    store.DeployError] waits {
+    let checked = store.validate_prepared(exported.dir)?
+    if !store.prepared_matches(checked, description, release, digest) {
+        return Error(ImportMalformed)
+    }
+    let codec: std.codec.Codec[Settlement] = std.codec.of()
+    let Ok(approved) = std.codec.decode(codec, fates) else {
+        return Error(ImportMalformed)
+    }
+    if !fate.well_formed(approved.choices) {
+        return Error(ImportMalformed)
+    }
+    let image = import_image(description)?
+    let (take migrated, take changes) = store.import_migration(checked)?
+    Ok((take checked, take image, take approved, ImportedMigration(digest: take migrated,
+        changes: take changes)))
+}
+
+fn reserve_host_import(mut db: store.Db, take checked: store.ValidatedImport, image: Bytes,
+    fates: Settlement) -> Result[store.ImportWork, store.DeployError] waits {
+    settlement_check(db, checked, image, fates)?
+    store.reserve_import(mut db, take checked)
+}
+
+fn keep_host_import(mut db: store.Db, take built: store.Imported) -> Result[Inline[u8, 32],
+    store.DeployError] waits {
+    let digest = store.imported_digest(built)
+    store.keep_import(mut db, take built)?
+    Ok(digest)
+}
+
+fn import_hash(hash: Inline[u8, 32]) -> Bytes {
     let mut wire_hash: Bytes = list.with_capacity(32u64)
     for byte in hash {
         list.push(mut wire_hash, byte)
     }
-    Ok((take wire_hash, ImportedMigration(digest: take migrated, changes: take changes)))
+    take wire_hash
 }
 
 // NEW's identity digest, as its prepare child computes it to classify held rows: empty for

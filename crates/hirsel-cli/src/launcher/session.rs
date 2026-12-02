@@ -38,12 +38,16 @@ pub(crate) enum Role {
     Describe(Attempt),
     Preview(Attempt),
     Prepare(Attempt),
+    StoreControl(u64),
 }
 
 impl Role {
     /// The store-holding roles: each takes the group's next `gen` (§14.1).
     pub(crate) fn holds_store(self) -> bool {
-        matches!(self, Self::Install(_) | Self::Serving(_))
+        matches!(
+            self,
+            Self::Install(_) | Self::Serving(_) | Self::StoreControl(_)
+        )
     }
 }
 
@@ -505,6 +509,7 @@ impl Wire for Role {
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a) => (w.u32(3), a.put(w)).1,
             Self::Prepare(a) => (w.u32(4), a.put(w)).1,
+            Self::StoreControl(g) => (w.u32(5), w.u64(g)).1,
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -514,6 +519,7 @@ impl Wire for Role {
             2 => Self::Describe(Attempt::get(r)?),
             3 => Self::Preview(Attempt::get(r)?),
             4 => Self::Prepare(Attempt::get(r)?),
+            5 => Self::StoreControl(r.u64()?),
             _ => return Err(malformed("role tag")),
         })
     }
@@ -973,6 +979,8 @@ session_wire!(Event, "event tag", w, r;
 
 #[path = "session_mode.rs"]
 mod mode;
+#[cfg(test)]
+pub(super) use mode::StoreControl;
 pub(crate) use mode::{InstallKind, Mode};
 #[cfg(test)]
 use mode::{MoveEnvelopeTooLarge, Serve};

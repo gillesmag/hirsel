@@ -397,22 +397,14 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             Some(ReserveImport(take command)) => {
                 let ReserveImport(checked: take checked, image: take image, fates: take fates,
                     answer: take host_result) = box.unbox(take command)
-                let reserved = match settlement_check(head.db, checked, image, fates) {
-                    Ok(()) => store.reserve_import(mut head.db, take checked),
-                    Error(why) => Error(why),
-                }
+                let reserved = reserve_host_import(mut head.db, take checked, image, fates)
                 let _ = channel.try_send(host_result, take reserved)
                 continue
             },
             Some(KeepImport(take command)) => {
                 let KeepImport(built: take built, answer: take host_result) = box.unbox(
                     take command)
-                let digest = store.imported_digest(built)
-                let kept: Result[Inline[u8, 32], store.DeployError] = match store.keep_import(
-                    mut head.db, take built) {
-                    Ok(()) => Ok(digest),
-                    Error(take why) => Error(take why),
-                }
+                let kept = keep_host_import(mut head.db, take built)
                 let _ = channel.try_send(host_result, take kept)
                 continue
             },

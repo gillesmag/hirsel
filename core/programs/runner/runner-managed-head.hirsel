@@ -845,3 +845,244 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
         None => None
     })
 }
+
+fn cutover_bound_store(mut db: store.Db, request: store.Cutover, binding: Bytes,
+    before_cut: scoped fn() -> bool) -> Result[u64, store.DeployError] waits {
+    let selected = current_description(db)
+    let description = match take selected {
+        Ok(Some(take known)) => take known,
+        Ok(None) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Drift)
+        },
+        Error(take problem) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Store(take problem))
+        },
+    }
+    let version = match activation_version(db) {
+        Ok(version) => version,
+        Error(take problem) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Store(take problem))
+        },
+    }
+    match release_record(db, version) {
+        Ok(Some(row)) if row.binding == binding => (),
+        Ok(_) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Drift)
+        },
+        Error(take problem) => {
+            store.release_export(mut db, request.attempt);
+            return Error(Store(take problem))
+        },
+    }
+    let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
+    store.perform_cutover(mut db, request, version, description, codec, target_release, before_cut)
+}
+
+pub type StoreControl: codec + send {
+    activation: u64,
+    store_id: (u64, u64),
+    binding: Bytes,
+    allowance: u64,
+    n_place: u64,
+    witness: Option[u64]
+}
+
+type ControlHead {
+    db: store.Db,
+    activation: u64,
+    binding: Bytes,
+    exported: Option[store.Exported],
+    pause: Option[(Bytes, u64)]
+}
+
+fn control_ready(db: store.Db, selected: StoreControl, clock: Clock) -> Result[HostReply,
+    store.Error] waits {
+    let identity = store.identity_words(db)
+    if identity != selected.store_id {
+        return Ok(PlaceStoreMismatch(selected.store_id.0, selected.store_id.1, identity.0,
+            identity.1))
+    }
+    let version = activation_version(db)?
+    let witness = match selected.witness {
+        Some(found) => found,
+        None => 0u64,
+    }
+    let read = capture_release(db, version, witness)?
+    if version != selected.activation {
+        return Ok(PlaceCurrent(version, take read))
+    }
+    let Some(record) = release_record(db, version)? else {
+        return Error(Missing("activation release"))
+    }
+    let Some(raw) = current_description(db)? else {
+        return Error(Missing("activation description"))
+    }
+    let description = decode_description(raw)?
+    let Ok(binding) = identity_digest(description) else {
+        return Ok(PlaceRefused("IdentityUnknown"))
+    }
+    if binding != selected.binding || binding != record.binding || description.n_place !=
+        record.n_place || record.n_place != selected.n_place || description.digest !=
+        record.digest {
+        return Ok(PlaceRefused("ReleaseMismatch"))
+    }
+    Ok(PlaceOpened(PlaceReady(version: version, store_hi: identity.0, store_lo: identity.1,
+        release: clone(record.release), ready_ns: host.mono_ns(clock), ingress_sockets: 0u64,
+        read: take read, describe: take raw)))
+}
+
+fn control_export(mut head: ControlHead, scratch: Dir, attempt: Bytes, retry: bool, now: u64) ->
+    Result[store.Exported, store.DeployError] waits {
+    if retry {
+        let deadline: u64 = match view head.pause {
+            Some(active) => active.1,
+            None => return Error(Expired),
+        }
+        if now >= deadline {
+            return Error(Expired)
+        }
+        head.pause = Some((clone(attempt), deadline))
+    } else if !none(head.pause) {
+        return Error(AttemptBusy)
+    }
+    let copying = store.begin_export_copy(mut head.db, scratch, clone(attempt), head.activation)?
+    match store.export_copy(take copying) {
+        Ok(take exported) => Ok(take exported),
+        Error(take why) => {
+            store.release_export(mut head.db, attempt)
+            Error(take why)
+        },
+    }
+}
+
+fn control_import(mut head: ControlHead, description: Bytes, release: Bytes, digest: Bytes,
+    fates: Bytes) -> Result[(Bytes, ImportedMigration), store.DeployError] waits {
+    let Some(exported) = view head.exported else {
+        return Error(ExportMismatch)
+    }
+    let (take checked, take image, take approved, take migration) = checked_host_import(exported,
+        description, release, digest, fates)?
+    let reserved = reserve_host_import(mut head.db, take checked, image, approved)?
+    let built = store.import_trees(take reserved)?
+    let hash = keep_host_import(mut head.db, take built)?
+    Ok((import_hash(hash), take migration))
+}
+
+fn control_cut(mut head: ControlHead, attempt: Bytes, digest: Bytes, deadline: u64, retry: bool) ->
+    Result[(u64, bool), store.DeployError] waits {
+    let until = match view head.pause {
+        Some((active, original)) if retry && active == attempt => original,
+        None if !retry => deadline,
+        _ => return Error(ExportMismatch),
+    }
+    let Some(take request) = host_cut_request(attempt, digest, until) else {
+        return Error(ExportMismatch)
+    }
+    let _ = replace(mut head.exported, None)
+    head.pause = Some((clone(attempt), until))
+    let installed = cutover_bound_store(mut head.db, request, head.binding, scoped fn() -> bool {
+        true
+    })?
+    Ok((installed, false))
+}
+
+// The owner holds the Store lock until it closes. Its entry has no application registry
+// or Front. The sole reader of the lifecycle stream owns all transfer state.
+pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, random: Random,
+    selected: StoreControl, read: scoped fn() -> Option[HostCommand] waits, send: scoped fn(
+    HostReply) -> bool waits) -> Result[(), store.Error] waits {
+    let mut opening = store.writer_opening(Directory, selected.allowance, store.default_settings())
+    opening.settings.create = Some(false)
+    opening.expect = Some(store.StoreId(hi: selected.store_id.0, lo: selected.store_id.1))
+    let db = match store.open(tasks, d, clock, random, opening) {
+        Ok(take opened) => take opened,
+        Error(take problem) => {
+            let _ = send(PlaceRefused(host_refusal(Store(clone(problem)))))
+            return Error(take problem)
+        },
+    }
+    let ready = control_ready(db, selected, clock)
+    let opened = match take ready {
+        Ok(take report) => take report,
+        Error(take problem) => {
+            let _ = store.close(take db)
+            let _ = send(PlaceRefused(host_refusal(Store(clone(problem)))))
+            return Error(take problem)
+        },
+    }
+    if let PlaceOpened(_) = opened {} else {
+        store.close(take db)?
+        let _ = send(opened)
+        return Ok(())
+    }
+    let mut head = ControlHead(db: take db, activation: selected.activation, binding: clone(
+        selected.binding), exported: None, pause: None)
+    if send(opened) {
+        while let Some(take command) = read() {
+            let reply: HostReply = match take command {
+                HostExport(attempt, retry) => match control_export(mut head, scratch, attempt,
+                    retry, host.mono_ns(clock)) {
+                    Ok(take found) => {
+                        let stamp = found.stamp.head
+                        let name = string.from(found.name)
+                        head.exported = Some(take found)
+                        PlaceExported(stamp, take name)
+                    },
+                    Error(why) => PlaceRefused(host_refusal(why)),
+                },
+                HostImport(description, release, digest, fates) => match control_import(mut head,
+                    description, release, digest, fates) {
+                    Ok((take hash, take migration)) => PlaceImported(take hash, take migration),
+                    Error(why) => PlaceRefused(host_refusal(why)),
+                },
+                HostCutover(attempt, digest, max_pause_ms, retry) => cutover_reply(Some(control_cut(
+                    mut head, attempt, digest, std.clock.deadline_after_ms(host.mono_ns(clock),
+                    max_pause_ms), retry))),
+                HostAbort(attempt, prior) => {
+                    let matched = match view head.exported {
+                        Some(held) => abort_matches(held.stamp.attempt, attempt, prior),
+                        None => match view head.pause {
+                            Some((active, _)) => abort_matches(active, attempt, prior),
+                            None => true,
+                        },
+                    }
+                    if matched {
+                        PlaceAborted
+                    } else {
+                        PlaceRefused("ExportMismatch")
+                    }
+                },
+                _ => PlaceRefused("Store control command required"),
+            }
+            match reply {
+                PlaceInstalled(_, _) => {
+                    let ControlHead(db: take owned, ..) = take head
+                    let closed = store.close(take owned)
+                    let _ = send(reply)
+                    return take closed
+                },
+                PlaceAborted => {
+                    let ControlHead(db: take owned, ..) = take head
+                    store.close(take owned)?
+                    let _ = send(reply)
+                    return Ok(())
+                },
+                PlaceUncertain => {
+                    let ControlHead(db: take owned, ..) = take head
+                    let _ = store.close(take owned)
+                    let _ = send(reply)
+                    return Ok(())
+                },
+                _ => if !send(reply) {
+                    break
+                },
+            }
+        }
+    }
+    let ControlHead(db: take owned, ..) = take head
+    store.close(take owned)
+}

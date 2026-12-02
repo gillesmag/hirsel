@@ -316,7 +316,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
         fields.target)), settings)?
     let watch = status_watch(take watching)?
     let mut current = copy_status(latest.read(status))
-    let mut opening_describe: Bytes = list.new()
     current.digest = clone(fields.digest)
     current.target = string.from(fields.target)
     current.n_place = n_place
@@ -415,6 +414,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
         take inbox_serve, take session_registry, channel.sender(pool_to)))
     let mut staging: Option[Task[()]] = None
     let mut phase: PlacePhase = OpeningPlace
+    let mut awaiting_store = false
+    let mut accept_answer: Option[Sender[()]] = None
     let mut finishing: PlaceFinish = WaitingToFinish
     let mut serve_done: Option[u64] = None
     let mut fenced_drain = false
@@ -542,26 +543,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                 true), Some(take held)),
             take other => (take other, None),
         }
-        let accepted_input = match take life_input {
-            ServePrepared if !place_stopping(phase) => {
-                let start_message = match replace(mut hint_front, None) {
-                    Some(take front) => HintFront(take front),
-                    None => HeadContinue,
-                }
-                let _ = channel.send(head_to, take start_message)
-                if let Some(control) = hosting {
-                    let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
-                        opening_describe)
-                    if let Error(_) = channel.send(control.answer, take opened) {
-                        return Error(Missing("host control"))
-                    }
-                    continue
-                }
-                StoreAccepted
-            },
-            take other => take other,
-        }
-        match take accepted_input {
+        match take life_input {
             StopRequested(sent) => {
                 // A stop channel closed with no stop sent drains as a stop, then ends StopLost.
                 if !sent && none(start_failure) {
@@ -591,7 +573,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                 }
                 publish_phase(status, watch, observer, mut current, Draining)?
                 idle_state = IdleWaiting
-                if idle_stop {
+                if idle_stop || awaiting_store {
+                    awaiting_store = false
                     let _ = channel.try_send(head_to, HeadClose)
                 } else {
                     let _ = channel.try_send(head_to, PauseDeadline(0u64))
@@ -612,7 +595,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
             },
             Activated(take release, version, identity, take read, take reported) => {
                 current.read = take read
-                opening_describe = take reported
                 current.release = take release
                 current.activation = version
                 current.store_id = identity
@@ -621,7 +603,16 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     let _ = channel.try_send(head_to, HeadClose)
                 } else {
                     publish_phase(status, watch, observer, mut current, Starting(Publishing))?
-                    let _ = channel.try_send(head_to, HeadContinue)
+                    if let Some(control) = hosting {
+                        awaiting_store = true
+                        let opened = host_place_opened(current, host.mono_ns(clock), sockets_max,
+                            reported)
+                        if let Error(_) = channel.send(control.answer, take opened) {
+                            return Error(Missing("host control"))
+                        }
+                    } else {
+                        let _ = channel.try_send(head_to, HeadContinue)
+                    }
                 }
             },
             StoreAttention(take seen, counts) => publish_store(status, observer, mut current,
@@ -694,11 +685,12 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     },
                 }
             },
-            ServePrepared => {
-                let _ = channel.try_send(serve_to, ServeWake)
-                let _ = channel.try_send(head_to, HeadClose)
-            },
-            StoreAccepted => if !place_online(phase) && !place_stopping(phase) {
+            ServePrepared if !place_stopping(phase) => {
+                let start_message = match replace(mut hint_front, None) {
+                    Some(take front) => HintFront(take front),
+                    None => HeadContinue,
+                }
+                let _ = channel.send(head_to, take start_message)
                 publish_phase(status, watch, observer, mut current, Ready)?
                 on_ready(wire_config.socket.max_frame)
                 phase = match phase {
@@ -706,6 +698,18 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: share
                     _ => OnlinePlace
                 }
                 let _ = channel.try_send(serve_to, ServeStart)
+                if let Some(take done) = replace(mut accept_answer, None) {
+                    let _ = channel.try_send(done, ())
+                }
+            },
+            ServePrepared => {
+                let _ = channel.try_send(serve_to, ServeWake)
+                let _ = channel.try_send(head_to, HeadClose)
+            },
+            StoreAccepted(take done) => if awaiting_store {
+                awaiting_store = false
+                accept_answer = Some(take done)
+                let _ = channel.try_send(head_to, HeadContinue)
             },
             StageRequested(take asked) => {
                 let pool = match channel.try_receive(pool_from) {
@@ -1433,7 +1437,7 @@ type LifeEvent: send =
     | StoreAttention(store.Attention, UpkeepCounts)
     | Published(PublisherPost)
     | ServePrepared
-    | StoreAccepted
+    | StoreAccepted(Sender[()])
     | Settled
     | HeadEnded(Result[Option[u64], StartError])
     | AdmissionClose
@@ -1505,7 +1509,25 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut exported: Option[store.Exported] = None
     // Held from a stage's durable answer until the host reports its publication.
     let mut publishing: Option[Sender[()]] = None
+    let mut accepted = false
     while let Some(take request) = read_control(mut input, maximum) {
+        if let HostStoreAccepted = request {
+            if !accepted {
+                let (done, ready): (Sender[()], Receiver[()]) = channel.new(1u64)
+                if let Error(_) = channel.send(life, StoreAccepted(take done)) {
+                    return
+                }
+                if let Error(_) = channel.receive(ready) {
+                    return
+                }
+                accepted = true
+            }
+            continue
+        }
+        if !accepted {
+            let _ = channel.send(answer, PlaceRefused("Store acceptance required"))
+            continue
+        }
         let host_result: HostReply = match take request {
             HostExport(attempt, retry) => match host_export(head, scratch, attempt, retry) {
                 Ok(take found) => {
@@ -1532,10 +1554,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 let _ = replace(mut exported, None)
                 host_cutover(head, attempt, digest, deadline)
             },
-            HostStoreAccepted => {
-                let _ = channel.send(life, StoreAccepted)
-                continue
-            },
+            HostStoreAccepted => continue,
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostSnapshot => host_snapshot(head),
             HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
@@ -1626,38 +1645,7 @@ fn cutover_store[G: send, H: shareable + inert + send](mut db: store.Db, request
             return Error(Drift)
         },
     }
-    let selected = current_description(db)
-    let description = match take selected {
-        Ok(Some(take known)) => take known,
-        Ok(None) => {
-            store.release_export(mut db, request.attempt);
-            return Error(Drift)
-        },
-        Error(take problem) => {
-            store.release_export(mut db, request.attempt);
-            return Error(Store(take problem))
-        },
-    }
-    let version = match activation_version(db) {
-        Ok(version) => version,
-        Error(take problem) => {
-            store.release_export(mut db, request.attempt);
-            return Error(Store(take problem))
-        },
-    }
-    match release_record(db, version) {
-        Ok(Some(row)) if row.binding == binding => (),
-        Ok(_) => {
-            store.release_export(mut db, request.attempt);
-            return Error(Drift)
-        },
-        Error(take problem) => {
-            store.release_export(mut db, request.attempt);
-            return Error(Store(take problem))
-        },
-    }
-    let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
-    store.perform_cutover(mut db, request, version, description, codec, target_release, before_cut)
+    cutover_bound_store(mut db, request, binding, before_cut)
 }
 
 pub type CutoverOutcome =

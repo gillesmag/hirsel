@@ -212,6 +212,11 @@ product_v1.Product(
             entry: "store_desk/main",
             grants: [Clock, Stdin, Stdout, Stderr, ReadOnlyDir("{fd}/8")],
         )),
+        ("store_control", Helper(
+            entry: "platform_main/store_control",
+            grants: [Clock, Random, Tasks, Stdin, Stdout, Dir("{fd}/8"), Dir("{fd}/9")],
+            root_limit: Some(2147483648),
+        )),
         ("store_retain", Helper(
             entry: "store_tool/retain",
             grants: [Clock, Random, Tasks, Dir("{fd}/8")],

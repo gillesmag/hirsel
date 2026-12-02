@@ -36,6 +36,7 @@ pub type Role: codec + send =
     | Describe(Attempt)
     | Preview(Attempt)
     | Prepare(Attempt)
+    | StoreControl(u64)
 
 // A child's identity, (group, incarnation, gen or attempt, role).
 pub type Child: codec + send {
@@ -74,6 +75,7 @@ pub type Mode: codec + send =
     | DescribeMode(Attempt)
     | PreviewMode(Attempt, Bytes)
     | PrepareMode(Attempt, String, Bytes)
+    | StoreControlMode(u64, runner.StoreControl)
 
 // A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
 // durable before this start, and the designated recording destination.
@@ -490,6 +492,7 @@ pub fn role_of(m: Mode) -> Role noalloc {
         DescribeMode(a) => Describe(a),
         PreviewMode(a, _) => Preview(a),
         PrepareMode(a, _, _) => Prepare(a),
+        StoreControlMode(g, _) => StoreControl(g),
     }
 }
 
@@ -537,6 +540,7 @@ pub fn same_child(a: Child, b: Child) -> bool noalloc {
         (Describe(x), Describe(y)) => same_attempt(x, y),
         (Preview(x), Preview(y)) => same_attempt(x, y),
         (Prepare(x), Prepare(y)) => same_attempt(x, y),
+        (StoreControl(x), StoreControl(y)) => x == y,
         _ => false,
     }
 }
@@ -545,6 +549,7 @@ fn holds_store(r: Role) -> bool noalloc {
     match r {
         Install(_) => true,
         Serving(_) => true,
+        StoreControl(_) => true,
         _ => false,
     }
 }
@@ -724,8 +729,10 @@ fn serving_live(f: Fake, g: Group) -> bool noalloc {
     for i in 0u64 .. list.len(f.children) {
         let kept = f.children[i].state
         if same_group(kept.child.group, g) && live(kept.phase) {
-            if let Serving(_) = kept.child.role {
-                return true
+            match kept.child.role {
+                Serving(_) => return true,
+                StoreControl(_) => return true,
+                _ => (),
             }
         }
     }
@@ -760,9 +767,11 @@ fn one_launch(f: Fake, launch: Launch) -> bool noalloc {
         if same_group(kept.child.group, launch.group) && live(kept.phase) && holds_store(
             kept.child.role) {
             holders += 1u64
-            if let (Serving(g), Some(old)) = (kept.child.role, candidate) {
-                if g == old {
-                    named = true
+            if let Some(old) = candidate {
+                if let Serving(g) = kept.child.role {
+                    named = g == old
+                } else if let StoreControl(g) = kept.child.role {
+                    named = g == old
                 }
             }
         }

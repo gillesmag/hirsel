@@ -201,6 +201,9 @@ impl<I: Images> Rig<I> {
     }
 }
 
+#[path = "store_control_law.rs"]
+mod store_control_law;
+
 #[test]
 fn launch_identity_is_the_verified_image() {
     use super::objects::Records;

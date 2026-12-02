@@ -43,6 +43,10 @@ impl<I: Images> ObjectLifecycle<I> {
         Some(image)
     }
 
+    pub(super) fn claim_control(&mut self, launch: &Launch) -> bool {
+        self.claims.try_claim(launch)
+    }
+
     pub(super) fn release_claim(&mut self, child: &Child) {
         self.claims.release(child);
     }
@@ -139,7 +143,9 @@ impl StoreClaims {
                 true
             }
             [Some(only), None] | [None, Some(only)] => {
-                if candidate.is_some_and(|old| only == Role::Serving(old)) {
+                if candidate.is_some_and(
+                    |old| matches!(only, Role::Serving(g) | Role::StoreControl(g) if g == old),
+                ) {
                     if entry[0].is_none() {
                         entry[0] = Some(role);
                     } else {

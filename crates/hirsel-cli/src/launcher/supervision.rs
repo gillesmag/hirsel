@@ -95,9 +95,14 @@ struct PendingChild {
     exited_early: bool,
 }
 
+pub(super) enum ChildProgram {
+    Application(Image),
+    StoreControl,
+}
+
 struct QueuedStart {
     launch: Launch,
-    image: Image,
+    program: ChildProgram,
 }
 
 pub(super) struct ChildSupervisor {
@@ -117,6 +122,8 @@ pub(super) struct ChildSupervisor {
     fronts: front::Fronts,
     pack: Option<packed::PackHost>,
     pub(super) bucket: Option<super::seat::Credentials>,
+    #[cfg(test)]
+    pub(super) store_control: Option<PathBuf>,
     /// The host's sink regions, when it runs a Telemetry Unit.
     pub(super) sinks: Option<super::telemetry::Sinks>,
 }
@@ -140,6 +147,8 @@ impl ChildSupervisor {
             fronts: front::Fronts::default(),
             pack: None,
             bucket: None,
+            #[cfg(test)]
+            store_control: None,
             sinks: None,
         }
     }
@@ -181,7 +190,7 @@ impl ChildSupervisor {
 
     fn inc_active(&mut self, child: &Child) -> io::Result<()> {
         *self.group_live.entry(child.group.clone()).or_insert(0) += 1;
-        if matches!(child.role, Role::Serving(_)) {
+        if matches!(child.role, Role::Serving(_) | Role::StoreControl(_)) {
             *self.group_serving.entry(child.group.clone()).or_insert(0) += 1;
             self.sync_listener_watch(&child.group)?;
         }
@@ -195,7 +204,7 @@ impl ChildSupervisor {
                 self.group_live.remove(&child.group);
             }
         }
-        if matches!(child.role, Role::Serving(_)) {
+        if matches!(child.role, Role::Serving(_) | Role::StoreControl(_)) {
             if let Some(count) = self.group_serving.get_mut(&child.group) {
                 *count -= 1;
                 if *count == 0 {
@@ -278,7 +287,7 @@ impl ChildSupervisor {
         &mut self,
         poll: &Readiness,
         launch: Launch,
-        image: Image,
+        program: ChildProgram,
         notices: &mut Vec<ChildNotice>,
     ) {
         let child = launch.child();
@@ -292,10 +301,10 @@ impl ChildSupervisor {
         }
         if self.pending.len() >= MAX_CONCURRENT_STARTS {
             self.queued_signals.insert(child, None);
-            self.start_queue.push_back(QueuedStart { launch, image });
+            self.start_queue.push_back(QueuedStart { launch, program });
             return;
         }
-        self.begin_spawn(poll, launch, image, None, notices);
+        self.begin_spawn(poll, launch, program, None, notices);
     }
 
     fn fail_active_start(
@@ -314,7 +323,7 @@ impl ChildSupervisor {
         &mut self,
         poll: &Readiness,
         launch: Launch,
-        image: Image,
+        program: ChildProgram,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
@@ -322,22 +331,11 @@ impl ChildSupervisor {
         if self.listener(&launch.group).is_none() {
             return self.fail_active_start(&child, Refusal::UnknownGroup, notices);
         }
-        let Some((launch, image)) = self.start_packed(poll, launch, image, pending_signal, notices)
+        let Some(started) = self.start_program(poll, launch, program, pending_signal, notices)
         else {
             return;
         };
-        let scratch = self.scratch_of(&launch.group);
-        match spawn_child(
-            poll,
-            self.cgroup_root.as_deref(),
-            &scratch,
-            &launch,
-            &image,
-            self.sinks.as_ref(),
-            self.bucket.as_ref(),
-            #[cfg(test)]
-            self.stderr.as_ref(),
-        ) {
+        match started {
             Ok((spawn::StartOutcome::Started(spawned), prepared)) => {
                 self.finish_started_sync(poll, child, spawned, prepared, pending_signal, notices);
             }
@@ -530,7 +528,7 @@ impl ChildSupervisor {
             };
             let child = queued.launch.child();
             let pending_signal = self.queued_signals.remove(&child).flatten();
-            self.begin_spawn(poll, queued.launch, queued.image, pending_signal, notices);
+            self.begin_spawn(poll, queued.launch, queued.program, pending_signal, notices);
         }
     }
 
@@ -796,7 +794,11 @@ impl ChildSupervisor {
                 kept.state.store_accepted = false;
                 process.opened = None;
                 match super::store_open::ServingOpen::accept(&mut process.opening, ready) {
-                    Ok(accepted) => process.opened = Some((reply.clone(), accepted)),
+                    Ok(accepted) => {
+                        if matches!(child.role, Role::Serving(_)) {
+                            process.opened = Some((reply.clone(), accepted));
+                        }
+                    }
                     Err(why) => {
                         process.report = ChildReport::ProtocolError;
                         refused = true;
@@ -899,7 +901,7 @@ impl ChildSupervisor {
             notices.push(ChildNotice::Event(event));
         }
         let mut sample = false;
-        if let Role::Serving(_) = child.role
+        if matches!(child.role, Role::Serving(_) | Role::StoreControl(_))
             && let Some(listener) = self.listener_mut(&child.group)
         {
             sample = listener.readable();

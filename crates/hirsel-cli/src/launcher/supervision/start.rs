@@ -1,6 +1,7 @@
 use super::{
-    Child, ChildNotice, ChildReport, ChildState, ChildSupervisor, Event, Image, Kept, Mode,
-    PreparedChild, Process, Refusal, Role, RunningChild, Watch, WatchTarget, front,
+    Child, ChildNotice, ChildProgram, ChildReport, ChildState, ChildSupervisor, Event, Kept, Mode,
+    PreparedChild, Process, Readiness, Refusal, Role, RunningChild, Watch, WatchTarget, front,
+    spawn, spawn_child,
 };
 use crate::launcher::{
     Images,
@@ -9,13 +10,15 @@ use crate::launcher::{
     session::{HostReply, InstallKind, Launch, Phase},
 };
 use hirsel_core_ids::ContentHash;
-use std::io;
+use std::{io, path::PathBuf};
+
+type StartResult = io::Result<(spawn::StartOutcome, PreparedChild)>;
 
 pub(in crate::launcher) enum StartCheck {
     Existing(Phase, Option<HostReply>),
     Pending,
     Refused(Refusal),
-    Ready(Image),
+    Ready(ChildProgram),
 }
 
 impl ChildSupervisor {
@@ -53,6 +56,16 @@ impl ChildSupervisor {
         if let Some(why) = refusal {
             return StartCheck::Refused(why);
         }
+        if let Mode::StoreControl(_, selected) = &launch.mode {
+            if selected.activation == 0 || !launch.args.is_empty() {
+                return StartCheck::Refused(Refusal::Mismatch);
+            }
+            return if objects.claim_control(launch) {
+                StartCheck::Ready(ChildProgram::StoreControl)
+            } else {
+                StartCheck::Refused(Refusal::Held)
+            };
+        }
         match objects.claim_image(launch) {
             Some(Ok(image))
                 if image.recording
@@ -67,8 +80,57 @@ impl ChildSupervisor {
             }
             None => StartCheck::Refused(Refusal::Held),
             Some(Err(why)) => StartCheck::Refused(Refusal::Image(why)),
-            Some(Ok(image)) => StartCheck::Ready(image),
+            Some(Ok(image)) => StartCheck::Ready(ChildProgram::Application(image)),
         }
+    }
+
+    pub(super) fn start_program(
+        &mut self,
+        poll: &Readiness,
+        launch: Launch,
+        program: ChildProgram,
+        pending_signal: Option<i32>,
+        notices: &mut Vec<ChildNotice>,
+    ) -> Option<StartResult> {
+        let scratch = self.scratch_of(&launch.group);
+        Some(match program {
+            ChildProgram::Application(image) => {
+                let (launch, image) =
+                    self.start_packed(poll, launch, image, pending_signal, notices)?;
+                spawn_child(
+                    poll,
+                    self.cgroup_root.as_deref(),
+                    &scratch,
+                    &launch,
+                    &image,
+                    self.sinks.as_ref(),
+                    self.bucket.as_ref(),
+                    #[cfg(test)]
+                    self.stderr.as_ref(),
+                )
+            }
+            ChildProgram::StoreControl => {
+                let program = self.store_control_program();
+                program.and_then(|program| {
+                    spawn::spawn_store_control(
+                        poll,
+                        self.cgroup_root.as_deref(),
+                        &scratch,
+                        &launch,
+                        &program,
+                    )
+                })
+            }
+        })
+    }
+
+    fn store_control_program(&self) -> io::Result<PathBuf> {
+        #[cfg(test)]
+        if let Some(program) = &self.store_control {
+            return Ok(program.clone());
+        }
+        crate::operator_cli::installed("store_control")
+            .map_err(|why| io::Error::other(format!("Store control helper: {why}")))
     }
 
     /// A started child becomes a kept one. A packed child has no process of its own.
@@ -138,7 +200,7 @@ impl ChildSupervisor {
                 WatchTarget::SecretDelivery(child.clone()),
             );
         }
-        if matches!(child.role, Role::Serving(_))
+        if matches!(child.role, Role::Serving(_) | Role::StoreControl(_))
             && let Some(listener) = self.listener_mut(&child.group)
         {
             listener.reported = false;

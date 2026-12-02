@@ -186,19 +186,31 @@ fn host_export(head: Sender[HeadInput], scratch: Dir, attempt: Bytes, retry: boo
 
 fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline: u64) ->
     HostReply waits {
-    if list.len(attempt) != 16u64 || list.len(digest) != 32u64 {
+    let Some(take cut) = host_cut_request(attempt, digest, deadline) else {
         return PlaceRefused("ExportMismatch")
+    }
+    let mut work = Some(take cut)
+    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
+        store.DeployError]]) -> Result[HeadInput, Capacity] {
+        let request = option.unwrap(replace(mut work, None))
+        let command = box.new(CutoverWork(request: take request, result_to: take host_result))
+        Ok(StartCutover(take command))
+    })
+    cutover_reply(take response)
+}
+
+fn host_cut_request(attempt: Bytes, digest: Bytes, deadline: u64) -> Option[store.Cutover] {
+    if list.len(attempt) != 16u64 || list.len(digest) != 32u64 {
+        return None
     }
     let mut hash: Inline[u8, 32] =[0u8; 32]
     for i in 0u64 .. 32u64 {
         hash[i] = digest[i]
     }
-    let response = host_head(head, scoped fn(take host_result: Sender[Result[(u64, bool),
-        store.DeployError]]) -> Result[HeadInput, Capacity] {
-        let request = store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline)
-        let command = box.new(CutoverWork(request: take request, result_to: take host_result))
-        Ok(StartCutover(take command))
-    })
+    Some(store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline))
+}
+
+fn cutover_reply(take response: Option[Result[(u64, bool), store.DeployError]]) -> HostReply {
     match take response {
         Some(Ok((version, waiting))) => PlaceInstalled(version, waiting),
         Some(Error(Drift)) => PlaceDrift,
