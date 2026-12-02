@@ -12,6 +12,7 @@ struct Installation;
 impl Drop for Installation {
     fn drop(&mut self) {
         crate::unit::disable_pool();
+        LIVE.store(0, Ordering::SeqCst);
         let pool = POOL.lock().unwrap().take().unwrap();
         pool.pollers.unpublish();
         NEXT_GENERATION.store(pool.units.next_generation(), Ordering::Release);

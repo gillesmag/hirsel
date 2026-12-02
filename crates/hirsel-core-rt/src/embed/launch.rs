@@ -896,8 +896,16 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
         config: *const Config,
         _: *mut hirsel_rt_kernel::process::MainResult,
     ) -> u8 {
+        let idle = || {
+            hirsel_rt_kernel::worker_fault::current_slot()
+                .unwrap()
+                .idle_ptr()
+        };
+        let root_target = idle();
+        assert!(!root_target.is_null());
         let (ready, parked) = std::sync::mpsc::channel();
         units::spawn_language_job(units::one_turn(move || {
+            assert!(idle().is_null());
             let stack_byte = 0u8;
             STACK.store((&raw const stack_byte).addr(), Ordering::Release);
             let mut sockets = hirsel_core_net::Sockets::default();
@@ -913,6 +921,7 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
             COMPLETED.fetch_add(1, Ordering::Release);
         }));
         units::off_slot(HostCall::Bounded, move || parked.recv().unwrap());
+        assert_eq!(idle(), root_target);
         // SAFETY: the compiled entry contract pins the configuration and its callbacks.
         let config = unsafe { &*config };
         let emit = |bytes: &[u8]| unsafe {

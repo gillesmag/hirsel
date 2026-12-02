@@ -180,6 +180,10 @@ impl Memory {
             return job();
         }
         let mut work = self.work.lock().unwrap();
+        if work.closing {
+            drop(work);
+            return job();
+        }
         work.maps.push_back(Box::new(job));
         #[cfg(feature = "unit-check")]
         {

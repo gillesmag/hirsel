@@ -107,9 +107,20 @@ impl Reply {
     /// at any other park, and restored on whichever thread resumed the unit.
     pub fn wait(&self) {
         use crate::tasks::CALLBACK_TASK;
-        let task = crate::tasks::running::unbind();
+        if self.done.load(Ordering::Acquire) {
+            return;
+        }
+        let task = crate::tasks::current_task();
+        // SAFETY: active and callback task descriptors are pinned by the waiting Unit.
+        unsafe {
+            crate::code::promote_worker_borrows(task);
+            if CALLBACK_TASK.get() != task {
+                crate::code::promote_worker_borrows(CALLBACK_TASK.get());
+            }
+        }
+        crate::tasks::running::unbind();
         let callback = CALLBACK_TASK.replace(ptr::null_mut());
-        let guard = crate::fiber::guarded();
+        let guard = crate::fiber::guarded_full();
         unsafe { crate::fiber::guard((0, 0, 0)) };
         // SAFETY: the parked owner retains its funding handle until this wait returns.
         unsafe {
@@ -119,7 +130,7 @@ impl Reply {
                 }
             })
         };
-        unsafe { crate::fiber::guard(guard) };
+        unsafe { crate::fiber::guard_full(guard) };
         CALLBACK_TASK.set(callback);
         unsafe { crate::tasks::running::bind(task.cast()) };
     }

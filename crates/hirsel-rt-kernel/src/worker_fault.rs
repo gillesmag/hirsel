@@ -329,6 +329,28 @@ pub unsafe fn set_idle_ptr(idle: *const *mut u8) -> *mut *mut u8 {
     prev
 }
 
+/// A parked Unit keeps its dispatcher's abort target on its suspended stack.
+pub(crate) fn suspend_dispatcher(switch: impl FnOnce()) {
+    let suspended = current_slot().and_then(|slot| {
+        let idle = slot.idle_ptr();
+        (!idle.is_null()).then(|| {
+            let (asan, tsan) = slot.get_idle_sanitizer();
+            // SAFETY: this worker owns the registration until it switches out.
+            unsafe { set_idle_ptr(ptr::null()) };
+            (idle, asan, tsan)
+        })
+    });
+    switch();
+    if let Some((idle, asan, tsan)) = suspended {
+        // SAFETY: the same Unit has resumed, possibly on a different worker.
+        // Its dispatcher and sanitizer handles stayed pinned through the switch.
+        unsafe {
+            set_idle_ptr(idle);
+            set_idle_sanitizer(asan, tsan);
+        }
+    }
+}
+
 /// Record the active scheduler's ASan stack bounds and TSan fiber handle on
 /// the current worker slot so `raise`/`leave_on_ended` annotate their exit switch.
 #[inline(always)]

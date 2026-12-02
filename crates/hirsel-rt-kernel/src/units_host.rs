@@ -59,7 +59,9 @@ pub struct State {
 
 impl State {
     fn keep(&mut self, thread: thread::JoinHandle<()>) {
-        self.threads.retain(|handle| !handle.is_finished());
+        for done in self.threads.extract_if(.., |handle| handle.is_finished()) {
+            done.join().unwrap();
+        }
         self.threads.push(thread);
     }
 

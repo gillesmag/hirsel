@@ -455,9 +455,10 @@ fn leave(u: &Unit, after: After) {
     unsafe {
         crate::tasks::check_idle_tls();
         u.active_turn().after.set(after);
-        let _ = u
-            .sanitizer
-            .switch_out(u.active_turn().saved_sp, *u.active_turn().host);
+        crate::worker_fault::suspend_dispatcher(|| {
+            u.sanitizer
+                .switch_out(u.active_turn().saved_sp, *u.active_turn().host);
+        });
     }
 }
 

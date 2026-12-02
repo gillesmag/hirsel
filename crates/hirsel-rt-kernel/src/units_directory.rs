@@ -45,15 +45,19 @@ struct Claims {
     /// Each execution's live Unit slots, so its stop wakes only its own.
     members: std::collections::HashMap<usize, std::collections::HashSet<u32>>,
     first_generation: u32,
-    highest_generation: u32,
+    next_generation: u64,
     admitting: bool,
     next: u32,
     spare: Vec<UnitKey>,
 }
 
 impl Claims {
-    fn join(&mut self, execution: usize, slot: u32) {
-        self.members.entry(execution).or_default().insert(slot);
+    fn join(&mut self, execution: usize, key: UnitKey) {
+        self.next_generation = self.next_generation.max(u64::from(key.generation()) + 1);
+        self.members
+            .entry(execution)
+            .or_default()
+            .insert(key.slot());
     }
 
     fn leave(&mut self, execution: usize, slot: u32) {
@@ -86,7 +90,7 @@ impl UnitDirectory {
                 hosted: Default::default(),
                 members: Default::default(),
                 first_generation,
-                highest_generation: first_generation,
+                next_generation: u64::from(first_generation),
                 admitting: false,
                 next: initial as u32,
                 spare: Vec::new(),
@@ -144,7 +148,7 @@ impl UnitDirectory {
     }
 
     pub(super) fn next_generation(&self) -> u64 {
-        u64::from(self.claims.lock().unwrap().highest_generation) + 1
+        self.claims.lock().unwrap().next_generation
     }
 
     pub(super) fn open_admission(&self) {
@@ -181,9 +185,8 @@ impl UnitDirectory {
         } else {
             return Err(live);
         };
-        claims.highest_generation = claims.highest_generation.max(claim.generation());
         LIVE.fetch_add(1, Ordering::SeqCst);
-        claims.join(execution, claim.slot());
+        claims.join(execution, claim);
         Ok(claim)
     }
 
@@ -476,15 +479,16 @@ pub fn spawn_language_job(job: Job) {
 
 pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
     let p = pool();
-    let generation = {
+    let key = {
         let mut claims = p.units.claims.lock().unwrap();
-        claims.join(ptr::from_ref(execution).addr(), id);
-        claims.first_generation
+        let key = UnitKey::new(id, claims.first_generation);
+        claims.join(ptr::from_ref(execution).addr(), key);
+        key
     };
     publish_unit(
         &p,
         UnitPin::dormant(Unit::unpublished()),
-        UnitKey::new(id, generation),
+        key,
         RunView::new(),
         execution,
         Dispatch::Root,

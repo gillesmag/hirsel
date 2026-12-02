@@ -93,7 +93,7 @@ pub unsafe fn guard(bounds: (usize, usize, usize)) {
     unsafe { guard_full((bounds, kind)) };
 }
 
-unsafe fn guard_full((bounds, kind): ((usize, usize, usize), StackKind)) {
+pub(crate) unsafe fn guard_full((bounds, kind): ((usize, usize, usize), StackKind)) {
     if kind == StackKind::None {
         if let Some(slot) = current_slot() {
             // SAFETY: the current worker is clearing its own stack registration.
@@ -123,7 +123,7 @@ pub fn current_low_water() -> usize {
     unsafe { *low_word(top) }
 }
 
-fn guarded_full() -> ((usize, usize, usize), StackKind) {
+pub(crate) fn guarded_full() -> ((usize, usize, usize), StackKind) {
     let (b, g, t, k) = guarded_full_raw();
     ((b, g, t), k)
 }
