@@ -238,29 +238,53 @@ def blob(b):
 
 
 def batch(version, rows=(), complete=(), outcome=False, reset=False):
-    data = u32(8 if reset else 6) + struct.pack('<Q', version)
+    # Frame::Batch(u64, Server, u64, List[Group], List[Done], List[LocalDone])
+    # Frame::Reset(u64, Server, u64, List[Done], List[LocalDone])
+    data = u32(8 if reset else 6) + struct.pack('<Q', version) + u32(0) + struct.pack('<Q', 0)
     if not reset:
-        data += u32(len(complete)) + b''.join(u32(i) for i in complete)
-        data += u32(len(rows))
+        by_sub = {}
+        order = []
+        complete_set = set(complete)
+        for sub in complete:
+            if sub not in by_sub:
+                by_sub[sub] = []
+                order.append(sub)
         for sub, key, value in rows:
-            data += u32(sub) + blob(key) + u32(int(value is not None))
-            if value is not None:
-                data += blob(value)
+            if sub not in by_sub:
+                by_sub[sub] = []
+                order.append(sub)
+            by_sub[sub].append((key, value))
+        data += u32(len(order))
+        for sub in order:
+            sub_rows = by_sub[sub]
+            if sub in complete_set:
+                data += u32(0) + u32(sub) + blob(())
+            else:
+                data += u32(1) + u32(sub) + u32(0)
+            data += u32(len(sub_rows))
+            for key, value in sub_rows:
+                data += struct.pack('<H', 0) + blob(key) + u32(int(value is not None))
+                if value is not None:
+                    data += blob(value)
+            if sub not in complete_set:
+                data += u32(0)
     data += u32(int(outcome))
     if outcome:
         payload = struct.pack('<IQ', 0, 0)
-        data += struct.pack('<IQ', 0, 0) + u32(0) + blob(payload)
+        data += struct.pack('<QQQ', 0, 0, 0) + u32(0) + blob(payload)
+    data += u32(0)
     return list(data)
 
 
 def subscribe(sub):
-    return list(u32(2) + u32(sub) + u32(0) + blob(()) + u32(0))
+    return list(u32(2) + u32(sub) + u32(0) + blob(()) + u32(0) + u32(0) + u32(0))
 
 
 def subs_trace(history):
     path, final, why, complete = history
     events, ids, serial = [], {}, 0
     queued_completions = {0: [], 1: []}
+    after_reset_subs = {0: [], 1: []}
 
     def delivered(state, se):
         kind, version, rows, outs, ended = state[6][se][0]
@@ -277,6 +301,10 @@ def subs_trace(history):
             for key in list(ids):
                 if key[0] == conn:
                     del ids[key]
+            for sub_conn, idx, sub_id in after_reset_subs[se]:
+                ids[(sub_conn, idx)] = sub_id
+                events.append(dict(kind='Tx', conn=sub_conn, frame=subscribe(sub_id)))
+            after_reset_subs[se] = []
 
     for old, label, new in path:
         if label == 'call':
@@ -287,8 +315,11 @@ def subs_trace(history):
             se = subs.SUBS[idx][0]
             conn = old[11] * 16 + se
             serial += 1
-            ids[(conn, idx)] = serial
-            events.append(dict(kind='Tx', conn=conn, frame=subscribe(serial)))
+            if any(fr[0] == 'R' for fr in old[6][se]):
+                after_reset_subs[se].append((conn, idx, serial))
+            else:
+                ids[(conn, idx)] = serial
+                events.append(dict(kind='Tx', conn=conn, frame=subscribe(serial)))
         elif label.startswith('wire'):
             se = int(label[4:])
             delivered(old, se)
@@ -298,6 +329,7 @@ def subs_trace(history):
             if new[12]:
                 events.append(sent(new[11] * 16, 0, 0))
             queued_completions = {0: [], 1: []}
+            after_reset_subs = {0: [], 1: []}
         if not label.startswith('wire') and label != 'crash':
             for se in (0, 1):
                 before, after = old[6][se], new[6][se]
@@ -308,11 +340,17 @@ def subs_trace(history):
                         complete_ids = ()
                         if label.startswith('subscribe') and frame[0] == 'B' and not frame[4]:
                             idx = int(label[len('subscribe'):])
-                            complete_ids = (ids[(old[11] * 16 + se, idx)],)
+                            sub_id = after_reset_subs[se][-1][2] if after_reset_subs[se] and after_reset_subs[se][-1][1] == idx else ids[(old[11] * 16 + se, idx)]
+                            complete_ids = (sub_id,)
                         queued_completions[se].append(complete_ids)
                 else:
                     # A Reset replaces the queue and drops every initial result.
                     queued_completions[se] = [()] * len(after)
+                    if after_reset_subs[se]:
+                        for sub_conn, idx, sub_id in after_reset_subs[se]:
+                            ids[(sub_conn, idx)] = sub_id
+                            events.append(dict(kind='Tx', conn=sub_conn, frame=subscribe(sub_id)))
+                        after_reset_subs[se] = []
     # K8 and K2 are checked just before wire delivers a frame.
     if why and (str(why).startswith("('K8") or str(why).startswith("('K2")):
         for se, queue in enumerate(final[6]):
