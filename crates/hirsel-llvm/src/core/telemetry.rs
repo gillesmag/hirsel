@@ -31,12 +31,12 @@ impl FunctionEmitter<'_> {
             RtOp::TelemetryDrain => self.native_call(
                 hirsel_core_telemetry_drain,
                 &[Ty::Scalar(Scalar::U64)],
-                &[u(&args[0]), p(&args[1]), u(&args[2])],
+                &[u(&args[0]), u(&args[1]), p(&args[2]), u(&args[3])],
             ),
             RtOp::TelemetryCell => self.native_call(
                 hirsel_core_telemetry_cell,
                 &[Ty::Scalar(Scalar::U64)],
-                &[u(&args[0]), u(&args[1])],
+                &[u(&args[0]), u(&args[1]), u(&args[2])],
             ),
             _ => return None,
         })

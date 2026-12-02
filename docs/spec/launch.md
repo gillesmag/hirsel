@@ -3260,11 +3260,8 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 
 ### The Telemetry Unit
 
-**Status.** Ruled on 2026-12-01. The launcher's part is built: it derives the grants,
-builds and starts the Unit, makes every region and transfers it, and the runtime writes
-every sink into its process's region. The Unit does not yet read a transferred region:
-until it does, it reads the sinks of its own process, which has none. This section is the
-end state, and the build deletes what it replaces.
+**Status.** Ruled on 2026-12-01 and built. Still open: the launcher writes a Unit that
+ended 64 to its standard error, not yet to the operator socket.
 
 A host whose `host.telemetry.endpoint` is assigned runs one Telemetry Unit: the
 toolchain's `telemetry` package, run by the launcher as a dedicated process and
@@ -3362,15 +3359,29 @@ ingress's orders, and the name runs to the record's end. When that process has e
 `Detach(2, transfer)`. The Unit answers `Attached(1, transfer)` or
 `Refused(2, transfer)`, and `Detached(3, transfer)` once it has drained what the region
 still held and unmapped it. The launcher releases the region's charge at `Detached` or
-when the Unit ends.
+when the Unit ends. Whenever its count of processes started with no region changes, and
+once after a restart, it orders `Unfunded(3, count)`. Any other order ends the session,
+and the launcher starts the Unit again.
+
+A runtime host thread serves this session, apart from guest code. It maps each region
+with its `Attach` geometry into a table of region slots that the Unit's
+`telemetry.drain` and `telemetry.cell` read by slot ([CAP-11](capabilities.md#cap-11-the-telemetry-sink));
+a slot whose region was released is reused. A slot's region cell 0 is the transfer it
+holds, so the Unit restarts a slot's cumulative cells when its transfer changes. The
+Unit's entries are `exporter.main(source, net, clock, tasks, args)` and
+`exporter.main_keyed(source, net, clock, tasks, key, args)`. It exits 64 for arguments it
+cannot read.
 
 The Unit drains every attached region in turn into its one batch. It takes a region's
 geometry from the launcher's `Attach` record and never from the region's header, and it
 reduces every index it reads from a region to that geometry: a dedicated child may run
 foreign code, which can write its own region. A record that does not fit what its ring
-holds ends that drain; the Unit discards the ring's backlog and counts it. Beside its
-other cells the Unit exports the launcher's count of processes started with no region
-and each region's count of operations that had no sink.
+holds ends that drain; the Unit discards the ring's backlog and counts it. Its memory is
+its one batch, whatever a region holds. Beside its other cells the Unit exports
+`hirsel.telemetry.unfunded`, the launcher's count of processes started with no region,
+and for each region `hirsel.telemetry.no_sink`, its operations that had no sink, and
+`hirsel.telemetry.discarded`, its backlogs discarded. Every point read from a region
+carries the attribute `process`, the region's transfer.
 
 **Restart.** The launcher watches the Unit's pidfd and starts it again as it does the
 ingress. Regions, with their rings and cumulative cells, stay as they are across the

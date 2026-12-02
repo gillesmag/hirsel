@@ -1,6 +1,7 @@
-// The Telemetry Unit (docs/spec/capabilities.md CAP-11): it drains every sink of its
-// process into one fixed batch, keeps the sampled and failed records, and posts them to
-// an OTLP/HTTP collector as traces and logs, with the sinks' cells as cumulative metrics
+// The Telemetry Unit (docs/spec/capabilities.md CAP-11, docs/spec/launch.md "The
+// Telemetry Unit"): it drains every sink of every region the launcher transferred to it
+// into one fixed batch, keeps the sampled and failed records, and posts them to an
+// OTLP/HTTP collector as traces and logs, with the sinks' cells as cumulative metrics
 // every interval. Its memory for records is the batch and nothing more: while a request
 // waits nothing is drained, and the rings fill and drop.
 const EVENT: u64 = 1
@@ -49,24 +50,58 @@ pub fn unix_ns(c: Clocks, stamp: u64) -> u64 {
     int.saturating_sub(c.wall_ns, int.saturating_sub(c.stamp_now, stamp))
 }
 
-/// The unit's own cumulative cells. `dropped` holds each sink's ordinary then failed
-/// drops reported by Loss records, and `high` each sink's largest ring use seen.
+/// The unit's own cumulative cells. Region slot r holds its sinks' cells from `base[r]`,
+/// `width[r]` of them, for the region held under `transfers[r]` (0 for none): `dropped`
+/// holds each sink's ordinary then failed drops reported by Loss records, and `high` each
+/// sink's largest ring use seen. A slot's cells start again when it holds a new region.
 pub type Own {
+    transfers: List[u64],
+    base: List[u64],
+    width: List[u64],
     dropped: List[u64],
     high: List[u64],
     rejected: u64,
     failed: u64
 }
 
-pub fn own(sinks: u64) -> Own {
-    let mut dropped: List[u64] = list.with_capacity(sinks * 2)
-    let mut high: List[u64] = list.with_capacity(sinks)
-    for _ in 0u64 .. sinks {
-        list.push(mut dropped, 0u64)
-        list.push(mut dropped, 0u64)
-        list.push(mut high, 0u64)
+pub fn own() -> Own {
+    Own(transfers: list.new(), base: list.new(), width: list.new(), dropped: list.new(),
+        high: list.new(), rejected: 0, failed: 0)
+}
+
+/// Where sink `sink` of region slot `r` keeps its cells, or None past the slot's sinks.
+pub fn place(o: Own, r: u64, sink: u64) -> Option[u64] {
+    if r >= list.len(o.width) || sink >= o.width[r] {
+        return None
     }
-    Own(dropped: take dropped, high: take high, rejected: 0, failed: 0)
+    Some(o.base[r] + sink)
+}
+
+/// Brings the cells up to the regions the unit holds now.
+fn track(s: TelemetrySource, mut o: Own) {
+    let slots = telemetry.cell(s, PROCESS, PROCESS, 0)
+    for r in 0u64 .. slots {
+        let transfer = telemetry.cell(s, r, PROCESS, 0)
+        if r >= list.len(o.transfers) {
+            let sinks = telemetry.cell(s, r, PROCESS, 2)
+            list.push(mut o.transfers, 0u64)
+            list.push(mut o.base, list.len(o.high))
+            list.push(mut o.width, sinks)
+            for _ in 0u64 .. sinks {
+                list.push(mut o.dropped, 0u64)
+                list.push(mut o.dropped, 0u64)
+                list.push(mut o.high, 0u64)
+            }
+        }
+        if o.transfers[r] != transfer {
+            o.transfers[r] = transfer
+            for i in o.base[r] .. o.base[r] + o.width[r] {
+                o.dropped[i * 2] = 0
+                o.dropped[i * 2 + 1] = 0
+                o.high[i] = 0
+            }
+        }
+    }
 }
 
 // ---- records ----
@@ -257,20 +292,23 @@ pub fn logs(mut w: otlp.Writer, raw: Bytes, from: u64, c: Clocks, service: Strin
     cut
 }
 
-/// Adds the drops each Loss record of raw reports to its sink's cells. `sinks` holds the
-/// sink each record came from, as (end offset, sink) runs in drain order.
-pub fn losses(mut o: Own, raw: Bytes, runs: List[(u64, u64)]) {
+/// Adds the drops each Loss record of raw reports to its sink's cells. `runs` holds the
+/// region slot and sink each record came from, as (end offset, slot, sink) runs in drain
+/// order.
+pub fn losses(mut o: Own, raw: Bytes, runs: List[(u64, u64, u64)]) {
     let mut at = 0u64
-    for (end_at, sink) in runs {
+    for (end_at, slot, sink) in runs {
         while at < end_at {
             let Some(r) = record(raw, at) else {
                 return
             }
-            if r.kind == LOSS && r.len >= 16 && sink * 2 + 1 < list.len(o.dropped) {
-                let ordinary: u64 = list.word_le(raw, r.body)
-                let failed: u64 = list.word_le(raw, r.body + 8)
-                o.dropped[sink * 2] = int.saturating_add(o.dropped[sink * 2], ordinary)
-                o.dropped[sink * 2 + 1] = int.saturating_add(o.dropped[sink * 2 + 1], failed)
+            if r.kind == LOSS && r.len >= 16 {
+                if let Some(i) = place(o, slot, sink) {
+                    let ordinary: u64 = list.word_le(raw, r.body)
+                    let failed: u64 = list.word_le(raw, r.body + 8)
+                    o.dropped[i * 2] = int.saturating_add(o.dropped[i * 2], ordinary)
+                    o.dropped[i * 2 + 1] = int.saturating_add(o.dropped[i * 2 + 1], failed)
+                }
             }
             at = r.next
         }
@@ -281,22 +319,27 @@ pub fn losses(mut o: Own, raw: Bytes, runs: List[(u64, u64)]) {
 // One sink's items: five own cells, then its counters, then its histograms.
 const OWN_CELLS: u64 = 5
 
-fn own_cell(mut w: otlp.Writer, s: TelemetrySource, o: Own, sink: u64, i: u64, p: otlp.Point) {
+// A sink's cells, read with the geometry the launcher named: a region's writer may be
+// foreign code, so no count it holds is trusted past the region's own bounds.
+fn own_cell(mut w: otlp.Writer, s: TelemetrySource, o: Own, r: u64, sink: u64, at: u64, i: u64,
+    p: otlp.Point) {
     if i == 0 {
-        let used = telemetry.cell(s, sink, 4)
-        let high = if used > o.high[sink] {
+        let used = telemetry.cell(s, r, sink, 4)
+        let high = if used > o.high[at] {
             used
         } else {
-            o.high[sink]
+            o.high[at]
         }
         otlp.number(mut w, "hirsel.telemetry.ring_high_water", p, high, "", true)
     } else if i == 1 {
-        otlp.number(mut w, "hirsel.telemetry.open_lost", p, telemetry.cell(s, sink, 0), "", false)
+        otlp.number(mut w, "hirsel.telemetry.open_lost", p, telemetry.cell(s, r, sink, 0), "",
+            false)
     } else if i == 2 {
-        otlp.number(mut w, "hirsel.telemetry.cell_lost", p, telemetry.cell(s, sink, 1), "", false)
+        otlp.number(mut w, "hirsel.telemetry.cell_lost", p, telemetry.cell(s, r, sink, 1), "",
+            false)
     } else {
         let class = i - 3
-        let total = int.saturating_add(o.dropped[sink * 2 + class], telemetry.cell(s, sink, 2 +
+        let total = int.saturating_add(o.dropped[at * 2 + class], telemetry.cell(s, r, sink, 2 +
             class))
         otlp.number(mut w, "hirsel.telemetry.dropped", p, total, if class == 0 {
             "ordinary"
@@ -306,78 +349,114 @@ fn own_cell(mut w: otlp.Writer, s: TelemetrySource, o: Own, sink: u64, i: u64, p
     }
 }
 
-/// Writes ExportMetricsServiceRequest from sink `from.0`, item `from.1` on, as far as it
-/// fits; the unit's own `rejected` and `failed` follow the last sink. Returns where the
-/// next request starts, or None when this one holds the rest. Counters and histograms
-/// still at zero are left out.
-pub fn metrics(mut w: otlp.Writer, s: TelemetrySource, mut o: Own, mut cells: List[u64], from: (u64,
-    u64), start_ns: u64, c: Clocks, service: String) -> Option[(u64, u64)] {
-    let sinks = list.len(o.high)
+/// Where a metrics request starts: a region slot, a sink of it and an item of that sink.
+pub type From {
+    slot: u64,
+    sink: u64,
+    item: u64
+}
+
+/// Writes ExportMetricsServiceRequest from `from` on, as far as it fits: each held
+/// region's own cells, then each of its sinks' items, then the unit's own cells after the
+/// last region. Returns where the next request starts, or None when this one holds the
+/// rest. Counters and histograms still at zero are left out.
+pub fn metrics(mut w: otlp.Writer, s: TelemetrySource, mut o: Own, mut cells: List[u64], from: From,
+    start_ns: u64, c: Clocks, service: String) -> Option[From] {
+    let slots = list.len(o.transfers)
     let frame = otlp.begin(mut w, service)
-    let (sink0, i0) = from
-    let mut sink = sink0
-    let mut i = i0
+    let mut slot = from.slot
+    let mut sink = from.sink
+    let mut i = from.item
     let mut items = 0u64
     let now = c.wall_ns
-    while sink < sinks {
-        let counters = telemetry.cell(s, sink, 6)
-        let histograms = telemetry.cell(s, sink, 7)
-        let used = telemetry.cell(s, sink, 4)
-        if used > o.high[sink] {
-            o.high[sink] = used
-        }
-        let p = otlp.Point(start_ns, time_ns: now, sink)
-        while i < OWN_CELLS + counters + histograms {
-            let at = otlp.position(w)
-            if i < OWN_CELLS {
-                own_cell(mut w, s, o, sink, i, p)
-            } else if i < OWN_CELLS + counters {
-                let value = telemetry.cell(s, sink, 8 + i - OWN_CELLS)
-                if value != 0 {
-                    let mut name = string.from("cell.")
-                    string.push_u64(mut name, i - OWN_CELLS)
-                    otlp.number(mut w, name, p, value, "", false)
+    while slot < slots {
+        let transfer = o.transfers[slot]
+        while transfer != 0 && sink <= o.width[slot] {
+            let at = o.base[slot] + sink
+            let mut end = 2u64
+            let mut counters = 0u64
+            if sink < o.width[slot] {
+                // Each count is bounded by the cells the launcher's geometry gives a sink.
+                counters = telemetry.cell(s, slot, sink, 6)
+                let histograms = telemetry.cell(s, slot, sink, 7)
+                end = OWN_CELLS + counters + histograms
+                let used = telemetry.cell(s, slot, sink, 4)
+                if used > o.high[at] {
+                    o.high[at] = used
                 }
+            }
+            let p = otlp.Point(start_ns, time_ns: now, process: transfer, sink: if sink <
+                o.width[slot] {
+                sink
             } else {
-                let h = i - OWN_CELLS - counters
-                let base = 8 + counters + h * 67
-                list.clear(mut cells)
-                let mut count = 0u64
-                for k in 0u64 .. 67 {
-                    let x = telemetry.cell(s, sink, base + k)
-                    let _ = list.push_within(mut cells, x)
-                    if k > 0 {
-                        count += x
+                otlp.UNIT
+            })
+            while i < end {
+                let mark = otlp.position(w)
+                if sink == o.width[slot] {
+                    // The region's own cells follow its sinks.
+                    if i == 0 {
+                        otlp.number(mut w, "hirsel.telemetry.no_sink", p, telemetry.cell(s, slot,
+                            PROCESS, 3), "", false)
+                    } else {
+                        otlp.number(mut w, "hirsel.telemetry.discarded", p, telemetry.cell(s, slot,
+                            PROCESS, 4), "", false)
+                    }
+                } else if i < OWN_CELLS {
+                    own_cell(mut w, s, o, slot, sink, at, i, p)
+                } else if i < OWN_CELLS + counters {
+                    let value = telemetry.cell(s, slot, sink, 8 + i - OWN_CELLS)
+                    if value != 0 {
+                        let mut name = string.from("cell.")
+                        string.push_u64(mut name, i - OWN_CELLS)
+                        otlp.number(mut w, name, p, value, "", false)
+                    }
+                } else {
+                    let h = i - OWN_CELLS - counters
+                    let base = 8 + counters + h * 67
+                    list.clear(mut cells)
+                    let mut count = 0u64
+                    for k in 0u64 .. 67 {
+                        let x = telemetry.cell(s, slot, sink, base + k)
+                        let _ = list.push_within(mut cells, x)
+                        if k > 0 {
+                            count += x
+                        }
+                    }
+                    if count != 0 {
+                        otlp.histogram(mut w, name_text(h), p, cells)
                     }
                 }
-                if count != 0 {
-                    otlp.histogram(mut w, name_text(h), p, cells)
+                if w.full {
+                    otlp.undo(mut w, mark)
+                    otlp.finish(mut w, frame)
+                    return if items == 0 {
+                        // One item larger than a request: leave it out.
+                        Some(From(slot, sink, item: i + 1))
+                    } else {
+                        Some(From(slot, sink, item: i))
+                    }
                 }
+                items += 1
+                i += 1
             }
-            if w.full {
-                otlp.undo(mut w, at)
-                otlp.finish(mut w, frame)
-                return if items == 0 {
-                    // One item larger than a request: leave it out.
-                    Some((sink, i + 1))
-                } else {
-                    Some((sink, i))
-                }
-            }
-            items += 1
-            i += 1
+            sink += 1
+            i = 0
         }
-        sink += 1
+        slot += 1
+        sink = 0
         i = 0
     }
-    let p = otlp.Point(start_ns, time_ns: now, sink: otlp.UNIT)
-    let at = otlp.position(w)
+    let p = otlp.Point(start_ns, time_ns: now, process: otlp.UNIT, sink: otlp.UNIT)
+    let mark = otlp.position(w)
     otlp.number(mut w, "hirsel.telemetry.rejected", p, o.rejected, "", false)
     otlp.number(mut w, "hirsel.telemetry.failed", p, o.failed, "", false)
+    otlp.number(mut w, "hirsel.telemetry.unfunded", p, telemetry.cell(s, PROCESS, PROCESS, 2), "",
+        false)
     if w.full {
-        otlp.undo(mut w, at)
+        otlp.undo(mut w, mark)
         otlp.finish(mut w, frame)
-        return Some((sinks, 0))
+        return Some(From(slot: slots, sink: 0, item: 0))
     }
     otlp.finish(mut w, frame)
     None
@@ -388,7 +467,7 @@ type Link {
     client: std.http_client.Client,
     endpoint: String,
     header: String,
-    key: Secret,
+    key: Option[Secret],
     reply: Bytes
 }
 
@@ -398,8 +477,10 @@ fn post(mut l: Link, c: Clock, path: String, body: Bytes) -> Answer waits {
     let mut headers: List[std.http_client.Header] = list.new()
     list.push(mut headers, std.http_client.Header(name: "content-type", value: Public(
         string.into_bytes(string.from("application/x-protobuf")))))
-    list.push(mut headers, std.http_client.Header(name: clone(l.header), value: Protected(
-        list.new(), secret.share(l.key))))
+    if let Some(key) = view l.key {
+        list.push(mut headers, std.http_client.Header(name: clone(l.header), value: Protected(
+            list.new(), secret.share(key))))
+    }
     let mut url = string.from(l.endpoint)
     string.push(mut url, path)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), ATTEMPT_MS)
@@ -472,19 +553,23 @@ fn deliver(mut l: Link, c: Clock, mut b: Batch, mut o: Own, path: String, items:
     b.pending = false
 }
 
-// Moves records from every sink into the batch while a whole drain chunk fits, and
-// notes which sink each run of records came from.
-fn fill(s: TelemetrySource, mut b: Batch, sinks: u64, mut runs: List[(u64, u64)]) {
+// Moves records from every sink of every held region into the batch while a whole drain
+// chunk fits, and notes which region slot and sink each run of records came from.
+fn fill(s: TelemetrySource, mut b: Batch, o: Own, mut runs: List[(u64, u64, u64)]) {
     list.clear(mut b.raw)
     list.clear(mut runs)
-    for sink in 0u64 .. sinks {
-        let mut more = drainable(b)
-        while more && list.capacity(b.raw) - list.len(b.raw) >= 4096 {
-            let mut chunk: Inline[u8, 4096] =[0; 4096]
-            let n = telemetry.drain(s, sink, mut chunk)
-            more = n > 0 && bytebuf.append_inline(mut b.raw, chunk, 0, n)
+    for slot in 0u64 .. list.len(o.transfers) {
+        if o.transfers[slot] != 0 {
+            for sink in 0u64 .. o.width[slot] {
+                let mut more = drainable(b)
+                while more && list.capacity(b.raw) - list.len(b.raw) >= 4096 {
+                    let mut chunk: Inline[u8, 4096] =[0; 4096]
+                    let n = telemetry.drain(s, slot, sink, mut chunk)
+                    more = n > 0 && bytebuf.append_inline(mut b.raw, chunk, 0, n)
+                }
+                list.push(mut runs, (list.len(b.raw), slot, sink))
+            }
         }
-        let _ = list.push_within(mut runs, (list.len(b.raw), sink))
     }
 }
 
@@ -500,61 +585,55 @@ fn number_arg(argv: Args, i: u64) -> Result[u64, Exit] {
     }
 }
 
-fn narrow_arg(argv: Args, i: u64) -> Result[u32, Exit] {
-    let n = number_arg(argv, i)?
-    if n > 4294967295 {
-        return Error(Exit(status: 64u8))
-    }
-    Ok(int.narrow(n))
+/// The unit when the host gives no credential. The launcher starts it with the endpoint,
+/// the header name, batch_bytes and interval_ms, settings it has checked (launch.md "The
+/// Telemetry Unit"). It exits 64 for arguments it cannot read and 75 when it cannot make
+/// its HTTP client.
+pub fn main(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, argv: Args) -> Result[(),
+    Exit] waits {
+    run(source, n, c, tasks, None, argv)
 }
 
-/// The host starts the unit with: the service name, the endpoint, the header name, the
-/// unit and tied sink counts, the telemetry allowance in bytes, then ring_bytes,
-/// open_spans, cells, batch_bytes and interval_ms. It exits 64 for refused settings and
-/// 75 when it cannot make its HTTP client.
-pub fn main(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, key: Secret, argv: Args) ->
-    Result[(), Exit] waits {
-    let Some(service) = args.get(argv, 0u64) else {
+/// The unit when the host gives a credential: `key` is the value of the header named.
+pub fn main_keyed(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, take key: Secret,
+    argv: Args) -> Result[(), Exit] waits {
+    run(source, n, c, tasks, Some(key), argv)
+}
+
+fn run(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, take key: Option[Secret],
+    argv: Args) -> Result[(), Exit] waits {
+    let Some(endpoint) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
     }
-    let Some(endpoint) = args.get(argv, 1u64) else {
+    let Some(header) = args.get(argv, 1u64) else {
         return Error(Exit(status: 64u8))
     }
-    let Some(header) = args.get(argv, 2u64) else {
-        return Error(Exit(status: 64u8))
-    }
-    let units = narrow_arg(argv, 3)?
-    let tied = narrow_arg(argv, 4)?
-    let unit_sinks: u64 = int.widen(units)
-    let tied_sinks: u64 = int.widen(tied)
-    let sinks = unit_sinks + tied_sinks
-    let settings = Settings(endpoint: Some(string.from(endpoint)), credential: Some(string.from(
-        header)), ring_bytes: Some(narrow_arg(argv, 6)?), open_spans: Some(narrow_arg(argv, 7)?),
-        cells: Some(narrow_arg(argv, 8)?), batch_bytes: Some(number_arg(argv, 9)?),
-        interval_ms: Some(number_arg(argv, 10)?))
-    let policy = resolve(settings, sinks, number_arg(argv, 5)?) ?=> |_| Exit(status: 64u8)
+    let batch_bytes = number_arg(argv, 2)?
+    let interval_ns = int.saturating_mul(number_arg(argv, 3)?, 1000000)
     let mut limits = std.http_client.limits(4096)
     limits.redirects = Return
     let Ok(pool) = std.http_client.pool(n, c, tasks, System, limits) else {
         return Error(Exit(status: 75u8))
     }
-    let base = match std.string.strip_suffix(policy.endpoint, "/") {
+    let base = match std.string.strip_suffix(endpoint, "/") {
         Some(trimmed) => string.from(trimmed),
-        None => string.from(policy.endpoint),
+        None => string.from(endpoint),
     }
-    let mut l = Link(client: std.http_client.handle(pool), endpoint: take base, header: clone(
-        policy.header), key: secret.share(key), reply: list.with_capacity(4096))
-    let mut b = batch(policy.batch_bytes)
-    let mut o = own(sinks)
-    let mut runs: List[(u64, u64)] = list.with_capacity(sinks)
+    let mut l = Link(client: std.http_client.handle(pool), endpoint: take base, header: string.from(
+        header), key, reply: list.with_capacity(4096))
+    let service = string.from("hirsel")
+    let mut b = batch(batch_bytes)
+    let mut o = own()
+    let mut runs: List[(u64, u64, u64)] = list.new()
     let mut cells: List[u64] = list.with_capacity(67)
     let start_ns = int.saturating_mul(host.wall_ms(c), 1000000)
     let mut metrics_at = host.mono_ns(c)
     while true {
-        fill(source, mut b, sinks, mut runs)
+        track(source, mut o)
+        fill(source, mut b, o, mut runs)
         losses(mut o, b.raw, runs)
         let clocks = Clocks(wall_ns: int.saturating_mul(host.wall_ms(c), 1000000),
-            stamp_now: telemetry.cell(source, PROCESS, 3))
+            stamp_now: telemetry.cell(source, PROCESS, PROCESS, 1))
         let mut at = 0u64
         while at < list.len(b.raw) {
             let cut = traces(mut b.w, b.raw, at, clocks, service)
@@ -574,13 +653,12 @@ pub fn main(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, key: Secret
             at = cut.next
         }
         if host.mono_ns(c) >= metrics_at {
-            let mut from: Option[(u64, u64)] = Some((0u64, 0u64))
-            while from != None {
-                let here = option.unwrap(from)
+            let mut from: Option[From] = Some(From(slot: 0, sink: 0, item: 0))
+            while let Some(here) = from {
                 from = metrics(mut b.w, source, mut o, mut cells, here, start_ns, clocks, service)
                 deliver(mut l, c, mut b, mut o, "/v1/metrics", 0)
             }
-            metrics_at = int.saturating_add(host.mono_ns(c), policy.interval_ns)
+            metrics_at = int.saturating_add(host.mono_ns(c), interval_ns)
         }
         if list.len(b.raw) == 0 {
             host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), IDLE_MS))

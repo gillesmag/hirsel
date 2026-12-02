@@ -14,6 +14,7 @@ use crate::unit;
 use std::cell::Cell;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const RELAXED: Ordering = Ordering::Relaxed;
@@ -439,16 +440,38 @@ impl Sink<'_> {
         }
     }
 
+    /// Whether the ring holds no record.
+    pub fn is_empty(&self) -> bool {
+        self.control[HEAD].load(Ordering::Acquire) == self.control[TAIL].load(RELAXED)
+    }
+
     /// Copy whole records, oldest first, into `out` as their ring words in
     /// little-endian order, free their ring space, and return the bytes
-    /// written. A record that does not fit whole stays in the ring.
-    pub fn drain_into(&self, out: &mut [u8]) -> usize {
+    /// written. A record that does not fit `out` whole stays in the ring.
+    ///
+    /// The ring's words are its writer's, which may be foreign code. A backlog
+    /// larger than the ring, or a record longer than any record or than the
+    /// backlog left, ends the drain and discards the backlog; the second result
+    /// says so.
+    pub fn drain_into(&self, out: &mut [u8]) -> (usize, bool) {
+        let longest = HEADER + (MAX_BODY as u64 + 8).div_ceil(8);
         let head = self.control[HEAD].load(Ordering::Acquire);
         let mut at = self.control[TAIL].load(RELAXED);
         let mut wrote = 0;
+        let discard = || {
+            self.control[TAIL].store(head, Ordering::Release);
+        };
+        if head.wrapping_sub(at) > self.ring.len() as u64 {
+            discard();
+            return (0, true);
+        }
         while at != head {
             let len = u64::from((self.word(at) >> 16) as u16);
             let words = HEADER + len.div_ceil(8);
+            if words > longest || words > head - at {
+                discard();
+                return (wrote, true);
+            }
             let Some(into) = out.get_mut(wrote..wrote + words as usize * 8) else {
                 break;
             };
@@ -459,7 +482,7 @@ impl Sink<'_> {
             at += words;
             self.control[TAIL].store(at, Ordering::Release);
         }
-        wrote
+        (wrote, false)
     }
 
     /// The sink's cells as one array of words: [`STATS`] counts, then the
@@ -472,7 +495,10 @@ impl Sink<'_> {
             self.cell_lost(),
             self.control[DROPPED + 0].load(RELAXED),
             self.control[DROPPED + 1].load(RELAXED),
-            (self.control[HEAD].load(RELAXED) - self.control[TAIL].load(RELAXED)) * 8,
+            (self.control[HEAD].load(RELAXED))
+                .wrapping_sub(self.control[TAIL].load(RELAXED))
+                .min(self.ring.len() as u64)
+                * 8,
             self.ring.len() as u64 * 8,
             self.counters.len() as u64,
             (self.histograms.len() / HISTOGRAM) as u64,
@@ -767,44 +793,163 @@ pub extern "C" fn hirsel_core_telemetry_add(cell: u32, n: u64) {
     }
 }
 
-/// The reader's sink `at`: the unit sinks by directory slot, then the tied ones.
-fn source(at: u64) -> Option<Sink<'static>> {
-    region()?.sink(usize::try_from(at).ok()?)
+/// A region the Telemetry Unit holds under a transfer, mapped with the geometry the
+/// launcher's `Attach` named and never its header's (launch.md "The Telemetry Unit").
+struct Held {
+    transfer: u64,
+    kind: u64,
+    mapping: Mapping,
+    detaching: bool,
+    /// Backlogs discarded because a record did not fit what its ring holds.
+    discarded: AtomicU64,
 }
 
-/// Drain sink `at` into `data` ([`Sink::drain_into`]). No sink drains nothing.
+/// The regions the Telemetry Unit holds, by slot. A released slot is reused.
+static HELD: RwLock<Vec<Option<Held>>> = RwLock::new(Vec::new());
+/// The launcher's count of processes started with no region.
+static UNFUNDED: AtomicU64 = AtomicU64::new(0);
+
+fn held() -> std::sync::RwLockReadGuard<'static, Vec<Option<Held>>> {
+    HELD.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn held_mut() -> std::sync::RwLockWriteGuard<'static, Vec<Option<Held>>> {
+    HELD.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Hold the region `fd` under `transfer` for a process of `kind`, mapped as `config`.
+/// The object must be a region of exactly the size `config` gives.
+pub fn attach(transfer: u64, kind: u64, config: Config, fd: BorrowedFd<'_>) -> io::Result<()> {
+    let mapping = Mapping::open(fd, Some(config))?;
+    let held = Held {
+        transfer,
+        kind,
+        mapping,
+        detaching: false,
+        discarded: AtomicU64::new(0),
+    };
+    let mut slots = held_mut();
+    match slots.iter_mut().find(|slot| slot.is_none()) {
+        Some(slot) => *slot = Some(held),
+        None => slots.push(Some(held)),
+    }
+    Ok(())
+}
+
+/// The process of the region held under `transfer` has ended: release the region once
+/// its rings are drained.
+pub fn detach(transfer: u64) {
+    for held in held_mut().iter_mut().flatten() {
+        if held.transfer == transfer {
+            held.detaching = true;
+        }
+    }
+}
+
+/// Release every detaching region whose rings are empty, handing `each` its transfer.
+/// Returns whether a detaching region still holds records.
+pub fn release(mut each: impl FnMut(u64)) -> bool {
+    let mut waiting = false;
+    for slot in held_mut().iter_mut() {
+        let Some(held) = slot.as_ref().filter(|held| held.detaching) else {
+            continue;
+        };
+        let region = held.mapping.region();
+        if (0..region.sinks())
+            .filter_map(|at| region.sink(at))
+            .all(|sink| sink.is_empty())
+        {
+            each(held.transfer);
+            *slot = None;
+        } else {
+            waiting = true;
+        }
+    }
+    waiting
+}
+
+/// The launcher's count of processes started with no region.
+pub fn unfunded(count: u64) {
+    UNFUNDED.store(count, RELAXED);
+}
+
+/// Drain sink `at` of the region in slot `region` into `data` ([`Sink::drain_into`]),
+/// counting a discarded backlog. An empty slot or absent sink drains nothing.
 ///
 /// # Safety
 /// `data` is writable for `cap` bytes, or `cap` is zero.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_telemetry_drain(at: u64, data: *mut u8, cap: u64) -> u64 {
-    let Some(sink) = source(at) else { return 0 };
+pub unsafe extern "C" fn hirsel_core_telemetry_drain(
+    region: u64,
+    at: u64,
+    data: *mut u8,
+    cap: u64,
+) -> u64 {
     if cap == 0 {
         return 0;
     }
+    let slots = held();
+    let Some(held) = usize::try_from(region)
+        .ok()
+        .and_then(|r| slots.get(r)?.as_ref())
+    else {
+        return 0;
+    };
+    let Some(sink) = usize::try_from(at)
+        .ok()
+        .and_then(|at| held.mapping.region().sink(at))
+    else {
+        return 0;
+    };
     // SAFETY: the caller passes a live buffer of `cap` bytes.
-    sink.drain_into(unsafe { std::slice::from_raw_parts_mut(data, cap as usize) }) as u64
+    let out = unsafe { std::slice::from_raw_parts_mut(data, cap as usize) };
+    let (wrote, discarded) = sink.drain_into(out);
+    if discarded {
+        held.discarded.fetch_add(1, RELAXED);
+    }
+    wrote as u64
 }
 
-/// Word `cell` of sink `at` ([`Sink::cell`]), or of the process when `at` is
-/// `u64::MAX`: its unit sinks, its tied sinks, the operations that found no
-/// sink, and the clock every stamp is read from, now. An absent word reads as
-/// zero.
+/// A word the Telemetry Unit reads; an absent word reads 0. With `region` 2^64-1 it is
+/// the Unit's: 0 the region slots, 1 the clock every stamp is read from, now, 2 the
+/// launcher's count of processes started with no region. With `at` 2^64-1 it is the
+/// held region's: 0 its transfer (0 for an empty slot), 1 its process kind, 2 its sinks,
+/// 3 the operations that had no sink, 4 the backlogs discarded. Otherwise it is word
+/// `cell` of that region's sink `at` ([`Sink::cell`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_telemetry_cell(at: u64, cell: u64) -> u64 {
-    if at == u64::MAX {
-        if cell == 3 {
-            return now();
-        }
-        let Some(region) = region() else { return 0 };
+pub extern "C" fn hirsel_core_telemetry_cell(region: u64, at: u64, cell: u64) -> u64 {
+    let slots = held();
+    if region == u64::MAX {
         return match cell {
-            0 => u64::from(region.config.units),
-            1 => u64::from(region.config.tied),
-            2 => region.unit_lost(),
+            0 => slots.len() as u64,
+            1 => now(),
+            2 => UNFUNDED.load(RELAXED),
             _ => 0,
         };
     }
-    source(at).and_then(|sink| sink.cell(cell)).unwrap_or(0)
+    let Some(held) = usize::try_from(region)
+        .ok()
+        .and_then(|r| slots.get(r)?.as_ref())
+    else {
+        return 0;
+    };
+    let view = held.mapping.region();
+    if at == u64::MAX {
+        return match cell {
+            0 => held.transfer,
+            1 => held.kind,
+            2 => view.sinks() as u64,
+            3 => view.unit_lost(),
+            4 => held.discarded.load(RELAXED),
+            _ => 0,
+        };
+    }
+    usize::try_from(at)
+        .ok()
+        .and_then(|at| view.sink(at)?.cell(cell))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

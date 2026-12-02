@@ -213,3 +213,46 @@ fn close_measures_a_span_from_its_open_stamp() {
     assert_eq!(sink.cell_lost(), 0);
     assert_eq!(sink.open_lost(), 1);
 }
+
+/// A ring whose writer puts a record longer than the ring at its head: the Unit
+/// discards the backlog and counts it, and draining that ring again works.
+///
+/// bug: a hostile header makes the drain wait for a record that never fits the batch,
+/// which stalls the ring for good, or copy past what the ring holds.
+/// oracle: launch.md "The Telemetry Unit": a record past the ring is discarded and
+/// counted, and the Unit's memory stays one batch.
+#[test]
+fn a_record_longer_than_the_ring_discards_the_backlog() {
+    let config = config(4096);
+    let fd = shared(config.region_bytes().unwrap());
+    let header = Mapping::open(fd.as_fd(), Some(config)).unwrap();
+    for (word, value) in header.region().words.iter().zip(config.words()) {
+        word.store(value, RELAXED);
+    }
+    let writer = Mapping::open(fd.as_fd(), None).unwrap();
+    attach(0x9125, 2, config, fd.as_fd()).unwrap();
+    let slot = (0..hirsel_core_telemetry_cell(u64::MAX, 0, 0))
+        .find(|&r| hirsel_core_telemetry_cell(r, u64::MAX, 0) == 0x9125)
+        .unwrap();
+    let sink = writer.region().sink(0).unwrap();
+    sink.emit(7, &[1; 8], 10);
+    // A header claiming a 65535-byte body, two words past the good record.
+    let head = sink.control[HEAD].load(RELAXED);
+    sink.ring[head as usize % sink.ring.len()].store(EVENT | 0xffff << 16, RELAXED);
+    sink.control[HEAD].store(head + HEADER, Ordering::Release);
+    // The batch is one good record plus room: three words.
+    let mut batch = [0u8; 64];
+    let drain = |batch: &mut [u8]| unsafe {
+        hirsel_core_telemetry_drain(slot, 0, batch.as_mut_ptr(), batch.len() as u64)
+    };
+    assert_eq!(drain(&mut batch), 24);
+    assert_eq!(batch[..8], (EVENT | 8 << 16 | 7 << 32).to_le_bytes());
+    assert_eq!(hirsel_core_telemetry_cell(slot, u64::MAX, 4), 1);
+    assert!(sink.is_empty());
+    sink.emit(8, &[], 11);
+    assert_eq!(drain(&mut batch), 16);
+    detach(0x9125);
+    let mut released = Vec::new();
+    assert!(!release(|t| released.push(t)));
+    assert_eq!(released, [0x9125]);
+}

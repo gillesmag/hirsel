@@ -67,6 +67,19 @@ impl Receiver {
         }
     }
 
+    /// The sink region the launcher transferred under `transfer` for the Telemetry
+    /// Unit's `Attach`: one descriptor, or the datagram is refused and its rights closed.
+    pub(super) fn region(&self, transfer: u64) -> io::Result<OwnedFd> {
+        let mut rights = rights::expect(
+            &self.socket,
+            &hirsel_core_net::ingress::attach_record(self.nonce, transfer),
+        )?;
+        match (rights.pop(), rights.is_empty()) {
+            (Some(fd), true) => Ok(fd),
+            _ => Err(refusal()),
+        }
+    }
+
     /// Verify the exclusively inherited datagram slot and answer the launcher's challenge.
     pub(super) fn verify(slot: OwnedFd) -> io::Result<Self> {
         let fd = slot.as_raw_fd();
@@ -103,7 +116,8 @@ impl Receiver {
 
 /// Runs once before any worker or guest code. Without the launcher's designation, as
 /// the ingress or as the Telemetry Unit, every later right is absent. Both
-/// designations at once refuse the start.
+/// designations at once refuse the start. The Unit's control session is served by a
+/// host thread ([`super::unit`]); the ingress's is a right its guest takes.
 /// # Safety
 /// No other thread exists, and the launcher transferred both designated descriptors.
 pub unsafe fn bootstrap() -> io::Result<()> {
@@ -135,6 +149,9 @@ pub unsafe fn bootstrap() -> io::Result<()> {
         || rights::option(&control, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
     {
         return Err(refusal());
+    }
+    if unit {
+        return super::unit::start(receiver, control);
     }
     UnixStream::from(control.try_clone()?).set_nonblocking(true)?;
     receiver.control = Some(control);

@@ -28,6 +28,7 @@ use hirsel_rt_kernel::telemetry::Config;
 
 const ATTACH: u8 = 1;
 const DETACH: u8 = 2;
+const UNFUNDED: u8 = 3;
 /// The longest delay before a lost Unit is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
 /// The Unit's exit status for settings it refuses: it is not started again.
@@ -324,10 +325,6 @@ impl Sinks {
             });
         let Some(fd) = made else {
             regions.unfunded += 1;
-            eprintln!(
-                "hirsel launcher: a process starts with no telemetry sink region ({} so far)",
-                regions.unfunded
-            );
             return None;
         };
         let id = regions.next;
@@ -391,6 +388,8 @@ struct Running {
     rights: Watch,
     confirmed: bool,
     control: Conn,
+    /// The count of processes started with no region the Unit was last sent.
+    unfunded: u64,
 }
 
 pub(super) struct Unit {
@@ -529,6 +528,7 @@ impl Unit {
                     rights,
                     confirmed: false,
                     control,
+                    unfunded: 0,
                 });
                 Ok(())
             }
@@ -646,6 +646,16 @@ impl Unit {
                         }
                         _ => continue,
                     };
+                    running
+                        .control
+                        .output
+                        .extend_from_slice(&(order.len() as u32).to_le_bytes());
+                    running.control.output.extend_from_slice(&order);
+                }
+                if !lost && running.unfunded != regions.unfunded {
+                    running.unfunded = regions.unfunded;
+                    let mut order = vec![UNFUNDED];
+                    order.extend_from_slice(&regions.unfunded.to_le_bytes());
                     running
                         .control
                         .output

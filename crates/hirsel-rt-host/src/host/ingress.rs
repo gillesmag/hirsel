@@ -3,6 +3,7 @@
 //! sends a duplicate, with the Front end of one serving child's stream, in one datagram. A
 //! group with no listener sends the stream alone.
 pub mod bootstrap;
+mod unit;
 pub use bootstrap::{bootstrap, take_right};
 use hirsel_core_net::ingress::{attach_record, rights};
 use hirsel_rt_kernel::host::sys;

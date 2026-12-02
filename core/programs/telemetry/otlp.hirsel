@@ -302,13 +302,15 @@ pub fn log(mut w: Writer, l: Log, name: String) -> u64 {
 }
 
 // ---- metrics.v1 ----
-/// Where and when a point was read: the sink it came from and Unix nanoseconds. Sink
-/// UNIT is the Telemetry Unit's own cell and carries no `sink` attribute.
+/// Where and when a point was read: the process (the transfer of its region) and the sink
+/// it came from, and Unix nanoseconds. UNIT for either is the Telemetry Unit's own and
+/// carries no attribute.
 pub const UNIT: u64 = 18446744073709551615
 
 pub type Point {
     start_ns: u64,
     time_ns: u64,
+    process: u64,
     sink: u64
 }
 
@@ -318,8 +320,8 @@ fn point_head(mut w: Writer, p: Point) {
 }
 
 /// Metric{name = 1} holding one NumberDataPoint{start_time_unix_nano = 2,
-/// time_unix_nano = 3, as_int = 6, attributes = 7} with the attribute `sink`, and
-/// `class` when it is not "". A counter is Sum{data_points = 1,
+/// time_unix_nano = 3, as_int = 6, attributes = 7} with the attributes `process` and
+/// `sink` when they are not UNIT, and `class` when it is not "". A counter is Sum{data_points = 1,
 /// aggregation_temporality = 2 CUMULATIVE (2), is_monotonic = 3} in Metric field 7;
 /// a gauge is Gauge{data_points = 1} in field 5.
 pub fn number(mut w: Writer, name: String, p: Point, value: u64, class: String, gauge: bool) {
@@ -333,6 +335,9 @@ pub fn number(mut w: Writer, name: String, p: Point, value: u64, class: String, 
     let point = open(mut w, 1)
     point_head(mut w, p)
     fixed64(mut w, 6, value)
+    if p.process != UNIT {
+        attr_int(mut w, 7, "process", p.process)
+    }
     if p.sink != UNIT {
         attr_int(mut w, 7, "sink", p.sink)
     }
@@ -371,6 +376,9 @@ pub fn histogram(mut w: Writer, name: String, p: Point, cells: List[u64]) {
     text(mut w, 3, "ns")
     let data = open(mut w, 10)
     let point = open(mut w, 1)
+    if p.process != UNIT {
+        attr_int(mut w, 1, "process", p.process)
+    }
     attr_int(mut w, 1, "sink", p.sink)
     point_head(mut w, p)
     fixed64(mut w, 4, count)

@@ -5,7 +5,6 @@ pkg_v1.Package(
     sources: [
         ("otlp.hirsel", "otlp"),
         ("export.hirsel", "exporter"),
-        ("settings.hirsel", "exporter"),
         ("unit.hirsel", "exporter"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],

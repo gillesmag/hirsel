@@ -514,24 +514,30 @@ person's configuration holds it.
 A process's sinks are its sink region, which the launcher makes and the runtime maps
 before any guest code runs; no program makes or attaches a sink
 ([launch](launch.md#the-telemetry-unit)). A process started without a region has no sink.
-A sink is numbered: the units from 0, then the tied threads.
+The Unit reads the regions the launcher hands it, each held in a region slot. A sink is
+numbered: the units from 0, then the tied threads.
 
-`drain` moves whole records out of one sink, oldest first, into the bytes of `into`, and
-frees their ring space. A record is its two header words and then its body, each word
-little-endian. A record that does not fit whole stays in the ring. The result is the
-number of bytes written, 0 for an empty or absent sink.
+`drain` moves whole records out of one sink of the region in `slot`, oldest first, into
+the bytes of `into`, and frees their ring space. A record is its two header words and
+then its body, each word little-endian. A record that does not fit `into` whole stays in
+the ring. The result is the number of bytes written, 0 for an empty or absent sink. The
+region's writer may be foreign code: a backlog larger than the ring, or a record longer
+than any record or than the backlog, ends the drain, and the backlog is discarded and
+counted.
 
-`cell` reads one word of a sink's cells and is 0 past their end. Eight state words come
-first: `open_lost`, `cell_lost`, the ordinary and the failed records dropped and not yet
-reported by a `Loss` record, the ring bytes in use, the ring bytes, and the counter and
-histogram bounds. The counters follow, then 67 words for each histogram: its sum, its
-zero count and 65 base-2 buckets. Sink 2^64-1 reads the process: word 0 is the number
-of unit sinks, word 1 the tied sinks, word 2 the records written with no sink and word 3
-the present reading of the clock every record's stamp comes from, so a reader can place
-a stamp in wall time.
+`cell` reads one word of a sink's cells and is 0 past their end or when absent. Eight
+state words come first: `open_lost`, `cell_lost`, the ordinary and the failed records
+dropped and not yet reported by a `Loss` record, the ring bytes in use, the ring bytes,
+and the counter and histogram bounds. The counters follow, then 67 words for each
+histogram: its sum, its zero count and 65 base-2 buckets. Sink 2^64-1 reads the region:
+word 0 is the transfer it is held under (0 for an empty slot), word 1 its process kind,
+word 2 its sinks, word 3 the records written with no sink and word 4 the backlogs
+discarded. Slot 2^64-1 reads the Unit: word 0 is the number of region slots, word 1 the
+present reading of the clock every record's stamp comes from, so a reader can place a
+stamp in wall time, and word 2 the processes the launcher started with no region.
 
 ```hirsel signatures core/telemetry
-pub fn drain[B: plain](s: TelemetrySource, sink: u64, mut into: B) -> u64 noalloc
-pub fn cell(s: TelemetrySource, sink: u64, at: u64) -> u64 noalloc
+pub fn drain[B: plain](s: TelemetrySource, slot: u64, sink: u64, mut into: B) -> u64 noalloc
+pub fn cell(s: TelemetrySource, slot: u64, sink: u64, at: u64) -> u64 noalloc
 ```
 

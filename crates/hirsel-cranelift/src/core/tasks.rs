@@ -661,11 +661,12 @@ impl Function<'_, '_, '_> {
             }
             RtOp::TelemetryDrain => {
                 outputs[0] =
-                    self.c_call(hirsel_core_telemetry_drain, &[U, P, U], &[U], &args[..3])?[0];
+                    self.c_call(hirsel_core_telemetry_drain, &[U, U, P, U], &[U], &args[..4])?[0];
                 1
             }
             RtOp::TelemetryCell => {
-                outputs[0] = self.c_call(hirsel_core_telemetry_cell, &[U, U], &[U], &args[..2])?[0];
+                outputs[0] =
+                    self.c_call(hirsel_core_telemetry_cell, &[U, U, U], &[U], &args[..3])?[0];
                 1
             }
             RtOp::Crc64NvmeCombine => {

@@ -41,9 +41,12 @@ impl Cx<'_, '_, '_> {
             // The reader's buffer is a `mut` plain value: its address and held size.
             "drain" => {
                 let len = self.layout_size(types[0], false, n)?;
-                (RtOp::TelemetryDrain, vec![vals[1]?, vals[2]?, len])
+                (
+                    RtOp::TelemetryDrain,
+                    vec![vals[1]?, vals[2]?, vals[3]?, len],
+                )
             }
-            "cell" => (RtOp::TelemetryCell, vec![vals[1]?, vals[2]?]),
+            "cell" => (RtOp::TelemetryCell, vec![vals[1]?, vals[2]?, vals[3]?]),
             _ => unreachable!("the builtin arity table names the telemetry rows"),
         };
         let args: Vec<_> = args.into_iter().map(Arg::Value).collect();
