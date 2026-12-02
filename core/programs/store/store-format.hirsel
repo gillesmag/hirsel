@@ -461,9 +461,7 @@ pub fn round8(n: u64) -> u64 noalloc {
     ((n + 7) / 8) * 8
 }
 
-type InputSource =
-    LocalInput(HostFile)
-    | ObjectInput(std.object.Opener, u64, u64, std.check.Xxh3, u64)
+type InputSource = LocalInput(HostFile) | ObjectInput(s3.Opener, u64, u64, std.check.Xxh3, u64)
 
 pub opaque type JournalInput {
     source: InputSource,
@@ -659,7 +657,7 @@ pub fn open_journal_input(take file: HostFile, flush: bool, deadline: Option[(Cl
         chunk: take chunk, copy_to: None, deadline))
 }
 
-pub fn object_scrub_input(take reader: std.object.Opener, op_ms: u64, size: u64, digest: u64,
+pub fn object_scrub_input(take reader: s3.Opener, op_ms: u64, size: u64, digest: u64,
     take chunk: Bytes) -> JournalInput {
     JournalInput(source: ObjectInput(take reader, op_ms, digest, std.check.start(), 0), size,
         base: 0, aligned: false, chunk: take chunk, copy_to: None, deadline: None)
@@ -744,10 +742,9 @@ pub fn refill_journal_chunk(mut input: JournalInput, path: String, offset: u64) 
                 return Error(disk_fault(path, base, Order))
             }
             let hi = base + order.min(list.capacity(input.chunk), size - base)
-            let req = std.object.GetRange(key: string.from(path), lo: base, hi, buffer: replace(
-                mut input.chunk, list.new()), deadline: std.object.opener_deadline_ms(reader,
-                op_ms))
-            let (take got, take raw) = std.object.read_range(reader, take req)
+            let req = s3.GetRange(key: string.from(path), lo: base, hi, buffer: replace(
+                mut input.chunk, list.new()), deadline: s3.opener_deadline_ms(reader, op_ms))
+            let (take got, take raw) = s3.read_range(reader, take req)
             input.chunk = take raw
             let meta = (take got) ?=> Remote
             if meta.size != size || list.len(input.chunk) != hi - base {

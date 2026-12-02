@@ -11,7 +11,7 @@ edges = ["std@1"]
 id = "certs@1"
 version = "1.0.0"
 source = "member:certs"
-edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "runner@1", "std@1", "store@1"]
+edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "dns_cloudflare@1"
@@ -23,7 +23,7 @@ edges = ["std@1"]
 id = "dns_route53@1"
 version = "1.0.0"
 source = "member:dns_route53"
-edges = ["std@1"]
+edges = ["hirsel.ai/s3@1", "std@1"]
 
 [[package]]
 id = "dtls@1"
@@ -65,7 +65,7 @@ edges = []
 id = "hirsel.ai/fleet@1"
 version = "1.0.0"
 source = "member:fleet"
-edges = ["certs@1", "dns_cloudflare@1", "dns_route53@1", "fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
+edges = ["certs@1", "dns_cloudflare@1", "dns_route53@1", "fleet_kernel@1", "hirsel.ai/compute@1", "hirsel.ai/s3@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/h2@4"
@@ -87,6 +87,13 @@ source = "member:runner/fixtures"
 edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "hirsel.ai/s3@1"
+version = "1.0.0"
+root = "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40"
+source = "git:https://github.com/hirsel-lang/s3#29683731bcc925a28f55e36542bc3dbcfaf2645a"
+edges = ["std@1"]
+
+[[package]]
 id = "hirsel.ai/shadow_log@1"
 version = "1.0.0"
 source = "member:shadow_log"
@@ -96,13 +103,13 @@ edges = ["std@1", "store@1"]
 id = "hirsel.ai/store_archive_tool@1"
 version = "1.0.0"
 source = "member:store-archive-tool"
-edges = ["platform@1", "std@1"]
+edges = ["hirsel.ai/s3@1", "platform@1", "std@1"]
 
 [[package]]
 id = "hirsel.ai/store_crash@1"
 version = "1.0.0"
 source = "member:store-crash"
-edges = ["hirsel.ai/runner_fixtures@1", "jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/runner_fixtures@1", "hirsel.ai/s3@1", "jwtbind@1", "platform@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "hirsel.ai/wasm_laws@1"
@@ -174,7 +181,7 @@ edges = ["quic@1", "sframe@1", "std@1", "webtransport@1"]
 id = "platform@1"
 version = "1.0.0"
 source = "member:platform"
-edges = ["runner@1", "std@1", "store@1"]
+edges = ["hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "quic@1"
@@ -210,7 +217,7 @@ edges = ["media_bits@1", "rtp@1", "std@1"]
 id = "runner@1"
 version = "1.0.0"
 source = "member:runner"
-edges = ["hirsel.ai/h2@4", "std@1", "store@1"]
+edges = ["hirsel.ai/h2@4", "hirsel.ai/s3@1", "std@1", "store@1"]
 
 [[package]]
 id = "sframe@1"
@@ -233,7 +240,7 @@ edges = []
 id = "store@1"
 version = "1.0.0"
 source = "member:store"
-edges = ["std@1"]
+edges = ["hirsel.ai/s3@1", "std@1"]
 
 [[package]]
 id = "stun_ice@1"

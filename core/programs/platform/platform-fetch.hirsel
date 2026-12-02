@@ -6,9 +6,7 @@
 // Why a `Need` could not be answered from the bucket. `Unfetchable` is a key with no code
 // object (a source blob, or a hash that is not 32 bytes); `Bucket` is the GET's error for
 // the key, `NotFound` included.
-pub type FetchFailed: send =
-    Unfetchable(launcher.Wanted)
-    | Bucket(launcher.Wanted, std.object.Error)
+pub type FetchFailed: send = Unfetchable(launcher.Wanted) | Bucket(launcher.Wanted, s3.Error)
 
 // The object frame tag the launcher reads for each kind (launch.md "Admission").
 fn frame_tag(w: launcher.Wanted) -> Option[(u8, String, Bytes)] {
@@ -55,7 +53,7 @@ pub fn code_object_key(w: launcher.Wanted) -> Option[String] {
 // (u64 little-endian) ‖ bytes`, in one `AdmitData`; and after the last part, the zero tag that
 // ends the frames and `AdmitEnd`. An object over `max_object` bytes is the GET's `TooLarge`. A
 // key that cannot be fetched answers nothing: the caller releases the attempt.
-pub fn fetch_need(mut c: std.object.Client, a: launcher.Attempt, keys: List[launcher.Wanted],
+pub fn fetch_need(mut c: s3.Client, a: launcher.Attempt, keys: List[launcher.Wanted],
     final_part: bool, max_object: u64, deadline_ns: u64) -> Result[List[launcher.Request],
     FetchFailed] waits {
     let mut frames: Bytes = list.new()
@@ -66,7 +64,7 @@ pub fn fetch_need(mut c: std.object.Client, a: launcher.Attempt, keys: List[laun
         let Some(key) = code_object_key(w) else {
             return Error(Unfetchable(clone(w)))
         }
-        let (got, body) = std.object.fetch(mut c, key, list.with_capacity(max_object), deadline_ns)
+        let (got, body) = s3.fetch(mut c, key, list.with_capacity(max_object), deadline_ns)
         if let Error(e) = got {
             return Error(Bucket(clone(w), clone(e)))
         }

@@ -1,16 +1,16 @@
 // Capture the archive namespace and its read lanes together. The child can
 // compare the destination prefix and issue reads through this grant.
 pub opaque type PreviewArchive: send {
-    namespace: std.object.Bucket,
-    reader: std.object.Opener
+    namespace: s3.Bucket,
+    reader: s3.Opener
 }
 
-pub fn preview_archive(client: std.object.Client) -> PreviewArchive {
-    PreviewArchive(namespace: std.object.bucket_config(client), reader: std.object.opener(client))
+pub fn preview_archive(client: s3.Client) -> PreviewArchive {
+    PreviewArchive(namespace: s3.bucket_config(client), reader: s3.opener(client))
 }
 
 pub fn mount_preview_bucket(tasks: Tasks, archive: PreviewArchive, hold: PreviewHold,
-    point: RestorePoint, mut dst: std.object.Client, level_name: String, names: RestoreNamespaces,
+    point: RestorePoint, mut dst: s3.Client, level_name: String, names: RestoreNamespaces,
     scratch: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, input: Opening, op_ms: u64) ->
     Result[Restored, DeployError] waits {
     mount_preview_bucket_selected(tasks, archive, hold, point, mut dst, level_name, names, scratch,
@@ -18,7 +18,7 @@ pub fn mount_preview_bucket(tasks: Tasks, archive: PreviewArchive, hold: Preview
 }
 
 fn mount_preview_bucket_funded(tasks: Tasks, archive: PreviewArchive, hold: PreviewHold,
-    point: RestorePoint, mut dst: std.object.Client, level_name: String, names: RestoreNamespaces,
+    point: RestorePoint, mut dst: s3.Client, level_name: String, names: RestoreNamespaces,
     scratch: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, options: OpenPlan, op_ms: u64) ->
     Result[Restored, DeployError] waits {
     mount_preview_bucket_selected(tasks, archive, hold, point, mut dst, level_name, names, scratch,
@@ -26,10 +26,10 @@ fn mount_preview_bucket_funded(tasks: Tasks, archive: PreviewArchive, hold: Prev
 }
 
 fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: PreviewHold,
-    point: RestorePoint, mut dst: std.object.Client, level_name: String, names: RestoreNamespaces,
+    point: RestorePoint, mut dst: s3.Client, level_name: String, names: RestoreNamespaces,
     scratch: Dir, attempt: Inline[u8, 16], c: Clock, r: Random, options: RestoreFunding,
     op_ms: u64) -> Result[Restored, DeployError] waits {
-    let target = std.object.bucket_config(dst)
+    let target = s3.bucket_config(dst)
     if format.archive_bucket_overlaps(target, archive.namespace) {
         return Error(Store(Conflict("restore namespaces")))
     }
@@ -53,9 +53,9 @@ fn mount_preview_bucket_selected(tasks: Tasks, archive: PreviewArchive, hold: Pr
     take answer_out
 }
 
-fn preview_bucket_stage(tasks: Tasks, archive: std.object.Opener, source: pager.PreviewRead,
-    hold: PreviewHold, point: RestorePoint, mut dst: std.object.Client, level_name: String,
-    work: Dir, attempt: Inline[u8, 16], origin: manifest.RestoreOrigin, c: Clock, r: Random,
+fn preview_bucket_stage(tasks: Tasks, archive: s3.Opener, source: pager.PreviewRead,
+    hold: PreviewHold, point: RestorePoint, mut dst: s3.Client, level_name: String, work: Dir,
+    attempt: Inline[u8, 16], origin: manifest.RestoreOrigin, c: Clock, r: Random,
     options: RestoreFunding, op_ms: u64) -> Result[Restored, DeployError] waits {
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "child"))))?
     let foundation = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(work,
@@ -75,13 +75,13 @@ fn preview_bucket_stage(tasks: Tasks, archive: std.object.Opener, source: pager.
     deploy_result(emit_bucket_foundation(mut dst, foundation, child, origin, RestoreRelease(
         activation: point.activation, binding: point.binding), level_name, r, op_ms, Some(
         view source)))?
-    let due = std.object.deadline_after_ms(dst, op_ms)
-    let _ = std.object.erase(mut dst, RESTORE_RESERVATION, due)
+    let due = s3.deadline_after_ms(dst, op_ms)
+    let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
 }
 
-pub fn open_preview_bucket(tasks: Tasks, take client: std.object.Client, level_name: String,
-    archive: std.object.Opener, c: Clock, r: Random, input: Opening, op_ms: u64) -> Result[Db,
+pub fn open_preview_bucket(tasks: Tasks, take client: s3.Client, level_name: String,
+    archive: s3.Opener, c: Clock, r: Random, input: Opening, op_ms: u64) -> Result[Db,
     Error] waits {
     let mut dst = take client
     let source = bucket_preview_source(mut dst, archive, op_ms)?
@@ -96,8 +96,8 @@ pub fn open_preview_bucket(tasks: Tasks, take client: std.object.Client, level_n
     }
 }
 
-fn open_preview_bucket_funded(tasks: Tasks, take client: std.object.Client, level_name: String,
-    archive: std.object.Opener, c: Clock, r: Random, options: OpenPlan, op_ms: u64) -> Result[Db,
+fn open_preview_bucket_funded(tasks: Tasks, take client: s3.Client, level_name: String,
+    archive: s3.Opener, c: Clock, r: Random, options: OpenPlan, op_ms: u64) -> Result[Db,
     Error] waits {
     let mut dst = take client
     let source = bucket_preview_source(mut dst, archive, op_ms)?
@@ -112,9 +112,9 @@ fn open_preview_bucket_funded(tasks: Tasks, take client: std.object.Client, leve
     }
 }
 
-fn bucket_preview_source(mut dst: std.object.Client, archive: std.object.Opener, op_ms: u64) ->
-    Result[pager.PreviewRead, Error] waits {
-    let due = std.object.deadline_after_ms(dst, op_ms)
+fn bucket_preview_source(mut dst: s3.Client, archive: s3.Opener, op_ms: u64) -> Result[
+    pager.PreviewRead, Error] waits {
+    let due = s3.deadline_after_ms(dst, op_ms)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = history.history_fetch_head(mut dst, mut raw, due) ?=> Remote
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?

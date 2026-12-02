@@ -1,18 +1,18 @@
-fn sim_release_client(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, rnd: Random) ->
-    std.object.Client waits {
+fn sim_release_client(endpoint: s3.sim.Endpoint, c: Clock, tasks: Tasks, rnd: Random) ->
+    s3.Client waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
-    let bucket = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
+    let bucket = s3.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
         bucket: "bucket", prefix: "", style: Virtual)
-    let lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lane = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let due = clock.deadline_after_ms(host.mono_ns(c), 30000)
-    result.unwrap(std.object.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd,
-        lane, due))
+    result.unwrap(s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, rnd, lane,
+        due))
 }
 
 fn sim_release_options() -> store.Opening {
-    let lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lane = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut opts = store.writer_opening(Bucket(lane), 134217728u64, store.default_settings())
     opts.settings.group_commits = Some(1)
     opts.settings.group_bytes = Some(65536)
@@ -37,16 +37,16 @@ fn sim_release_bytes[T](codec: std.codec.Codec[T], value: T) -> Bytes {
     take out
 }
 
-fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, rnd: Random,
+fn sim_release_round(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, rnd: Random,
     mut world: store.LevelWorld, seed: u64, trace_sink: Telemetry) -> Result[(),
     store.Error] waits {
     let mut history = std.sim.history.new(seed)
     let client = sim_release_client(endpoint, time, tasks, rnd)
-    let (take requests, take workers) = std.object.split(take client)
+    let (take requests, take workers) = s3.split(take client)
     let backing = SimBacking(requests: take requests, declaration: sim_release_levels(),
         sync: store.level_sync(mut world)?, op_ms: 30000, claim_auth: Some(budget_adopt_auth()))
     let mut config = budget_config(sim_backing(take backing), time, rnd, tasks,
-        std.sim.s3.endpoint_network(endpoint), trace_sink)
+        s3.sim.endpoint_network(endpoint), trace_sink)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576)
@@ -133,7 +133,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         fail("L56: the publisher did not stage version six")
     }
     // One head PUT per commit: version six's is one earlier than version seven's was.
-    result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 8))
+    result.unwrap(s3.sim.requested(endpoint, "PUT", "head", 8))
     let mut marks = store.level_sync(mut world)?
     store.level_mark(mut marks, 1)?
     release_held(mut hd, false)?
@@ -145,7 +145,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     }
     host.sleep_until(time, host.mono_ns(time) + 1)
     let mut marker = sim_release_client(endpoint, time, tasks, rnd)
-    let (fetched, _) = std.object.fetch(mut marker, "mark-1", list.new(), due)
+    let (fetched, _) = s3.fetch(mut marker, "mark-1", list.new(), due)
     if let Error(NotFound) = fetched {} else {
         fail("L56: the marker GET did not complete")
     }
@@ -239,17 +239,17 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
         Some(value) => value,
         None => 56u64
     }
-    let mut spec = std.sim.bucket.spec(seed)
-    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 8, count: 1,
+    let mut spec = s3.bucket.spec(seed)
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: "head", from: 8, count: 1,
         until: Requested("GET", "mark-1", 1), then: Apply))
     spec.max_body = 1048576
-    let bucket = std.sim.bucket.start(tasks, real, take spec)
+    let bucket = s3.bucket.start(tasks, real, take spec)
     let endpoint = bucket.endpoint
     let time = bucket.time
     let mut world = store.level_world(tasks, time, list.new(), 1048576)?
     sim_release_round(endpoint, time, tasks, rnd, mut world, seed, trace_sink)?
     let events = store.level_log(take world)?
-    let report = std.sim.bucket.finish(take bucket)
+    let report = s3.bucket.finish(take bucket)
     let mut weak = false
     let mut checked_at: Option[u64] = None
     let mut received_at: Option[u64] = None

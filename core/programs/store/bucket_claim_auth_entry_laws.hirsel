@@ -5,7 +5,7 @@
 // One delivery of a Permit: a physical open of `pA/` through the production
 // opener, which draws its own holder. True when the open claimed the head.
 type PermitDelivery: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     clock: Clock,
     tasks: Tasks,
     r: Random,
@@ -31,7 +31,7 @@ fn permit_delivery(take d: PermitDelivery) -> Result[bool, Error] waits {
 }
 
 // Store A at `pA/` with one row, closed; returns its pair.
-fn permit_store(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
+fn permit_store(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
     let client = stream_service_client(s, tasks, 61, "pA/", "us-east-1")?
     let mut a = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), s.time, r, bucket_order_options(true)) ?=> |Refusal(error: take p,
@@ -42,7 +42,7 @@ fn permit_store(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Cla
     Ok(pair)
 }
 
-fn permit_head_puts(report: std.sim.s3.Report) -> u64 {
+fn permit_head_puts(report: s3.sim.Report) -> u64 {
     let mut puts = 0u64
     for q in report.requests {
         if q.method == "PUT" && q.key == "pA/head" {
@@ -62,25 +62,25 @@ fn permit_head_puts(report: std.sim.s3.Report) -> u64 {
 fn bucket_claim_auth_permit_delivered_twice(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     // The schedule's head PUTs before the deliveries, counted on a setup run.
-    let probe = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3049))
+    let probe = s3.bucket.start(tasks, c, s3.bucket.spec(3049))
     let made = permit_store(probe, tasks, r)
-    let before = permit_head_puts(std.sim.bucket.finish(take probe))
+    let before = permit_head_puts(s3.bucket.finish(take probe))
     let _ = made?
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "pA/head", from: before + 1, count: 1,
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(mut holds, s3.sim.Hold(method: "PUT", key: "pA/head", from: before + 1, count: 1,
         until: Requested("PUT", "pA/head", before + 2), then: Apply))
-    let mut s_spec = std.sim.bucket.spec(3049)
+    let mut s_spec = s3.bucket.spec(3049)
     s_spec.holds = take holds
-    let s = std.sim.bucket.start(tasks, c, take s_spec)
+    let s = s3.bucket.start(tasks, c, take s_spec)
     let outcome = permit_twice_run(s, tasks, r)
-    let _ = std.sim.bucket.finish(take s)
+    let _ = s3.bucket.finish(take s)
     if outcome? != 1 {
         fail("ClaimAuth: two deliveries of one Permit did not make exactly one claim")
     }
     Ok(())
 }
 
-fn permit_twice_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[u64, Error] waits {
+fn permit_twice_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[u64, Error] waits {
     let pair = permit_store(s, tasks, r)?
     let auth = ClaimAuth(expect: Some(pair), attempt: claim_law_attempt(0x70), class: Permit)
     let first = task.spawn(tasks, bytes 33554432, PermitDelivery(endpoint: s.endpoint,
@@ -111,9 +111,9 @@ fn permit_twice_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result
 @test
 fn bucket_claim_auth_deposed_standalone_meets_attached(c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
-    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3050))
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(3050))
     let outcome = deposed_attached_run(s, tasks, r)
-    let report = std.sim.bucket.finish(take s)
+    let report = s3.bucket.finish(take s)
     outcome?
     bucket_law_head_history(report)?
     if claim_law_count_puts(report, string.from("race-b-attached-retry"), Some(string.from(
@@ -123,8 +123,7 @@ fn bucket_claim_auth_deposed_standalone_meets_attached(c: Clock, r: Random, task
     Ok(())
 }
 
-fn deposed_attached_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let pair_a = permit_store(s, tasks, r)?
     let mut service = stream_service_start(s, tasks, s.time, r, stream_service_plan(4))?
     let slot = journal_slot(mut service)?

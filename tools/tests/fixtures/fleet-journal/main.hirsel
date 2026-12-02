@@ -43,7 +43,7 @@ fn serve(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, process
 fn configuration(n: Net, cache: Dir, c: Clock, r: Random, tasks: Tasks, a: Args,
     telemetry: Telemetry) -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
     let selection = runner.launch_selection(a) ?=> Usage
-    let backing = runner.seat(runner.SeatTuning(lanes: std.object.LaneConfig(requested_lanes: 1,
+    let backing = runner.seat(runner.SeatTuning(lanes: s3.LaneConfig(requested_lanes: 1,
         lane_bytes: 1048576), level: "primary-copy", op_ms: 3750, cache: Some((cache, 8388608u64,
         0u64))))
     Ok(runner.PlaceSetup(startup: None, backing: take backing, sizes: store.default_settings(),

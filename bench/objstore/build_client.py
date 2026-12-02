@@ -41,7 +41,8 @@ def main():
     compiler, shipping = (ROOT / paths["root" + target] for target in targets[:2])
     cc = ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang"
     manifest = out / "inputs.json"
-    document = inputs(HERE / ("net_probe.hirsel" if args.net_probe else "client.hirsel"))
+    document = inputs(HERE / ("net_probe.hirsel" if args.net_probe else "client.hirsel"),
+                      pinned=("hirsel.ai/s3",) if args.net_probe else ())
     document["packages"][-1]["package"]["name"] = "objstore_bench"
     manifest.write_text(json.dumps(document))
     grants = ["Clock", "Stdin", "Stdout"]

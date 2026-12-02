@@ -1,8 +1,8 @@
 pub type BucketBacking: send {
     net: Net,
-    place: std.object.Bucket,
+    place: s3.Bucket,
     credentials: std.cred.Credentials,
-    lanes: std.object.LaneConfig,
+    lanes: s3.LaneConfig,
     level: String,
     op_ms: u64,
     cache: Option[(Dir, u64, u64)],
@@ -11,14 +11,14 @@ pub type BucketBacking: send {
 
 /// Store settings chosen by the served group. The launch owns its namespace and rights.
 pub type SeatTuning: send {
-    lanes: std.object.LaneConfig,
+    lanes: s3.LaneConfig,
     level: String,
     op_ms: u64,
     cache: Option[(Dir, u64, u64)]
 }
 
 pub type SimBacking: send {
-    requests: std.object.Requests,
+    requests: s3.Requests,
     declaration: store.SimLevels,
     sync: store.LevelSync,
     op_ms: u64,
@@ -90,7 +90,7 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
         Bucket(b, _) => Bucket(b.lanes),
         StreamedBucket(b, _, _) => Bucket(b.lanes),
         Seat(tuning, _) => Bucket(tuning.lanes),
-        Sim(b, _) => Bucket(std.object.request_lanes(b.requests)),
+        Sim(b, _) => Bucket(s3.request_lanes(b.requests)),
     }
 }
 
@@ -233,7 +233,7 @@ fn open_sim(take sim: SimBacking, options: store.Opening, tasks: Tasks, clock: C
     let SimBacking(requests: take requests, declaration: take declaration, sync: take sync, op_ms,
         claim_auth: take auth) = take sim
     let opening = backing_open_options(options, take auth, managed_auth)
-    let client = std.object.attach(take requests, None)
+    let client = s3.attach(take requests, None)
     let authority = store.sim_authority(take client, declaration, take sync, op_ms)
     open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
@@ -251,8 +251,8 @@ fn bucket_authority(take bucket: BucketBacking, options: store.Opening, tasks: T
         level: take level, op_ms, cache, claim_auth: take auth) = take bucket
     let opening = backing_open_options(options, take auth, managed_auth)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
-    let client = std.object.start(net, tasks, take place, take credentials, refresh, System, clock,
-        random, lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
+    let client = s3.start(net, tasks, take place, take credentials, refresh, System, clock, random,
+        lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
     let authority = store.object_authority(take client, level, op_ms)
     let configured = match cache {
         Some((dir, cache_bytes, warmup_bytes)) => store.objects_cache(take authority, dir,
@@ -276,8 +276,8 @@ fn open_seat(take tuning: SeatTuning, options: store.Opening, tasks: Tasks, cloc
         return Error(Start(NoSeat))
     }
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
-    let place = std.object.Bucket(endpoint: seat_text(0), aws_region: seat_text(1),
-        bucket: seat_text(2), prefix: seat_text(3), style: Path)
+    let place = s3.Bucket(endpoint: seat_text(0), aws_region: seat_text(1), bucket: seat_text(2),
+        prefix: seat_text(3), style: Path)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
     let (credentials, refresh) = match seat_cred() {
         Some(cred) => {

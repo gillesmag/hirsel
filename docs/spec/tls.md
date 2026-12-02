@@ -2957,7 +2957,7 @@ holds for it only in this form: no certificate, credential or key set waits on t
   expired-on-arrival and failed replacements, the material installed at each instant
   passed its proof, and at no instant is none installed while an unexpired one exists.
   *Oracle:* a pure model of the five rules. The cases join the credential refresh cases
-  in `core/std/tests/object_credentials.hirsel`, one material at a time.
+  in `core/std/tests/cred_rotate.hirsel`, one material at a time.
 
 The client certificate laws (TLS-1) are cases of
 `tls_server_loopback_laws` in the TLS server laws, where a `tls.connect_presenting` client
@@ -3011,4 +3011,5 @@ the fixture.
 - [TLS authority laws](../../crates/hirsel-core-rt/src/host/tls/tests/authority.rs)
 - [Served TLS server cases](../../core/core/tests/provide_tls_serve.hirsel)
 - [Secret and SCRAM laws](../../core/std/tests/secret_kdf.hirsel)
-- [Credential grant laws](../../core/std/tests/object_credentials.hirsel)
+- [Credential refresh and rotation laws](../../core/std/tests/cred_rotate.hirsel)
+- [S3 credential grant laws](https://github.com/hirsel-lang/s3/blob/main/tests/credentials.hirsel)

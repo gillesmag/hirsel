@@ -24,6 +24,11 @@ pkg_v1.Package(
         ("janitor_main.hirsel", "fleet_janitor"),
     ],
     dependencies: [
+        ("s3", Published(package: "hirsel.ai/s3", major: 1,
+        root: "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40",
+        locator: Git(url: "https://github.com/hirsel-lang/s3",
+        rev: "29683731bcc925a28f55e36542bc3dbcfaf2645a", reference: None, dir: None),
+        authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("fleet_kernel", Path(package: "fleet_kernel", major: 1, path: "../fleet_kernel",
             authority: [])),
         ("certs", Path(package: "certs", major: 1, path: "../certs",

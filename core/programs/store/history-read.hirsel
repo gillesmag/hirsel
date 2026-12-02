@@ -54,11 +54,11 @@ pub fn history_length(link: HistoryLink, seq: u64) -> pages.HistoryRef {
     pages.HistoryRef(seq, epoch: link.epoch, len: link.len, digest: link.digest)
 }
 
-pub fn history_range(mut client: std.object.Client, path: String, reference: pages.HistoryRef,
-    lo: u64, hi: u64, mut buffer: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn history_range(mut client: s3.Client, path: String, reference: pages.HistoryRef, lo: u64,
+    hi: u64, mut buffer: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
     list.clear(mut buffer)
-    let (take result, take raw) = std.object.fetch_range(mut client, path, lo, hi, replace(
-        mut buffer, list.new()), deadline)
+    let (take result, take raw) = s3.fetch_range(mut client, path, lo, hi, replace(mut buffer,
+        list.new()), deadline)
     buffer = take raw
     match take result {
         Ok(meta) => {
@@ -89,7 +89,7 @@ pub fn history_link_slots(rows: u64) -> Result[List[HistoryLink], types.Failure]
     Ok(take refs)
 }
 
-pub fn history_suffix(mut client: std.object.Client, head: HistoryHead, from: pages.HistoryRef,
+pub fn history_suffix(mut client: s3.Client, head: HistoryHead, from: pages.HistoryRef,
     deadline: u64) -> Result[List[HistoryLink], types.Failure] waits {
     let end = head.entry.seq
     if from.seq > end {
@@ -113,7 +113,7 @@ pub fn history_suffix(mut client: std.object.Client, head: HistoryHead, from: pa
     Ok(take refs)
 }
 
-pub fn history_read_object(mut client: std.object.Client, path: String, reference: pages.HistoryRef,
+pub fn history_read_object(mut client: s3.Client, path: String, reference: pages.HistoryRef,
     deadline: u64) -> Result[Bytes, types.Failure] waits {
     let mut raw = manifest.disk_read_buffer(reference.len)?
     match history_fetch(mut client, path, mut raw, deadline) {
@@ -184,8 +184,8 @@ pub fn history_read_mark(path: String, id: types.StoreKey, reference: pages.Hist
         locate_at: locator.payload, locate_end: locator.end))
 }
 
-pub fn history_checkpoint(mut client: std.object.Client, head: HistoryHead, deadline: u64) ->
-    Result[(HistoryMark, Bytes), types.Failure] waits {
+pub fn history_checkpoint(mut client: s3.Client, head: HistoryHead, deadline: u64) -> Result[(
+    HistoryMark, Bytes), types.Failure] waits {
     let name = history_read_key("e-", head.checkpoint)?
     let raw = history_read_object(mut client, name, head.checkpoint, deadline)?
     let mark = checked_checkpoint(name, head, raw)?
@@ -231,7 +231,7 @@ pub fn history_decode_manifest(name: String, id: types.StoreKey, mark: HistoryMa
     })
 }
 
-pub fn history_read_manifest(mut client: std.object.Client, id: types.StoreKey, mark: HistoryMark,
+pub fn history_read_manifest(mut client: s3.Client, id: types.StoreKey, mark: HistoryMark,
     checkpoint_seq: u64, deadline: u64) -> Result[manifest.PageManifest, types.Failure] waits {
     let name = history_read_key("m-", mark.manifest)?
     let raw = history_read_object(mut client, name, mark.manifest, deadline)?

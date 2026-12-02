@@ -135,7 +135,7 @@ fn outcome_refused(err: scoped fn(String) waits, outcome: store.RestoreResolutio
 
 // A Directory read at an archive boundary names the archive it is bound to: its MANIFEST
 // carries the head's nonzero binding id, and its StoreId is the descriptor's parent.
-fn desk_paired(from: Dir, mut src: std.object.Client, parent: store.StoreId, err: scoped fn(
+fn desk_paired(from: Dir, mut src: s3.Client, parent: store.StoreId, err: scoped fn(
     String) waits) -> Result[(), Exit] waits {
     let (id, binding) = match store.directory_archive_binding(from) {
         Ok(found) => found,
@@ -157,8 +157,8 @@ fn desk_paired(from: Dir, mut src: std.object.Client, parent: store.StoreId, err
     }
 }
 
-fn desk_resolve(directory: bool, selector: DeskSelector, mut src: std.object.Client,
-    parent: store.StoreId, err: scoped fn(String) waits) -> Result[DeskRead, Exit] waits {
+fn desk_resolve(directory: bool, selector: DeskSelector, mut src: s3.Client, parent: store.StoreId,
+    err: scoped fn(String) waits) -> Result[DeskRead, Exit] waits {
     let (target, branch): (store.RestoreTarget, u32) = match selector {
         DeskLatest => {
             if directory {
@@ -181,7 +181,7 @@ fn desk_opening() -> store.Opening {
 
 // Stages the timeline mount of `point` in `work/name` and captures it. `other` is an earlier
 // point of the same replay, whose Snapshot the capture also takes.
-fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: std.object.Opener,
+fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
     point: store.RestorePoint, take other: Option[store.RestorePoint], err: scoped fn(
     String) waits) -> Result[(store.ReadOnly, Option[store.Snapshot]), Exit] waits {
     if let Error(_) = host.mkdir(work, name) {
@@ -202,8 +202,8 @@ fn desk_mount(work: Dir, name: String, c: Clock, r: Random, archive: std.object.
     }
 }
 
-fn desk_reader(capture: store.ReadOnly, archive: std.object.Opener, err: scoped fn(String) waits) ->
-    Result[store.Reader, Exit] waits {
+fn desk_reader(capture: store.ReadOnly, archive: s3.Opener, err: scoped fn(String) waits) -> Result[
+    store.Reader, Exit] waits {
     match store.read_only_preview_reader(capture, archive, DESK_OP_MS, store.READER_PIN_MIN) {
         Ok(take reader) => Ok(take reader),
         Error(e) => Error(desk_failure(err, e)),
@@ -211,7 +211,7 @@ fn desk_reader(capture: store.ReadOnly, archive: std.object.Opener, err: scoped 
 }
 
 // The source one resolved selector reads.
-fn desk_source(from: Dir, work: Dir, name: String, c: Clock, r: Random, archive: std.object.Opener,
+fn desk_source(from: Dir, work: Dir, name: String, c: Clock, r: Random, archive: s3.Opener,
     read: DeskRead, err: scoped fn(String) waits) -> Result[Source, Exit] waits {
     let point = match read {
         DeskLocal => return match open_source(from, c) {
@@ -468,10 +468,9 @@ fn diff_print(from: store.DeskSession, to: store.DeskSession, shared: bool, a: D
     Ok(())
 }
 
-fn desk_diff(from: Dir, work: Dir, c: Clock, r: Random, mut src: std.object.Client,
-    parent: store.StoreId, directory: bool, first: DeskSelector, second: DeskSelector, a: DiffArgs,
-    out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(String) waits) -> Result[(),
-    Exit] waits {
+fn desk_diff(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
+    directory: bool, first: DeskSelector, second: DeskSelector, a: DiffArgs, out: scoped fn(
+    String) -> Result[(), Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
     if directory {
         let local = match (first, second) {
             (DeskLatest, DeskLatest) => true,
@@ -484,7 +483,7 @@ fn desk_diff(from: Dir, work: Dir, c: Clock, r: Random, mut src: std.object.Clie
     // Both selectors resolve before a mount is staged: either refusal refuses the verb.
     let before = desk_resolve(directory, first, mut src, parent, err)?
     let after = desk_resolve(directory, second, mut src, parent, err)?
-    let archive = std.object.opener(src)
+    let archive = s3.opener(src)
     if let (DeskPoint(x), DeskPoint(y)) = (view before, view after) {
         if store.timeline_shared(x, y) {
             // One mount at the later boundary; the capture marks the earlier one on its way.
@@ -521,16 +520,16 @@ type DeskVerb = DeskRows(RowsArgs) | DeskInspect(bool) | DeskStats
 
 // One verb at one selector. The selector resolves before any mount is staged, so a refusal
 // reads no pack.
-fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: std.object.Client,
-    parent: store.StoreId, directory: bool, selector: DeskSelector, verb: DeskVerb, out: scoped fn(
-    String) -> Result[(), Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: s3.Client, parent: store.StoreId,
+    directory: bool, selector: DeskSelector, verb: DeskVerb, out: scoped fn(String) -> Result[(),
+    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
     if directory {
         if let DeskTarget(_, _) = selector {
             desk_paired(from, mut src, parent, err)?
         }
     }
     let read = desk_resolve(directory, selector, mut src, parent, err)?
-    let source = desk_source(from, work, "m", c, r, std.object.opener(src), read, err)?
+    let source = desk_source(from, work, "m", c, r, s3.opener(src), read, err)?
     let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
         std.desk_frame.Refusal] waits {
         exchange(from, c, source, request)
@@ -545,7 +544,7 @@ fn desk_verb(from: Dir, work: Dir, c: Clock, r: Random, mut src: std.object.Clie
 /// The desk verbs of `archive_tool`. `from` is the Directory a `directory` MODE reads (fd 8,
 /// read-only); `work` is the scratch the mounts are staged in (fd 9), which the driver removes.
 pub fn archive_desk(from: Dir, work: Dir, c: Clock, r: Random, out: Stdout, err: Stderr,
-    mut src: std.object.Client, parent: store.StoreId, argv: Args) -> Result[(), Exit] waits {
+    mut src: s3.Client, parent: store.StoreId, argv: Args) -> Result[(), Exit] waits {
     let verb = desk_operand(argv, 0)?
     let mode = desk_operand(argv, 1)?
     if mode != "archive" && mode != "directory" {

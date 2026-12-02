@@ -13,6 +13,11 @@ pkg_v1.Package(
         ("runner_crash-jwt.hirsel", "runner_crash"),
     ],
     dependencies: [
+        ("s3", Published(package: "hirsel.ai/s3", major: 1,
+        root: "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40",
+        locator: Git(url: "https://github.com/hirsel-lang/s3",
+        rev: "29683731bcc925a28f55e36542bc3dbcfaf2645a", reference: None, dir: None),
+        authority: [Net, Clock, Random, Tasks, Secret, Cred])),
         ("runner_fixtures", Path(package: "hirsel.ai/runner_fixtures", major: 1,
             path: "../runner/fixtures", authority: [Dir, Net, Clock, Random, Stderr, Tasks])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),

@@ -47,12 +47,12 @@ fn operator_adopt(r: Random) -> store.ClaimAuth {
 
 fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net,
     trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), Hd, ()], Exit] {
-    let spot = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
+    let spot = s3.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
         bucket: "bucket-t1", prefix: "", style: Path)
     let credentials = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
     let backing = runner.BucketBacking(net: n, place: take spot, credentials: take credentials,
-        lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(operator_adopt(r)))
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), level: "bucket",
+        op_ms: 30000u64, cache: None, claim_auth: Some(operator_adopt(r)))
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
     let selection = runner.launch_selection(argv)?
@@ -85,10 +85,10 @@ fn bucket_sim(key: Secret, c: Clock, n: Net, out: Stdout) -> Result[(), Exit] wa
     string.push_u64(mut line, int.widen(at.port))
     say(out, take line)
     let mut serving = take listener
-    let service = std.sim.s3.Loopback(bucket: "bucket-t1", access_key: string.from(BUCKET_ACCESS),
+    let service = s3.sim.Loopback(bucket: "bucket-t1", access_key: string.from(BUCKET_ACCESS),
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
-    let _ = std.sim.s3.serve_loopback(mut serving, take service, c)
+    let _ = s3.sim.serve_loopback(mut serving, take service, c)
     Error(Exit(status: 1u8))
 }
 
@@ -261,13 +261,13 @@ fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Ne
 
 fn bucket_follow(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net,
     out: Stdout) waits {
-    let bucket = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
+    let bucket = s3.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
         bucket: "bucket-t1", prefix: "", style: Path)
     let credential = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
-    let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 30000u64)
-    let connected = result.unwrap(std.object.start(n, tasks, take bucket, take credential, None,
-        System, c, r, lanes, due))
+    let connected = result.unwrap(s3.start(n, tasks, take bucket, take credential, None, System, c,
+        r, lanes, due))
     // Leave half the fixture limit for the client and the native harness.
     let sizing = store.writer_opening(Bucket(lanes), runtime.root_limit() / 2,
         store.default_settings())

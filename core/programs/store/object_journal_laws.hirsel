@@ -1,15 +1,15 @@
 @test
 fn bucket_fetch_parts_uses_spare_capacity(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(123))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(123))
     let checked = check_fetch_parts(sim, tasks)
     let _ = bucket_law_finish(take sim)
     checked
 }
 
-fn check_fetch_parts(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+fn check_fetch_parts(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 2)?
-    let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (saved, _) = std.object.store(mut client, "parts", clone(b"abcdefg"), due)
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (saved, _) = s3.store(mut client, "parts", clone(b"abcdefg"), due)
     let _ = saved ?=> Remote
     let mut first: Bytes = list.with_capacity(4)
     list.push(mut first, b'!')
@@ -18,7 +18,7 @@ fn check_fetch_parts(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Err
     list.push(mut buffers, list.new())
     list.push(mut buffers, list.with_capacity(4))
     list.push(mut buffers, clone(b"unused"))
-    let (fetched, parts) = std.object.fetch_parts(mut client, "parts", take buffers, due)
+    let (fetched, parts) = s3.fetch_parts(mut client, "parts", take buffers, due)
     let meta = fetched ?=> Remote
     if meta.size != 7 || parts[0] != b"!abc" || list.len(parts[1]) != 0 || parts[2] != b"defg" ||
         parts[3] != b"unused" {
@@ -27,13 +27,12 @@ fn check_fetch_parts(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Err
     Ok(())
 }
 
-fn object_group_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result[(),
-    Error] waits {
+fn object_group_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
     let first_client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut source = history.history_reader(take first_client, 0)
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(source.client), "bucket")))?
+        history.object_history_config(s3.bucket_config(source.client), "bucket")))?
     let (take held, _) = history_open_register(mut source, sim.time, r, object_law_options(0),
         "bucket", mut workspace, BUCKET_LAW_OP_MS)?
     let initial_head = history.register_head(held)
@@ -48,7 +47,7 @@ fn object_group_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Resu
         result.unwrap(channel.send(send_to, Frame(take frame, n)))
     }
     let history.ObjectPackRead(client: take client, ..) = take source
-    let (take requests, take lifetime) = std.object.split(take client)
+    let (take requests, take lifetime) = s3.split(take client)
     object_writer.start_group_law_worker(init, take requests, take held, take metadata,
         take workspace, BUCKET_LAW_OP_MS)
     let ObjectJournaled(2, observed_bytes, 2) = result.unwrap(channel.receive(delivered)) else {
@@ -80,13 +79,13 @@ fn object_group_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Resu
 
 @test
 fn bucket_test_m2_object_journal(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(123))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(123))
     let grouped = object_group_law(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     grouped
 }
 
-fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
     Error] waits {
     let first = bucket_law_https_client(sim, tasks, "s3.test", 1)?
     let mut options = object_law_options(0)
@@ -154,14 +153,14 @@ fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Buck
 
 @test
 fn bucket_test_m2_object_writer(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(422))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(422))
     let outcome = object_writer_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
 }
 
-fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[
-    (), Error] waits {
+fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    Error] waits {
     let first = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut options = object_law_options(0)
     options.group_bytes = 65536
@@ -208,7 +207,7 @@ fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucke
 
 @test
 fn bucket_test_m2_fresh_holder(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(77))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(77))
     let outcome = object_fresh_holder_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -228,7 +227,7 @@ fn reclaim_barrier(db: Db) -> Result[(), Error] waits {
     execution
 }
 
-fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
@@ -238,7 +237,7 @@ fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Buc
     options.retain = 1
     let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
         mut workspace.witness, deadline))?
@@ -282,7 +281,7 @@ fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Buc
 
 @test
 fn bucket_test_m2_reclaim_execution(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(534))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(534))
     let reclaimed = object_reclaim_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     reclaimed
@@ -306,7 +305,7 @@ fn journal_turn(db: Db) -> Result[bool, Error] waits {
 // The bucket drops every attempt of the first DELETE of a dead entry, so
 // the first reclaim pass fails. The pass must stay pending and run again on
 // the journal's next turn, without another cut.
-fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     orphan: String) -> Result[(String, String), Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
@@ -316,7 +315,7 @@ fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buck
     options.retain = 1
     let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
         mut workspace.witness, deadline))?
@@ -327,7 +326,7 @@ fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buck
     failure_result_from_rep(history.history_create(mut witness, orphan, mut candidate,
         mut workspace.compare, deadline))?
     let _ = law_table(mut writer, "kept", std.codec.key_u64(), std.codec.of_u64())?
-    result.unwrap(std.sim.s3.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS))
+    result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS))
     if !journal_turn(writer)? {
         fail("the journal dropped a reclaim whose delete failed")
     }
@@ -338,7 +337,7 @@ fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buck
     if !failed.reclaim_pending {
         fail("attention did not report the failed reclaim as pending")
     }
-    result.unwrap(std.sim.s3.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS + 1))
+    result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS + 1))
     if journal_turn(writer)? {
         fail("the retried reclaim stayed pending")
     }
@@ -367,12 +366,12 @@ const RECLAIM_DELETE_ATTEMPTS: u64 = 5
 fn bucket_test_m2_reclaim_retry(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let orphan = history.history_key("e-", pages.HistoryRef(seq: 3, epoch: 1, len: 1,
         digest: 0x1122))
-    let mut holds: List[std.sim.s3.Hold] = list.new()
-    list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(orphan), from: 1,
+    let mut holds: List[s3.sim.Hold] = list.new()
+    list.push(mut holds, s3.sim.Hold(method: "DELETE", key: clone(orphan), from: 1,
         count: RECLAIM_DELETE_ATTEMPTS, until: At(0), then: Drop))
-    let mut sim_spec = std.sim.bucket.spec(535)
+    let mut sim_spec = s3.bucket.spec(535)
     sim_spec.holds = take holds
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let outcome = object_reclaim_retry_law(c, r, tasks, sim, orphan)
     let report = bucket_law_finish(take sim)
     let (dead_checkpoint, dead_manifest) = outcome?
@@ -395,8 +394,8 @@ fn sweep_fixture_name(epoch: u64, digest: u64) -> String {
     history.history_key("e-", pages.HistoryRef(seq: 1, epoch, len: 1, digest))
 }
 
-fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[
-    (), Error] waits {
+fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    Error] waits {
     let mut options = object_law_options(1)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
@@ -410,7 +409,7 @@ fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucke
     let mut writer = open_authority_funded(tasks, take second, c, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 3, true, 1)?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let mut octets = string.into_bytes(string.from("x"))
     for digest in 1u64 .. 1002 {
@@ -462,7 +461,7 @@ fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucke
 
 @test
 fn bucket_test_m2_sweep_cursor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(589))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(589))
     let outcome = object_sweep_cursor_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -472,8 +471,8 @@ fn pending_pack_name(seq: u64, epoch: u64) -> String {
     history.history_key("p-", pages.HistoryRef(seq, epoch, len: 0, digest: seq))
 }
 
-fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
-    Result[(), Error] waits {
+fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut options = object_law_options(1)
     options.group_bytes = 65536
@@ -482,14 +481,13 @@ fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buc
         BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
     close(take seed)?
     let mut pending = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
-    let deadline = std.object.deadline_after_ms(pending, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(pending, BUCKET_LAW_OP_MS)
     // All 16 entries of the first page belong to the current epoch.
     for k in 1u64 .. 18 {
-        let _ = std.object.upload(mut pending, pending_pack_name(k, 2), NoClobber,
-            deadline) ?=> Remote
+        let _ = s3.upload(mut pending, pending_pack_name(k, 2), NoClobber, deadline) ?=> Remote
     }
-    let _ = std.object.upload(mut pending, pending_pack_name(20, 1), NoClobber, deadline) ?=> Remote
-    let _ = std.object.upload(mut pending, pending_pack_name(21, 3), NoClobber, deadline) ?=> Remote
+    let _ = s3.upload(mut pending, pending_pack_name(20, 1), NoClobber, deadline) ?=> Remote
+    let _ = s3.upload(mut pending, pending_pack_name(21, 3), NoClobber, deadline) ?=> Remote
     let current_client = bucket_law_client_lanes(sim, tasks, "s3.test", 3, true, 1)?
     let mut writer = open_authority_funded(tasks, object_authority(take current_client, "bucket",
         BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
@@ -503,7 +501,7 @@ fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buc
 
 @test
 fn bucket_test_m2_reclaim_uploads(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2009))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2009))
     let outcome = object_reclaim_upload_law(c, r, tasks, sim)
     let report = bucket_law_finish(take sim)
     outcome?
@@ -521,8 +519,8 @@ fn retention_witness_options() -> OpenPlan {
     take options
 }
 
-fn object_retention_witness_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
-    options: OpenPlan, plan: FollowerPlan) -> Result[(), Error] waits {
+fn object_retention_witness_law(r: Random, tasks: Tasks, sim: s3.bucket.Bucket, options: OpenPlan,
+    plan: FollowerPlan) -> Result[(), Error] waits {
     let connected = bucket_law_client_lanes(sim, tasks, "s3.test", 811, true, 1)?
     let mut writer = open_authority_funded(tasks, object_authority(take connected, "bucket",
         BUCKET_LAW_OP_MS), sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
@@ -535,7 +533,7 @@ fn object_retention_witness_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Buc
     let main_line = main_branch(writer)
     let saved = snapshot_follower(follower_view, main_line)?
     let mut inspector = bucket_law_client_lanes(sim, tasks, "s3.test", 813, true, 1)?
-    let due = std.object.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
     let mut scratch = failure_result_from_rep(history.history_buffers(1024))?
     let _ = failure_result_from_rep(history.history_fetch(mut inspector, "head",
         mut scratch.witness, due))?
@@ -547,7 +545,7 @@ fn object_retention_witness_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Buc
         fail("L59: the initial follower did not load the schema checkpoint")
     }
     bucket_law_round(mut writer, 7)?
-    match std.object.erase(mut inspector, missing, due) {
+    match s3.erase(mut inspector, missing, due) {
         Ok(()) => (),
         Error(take problem) => return Error(Remote(take problem)),
     }
@@ -600,7 +598,7 @@ fn bucket_test_m2_retention_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, s
     let fixture_bytes = order.max(bucket_law_fixture_bytes(witness_plan, 1),
         bucket_law_fixture_bytes(case_plan, 1))
     let outcome = bucket_law_admitted(bound bytes fixture_bytes {
-        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(seed))
+        let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
         let observed = object_retention_witness_law(r, tasks, sim, witness_options, witness_plan)
         let report = bucket_law_finish(take sim)
         observed?
@@ -708,26 +706,26 @@ fn retention_case_is_cold(case: RetentionCase) -> bool {
     }
 }
 
-fn retention_case_holds(case: RetentionCase, old: RetentionFixture) -> List[std.sim.s3.Hold] {
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
+fn retention_case_holds(case: RetentionCase, old: RetentionFixture) -> List[s3.sim.Hold] {
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(2)
     match case {
         LostWitness => {
             let key = history.history_key("e-", old.selected.head.entry)
-            list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 2, count: 1,
+            list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 2, count: 1,
                 until: Applied("DELETE", take key, 1), then: Apply))
         },
         RetryCold => {
             let key = history.history_key("e-", old.selected.head.entry)
-            list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 1, count: 1,
+            list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 1, count: 1,
                 until: Applied("DELETE", take key, 1), then: Apply))
         },
         DeletedAfterCut => {
-            list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(old.pack_name),
-                from: 1, count: 1, until: Requested("DELETE", clone(old.pack_name), 2), then: Drop))
-            list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(old.pack_name), from: 1,
+            list.push(mut holds, s3.sim.Hold(method: "DELETE", key: clone(old.pack_name), from: 1,
+                count: 1, until: Requested("DELETE", clone(old.pack_name), 2), then: Drop))
+            list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(old.pack_name), from: 1,
                 count: 1, until: Applied("DELETE", clone(old.pack_name), 2), then: Apply))
         },
-        _ => list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(old.pack_name), from: 1,
+        _ => list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(old.pack_name), from: 1,
             count: 1, until: Applied("DELETE", clone(old.pack_name), 1), then: Apply)),
     }
     take holds
@@ -735,7 +733,7 @@ fn retention_case_holds(case: RetentionCase, old: RetentionFixture) -> List[std.
 
 type RetentionReader: send {
     case: RetentionCase,
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     time: Clock,
     tasks: Tasks,
     owner: FollowerOwner,
@@ -747,19 +745,19 @@ type RetentionReader: send {
     victim: String,
 }
 
-fn retention_reader_bytes(lanes: std.object.LaneConfig) -> u64 {
+fn retention_reader_bytes(lanes: s3.LaneConfig) -> u64 {
     let task_bytes = option.unwrap(charge.task(bytes[()], lanes.lane_bytes))
-    let lane_tasks = option.unwrap(std.object.lane_reservation(std.object.LaneConfig(
+    let lane_tasks = option.unwrap(s3.lane_reservation(s3.LaneConfig(
         requested_lanes: lanes.requested_lanes, lane_bytes: task_bytes)))
     // The capture and heal marker each hold their own lane tasks and one
     // resolver. Allow a lane grant per lane for their owner-side setup.
-    let setup = option.unwrap(std.object.lane_reservation(lanes))
+    let setup = option.unwrap(s3.lane_reservation(lanes))
     2 * (lane_tasks + task_bytes + setup) + follower_starter_bytes()
 }
 
 fn retention_open(m: RetentionReader, mut ids: Followers, seed: u64) -> Result[Follower,
     Error] waits {
-    let client = bucket_endpoint_client(m.endpoint, std.sim.s3.endpoint_network(m.endpoint), m.time,
+    let client = bucket_endpoint_client(m.endpoint, s3.sim.endpoint_network(m.endpoint), m.time,
         m.tasks, "s3.test", seed, true, 0)?
     follower(mut ids, follower_slot(m.owner, m.plan)?, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), m.time, None)
@@ -831,8 +829,8 @@ fn retention_reader(take m: RetentionReader) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn retention_marker(m: RetentionReader) -> Result[std.object.Client, Error] waits {
-    bucket_endpoint_client(m.endpoint, std.sim.s3.endpoint_network(m.endpoint), m.time, m.tasks,
+fn retention_marker(m: RetentionReader) -> Result[s3.Client, Error] waits {
+    bucket_endpoint_client(m.endpoint, s3.sim.endpoint_network(m.endpoint), m.time, m.tasks,
         "s3.test", 94, true, 0)
 }
 
@@ -852,8 +850,8 @@ fn retention_rows(mirror: Follower, visible: Snapshot, saved: Snapshot) -> Resul
     Ok(())
 }
 
-fn retention_writes(mut client: std.object.Client, fixture: RetentionFixture, declaration: Bytes,
-    tag: std.object.ETag, due: u64, omit_manifest: bool) -> Result[std.object.ETag, Error] waits {
+fn retention_writes(mut client: s3.Client, fixture: RetentionFixture, declaration: Bytes,
+    tag: s3.ETag, due: u64, omit_manifest: bool) -> Result[s3.ETag, Error] waits {
     for (item, raw) in fixture.packs {
         let _ = witness_create(mut client, history.history_key("p-", item), raw, due)?
     }
@@ -866,8 +864,8 @@ fn retention_writes(mut client: std.object.Client, fixture: RetentionFixture, de
     witness_publish(mut client, old.head, declaration, Match(tag), due)
 }
 
-fn retention_writer(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, case: RetentionCase,
-    pack_name: String, mut witness: std.object.Client, until: u64) -> Result[(), Error] waits {
+fn retention_writer(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, case: RetentionCase,
+    pack_name: String, mut witness: s3.Client, until: u64) -> Result[(), Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", 93, true)?
     let mut opts = bucket_order_options(false)
     opts.retain = match case {
@@ -888,11 +886,11 @@ fn retention_writer(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, case: R
     bucket_law_checkpoint(mut writer)?
     match case {
         ReclaimedPack => reclaim_barrier(writer)?,
-        RetainedPack => std.object.erase(mut witness, pack_name, until) ?=> Remote,
+        RetainedPack => s3.erase(mut witness, pack_name, until) ?=> Remote,
         DeletedAfterCut => {
             bucket_law_checkpoint(mut writer)?
-            result.unwrap(std.sim.s3.requested(sim.endpoint, "DELETE", pack_name, 1))
-            std.object.erase(mut witness, pack_name, until) ?=> Remote
+            result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", pack_name, 1))
+            s3.erase(mut witness, pack_name, until) ?=> Remote
         },
         _ => fail("L59: expected a pack case"),
     }
@@ -930,13 +928,13 @@ fn retention_case_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, case
     let base = retention_base(id)?
     let fixture = retention_fixture(d, base.head)?
     let holds = retention_case_holds(case, fixture)
-    let mut sim_spec = std.sim.bucket.spec(seed)
+    let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let mut inspector = bucket_law_client_with(sim, tasks, "s3.test", 90, true)?
-    let due = std.object.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(inspector), "bucket")))?
+        history.object_history_config(s3.bucket_config(inspector), "bucket")))?
     let mut tag = witness_install_cut(mut inspector, base, metadata, Absent, due)?
     let stages_pack = retention_is_pack_case(case)
     let cold_first = retention_case_is_cold(case)
@@ -964,17 +962,17 @@ fn retention_case_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, case
     }
     let marker = history.history_key("e-", fixture.selected.head.entry)
     if stages_pack {
-        result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", fixture.pack_name, 1))
+        result.unwrap(s3.sim.requested(sim.endpoint, "GET", fixture.pack_name, 1))
         retention_writer(sim, tasks, r, case, fixture.pack_name, mut inspector, due)?
     } else {
-        result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", marker, if cold_first {
+        result.unwrap(s3.sim.requested(sim.endpoint, "GET", marker, if cold_first {
             1
         } else {
             2
         }))
         let replacement = witness_cut(id, base.head.pair, 3, fixture.selected.head.entry, 3, 3)?
         let _ = witness_install_cut(mut inspector, replacement, metadata, Match(tag), due)?
-        std.object.erase(mut inspector, marker, due) ?=> Remote
+        s3.erase(mut inspector, marker, due) ?=> Remote
     }
     // The replacement is published and the delete released the held GET.
     // The writer is done before the reader starts counting its own GETs.

@@ -1,20 +1,24 @@
-// Serves one stored object over HTTP with RFC 9110 range semantics (http.md
-// HTTP-10, "Stream serving a stored object"; decision 61): the caller decides
-// access, the store is opened through std.object with the Range signed into
-// the request, and the body is relayed from the store's connection through
-// stream.spec_relay, so at most two reads are in flight whatever its size.
-/// The caller's access decision, made before the store is reached. `Granted`
-/// names the object key the caller may read. `Denied` is answered 403 and
-/// sends nothing to the store.
-pub type Access: send = Granted(String) | Denied
+// Byte ranges of RFC 9110 §14: the Range field, the half-open span it selects,
+// Content-Range, and serving an authorized representation with single and
+// multipart/byteranges replies.
+/// A byte range of RFC 9110 §14.1.2. `Whole` asks for no range, `From(first)`
+/// is `first-`, `Span(first, last)` is `first-last` with `last` inclusive, and
+/// `Last(n)` is the suffix `-n`.
+pub type Want: key + send = Whole | From(u64) | Span(u64, u64) | Last(u64)
 
-/// `room` bounds the relayed stream; `open_ms` bounds dialling the store and
-/// reading its head, and should end before the route's handler deadline so a
-/// slow store is answered 504; `idle_ms` bounds each body read.
-pub type Limits: send {
-    room: stream.Bounds,
-    open_ms: u64,
-    idle_ms: u64
+/// The half-open span [first, end) that `want` selects from a representation
+/// of `size` bytes (RFC 9110 §14.1.2), or None when it is unsatisfiable: no
+/// byte of the representation lies in it, as for any range of an empty one,
+/// or `Span(first, last)` has last < first.
+pub fn range_span(want: Want, size: u64) -> Option[(u64, u64)] noalloc {
+    match want {
+        Whole => Some((0, size)),
+        From(first) if first < size => Some((first, size)),
+        Span(first, last) if first <= last && first < size => Some((first, order.min(last, size -
+            1) + 1)),
+        Last(n) if n != 0 && size != 0 => Some((size - order.min(n, size), size)),
+        _ => None,
+    }
 }
 
 fn blank(b: u8) -> bool noalloc {
@@ -42,7 +46,7 @@ fn position(b: Bytes, start: u64, end: u64) -> Option[u64] noalloc {
 /// case, with optional blanks around the range. Anything else is None and the
 /// field is ignored: another unit, more than one range, last < first, or a
 /// malformed spec.
-pub fn parse_range(value: Bytes) -> Option[object.Want] noalloc {
+pub fn parse_range(value: Bytes) -> Option[Want] noalloc {
     let n = list.len(value)
     if n < 6 || !http1.equal_ascii(list.slice(value, 0, 6), string.as_bytes("bytes=")) {
         return None
@@ -50,7 +54,7 @@ pub fn parse_range(value: Bytes) -> Option[object.Want] noalloc {
     range_member(value, 6, n)
 }
 
-fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[object.Want] noalloc {
+fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[Want] noalloc {
     let mut start = begin
     let mut end = limit
     while start < end && blank(value[start]) {
@@ -84,128 +88,10 @@ fn range_member(value: Bytes, begin: u64, limit: u64) -> Option[object.Want] noa
     }
 }
 
-// The range a GET asks for: one Range field that parses, unless If-Range
-// (RFC 9110 §13.1.5) holds anything but a strong entity tag, which this
-// helper treats as a false condition, serving the whole object. A strong tag
-// is compared once the object's tag is known.
-fn wanted(req: http.Request) -> object.Want noalloc {
-    if http.method(req) != string.as_bytes("GET") || http.field_at(req, string.as_bytes("range"),
-        1) != None {
-        return Whole
-    }
-    let Some(value) = http.field(req, string.as_bytes("range")) else {
-        return Whole
-    }
-    let Some(want) = parse_range(value) else {
-        return Whole
-    }
-    match http.field(req, string.as_bytes("if-range")) {
-        Some(tag) if list.len(tag) == 0 || tag[0] != b'"' => Whole,
-        _ => want,
-    }
-}
-
-// False when If-Range names a tag other than the object's.
-fn current(req: http.Request, tag: object.ETag) -> bool noalloc {
-    match http.field(req, string.as_bytes("if-range")) {
-        Some(value) => object.strong_match(tag, value),
-        None => true,
-    }
-}
-
-fn failure(e: object.Error) -> u16 noalloc {
-    let reason = match e {
-        NotFound => return 404,
-        Fatal(r) => r,
-        Retriable(r) => r,
-        Uncertain(r) => r,
-        _ => return 502,
-    }
-    match reason {
-        Deadline => 504,
-        Http(h) => http_client.gateway_status(h),
-        _ => 502,
-    }
-}
-
 fn decimal(mut out: Bytes, v: u64) {
     let mut text = string.from("")
     string.push_u64(mut text, v)
     list.extend(mut out, string.as_bytes(text))
-}
-
-fn copy_field(mut fields: List[(Bytes, Bytes)], upstream: http_client.Connection, name: Bytes) {
-    let head = http_client.head(upstream)
-    for i in 0u64 .. http_client.field_count(head) {
-        let (field, value) = option.unwrap(http_client.field_at(head, i))
-        if http1.equal_ascii(field, name) {
-            list.push(mut fields, (http.copy_bytes(name), http.copy_bytes(value)))
-            return
-        }
-    }
-}
-
-fn relay(req: http.Request, part: object.Part, take upstream: Box[http_client.Connection],
-    limits: Limits) -> Result[http.Outcome, http.HandlerError] {
-    let mut fields: List[(Bytes, Bytes)] = list.with_capacity(5)
-    copy_field(mut fields, upstream, b"content-type")
-    copy_field(mut fields, upstream, b"last-modified")
-    if part.etag.len != 0 {
-        let mut etag: Bytes = list.new()
-        object.push_tag(mut etag, part.etag)
-        list.push(mut fields, (http.copy_bytes(b"etag"), take etag))
-    }
-    list.push(mut fields, (http.copy_bytes(b"accept-ranges"), http.copy_bytes(b"bytes")))
-    if part.status == 206 {
-        list.push(mut fields, (b"content-range", content_range(part.size, Some((part.first,
-            part.end)))))
-    }
-    Ok(Stream(stream.spec_relay(req, part.status, limits.room, take fields, box.unbox(
-        take upstream), limits.idle_ms)?))
-}
-
-/// Answers a GET for one object. `Denied` is 403 before any store request. A
-/// single satisfiable Range is 206 with its Content-Range, an unsatisfiable
-/// one 416 with `Content-Range: bytes */size`; no Range, an ignored one, or an
-/// If-Range that does not match the object's strong tag is 200 with the whole
-/// object. A missing object is 404; a store that fails before its head is 504
-/// past `open_ms`, else 502. The body is relayed from the store's connection
-/// (`stream.spec_relay`); the route needs a `stream_bytes` allowance.
-pub fn serve(req: http.Request, objects: object.Opener, take access: Access, limits: Limits) ->
-    Result[http.Outcome, http.HandlerError] waits {
-    let Granted(take key) = take access else {
-        return http.empty_reply(403, false)
-    }
-    let deadline = order.min(http.handler_deadline(req), object.opener_deadline_ms(objects,
-        limits.open_ms))
-    let mut want = wanted(req)
-    loop {
-        match object.open(objects, key, want, deadline) {
-            Ok(Ready(part, take upstream)) => {
-                if want == Whole || current(req, part.etag) {
-                    return relay(req, part, take upstream, limits)
-                }
-            },
-            Ok(Unsatisfiable) => {
-                if want == Whole {
-                    return http.empty_reply(502, false)
-                }
-                let meta = match object.stat(objects, key, deadline) {
-                    Ok(meta) => meta,
-                    Error(e) => return http.empty_reply(failure(e), false),
-                }
-                if current(req, meta.etag) {
-                    let mut reply = http.response(416, list.new(), false)?
-                    http.header(mut reply, b"content-range", content_range(meta.size, None))?
-                    return Ok(Reply(take reply))
-                }
-            },
-            Error(e) => return http.empty_reply(failure(e), false),
-        }
-        // If-Range named another version: the condition is false and the
-        // whole object is served (RFC 9110 §13.1.5).
-        want = Whole
-    }
 }
 
 /// Default download disposition. An optional filename is an ASCII basename
@@ -387,7 +273,7 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes, max_ranges: u64) -> O
     }
     let value = http.field(req, b"range")?
     let n = list.len(value)
-    if n <= 6 || !http1.equal_ascii(list.slice(value, 0, 6), b"bytes=") {
+    if n <= 6 || !http1.equal_ascii(list.slice(value, 0, 6), string.as_bytes("bytes=")) {
         return None
     }
     let mut spans: List[(u64, u64)] = list.new()
@@ -400,7 +286,7 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes, max_ranges: u64) -> O
                 return None
             }
             let want = range_member(value, start, i)?
-            if let Some(span) = object.range_span(want, size) {
+            if let Some(span) = range_span(want, size) {
                 list.push(mut spans, span)
             }
             start = i + 1
@@ -411,7 +297,7 @@ fn source_ranges(req: http.Request, size: u64, tag: Bytes, max_ranges: u64) -> O
         return None
     }
     let want = range_member(value, start, n)?
-    if let Some(span) = object.range_span(want, size) {
+    if let Some(span) = range_span(want, size) {
         list.push(mut spans, span)
     }
     if list.len(spans) <= 1 {

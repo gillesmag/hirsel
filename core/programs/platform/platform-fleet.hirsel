@@ -515,13 +515,13 @@ fn fleet_bucket(h: Host) -> Option[operator.BucketCoordinates] {
 }
 
 /// The Store namespace named by a signed Fleet Place number.
-pub fn fleet_place_bucket(root: std.object.Bucket, place: u64) -> std.object.Bucket {
+pub fn fleet_place_bucket(root: s3.Bucket, place: u64) -> s3.Bucket {
     let mut prefix = string.from(root.prefix)
     string.push(mut prefix, "place/")
     string.push_u64(mut prefix, place)
     string.push(mut prefix, "/")
-    std.object.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region),
-        bucket: clone(root.bucket), prefix: take prefix, style: root.style)
+    s3.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region), bucket: clone(
+        root.bucket), prefix: take prefix, style: root.style)
 }
 
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
@@ -531,9 +531,9 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
     let Some(place) = group_place(h, name)? else {
         return Ok(None)
     }
-    let bucket = fleet_place_bucket(std.object.Bucket(endpoint: clone(coords.endpoint),
-        aws_region: clone(coords.aws_region), bucket: clone(coords.name), prefix: clone(
-        coords.prefix), style: Path), place)
+    let bucket = fleet_place_bucket(s3.Bucket(endpoint: clone(coords.endpoint), aws_region: clone(
+        coords.aws_region), bucket: clone(coords.name), prefix: clone(coords.prefix), style: Path),
+        place)
     Ok(Some(launcher.Seat(endpoint: clone(bucket.endpoint), aws_region: clone(bucket.aws_region),
         bucket: clone(bucket.bucket), prefix: clone(bucket.prefix))))
 }

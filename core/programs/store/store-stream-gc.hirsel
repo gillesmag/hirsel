@@ -89,7 +89,7 @@ pub fn stream_gc_new(reg: format.StreamRegister) -> StreamGcState {
 
 // Fetches and validates `x-<k>`. A corrupt or missing XINDEX returns `Ok(None)`
 // so callers fall back to INDEX frames from `low` (§12.11.10 quarantine).
-pub fn stream_xindex_fetch(mut client: std.object.Client, dir: String, sid: types.HostStreamIdRep,
+pub fn stream_xindex_fetch(mut client: s3.Client, dir: String, sid: types.HostStreamIdRep,
     meta: format.RegIndex, deadline: u64) -> Result[Option[format.XIndex], types.Failure] waits {
     let key = manifest.disk_allocation(scoped fn() -> Result[String, types.Failure] {
         let mut name = string.with_capacity(32)
@@ -98,7 +98,7 @@ pub fn stream_xindex_fetch(mut client: std.object.Client, dir: String, sid: type
     })?
     let mut buf: Bytes = list.new()
     types.capacity(list.try_reserve(mut buf, meta.len))?
-    let (take outcome, take back) = std.object.fetch(mut client, key, take buf, deadline)
+    let (take outcome, take back) = s3.fetch(mut client, key, take buf, deadline)
     buf = take back
     match take outcome {
         Ok(_) => match manifest.stream_xindex_decode(key, buf, sid, meta) {
@@ -249,8 +249,8 @@ fn stream_gc_record_head(mut gc: StreamGcState, prefixes: Map[types.StoreKey, St
 // (§12.11.7 step 5, §12.11.8): loads `x-<k>` when valid, then scans INDEX of
 // later batches up to the terminal fence.
 fn stream_gc_rebuild(mut gc: StreamGcState, mut prefixes: Map[types.StoreKey, String],
-    mut client: std.object.Client, lane: StreamLane, old_inc: u64, term: u64, now: u64,
-    deadline: u64) -> Result[(), types.Failure] waits {
+    mut client: s3.Client, lane: StreamLane, old_inc: u64, term: u64, now: u64, deadline: u64) ->
+    Result[(), types.Failure] waits {
     let mut scan_inc = if lane.reg.low_inc == 0 {
         1u64
     } else {
@@ -439,7 +439,7 @@ fn stream_gc_checkpoint(mut s: StreamService, deadline: u64) -> Result[(), types
     let mut xname = string.with_capacity(32)
     stream_xindex_key(mut xname, next_k)
     let xkey = stream_key(s.lane.dir, xname)
-    let (take created, take back) = std.object.store_if_retry(mut s.client, xkey, Absent, take xbuf,
+    let (take created, take back) = s3.store_if_retry(mut s.client, xkey, Absent, take xbuf,
         deadline)
     xbuf = take back
     match take created {
@@ -447,7 +447,7 @@ fn stream_gc_checkpoint(mut s: StreamService, deadline: u64) -> Result[(), types
         Ok(Mismatch) => {
             let mut cmp: Bytes = list.new()
             types.capacity(list.try_reserve(mut cmp, list.len(xbuf)))?
-            let (take got, take cback) = std.object.fetch(mut s.client, xkey, take cmp, deadline)
+            let (take got, take cback) = s3.fetch(mut s.client, xkey, take cmp, deadline)
             cmp = take cback
             if let Error(_) = got {
                 return Ok(())
@@ -506,7 +506,7 @@ fn stream_gc_delete_below(mut s: StreamService, old_k: u64, next_k: u64, deadlin
         }
         format.stream_batch_key(mut name, s.gc.deleted_inc, s.gc.deleted_seq)
         let key = stream_key(s.lane.dir, name)
-        if let Error(_) = std.object.erase(mut s.client, key, deadline) {
+        if let Error(_) = s3.erase(mut s.client, key, deadline) {
             return
         }
         s.gc.deleted_seq += 1
@@ -515,7 +515,7 @@ fn stream_gc_delete_below(mut s: StreamService, old_k: u64, next_k: u64, deadlin
     if old_k > 0 && old_k < next_k {
         stream_xindex_key(mut name, old_k)
         let old_x = stream_key(s.lane.dir, name)
-        let _ = std.object.erase(mut s.client, old_x, deadline)
+        let _ = s3.erase(mut s.client, old_x, deadline)
     }
 }
 
@@ -562,7 +562,7 @@ fn stream_gc_poll_pins(mut s: StreamService, deadline: u64) -> Result[(), types.
         }
         let key = stream_key(place_prefix, "head")
         let mut scratch = replace(mut s.lane.compare, list.new())
-        let fetched = stream_at_root(mut s.client, scoped fn(mut c: std.object.Client) -> Result[(),
+        let fetched = stream_at_root(mut s.client, scoped fn(mut c: s3.Client) -> Result[(),
             types.Failure] waits {
             let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
             Ok(())

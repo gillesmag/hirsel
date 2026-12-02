@@ -357,7 +357,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
 // two head GETs.
 // The bound's source: STORE §12.10 names no follower poll interval, so the
 // interval is `at_least`'s object poll, 10 ms (store-followers.hirsel), and the
-// heal model is std.sim.bucket's: `std.sim.net` latency 0 and an empty fault
+// heal model is s3.bucket's: `std.sim.net` latency 0 and an empty fault
 // list, so a request sent after the heal is answered at the virtual instant it
 // is sent. The first wait after the heal reads the head (§12.5 "Fresh": one
 // head GET plus the entries the follower lacks). If that read raced the heal,
@@ -390,21 +390,21 @@ fn follower_heal_failed(time: Clock, healed_ns: u64, wanted: Position, law: Stri
     fail(take out)
 }
 
-fn follower_heal_mark(mut marker: std.object.Client, key: String) waits {
-    let due = std.object.deadline_after_ms(marker, BUCKET_LAW_OP_MS)
-    let (observed, _) = std.object.fetch(mut marker, key, list.new(), due)
+fn follower_heal_mark(mut marker: s3.Client, key: String) waits {
+    let due = s3.deadline_after_ms(marker, BUCKET_LAW_OP_MS)
+    let (observed, _) = s3.fetch(mut marker, key, list.new(), due)
     if let Error(NotFound) = observed {} else {
         fail("VP2: a heal marker GET did not reach the simulator")
     }
 }
 
 // The law's marker client does not participate in follower reads.
-fn follower_heal_start(mut marker: std.object.Client, time: Clock) -> u64 waits {
+fn follower_heal_start(mut marker: s3.Client, time: Clock) -> u64 waits {
     follower_heal_mark(mut marker, "vp2-healed")
     host.mono_ns(time)
 }
 
-fn follower_heal_end(mut marker: std.object.Client, time: Clock, healed_ns: u64, wanted: Position,
+fn follower_heal_end(mut marker: s3.Client, time: Clock, healed_ns: u64, wanted: Position,
     law: String, at: Position) waits {
     if host.mono_ns(time) - healed_ns > FOLLOWER_HEAL_NS || !types.same(at.store.hi, at.store.lo,
         wanted.store.hi, wanted.store.lo) || at.branch != wanted.branch || at.version <
@@ -419,7 +419,7 @@ fn follower_snapshot_position(s: Snapshot) -> Position {
 }
 
 // Call at the heal. `wanted` names the writer's head by hand.
-fn follower_converges(mut f: Follower, mut marker: std.object.Client, time: Clock, wanted: Position,
+fn follower_converges(mut f: Follower, mut marker: s3.Client, time: Clock, wanted: Position,
     law: String) -> Snapshot waits {
     let healed_ns = follower_heal_start(mut marker, time)
     let observed = at_least(mut f, wanted, clock.deadline_after_ms(healed_ns, BUCKET_LAW_OP_MS))
@@ -435,7 +435,7 @@ fn follower_converges(mut f: Follower, mut marker: std.object.Client, time: Cloc
 }
 
 // Head GETs the sim decided between the two marker GETs.
-fn follower_heal_reads(report: std.sim.s3.Report, law: String) {
+fn follower_heal_reads(report: s3.sim.Report, law: String) {
     let mut inside = false
     let mut closed = false
     let mut reads = 0u64

@@ -29,8 +29,7 @@ fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: Strin
 }
 
 fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
-    mut src: std.object.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(),
-    Exit] waits {
+    mut src: s3.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(), Exit] waits {
     if verb == "preview-select" {
         let target = selector(argv)?
         let selection = match target {
@@ -77,7 +76,7 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
             Error(e) => return archive_failure(err, e),
         }
         let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-        let reader = std.object.opener(src)
+        let reader = s3.opener(src)
         let receipt = match store.mount_preview_directory(tasks, reader, hold, point, work,
             attempt_arg(argv, 7)?, c, r, options, ARCHIVE_OP_MS) {
             Ok(take mounted) => take mounted,
@@ -97,7 +96,7 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
     } else if verb != "preview-status" {
         return Error(usage())
     }
-    match store.preview_until(std.object.opener(src), hold, ARCHIVE_OP_MS) {
+    match store.preview_until(s3.opener(src), hold, ARCHIVE_OP_MS) {
         Ok(until) => preview_result(out, hold, until, "held"),
         Error(PreviewExpired) if verb == "preview-status" => preview_result(out, hold, 0,
             "released"),
@@ -106,9 +105,9 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
 }
 
 fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
-    mut src: std.object.Client, parent: store.StoreId, take destination: std.object.Client,
-    level: String, names: store.RestoreNamespaces, target: store.RestoreTarget, argv: Args) ->
-    Result[(), Exit] waits {
+    mut src: s3.Client, parent: store.StoreId, take destination: s3.Client, level: String,
+    names: store.RestoreNamespaces, target: store.RestoreTarget, argv: Args) -> Result[(),
+    Exit] waits {
     let BranchBoundary(branch, token) = target else {
         return Error(usage())
     }
@@ -131,7 +130,7 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
         Error(Store(e)) => return archive_failure(err, e),
         Error(e) => return refused(err, deploy_refusal(e)),
     }
-    let mut opts = store.writer_opening(Bucket(std.object.LaneConfig(requested_lanes: 2,
+    let mut opts = store.writer_opening(Bucket(s3.LaneConfig(requested_lanes: 2,
         lane_bytes: 83886080)), 2147483648u64, store.default_settings())
     let initial = match store.head_view(mut dst, Some(child), ARCHIVE_OP_MS) {
         Ok(take current) => take current,
@@ -147,8 +146,8 @@ fn preview_bucket(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err
     opts.expect = Some(child)
     opts.claim_auth = Some(store.ClaimAuth(expect: Some(clone(initial.claim)), attempt: take permit,
         class: Permit))
-    let db = match store.open_preview_bucket(tasks, take dst, level, std.object.opener(src), c, r,
-        opts, ARCHIVE_OP_MS) {
+    let db = match store.open_preview_bucket(tasks, take dst, level, s3.opener(src), c, r, opts,
+        ARCHIVE_OP_MS) {
         Ok(take db) => take db,
         Error(e) => return archive_failure(err, e),
     }

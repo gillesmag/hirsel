@@ -1,4 +1,4 @@
-pub type Kind: send = Memory | Directory | Bucket(std.object.LaneConfig)
+pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig)
 
 type OpenPlan: send {
     pager_queue: u64,
@@ -395,7 +395,7 @@ pub fn unbound_place_grant(kind: Kind, share: u64, head_room: u64, settings: Set
     let available = order.min(share, head_room)
     if let Bucket(lanes) = kind {
         let (store_share, head_bytes) = if let Some(weak) = sim {
-            let Some(transport) = std.object.lane_reservation(lanes) else {
+            let Some(transport) = s3.lane_reservation(lanes) else {
                 return Error(Capacity(requested: 18446744073709551615u64, available: share))
             }
             let Some(writer_room) = int.checked_sub(share, transport) else {
@@ -432,7 +432,7 @@ pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortag
             add_size(mut parts, "follower_starter", starter)
             shortage(share, take parts)
         }
-        let transport = option.unwrap(std.object.lane_reservation(lanes))
+        let transport = option.unwrap(s3.lane_reservation(lanes))
         let capture = follower_from_options(kind, clone(options), writer_bytes(writer) - transport -
             option.unwrap(directory_envelope(options.resident_limit,
             options.head_directory_bytes)))?
@@ -722,7 +722,7 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
     let mut cut_parts = writer_parts()
     let mut recovery = 2 * format.REPLAY_CHUNK_CHARGE + frame
     if let Bucket(config) = kind {
-        let lanes = std.object.lane_reservation(config)
+        let lanes = s3.lane_reservation(config)
         valid = valid && lanes != None
         writer_add(mut parts, "client_lanes", history.size_or(lanes, unbounded))
         let group_room = order.min(group, 4294967295u64)
@@ -842,7 +842,7 @@ fn follower_plan_funded(kind: Kind, o: OpenPlan) -> Result[FollowerPlan, Shortag
     }
     let (take sized_options, writer) = writer_reservation(kind, 18446744073709551615u64, effective)?
     let transport = if let Bucket(lanes) = kind {
-        option.unwrap(std.object.lane_reservation(lanes))
+        option.unwrap(s3.lane_reservation(lanes))
     } else {
         0u64
     }

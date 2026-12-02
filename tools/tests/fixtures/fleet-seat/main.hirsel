@@ -6,7 +6,7 @@ fn schema(mut declaration: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-fn remote_refusal(error: std.object.Error) -> String {
+fn remote_refusal(error: s3.Error) -> String {
     match error {
         Fatal(Status(code, _)) => "bucket refused with HTTP \(code:d)",
         Fatal(Malformed) => "malformed bucket response",
@@ -49,11 +49,11 @@ fn serve_with(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, pr
         runner.Ended, runner.MainError] waits {
         let selection = runner.launch_selection(a) ?=> Usage
         assert(list.len(runner.secret_rights()) == 0u64)
-        let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+        let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
         let backing = if word == Some("wrong-backing") {
             let key = result.unwrap(secret.seal(clone(string.as_bytes(
                 "application-owned fixture key")), "kdf"))
-            let other = std.object.Bucket(endpoint: "http://127.0.0.1:1", aws_region: "us-east-1",
+            let other = s3.Bucket(endpoint: "http://127.0.0.1:1", aws_region: "us-east-1",
                 bucket: "other", prefix: "application/", style: Path)
             runner.bucket_backing(runner.BucketBacking(net: n, place: take other,
                 credentials: std.cred.from_secret("application", take key, ""), lanes: lanes,
@@ -62,13 +62,12 @@ fn serve_with(n: Net, proof: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, pr
             runner.seat(runner.SeatTuning(lanes: lanes, level: "bucket", op_ms: 5000, cache: None))
         }
         let config: runner.PlaceSetup[(), (), ()] = runner.PlaceSetup(startup: None,
-            backing: take backing, sizes: store.default_settings(),
-            selection: take selection, place: code.describe(place), n_place: 1048576,
-            schema: code.describe(schema), session: runner.wire_defaults(65536,
-            std.http_origin.native_origin()), max_sessions: 4, proxies: list.new(),
-            publisher_bytes: Some(67108864), listen: Network(std.net.localhost(0u16)), net: n,
-            tasks, clock: c, random: r, telemetry, stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
-            triggers: None, idle: None, http: None, members: None)
+            backing: take backing, sizes: store.default_settings(), selection: take selection,
+            place: code.describe(place), n_place: 1048576, schema: code.describe(schema),
+            session: runner.wire_defaults(65536, std.http_origin.native_origin()), max_sessions: 4,
+            proxies: list.new(), publisher_bytes: Some(67108864), listen: Network(std.net.localhost(
+            0u16)), net: n, tasks, clock: c, random: r, telemetry, stop: runner.Stop(lag_ms: 0,
+            grace_ms: 5000), triggers: None, idle: None, http: None, members: None)
         if let Some(text) = word {
             if let Ok(at) = std.net.parse_addr(text) {
                 let Error(Denied) = host.connect(n, at, At(c, host.mono_ns(c) +

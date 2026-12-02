@@ -75,8 +75,8 @@ fn preview_record(mut acc: PreviewAcc, kind: ReclaimKind, take key: String, size
 }
 
 fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession,
-    pass: object_writer.ReclaimPass, cursor: manifest.SweepCursor, mut members: List[
-    std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
+    pass: object_writer.ReclaimPass, cursor: manifest.SweepCursor, mut members: List[s3.Entry],
+    mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
     let after = if cursor.position == 0 {
         string.new()
     } else {
@@ -88,7 +88,7 @@ fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession,
     failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
     for member in members {
         let mut name = string.new()
-        std.object.push_key(mut name, member.key)
+        s3.push_key(mut name, member.key)
         let Some(parsed_name) = object_writer.history_parse_name(name) else {
             return Error(failure_from_rep(format.disk_fault(name, 0, Malformed)))
         }
@@ -103,8 +103,8 @@ fn preview_sweep_entries(mut lane: object_writer.ObjectJournalSession,
 }
 
 fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
-    pass: object_writer.ReclaimPass, lead: String, take start: String, mut members: List[
-    std.object.Entry], mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
+    pass: object_writer.ReclaimPass, lead: String, take start: String, mut members: List[s3.Entry],
+    mut acc: PreviewAcc, deadline: u64) -> Result[(), Error] waits {
     let mut after = take start
     let kind = reclaim_kind_for_prefix(lead)
     // Unbounded: object listing pages until the bucket reports no more.
@@ -115,7 +115,7 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
         failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
         for member in members {
             let mut name = string.new()
-            std.object.push_key(mut name, member.key)
+            s3.push_key(mut name, member.key)
             if lead == "e-" {
                 let Some(parsed_name) = object_writer.history_parse_name(name) else {
                     continue
@@ -135,7 +135,7 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
             return Ok(())
         }
         let mut following = string.new()
-        std.object.push_key(mut following, page.after)
+        s3.push_key(mut following, page.after)
         if order.compare(following, after) != Greater {
             return Error(failure_from_rep(format.disk_fault("authority", 0, Malformed)))
         }
@@ -146,10 +146,10 @@ fn preview_reclaim_prefix(mut lane: object_writer.ObjectJournalSession,
 fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession,
     pass: object_writer.ReclaimPass, mut acc: PreviewAcc, deadline: u64) -> Result[(),
     Error] waits {
-    let mut after: Option[std.object.UploadCursor] = None
+    let mut after: Option[s3.UploadCursor] = None
     // Unbounded: pending-upload pages until the bucket reports no more.
     loop forever {
-        let mut uploads: List[std.object.PendingUpload] = list.new()
+        let mut uploads: List[s3.PendingUpload] = list.new()
         let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
             deadline) {
             Ok(take marker) => take marker,
@@ -157,7 +157,7 @@ fn preview_reclaim_uploads(mut lane: object_writer.ObjectJournalSession,
         }
         failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
         for take upload in take uploads {
-            let std.object.PendingUpload(key: take name, handle: take handle) = take upload
+            let s3.PendingUpload(key: take name, handle: take handle) = take upload
             let _ = take handle
             if object_writer.history_dead_upload(pass, name) {
                 preview_record(mut acc, PendingUpload, take name, 0u64)?
@@ -189,8 +189,8 @@ fn preview_on_lane(mut lane: object_writer.ObjectJournalSession, store_id: Store
     let pass = failure_result_from_rep(object_writer.reclaim_pass_for_lane(mut lane, fixed,
         deadline, false))?
     let private_cursor = object_writer.paused_sweep(lane)
-    let mut members = disk_allocation(fn() -> Result[List[std.object.Entry], Error] {
-        Ok(list.with_capacity(int.widen(std.object.LIST_PAGE_MAX)))
+    let mut members = disk_allocation(fn() -> Result[List[s3.Entry], Error] {
+        Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
     })?
     let mut acc = PreviewAcc(items: list.new(), total_bytes: 0u64, max_items, omitted: 0u64)
     preview_sweep_entries(mut lane, pass, private_cursor, mut members, mut acc, deadline)?
@@ -285,10 +285,10 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession,
         }
     }
     if uploads_wanted > 0u64 {
-        let mut after: Option[std.object.UploadCursor] = None
+        let mut after: Option[s3.UploadCursor] = None
         // Unbounded: pending-upload pages until the bucket reports no more.
         loop forever {
-            let mut uploads: List[std.object.PendingUpload] = list.new()
+            let mut uploads: List[s3.PendingUpload] = list.new()
             let page = match object_writer.list_reclaim_uploads(mut lane, after, mut uploads,
                 deadline) {
                 Ok(take marker) => take marker,
@@ -296,7 +296,7 @@ fn purge_on_lane(mut lane: object_writer.ObjectJournalSession,
             }
             failure_result_from_rep(object_writer.probe_paused_writer(mut lane, deadline))?
             for take upload in take uploads {
-                let std.object.PendingUpload(key: take name, handle: take handle) = take upload
+                let s3.PendingUpload(key: take name, handle: take handle) = take upload
                 let left = match map.get(planned_uploads, name) {
                     Some(n) => n + 0u64,
                     None => 0u64,

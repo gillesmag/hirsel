@@ -376,7 +376,7 @@ cancels that producer and closes upstream. Only a whole upstream body earns a te
 chunk. A short body, upstream error or read timeout closes downstream as an incomplete
 message (RFC 9112 §8).
 
-**Stored objects.** `http_object.serve` accepts the route's access decision. `Denied` gives
+**Stored objects.** `s3.serve.serve` in the [`hirsel.ai/s3`](https://github.com/hirsel-lang/s3) package accepts the route's access decision. `Denied` gives
 403 before any store request. Only `Granted(key)` carries a key. A GET with exactly one
 `Range` may select one byte range (RFC 9110 §14.1.2). Unit names ignore ASCII case,
 surrounding blanks are allowed and positions saturate at the largest u64. Ignore malformed,

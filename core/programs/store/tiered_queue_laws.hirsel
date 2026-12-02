@@ -211,7 +211,7 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 // One Bucket Place under `prefix`: Tiered rows are read Cold and cut, then
 // every row is deleted and the Place cuts until reclaim has run. Returns the
 // pack keys the hint named after the read, none when hints are off.
-fn drain_bucket_place(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks, prefix: String,
+fn drain_bucket_place(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks, prefix: String,
     budget: u64) -> Result[List[String], Error] waits {
     let row_count = 400u64
     let mut db = k7_open_at(model, tasks, r, disk_test_directory(d), budget, true, prefix)?
@@ -239,8 +239,8 @@ fn drain_bucket_place(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Ta
     if budget != 0 {
         let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002,
             prefix, 1)?
-        let (_, take body) = std.object.fetch(mut probe, "warm", list.with_capacity(
-            pager.WARM_HINT_BYTES), std.object.deadline_after_ms(probe, DF_OP_MS))
+        let (_, take body) = s3.fetch(mut probe, "warm", list.with_capacity(pager.WARM_HINT_BYTES),
+            s3.deadline_after_ms(probe, DF_OP_MS))
         let Some(named) = pager.tiered_warm_decode(body) else {
             fail("bucket drain: the holder stored no warm hint")
         }
@@ -268,7 +268,7 @@ fn drain_bucket_place(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Ta
     Ok(take hinted)
 }
 
-fn drain_bucket_packs(report: std.sim.s3.Report, prefix: String) -> List[u64] {
+fn drain_bucket_packs(report: s3.sim.Report, prefix: String) -> List[u64] {
     let mut sizes: List[u64] = list.new()
     for (key, object) in report.objects {
         if string.starts_with(key, "\(prefix)p-") {
@@ -289,7 +289,7 @@ fn test_bucket_drain_with_warm_hint(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let model = df_complete_expired_sim(tasks, c, 7121)
     let with_hint = drain_bucket_place(d, model, r, tasks, "dw/", 8388608)
     let without = drain_bucket_place(d, model, r, tasks, "dn/", 0)
-    let report = std.sim.bucket.finish(take model)
+    let report = s3.bucket.finish(take model)
     let hinted = with_hint?
     let _ = without?
     if list.len(hinted) == 0 {

@@ -14,7 +14,7 @@ fn test_restore_parallel_corrupted_last(d: Dir, c: Clock, r: Random, tasks: Task
 
 const RESTORE_LAW_PREFIX: String = "parallel-restore/"
 
-fn restore_parallel_fixture(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(
+fn restore_parallel_fixture(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(
     RestorePoint, OpenPlan, List[String]), Error] waits {
     let src = disk_test_directory(d)
     let opts = l96_tiered_options(182375272, 65536, 500)?
@@ -30,7 +30,7 @@ fn restore_parallel_fixture(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     durable(mut db, bound_archive)?
     close(take db)?
     let mut sink = arch_law_sink_client(sim, tasks, 34810, RESTORE_LAW_PREFIX)?
-    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, store_key_to_rep(parent),
         42, false, mut sink, due))?
     let RestorePresent(point) = plan_archive_restore(mut sink, parent, Latest, DF_OP_MS)? else {
@@ -63,15 +63,15 @@ fn restore_parallel_fixture(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     Ok((point, opts, take keys))
 }
 
-fn restore_parallel_seed(take original: std.sim.s3.Report, mut writer: std.object.Client,
-    bad: String) -> Result[(), Error] waits {
-    let due = std.object.deadline_after_ms(writer, DF_OP_MS)
+fn restore_parallel_seed(take original: s3.sim.Report, mut writer: s3.Client, bad: String) ->
+    Result[(), Error] waits {
+    let due = s3.deadline_after_ms(writer, DF_OP_MS)
     for (key, obj) in original.objects {
         let mut body: Bytes = clone(obj.data)
         if key == bad {
             body[list.len(body) - 1] ^= 1u8
         }
-        let (take answer, _) = std.object.store(mut writer, key, take body, due)
+        let (take answer, _) = s3.store(mut writer, key, take body, due)
         let _ = (take answer) ?=> Remote
     }
     Ok(())
@@ -81,11 +81,11 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
     DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 34811)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
-    let original = std.sim.bucket.finish(take setup)
+    let original = s3.bucket.finish(take setup)
     let first = keys[0u64]
     let second = keys[1u64]
     let last_pack = keys[list.len(keys) - 1]
-    let mut holds: List[std.sim.s3.Hold] = list.new()
+    let mut holds: List[s3.sim.Hold] = list.new()
     let held: String = if corrupt {
         clone(keys[list.len(keys) - 2])
     } else {
@@ -110,10 +110,10 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
             keys[2u64]), 1)))
     }
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut sim_spec = std.sim.bucket.spec(34812)
+    let mut sim_spec = s3.bucket.spec(34812)
     sim_spec.cut = Some(uncut)
     sim_spec.holds = take holds
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     {
         let mut writer = deploy_result(arch_law_sink_client(sim, tasks, 34813, ""))?
         let bad = if corrupt {
@@ -128,7 +128,7 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
         RESTORE_LAW_PREFIX, 8))?
     let restored = restore_from_archive_funded(tasks, take client, point.token.parent, dest,
         sim.time, r, opts, Boundary(point.token),[81; 16], DF_OP_MS)
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     let mut earlier_applied = false
     let mut held_applied = false
     let mut before_release: Map[String, ()] = map.new()
@@ -182,9 +182,9 @@ fn restore_parallel_law(d: Dir, c: Clock, r: Random, tasks: Tasks, corrupt: bool
     deploy_result(close(take reopened))
 }
 
-fn restore_parallel_hold(key: String, take until: std.sim.s3.Until) -> std.sim.s3.Hold {
-    std.sim.s3.Hold(method: string.from("GET"), key: clone(key), from: 1, count: 1,
-        until: take until, then: Apply)
+fn restore_parallel_hold(key: String, take until: s3.sim.Until) -> s3.sim.Hold {
+    s3.sim.Hold(method: string.from("GET"), key: clone(key), from: 1, count: 1, until: take until,
+        then: Apply)
 }
 
 fn restore_parallel_clean(dest: Dir) waits {
@@ -201,7 +201,7 @@ fn restore_parallel_clean(dest: Dir) waits {
 }
 
 type ParallelRestoreCall: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     time: Clock,
     tasks: Tasks,
     point: RestorePoint,
@@ -222,17 +222,17 @@ fn test_restore_parallel_cancelled(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 34811)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
-    let original = std.sim.bucket.finish(take setup)
+    let original = s3.bucket.finish(take setup)
     let blocked = keys[0u64]
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
     let mut hold = restore_parallel_hold(blocked, Never)
     hold.count = 0xffffffffffffffffu64
     list.push(mut holds, take hold)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut sim_spec = std.sim.bucket.spec(34812)
+    let mut sim_spec = s3.bucket.spec(34812)
     sim_spec.cut = Some(uncut)
     sim_spec.holds = take holds
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     {
         let mut writer = deploy_result(arch_law_sink_client(sim, tasks, 34813, ""))?
         deploy_result(restore_parallel_seed(take original, mut writer, ""))?
@@ -241,12 +241,12 @@ fn test_restore_parallel_cancelled(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     let job = ParallelRestoreCall(endpoint: sim.endpoint, time: sim.time, tasks, point, dest,
         random: r, opts)
     let running = task.spawn(tasks, bytes 268435456, take job, restore_parallel_call)
-    result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", blocked, 1))
+    result.unwrap(s3.sim.requested(sim.endpoint, "GET", blocked, 1))
     match task.cancel_join(take running) {
         Error(Cancelled(_)) => (),
         _ => fail("archive restore did not observe cancellation during its pack read"),
     }
     restore_parallel_clean(dest)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     Ok(())
 }

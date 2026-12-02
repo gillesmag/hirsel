@@ -18,7 +18,7 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
             Ok(take r) => take r,
             Error(_) => return Ok(()),
         }
-        let deadline = std.object.deadline_after_ms(s.client, s.op_ms)
+        let deadline = s3.deadline_after_ms(s.client, s.op_ms)
         match take report {
             ReportSettled(slot_u32, store, epoch, settle_id, was_applied, _, new_from_seq, _) => {
                 let slot: u64 = int.widen(slot_u32)
@@ -446,7 +446,7 @@ fn stream_orphan_head_poll(mut s: StreamService, store: types.StoreKey, epoch: u
     }
     let key = stream_key(place_prefix, "head")
     let mut scratch = replace(mut s.lane.compare, list.new())
-    let fetched = stream_at_root(mut s.client, scoped fn(mut c: std.object.Client) -> Result[(),
+    let fetched = stream_at_root(mut s.client, scoped fn(mut c: s3.Client) -> Result[(),
         types.Failure] waits {
         let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
         Ok(())
@@ -574,7 +574,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
         }
     }
     if need_reg {
-        let deadline = std.object.deadline_after_ms(s.client, s.op_ms)
+        let deadline = s3.deadline_after_ms(s.client, s.op_ms)
         match stream_reg_read(mut s.lane, mut s.client, deadline) {
             Ok(()) => {
                 s.last_reg_ns = host.mono_ns(s.clock)

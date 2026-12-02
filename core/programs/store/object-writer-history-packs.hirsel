@@ -1,6 +1,6 @@
-fn history_check_list_pack(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64,
-    next_stamp: u64, offsets: List[u64]) -> Result[pages.PagePack, types.Failure] waits {
+fn history_check_list_pack(mut client: s3.Client, locator: history.HistoryLocator, deadline: u64,
+    mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64, next_stamp: u64,
+    offsets: List[u64]) -> Result[pages.PagePack, types.Failure] waits {
     let item: pages.HistoryRef = clone(option.unwrap(map.get(history.locator_rows(locator), seq)))
     let path = history.history_read_key("p-", item)?
     let mut stream = history.history_pack_stream(item)?
@@ -35,10 +35,9 @@ fn history_check_list_pack(mut client: std.object.Client, locator: history.Histo
     history.history_scan_list_pack(mut client, deadline, path, mut stream, id, next_stamp, offsets)
 }
 
-pub fn history_load_data_pack(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64,
-    pack: pages.PagePack, next_stamp: u64) -> Result[(String, manifest.LoadedPack),
-    types.Failure] waits {
+pub fn history_load_data_pack(mut client: s3.Client, locator: history.HistoryLocator, deadline: u64,
+    mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64, pack: pages.PagePack,
+    next_stamp: u64) -> Result[(String, manifest.LoadedPack), types.Failure] waits {
     let item: pages.HistoryRef = clone(option.unwrap(map.get(history.locator_rows(locator), seq)))
     let name = history.history_read_key("p-", item)?
     let frame_room = if pack.class == 0 {
@@ -69,7 +68,7 @@ pub fn history_load_data_pack(mut client: std.object.Client, locator: history.Hi
     Ok((take name, manifest.LoadedPack(class: pack.class, payloads: take payloads, raw: take raw)))
 }
 
-pub fn history_validate_manifest(mut client: std.object.Client, locator: history.HistoryLocator,
+pub fn history_validate_manifest(mut client: s3.Client, locator: history.HistoryLocator,
     deadline: u64, id: types.StoreKey, file: String, take page_record: manifest.PageManifest,
     cache: Option[pager.ObjectsCache]) -> Result[manifest.ValidatedPageManifest,
     types.Failure] waits {
@@ -77,7 +76,7 @@ pub fn history_validate_manifest(mut client: std.object.Client, locator: history
         true, cache)
 }
 
-pub fn validate_bucket_graph(mut client: std.object.Client, locator: history.HistoryLocator,
+pub fn validate_bucket_graph(mut client: s3.Client, locator: history.HistoryLocator,
     budget: history.RequestBudget, id: types.StoreKey, file: String,
     take page_record: manifest.PageManifest, allow_tiered: bool, cache: Option[
     pager.ObjectsCache]) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
@@ -88,7 +87,7 @@ pub fn validate_bucket_graph(mut client: std.object.Client, locator: history.His
 // A Place step bounds the whole walk by one deadline (`StepUntil`); a
 // restore or Preview mount grows with the archive and gives every list page
 // and pack read its own `op_ms` (`EachRequest`).
-pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.HistoryLocator,
+pub fn validate_bucket_preview(mut client: s3.Client, locator: history.HistoryLocator,
     budget: history.RequestBudget, id: types.StoreKey, file: String,
     take page_record: manifest.PageManifest, allow_tiered: bool, cache: Option[pager.ObjectsCache],
     preview: Option[View[pager.PreviewRead]]) -> Result[manifest.ValidatedPageManifest,
@@ -98,15 +97,14 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
     let mut lists = manifest.empty_listed_pages(allow_tiered, take blank)
     let mut final_item: Option[u64] = None
     manifest.read_page_list(mut client, id, page_record, page_record.pack_root, None, PackList,
-        mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
-        store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
-        types.Failure] waits {
+        mut final_item, mut lists, scoped fn(mut reader_client: s3.Client, store_id: types.StoreKey,
+        ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image), types.Failure] waits {
         let due = history.request_deadline(reader_client, budget)
         history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.deferred_frees, None,
-        DeferredList, mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
+        DeferredList, mut final_item, mut lists, scoped fn(mut reader_client: s3.Client,
         store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
         let due = history.request_deadline(reader_client, budget)
@@ -114,9 +112,8 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.lineage, None, LineageList,
-        mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
-        store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
-        types.Failure] waits {
+        mut final_item, mut lists, scoped fn(mut reader_client: s3.Client, store_id: types.StoreKey,
+        ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image), types.Failure] waits {
         let due = history.request_deadline(reader_client, budget)
         history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
     })?
@@ -273,7 +270,7 @@ pub fn check_paused_checkpoint(mut lane: ObjectJournalSession) -> Result[(), typ
     teardown_validate_bucket_checkpoint(mut lane.client, head, deadline)
 }
 
-pub fn teardown_validate_bucket_checkpoint(mut client: std.object.Client, head: history.HistoryHead,
+pub fn teardown_validate_bucket_checkpoint(mut client: s3.Client, head: history.HistoryHead,
     deadline: u64) -> Result[(), types.Failure] waits {
     if head.checkpoint.seq == 0 {
         return Ok(())

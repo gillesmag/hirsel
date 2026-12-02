@@ -1,5 +1,5 @@
-fn report_law_service(take client: std.object.Client, c: Clock, tasks: Tasks) -> Result[(
-    StreamService, Client[SlotReport]), types.Failure] {
+fn report_law_service(take client: s3.Client, c: Clock, tasks: Tasks) -> Result[(StreamService,
+    Client[SlotReport]), types.Failure] {
     let holder = types.StoreKey(hi: 3134, lo: 3)
     let sid = types.HostStreamIdRep(hi: 3134, lo: 0)
     let lane = stream_lane(sid, 1, 8, holder)?
@@ -33,8 +33,8 @@ fn report_law_attach(mut service: StreamService, store: types.StoreKey, unsent: 
     Ok((take data_client, take answer_inbox))
 }
 
-pub fn stream_reap_pending_settle(take client: std.object.Client, c: Clock, tasks: Tasks) -> Result[
-    (), types.Failure] {
+pub fn stream_reap_pending_settle(take client: s3.Client, c: Clock, tasks: Tasks) -> Result[(),
+    types.Failure] {
     let store = types.StoreKey(hi: 3134, lo: 3)
     let (take state, _) = report_law_service(take client, c, tasks)?
     let mut service = take state
@@ -51,25 +51,24 @@ pub fn stream_reap_pending_settle(take client: std.object.Client, c: Clock, task
     Ok(())
 }
 
-fn report_law_open(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, r: Random,
-    prefix: String) -> Result[std.object.Client, types.Failure] waits {
+fn report_law_open(endpoint: s3.sim.Endpoint, c: Clock, tasks: Tasks, r: Random, prefix: String) ->
+    Result[s3.Client, types.Failure] waits {
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")), "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
-    let bucket = std.object.Bucket(endpoint: string.from("http://s3.test:8080"),
-        aws_region: string.from("us-east-1"), bucket: string.from("bucket"), prefix: string.from(
-        prefix), style: Virtual)
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let bucket = s3.Bucket(endpoint: string.from("http://s3.test:8080"), aws_region: string.from(
+        "us-east-1"), bucket: string.from("bucket"), prefix: string.from(prefix), style: Virtual)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 2000)
-    Ok(std.object.start_simulated(endpoint, tasks, take bucket, take credentials, c, r, lanes,
+    Ok(s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, r, lanes,
         deadline) ?=> |problem| Remote(problem))
 }
 
-fn report_law_client(c: Clock, tasks: Tasks, r: Random) -> Result[(std.object.Client, Task[
-    std.sim.s3.Report]), types.Failure] waits {
-    let mut spec = std.sim.bucket.spec(3134)
+fn report_law_client(c: Clock, tasks: Tasks, r: Random) -> Result[(s3.Client, Task[s3.sim.Report]),
+    types.Failure] waits {
+    let mut spec = s3.bucket.spec(3134)
     spec.server_bytes = 4194304
-    let (endpoint, take server) = std.sim.bucket.serve(tasks, c, take spec)
+    let (endpoint, take server) = s3.bucket.serve(tasks, c, take spec)
     let client = report_law_open(endpoint, c, tasks, r, "")?
     Ok((take client, take server))
 }
@@ -147,13 +146,13 @@ const HOLD_LAW_TOKEN: types.StoreKey = types.StoreKey(hi: 3134, lo: 8)
 type HoldCancelPoint: key + send = ReadingHead | WaitingToIssue | HIssued
 
 type HoldLawChild: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     c: Clock,
     tasks: Tasks,
     r: Random,
     ready: Sender[Result[(), types.Failure]],
     point: HoldCancelPoint,
-    tag: std.object.ETag
+    tag: s3.ETag
 }
 
 fn hold_law_sid() -> types.HostStreamIdRep {
@@ -164,16 +163,16 @@ fn hold_law_dir() -> String {
     stream_key("streams/", stream_dir(hold_law_sid()))
 }
 
-fn hold_law_install(mut client: std.object.Client, rows: List[format.RegRow]) -> Result[(String,
-    std.object.ETag), types.Failure] waits {
+fn hold_law_install(mut client: s3.Client, rows: List[format.RegRow]) -> Result[(String, s3.ETag),
+    types.Failure] waits {
     let key = stream_key(hold_law_dir(), "reg")
     let mut encoded: Bytes = list.with_capacity(1048576)
     let register = format.StreamRegister(rev: 1, sid: hold_law_sid(), inc: 1,
         holder: types.StoreKey(hi: 3134, lo: 3), collecting: false, low_inc: 0, low_seq: 0,
         index: None, rows: clone(rows))
     format.stream_register_encode(mut encoded, register, 1)?
-    let due = std.object.deadline_after_ms(client, 2000)
-    let (take written, _) = std.object.store_if(mut client, key, Absent, take encoded, due)
+    let due = s3.deadline_after_ms(client, 2000)
+    let (take written, _) = s3.store_if(mut client, key, Absent, take encoded, due)
     match take written {
         Ok(Applied(meta)) => Ok((take key, meta.etag)),
         _ => fail("the register fixture did not install"),
@@ -185,10 +184,10 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
     let mut transport = report_law_open(endpoint, c, tasks, r, "p1/")?
     let mut lane = stream_lane(hold_law_sid(), 1, 8, types.StoreKey(hi: 3134, lo: 3))?
     lane.dir = hold_law_dir()
-    let deadline = std.object.deadline_after_ms(transport, 2000)
-    let place = std.object.set_prefix(mut transport, string.new())
+    let deadline = s3.deadline_after_ms(transport, 2000)
+    let place = s3.set_prefix(mut transport, string.new())
     stream_reg_read(mut lane, mut transport, deadline)?
-    let _ = std.object.set_prefix(mut transport, take place)
+    let _ = s3.set_prefix(mut transport, take place)
     let buffers = stream_tail_buffers()?
     let mut guard = match hold_begin(take transport, take lane, take buffers, HOLD_LAW_TOKEN, 1,
         1000) {
@@ -210,12 +209,12 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
         let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
         let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
         let candidate = history.prepare_register_head(mut body, head, list.new(), None)?
-        let mut blockers: List[std.object.PendingStore] = list.new()
+        let mut blockers: List[s3.PendingStore] = list.new()
         if point == WaitingToIssue {
             blockers = list.with_capacity(3)
             for _ in 0u64 .. 3 {
-                let pending = std.object.store_if_issue(mut guard.client, "block", Absent,
-                    list.new(), deadline) ?=> |(_, take problem)| Remote(take problem)
+                let pending = s3.store_if_issue(mut guard.client, "block", Absent, list.new(),
+                    deadline) ?=> |(_, take problem)| Remote(take problem)
                 list.push(mut blockers, take pending)
             }
         }
@@ -256,24 +255,24 @@ fn bucket_stream_cancelled_full_lane_abandons_hold(c: Clock, tasks: Tasks, r: Ra
 
 fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancelPoint) -> Result[(),
     types.Failure] waits {
-    let (method, key_held, request, then): (String, String, u64, std.sim.s3.Then) = match point {
+    let (method, key_held, request, then): (String, String, u64, s3.sim.Then) = match point {
         ReadingHead => (string.from("GET"), string.from("p1/head"), 1u64, Apply),
         WaitingToIssue => (string.from("PUT"), string.from("p1/block"), 1u64, Apply),
         HIssued => (string.from("PUT"), string.from("p1/head"), 2u64, Drop),
     }
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: string.from(method), key: string.from(key_held),
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(mut holds, s3.sim.Hold(method: string.from(method), key: string.from(key_held),
         from: request, count: 1, until: Requested("GET", "release", 1), then))
-    let mut sim_spec = std.sim.bucket.spec(3134)
+    let mut sim_spec = s3.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
+    let sim = s3.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
     let (take key, _) = hold_law_install(mut observer, list.new())?
-    let deadline = std.object.deadline_after_ms(observer, 2000)
-    let (take written, _) = std.object.store_if(mut observer, "p1/head", Absent, string.into_bytes(
+    let deadline = s3.deadline_after_ms(observer, 2000)
+    let (take written, _) = s3.store_if(mut observer, "p1/head", Absent, string.into_bytes(
         string.from("place head")), deadline)
     let Ok(Applied(meta)) = written else {
         fail("the place-head fixture did not install")
@@ -283,10 +282,10 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
     let data = HoldLawChild(endpoint, c, tasks, r, ready: take ready, point, tag: meta.etag)
     let mut running = task.spawn(tasks, bytes 16777216, take data, hold_law_start)
     result.unwrap(channel.receive(started))?
-    result.unwrap(std.sim.s3.requested(endpoint, method, key_held, request))
+    result.unwrap(s3.sim.requested(endpoint, method, key_held, request))
     task.cancel(mut running)
-    let due = std.object.deadline_after_ms(observer, 2000)
-    let (take marker, _) = std.object.fetch(mut observer, "release", list.new(), due)
+    let due = s3.deadline_after_ms(observer, 2000)
+    let (take marker, _) = s3.fetch(mut observer, "release", list.new(), due)
     if let Error(NotFound) = marker {} else {
         fail("the release marker unexpectedly existed")
     }
@@ -299,8 +298,7 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
         }
     }
     let mut rows: List[format.RegRow] = list.new()
-    let (take read, take buffer) = std.object.fetch(mut observer, key, list.with_capacity(1024),
-        due)
+    let (take read, take buffer) = s3.fetch(mut observer, key, list.with_capacity(1024), due)
     let _ = read ?=> |problem| Remote(problem)
     let reg = manifest.stream_register_decode_reuse(buffer, hold_law_sid(), 0, mut rows)?
     if list.len(reg.rows) != 1 || reg.rows[0u64].token != HOLD_LAW_TOKEN ||
@@ -308,7 +306,7 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
         fail("cancellation disposed of the wrong register token")
     }
     let _ = take observer
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     if point != HIssued {
         let mut attempted = 0u64
         for request_seen in report.requests {
@@ -323,8 +321,8 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
     Ok(())
 }
 
-fn hold_law_arm(take client: std.object.Client, take lane: StreamLane, take buffers: TailBuffers) ->
-    Result[HoldGuard, types.Failure] {
+fn hold_law_arm(take client: s3.Client, take lane: StreamLane, take buffers: TailBuffers) -> Result[
+    HoldGuard, types.Failure] {
     match hold_begin(take client, take lane, take buffers, HOLD_LAW_TOKEN, 1, 2000) {
         Ok(take guard) => Ok(take guard),
         Error((_, _, _, take problem)) => Error(take problem),
@@ -334,8 +332,8 @@ fn hold_law_arm(take client: std.object.Client, take lane: StreamLane, take buff
 @test
 fn bucket_stream_hold_cleanup_admission(c: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    if 2 * STREAM_REG_ATTEMPTS * std.object.ISOLATED_REPLY_BYTES + format.round8(
-        format.BINDING_BYTES) + 8 != 19392 {
+    if 2 * STREAM_REG_ATTEMPTS * s3.ISOLATED_REPLY_BYTES + format.round8(format.BINDING_BYTES) +
+        8 != 19392 {
         fail("the HoldGuard grant no longer covers its request types")
     }
     let (take client, take server) = report_law_client(c, tasks, r)?
@@ -347,8 +345,8 @@ fn bucket_stream_hold_cleanup_admission(c: Clock, tasks: Tasks, r: Random) -> Re
     let Error((take returned, _, _, Full(Allocation(_)))) = take attempted else {
         fail("hold admission succeeded without room for register cleanup")
     }
-    let request_monitor = std.object.request_monitor(returned)
-    let counts = std.object.request_counts(request_monitor, ObjectRequest(S3PutIf))
+    let request_monitor = s3.request_monitor(returned)
+    let counts = s3.request_counts(request_monitor, ObjectRequest(S3PutIf))
     if counts.attempts != 0 {
         fail("hold admission issued a PUT before reserving cleanup")
     }
@@ -359,9 +357,9 @@ fn bucket_stream_hold_cleanup_admission(c: Clock, tasks: Tasks, r: Random) -> Re
 @test
 fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    let mut sim_spec = std.sim.bucket.spec(3134)
+    let mut sim_spec = s3.bucket.spec(3134)
     sim_spec.server_bytes = 4194304
-    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
+    let sim = s3.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
@@ -371,7 +369,7 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     let (take key, _) = hold_law_install(mut observer, rows)?
     let mut lane = stream_lane(hold_law_sid(), 1, 1, types.StoreKey(hi: 3134, lo: 3))?
     lane.dir = hold_law_dir()
-    let due = std.object.deadline_after_ms(observer, 2000)
+    let due = s3.deadline_after_ms(observer, 2000)
     stream_reg_read(mut lane, mut observer, due)?
     let guard = hold_law_arm(take observer, take lane, stream_tail_buffers()?)?
     let mut claimant = take guard
@@ -383,7 +381,7 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     }
     let (take returned, _, _) = hold_release(take claimant, ReleaseRefused)
     let _ = take returned
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     for request in report.requests {
         if request.method == "PUT" && request.key != key {
             fail("a full register let the claimant attempt TERM or H")
@@ -404,26 +402,26 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
     types.Failure] waits {
     let dir = hold_law_dir()
     let key = stream_key(dir, "reg")
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(2)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(2)
     // The Hold applies but its reply drops immediately. The following register
     // reads wait past the claim deadline, but inside the cleanup deadline.
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
+    list.push(mut holds, s3.sim.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
         until: At(1000000), then: ApplyLoseReply))
-    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: string.from(key), from: 2, count: 8,
+    list.push(mut holds, s3.sim.Hold(method: "GET", key: string.from(key), from: 2, count: 8,
         until: At(2500000000), then: Apply))
-    let mut sim_spec = std.sim.bucket.spec(3134)
+    let mut sim_spec = s3.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
+    let sim = s3.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut initial = report_law_open(endpoint, c, tasks, r, "")?
     let _ = hold_law_install(mut initial, list.new())?
     let mut lane = stream_lane(hold_law_sid(), 1, 8, types.StoreKey(hi: 3134, lo: 3))?
     lane.dir = take dir
-    let deadline = std.object.deadline_after_ms(initial, 2000)
+    let deadline = s3.deadline_after_ms(initial, 2000)
     stream_reg_read(mut lane, mut initial, deadline)?
-    let _ = std.object.set_prefix(mut initial, string.from("p1/"))
+    let _ = s3.set_prefix(mut initial, string.from("p1/"))
     let created: Result[ClaimMachine[()], (Capacity, ClaimPhase[()])] = ClaimMachine(phase: Init)
     let mut machine = result.unwrap(take created)
     let Error((take fresh, _, _, ClaimFailed(_))) = claim_acquire(mut machine, take initial,
@@ -432,7 +430,7 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
         fail("the ambiguous Hold escaped into the claim path")
     }
     let _ = take fresh
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }
@@ -449,22 +447,22 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
     types.Failure] waits {
     let dir = hold_law_dir()
     let key = stream_key(dir, "reg")
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(mut holds, s3.sim.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
         until: Requested("GET", "late-hold", 1), then: Apply))
-    let mut sim_spec = std.sim.bucket.spec(3134)
+    let mut sim_spec = s3.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
+    let sim = s3.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut witness = report_law_open(endpoint, c, tasks, r, "")?
     let (_, tag) = hold_law_install(mut witness, list.new())?
-    let deadline = std.object.deadline_after_ms(witness, 2000)
+    let deadline = s3.deadline_after_ms(witness, 2000)
     let mut lane = stream_lane(hold_law_sid(), 1, 8, types.StoreKey(hi: 3134, lo: 3))?
     lane.dir = take dir
     stream_reg_read(mut lane, mut witness, deadline)?
-    let _ = std.object.set_prefix(mut witness, string.from("p1/"))
+    let _ = s3.set_prefix(mut witness, string.from("p1/"))
     let mut dispatched = report_law_open(endpoint, c, tasks, r, "")?
     let mut pending_body: Bytes = list.with_capacity(HOLD_REGISTER_ROOM)
     let mut delayed: format.StreamRegister = clone(lane.reg)
@@ -472,28 +470,28 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
     list.push(mut delayed.rows, format.RegRow(store: HOLD_LAW_TOKEN, epoch: 1,
         token: HOLD_LAW_TOKEN, rev_hold: 2, abandoned: false))
     format.stream_register_encode(mut pending_body, delayed, 1)?
-    let pending = std.object.store_if_issue(mut dispatched, key, Match(tag), take pending_body,
+    let pending = s3.store_if_issue(mut dispatched, key, Match(tag), take pending_body,
         deadline) ?=> |(_, take problem)| Remote(take problem)
-    result.unwrap(std.sim.s3.requested(endpoint, "PUT", key, 2))
+    result.unwrap(s3.sim.requested(endpoint, "PUT", key, 2))
     let guard = hold_law_arm(take witness, take lane, stream_tail_buffers()?)?
     let mut claimant = take guard
-    let short = std.object.deadline_after_ms(claimant.client, 100)
+    let short = s3.deadline_after_ms(claimant.client, 100)
     if let Unknown(_) = hold_resolve(mut claimant, Unknown(Undecided), short) {} else {
         fail("the pending Hold was treated as resolved at the same incarnation")
     }
     let (take returned, _, _, _) = hold_abandon(take claimant)
     let mut release = take returned
-    let _ = std.object.set_prefix(mut release, string.new())
-    let (take marker, _) = std.object.fetch(mut release, "late-hold", list.new(), deadline)
+    let _ = s3.set_prefix(mut release, string.new())
+    let (take marker, _) = s3.fetch(mut release, "late-hold", list.new(), deadline)
     if let Error(NotFound) = marker {} else {
         fail("the release marker unexpectedly existed")
     }
-    let (take written, _) = std.object.store_if_finish(mut dispatched, take pending)
+    let (take written, _) = s3.store_if_finish(mut dispatched, take pending)
     if let Ok(Applied(_)) = written {} else {
         fail("the delayed Hold did not apply")
     }
     let _ = (take dispatched, take release)
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }

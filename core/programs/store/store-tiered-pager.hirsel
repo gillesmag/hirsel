@@ -1,12 +1,12 @@
 pub type TieredPagerSource: send =
     PagerDirectory(Dir)
-    | PagerBucket(std.object.Opener, u64, Option[ObjectsCache])
+    | PagerBucket(s3.Opener, u64, Option[ObjectsCache])
     | PreviewDirectory(Dir, PreviewRead)
-    | PreviewBucket(std.object.Opener, u64, Option[ObjectsCache], PreviewRead)
+    | PreviewBucket(s3.Opener, u64, Option[ObjectsCache], PreviewRead)
 
 pub type TieredPagerInput =
     PagerLocal(Dir, Option[PreviewRead])
-    | PagerObjects(std.object.Opener, u64, Option[PackCacheIndex], Option[PreviewRead])
+    | PagerObjects(s3.Opener, u64, Option[PackCacheIndex], Option[PreviewRead])
 
 pub fn pager_preview(input: TieredPagerInput) -> Option[View[PreviewRead] in input] {
     match input {

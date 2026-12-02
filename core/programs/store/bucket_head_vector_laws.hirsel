@@ -3,9 +3,8 @@
 // L60 wire vectors use §2.1, the current-format (15) §2.3 HEADER, §12.2 and libxxhash.
 @test
 fn bucket_test_m2_head_vectors() -> Result[(), Error] {
-    let config = history.object_history_config(std.object.Bucket(
-        endpoint: "https://s3.amazonaws.com", aws_region: "us-east-1", bucket: "bucket", prefix: "",
-        style: Path), "bucket")
+    let config = history.object_history_config(s3.Bucket(endpoint: "https://s3.amazonaws.com",
+        aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Path), "bucket")
     let payload = failure_result_from_rep(history.history_config_bytes(config))?
     let test_id = StoreId(hi: 9, lo: 10)
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)

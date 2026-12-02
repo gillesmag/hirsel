@@ -6,7 +6,7 @@ type ObjectExportLease: send {
 fn object_export_read(mut lane: ObjectJournalSession, key: String, reference: pages.HistoryRef,
     take buffer: Bytes) -> Result[Bytes, types.Failure] waits {
     let mut raw = take buffer
-    let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+    let due = s3.deadline_after_ms(lane.client, lane.op_ms)
     match history.history_range(mut lane.client, key, reference, 0, reference.len, mut raw, due) {
         Ok(()) => Ok(take raw),
         Error(HistoryMissing(..)) => {

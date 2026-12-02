@@ -1,6 +1,6 @@
 pub opaque type ObjectWriterState {
-    workers: Option[std.object.Workers],
-    source_bucket: std.object.Bucket,
+    workers: Option[s3.Workers],
+    source_bucket: s3.Bucket,
     health: Latest[status.Health],
     reclaims: Latest[ReclaimFailures],
     archive_observed: Latest[ArchiveObservedState],
@@ -153,8 +153,8 @@ pub fn start_slot_relay(mut worker: ObjectWorkerOpen, tasks: Tasks, take answers
     Ok(())
 }
 
-pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: std.object.Requests,
-    take workers: Option[std.object.Workers], take src_bucket: std.object.Bucket,
+pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: s3.Requests,
+    take workers: Option[s3.Workers], take src_bucket: s3.Bucket,
     take register: history.HistoryRegister, take metadata: Bytes,
     take workspace: history.HistoryBuffers, op_ms: u64, sweep: manifest.SweepCursor,
     generation: u64, uncovered: u64, next_pack: u64, take names_in_order: List[String],
@@ -220,9 +220,9 @@ pub fn stage_worker(take opening: ObjectWorkerOpen, take requests: std.object.Re
 }
 
 pub fn refused_open_client(mut writer: ObjectWriterState, take initial: ObjectJournalStart) ->
-    std.object.Client {
+    s3.Client {
     let ObjectJournalStart(requests: take requests, ..) = take initial
-    std.object.attach(take requests, replace(mut writer.workers, None))
+    s3.attach(take requests, replace(mut writer.workers, None))
 }
 
 pub fn return_object_journal(take lane: ObjectJournalSession, resume: Sender[ObjectJournalStart]) ->
@@ -321,7 +321,7 @@ pub fn reclaims(writer: ObjectWriterState) -> ReclaimFailures {
     ReclaimFailures(count: current.count, pending: current.pending)
 }
 
-pub fn source_bucket(writer: ObjectWriterState) -> View[std.object.Bucket] in writer {
+pub fn source_bucket(writer: ObjectWriterState) -> View[s3.Bucket] in writer {
     view writer.source_bucket
 }
 

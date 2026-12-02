@@ -24,9 +24,9 @@ pub type RestoredLaunch: codec + send {
     accepted: bool
 }
 
-pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: std.object.Client,
-    op_ms: u64, restored: store.Restored, description: runner.Describe) -> Result[List[
-    launcher.Request], Refused] waits {
+pub fn add_restored_bucket_group(mut h: Host, spec: NewGroup, mut backing: s3.Client, op_ms: u64,
+    restored: store.Restored, description: runner.Describe) -> Result[List[launcher.Request],
+    Refused] waits {
     if spec.name == CERTS_GROUP {
         return Error(Denied("certs@1 is the host's own group"))
     }

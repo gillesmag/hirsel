@@ -2,8 +2,8 @@ const PART_BYTES: u64 = 8388608
 
 const PARTS: u64 = 64
 
-fn make_set(mut c: std.object.Client, until: u64) -> Result[(), std.object.Error] waits {
-    let mut u = std.object.upload(mut c, "set", NoClobber, until)?
+fn make_set(mut c: s3.Client, until: u64) -> Result[(), s3.Error] waits {
+    let mut u = s3.upload(mut c, "set", NoClobber, until)?
     let mut buffers: List[Bytes] = list.with_capacity(8)
     for _ in 0u64 .. 8 {
         let mut buf: Bytes = list.with_capacity(PART_BYTES)
@@ -11,25 +11,24 @@ fn make_set(mut c: std.object.Client, until: u64) -> Result[(), std.object.Error
         list.push(mut buffers, take buf)
     }
     for _ in 0u64 .. PARTS / 8 {
-        let (sent, returned) = std.object.parts(mut c, mut u, take buffers, until)
+        let (sent, returned) = s3.parts(mut c, mut u, take buffers, until)
         buffers = take returned
         if let Error(take e) = take sent {
-            let _ = std.object.abort(mut c, take u, until)
+            let _ = s3.abort(mut c, take u, until)
             return Error(take e)
         }
     }
-    let _ = std.object.complete(mut c, take u, until)?
+    let _ = s3.complete(mut c, take u, until)?
     Ok(())
 }
 
-fn read_set(mut c: std.object.Client, time: Clock, until: u64, out: Stdout) -> Result[(),
-    Exit] waits {
+fn read_set(mut c: s3.Client, time: Clock, until: u64, out: Stdout) -> Result[(), Exit] waits {
     let mut buffers: List[Bytes] = list.with_capacity(PARTS)
     for _ in 0u64 .. PARTS {
         list.push(mut buffers, list.with_capacity(PART_BYTES))
     }
     let begun = host.mono_ns(time)
-    let (read, payload) = std.object.fetch_parts(mut c, "set", take buffers, until)
+    let (read, payload) = s3.fetch_parts(mut c, "set", take buffers, until)
     let elapsed = host.mono_ns(time) - begun
     if let Ok(info) = read {
         if info.size != PART_BYTES * PARTS {
@@ -74,13 +73,12 @@ pub fn main(net: Net, time: Clock, tasks: Tasks, random: Random, root: Secret, a
         return Error(Exit(status: 2))
     }
     let lanes: u64 = result.unwrap(int.parse(lanes_text))
-    let bucket = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
-        region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let bucket = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name),
+        bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
     let credentials_set = cred.from_secret(string.from(access_id), secret.share(root), string.new())
     let end = clock.deadline_after_ms(host.mono_ns(time), 180000)
-    let mut client = match std.object.start(net, tasks, take bucket, take credentials_set, None,
-        System, time, random, std.object.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576),
-        end) {
+    let mut client = match s3.start(net, tasks, take bucket, take credentials_set, None, System,
+        time, random, s3.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576), end) {
         Ok(take c) => take c,
         Error(_) => return Error(Exit(status: 3)),
     }

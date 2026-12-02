@@ -22,9 +22,8 @@ fn lane_sweep_cursor(db: Db) -> manifest.SweepCursor waits {
     cursor
 }
 
-fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(
-    Db, std.object.Client, String, String, String, String, String, String, String, u64),
-    Error] waits {
+fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(Db,
+    s3.Client, String, String, String, String, String, String, String, u64), Error] waits {
     let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
         default_settings()))
     options.group_bytes = 65536
@@ -38,7 +37,7 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.
     reclaim_barrier(seed)?
     close(take seed)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
         mut workspace.witness, deadline))?
@@ -64,9 +63,9 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.
     // Two duplicate pending uploads under the same old-epoch key, plus one current-epoch upload.
     let dead_upload = pending_pack_name(60, 1)
     let live_upload = pending_pack_name(61, 2)
-    let _ = std.object.upload(mut witness, dead_upload, NoClobber, deadline) ?=> Remote
-    let _ = std.object.upload(mut witness, dead_upload, NoClobber, deadline) ?=> Remote
-    let _ = std.object.upload(mut witness, live_upload, NoClobber, deadline) ?=> Remote
+    let _ = s3.upload(mut witness, dead_upload, NoClobber, deadline) ?=> Remote
+    let _ = s3.upload(mut witness, dead_upload, NoClobber, deadline) ?=> Remote
+    let _ = s3.upload(mut witness, live_upload, NoClobber, deadline) ?=> Remote
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     let second = bucket_law_authority(sim, tasks, "s3.test", 3)?
@@ -110,7 +109,7 @@ fn reclaim_preview_setup(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.
 fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     // Arm 1: preview-only run checks zero DELETE / Abort requests in the sim history.
-    let sim_dry = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(20261))
+    let sim_dry = s3.bucket.start(tasks, c, s3.bucket.spec(20261))
     let setup_dry = reclaim_preview_setup(c, r, tasks, sim_dry)
     let (writer_dry0, witness_dry0, dead_sweep, dead_live_range, dead_manifest, dead_pack,
         dead_upload, live_upload, future_entry, expected_bytes) = match take setup_dry {
@@ -177,7 +176,7 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
         _ => fail("reclaim_purge did not refuse a list from another store"),
     }
     // Preview + refused purges must leave every dead object and pending upload untouched.
-    let deadline_dry = std.object.deadline_after_ms(witness_dry, BUCKET_LAW_OP_MS)
+    let deadline_dry = s3.deadline_after_ms(witness_dry, BUCKET_LAW_OP_MS)
     let mut ws_dry = failure_result_from_rep(history.history_buffers(65536))?
     for name in[string.from(dead_sweep), string.from(dead_live_range), string.from(dead_manifest),
         string.from(dead_pack), string.from(future_entry)] {
@@ -197,7 +196,7 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
         fail("reclaim_preview or refused purge aborted a pending upload")
     }
     // Arm 2: real purge of a valid list (with one ineligible future key injected to prove recheck).
-    let sim_purge = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(20262))
+    let sim_purge = s3.bucket.start(tasks, c, s3.bucket.spec(20262))
     let setup_purge = reclaim_preview_setup(c, r, tasks, sim_purge)
     let (writer0, witness0, p_sweep, p_live_range, p_manifest, p_pack, p_dead_upload, p_live_upload,
         p_future, p_bytes) = match take setup_purge {
@@ -219,7 +218,7 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
         purged.freed_bytes != p_bytes {
         fail("reclaim_purge report disagreed with hand-derived oracle")
     }
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut ws = failure_result_from_rep(history.history_buffers(65536))?
     for gone in[p_sweep, p_live_range, p_manifest, p_pack] {
         if let Error(Remote(NotFound)) = failure_result_from_rep(history.history_fetch(mut witness,
@@ -250,7 +249,7 @@ fn bucket_test_m2_reclaim_preview_and_purge(c: Clock, r: Random, tasks: Tasks) -
 @test
 fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3470))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3470))
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
         BUCKET_LAW_OP_MS), c, r, object_law_options(1)) ?=> |Refusal(error: take problem,
@@ -276,14 +275,14 @@ fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Task
 
 @test
 fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3471))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3471))
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut head = stream_law_head(5)
     head.pair.epoch = 2
     let sid = host_stream_id_to_rep(stream_law_sid())
     let root = string.from("stream")
     let dir = host_stream.stream_key(root, host_stream.stream_dir(sid))
-    let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let key = blob_chunk_key(1, 1, 0, false)?
     for epoch in 1u64 .. 3 {
         let mut slices: List[format.BatchSlice] = list.new()
@@ -317,7 +316,7 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
         let path = host_stream.stream_key(dir, batch)
         let mut compare: Bytes = list.with_capacity(list.len(raw))
         failure_result_from_rep(host_stream.stream_at_root(mut client, scoped fn(
-            mut access: std.object.Client) -> Result[(), types.Failure] waits {
+            mut access: s3.Client) -> Result[(), types.Failure] waits {
             history.history_create(mut access, path, mut raw, mut compare, due)
         }))?
     }
@@ -354,8 +353,8 @@ type ReaderHoldLawMark {
     packs: List[pages.HistoryRef]
 }
 
-fn reader_hold_law_mark(mut observer: std.object.Client) -> Result[ReaderHoldLawMark, Error] waits {
-    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+fn reader_hold_law_mark(mut observer: s3.Client) -> Result[ReaderHoldLawMark, Error] waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
@@ -374,8 +373,8 @@ fn reader_hold_law_mark(mut observer: std.object.Client) -> Result[ReaderHoldLaw
     Ok(ReaderHoldLawMark(head, mark: take mark, packs: take packs))
 }
 
-fn reader_hold_law_open(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, seed: u64,
-    create: bool, budget: u64) -> Result[Db, Error] waits {
+fn reader_hold_law_open(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u64, create: bool,
+    budget: u64) -> Result[Db, Error] waits {
     let mut settings = default_settings()
     settings.retained_checkpoints = Some(1u8)
     settings.reader_hold_bytes = Some(budget)
@@ -396,9 +395,9 @@ fn reader_hold_law_request(scope: ReaderHoldScope, older: CheckpointTuple) -> Re
     ReaderHoldRequest(scope, captures: take captures)
 }
 
-fn reader_hold_law_cold(mut observer: std.object.Client, name: String, item: pages.HistoryRef,
+fn reader_hold_law_cold(mut observer: s3.Client, name: String, item: pages.HistoryRef,
     expected_live: bool) waits {
-    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let key = history.history_key(name, item)
     match history.history_read_object(mut observer, key, item, deadline) {
         Ok(data) if expected_live && list.len(data) == item.len => (),
@@ -409,7 +408,7 @@ fn reader_hold_law_cold(mut observer: std.object.Client, name: String, item: pag
 
 fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short: bool) -> Result[
     u64, Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30117))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30117))
     let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 901u64, true, 1u64)?
     let mut writer = reader_hold_law_open(tasks, r, sim, 902u64, true, history.size_or(budget,
         1048576u64))?
@@ -445,7 +444,7 @@ fn reader_hold_law(c: Clock, r: Random, tasks: Tasks, budget: Option[u64], short
     }
     // The test wrote one replacement between A and B. The suffix contains its GROUP and B.
     // B's locator shares the replacement packs with the next cut. The old pack is unique to A.
-    let deadline = std.object.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let chain = failure_result_from_rep(history.history_suffix(mut observer, b.head,
         a.head.checkpoint, deadline))?
     let mut exact = a.head.checkpoint.len + a.mark.manifest.len + b.mark.manifest.len

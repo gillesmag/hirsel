@@ -177,7 +177,7 @@ fn tiered_warm_step(mut input: pager.TieredPagerInput, mut private_cache: pager.
     mut warm: TieredWarmRun) waits {
     match input {
         PagerObjects(client, op_ms, mut cache, None) => {
-            let deadline = std.object.opener_deadline_ms(client, op_ms)
+            let deadline = s3.opener_deadline_ms(client, op_ms)
             if !warm.asked {
                 warm.asked = true
                 match tiered_warm_hint(client, deadline) {
@@ -245,16 +245,16 @@ fn tiered_warm_step(mut input: pager.TieredPagerInput, mut private_cache: pager.
 
 // Ok(None): no hint, or one that does not decode. Error: the read failed
 // without saying whether a hint exists.
-fn tiered_warm_hint(client: std.object.Opener, deadline: u64) -> Result[Option[List[
-    pager.WarmPack]], ()] waits {
-    let prepared = manifest.disk_allocation(fn() -> Result[std.object.GetRange, types.Failure] {
-        Ok(std.object.GetRange(key: string.from(pager.WARM_KEY), lo: 0, hi: pager.WARM_HINT_BYTES,
+fn tiered_warm_hint(client: s3.Opener, deadline: u64) -> Result[Option[List[pager.WarmPack]],
+    ()] waits {
+    let prepared = manifest.disk_allocation(fn() -> Result[s3.GetRange, types.Failure] {
+        Ok(s3.GetRange(key: string.from(pager.WARM_KEY), lo: 0, hi: pager.WARM_HINT_BYTES,
             buffer: list.with_capacity(pager.WARM_HINT_BYTES), deadline))
     })
     let Ok(take range) = take prepared else {
         return Error(())
     }
-    let (take status, take body) = std.object.read_range(client, take range)
+    let (take status, take body) = s3.read_range(client, take range)
     match take status {
         Ok(meta) if meta.size == pager.WARM_HINT_BYTES => Ok(pager.tiered_warm_decode(body)),
         Ok(_) => Ok(None),
@@ -580,7 +580,7 @@ fn tiered_pager_frame_with_pack(mut input: pager.TieredPagerInput,
             pager.tiered_warm_note(mut private_cache, item, demand.inventory.class)
             let window = pager.tiered_bucket_range(path, demand.edge, item.len, demand.direction)?
             let deadline = if demand.deadline == 0 {
-                std.object.opener_deadline_ms(client, op_ms)
+                s3.opener_deadline_ms(client, op_ms)
             } else {
                 demand.deadline
             }

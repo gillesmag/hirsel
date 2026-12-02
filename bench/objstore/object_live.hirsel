@@ -12,21 +12,21 @@ fn first_byte(data: Bytes, octet: u8) -> bool {
     true
 }
 
-fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
+fn live_objects(mut c: s3.Client, until: u64) -> bool waits {
     let body = string.into_bytes(string.from("Tigris object round trip"))
-    let (stored, back) = std.object.store(mut c, "simple", take body, until)
+    let (stored, back) = s3.store(mut c, "simple", take body, until)
     if let Error(_) = stored {
         return false
     }
-    let (created, same) = std.object.store_no_clobber(mut c, "conditional", take back, until)
+    let (created, same) = s3.store_no_clobber(mut c, "conditional", take back, until)
     if let Ok(Created(_)) = created {} else {
         return false
     }
-    let (again, _) = std.object.store_no_clobber(mut c, "conditional", take same, until)
+    let (again, _) = s3.store_no_clobber(mut c, "conditional", take same, until)
     if let Ok(Exists) = again {} else {
         return false
     }
-    let mut upload = match std.object.upload(mut c, "parts", NoClobber, until) {
+    let mut upload = match s3.upload(mut c, "parts", NoClobber, until) {
         Ok(take value) => take value,
         Error(_) => return false,
     }
@@ -36,12 +36,12 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
         list.fill(mut data, PART_BYTES, int.narrow(i + 1))
         list.push(mut bodies, take data)
     }
-    let (written, returned) = std.object.parts(mut c, mut upload, take bodies, until)
+    let (written, returned) = s3.parts(mut c, mut upload, take bodies, until)
     if let Error(_) = written {
-        let _ = std.object.abort(mut c, take upload, until)
+        let _ = s3.abort(mut c, take upload, until)
         return false
     }
-    if let Ok(Created(meta)) = std.object.complete(mut c, take upload, until) {
+    if let Ok(Created(meta)) = s3.complete(mut c, take upload, until) {
         if meta.size != 3 * PART_BYTES {
             return false
         }
@@ -52,7 +52,7 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
     for i in 0u64 .. list.len(buffers) {
         list.clear(mut buffers[i])
     }
-    let (read, got) = std.object.fetch_parts(mut c, "parts", take buffers, until)
+    let (read, got) = s3.fetch_parts(mut c, "parts", take buffers, until)
     if let Ok(info) = read {
         if info.size != 3 * PART_BYTES {
             return false
@@ -65,14 +65,14 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
             return false
         }
     }
-    let mut entries: List[std.object.Entry] = list.with_capacity(10)
-    if let Ok(page) = std.object.list(mut c, mut entries, "", "", 10, until) {
+    let mut entries: List[s3.Entry] = list.with_capacity(10)
+    if let Ok(page) = s3.list(mut c, mut entries, "", "", 10, until) {
         if page.truncated || list.len(entries) != 3 {
             return false
         }
         let mut names = string.new()
         for entry in entries {
-            std.object.push_key(mut names, entry.key)
+            s3.push_key(mut names, entry.key)
             string.push_char(mut names, ' ')
         }
         return names == "conditional parts simple "
@@ -80,10 +80,10 @@ fn live_objects(mut c: std.object.Client, until: u64) -> bool waits {
     false
 }
 
-fn erase_live(mut c: std.object.Client, until: u64) -> bool waits {
-    let one = std.object.erase(mut c, "simple", until)
-    let two = std.object.erase(mut c, "conditional", until)
-    let three = std.object.erase(mut c, "parts", until)
+fn erase_live(mut c: s3.Client, until: u64) -> bool waits {
+    let one = s3.erase(mut c, "simple", until)
+    let two = s3.erase(mut c, "conditional", until)
+    let three = s3.erase(mut c, "parts", until)
     if let (Ok(()), Ok(()), Ok(())) = (one, two, three) {
         return true
     }
@@ -107,12 +107,12 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, random: Random, root: Secret, a: Arg
     let Some(access_id) = args.get(a, 4) else {
         return Error(Exit(status: 2))
     }
-    let config = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
-        region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let config = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name),
+        bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 120000)
     let set = cred.from_secret(string.from(access_id), secret.share(root), string.new())
-    let mut client = match std.object.start(n, tasks, take config, take set, None, System, c,
-        random, std.object.LaneConfig(requested_lanes: 4, lane_bytes: 1048576), deadline) {
+    let mut client = match s3.start(n, tasks, take config, take set, None, System, c, random,
+        s3.LaneConfig(requested_lanes: 4, lane_bytes: 1048576), deadline) {
         Ok(take open) => take open,
         Error(_) => return Error(Exit(status: 3)),
     }

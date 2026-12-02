@@ -42,7 +42,7 @@ pub fn archive_observed_now(lane: ObjectJournalSession, c: Option[Clock]) -> Arc
 
 // Measures the additional bytes (deduplicated outside `live_keys`) required to
 // hold checkpoint `cp_ref` and its dependency closure (`e-`, `m-`, `l-`, `p-`).
-fn checkpoint_additional_closure(mut client: std.object.Client, head: history.HistoryHead,
+fn checkpoint_additional_closure(mut client: s3.Client, head: history.HistoryHead,
     cp_ref: pages.HistoryRef, live_keys: Map[String, ()], mut seen_keys: Map[String, ()],
     deadline: u64) -> Result[Option[u64], types.Failure] waits {
     let e_key = history.history_read_key("e-", cp_ref)?

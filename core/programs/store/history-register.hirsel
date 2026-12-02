@@ -1,13 +1,13 @@
 pub type HistoryWrite =
-    HistoryApplied(std.object.ETag)
-    | HistoryConflict(std.object.ETag)
-    | HistoryRefused(std.object.Error)
+    HistoryApplied(s3.ETag)
+    | HistoryConflict(s3.ETag)
+    | HistoryRefused(s3.Error)
     | HistoryUndecided
 
-pub fn history_fetch_head(mut client: std.object.Client, mut raw_bytes: Bytes, deadline: u64) ->
-    Result[std.object.ETag, std.object.Error] waits {
+pub fn history_fetch_head(mut client: s3.Client, mut raw_bytes: Bytes, deadline: u64) -> Result[
+    s3.ETag, s3.Error] waits {
     list.clear(mut raw_bytes)
-    let (take outcome, take buffer) = std.object.fetch(mut client, "head", replace(mut raw_bytes,
+    let (take outcome, take buffer) = s3.fetch(mut client, "head", replace(mut raw_bytes,
         list.new()), deadline)
     raw_bytes = take buffer
     let meta = outcome?
@@ -17,11 +17,10 @@ pub fn history_fetch_head(mut client: std.object.Client, mut raw_bytes: Bytes, d
     Ok(meta.etag)
 }
 
-pub fn history_write_head_issue(mut client: std.object.Client,
-    precondition: std.object.Precondition, mut raw_bytes: Bytes, deadline: u64) -> Result[
-    std.object.PendingStore, std.object.Error] waits {
-    match std.object.store_if_issue(mut client, "head", precondition, replace(mut raw_bytes,
-        list.new()), deadline) {
+pub fn history_write_head_issue(mut client: s3.Client, precondition: s3.Precondition,
+    mut raw_bytes: Bytes, deadline: u64) -> Result[s3.PendingStore, s3.Error] waits {
+    match s3.store_if_issue(mut client, "head", precondition, replace(mut raw_bytes, list.new()),
+        deadline) {
         Ok(take pending) => Ok(take pending),
         Error((take buffer, take problem)) => {
             raw_bytes = take buffer
@@ -30,11 +29,10 @@ pub fn history_write_head_issue(mut client: std.object.Client,
     }
 }
 
-pub fn history_write_head_finish(mut client: std.object.Client, take issued: Result[
-    std.object.PendingStore, std.object.Error], mut raw_bytes: Bytes, mut witness: Bytes,
-    deadline: u64) -> HistoryWrite waits {
+pub fn history_write_head_finish(mut client: s3.Client, take issued: Result[s3.PendingStore,
+    s3.Error], mut raw_bytes: Bytes, mut witness: Bytes, deadline: u64) -> HistoryWrite waits {
     let (take outcome, take buffer) = match take issued {
-        Ok(take pending) => std.object.store_if_finish(mut client, take pending),
+        Ok(take pending) => s3.store_if_finish(mut client, take pending),
         Error(take problem) => return HistoryRefused(take problem),
     }
     raw_bytes = take buffer
@@ -59,7 +57,7 @@ pub fn history_write_head_finish(mut client: std.object.Client, take issued: Res
 // (§12.11.2); every head write carries it after AUTHORITY.
 pub opaque type HistoryRegister: send {
     head: HistoryHead,
-    tag: std.object.ETag,
+    tag: s3.ETag,
     terminal: Option[HistoryTerminal],
     attach: Option[format.Attach]
 }
@@ -121,11 +119,11 @@ pub fn history_new_ref(seq: u64, epoch: u64, raw: Bytes) -> pages.HistoryRef {
     pages.HistoryRef(seq, epoch, len: list.len(raw), digest: std.check.xxh3(raw, 0, list.len(raw)))
 }
 
-pub fn history_fetch(mut client: std.object.Client, key: String, mut raw: Bytes, deadline: u64) ->
-    Result[std.object.Meta, types.Failure] waits {
+pub fn history_fetch(mut client: s3.Client, key: String, mut raw: Bytes, deadline: u64) -> Result[
+    s3.Meta, types.Failure] waits {
     list.clear(mut raw)
-    let (take outcome, take buffer) = std.object.fetch(mut client, key, replace(mut raw,
-        list.new()), deadline)
+    let (take outcome, take buffer) = s3.fetch(mut client, key, replace(mut raw, list.new()),
+        deadline)
     raw = take buffer
     match take outcome {
         Ok(meta) => {
@@ -138,10 +136,10 @@ pub fn history_fetch(mut client: std.object.Client, key: String, mut raw: Bytes,
     }
 }
 
-pub fn history_create(mut client: std.object.Client, key: String, mut raw: Bytes,
-    mut compare: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
-    let (take outcome, take buffer) = std.object.store_if_retry(mut client, key, Absent, replace(
-        mut raw, list.new()), deadline)
+pub fn history_create(mut client: s3.Client, key: String, mut raw: Bytes, mut compare: Bytes,
+    deadline: u64) -> Result[(), types.Failure] waits {
+    let (take outcome, take buffer) = s3.store_if_retry(mut client, key, Absent, replace(mut raw,
+        list.new()), deadline)
     raw = take buffer
     match take outcome {
         Ok(Applied(_)) => Ok(()),
@@ -156,7 +154,7 @@ pub fn history_create(mut client: std.object.Client, key: String, mut raw: Bytes
     }
 }
 
-pub fn history_register_advance(mut client: std.object.Client, mut register: HistoryRegister,
+pub fn history_register_advance(mut client: s3.Client, mut register: HistoryRegister,
     authority: Bytes, mut buffers: HistoryBuffers, deadline: u64) -> Result[HistoryWrite,
     types.Failure] waits {
     let mut candidate = register.head
@@ -166,7 +164,7 @@ pub fn history_register_advance(mut client: std.object.Client, mut register: His
         fn(ignored: u64) {})
 }
 
-pub fn history_register_publish(mut client: std.object.Client, mut register: HistoryRegister,
+pub fn history_register_publish(mut client: s3.Client, mut register: HistoryRegister,
     candidate: HistoryHead, authority: Bytes, mut buffers: HistoryBuffers, deadline: u64,
     entry_created: scoped fn(u64)) -> Result[HistoryWrite, types.Failure] waits {
     if let Some(stopped) = register.terminal {
@@ -245,9 +243,9 @@ pub fn history_genesis_packet(mut raw: Bytes, id: types.StoreKey, kind: u8,
 // The tag no object carries: If-Match with it must fail on every key.
 const HISTORY_PROBE_TAG: String = "\"hirsel-store-condition-probe\""
 
-fn history_probe_tag() -> std.object.ETag {
+fn history_probe_tag() -> s3.ETag {
     let text = string.as_bytes(HISTORY_PROBE_TAG)
-    let mut tag = std.object.ETag(octets: [0; 64], len: list.len(text))
+    let mut tag = s3.ETag(octets: [0; 64], len: list.len(text))
     for i in 0u64 .. tag.len {
         tag.octets[i] = text[i]
     }
@@ -258,18 +256,18 @@ fn history_probe_tag() -> std.object.ETag {
 // writers both win the head. Before genesis writes a head, both conditions
 // are sent with the immutable entry it just created, so an endpoint that
 // ignores them rewrites identical bytes and nothing changes.
-pub fn history_check_conditions(mut client: std.object.Client, key: String, mut raw: Bytes,
+pub fn history_check_conditions(mut client: s3.Client, key: String, mut raw: Bytes,
     deadline: u64) -> Result[(), types.Failure] waits {
-    let (take absent, take returned) = std.object.store_if_retry(mut client, key, Absent, replace(
-        mut raw, list.new()), deadline)
+    let (take absent, take returned) = s3.store_if_retry(mut client, key, Absent, replace(mut raw,
+        list.new()), deadline)
     raw = take returned
     match take absent {
         Ok(Mismatch) => (),
         Ok(Applied(_)) => return Error(Endpoint(IgnoresIfNoneMatch)),
         Error(take problem) => return Error(Remote(take problem)),
     }
-    let (take stale, take again) = std.object.store_if_retry(mut client, key, Match(
-        history_probe_tag()), replace(mut raw, list.new()), deadline)
+    let (take stale, take again) = s3.store_if_retry(mut client, key, Match(history_probe_tag()),
+        replace(mut raw, list.new()), deadline)
     raw = take again
     match take stale {
         Ok(Mismatch) => Ok(()),
@@ -278,10 +276,10 @@ pub fn history_check_conditions(mut client: std.object.Client, key: String, mut 
     }
 }
 
-pub fn history_publish_genesis(mut client: std.object.Client, id: types.StoreKey,
-    holder: types.StoreKey, kind: u8, authority: Bytes, mut buffers: HistoryBuffers, deadline: u64,
-    limits: types.LimitsRep, streams_max: u64, take attach: Option[format.Attach]) -> Result[
-    HistoryRegister, types.Failure] waits {
+pub fn history_publish_genesis(mut client: s3.Client, id: types.StoreKey, holder: types.StoreKey,
+    kind: u8, authority: Bytes, mut buffers: HistoryBuffers, deadline: u64, limits: types.LimitsRep,
+    streams_max: u64, take attach: Option[format.Attach]) -> Result[HistoryRegister,
+    types.Failure] waits {
     let manifest = history_manifest_packet(mut buffers.packet, id, kind, limits, streams_max)?
     history_create(mut client, history_key("m-", manifest), mut buffers.packet, mut buffers.compare,
         deadline)?
@@ -291,10 +289,10 @@ pub fn history_publish_genesis(mut client: std.object.Client, id: types.StoreKey
 }
 
 // With `attach` the head is a streamed genesis's (§12.11.5): no step 5a probe.
-pub fn history_publish_base(mut client: std.object.Client, id: types.StoreKey,
-    holder: types.StoreKey, kind: u8, authority: Bytes, manifest: pages.HistoryRef,
-    locator: HistoryLocateRoot, mut buffers: HistoryBuffers, deadline: u64, take attach: Option[
-    format.Attach]) -> Result[HistoryRegister, types.Failure] waits {
+pub fn history_publish_base(mut client: s3.Client, id: types.StoreKey, holder: types.StoreKey,
+    kind: u8, authority: Bytes, manifest: pages.HistoryRef, locator: HistoryLocateRoot,
+    mut buffers: HistoryBuffers, deadline: u64, take attach: Option[format.Attach]) -> Result[
+    HistoryRegister, types.Failure] waits {
     let bytes_wanted = 229 + 32 * list.len(locator.rows)
     list.clear(mut buffers.packet)
     list.clear(mut buffers.compare)
@@ -400,7 +398,7 @@ pub fn register_head(register: HistoryRegister) -> HistoryHead {
     register.head
 }
 
-pub fn register_tag(register: HistoryRegister) -> std.object.ETag {
+pub fn register_tag(register: HistoryRegister) -> s3.ETag {
     register.tag
 }
 
@@ -431,7 +429,7 @@ pub fn prepare_register_head(mut raw: Bytes, head: HistoryHead, authority: Bytes
 pub type RegisterClaimWrite =
     RegisterClaimApplied(HistoryRegister)
     | RegisterClaimConflict
-    | RegisterClaimRefused(std.object.Error)
+    | RegisterClaimRefused(s3.Error)
     | RegisterClaimUndecided
 
 pub fn return_prepared_body(take prepared: PreparedRegisterHead, mut body: Bytes) {
@@ -442,14 +440,14 @@ pub fn return_prepared_body(take prepared: PreparedRegisterHead, mut body: Bytes
 pub opaque type IssuedRegisterHead {
     head: HistoryHead,
     attach: Option[format.Attach],
-    pending: std.object.PendingStore
+    pending: s3.PendingStore
 }
 
-pub fn issue_prepared_register(mut client: std.object.Client, precondition: std.object.Precondition,
+pub fn issue_prepared_register(mut client: s3.Client, precondition: s3.Precondition,
     take prepared: PreparedRegisterHead, deadline: u64) -> Result[IssuedRegisterHead, (
-    PreparedRegisterHead, std.object.Error)] waits {
+    PreparedRegisterHead, s3.Error)] waits {
     let PreparedRegisterHead(head, attach: take attach, raw: take raw) = take prepared
-    match std.object.store_if_issue(mut client, "head", precondition, take raw, deadline) {
+    match s3.store_if_issue(mut client, "head", precondition, take raw, deadline) {
         Ok(take pending) => Ok(IssuedRegisterHead(head, attach: take attach,
             pending: take pending)),
         Error((take encoded, take problem)) => Error((PreparedRegisterHead(head,
@@ -457,7 +455,7 @@ pub fn issue_prepared_register(mut client: std.object.Client, precondition: std.
     }
 }
 
-pub fn finish_prepared_register(mut client: std.object.Client, take issued: IssuedRegisterHead,
+pub fn finish_prepared_register(mut client: s3.Client, take issued: IssuedRegisterHead,
     mut body: Bytes, mut witness: Bytes, deadline: u64) -> RegisterClaimWrite waits {
     let IssuedRegisterHead(head, attach: take attach, pending: take pending) = take issued
     match history_write_head_finish(mut client, Ok(take pending), mut body, mut witness, deadline) {
@@ -469,7 +467,7 @@ pub fn finish_prepared_register(mut client: std.object.Client, take issued: Issu
     }
 }
 
-pub fn write_prepared_register(mut client: std.object.Client, precondition: std.object.Precondition,
+pub fn write_prepared_register(mut client: s3.Client, precondition: s3.Precondition,
     take prepared: PreparedRegisterHead, mut body: Bytes, mut witness: Bytes, deadline: u64) ->
     RegisterClaimWrite waits {
     match issue_prepared_register(mut client, precondition, take prepared, deadline) {
@@ -482,7 +480,7 @@ pub fn write_prepared_register(mut client: std.object.Client, precondition: std.
     }
 }
 
-pub fn publish_register_head(mut client: std.object.Client, mut register: HistoryRegister,
+pub fn publish_register_head(mut client: s3.Client, mut register: HistoryRegister,
     candidate: HistoryHead, authority: Bytes, take attach: Option[format.Attach],
     mut buffers: HistoryBuffers, deadline: u64) -> Result[HistoryWrite, types.Failure] waits {
     history_encode_register_head(mut buffers.body, candidate, authority, attach)?
@@ -498,9 +496,9 @@ pub fn publish_register_head(mut client: std.object.Client, mut register: Histor
     Ok(written)
 }
 
-pub fn replace_admitted_claim(mut client: std.object.Client, admitted: HistoryHead,
-    candidate: HistoryHead, mut buffers: HistoryBuffers, deadline: u64, attach: Option[
-    format.Attach]) -> Result[HistoryClaimResult, types.Failure] waits {
+pub fn replace_admitted_claim(mut client: s3.Client, admitted: HistoryHead, candidate: HistoryHead,
+    mut buffers: HistoryBuffers, deadline: u64, attach: Option[format.Attach]) -> Result[
+    HistoryClaimResult, types.Failure] waits {
     let saved = history_claim_saved(buffers.witness)
     let authority_end = history_authority_end(buffers.witness)?
     let saved_origin = history_claim_saved_origin(buffers.witness, authority_end)

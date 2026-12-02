@@ -17,9 +17,9 @@ pub type JanitorAsk: send {
 }
 
 fn janitor_observation(cause: JanitorCause, capture: history.HistoryCapture, prefix: String,
-    client: std.object.Client, authority_kind: u8) -> Option[JanitorAsk] {
+    client: s3.Client, authority_kind: u8) -> Option[JanitorAsk] {
     if capture.head.authority_kind != authority_kind || capture.config.place.prefix != prefix ||
-        capture.config.place.bucket != std.object.bucket_config(client).bucket || list.len(
+        capture.config.place.bucket != s3.bucket_config(client).bucket || list.len(
         capture.config.levels) != 1 {
         return None
     }
@@ -54,7 +54,7 @@ pub fn stream_foreign_watch(sid: types.HostStreamIdRep, root: String, needs_pin:
 }
 
 pub fn stream_foreign_watch_poll(mut watch: ForeignStreamWatch, mut lane: StreamLane,
-    mut client: std.object.Client, now: u64, deadline: u64) -> Result[Option[CollectingTrigger],
+    mut client: s3.Client, now: u64, deadline: u64) -> Result[Option[CollectingTrigger],
     types.Failure] waits {
     if !watch.needs_pin {
         list.clear(mut watch.watched_tokens)
@@ -122,7 +122,7 @@ pub fn stream_foreign_watch_poll(mut watch: ForeignStreamWatch, mut lane: Stream
 // Returns `Ok(None)` if a Mismatch recheck showed the precondition cleared
 // before the CAS applied, or `Error(Latched(Superseded))` if another elector
 // won first (never rebuilding over a fresh winner).
-pub fn stream_collecting_elect(mut lane: StreamLane, mut client: std.object.Client,
+pub fn stream_collecting_elect(mut lane: StreamLane, mut client: s3.Client,
     trigger: CollectingTrigger, now: u64, deadline: u64) -> Result[Option[(StreamGcState, Map[
     types.StoreKey, String])], types.Failure] waits {
     let fenced_term = stream_elect_with_check(mut lane, mut client, true, Some(trigger), deadline)?
@@ -141,8 +141,8 @@ pub fn stream_collecting_elect(mut lane: StreamLane, mut client: std.object.Clie
 // checkpoints `x-<k+1>`, and deletes retired batches, TERMs, and old XINDEX.
 // Serves no Place, writes no batch, and acks nothing.
 pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut prefixes: Map[
-    types.StoreKey, String], mut client: std.object.Client, extra_prefixes: Map[types.StoreKey,
-    String], now: u64, deadline: u64) -> Result[bool, types.Failure] waits {
+    types.StoreKey, String], mut client: s3.Client, extra_prefixes: Map[types.StoreKey, String],
+    now: u64, deadline: u64) -> Result[bool, types.Failure] waits {
     for (st, pfx) in extra_prefixes {
         let _ = map.try_reserve(mut prefixes, 1)
         map.insert(mut prefixes, st, string.from(pfx))
@@ -163,7 +163,7 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
     for (store, place_prefix) in targets {
         let key = stream_key(place_prefix, "head")
         let mut scratch = replace(mut lane.compare, list.new())
-        let fetched = stream_at_root(mut client, scoped fn(mut c: std.object.Client) -> Result[(),
+        let fetched = stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[(),
             types.Failure] waits {
             let _ = history.history_fetch(mut c, key, mut scratch, deadline)?
             Ok(())
@@ -222,15 +222,14 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
     let mut xname = string.with_capacity(32)
     stream_xindex_key(mut xname, next_k)
     let xkey = stream_key(lane.dir, xname)
-    let (take created, take back) = std.object.store_if_retry(mut client, xkey, Absent, take xbuf,
-        deadline)
+    let (take created, take back) = s3.store_if_retry(mut client, xkey, Absent, take xbuf, deadline)
     xbuf = take back
     match take created {
         Ok(Applied(_)) => (),
         Ok(Mismatch) => {
             let mut cmp: Bytes = list.new()
             types.capacity(list.try_reserve(mut cmp, list.len(xbuf)))?
-            let (take got, take cback) = std.object.fetch(mut client, xkey, take cmp, deadline)
+            let (take got, take cback) = s3.fetch(mut client, xkey, take cmp, deadline)
             cmp = take cback
             if let Error(_) = got {
                 return Ok(false)
@@ -255,9 +254,8 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
 // Deletes every retired batch and TERM from `gc.deleted` up to `lane.reg.low`,
 // then the superseded XINDEX `old_k`. A failed DELETE ends the pass with
 // `gc.deleted` at the batch it could not delete, so the next sweep retries it.
-fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane,
-    mut client: std.object.Client, old_k: u64, next_k: u64, deadline: u64) -> Result[(),
-    types.Failure] waits {
+fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane, mut client: s3.Client,
+    old_k: u64, next_k: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let mut name = string.with_capacity(48)
     // Unbounded: walks batch keys from the deleted watermark up to low.
     while format.stream_pair_below(gc.deleted_inc, gc.deleted_seq, lane.reg.low_inc,
@@ -275,7 +273,7 @@ fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane,
         }
         format.stream_batch_key(mut name, gc.deleted_inc, gc.deleted_seq)
         let key = stream_key(lane.dir, name)
-        if let Error(take problem) = std.object.erase(mut client, key, deadline) {
+        if let Error(take problem) = s3.erase(mut client, key, deadline) {
             return Error(Remote(take problem))
         }
         gc.deleted_seq += 1
@@ -284,7 +282,7 @@ fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane,
     if old_k > 0 && old_k < next_k {
         stream_xindex_key(mut name, old_k)
         let old_x = stream_key(lane.dir, name)
-        if let Error(take problem) = std.object.erase(mut client, old_x, deadline) {
+        if let Error(take problem) = s3.erase(mut client, old_x, deadline) {
             return Error(Remote(take problem))
         }
     }

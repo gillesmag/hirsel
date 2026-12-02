@@ -21,9 +21,9 @@ fn field(vars: Env, prefix: String, suffix: String) -> Result[String, Exit] {
     archive_setting(vars, name)
 }
 
-fn coordinates(vars: Env, prefix: String) -> Result[std.object.Bucket, Exit] {
-    Ok(std.object.Bucket(endpoint: field(vars, prefix, "_ENDPOINT")?, aws_region: field(vars,
-        prefix, "_REGION")?, bucket: field(vars, prefix, "_BUCKET")?, prefix: field(vars, prefix,
+fn coordinates(vars: Env, prefix: String) -> Result[s3.Bucket, Exit] {
+    Ok(s3.Bucket(endpoint: field(vars, prefix, "_ENDPOINT")?, aws_region: field(vars, prefix,
+        "_REGION")?, bucket: field(vars, prefix, "_BUCKET")?, prefix: field(vars, prefix,
         "_PREFIX")?, style: Path))
 }
 
@@ -32,7 +32,7 @@ fn credentials(vars: Env, prefix: String, key: Secret) -> Result[std.cred.Creden
         "_TOKEN")?))
 }
 
-fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[std.object.Bucket], Exit] {
+fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[s3.Bucket], Exit] {
     if field(vars, prefix, "_ENDPOINT")? == "" {
         return Ok(None)
     }

@@ -113,6 +113,48 @@ def _decode_vendored(path, expected_hex):
     return name, major, deps, files
 
 
+def _vendored_corpus(root, hex_digest):
+    """The corpus package of one `core/vendor` copy, its files written under
+    .buck2/vendor-sources/<digest>, and the roots of the pins it binds."""
+    blob = root / 'core/vendor' / hex_digest[:2] / hex_digest[2:]
+    name, major, deps, files = _decode_vendored(blob, hex_digest)
+    dest_root = root / '.buck2/vendor-sources' / hex_digest
+    sources = []
+    for rel, mod, body in files:
+        dest = dest_root / rel
+        if not dest.is_file() or dest.read_bytes() != body:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_suffix(dest.suffix + f'.{os.getpid()}.tmp')
+            tmp.write_bytes(body)
+            os.replace(tmp, dest)
+        sources.append({'file': str(dest), 'modules': mod, 'signatures': False})
+    package = {
+        'package': {'name': name, 'version': str(major)},
+        'dependencies': [{'name': 'core', 'version': '1'}] +
+                        [{'name': dep_name, 'version': str(dep_major)}
+                         for dep_name, dep_major, _ in deps],
+        'sources': sources,
+        'toolchain': False,
+    }
+    return package, [dep_root for _, _, dep_root in deps]
+
+
+def vendored_package(root, name):
+    """The corpus package of the copy of `name` that core/vendor holds, for a source outside
+    core/programs that uses a pinned package; refuses unless exactly one copy is vendored."""
+    found = []
+    for shard in sorted((root / 'core/vendor').iterdir()):
+        if not shard.is_dir():
+            continue
+        for entry in sorted(shard.iterdir()):
+            package, _ = _vendored_corpus(root, shard.name + entry.name)
+            if package['package']['name'] == name:
+                found.append(package)
+    if len(found) != 1:
+        raise ValueError(f'core/vendor holds {len(found)} copies of {name}; expected one')
+    return found[0]
+
+
 def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
     """Core, std and a package of core/programs with the program packages it binds by path
     or vendored pin, each before the packages that bind it, the selected package last;
@@ -133,29 +175,11 @@ def inputs(root, tests=False, package='store', with_tests=(), compiler=None):
         if hex_digest in placed_roots:
             return
         placed_roots.add(hex_digest)
-        blob = root / 'core/vendor' / hex_digest[:2] / hex_digest[2:]
-        name, major, deps, files = _decode_vendored(blob, hex_digest)
-        for _dep_name, _dep_major, dep_root in deps:
+        package, deps = _vendored_corpus(root, hex_digest)
+        for dep_root in deps:
             if dep_root is not None:
                 place_vendored(dep_root)
-        dest_root = root / '.buck2/vendor-sources' / hex_digest
-        sources = []
-        for rel, mod, body in files:
-            dest = dest_root / rel
-            if not dest.is_file() or dest.read_bytes() != body:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dest.with_suffix(dest.suffix + f'.{os.getpid()}.tmp')
-                tmp.write_bytes(body)
-                os.replace(tmp, dest)
-            sources.append({'file': str(dest), 'modules': mod, 'signatures': False})
-        packages.append({
-            'package': {'name': name, 'version': str(major)},
-            'dependencies': [{'name': 'core', 'version': '1'}] +
-                            [{'name': dep_name, 'version': str(dep_major)}
-                             for dep_name, dep_major, _ in deps],
-            'sources': sources,
-            'toolchain': False,
-        })
+        packages.append(package)
 
     def place(directory, selected):
         if directory in placed:

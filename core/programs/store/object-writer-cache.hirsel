@@ -158,7 +158,7 @@ fn pack_cache_finish_checkpoint(mut index: pager.PackCacheIndex, item: pages.His
     }
 }
 
-fn history_read_pack(mut client: std.object.Client, path: String, reference: pages.HistoryRef,
+fn history_read_pack(mut client: s3.Client, path: String, reference: pages.HistoryRef,
     mut index: pager.PackCacheIndex, mut raw: Bytes, deadline: u64) -> Result[(),
     types.Failure] waits {
     let key = pager.pack_cache_key(reference, 0, reference.len)

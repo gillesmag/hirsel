@@ -119,8 +119,8 @@ pub fn head_attempt(head: fleet_kernel.move_kernel.HeadView) -> fleet_kernel.mov
 
 /// Reads a Place's head once, with no write and no writer open, as the kernel's
 /// `HeadRead` input. `expect` pins the Store the controller recorded at genesis.
-pub fn place_head(mut client: std.object.Client, expect: Option[store.StoreId], op_ms: u64) ->
-    Result[(store.StoreId, fleet_kernel.move_kernel.HeadView), store.Error] waits {
+pub fn place_head(mut client: s3.Client, expect: Option[store.StoreId], op_ms: u64) -> Result[(
+    store.StoreId, fleet_kernel.move_kernel.HeadView), store.Error] waits {
     let seen = store.head_view(mut client, expect, op_ms)?
     let Some(head) = kernel_head(seen) else {
         return Error(Missing("head"))

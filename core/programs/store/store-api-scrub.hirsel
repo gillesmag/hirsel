@@ -1,6 +1,6 @@
 pub opaque type Scrub {
     d: Option[Dir],
-    bucket_reader: Option[(std.object.Opener, u64)],
+    bucket_reader: Option[(s3.Opener, u64)],
     preview: Option[pager.PreviewRead],
     store: StoreId,
     generation: u64,
@@ -106,8 +106,8 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         Some(source) => Some(pager.share_preview(source)),
         None => None,
     }
-    let bucket_reader: Option[(std.object.Opener, u64)] = match disk_state(db).scrub_reader {
-        Some((read, ms)) => Some((std.object.share_opener(read), ms)),
+    let bucket_reader: Option[(s3.Opener, u64)] = match disk_state(db).scrub_reader {
+        Some((read, ms)) => Some((s3.share_opener(read), ms)),
         None => None,
     }
     Ok(Scrub(d: disk_directory(disk_state(db)), bucket_reader: take bucket_reader,
@@ -300,7 +300,7 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
                 return Error(Missing("object reader"))
             }
             let key = failure_result_from_rep(history.history_read_key("p-", ref))?
-            let object_input = format.object_scrub_input(std.object.share_opener(read), ms, ref.len,
+            let object_input = format.object_scrub_input(s3.share_opener(read), ms, ref.len,
                 ref.digest, failure_result_from_rep(manifest.disk_read_buffer(65536))?)
             scrub_object_header(take key, take object_input, store_key_to_rep(tour.store), ref,
                 mut spent)?

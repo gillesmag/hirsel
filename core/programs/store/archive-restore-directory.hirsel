@@ -394,25 +394,25 @@ fn restore_selected(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, optio
         target))
 }
 
-pub type RestoreSource = StampedBackup(Dir) | ArchivedStore(std.object.Client, StoreId, u64)
+pub type RestoreSource = StampedBackup(Dir) | ArchivedStore(s3.Client, StoreId, u64)
 
-pub fn restore_from_archive(tasks: Tasks, take sink: std.object.Client, parent: StoreId, to: Dir,
-    c: Clock, r: Random, input: Opening, target: RestoreTarget, attempt: Inline[u8, 16],
-    op_ms: u64) -> Result[Restored, DeployError] waits {
+pub fn restore_from_archive(tasks: Tasks, take sink: s3.Client, parent: StoreId, to: Dir, c: Clock,
+    r: Random, input: Opening, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64) ->
+    Result[Restored, DeployError] waits {
     restore_from_archive_selected(tasks, take sink, parent, to, c, r, SelectedOpening(clone(input)),
         target, attempt, op_ms)
 }
 
-fn restore_from_archive_funded(tasks: Tasks, take sink: std.object.Client, parent: StoreId, to: Dir,
+fn restore_from_archive_funded(tasks: Tasks, take sink: s3.Client, parent: StoreId, to: Dir,
     c: Clock, r: Random, options: OpenPlan, target: RestoreTarget, attempt: Inline[u8, 16],
     op_ms: u64) -> Result[Restored, DeployError] waits {
     restore_from_archive_selected(tasks, take sink, parent, to, c, r, FundedRestore(clone(options)),
         target, attempt, op_ms)
 }
 
-fn restore_from_archive_selected(tasks: Tasks, take sink: std.object.Client, parent: StoreId,
-    to: Dir, c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget, attempt: Inline[
-    u8, 16], op_ms: u64) -> Result[Restored, DeployError] waits {
+fn restore_from_archive_selected(tasks: Tasks, take sink: s3.Client, parent: StoreId, to: Dir,
+    c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget, attempt: Inline[u8, 16],
+    op_ms: u64) -> Result[Restored, DeployError] waits {
     let mut src = take sink
     let RestorePresent(point) = deploy_result(plan_archive_restore(mut src, parent, target,
         op_ms))? else {

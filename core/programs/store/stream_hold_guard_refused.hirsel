@@ -1,3 +1,3 @@
-fn forge(take client: std.object.Client) {
+fn forge(take client: s3.Client) {
     let _ = store.host_stream.HoldGuard(client: take client)
 }

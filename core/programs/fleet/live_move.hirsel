@@ -46,10 +46,10 @@ pub type Wire: codec + key + send =
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.
 pub type PlaceBucket {
     net: Net,
-    bucket: std.object.Bucket,
+    bucket: s3.Bucket,
     access: String,
     key: Secret,
-    lanes: std.object.LaneConfig,
+    lanes: s3.LaneConfig,
     op_ms: u64,
     share: u64,
     sizes: store.Settings
@@ -76,7 +76,7 @@ pub type BucketSettings {
 /// (docs/operator-settings.md). `bucket.prefix` is the Fleet's own prefix.
 pub type FleetBucket {
     net: Net,
-    bucket: std.object.Bucket,
+    bucket: s3.Bucket,
     access: String,
     key: Secret
 }
@@ -106,9 +106,8 @@ pub fn fleet_bucket(net: Net, take settings: BucketSettings) -> Result[Option[Fl
         Some(take text) => take text,
         None => string.from(""),
     }
-    Ok(Some(FleetBucket(net: net, bucket: std.object.Bucket(endpoint: take at,
-        aws_region: take signing, bucket: take bucket, prefix: take root, style: Path),
-        access: take id, key: take sealed)))
+    Ok(Some(FleetBucket(net: net, bucket: s3.Bucket(endpoint: take at, aws_region: take signing,
+        bucket: take bucket, prefix: take root, style: Path), access: take id, key: take sealed)))
 }
 
 /// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.
@@ -121,7 +120,7 @@ pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
 // A Place this host serves: the writer it opened and the head pair that open installed.
 type Held {
     db: store.Db,
-    head: std.object.Client,
+    head: s3.Client,
     part: lease_directory.DirectoryHandles[u64],
     session: lease_directory.DirSession,
     pair: fleet_kernel.move_kernel.HeadPair,
@@ -166,9 +165,9 @@ pub fn decode(data: Bytes) -> Option[Wire] {
 
 /// A client of one Place's bucket, for a writer open or for head reads.
 pub fn place_client(at: PlaceBucket, tasks: Tasks, clock: Clock, random: Random) -> Result[
-    std.object.Client, store.Error] waits {
+    s3.Client, store.Error] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), at.op_ms)
-    Ok(std.object.start(at.net, tasks, clone(at.bucket), std.cred.from_secret(clone(at.access),
+    Ok(s3.start(at.net, tasks, clone(at.bucket), std.cred.from_secret(clone(at.access),
         secret.share(at.key), ""), None, System, clock, random, at.lanes,
         deadline) ?=> |take problem| Remote(take problem))
 }

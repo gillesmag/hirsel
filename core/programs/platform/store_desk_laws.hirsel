@@ -215,17 +215,16 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     Ok(())
 }
 
-fn desk_law_archive_client(sim: std.sim.bucket.Bucket, tasks: Tasks, seed: u64) ->
-    std.object.Client waits {
+fn desk_law_archive_client(sim: s3.bucket.Bucket, tasks: Tasks, seed: u64) -> s3.Client waits {
     let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take sample, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
-    let opts = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
-        bucket: "bucket", prefix: "desk-archive/", style: Virtual)
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let opts = s3.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1", bucket: "bucket",
+        prefix: "desk-archive/", style: Virtual)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = clock.deadline_after_ms(host.mono_ns(sim.time), 30000)
-    result.unwrap(std.object.start_simulated(sim.endpoint, tasks, take opts, take credentials,
-        sim.time, provide.random(seed), lanes, deadline))
+    result.unwrap(s3.start_simulated(sim.endpoint, tasks, take opts, take credentials, sim.time,
+        provide.random(seed), lanes, deadline))
 }
 
 fn desk_law_scratch(d: Dir) -> Dir waits {
@@ -247,9 +246,9 @@ fn desk_law_put(mut db: store.Db, items: store.Table[u64, u64], key: u64, value:
 // One archive-mode desk verb in a fresh scratch: `which` is 0 `rows items`, 1 `inspect`,
 // 2 `inspect --schema`, 3 `stats`, else `diff --from first --to second --explain`. Gives its
 // exit, stdout lines, stderr lines, and whether the scratch is still empty afterwards.
-fn desk_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, mut src: std.object.Client,
-    parent: store.StoreId, which: u64, first: DeskSelector, second: DeskSelector) -> (Result[(),
-    Exit], List[String], List[String], bool) waits {
+fn desk_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client, parent: store.StoreId,
+    which: u64, first: DeskSelector, second: DeskSelector) -> (Result[(), Exit], List[String], List[
+    String], bool) waits {
     let work = desk_law_scratch(d)
     let mut printed: List[String] = list.new()
     let mut complaints: List[String] = list.new()
@@ -306,12 +305,12 @@ fn desk_law_lines(lines: List[String]) -> String {
 @test
 fn archive_desk_refuses_unless_present(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     store.Error] waits {
-    let mut spec = std.sim.bucket.spec(30057)
+    let mut spec = s3.bucket.spec(30057)
     spec.max_body = 1048576
     spec.server_bytes = 16777216
-    let sim = std.sim.bucket.start(tasks, c, take spec)
+    let sim = s3.bucket.start(tasks, c, take spec)
     let outcome = archive_desk_law(d, c, sim, r, tasks)
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     outcome?
     let mut reading = false
     let mut reads = 0u64
@@ -336,7 +335,7 @@ fn archive_desk_refuses_unless_present(d: Dir, c: Clock, r: Random, tasks: Tasks
 // Every verb, and `diff` on either side, at each of `targets`: none may resolve Present, and
 // each is refused by the outcome `plan_archive_restore` names, having printed and staged
 // nothing. `seen` gains the outcomes met.
-fn desk_law_refusals(d: Dir, sim: std.sim.bucket.Bucket, r: Random, mut src: std.object.Client,
+fn desk_law_refusals(d: Dir, sim: s3.bucket.Bucket, r: Random, mut src: s3.Client,
     parent: store.StoreId, targets: List[store.RestoreTarget], mut seen: List[String]) -> Result[(),
     store.Error] waits {
     for target in targets {
@@ -377,8 +376,8 @@ fn desk_law_refusals(d: Dir, sim: std.sim.bucket.Bucket, r: Random, mut src: std
     Ok(())
 }
 
-fn archive_desk_law(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
-    Result[(), store.Error] waits {
+fn archive_desk_law(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "desk-archived-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
@@ -426,8 +425,8 @@ fn archive_desk_law(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tas
         fail("L-D7: the fixture's interior COMMIT is not Present")
     }
     let mut marker = desk_law_archive_client(sim, tasks, 3)
-    let _ = std.object.fetch(mut marker, "desk-verbs-start", list.new(),
-        std.object.deadline_after_ms(marker, 30000))
+    let _ = s3.fetch(mut marker, "desk-verbs-start", list.new(), s3.deadline_after_ms(marker,
+        30000))
     let old = DeskTarget(Version(0, first), 0)
     for at_latest in[true, false] {
         for which in 0u64 .. 5 {
@@ -461,8 +460,7 @@ fn archive_desk_law(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tas
         "plan changes\ncollection items\nchanged 1 \"11\" \"10\"\nadded 2 \"20\"\nremoved 9 \"90\"\n" {
         fail("L-D4: the reversed diff printed \(desk_law_lines(back))")
     }
-    let _ = std.object.fetch(mut marker, "desk-verbs-end", list.new(), std.object.deadline_after_ms(
-        marker, 30000))
+    let _ = s3.fetch(mut marker, "desk-verbs-end", list.new(), s3.deadline_after_ms(marker, 30000))
     let mut seen: List[String] = list.new()
     let mut early: List[store.RestoreTarget] = list.new()
     list.push(mut early, At(late.id, 0))

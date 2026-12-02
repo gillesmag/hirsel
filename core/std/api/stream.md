@@ -49,7 +49,7 @@ relays an upstream response whose head the handler has read with
 [`http_client`](http_client.md): it moves the live `Connection` into the
 stream and writes the handler's status and `fields`, each checked as
 `header` checks one. Append `http_client.relay_fields(upstream, mut fields)` to forward the
-upstream's end-to-end fields; [`http_object`](http_object.md) passes the few
+upstream's end-to-end fields; the [`hirsel.ai/s3`](https://github.com/hirsel-lang/s3) object route passes the few
 it chose. The producer reads at most `event_max`
 rounded down to 8 bytes per credit, each read under a deadline `idle_ms`
 from its start, and writes each read as one chunk: the client's decoded body

@@ -270,29 +270,29 @@ fn writer_open_quarantine(parent: Dir, random: Random, tasks: Tasks, net: Net,
 
 type MoveBucket: send {
     listener: Listener,
-    service: std.sim.s3.Loopback,
+    service: s3.sim.Loopback,
     clock: Clock
 }
 
 fn move_bucket_serve(take job: MoveBucket) -> () waits {
     let MoveBucket(listener: take listener, service: take service, clock: clock) = take job
     let mut serving = take listener
-    let _ = std.sim.s3.serve_loopback(mut serving, take service, clock)
+    let _ = s3.sim.serve_loopback(mut serving, take service, clock)
 }
 
-fn move_bucket_place(port: u16) -> std.object.Bucket {
+fn move_bucket_place(port: u16) -> s3.Bucket {
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(port))
-    std.object.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move",
-        prefix: "p1/", style: Path)
+    s3.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move", prefix: "p1/",
+        style: Path)
 }
 
 fn move_bucket_backing(net: Net, port: u16, key: Secret, take auth: Option[store.ClaimAuth]) ->
     runner.Backing {
     runner.bucket_backing(runner.BucketBacking(net: net, place: move_bucket_place(port),
         credentials: std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""),
-        lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        level: "bucket", op_ms: 15000u64, cache: None, claim_auth: take auth))
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), level: "bucket",
+        op_ms: 15000u64, cache: None, claim_auth: take auth))
 }
 
 /// bug: A live move that installs the successor anywhere but the Place's `objects@1` head leaves the previous host able to acknowledge writes, or loses a write it acknowledged.
@@ -303,7 +303,7 @@ fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, ne
     let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "fleet-move-bucket-secret-key-0000")), "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
+    let service = s3.sim.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
     let bucket = task.spawn(tasks, bytes 16777216u64, MoveBucket(listener: take listener,
@@ -318,10 +318,10 @@ fn moved_place_refuses_old_writer(clock: Clock, random: Random, tasks: Tasks, ne
         holder_boot_ns: std.clock.boot_ns(clock), reported_drift_ppm: 1000,
         max_rtt_ns: 5000000000u64)))
     // The controller reads the head and authorizes the move to host 2.
-    let mut heads = result.unwrap(std.object.start(net, tasks, move_bucket_place(at.port),
+    let mut heads = result.unwrap(s3.start(net, tasks, move_bucket_place(at.port),
         std.cred.from_secret("AKIAFLEETMOVE", secret.share(key), ""), None, System, clock, random,
-        std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)))
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64), std.clock.deadline_after_ms(
+        host.mono_ns(clock), 15000u64)))
     let (place, genesis) = result.unwrap(live.place_head(mut heads, None, 15000u64))
     let (permitted, issued) = fleet_kernel.move_kernel.step(fleet_kernel.move_kernel.init_state(1,
         1, 1, 1, genesis), RequestMove(2, 1, 1, 0))

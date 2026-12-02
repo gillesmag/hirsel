@@ -3,11 +3,11 @@ fn test_la11_bucket_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334711)
     let checked = restore_bucket_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn restore_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn restore_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
@@ -40,8 +40,7 @@ fn restore_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     deploy_result(close(take db))?
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 847, "bucket-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
-    let aliases = RestoreNamespaces(source_place: Some(std.object.bucket_config(dst)),
-        host_stream: None)
+    let aliases = RestoreNamespaces(source_place: Some(s3.bucket_config(dst)), host_stream: None)
     match restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket", aliases,
         work, sim.time, r, local_opts, Latest,[6; 16], DF_OP_MS, plain_restore_release) {
         Error(Store(Conflict(_))) => (),
@@ -168,8 +167,8 @@ fn seq_archive_boundary(db: Db, residency: page_descriptor.Residency, model: Seq
 }
 
 fn archive_restore_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
-    take source: std.object.Client, take dest: std.object.Client, boundary: SeqArchiveBoundary,
-    tag: u8) -> Result[(), DeployError] waits {
+    take source: s3.Client, take dest: s3.Client, boundary: SeqArchiveBoundary, tag: u8) -> Result[
+    (), DeployError] waits {
     let mut dst = take dest
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let opts = exit_open_opts(false, 1)
@@ -199,8 +198,8 @@ fn archive_restore_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: S
 }
 
 fn archive_preview_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: StoreId,
-    take source: std.object.Client, take dest: std.object.Client, boundary: SeqArchiveBoundary) ->
-    Result[(), DeployError] waits {
+    take source: s3.Client, take dest: s3.Client, boundary: SeqArchiveBoundary) -> Result[(),
+    DeployError] waits {
     let mut sink = take source
     let mut dst = take dest
     let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Version(0,
@@ -209,7 +208,7 @@ fn archive_preview_sequence(d: Dir, c: Clock, r: Random, tasks: Tasks, parent: S
     }
     let hold = result.unwrap(preview_admit(mut sink, StoreId(hi: 3779, lo: 1), point.token,
         PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
-    let opener = std.object.opener(sink)
+    let opener = s3.opener(sink)
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let opts = exit_open_opts(false, 1)
     let _ = mount_preview_bucket_funded(tasks, preview_archive(sink), hold, point, mut dst,
@@ -244,12 +243,12 @@ fn test_la11_tiered_bucket_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334712)
     let checked = restore_tiered_bucket_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
-    (), DeployError] waits {
+fn restore_tiered_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -274,13 +273,12 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     // destination holds. The restore goes ahead and removes it.
     let mut stale: Bytes = list.new()
     list.fill(mut stale, 16, 7u8)
-    let (take planted, _) = std.object.store(mut dst, "warm", take stale,
-        std.object.deadline_after_ms(dst, DF_OP_MS))
+    let (take planted, _) = s3.store(mut dst, "warm", take stale, s3.deadline_after_ms(dst,
+        DF_OP_MS))
     let _ = result.unwrap(take planted)
     let restored = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
         names, work, sim.time, r, local_opts, Latest,[4; 16], DF_OP_MS, plain_restore_release)?
-    match std.object.stat(std.object.opener(dst), "warm", std.object.deadline_after_ms(dst,
-        DF_OP_MS)) {
+    match s3.stat(s3.opener(dst), "warm", s3.deadline_after_ms(dst, DF_OP_MS)) {
         Error(NotFound) => (),
         _ => fail("a restore kept the destination's stale warm hint"),
     }
@@ -288,7 +286,7 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     opts.expect = Some(restored.child)
     opts.retain = 1
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-    let due = std.object.deadline_after_ms(dst, DF_OP_MS)
+    let due = s3.deadline_after_ms(dst, DF_OP_MS)
     let first = result.unwrap(history.history_fetch_head(mut dst, mut raw, due))
     let mut unfunded: OpenPlan = clone(opts)
     unfunded.cache_bytes = 0
@@ -367,8 +365,7 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     let _ = warmed(hinting)
     deploy_result(close(take hinting))?
     let probe = deploy_result(arch_law_sink_client(sim, tasks, 856, "tiered-child/"))?
-    if let Error(_) = std.object.stat(std.object.opener(probe), "warm",
-        std.object.deadline_after_ms(probe, DF_OP_MS)) {
+    if let Error(_) = s3.stat(s3.opener(probe), "warm", s3.deadline_after_ms(probe, DF_OP_MS)) {
         fail("the hinted Tiered Bucket holds no warm hint before its backup")
     }
     let third = deploy_result(arch_law_sink_client(sim, tasks, 855, "tiered-child/"))?
@@ -408,13 +405,13 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
 
 @test
 fn test_bucket_cut_preserves_listed_cold_pack(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3450))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3450))
     let checked = bucket_cut_locator_law(sim, tasks)
     let _ = bucket_law_finish(take sim)
     checked
 }
 
-fn bucket_cut_locator_law(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+fn bucket_cut_locator_law(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = bucket_law_client(sim, tasks, "s3.test", 3450)?
     let owner = StoreId(hi: 73, lo: 9)
     let (kept, take listed, _) = l84_write_blob_pack(mut client, owner, 1, 40, 1, 1025)?
@@ -441,7 +438,7 @@ fn bucket_cut_locator_law(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[()
     let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(plan, cut_manifest_size(
         db, NoHolderChange), 65536))?
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
-    let deadline = std.object.deadline_after_ms(source.client, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(source.client, BUCKET_LAW_OP_MS)
     let (_, take refs) = failure_result_from_rep(object_writer.history_write_page_cut(
         mut source.client, store_key_to_rep(owner), 1, 1, take plan, source.locator, None,
         mut buffers, mut workspace, deadline))?
@@ -462,17 +459,17 @@ fn bucket_cut_locator_law(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[()
 fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, tasks: Tasks) ->
     Result[(), DeployError] waits {
     let seed = 345011u64
-    let mut sim_spec = std.sim.bucket.spec(seed)
+    let mut sim_spec = s3.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     sim_spec.server_bytes = 536870912
-    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
+    let sim = s3.bucket.start(tasks, real, take sim_spec)
     let checked = restore_large_tiered_bucket(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn restore_large_tiered_bucket(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
-    Result[(), DeployError] waits {
+fn restore_large_tiered_bucket(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let row_count = 6144u64
     let width = 32768u64
     let source = disk_test_directory(d)
@@ -592,21 +589,21 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         },
         Error(take e) => Error(take e),
     }
-    let objects = std.sim.bucket.finish(take sim)
+    let objects = s3.bucket.finish(take sim)
     let (take data, take frame_key) = fixture?
     let mut key = string.from("first-cold/")
     string.push(mut key, frame_key)
-    let mut holds: List[std.sim.s3.Hold] = list.new()
-    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 1, count: 1,
+    let mut holds: List[s3.sim.Hold] = list.new()
+    list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 1, count: 1,
         until: Applied("PUT", "first-cold/release", 1), then: Apply))
-    list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 2, count: 1,
-        until: At(0), then: DenyAccess))
-    let mut parked_spec = std.sim.bucket.spec(37312)
+    list.push(mut holds, s3.sim.Hold(method: "GET", key: clone(key), from: 2, count: 1, until: At(
+        0), then: DenyAccess))
+    let mut parked_spec = s3.bucket.spec(37312)
     parked_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     parked_spec.holds = take holds
-    let parked = std.sim.bucket.start(tasks, c, take parked_spec)
+    let parked = s3.bucket.start(tasks, c, take parked_spec)
     let result = restored_bucket_delivery(d, parked, r, tasks, data, key, take objects)
-    let report = std.sim.bucket.finish(take parked)
+    let report = s3.bucket.finish(take parked)
     (take result)?
     let mut gets = 0u64
     for request in report.requests {
@@ -623,8 +620,8 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
-    (), DeployError] waits {
+fn restored_bucket_follower(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -703,7 +700,7 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
             Some(inventory) => option.unwrap(inventory.checkpoint),
             None => fail("missing original inventory"),
         }
-        let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+        let due = s3.deadline_after_ms(inspect, DF_OP_MS)
         let name = history.history_key("e-", mark_ref)
         let raw = deploy_result(failure_result_from_rep(history.history_read_object(mut inspect,
             name, mark_ref, due)))?
@@ -827,7 +824,7 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     let ref = option.unwrap(option.unwrap(std.omap.get(inventory.packs, ptr.pack)).object)
     let path = history.history_key("p-", ref)
     let mut inspector = deploy_result(arch_law_sink_client(sim, tasks, 37304, "cold-reader/"))?
-    let read_due = std.object.deadline_after_ms(inspector, DF_OP_MS)
+    let read_due = s3.deadline_after_ms(inspector, DF_OP_MS)
     let saved = deploy_result(failure_result_from_rep(history.history_read_object(mut inspector,
         path, ref, read_due)))?
     // Reopen with a committed overlay and an empty pager. The fold must read its
@@ -845,8 +842,8 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
         std.codec.of_bytes()))?
     let captured_base = snapshot(cutter)
     let writer_reader = deploy_result(reader(cutter, READER_PIN_MIN))?
-    let erase_due = std.object.deadline_after_ms(inspector, DF_OP_MS)
-    std.object.erase(mut inspector, path, erase_due) ?=> |e| Store(Remote(e))
+    let erase_due = s3.deadline_after_ms(inspector, DF_OP_MS)
+    s3.erase(mut inspector, path, erase_due) ?=> |e| Store(Remote(e))
     let unfetched = deploy_result(follower_reader(cold_mirror, READER_PIN_MIN))?
     match get(unfetched, at, rows, 7) {
         Error(Corrupt(Fault(file: name, offset: offset, why: Absent))) if name == path && offset ==
@@ -872,7 +869,7 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
             ptr.offset => (),
         _ => fail("one-lane cut did not witness its missing base frame"),
     }
-    let (take repaired, _) = std.object.store(mut inspector, path, take saved, erase_due)
+    let (take repaired, _) = s3.store(mut inspector, path, take saved, erase_due)
     let _ = repaired ?=> |e| Store(Remote(e))
     let successor = deploy_result(df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 37308,
         "cold-reader/", 1))?
@@ -881,7 +878,7 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    std.object.erase(mut inspector, path, erase_due) ?=> |e| Store(Remote(e))
+    s3.erase(mut inspector, path, erase_due) ?=> |e| Store(Remote(e))
     match get(writer_reader, captured_base, cutter_rows, 8) {
         Error(Fenced(_)) => (),
         _ => fail("deposed holder classified a missing frame as live damage"),
@@ -894,7 +891,7 @@ fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     deploy_result(close(take successor_db))
 }
 
-fn restored_bucket_image(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn restored_bucket_image(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
@@ -960,8 +957,8 @@ fn restored_bucket_image(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: T
     deploy_result(close(take db))
 }
 
-fn restored_bucket_first_cold(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
-    Result[(Table[u64, Bytes], String), DeployError] waits {
+fn restored_bucket_first_cold(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(
+    Table[u64, Bytes], String), DeployError] waits {
     let backup = disk_test_directory(d)
     let options = deploy_result(directory_cold_follower_options())?
     let mut parent = deploy_result(open_funded(tasks, disk_test_directory(d), sim.time, r,

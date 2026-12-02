@@ -3,13 +3,13 @@ type RestoreJournalOutput {
     offset: u64
 }
 
-fn restore_copy_entries(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+fn restore_copy_entries(mut src: s3.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
-    restore_copy_entries_read(std.object.opener(src), dir, parent, inc, row, b, op_ms)
+    restore_copy_entries_read(s3.opener(src), dir, parent, inc, row, b, op_ms)
 }
 
-fn restore_copy_entries_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+fn restore_copy_entries_read(src: s3.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(parent), role: 2, seq: row.first_unit)

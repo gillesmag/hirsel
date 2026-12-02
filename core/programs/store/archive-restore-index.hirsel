@@ -2,18 +2,18 @@
 // grows with the archive, so it gives every request its own `op_ms`.
 pub type RequestBudget: send = StepUntil(u64) | EachRequest(u64)
 
-pub fn request_deadline(sink: std.object.Client, budget: RequestBudget) -> u64 {
+pub fn request_deadline(sink: s3.Client, budget: RequestBudget) -> u64 {
     match budget {
         StepUntil(deadline) => deadline,
-        EachRequest(op_ms) => std.object.deadline_after_ms(sink, op_ms),
+        EachRequest(op_ms) => s3.deadline_after_ms(sink, op_ms),
     }
 }
 
 // Read the linked pages in reverse publication order. Consumers retain the
 // compact references and fetch individual pages in source order as needed.
-pub fn archive_index_page(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8, 16],
-    kind: u8, ref: format.ArchiveIndexRefRep, budget: RequestBudget) -> Result[
-    format.ArchiveIndexSegmentRep, types.Failure] waits {
+pub fn archive_index_page(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16], kind: u8,
+    ref: format.ArchiveIndexRefRep, budget: RequestBudget) -> Result[format.ArchiveIndexSegmentRep,
+    types.Failure] waits {
     let key = format.archive_key(store, inc, format.archive_index_rel(ref.ordinal, ref.digest))
     if ref.len > format.ARCHIVE_INDEX_LIMIT || ref.len < 88 || ref.ordinal == 0 {
         return Error(format.disk_fault(key, 0, Malformed))
@@ -71,7 +71,7 @@ fn restore_append_intervals(mut out: List[format.ArchiveIntervalRep], incoming: 
     Ok(())
 }
 
-pub fn archive_restore_index(mut sink: std.object.Client, head: format.ArchiveHeadRep,
+pub fn archive_restore_index(mut sink: s3.Client, head: format.ArchiveHeadRep,
     budget: RequestBudget) -> Result[RestoreIndex, types.Failure] waits {
     let mut result_pages: List[format.ArchiveIndexRefRep] = list.new()
     let mut intervals: List[format.ArchiveIntervalRep] = list.new()

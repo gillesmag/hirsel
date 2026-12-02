@@ -5,7 +5,7 @@
 // distinct outcomes, each with zero writes to the Place's head.
 // Sets up X on S_A with no head task and B's Held row for (X, e), and returns
 // the orphan ask Host A's service raises at `hold_ms`.
-fn janitor_bind_orphan(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc_a: JournalService,
+fn janitor_bind_orphan(s: s3.bucket.Bucket, tasks: Tasks, r: Random, mut svc_a: JournalService,
     token: StoreId) -> Result[JanitorAsk, Error] waits {
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut x_a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 87, string.from("pX/"))?
@@ -27,7 +27,7 @@ fn janitor_bind_orphan(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut sv
 }
 
 // The PUTs of `pX/head` between two marker GETs.
-fn janitor_bind_head_puts(report: std.sim.s3.Report, start: String, end: String) -> u64 {
+fn janitor_bind_head_puts(report: s3.sim.Report, start: String, end: String) -> u64 {
     let mut window = false
     let mut puts = 0u64
     for q in report.requests {
@@ -51,9 +51,9 @@ fn janitor_bind_head_puts(report: std.sim.s3.Report, start: String, end: String)
 @test
 fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(151))
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(151))
     let outcome = janitor_cleanup_done_run(s, tasks, r)
-    let report = std.sim.bucket.finish(take s)
+    let report = s3.bucket.finish(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-cleaned-start"), string.from(
         "a2-cleaned-end")) != 0 {
@@ -62,7 +62,7 @@ fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> 
     Ok(())
 }
 
-fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+fn janitor_cleanup_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
@@ -73,7 +73,7 @@ fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
         stream_law_sid()), 1, 8, store_key_to_rep(token)))?
     lane.dir = host_stream.stream_key(host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
         host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())))
-    let due = std.object.deadline_after_ms(client, JANITOR_OP_MS)
+    let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
     failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut client, due))?
     let _ = failure_result_from_rep(host_stream.stream_reg_write(mut lane, mut client, Abandon(
         store_key_to_rep(token)), due))?
@@ -99,9 +99,9 @@ fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -
 @test
 fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(152))
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(152))
     let outcome = janitor_wrong_store_run(s, tasks, r)
-    let report = std.sim.bucket.finish(take s)
+    let report = s3.bucket.finish(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-foreign-start"), string.from(
         "a2-foreign-end")) != 0 {
@@ -110,7 +110,7 @@ fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn janitor_wrong_store_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+fn janitor_wrong_store_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
@@ -118,10 +118,10 @@ fn janitor_wrong_store_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) ->
     // Store Y, made at pZ/, has its head copied over X's prefix.
     stream_gc_make_place(s, tasks, r, 92, string.from("pZ/"))?
     let mut client = stream_service_client(s, tasks, 93, "", "us-east-1")?
-    let due = std.object.deadline_after_ms(client, JANITOR_OP_MS)
+    let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "pZ/head", mut raw, due))?
-    let (stored, _) = std.object.store(mut client, "pX/head", take raw, due)
+    let (stored, _) = s3.store(mut client, "pX/head", take raw, due)
     let _ = stored ?=> |problem| Remote(problem)
     // Asks raised from X's own head before the replacement are dropped; the
     // service answers this drain between polls, so every later poll reads Y.

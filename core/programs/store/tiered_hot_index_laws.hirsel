@@ -688,7 +688,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         }
         let closed = close_journal_service(take service)
         let events = level_log(take world)
-        let _ = std.sim.bucket.finish(take sim)
+        let _ = s3.bucket.finish(take sim)
         checked?
         funding?
         chunks?

@@ -380,9 +380,9 @@ The paged store uses packed pages, scoped views, and journaled forks:
   A Cold page that cannot be read is a typed refusal (`Corrupt` with the pack name, `Reclaimed`, `Lost`,
   `PreviewExpired` or `Remote`), never a shorter result.
 - **Constants and options.** `FRAME_LIMIT: u64 = 16777296` joins `VALUE_LIMIT`.
-  `Options` includes `journal_limit: u64` and `authority: StorageKind` (`Directory() | Bucket(std.object.Bucket)`).
+  `Options` includes `journal_limit: u64` and `authority: StorageKind` (`Directory() | Bucket(s3.Bucket)`).
 - **Errors.** `Limit` includes `Ids`, `Manifest`, and `Triggers`. `Error` includes
-  `Fenced(u64)` and `Remote(std.object.Error)`. Every capacity refusal carries
+  `Fenced(u64)` and `Remote(s3.Error)`. Every capacity refusal carries
   `StoreCapacity = Journal(Capacity) | Resident(Capacity) | Allocation(Capacity)`,
   naming the resource that refused: `Error.Full`, `Outcome.Refused`,
   `Looked.Refused`, `Served.NoRoom` (resident or allocation only) and
@@ -394,7 +394,7 @@ The paged store uses packed pages, scoped views, and journaled forks:
 
 `sized(kind, share)` derives every byte figure from `share`, the bytes this store may use,
 and returns `Result[Options, Shortage]`. `kind` is
-`Memory | Directory | Bucket(std.object.LaneConfig)`. The runner computes `share` from the
+`Memory | Directory | Bucket(s3.LaneConfig)`. The runner computes `share` from the
 executable's root limit (`hirsel build --set build.root_limit=BYTES`), minus `operate_bytes` and main's keep,
 so a place has no store numbers to choose. `Overrides` holds an `Option` per figure,
 and each `Some` replaces the derived value. The result must still fit `share`. A

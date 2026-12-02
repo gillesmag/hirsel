@@ -116,7 +116,7 @@ fn csim_pack_barrier_refusal(tasks: Tasks, c: Clock, site: u64, op: String) -> R
 fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut keys: List[String] = list.with_capacity(2)
     for round in 0u64 .. 2 {
-        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2357))
+        let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2357))
         let r = provide.random(1339)
         let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
             sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
@@ -128,7 +128,7 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
         let floor = version(snapshot(db))
         let first = manifest.pack_allocation_next(disk_state(db).packs)
         let mut client = bucket_law_client(sim, tasks, "s3.test", 251)?
-        let due = std.object.deadline_after_ms(client, 60000)
+        let due = s3.deadline_after_ms(client, 60000)
         if round == 1 {
             let _ = witness_create(mut client, keys[1], b"collision", due)?
         }
@@ -149,22 +149,22 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
             if version(snapshot(db)) != floor {
                 return Error(Missing("refused append advanced the head"))
             }
-            let observer = std.object.opener(client)
+            let observer = s3.opener(client)
             // Unbounded: ends at a break when the law has walked every row or step.
             loop forever {
-                match std.object.stat(observer, keys[0], due) {
+                match s3.stat(observer, keys[0], due) {
                     Error(NotFound) => break,
                     Ok(_) => (),
                     Error(take problem) => return Error(Remote(take problem)),
                 }
-                if std.object.deadline_after_ms(client, 0) >= due {
+                if s3.deadline_after_ms(client, 0) >= due {
                     return Error(Missing("idle writer kept a staged pack"))
                 }
             }
         }
         close(take db)?
         drop(take client)
-        let report = std.sim.bucket.finish(take sim)
+        let report = s3.bucket.finish(take sim)
         if round == 1 {
             let mut removed = false
             for request in report.requests {

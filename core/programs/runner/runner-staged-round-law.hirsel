@@ -300,7 +300,7 @@ fn staged_clock(take input: StagedClock) waits {
 }
 
 type StagedBucket {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     commands: Sender[StagedClockCommand]
 }
 
@@ -389,7 +389,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     if let Some(selected) = bucket {
         // Bootstrap writes two heads, then the schema and each of three base
         // writes take one each. The latch holds the effect's seventh PUT.
-        result.unwrap(std.sim.s3.requested(selected.endpoint, "PUT", "head", 7u64))
+        result.unwrap(s3.sim.requested(selected.endpoint, "PUT", "head", 7u64))
         if let Ok(false) = acknowledged_now(mut hd.db, ticket) {} else {
             return Error("L61 the latch did not hold durable")
         }
@@ -421,7 +421,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         // Requested is a transport latch. The marker needs no object access.
         let marker =
             b"GET /release-l61 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
-        let bucket_net = std.sim.s3.endpoint_network(selected.endpoint)
+        let bucket_net = s3.sim.endpoint_network(selected.endpoint)
         let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
             8080u16), Never)))
         let mut marker_socket = take output
@@ -434,7 +434,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
             }
             sent += count
         }
-        result.unwrap(std.sim.s3.requested(selected.endpoint, "GET", "release-l61", 1u64))
+        result.unwrap(s3.sim.requested(selected.endpoint, "GET", "release-l61", 1u64))
         result.unwrap(channel.send(selected.commands, Resume))
     }
     result.unwrap(task.join(take release_tick))
@@ -500,8 +500,8 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
 fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool,
     trace_sink: Telemetry) -> Result[Bytes, String] waits {
     let seed = 61u64
-    let mut spec = std.sim.bucket.spec(seed)
-    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
+    let mut spec = s3.bucket.spec(seed)
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
         until: Requested("GET", "release-l61", 1u64), then: Apply))
     spec.max_body = 1048576u64
     spec.server_bytes = 16777216u64
@@ -510,7 +510,7 @@ fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool,
         channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
         commands: take commands, real), staged_clock)
-    let (endpoint, take sim) = std.sim.bucket.serve(tasks, time, take spec)
+    let (endpoint, take sim) = s3.bucket.serve(tasks, time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, time, tasks, random),
         sim_release_levels(), result.unwrap(store.level_sync(mut world)), 30000u64)
@@ -563,8 +563,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     trace_sink: Telemetry) -> Result[(), String] waits {
     // --- Arm 1: sim@1 bucket with S3 PUT head #7 latch (E1 + F5) ---
     let seed = 9161u64
-    let mut spec = std.sim.bucket.spec(seed)
-    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
+    let mut spec = s3.bucket.spec(seed)
+    list.push(mut spec.holds, s3.sim.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
         until: Requested("GET", "release-l91", 1u64), then: Apply))
     spec.max_body = 1048576u64
     spec.server_bytes = 16777216u64
@@ -573,7 +573,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
         commands: take clock_cmds, real), staged_clock)
-    let (endpoint, take sim) = std.sim.bucket.serve(tasks, sim_time, take spec)
+    let (endpoint, take sim) = s3.bucket.serve(tasks, sim_time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, sim_time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, sim_time, tasks, random),
         sim_release_levels(), result.unwrap(store.level_sync(mut world)), 30000u64)
@@ -648,7 +648,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         1000000))
     let v = store.version(store.snapshot(hd.db))
     result.unwrap(close_group(mut hd))
-    result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 7u64))
+    result.unwrap(s3.sim.requested(endpoint, "PUT", "head", 7u64))
     if let Ok(false) = acknowledged_now(mut hd.db, ticket_a) {} else {
         return Error("L91 E1: latch did not hold Commit A")
     }
@@ -675,7 +675,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     // Open the S3 latch and release Commit A first.
     let marker =
         b"GET /release-l91 HTTP/1.1\r\nHost: bucket.s3.test:8080\r\nConnection: close\r\n\r\n"
-    let bucket_net = std.sim.s3.endpoint_network(endpoint)
+    let bucket_net = s3.sim.endpoint_network(endpoint)
     let (_, take output) = net.split(result.unwrap(host.connect(bucket_net, std.net.localhost(
         8080u16), Never)))
     let mut marker_socket = take output
@@ -688,7 +688,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
         }
         sent += count
     }
-    result.unwrap(std.sim.s3.requested(endpoint, "GET", "release-l91", 1u64))
+    result.unwrap(s3.sim.requested(endpoint, "GET", "release-l91", 1u64))
     result.unwrap(channel.send(control, Resume))
     if let Error(_) = release_held(mut hd, true) {
         return Error("L91 E1: release_held failed after latch opened")

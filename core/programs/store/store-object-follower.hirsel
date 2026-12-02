@@ -1,5 +1,5 @@
 type ObjectAuthorityConfig {
-    client: std.object.Client,
+    client: s3.Client,
     level_name: String,
     op_ms: u64,
     sim: Option[(List[String], LevelSync)],
@@ -11,13 +11,13 @@ type ObjectAuthorityConfig {
     archive: Option[ArchiveAttachConfig]
 }
 
-pub fn object_authority(take c: std.object.Client, level_name: String, op_ms: u64) -> Authority {
+pub fn object_authority(take c: s3.Client, level_name: String, op_ms: u64) -> Authority {
     ObjectAuthority(ObjectAuthorityConfig(client: take c, level_name: string.from(level_name),
         op_ms, sim: None, stream: None, stream_root: None, cache: None, archive: None))
 }
 
-pub fn sim_authority(take c: std.object.Client, declared: SimLevels, take sync: LevelSync,
-    op_ms: u64) -> Authority {
+pub fn sim_authority(take c: s3.Client, declared: SimLevels, take sync: LevelSync, op_ms: u64) ->
+    Authority {
     SimAuthority(ObjectAuthorityConfig(client: take c, level_name: string.from(declared.strongest),
         op_ms, sim: Some((clone(declared.weak), take sync)), stream: None, stream_root: None,
         cache: None, archive: None))
@@ -107,9 +107,9 @@ pub fn follower_head(f: Follower) -> Result[HeadView, Error] {
 // §12.3): fetches `head` once, verifies namespace and optional expected store,
 // and returns its `HeadView` including `ORIGIN`. Performs zero writes and
 // never opens a writer or reads tails.
-pub fn head_view(mut client: std.object.Client, expect: Option[StoreId], op_ms: u64) -> Result[
-    HeadView, Error] waits {
-    let deadline = std.object.deadline_after_ms(client, op_ms)
+pub fn head_view(mut client: s3.Client, expect: Option[StoreId], op_ms: u64) -> Result[HeadView,
+    Error] waits {
+    let deadline = s3.deadline_after_ms(client, op_ms)
     let mut scratch = disk_allocation(fn() -> Result[Bytes, Error] {
         Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
     })?
@@ -137,8 +137,8 @@ pub fn head_view(mut client: std.object.Client, expect: Option[StoreId], op_ms: 
 // historical claim and confers no present writer authority. Dead names the
 // current pair. A foreign Store, another namespace, or a head older than or
 // beside `predecessor` is an error and closes nothing. Writes nothing.
-pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor: Claim,
-    attempt: Bytes, op_ms: u64) -> Result[HeadSettlement, Error] waits {
+pub fn settle_permit(mut client: s3.Client, store: StoreId, predecessor: Claim, attempt: Bytes,
+    op_ms: u64) -> Result[HeadSettlement, Error] waits {
     let observed = head_view(mut client, Some(store), op_ms)?
     history_settle(observed, predecessor, attempt)
 }

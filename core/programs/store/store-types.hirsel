@@ -76,7 +76,7 @@ pub type Failure: shareable + cross =
     | HistoryMissing(String, Option[u64])
     | Reclaimed(u64)
     | Retired
-    | Remote(std.object.Error)
+    | Remote(s3.Error)
     | Missed
     | Tiered(TieredRefusalRep)
     | NotReady(String)

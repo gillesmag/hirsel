@@ -1,7 +1,6 @@
-fn upload_cut_pack(mut client: std.object.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    seq: u64, mut wire: Bytes, mut cache: Option[pager.PackCacheIndex],
-    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[pages.HistoryRef,
-    types.Failure] waits {
+fn upload_cut_pack(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8, seq: u64,
+    mut wire: Bytes, mut cache: Option[pager.PackCacheIndex], mut workspace: history.HistoryBuffers,
+    deadline: u64) -> Result[pages.HistoryRef, types.Failure] waits {
     history.history_copy_header(mut wire, format.DiskContext(store: id, role: 3, seq: seq), epoch,
         kind)?
     let item = history.history_new_ref(seq, epoch, wire)
@@ -15,7 +14,7 @@ fn upload_cut_pack(mut client: std.object.Client, id: types.StoreKey, epoch: u64
     Ok(item)
 }
 
-fn history_write_pack_run(mut client: std.object.Client, id: types.StoreKey, epoch: u64, kind: u8,
+fn history_write_pack_run(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
     mut cache: Option[pager.PackCacheIndex], pack_layout: manifest.PackRun,
     mut known: manifest.PageLocations, mut pack_objects: Map[u64, pages.HistoryRef],
     mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers, deadline: u64) ->
@@ -29,18 +28,18 @@ fn history_write_pack_run(mut client: std.object.Client, id: types.StoreKey, epo
     Ok(())
 }
 
-pub fn history_write_page_cut(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
-    kind: u8, take prepared: manifest.PagedCutLayout, inherited: history.HistoryLocator,
-    cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
-    mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(manifest.PagedCutLayout, List[
-    pages.HistoryRef]), types.Failure] waits {
+pub fn history_write_page_cut(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
+    take prepared: manifest.PagedCutLayout, inherited: history.HistoryLocator, cache: Option[
+    pager.ObjectsCache], mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers,
+    deadline: u64) -> Result[(manifest.PagedCutLayout, List[pages.HistoryRef]),
+    types.Failure] waits {
     history_write_page_cut_direct(mut client, id, epoch, kind, take prepared, list.new(), map.new(),
         inherited, None, cache, mut buffers, mut workspace, deadline)
 }
 
-fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
-    kind: u8, take prepared: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack],
-    emitted: Map[u64, page_layout.PagePtr], inherited: history.HistoryLocator, direct: Option[View[
+fn history_write_page_cut_direct(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
+    take prepared: manifest.PagedCutLayout, tiered: List[pager.TieredCutPack], emitted: Map[u64,
+    page_layout.PagePtr], inherited: history.HistoryLocator, direct: Option[View[
     manifest.DirectPacks]], cache: Option[pager.ObjectsCache], mut buffers: manifest.PackBuffers,
     mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(manifest.PagedCutLayout, List[
     pages.HistoryRef]), types.Failure] waits {

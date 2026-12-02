@@ -91,7 +91,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=opts.scratch) as temp:
         manifest = Path(temp) / "inputs.json"
         source = opts.source or HERE / ("object_g7.hirsel" if opts.g7 else "object_live.hirsel")
-        document = inputs(source.resolve())
+        document = inputs(source.resolve(), pinned=("hirsel.ai/s3",))
         document["packages"][-1]["package"]["name"] = "object_live"
         manifest.write_text(json.dumps(document))
         network = Path(temp).resolve() / "network.hcfg"

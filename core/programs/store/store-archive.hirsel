@@ -1,22 +1,22 @@
 type ArchiveAttachConfig {
-    sink: std.object.Client,
+    sink: s3.Client,
     binding: u64
 }
 
 /// Attaches a point-in-time archive sink to an Authority (§15.7).
 /// The grant names the binding independently of the requested settings.
-pub fn archived(take a: Authority, take sink: std.object.Client, granted_id: u64) -> Result[
-    Authority, Error] {
+pub fn archived(take a: Authority, take sink: s3.Client, granted_id: u64) -> Result[Authority,
+    Error] {
     if granted_id == 0 {
         return Error(Missing("store.archive.binding"))
     }
-    let sink_bucket = std.object.bucket_config(sink)
+    let sink_bucket = s3.bucket_config(sink)
     match take a {
         LogAuthority(d, _) => Ok(LogAuthority(d, Some(ArchiveAttachConfig(sink: take sink,
             binding: granted_id)))),
         ObjectAuthority(take cfg) => {
             let mut oc = take cfg
-            if format.archive_bucket_overlaps(std.object.bucket_config(oc.client), sink_bucket) {
+            if format.archive_bucket_overlaps(s3.bucket_config(oc.client), sink_bucket) {
                 return Error(Stream(Overlap))
             }
             if let Some(ref_slot) = view oc.stream {
@@ -26,8 +26,8 @@ pub fn archived(take a: Authority, take sink: std.object.Client, granted_id: u64
                 }
             }
             if let Some(s_root_prefix) = view oc.stream_root {
-                let place_b = std.object.bucket_config(oc.client)
-                let sr_b = std.object.Bucket(endpoint: string.from(place_b.endpoint),
+                let place_b = s3.bucket_config(oc.client)
+                let sr_b = s3.Bucket(endpoint: string.from(place_b.endpoint),
                     aws_region: string.from(place_b.aws_region), bucket: string.from(
                     place_b.bucket), prefix: string.from(s_root_prefix), style: place_b.style)
                 if format.archive_bucket_overlaps(sr_b, sink_bucket) {
@@ -39,7 +39,7 @@ pub fn archived(take a: Authority, take sink: std.object.Client, granted_id: u64
         },
         SimAuthority(take cfg) => {
             let mut oc = take cfg
-            if format.archive_bucket_overlaps(std.object.bucket_config(oc.client), sink_bucket) {
+            if format.archive_bucket_overlaps(s3.bucket_config(oc.client), sink_bucket) {
                 return Error(Stream(Overlap))
             }
             if let Some(ref_slot) = view oc.stream {
@@ -95,7 +95,7 @@ type ArchiveLane {
     wake_timer: Option[Task[()]],
     source_tx: Option[Sender[history.ArchiveFetchReq]],
     source_bridge: Option[Task[()]],
-    sink_workers: Option[std.object.Workers]
+    sink_workers: Option[s3.Workers]
 }
 
 type ArchiveWorkerInput: send {
@@ -105,7 +105,7 @@ type ArchiveWorkerInput: send {
     op_ms: u64,
     allow_rebind: bool,
     source: ArchiveLaneSource,
-    sink_requests: std.object.Requests,
+    sink_requests: s3.Requests,
     control: Receiver[history.ArchiveLaneMsg],
     status: Latest[ArchiveStatusSnapshot]
 }
@@ -153,9 +153,9 @@ fn archive_error_summary(problem: types.Failure) -> String {
 }
 
 fn archive_lane_step_once(r: Random, source: ArchiveLaneSource, store: types.StoreKey,
-    binding_id: u64, allow_rebind: bool, mut sink: std.object.Client, op_ms: u64) -> Result[
+    binding_id: u64, allow_rebind: bool, mut sink: s3.Client, op_ms: u64) -> Result[
     history.ArchiveStepResult, types.Failure] waits {
-    let deadline = std.object.deadline_after_ms(sink, op_ms)
+    let deadline = s3.deadline_after_ms(sink, op_ms)
     match source {
         ArchiveDirSource(d) => history.archive_step_directory(r, d, store, binding_id, allow_rebind,
             mut sink, deadline),
@@ -278,7 +278,7 @@ fn archive_bridge_charge() -> u64 {
 fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
     let ArchiveWorkerInput(random, store, binding_id, op_ms, allow_rebind, source: take source,
         sink_requests: take sink_requests, control: take control, status: take status) = take input
-    let mut sink = std.object.attach(take sink_requests, None)
+    let mut sink = s3.attach(take sink_requests, None)
     let mut snap = ArchiveStatusSnapshot(seq: 0, binding_id, state: ArchiveUnknown,
         archived_through: None, acked_gen: 0, acked_digest: 0, acked_seg: 0, acked_entry: 0,
         last_error: None)
@@ -291,7 +291,7 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
             ArchiveSinkGet(take get_req) => {
                 let history.ArchiveSinkGetReq(key: get_key, max_bytes: get_max, ms: get_ms,
                     reply: take get_reply) = take get_req
-                let due = std.object.deadline_after_ms(sink, get_ms)
+                let due = s3.deadline_after_ms(sink, get_ms)
                 let res = history.archive_sink_get(mut sink, get_key, get_max, due)
                 let _ = channel.send(get_reply, take res)
             },
@@ -357,13 +357,13 @@ fn join_archive_tick(take tick: Option[Task[()]]) waits {
     }
 }
 
-fn start_archive_lane(mut db: Db, take sink: std.object.Client, config: ArchivePolicy,
+fn start_archive_lane(mut db: Db, take sink: s3.Client, config: ArchivePolicy,
     take grant: ArchiveWorkerGrant, allow_rebind: bool) waits {
     stop_archiver(mut db)
     let ArchiveWorkerGrant(worker: ArchiveTask(start: take start, worker: take worker),
         wake: ArchiveTask(start: take timer_start, worker: take wake_timer), bridge: take bridge,
         control: take control_tx, inbox: take control_rx, status: take status) = take grant
-    let (take sink_requests, take sink_workers) = std.object.split(take sink)
+    let (take sink_requests, take sink_workers) = s3.split(take sink)
     let (take source, take source_tx_opt, take source_bridge, take settle): (ArchiveLaneSource,
         Option[Sender[history.ArchiveFetchReq]], Option[Task[()]], Option[Sender[
         object_writer.JournalMsg]]) = match disk_state(db).backend {
@@ -439,7 +439,7 @@ fn stop_archiver(mut db: Db) waits {
 
 /// Binds an open disk or Bucket store to an archive sink via an explicit cut
 /// and starts its background archiver lane (A3).
-pub fn bind_archive(mut db: Db, take sink: std.object.Client, granted_binding: u64,
+pub fn bind_archive(mut db: Db, take sink: s3.Client, granted_binding: u64,
     settings: ArchiveSettings) -> Result[Ticket, Error] waits {
     healthy(db)?
     if !is_disk(db) {
@@ -452,7 +452,7 @@ pub fn bind_archive(mut db: Db, take sink: std.object.Client, granted_binding: u
         return Error(Conflict("archive binding"))
     }
     if object_writer_open(db) {
-        let sink_bucket = std.object.bucket_config(sink)
+        let sink_bucket = s3.bucket_config(sink)
         let src_bucket = object_writer.source_bucket(object_state(db))
         if format.archive_bucket_overlaps(src_bucket, sink_bucket) {
             return Error(Stream(Overlap))
@@ -536,9 +536,9 @@ pub fn archive_settle_now(mut db: Db) -> Result[(), Error] waits {
 }
 
 /// Reads the current `archive-head` for `store` by exact GET (zero LIST).
-pub fn archive_read_head(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[Option[
+pub fn archive_read_head(mut sink: s3.Client, store: StoreId, op_ms: u64) -> Result[Option[
     format.ArchiveHeadRep], Error] waits {
-    let deadline = std.object.deadline_after_ms(sink, op_ms)
+    let deadline = s3.deadline_after_ms(sink, op_ms)
     match failure_result_from_rep(history.archive_head_fetch(mut sink, store_key_to_rep(store),
         deadline))? {
         Some((take head, _)) => Ok(Some(take head)),
@@ -547,9 +547,9 @@ pub fn archive_read_head(mut sink: std.object.Client, store: StoreId, op_ms: u64
 }
 
 /// Exact-GET-only verification of `archive-head` and its chained index/base closure.
-pub fn archive_verify_closure(mut sink: std.object.Client, store: StoreId, op_ms: u64) -> Result[
+pub fn archive_verify_closure(mut sink: s3.Client, store: StoreId, op_ms: u64) -> Result[
     format.ArchiveHeadRep, Error] waits {
-    let deadline = std.object.deadline_after_ms(sink, op_ms)
+    let deadline = s3.deadline_after_ms(sink, op_ms)
     let Some((take head, _)) = failure_result_from_rep(history.archive_head_fetch(mut sink,
         store_key_to_rep(store), deadline))? else {
         return Error(NotFound)

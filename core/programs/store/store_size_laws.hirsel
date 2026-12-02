@@ -226,7 +226,7 @@ fn small_directory_place_need(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
 }
 
 type GrantedBucketOpen: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     network: Net,
     c: Clock,
     r: Random,
@@ -309,7 +309,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
         fail("Bucket writer share missed an archive startup allocation")
     }
     let _ = take reserved
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2151))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2151))
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
         r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)
@@ -342,7 +342,7 @@ fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result
     if refused.need != need {
         fail("§11.1 AP4a: the small Bucket shortage must name the whole place grant")
     }
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2151))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(2151))
     let input = GrantedBucketOpen(endpoint: clone(sim.endpoint), network: sim.network, c: sim.time,
         r, tasks, options: planned_opening(place))
     let running = task.spawn(tasks, bytes writer_need, take input, granted_bucket_cut)

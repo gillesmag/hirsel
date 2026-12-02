@@ -519,7 +519,7 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 
 | # | Field | Type | v3 owner | Note |
 |---|---|---|---|---|
-| 1 | `workers` | `Option[std.object.Workers]` | `ObjectWriterState` | Upload worker pool. |
+| 1 | `workers` | `Option[s3.Workers]` | `ObjectWriterState` | Upload worker pool. |
 | 2 | `tasks` | `Tasks` | **Consolidated into `DiskState.tasks`** | The same capability; it is not duplicated. |
 | 3 | `health` | `Latest[Health]` | `ObjectWriterState` | Holds root `Health` from `"status"`, which the lower module may name. |
 | 4 | `reclaims` | `Latest[ReclaimFailures]` | `ObjectWriterState` | |
@@ -653,7 +653,7 @@ Today the token is minted (`disk_identity(r)`) before the Hold PUT (`store-strea
 // host_stream. A resource: dropping it on unwind runs its finalizer (CONC-7, FAIL-11) under
 // a fixed grant (MEM-27); everything else the cleanup needs was reserved by hold_begin.
 pub opaque resource type HoldGuard grant bytes HOLD_CLEANUP_GRANT {
-    client: std.object.Client,          // the claim's client
+    client: s3.Client,          // the claim's client
     lane: StreamLane,                   // S/reg state and ETag
     buffers: TailBuffers,
     token: types.StoreKey,              // minted before the Hold PUT
@@ -666,22 +666,22 @@ pub opaque resource type HoldGuard grant bytes HOLD_CLEANUP_GRANT {
 }
 
 // Admits the guard and its cleanup before any Hold I/O. A refusal issues no Hold.
-pub fn hold_begin(take client: std.object.Client, take lane: StreamLane, take buffers: TailBuffers, token: types.StoreKey, against: u64, cleanup_ms: u64) -> Result[HoldGuard, (std.object.Client, StreamLane, TailBuffers, types.Failure)]
+pub fn hold_begin(take client: s3.Client, take lane: StreamLane, take buffers: TailBuffers, token: types.StoreKey, against: u64, cleanup_ms: u64) -> Result[HoldGuard, (s3.Client, StreamLane, TailBuffers, types.Failure)]
 pub fn hold_issue(mut guard: HoldGuard, deadline: u64) -> HoldIssue waits
 pub fn hold_reconcile(mut guard: HoldGuard, deadline: u64) -> HoldIssue waits
-pub fn hold_abandon(take guard: HoldGuard, deadline: u64) -> (std.object.Client, StreamLane, TailBuffers, AbandonResult) waits
+pub fn hold_abandon(take guard: HoldGuard, deadline: u64) -> (s3.Client, StreamLane, TailBuffers, AbandonResult) waits
 pub type HoldIssue = Held(rev_hold: u64) | Superseded(inc: u64) | Refused(types.Failure) | Unknown(types.Failure)
 pub type AbandonResult = Abandoned | AbandonFailed(types.Failure)
 
 // Private to host_stream: only the claim transitions below may disarm a guard.
-fn hold_release(take guard: HoldGuard, proof: Released) -> (std.object.Client, StreamLane, TailBuffers)
-fn hold_handoff(take armed: Armed, precondition: std.object.Precondition, take candidate: Bytes, deadline: u64) -> Handoff waits
+fn hold_release(take guard: HoldGuard, proof: Released) -> (s3.Client, StreamLane, TailBuffers)
+fn hold_handoff(take armed: Armed, precondition: s3.Precondition, take candidate: Bytes, deadline: u64) -> Handoff waits
 type Released = Superseded(inc: u64) | Refused(types.Failure)
-type Armed = Guarded(HoldGuard) | Unguarded(std.object.Client, StreamLane, TailBuffers)
-type Handoff = Issued(Disarmed, std.object.PendingStore) | NotIssued(Armed, Bytes, types.Failure)
+type Armed = Guarded(HoldGuard) | Unguarded(s3.Client, StreamLane, TailBuffers)
+type Handoff = Issued(Disarmed, s3.PendingStore) | NotIssued(Armed, Bytes, types.Failure)
 // The guard's parts after the lane owns H. `hold` keeps the token and its cleanup scratch for the
 // one post-handoff abandon, which runs only on a confirmed Conflict.
-type Disarmed { client: std.object.Client, lane: StreamLane, buffers: TailBuffers, hold: Option[(types.StoreKey, AbandonScratch)] }
+type Disarmed { client: s3.Client, lane: StreamLane, buffers: TailBuffers, hold: Option[(types.StoreKey, AbandonScratch)] }
 fn hold_conflict_abandon(mut d: Disarmed, deadline: u64) -> AbandonResult waits
 ```
 
@@ -699,13 +699,13 @@ fn hold_conflict_abandon(mut d: Disarmed, deadline: u64) -> AbandonResult waits
 4. **Explicit abort.** Any decision before the handoff not to proceed calls `hold_abandon`: a confirmed move, a candidate-build failure, an authorization refusal, a deadline. It returns `Abandoned` or `AbandonFailed(e)`. The second means the row may still exist and service rule (a) will remove it. An Abandon over an absent row counts as present (`store-stream-service.hirsel:171-182`), so abandoning an unissued token is harmless.
 5. **Cleanup address.** Explicit and finalizer Abandons use `abandon_prepared`, which addresses the register through the scratch's absolute stream-root key and sets the client prefix to the stream root itself before each request. It never relies on `stream_at_root` restoring the prefix, because that restore is skipped when cancellation unwinds a Place-head read (`store-stream-claim.hirsel:274-279`). It reads and re-encodes the register in the pre-admitted format-wide scratch and applies the intent in place (`store-stream-service.hirsel:224-236,310-325`).
 6. **Cancellation or failure unwind before the handoff.** If the claim task is cancelled at any `waits` point before the handoff, or an unexpected `?` unwinds the scope, the guard is dropped and its finalizer issues one Abandon bounded by `cleanup_ms`. It may wait, observes no cancellation and admits its request bookkeeping from its grant (`docs/spec/tasks.md:150-176`, `docs/spec/budgets.md` MEM-27).
-7. **Handoff.** `hold_handoff` is the one transition that ends guard ownership. It takes the still-armed guard (or, on the no-hold path, the unguarded parts) and the finished candidate, and issues the H PUT through `std.object.store_if_issue`. That function is required to have no cancellation point other than the entry of its one `channel.send`. If the send succeeds, the object lane owns the request. `hold_handoff` then disarms the guard in pure code, which is never cancelled (CONC-7). It returns `Issued` with the pending store and a `Disarmed` record holding the client, lane, buffers, token and cleanup scratch. If cancellation is observed at the send entry, the guard is still armed and its finalizer abandons. If the lane is closed, `NotIssued` returns the armed guard, the candidate and the failure, and the claim abandons explicitly.
-8. **After the handoff** the claim finishes with `std.object.store_if_finish(mut disarmed.client, pending)`. On `Conflict`, a resolved Mismatch proves that H can never become current. The claim calls `hold_conflict_abandon` with the `Disarmed` record. On `Refused`, `Undecided` or a cancellation while the lane owns the PUT, it does not abandon and the row stays `Held` (rule e). After `Applied` it never abandons. On every outcome other than `Conflict`, the claim keeps `disarmed.client`, `lane` and `buffers` for its next step and drops the token and scratch; nothing else reads them.
+7. **Handoff.** `hold_handoff` is the one transition that ends guard ownership. It takes the still-armed guard (or, on the no-hold path, the unguarded parts) and the finished candidate, and issues the H PUT through `s3.store_if_issue`. That function is required to have no cancellation point other than the entry of its one `channel.send`. If the send succeeds, the object lane owns the request. `hold_handoff` then disarms the guard in pure code, which is never cancelled (CONC-7). It returns `Issued` with the pending store and a `Disarmed` record holding the client, lane, buffers, token and cleanup scratch. If cancellation is observed at the send entry, the guard is still armed and its finalizer abandons. If the lane is closed, `NotIssued` returns the armed guard, the candidate and the failure, and the claim abandons explicitly.
+8. **After the handoff** the claim finishes with `s3.store_if_finish(mut disarmed.client, pending)`. On `Conflict`, a resolved Mismatch proves that H can never become current. The claim calls `hold_conflict_abandon` with the `Disarmed` record. On `Refused`, `Undecided` or a cancellation while the lane owns the PUT, it does not abandon and the row stays `Held` (rule e). After `Applied` it never abandons. On every outcome other than `Conflict`, the claim keeps `disarmed.client`, `lane` and `buffers` for its next step and drops the token and scratch; nothing else reads them.
 9. **Process death.** No finalizer runs. Service rule (a) (`first_seen_ns + hold_ns`) removes the row, as it does today.
 
 The implementation reserves two format-wide byte buffers, a reusable decoded row list of `(REG_LIMIT - REG_FIXED_BYTES) / REG_ROW_BYTES` actual `RegRow` items, and the encoded register path before issuing Hold. The explicit cleanup and the finalizer each keep their own buffer and address. Cancellation of an explicit cleanup can leave its request in the lane, so the finalizer uses the other buffer and address. Both paths use request-owned replies and one cleanup deadline for queue admission and reply collection. The literal finalizer grant is **19,392 B**: two channels per register attempt times eight attempts times `64 + bytes[LaneEvent]` (1,209 B), plus 40 B to verify a frame binding and 8 B for a register fault key. The caller keeps the original `max_rows` limit for Hold writes.
 
-**Prerequisite lane (`std.object`, before L8).** Split `store_if_retry` at its first `submit` (`core/std/object.hirsel:2552-2580`) into `store_if_issue(mut Client, key, pre, take body, deadline) -> Result[PendingStore, (Bytes, Error)] waits`, which returns once the lane has accepted the request, and `store_if_finish(mut Client, take PendingStore) -> (Result[Conditional, Error], Bytes) waits`, which receives the reply and runs the existing retry rules. `store_if_retry` becomes issue then finish. `store_if_issue` must build the request before its `channel.send` and do nothing that waits after it. The lane writes that property as a law over the split. `history_write_head` (`store-register.hirsel:14-16`) gains the same split. This lane changes no wire behaviour.
+**Prerequisite lane (`hirsel.ai/s3`, before L8).** Split `store_if_retry` at its first `submit` (`client.hirsel` of `hirsel.ai/s3`) into `store_if_issue(mut Client, key, pre, take body, deadline) -> Result[PendingStore, (Bytes, Error)] waits`, which returns once the lane has accepted the request, and `store_if_finish(mut Client, take PendingStore) -> (Result[Conditional, Error], Bytes) waits`, which receives the reply and runs the existing retry rules. `store_if_retry` becomes issue then finish. `store_if_issue` must build the request before its `channel.send` and do nothing that waits after it. The lane writes that property as a law over the split. `history_write_head` (`store-register.hirsel:14-16`) gains the same split. This lane changes no wire behaviour.
 
 `ClaimMachine[T]` keeps v2's per-phase payloads and its four post-H outcomes (§6.3). It is a `resource` type because the `Acquiring`, `Held` and `ReadyToBuild` phases own a `HoldGuard`. Phases after `HIssued` own no armed guard. The only post-issue Abandon is `hold_conflict_abandon` on a resolved Mismatch (rule e).
 
@@ -716,9 +716,9 @@ pub type ClaimPhase[T] =
     Init
   | Acquiring(guard: HoldGuard, head: history.HistoryHead, attach: format.Attach, tail: format.StreamRef, replay: pager.JournalReplay)
   | Held(guard: HoldGuard, rev_hold: u64, head: history.HistoryHead, attach: format.Attach, tail: format.StreamRef, cursor: TailScan, replay: pager.JournalReplay)
-  | NoHold(client: std.object.Client, lane: StreamLane, buffers: TailBuffers, head: history.HistoryHead, attach: format.Attach, tail: format.StreamRef, cursor: TailScan, replay: pager.JournalReplay)
-  | ReadyToBuild(armed: Armed, head_tag: std.object.ETag, attach_next: format.Attach, claimed: history.HistoryHead, replay: pager.JournalReplay, admitted: T)
-  | HIssued(disarmed: Disarmed, pending: std.object.PendingStore, attach_next: format.Attach, claimed: history.HistoryHead, authority: Bytes, replay: pager.JournalReplay, admitted: T)
+  | NoHold(client: s3.Client, lane: StreamLane, buffers: TailBuffers, head: history.HistoryHead, attach: format.Attach, tail: format.StreamRef, cursor: TailScan, replay: pager.JournalReplay)
+  | ReadyToBuild(armed: Armed, head_tag: s3.ETag, attach_next: format.Attach, claimed: history.HistoryHead, replay: pager.JournalReplay, admitted: T)
+  | HIssued(disarmed: Disarmed, pending: s3.PendingStore, attach_next: format.Attach, claimed: history.HistoryHead, authority: Bytes, replay: pager.JournalReplay, admitted: T)
   | HeadPublished(register: history.HistoryRegister, authority: Bytes, replay: pager.JournalReplay, admitted: T)
   | Claimed
   | FailedPreH(types.Failure, Option[AbandonResult])
@@ -804,13 +804,13 @@ Notes:
 | **3048** (running) | ClaimAuth, 49-byte `ORIGIN`, Format 11, `retirement_root` removal; **Lane 0 folded in** | **Hard predecessor of L1.** L1, L4, L7, L8 and L9 rebase onto the tags and layout 3048 lands. Keep authorization before TERM or Hold, and a fresh physical holder per open. L8 builds the `HoldGuard` around 3048's candidate builder. |
 | **3075** (not landed) | v2.147 empty-commit skip | **Lands before L1** and before the L6, L8, L9 and L12 ticket and probe paths. Keep the no-mutation predicate, the prior ticket, the no-cut rule and the fresh head fence with a covered ticket. Use its landed head check. `Done.info` follows its landed type. |
 | **3079** (landed `2d9e5e50`) | offline backup, check before stamp, writer fallback, listed-pack restore, damaged-backup laws | Placed as landed (§3.3, §5.3). Backup internals go to `capture` at L7; the public backup API stays at the root; `restore` stays public at the root with the listed-pack logic in `transfer` at L13. `store_backup_laws.hirsel:346,480` stay in `"store"`. |
-| **3080** (landed `979875cf`) | Bucket request counters in `std.object` | No store move touches the counters. Keep the `bucket_request_counts` fixture exact when tests move. No lane adds a local capture-counter display. |
+| **3080** (landed `979875cf`) | Bucket request counters in `hirsel.ai/s3` | No store move touches the counters. Keep the `bucket_request_counts` fixture exact when tests move. No lane adds a local capture-counter display. |
 | **3082** (landed `f601b90a`) | NVMe pack cache | The `ObjectsCache` type goes to `pager` at L5, cache I/O to `history` at L7, and writer state (`cache`), trim and the pager worker loop to `object_writer` at L9 (§3.5, §4.5). Public `objects_cache` stays at the root. The cache stays disposable. |
 | **3103** (design, STORE-SPEC v2.150) | write-path v2 | Coarse owners only: options and bytes in L1 (as root `Options` plus a `types` rep), page application in L2, Directory scheduling and acks in L6, transaction input in L12, and sizing at the root. The details are in 3103's DESIGN-v2.1.md §9 (amended by 3124, STORE-SPEC v2.153): the `ascending` flag as bit 63 of `DataRows.count` behind one accessor, kept by `push_data_row`, and prior-carrying `page_layout.*_source` edits in L2; `DirJournalMsg.Flush` with the `2g` queue unchanged, and worker-loop deadlines in L6; `put_ordered` in `txn` (DESIGN-v2.2.md §7, STORE-SPEC v2.159: an opt-in checked batch, three validating passes with a private overlay then `put_impl` per row; not built after the L95 ship gate failed in v2.162; every page source entry builds `apply_sorted_batch`'s layout, and replay rejects a bad prior before any copy); no sizing change (0 B). The runtime's `channel.receive_until` is a prerequisite lane. This cutover adds none. |
 | **3062 / 3076** (spec text) | v2.148 read path, v2.149 write path | Public `SharedCapture`, `RowView` and `Visit` are declared at the root. The L95 ship gate failed for `put_ordered` and `Error.OutOfOrder` (v2.162). Internals: shared backing in `capture` (L7), follower material in `object_writer` (L9), reader and visitors in `read` (L11), Tx range in `txn` (L12), and `DataRows.ascending` in `pages` (L2; it was `sorted` in v2.149). |
 | **3081** | platform seams | `platform.local` is an external consumer of L8/L9. Keep its standalone and streamed cases. |
 | `1b1fc30f`, `10d42c7e` (landed) | slot frame limits; recorded stream quotas | L8 carries the slot frame-limit pass-through. `check_stream_quota` (`store-streams.hirsel:19`) moves with `txn` (L12). Its callers `disk_start` (`store.hirsel:3631`) and `prepare_object_writer` (`store-object-writer.hirsel:210-212`) stay at the root (§3.5), so the check still runs before writer admission and no earlier lane calls into `txn`. |
-| **`std.object` issue/finish** (new, v3.1) | prerequisite of L8 | Splits `store_if_retry` and `history_write_head` at the lane handoff (§6.2). No wire change. |
+| **`hirsel.ai/s3` issue/finish** (new, v3.1) | prerequisite of L8 | Splits `store_if_retry` and `history_write_head` at the lane handoff (§6.2). No wire change. |
 
 ---
 
@@ -819,7 +819,7 @@ Notes:
 ### 9.1 Placement (`PROG-4`)
 
 - A test assigned to module `M` sees only `M`'s private members.
-- Mixed and end-to-end laws (`store_format14_laws`, `bucket_stream_claim_laws`, `std.sim.bucket.Bucket`/`Db` fixtures) stay in `"store"`.
+- Mixed and end-to-end laws (`store_format14_laws`, `bucket_stream_claim_laws`, `s3.bucket.Bucket`/`Db` fixtures) stay in `"store"`.
 - A pure single-module white-box assertion splits by declaration into a test file of the owning module, and its `[tests.runs]` key is updated.
 - Literal corpus bytes stay literal.
 - Exact admission numbers (`L90-Q4`, `L70`, `L85`, `L92`/`L93`) stay exact.
@@ -850,7 +850,7 @@ Lanes land in order on top of each other. Each lane:
 
 **v3.1 placement.** Each lane's "Move" and "Stays" lists below are the file-level summary. The declaration-level owners are §3.5's, and where they differ §3.5 wins. Every lane is landable alone in order: no landing references a declaration that a later lane moves, and the computed placement needs no temporary root adapter. The lane rows name the §3.5 changes that resolve 3115's concrete edges.
 
-**Predecessors:** 3048 (with Lane 0) and 3075 land before L1. The `std.object` issue/finish lane (§6.2) lands before L8.
+**Predecessors:** 3048 (with Lane 0) and 3075 land before L1. The `hirsel.ai/s3` issue/finish lane (§6.2) lands before L8.
 
 **Reds that may ride along:** none in O1, O4 or the corpus. Ordinary law reds follow the landing policy. Durability laws block.
 
@@ -920,7 +920,7 @@ Lanes land in order on top of each other. Each lane:
   - `SettleView` with `(sid, inc)` and the batch cursor, with reports delivered outside the view (§5.2);
   - plain `StreamFollowMaterial`;
   - the `1b1fc30f` frame-limit pass-through.
-  - the guard's admission, cleanup scratch and stream-root addressing, and the handoff over the `std.object` issue/finish split (§6.2).
+  - the guard's admission, cleanup scratch and stream-root addressing, and the handoff over the `hirsel.ai/s3` issue/finish split (§6.2).
 - **Laws.** `bucket_stream_laws`, `_service_`, `_claim_`, `_unhold_`, `_election_`, `_gc_`, `_janitor_`, `_direct_follow_`, `_exit_laws`; O2 (b–h); O3; O5; O1; O4.
 
 ### L9 — `object_writer` and `Backend`

@@ -62,8 +62,8 @@ fn derived_budgets() -> Result[(), String] {
         directory.group_bytes != 4194304u32 {
         fail("L60: Directory size formula")
     }
-    let config = std.object.LaneConfig(requested_lanes: 3, lane_bytes: mib)
-    let one_lane = std.object.LaneConfig(requested_lanes: 1, lane_bytes: mib)
+    let config = s3.LaneConfig(requested_lanes: 3, lane_bytes: mib)
+    let one_lane = s3.LaneConfig(requested_lanes: 1, lane_bytes: mib)
     let mut oversized_group: store.Settings = clone(o)
     oversized_group.resident_limit = Some(mib)
     oversized_group.pack_bytes = Some(mib)
@@ -79,7 +79,7 @@ fn derived_budgets() -> Result[(), String] {
         _ => fail("L60: Bucket sizing admitted a journal worker larger than the share"),
     }
     let bucket = maximal_plan(Bucket(config), share, o)
-    let default_lanes = std.object.LaneConfig(requested_lanes: 0, lane_bytes: mib)
+    let default_lanes = s3.LaneConfig(requested_lanes: 0, lane_bytes: mib)
     let default_bucket = maximal_plan(Bucket(default_lanes), share, o)
     if default_bucket.resident_limit >= bucket.resident_limit {
         fail("L60: Bucket default lanes")
@@ -103,7 +103,7 @@ fn derived_budgets() -> Result[(), String] {
             if short.need != floor || short.have != floor - 1 {
                 fail("L60: Bucket floor")
             }
-            expect_size_part(short.parts, "client_lanes", option.unwrap(std.object.lane_reservation(
+            expect_size_part(short.parts, "client_lanes", option.unwrap(s3.lane_reservation(
                 config)))
             let mut put_room = 0u64
             for part in short.parts {
@@ -124,7 +124,7 @@ fn derived_budgets() -> Result[(), String] {
     if let Ok(_) = store.planned(Directory, 18446744073709551615u64, opts) {
         fail("L60: checkpoint floor overflow")
     }
-    let overflow = std.object.LaneConfig(requested_lanes: 2, lane_bytes: 18446744073709551615u64)
+    let overflow = s3.LaneConfig(requested_lanes: 2, lane_bytes: 18446744073709551615u64)
     if let Ok(_) = store.planned(Bucket(overflow), 18446744073709551615u64, o) {
         fail("L60: lane reservation overflow")
     }

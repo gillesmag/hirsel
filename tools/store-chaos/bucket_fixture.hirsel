@@ -1,4 +1,4 @@
-// Native Bucket Store and std.object qualification fixture for Law N2.
+// Native Bucket Store and hirsel.ai/s3 qualification fixture for Law N2.
 type BucketChaosRead: send + codec {
     op: u64,
     left: u64,
@@ -68,13 +68,13 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
     let Some(access_id) = args.get(argv, 5) else {
         return Error(Exit(status: 2))
     }
-    let cfg = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
-        region_name), bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
+    let cfg = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from(region_name),
+        bucket: string.from(bucket_name), prefix: string.from(prefix), style: Path)
     let creds = std.cred.from_secret(string.from(access_id), secret.share(root), string.new())
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
-    let mut client = match std.object.start(n, tasks, take cfg, take creds, None, System, c, r,
-        lanes, deadline) {
+    let mut client = match s3.start(n, tasks, take cfg, take creds, None, System, c, r, lanes,
+        deadline) {
         Ok(take opened) => take opened,
         Error(_) => {
             let _ = stdout.write(out, "START_ERR\n")
@@ -86,7 +86,7 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
             return Error(Exit(status: 2))
         }
         let mp_deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
-        let mut up = match std.object.upload(mut client, string.from(key), Overwrite, mp_deadline) {
+        let mut up = match s3.upload(mut client, string.from(key), Overwrite, mp_deadline) {
             Ok(take u) => take u,
             Error(_) => {
                 let _ = stdout.write(out, "MP_UPLOAD_ERR\n")
@@ -97,13 +97,13 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
         let mut part: Bytes = list.with_capacity(65536)
         list.fill(mut part, 65536, 65u8)
         list.push(mut bodies, take part)
-        let (written, _) = std.object.parts(mut client, mut up, take bodies, mp_deadline)
+        let (written, _) = s3.parts(mut client, mut up, take bodies, mp_deadline)
         if let Error(_) = written {
-            let _ = std.object.abort(mut client, take up, mp_deadline)
+            let _ = s3.abort(mut client, take up, mp_deadline)
             let _ = stdout.write(out, "MP_PART_ERR\n")
             return Error(Exit(status: 6))
         }
-        match std.object.complete(mut client, take up, mp_deadline) {
+        match s3.complete(mut client, take up, mp_deadline) {
             Ok(Created(_)) => {
                 let _ = stdout.write(out, "MP_OK\n")
                 return Ok(())
@@ -118,7 +118,7 @@ pub fn chaos_bucket_main(n: Net, c: Clock, r: Random, tasks: Tasks, root: Secret
             },
         }
     }
-    let mut o = result.unwrap(bind_settings(Bucket(std.object.LaneConfig(requested_lanes: 1,
+    let mut o = result.unwrap(bind_settings(Bucket(s3.LaneConfig(requested_lanes: 1,
         lane_bytes: 1048576)), 2147483648u64, default_settings()))
     o.settings.create = Some(mode == "init")
     o.claim_auth = Some(bucket_adopt_auth(r))

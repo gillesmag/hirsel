@@ -538,9 +538,8 @@ fn parked_bucket_read(take job: (Reader, Snapshot, Table[u64, Bytes])) -> Result
     get(handle, at, rows, 7)
 }
 
-fn restored_bucket_delivery(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
-    rows: Table[u64, Bytes], key: String, take objects: std.sim.s3.Report) -> Result[(),
-    DeployError] waits {
+fn restored_bucket_delivery(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, rows: Table[u64,
+    Bytes], key: String, take objects: s3.sim.Report) -> Result[(), DeployError] waits {
     let mut seed = deploy_result(arch_law_sink_client(sim, tasks, 37313, ""))?
     deploy_result(restore_parallel_seed(take objects, mut seed, ""))?
     let (time, take controller) = provide.clock(0, 1369353600000)
@@ -568,7 +567,7 @@ fn restored_bucket_delivery(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
             let work: (Reader, Snapshot, Table[u64, Bytes]) = (take reading, take captured, clone(
                 rows))
             let call = task.spawn(tasks, bytes 4194304u64, take work, parked_bucket_read)
-            result.unwrap(std.sim.s3.requested(sim.endpoint, "GET", key, 1))
+            result.unwrap(s3.sim.requested(sim.endpoint, "GET", key, 1))
             clock.advance_to(mut ticks, 10000000)
             deploy_result(arch_law_put_garbage(mut seed, "first-cold/release", 0, 1, DF_OP_MS))?
             match result.unwrap(task.join(take call)) {
@@ -687,11 +686,10 @@ fn l70_collection_ids() -> Result[(), Error] {
     failure_result_from_rep(types.capacity(checked))
 }
 
-fn l70_bucket_open(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
-    mut world: LevelWorld, mut service: JournalService, create: bool) -> Result[(Db,
-    std.object.RequestMonitor), Error] waits {
+fn l70_bucket_open(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
+    mut service: JournalService, create: bool) -> Result[(Db, s3.RequestMonitor), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
-    let monitor = std.object.request_monitor(client)
+    let monitor = s3.request_monitor(client)
     let auth = if mode >= 2 {
         sim_authority(take client, SimLevels(weak: list.new(), strongest: "bucket"), level_sync(
             mut world)?, DF_OP_MS)
@@ -718,19 +716,19 @@ fn l70_bucket_open(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u6
     Ok((take db, take monitor))
 }
 
-fn l70_request_jobs(monitor: std.object.RequestMonitor) -> u64 {
-    let operations: Inline[std.object.Operation, 17] =[S3Open, S3Fetch, S3FetchRange,
-        S3FetchChanged, S3Put, S3PutConditional, S3PutIf, S3ListObjects, S3Erase, S3Upload, S3Part,
-        S3Complete, S3CompleteConditional, S3Abort, S3Head, S3ListUploads, S3GetBucketLocation]
+fn l70_request_jobs(monitor: s3.RequestMonitor) -> u64 {
+    let operations: Inline[s3.Operation, 17] =[S3Open, S3Fetch, S3FetchRange, S3FetchChanged, S3Put,
+        S3PutConditional, S3PutIf, S3ListObjects, S3Erase, S3Upload, S3Part, S3Complete,
+        S3CompleteConditional, S3Abort, S3Head, S3ListUploads, S3GetBucketLocation]
     let mut jobs = 0u64
     for op in operations {
-        jobs += std.object.request_counts(monitor, ObjectRequest(op)).jobs
+        jobs += s3.request_counts(monitor, ObjectRequest(op)).jobs
     }
-    jobs + std.object.request_counts(monitor, ReconcileWrite).jobs + std.object.request_counts(
-        monitor, ValidateCredentials).jobs
+    jobs + s3.request_counts(monitor, ReconcileWrite).jobs + s3.request_counts(monitor,
+        ValidateCredentials).jobs
 }
 
-fn l70_bucket_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
+fn l70_bucket_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
     mut world: LevelWorld, mut service: JournalService) -> Result[(), Error] waits {
     let (take opened, take writer_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
         mut service, true)?
@@ -789,7 +787,7 @@ fn l70_bucket_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u
         let mut body: Bytes = list.with_capacity(131072)
         list.fill(mut body, 131072, 17u8)
         let mut packet: Bytes = list.new()
-        let until = std.object.deadline_after_ms(sender, DF_OP_MS)
+        let until = s3.deadline_after_ms(sender, DF_OP_MS)
         let transfer = bound bytes 65536 {
             history.history_upload_pack(mut sender, "unpublished", body, mut packet, until)
         }
@@ -995,7 +993,7 @@ fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
     seq_check_residency(r, promoted, sequence, ResidentTiered, 3)
 }
 
-fn l70_plain_bucket_commit(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, prefix: String,
+fn l70_plain_bucket_commit(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, prefix: String,
     sequence: bool) -> Result[(u64, Bytes), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, prefix, 2)?
     let opts = exit_open_opts(true, 1)
@@ -1022,7 +1020,7 @@ fn l70_plain_bucket_commit(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, 
     durable(mut db, trim_law_receipt(take outcome)?)?
     let journal_bytes = file_end(db) - offset
     let mut inspect = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, prefix, 1)?
-    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let _ = history.history_fetch_head(mut inspect, mut head, due) ?=> Remote
     let capture = failure_result_from_rep(history.history_decode_head(head))?
@@ -1127,8 +1125,8 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn l70_direct_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, checkpointed: bool) ->
-    Result[(), Error] waits {
+fn l70_direct_cycle(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, checkpointed: bool) -> Result[
+    (), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, "chunks/", 2)?
     let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
         sim.time, r, df_options(true)) ?=> |Refusal(error: take e, ..)| take e
@@ -1224,7 +1222,7 @@ fn l70_direct_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, checkpo
     blob_law_reads(funded, snapshot(db), files, value, widths)?
     close(take db)?
     let again = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 77, "chunks/", 2)?
-    let observed = std.object.request_monitor(again)
+    let observed = s3.request_monitor(again)
     let mut options = df_options(false)
     options.probe_budget = 0
     options.free_budget = 0
@@ -1236,10 +1234,10 @@ fn l70_direct_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, checkpo
         let cold_branch = option.unwrap(branch(reopened, "cold-fork"))
         let memory_copy = snapshot(reopened)
         let _ = blob_law_sweep(mut reopened, files, 18446744073709551615u64, 20)?
-        let reads = std.object.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
+        let reads = s3.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
         let cut = checkpoint(mut reopened)?
         durable(mut reopened, cut)?
-        let finished = std.object.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
+        let finished = s3.request_counts(observed, ObjectRequest(S3FetchRange)).jobs
         if finished != reads {
             let mut note = string.from("zero-budget resident sweep issued extra range reads ")
             string.push_u64(mut note, finished - reads)
@@ -1341,7 +1339,7 @@ fn l70_direct_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, checkpo
     close(take reopened)
 }
 
-fn l70_bucket_funding(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64) -> Result[(),
+fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64) -> Result[(),
     Error] waits {
     let keyed = mode >= 2
     let short = mode % 2 == 1
@@ -1546,7 +1544,7 @@ fn l70_bucket_funding(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode:
     close(take db)
 }
 
-fn residency_cache_open(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Option[Dir],
+fn residency_cache_open(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Option[Dir],
     create: bool) -> Result[Db, Error] waits {
     let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37581,
         "cache-place/", 2)?
@@ -1661,8 +1659,7 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
     reclaim_barrier(cold)?
     let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37582,
         "cache-place/", 1)?
-    match std.object.stat(std.object.opener(probe), key, std.object.deadline_after_ms(probe,
-        DF_OP_MS)) {
+    match s3.stat(s3.opener(probe), key, s3.deadline_after_ms(probe, DF_OP_MS)) {
         Error(NotFound) => (),
         _ => fail("retired pack survived its last lease and reclaim"),
     }
@@ -1674,11 +1671,11 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
     }
     close(take cold)?
     let damaged_name = history.history_key("p-", authoritative)
-    let due = std.object.deadline_after_ms(probe, DF_OP_MS)
+    let due = s3.deadline_after_ms(probe, DF_OP_MS)
     let mut raw = failure_result_from_rep(history.history_read_object(mut probe, damaged_name,
         authoritative, due))?
     raw[damaged_root.offset + 16] ^= 1u8
-    let (take written, _) = std.object.store(mut probe, damaged_name, take raw, due)
+    let (take written, _) = s3.store(mut probe, damaged_name, take raw, due)
     let _ = (take written) ?=> Remote
     drop(take probe)
     let mut broken = residency_cache_open(model, tasks, r, None, false)?

@@ -1,7 +1,7 @@
 pub type ExpiryCutoff: cross = KeepFromBase(u64) | KeepFromTime(u64)
 
 pub type ExpiryPlan: key + send {
-    head: std.object.ETag,
+    head: s3.ETag,
     floor: RestoreToken,
     previous: RestoreToken
 }
@@ -127,29 +127,28 @@ fn expiry_below(name: String, kind: u8, floor: format.ArchiveBaseRowRep) -> bool
     (raw[0] == b'p' && seq < frontier.next_pack) || (raw[0] == b'm' && seq < frontier.next_gen)
 }
 
-fn expiry_push_namespace(mut src: std.object.Client, id: types.StoreKey, inc: Inline[u8, 16]) ->
-    String {
-    let cfg = std.object.bucket_config(src)
+fn expiry_push_namespace(mut src: s3.Client, id: types.StoreKey, inc: Inline[u8, 16]) -> String {
+    let cfg = s3.bucket_config(src)
     let mut prefix = string.from(cfg.prefix)
     string.push(mut prefix, format.archive_key(id, inc, ""))
-    std.object.set_prefix(mut src, take prefix)
+    s3.set_prefix(mut src, take prefix)
 }
 
-fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseRowRep, held: Map[
-    String, ()], op_ms: u64) -> Result[u64, Error] waits {
-    let mut batch: List[std.object.Entry] = list.with_capacity(int.widen(std.object.LIST_PAGE_MAX))
+fn expiry_erase(mut src: s3.Client, kind: u8, floor: format.ArchiveBaseRowRep, held: Map[String,
+    ()], op_ms: u64) -> Result[u64, Error] waits {
+    let mut batch: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
     let mut after = string.new()
     let mut removed = 0u64
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut batch)
-        let page = std.object.list(mut src, mut batch, "", after, std.object.LIST_PAGE_MAX,
-            std.object.deadline_after_ms(src, op_ms)) ?=> Remote
+        let page = s3.list(mut src, mut batch, "", after, s3.LIST_PAGE_MAX, s3.deadline_after_ms(
+            src, op_ms)) ?=> Remote
         for entry in batch {
             let mut key = string.new()
-            std.object.push_key(mut key, entry.key)
+            s3.push_key(mut key, entry.key)
             if expiry_below(key, kind, floor) && !map.contains(held, key) {
-                std.object.erase(mut src, key, std.object.deadline_after_ms(src, op_ms)) ?=> Remote
+                s3.erase(mut src, key, s3.deadline_after_ms(src, op_ms)) ?=> Remote
                 removed += 1
             }
         }
@@ -157,7 +156,7 @@ fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseR
             return Ok(removed)
         }
         let mut next_name = string.new()
-        std.object.push_key(mut next_name, page.after)
+        s3.push_key(mut next_name, page.after)
         if order.compare(next_name, after) != Greater {
             return Error(failure_from_rep(format.disk_fault("archive-list", 0, Order)))
         }
@@ -165,20 +164,20 @@ fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseR
     }
 }
 
-pub fn archive_expire(mut src: std.object.Client, parent: StoreId, settings: ArchiveExpirySettings,
+pub fn archive_expire(mut src: s3.Client, parent: StoreId, settings: ArchiveExpirySettings,
     protected_from_ms: Option[u64], approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) ->
     Result[ExpiryResult, Error] waits {
     let id = store_key_to_rep(parent)
     let Some((take head, tag)) = failure_result_from_rep(history.archive_head_fetch(mut src, id,
-        std.object.deadline_after_ms(src, op_ms)))? else {
+        s3.deadline_after_ms(src, op_ms)))? else {
         return Error(NotFound)
     }
     let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, EachRequest(
         op_ms)))?
     let rows = restore_base_rows(mut src, head, idx, op_ms)?
     let requested = expiry_select(rows, settings.keep_from, protected_from_ms)?
-    let kept = failure_result_from_rep(history.kept_preview_holds(head.holds,
-        std.object.client_wall_ms(src)))?
+    let kept = failure_result_from_rep(history.kept_preview_holds(head.holds, s3.client_wall_ms(
+        src)))?
     let mut limiting_holds: List[format.PreviewHoldRep] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut limiting_holds, list.len(kept))))?
     let mut floor_ordinal = requested.base_ordinal
@@ -207,14 +206,14 @@ pub fn archive_expire(mut src: std.object.Client, parent: StoreId, settings: Arc
     if let Some(_) = approved {
         // Even a retry at the installed floor fences concurrent changes before deletion.
         match failure_result_from_rep(history.archive_head_cas(mut src, id, Match(tag), candidate,
-            std.object.deadline_after_ms(src, op_ms)))? {
+            s3.deadline_after_ms(src, op_ms)))? {
             ArchiveCasConflict(_, _) => return Error(Conflict("expiry plan changed")),
             ArchiveCasUncertain => return Error(Undecided),
             ArchiveCasApplied(_) => (),
         }
         let prefix = expiry_push_namespace(mut src, id, candidate.incarnation)
         let res = expiry_erase(mut src, head.source_kind, floor, held, op_ms)
-        let _ = std.object.set_prefix(mut src, take prefix)
+        let _ = s3.set_prefix(mut src, take prefix)
         removed = res?
     }
     Ok(ExpiryResult(plan, limiting_holds: take limiting_holds, deleted: removed))

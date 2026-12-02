@@ -83,9 +83,9 @@ fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Mov
 }
 
 // The loopback bucket, with the Fleet's Places at its root.
-fn fleet_root(take endpoint: String) -> std.object.Bucket {
-    std.object.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move",
-        prefix: "", style: Path)
+fn fleet_root(take endpoint: String) -> s3.Bucket {
+    s3.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move", prefix: "",
+        style: Path)
 }
 
 // Place `place` is the Store `live.place_store` names in the loopback bucket.
@@ -105,8 +105,8 @@ fn fleet_bucket(network: Net, port: u16, key: Secret) -> live.PlaceBucket {
     sizes.group_commits = Some(1)
     sizes.head_poll_ms = Some(600000)
     live.PlaceBucket(net: network, bucket: fleet_root(take endpoint), access: "AKIAFLEETMOVE",
-        key: secret.share(key), lanes: std.object.LaneConfig(requested_lanes: 1u64,
-        lane_bytes: 1048576u64), op_ms: 15000, share: 2147483648, sizes: take sizes)
+        key: secret.share(key), lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        op_ms: 15000, share: 2147483648, sizes: take sizes)
 }
 
 // The Place's head as the bucket holds it now, read by a client of the law's own.
@@ -131,7 +131,7 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
     let (take listener, at) = result.unwrap(host.listen(network, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "fleet-move-bucket-secret-key-0000")), "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
+    let service = s3.sim.Loopback(bucket: "fleet-move", access_key: "AKIAFLEETMOVE",
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
     let bucket = task.spawn(tasks, bytes 16777216u64, MoveBucket(listener: take listener,
@@ -785,20 +785,19 @@ fn exited(code: i32) -> platform.launcher.End {
 // Every object under place `place`'s prefix, by key and ETag: a PUT of any object, the
 // head's included, changes it.
 fn place_objects(cl: MoveCluster, network: Net, clock: Clock, random: Random, place: u64) -> List[(
-    String, std.object.ETag)] waits {
+    String, s3.ETag)] waits {
     let mut client = result.unwrap(live.place_client(place_bucket(network, cl.port, cl.key, place),
         cl.tasks, clock, random))
-    let due = std.object.deadline_after_ms(client, 15000u64)
-    let mut found: List[std.object.Entry] = list.with_capacity(int.widen(std.object.LIST_PAGE_MAX))
-    let page = result.unwrap(std.object.list(mut client, mut found, "", "",
-        std.object.LIST_PAGE_MAX, due))
+    let due = s3.deadline_after_ms(client, 15000u64)
+    let mut found: List[s3.Entry] = list.with_capacity(int.widen(s3.LIST_PAGE_MAX))
+    let page = result.unwrap(s3.list(mut client, mut found, "", "", s3.LIST_PAGE_MAX, due))
     if page.truncated {
         fail("fixture: the place holds more objects than one listing")
     }
-    let mut out: List[(String, std.object.ETag)] = list.new()
+    let mut out: List[(String, s3.ETag)] = list.new()
     for entry in found {
         let mut name = string.new()
-        std.object.push_key(mut name, entry.key)
+        s3.push_key(mut name, entry.key)
         list.push(mut out, (take name, entry.etag))
     }
     take out

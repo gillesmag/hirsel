@@ -514,7 +514,7 @@ fn direct_blob_directory_cut_adopts_resident_edges(d: Dir, c: Clock, r: Random, 
 @test
 fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(12839))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(12839))
     let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
         sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let (take files, take named) = blob_adoption_law(mut db)?
@@ -524,7 +524,7 @@ fn direct_blob_bucket_cut_adopts_resident_edges(c: Clock, r: Random, tasks: Task
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, named, blob_law_widths(2, 4096,
         0))?
     close(take reopened)?
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     Ok(())
 }
 

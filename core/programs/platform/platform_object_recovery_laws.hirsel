@@ -1,35 +1,34 @@
 // The bucket every law here runs against: 1 MiB request bodies and a 16 MiB
 // service task.
 fn recovery_bucket_with(tasks: Tasks, real: Clock, seed: u64, take request_holds: List[
-    std.sim.s3.Hold]) -> std.sim.bucket.Bucket waits {
-    let mut spec = std.sim.bucket.spec(seed)
+    s3.sim.Hold]) -> s3.bucket.Bucket waits {
+    let mut spec = s3.bucket.spec(seed)
     spec.holds = take request_holds
     spec.max_body = 1048576
     spec.server_bytes = 16777216
-    std.sim.bucket.start(tasks, real, take spec)
+    s3.bucket.start(tasks, real, take spec)
 }
 
-fn recovery_bucket_client(s: std.sim.bucket.Bucket, tasks: Tasks, seed: u64) ->
-    store.Authority waits {
+fn recovery_bucket_client(s: s3.bucket.Bucket, tasks: Tasks, seed: u64) -> store.Authority waits {
     recovery_bucket_endpoint_client(s.endpoint, s.time, tasks, seed)
 }
 
-fn recovery_bucket_endpoint_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks,
+fn recovery_bucket_endpoint_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks,
     seed: u64) -> store.Authority waits {
     store.object_authority(recovery_bucket_wire_client(endpoint, time, tasks, seed), "bucket",
         30000)
 }
 
-fn recovery_bucket_wire_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks,
-    seed: u64) -> std.object.Client waits {
+fn recovery_bucket_wire_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, seed: u64) ->
+    s3.Client waits {
     let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let root = result.unwrap(secret.seal(take sample, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
-    let opts = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
-        bucket: "bucket", prefix: "", style: Virtual)
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let opts = s3.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1", bucket: "bucket",
+        prefix: "", style: Virtual)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = clock.deadline_after_ms(host.mono_ns(time), 30000)
-    result.unwrap(std.object.start_simulated(endpoint, tasks, take opts, take credentials, time,
+    result.unwrap(s3.start_simulated(endpoint, tasks, take opts, take credentials, time,
         provide.random(seed), lanes, deadline))
 }
 
@@ -51,18 +50,18 @@ fn object_install_record(mut db: store.Db, tasks: Tasks, activation: u64,
     Ok(take identity)
 }
 
-fn read_bucket_activation(mut readers: store.Followers, tasks: Tasks,
-    fixture: std.sim.bucket.Bucket, seed: u64, owner: store.FollowerOwner, plan: store.FollowerPlan,
-    expected: Option[store.StoreId]) -> Result[(u64, Bytes), store.Error] waits {
+fn read_bucket_activation(mut readers: store.Followers, tasks: Tasks, fixture: s3.bucket.Bucket,
+    seed: u64, owner: store.FollowerOwner, plan: store.FollowerPlan, expected: Option[
+    store.StoreId]) -> Result[(u64, Bytes), store.Error] waits {
     let slot = store.follower_slot(owner, plan)?
     let f = store.follower(mut readers, take slot, recovery_bucket_client(fixture, tasks, seed),
         fixture.time, expected)?
     runner.follower_release(f, 10)
 }
 
-fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[
-    (), store.Error] waits {
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+fn object_adoption_trace(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    store.Error] waits {
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut options = store.writer_opening(Bucket(lanes), 134217728u64, {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576)
@@ -136,7 +135,7 @@ fn bucket_hand_install_adopts_at_12(c: Clock, rnd: Random, tasks: Tasks) -> Resu
     store.Error] waits {
     let fixture = recovery_bucket_with(tasks, c, 1123u64, list.new())
     let outcome = object_adoption_trace(c, rnd, tasks, fixture)
-    let _ = std.sim.bucket.finish(take fixture)
+    let _ = s3.bucket.finish(take fixture)
     outcome
 }
 
@@ -148,7 +147,7 @@ const WITNESS_ACTIVATION_PUT: u64 = 12
 type WitnessHistory = EarlierPrepared | DifferentPrepared | StandaloneAtTen | SameClaimAbsent
 
 fn witness_store_options() -> store.Opening {
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let limits = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576)
@@ -180,7 +179,7 @@ fn witness_empty_commits(mut writer: store.Db, commits: u64) -> Result[(), store
     Ok(())
 }
 
-fn witness_law_case(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+fn witness_law_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     wanted: WitnessHistory) -> Result[(), store.Error] waits {
     if let EarlierPrepared = wanted {
         return witness_overtaken(c, rnd, tasks, sim)
@@ -204,10 +203,10 @@ fn witness_law_case(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Buc
     witness_observe(c, rnd, tasks, sim, base, wanted)
 }
 
-fn witness_observe(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+fn witness_observe(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     base: ActivationAttempt, wanted: WitnessHistory) -> Result[(), store.Error] waits {
     let options = witness_store_options()
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
@@ -247,15 +246,15 @@ fn bucket_activation_witness_distinguishes_prepared(c: Clock, rnd: Random, tasks
     let histories: Inline[WitnessHistory, 4] =[EarlierPrepared, DifferentPrepared, StandaloneAtTen,
         SameClaimAbsent]
     for history in histories {
-        let mut request_holds: List[std.sim.s3.Hold] = list.with_capacity(1)
+        let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
         if let EarlierPrepared = history {
-            list.push(mut request_holds, std.sim.s3.Hold(method: "PUT", key: "head",
+            list.push(mut request_holds, s3.sim.Hold(method: "PUT", key: "head",
                 from: WITNESS_ACTIVATION_PUT, count: 1, until: Requested("GET", "head",
                 WITNESS_PROBE_GET), then: ApplyLoseReply))
         }
         let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
         let seen = witness_law_case(c, rnd, tasks, sim, history)
-        let report = std.sim.bucket.finish(take sim)
+        let report = s3.bucket.finish(take sim)
         seen?
         // The register stores activation at HEAD payload offset 24.
         let final_head = view report.head_writes[list.len(report.head_writes) - 1]
@@ -280,7 +279,7 @@ type ActivationAttempt: send {
 }
 
 type ActivationWriter: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     time: Clock,
     rnd: Random,
     tasks: Tasks,
@@ -322,7 +321,7 @@ fn write_prepared_ten(take trial: ActivationWriter) -> Result[(), store.Error] w
     store.close(take writer)
 }
 
-fn witness_overtaken(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+fn witness_overtaken(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
     store.Error] waits {
     let (report_ready, await_ready): (Sender[ActivationAttempt], Receiver[ActivationAttempt]) =
         channel.new(1)
@@ -330,7 +329,7 @@ fn witness_overtaken(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bu
         ready: take report_ready)
     let writer = task.spawn(tasks, bytes 33554432, take trial, write_prepared_ten)
     let base = result.unwrap(channel.receive(await_ready))
-    result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
     let mut opts = witness_store_options()
     opts.settings.create = Some(false)
     opts.expect = Some(base.id)
@@ -349,7 +348,7 @@ type MovedActivation {
     allow_other: bool,
 }
 
-fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     schedule: MovedActivation) -> Result[(), store.Error] waits {
     let options = witness_store_options()
     let authority = recovery_bucket_client(sim, tasks, 1)
@@ -465,7 +464,7 @@ fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> S
 
 fn recovery_read_authority(tasks: Tasks, time: Clock, take authority: store.Authority,
     options: store.Opening, id: store.StoreId) -> Result[(u64, Bytes), store.Error] waits {
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
@@ -482,18 +481,18 @@ fn recovery_read_authority(tasks: Tasks, time: Clock, take authority: store.Auth
 
 fn observe_moved_activation(c: Clock, rnd: Random, tasks: Tasks, seed: u64,
     schedule: MovedActivation) -> Result[(), store.Error] waits {
-    let mut request_holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    let rule: std.sim.s3.Hold = if schedule.prepared_applies {
-        std.sim.s3.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
-            until: At(50000000), then: ApplyLoseReply)
+    let mut request_holds: List[s3.sim.Hold] = list.with_capacity(1)
+    let rule: s3.sim.Hold = if schedule.prepared_applies {
+        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1, until: At(
+            50000000), then: ApplyLoseReply)
     } else {
-        std.sim.s3.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
+        s3.sim.Hold(method: "PUT", key: "head", from: WITNESS_ACTIVATION_PUT, count: 1,
             until: Never, then: Drop)
     }
     list.push(mut request_holds, take rule)
     let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
     let observed = moved_activation_case(c, rnd, tasks, sim, schedule)
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     observed?
     let mut prepared_at_ten = false
     for applied_head in report.head_writes {
@@ -529,13 +528,13 @@ fn bucket_moved_activation_recovery(c: Clock, rnd: Random, tasks: Tasks, env_see
 
 fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follower_fails: bool) ->
     Result[(), store.Error] waits {
-    let mut request_holds: List[std.sim.s3.Hold] = list.with_capacity(2)
+    let mut request_holds: List[s3.sim.Hold] = list.with_capacity(2)
     if follower_fails {
-        list.push(mut request_holds, std.sim.s3.Hold(method: "GET", key: "head",
+        list.push(mut request_holds, s3.sim.Hold(method: "GET", key: "head",
             from: WITNESS_PROBE_GET + 1, count: 5, until: Requested("GET", "after-probe", 1),
             then: Apply))
     }
-    list.push(mut request_holds, std.sim.s3.Hold(method: "PUT", key: "head",
+    list.push(mut request_holds, s3.sim.Hold(method: "PUT", key: "head",
         from: WITNESS_ACTIVATION_PUT, count: 1, until: Requested("GET", "after-probe", 1),
         then: ApplyLoseReply))
     let sim = recovery_bucket_with(tasks, c, seed, take request_holds)
@@ -545,7 +544,7 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
         ready: take report_ready)
     let writer = task.spawn(tasks, bytes 33554432, take trial, write_prepared_ten)
     let base = result.unwrap(channel.receive(await_ready))
-    result.unwrap(std.sim.s3.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "head", WITNESS_ACTIVATION_PUT))
     let mut host_test = trace_probe_authority(c, rnd, (base.id.hi, base.id.lo), base.old_binding,
         base.new_binding, Some(clone(base.pair)), false)
     if follower_fails {
@@ -595,8 +594,8 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
     }
     {
         let mut marker = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, 3)
-        let deadline = std.object.deadline_after_ms(marker, 30000)
-        let (response, _) = std.object.fetch(mut marker, "after-probe", list.new(), deadline)
+        let deadline = s3.deadline_after_ms(marker, 30000)
+        let (response, _) = s3.fetch(mut marker, "after-probe", list.new(), deadline)
         if let Error(NotFound) = response {} else {
             fail("L54-H: the release marker did not reach S3")
         }
@@ -610,7 +609,7 @@ fn refusal_write_follower(c: Clock, rnd: Random, tasks: Tasks, seed: u64, follow
         expect(installed_new(host_test, 10) && collection_keeps(mut host_test, true, true),
             "L54-H: the follower evidence did not decide the attempt")
     }
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     let last_write = view report.head_writes[list.len(report.head_writes) - 1]
     expect(last_write.data[88] == 1 && last_write.data[112] == 10,
         "L54-H: the refused probe wrote a claim")

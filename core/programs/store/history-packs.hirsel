@@ -64,9 +64,9 @@ fn history_locate_row(raw: Bytes, at: u64) -> pages.HistoryRef {
         len: format.read_le(raw, at + 16, 8), digest: format.read_le(raw, at + 24, 8))
 }
 
-fn history_locator_rows(mut client: std.object.Client, id: types.StoreKey,
-    checkpoint_ref: pages.HistoryRef, file: String, depth: u8, raw: Bytes,
-    mut located: HistoryLocator, budget: RequestBudget) -> Result[(), types.Failure] waits {
+fn history_locator_rows(mut client: s3.Client, id: types.StoreKey, checkpoint_ref: pages.HistoryRef,
+    file: String, depth: u8, raw: Bytes, mut located: HistoryLocator, budget: RequestBudget) ->
+    Result[(), types.Failure] waits {
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
         let item = history_locate_row(raw, i * 32)
@@ -118,14 +118,14 @@ fn history_locator_rows(mut client: std.object.Client, id: types.StoreKey,
     Ok(())
 }
 
-pub fn history_locator(mut client: std.object.Client, head: HistoryHead, mark: HistoryMark,
-    raw: Bytes, deadline: u64) -> Result[HistoryLocator, types.Failure] waits {
+pub fn history_locator(mut client: s3.Client, head: HistoryHead, mark: HistoryMark, raw: Bytes,
+    deadline: u64) -> Result[HistoryLocator, types.Failure] waits {
     history_locator_at(mut client, head.store, head.checkpoint, mark, raw, StepUntil(deadline))
 }
 
-pub fn history_locator_at(mut client: std.object.Client, id: types.StoreKey,
-    checkpoint: pages.HistoryRef, mark: HistoryMark, raw: Bytes, budget: RequestBudget) -> Result[
-    HistoryLocator, types.Failure] waits {
+pub fn history_locator_at(mut client: s3.Client, id: types.StoreKey, checkpoint: pages.HistoryRef,
+    mark: HistoryMark, raw: Bytes, budget: RequestBudget) -> Result[HistoryLocator,
+    types.Failure] waits {
     let mut state = empty_history_locator()
     state.checkpoint = Some(checkpoint)
     let file = history_read_key("e-", checkpoint)?
@@ -144,7 +144,7 @@ pub type ObjectPackRead {
     preview: Option[pager.PreviewRead],
     archive_binding: Option[u64],
     authority_kind: u8,
-    client: std.object.Client,
+    client: s3.Client,
     locator: HistoryLocator,
     deadline: u64,
     admitted_base: Option[HistoryOpenBase],
@@ -152,14 +152,14 @@ pub type ObjectPackRead {
     cache: Option[pager.ObjectsCache]
 }
 
-pub fn history_reader(take client: std.object.Client, deadline: u64) -> ObjectPackRead {
+pub fn history_reader(take client: s3.Client, deadline: u64) -> ObjectPackRead {
     ObjectPackRead(following: false, last_domain: 0, replay_domain: 0, observed: None,
         direct_floor: cell.new(0u64), writer_claim: false, preview: None, archive_binding: None,
         authority_kind: 1, client: take client, locator: empty_history_locator(), deadline,
         admitted_base: None, stream_root: None, cache: None)
 }
 
-pub fn history_list_page(mut client: std.object.Client, locator: HistoryLocator, deadline: u64,
+pub fn history_list_page(mut client: s3.Client, locator: HistoryLocator, deadline: u64,
     cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(
     String, page_layout.Image), types.Failure] waits {
     let Some(item) = map.get(locator.rows, ptr.pack) else {
@@ -230,7 +230,7 @@ pub fn pack_stream_staged(mut stream: HistoryPackStream) -> Option[HostFile] {
     replace(mut stream.staging, None)
 }
 
-fn history_stream_refill(mut client: std.object.Client, deadline: u64, path: String,
+fn history_stream_refill(mut client: s3.Client, deadline: u64, path: String,
     mut stream: HistoryPackStream) -> Result[(), types.Failure] waits {
     let at = stream.read_through
     if at == stream.reference.len {
@@ -261,7 +261,7 @@ fn history_stream_refill(mut client: std.object.Client, deadline: u64, path: Str
     Ok(())
 }
 
-fn history_stream_copy(mut client: std.object.Client, deadline: u64, path: String,
+fn history_stream_copy(mut client: s3.Client, deadline: u64, path: String,
     mut stream: HistoryPackStream, need: u64, mut dst: Bytes) -> Result[(), types.Failure] waits {
     list.clear(mut dst)
     while list.len(dst) < need limit need {
@@ -275,7 +275,7 @@ fn history_stream_copy(mut client: std.object.Client, deadline: u64, path: Strin
     Ok(())
 }
 
-fn history_stream_hash(mut client: std.object.Client, deadline: u64, path: String,
+fn history_stream_hash(mut client: s3.Client, deadline: u64, path: String,
     mut stream: HistoryPackStream, width: u64, mut check: std.check.Xxh3) -> Result[(),
     types.Failure] waits {
     let mut remaining = width
@@ -291,7 +291,7 @@ fn history_stream_hash(mut client: std.object.Client, deadline: u64, path: Strin
     Ok(())
 }
 
-pub fn history_scan_list_pack(mut client: std.object.Client, deadline: u64, path: String,
+pub fn history_scan_list_pack(mut client: s3.Client, deadline: u64, path: String,
     mut stream: HistoryPackStream, id: types.StoreKey, next_stamp: u64, offsets: List[u64]) ->
     Result[pages.PagePack, types.Failure] waits {
     let item = stream.reference

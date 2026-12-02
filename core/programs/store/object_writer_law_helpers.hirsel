@@ -13,7 +13,7 @@ pub fn group_law_worker(tasks: Tasks) -> (Sender[ObjectJournalStart], Sender[Jou
     (take init, take send_to, take delivered, take observed, take woken, take actor)
 }
 
-pub fn start_group_law_worker(init: Sender[ObjectJournalStart], take requests: std.object.Requests,
+pub fn start_group_law_worker(init: Sender[ObjectJournalStart], take requests: s3.Requests,
     take held: history.HistoryRegister, take metadata: Bytes,
     take workspace: history.HistoryBuffers, op_ms: u64) waits {
     let opened = ObjectJournalStart(requests: take requests, register: take held,

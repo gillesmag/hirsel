@@ -41,7 +41,7 @@ fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.Store
                     return Error(format.disk_fault(path, at, Malformed))
                 }
                 let deadline = if request.deadline == 0 {
-                    std.object.opener_deadline_ms(client, op_ms)
+                    s3.opener_deadline_ms(client, op_ms)
                 } else {
                     request.deadline
                 }

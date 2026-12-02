@@ -1200,7 +1200,7 @@ fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 @test
 fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for lost in[false, true] {
-        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3937))
+        let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3937))
         let outcome = bucket_scrub_repair_case(c, r, tasks, sim, lost)
         let _ = bucket_law_finish(take sim)
         outcome?
@@ -1208,8 +1208,8 @@ fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     Ok(())
 }
 
-fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
-    lost: bool) -> Result[(), Error] waits {
+fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket, lost: bool) ->
+    Result[(), Error] waits {
     let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
         default_settings()))
     options.pack_bytes = 512
@@ -1224,15 +1224,15 @@ fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: std.sim.buck
     bucket_law_checkpoint(mut db)?
     let (a, key) = bucket_scrub_first_pack(db)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     if lost {
-        let _ = std.object.erase(mut witness, key, deadline) ?=> Remote
+        let _ = s3.erase(mut witness, key, deadline) ?=> Remote
     } else {
         let mut raw: Bytes = list.with_capacity(1048576)
         let _ = failure_result_from_rep(history.history_fetch(mut witness, key, mut raw, deadline))?
         let end = 72 + 16 + format.read_le(raw, 76, 4)
         raw[end - 1] = raw[end - 1] ^ 1u8
-        let (take stored, _) = std.object.store(mut witness, key, take raw, deadline)
+        let (take stored, _) = s3.store(mut witness, key, take raw, deadline)
         let _ = stored ?=> Remote
     }
     let mut faults: List[Fault] = list.new()
@@ -1451,7 +1451,7 @@ fn disk_test_scrub_repair_tiered_from_archive(d: Dir, c: Clock, r: Random, tasks
         seed += 1
         let sim = df_complete_expired_sim(tasks, c, seed)
         let outcome = archive_repair_case(d, sim, tasks, r, case)
-        let _ = std.sim.bucket.finish(take sim)
+        let _ = s3.bucket.finish(take sim)
         outcome?
     }
     Ok(())
@@ -1462,7 +1462,7 @@ fn archive_repair_settings() -> ArchiveSettings {
         tick_ms: Some(60000u64), hold_bytes: Some(67108864u64), task_bytes: None)
 }
 
-fn archive_repair_open(path: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
+fn archive_repair_open(path: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
     take plan: OpenPlan) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "repair-arch/")?
     let auth = archived(log_authority(path), take sink, 1)?
@@ -1470,8 +1470,8 @@ fn archive_repair_open(path: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: R
         archive_repair_settings())) ?=> |Refusal(error: take e, ..)| take e)
 }
 
-fn archive_repair_case(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, case: u8) ->
-    Result[(), Error] waits {
+fn archive_repair_case(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random, case: u8) -> Result[
+    (), Error] waits {
     let path = disk_test_directory(d)
     let mut db = archive_repair_open(path, sim, tasks, r, 201, tiered_repair_plan()?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?

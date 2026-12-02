@@ -388,7 +388,7 @@ fn field(mut reply: http.Response, name: String, value: String) -> Result[(), ht
     http.header(mut reply, owned(name)?, owned(value)?)
 }
 
-fn range_request(req: http.Request, selected: Representation) -> Option[object.Want] noalloc {
+fn range_request(req: http.Request, selected: Representation) -> Option[http_range.Want] noalloc {
     if http.method(req) != string.as_bytes("GET") || http.field_at(req, string.as_bytes("range"),
         1) != None || http.field_at(req, string.as_bytes("if-range"), 1) != None {
         return None
@@ -399,7 +399,7 @@ fn range_request(req: http.Request, selected: Representation) -> Option[object.W
         }
     }
     let value = http.field(req, string.as_bytes("range"))?
-    let want = http_object.parse_range(value)?
+    let want = http_range.parse_range(value)?
     // A nonzero suffix is satisfiable even for an empty file (§14.1.2). Ignore it
     // under §14.2 because there is no last byte for a 206 Content-Range.
     match want {
@@ -444,15 +444,15 @@ fn version_reply(req: http.Request, item: Entry, selected: Representation, immut
         http.response(304, list.new(), false)?
     } else if let Some(want) = range_request(req, selected) {
         let size = selected.size
-        let Some((first, end)) = object.range_span(want, size) else {
+        let Some((first, end)) = http_range.range_span(want, size) else {
             let mut unsatisfied = http.response(416, b"", false)?
-            http.header(mut unsatisfied, b"Content-Range", http_object.content_range(size, None))?
+            http.header(mut unsatisfied, b"Content-Range", http_range.content_range(size, None))?
             field(mut unsatisfied, "Accept-Ranges", "bytes")?
             field(mut unsatisfied, "Vary", "Accept-Encoding")?
             return Ok(take unsatisfied)
         }
         let mut partial = payload(selected, 206, first, end)?
-        http.header(mut partial, b"Content-Range", http_object.content_range(size, Some((first,
+        http.header(mut partial, b"Content-Range", http_range.content_range(size, Some((first,
             end))))?
         take partial
     } else {

@@ -3,7 +3,7 @@
 // A Timeline child (§15.7 "Timeline reads") has no hold: its `hold.stamp` is zero, and
 // every exact head read applies the floor test instead of looking for a listed hold.
 pub opaque type PreviewRead: send {
-    reader: std.object.Opener,
+    reader: s3.Opener,
     parent: types.StoreKey,
     incarnation: Inline[u8, 16],
     hold: format.PreviewHoldRep,
@@ -16,18 +16,18 @@ pub opaque type PreviewRead: send {
 }
 
 pub fn share_preview(source: PreviewRead) -> PreviewRead {
-    PreviewRead(reader: std.object.share_opener(source.reader), parent: source.parent,
+    PreviewRead(reader: s3.share_opener(source.reader), parent: source.parent,
         incarnation: source.incarnation, hold: source.hold, base: format.archive_base_summary(
         source.base), packs: arc.share(source.packs), data: arc.share(source.data),
         direct: arc.share(source.direct), frontier: source.frontier, op_ms: source.op_ms)
 }
 
-pub fn held_preview_head(reader: std.object.Opener, parent: types.StoreKey, inc: Inline[u8, 16],
+pub fn held_preview_head(reader: s3.Opener, parent: types.StoreKey, inc: Inline[u8, 16],
     hold: format.PreviewHoldRep, due: u64) -> Result[format.ArchiveHeadRep, types.Failure] waits {
     let key = format.archive_head_key(parent)
-    let request = std.object.GetRange(key: clone(key), lo: 0, hi: 18446744073709551615u64,
+    let request = s3.GetRange(key: clone(key), lo: 0, hi: 18446744073709551615u64,
         buffer: manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?, deadline: due)
-    let (take result, take raw) = std.object.read_range(reader, take request)
+    let (take result, take raw) = s3.read_range(reader, take request)
     match take result {
         Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => (),
         Ok(_) => return Error(Lost),
@@ -73,13 +73,13 @@ pub fn held_preview_head(reader: std.object.Opener, parent: types.StoreKey, inc:
 
 // The timeline mount's first exact head read (§15.7): the archive's
 // incarnation, after the floor test at the boundary's base.
-pub fn timeline_incarnation(reader: std.object.Opener, parent: types.StoreKey, binding_id: u64,
+pub fn timeline_incarnation(reader: s3.Opener, parent: types.StoreKey, binding_id: u64,
     boundary: manifest.RestoreBoundary, op_ms: u64) -> Result[Inline[u8, 16], types.Failure] waits {
     let key = format.archive_head_key(parent)
-    let request = std.object.GetRange(key: clone(key), lo: 0, hi: 18446744073709551615u64,
+    let request = s3.GetRange(key: clone(key), lo: 0, hi: 18446744073709551615u64,
         buffer: manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?,
-        deadline: std.object.opener_deadline_ms(reader, op_ms))
-    let (take result, take raw) = std.object.read_range(reader, take request)
+        deadline: s3.opener_deadline_ms(reader, op_ms))
+    let (take result, take raw) = s3.read_range(reader, take request)
     match take result {
         Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => (),
         Ok(_) => return Error(Lost),
@@ -99,15 +99,15 @@ pub fn timeline_incarnation(reader: std.object.Opener, parent: types.StoreKey, b
     Ok(head.incarnation)
 }
 
-fn preview_range(reader: std.object.Opener, parent: types.StoreKey, inc: Inline[u8, 16],
+fn preview_range(reader: s3.Opener, parent: types.StoreKey, inc: Inline[u8, 16],
     hold: format.PreviewHoldRep, path: String, size: u64, lo: u64, hi: u64, due: u64) -> Result[
     Bytes, types.Failure] waits {
     if hi > size || lo >= hi {
         return Error(format.disk_fault(path, lo, Malformed))
     }
-    let request = std.object.GetRange(key: clone(path), lo, hi, buffer: manifest.disk_read_buffer(
-        hi - lo)?, deadline: due)
-    let (take got, take raw) = std.object.read_range(reader, take request)
+    let request = s3.GetRange(key: clone(path), lo, hi, buffer: manifest.disk_read_buffer(hi - lo)?,
+        deadline: due)
+    let (take got, take raw) = s3.read_range(reader, take request)
     match take got {
         Ok(meta) if meta.size == size && list.len(raw) == hi - lo => Ok(take raw),
         Ok(_) => Error(format.disk_fault(path, lo, Truncated)),
@@ -119,8 +119,8 @@ fn preview_range(reader: std.object.Opener, parent: types.StoreKey, inc: Inline[
     }
 }
 
-pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
-    origin: manifest.RestoreOrigin, op_ms: u64) -> Result[PreviewRead, types.Failure] waits {
+pub fn preview_open(reader: s3.Opener, child: types.StoreKey, origin: manifest.RestoreOrigin,
+    op_ms: u64) -> Result[PreviewRead, types.Failure] waits {
     let Some((inc, stamp)) = manifest.origin_archive(origin) else {
         return Error(Foreign)
     }
@@ -128,7 +128,7 @@ pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
     let b = origin.boundary
     let hold = format.PreviewHoldRep(child, binding_id: origin.binding_id, boundary: b, until_ms: 0,
         stamp)
-    let due = std.object.opener_deadline_ms(reader, op_ms)
+    let due = s3.opener_deadline_ms(reader, op_ms)
     let head = held_preview_head(reader, parent, inc, hold, due)?
     let Some(floor) = view head.floor_base else {
         return Error(Lost)
@@ -142,7 +142,7 @@ pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
             return Error(format.disk_fault("archive-index", 0, Order))
         }
         let key = format.archive_key(parent, inc, format.archive_index_rel(ref.ordinal, ref.digest))
-        let reading = std.object.opener_deadline_ms(reader, op_ms)
+        let reading = s3.opener_deadline_ms(reader, op_ms)
         let raw = preview_range(reader, parent, inc, hold, key, ref.len, 0, ref.len, reading)?
         let page = format.decode_archive_index(key, parent, ref, raw)?
         if raw[29u64] != b.source_kind {
@@ -166,10 +166,9 @@ pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
                 if row.frontier.first_index_ordinal != ref.ordinal {
                     return Error(format.disk_fault(key, 72, Order))
                 }
-                return Ok(PreviewRead(reader: std.object.share_opener(reader), parent,
-                    incarnation: inc, hold, base: format.archive_base_summary(row), packs: arc.new(
-                    take packs), data: arc.new(map.new()), direct: arc.new(map.new()), frontier: (0,
-                    0), op_ms))
+                return Ok(PreviewRead(reader: s3.share_opener(reader), parent, incarnation: inc,
+                    hold, base: format.archive_base_summary(row), packs: arc.new(take packs),
+                    data: arc.new(map.new()), direct: arc.new(map.new()), frontier: (0, 0), op_ms))
             }
         }
         if let Some(prev) = page.prev {
@@ -213,7 +212,7 @@ pub fn preview_pack_range(source: PreviewRead, seq: u64, row: pages.ForeignPack,
     deadline: u64) -> Result[Bytes, types.Failure] waits {
     let key = preview_pack_key(source, seq, row)?
     let due = if deadline == 0 {
-        std.object.opener_deadline_ms(source.reader, source.op_ms)
+        s3.opener_deadline_ms(source.reader, source.op_ms)
     } else {
         deadline
     }
@@ -282,7 +281,7 @@ pub fn preview_base(source: PreviewRead) -> View[format.ArchiveBaseRowRep] in so
 
 pub fn preview_recheck(source: PreviewRead) -> Result[(), types.Failure] waits {
     let _ = held_preview_head(source.reader, source.parent, source.incarnation, source.hold,
-        std.object.opener_deadline_ms(source.reader, source.op_ms))?
+        s3.opener_deadline_ms(source.reader, source.op_ms))?
     Ok(())
 }
 
@@ -361,6 +360,6 @@ pub fn preview_check_pack(source: PreviewRead, seq: u64, pack: pages.PagePack) -
 pub fn preview_scrub_input(source: PreviewRead, seq: u64, row: pages.ForeignPack) -> Result[(String,
     format.JournalInput), types.Failure] {
     let path = preview_pack_key(source, seq, row)?
-    Ok((take path, format.object_scrub_input(std.object.share_opener(source.reader), source.op_ms,
-        row.len, row.digest, manifest.disk_read_buffer(65536)?)))
+    Ok((take path, format.object_scrub_input(s3.share_opener(source.reader), source.op_ms, row.len,
+        row.digest, manifest.disk_read_buffer(65536)?)))
 }

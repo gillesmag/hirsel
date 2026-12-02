@@ -3,7 +3,7 @@ const FOLLOW_ROUNDS: u64 = 32
 
 // Applies any remaining slices of a sealed `(sid, inc)` tail in `[from_seq, cutoff]`
 // that landed after step 1 stopped and before the claim's cutoff (Case B).
-fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: std.object.Client,
+fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: s3.Client,
     mut buffers: host_stream.TailBuffers, root: String, place_prefix: String, head_witness: Bytes,
     authority_kind: u8, st: format.SealedTail, from_seq: u64, store: StoreId, epoch: u64,
     mut replay: pager.JournalReplay, ceiling: u64, deadline: u64) -> Result[bool, Error] waits {
@@ -19,8 +19,8 @@ fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: std.obje
         } else {
             0
         }
-        let ok = host_stream.stream_at_root(mut client, scoped fn(mut c: std.object.Client) ->
-            Result[bool, Error] waits {
+        let ok = host_stream.stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[bool,
+            Error] waits {
             match stream_tail_batch(domain, mut c, mut seal_lane, mut buffers, place_prefix,
                 head_witness, host_stream_id_from_rep(st.tail.sid), st.tail.inc, seq, store, epoch,
                 skip, 18446744073709551615u64, true, false, mut replay, Some(ceiling), deadline)? {
@@ -37,7 +37,7 @@ fn stream_follow_apply_sealed_range(domain: core.Cell[u64], mut client: std.obje
     Ok(true)
 }
 
-fn stream_follow_wrap_capture(domain: u64, head: history.HistoryHead, tag: std.object.ETag,
+fn stream_follow_wrap_capture(domain: u64, head: history.HistoryHead, tag: s3.ETag,
     take attach: Option[format.Attach], take head_bytes: Bytes, live_next_seq: u64,
     take replay: pager.JournalReplay) -> Result[Option[Arc[object_writer.FollowCapture]], Error] {
     let material = failure_result_from_rep(host_stream.stream_follow_make_capture(head, tag,
@@ -52,8 +52,8 @@ fn stream_follow_wrap_capture(domain: u64, head: history.HistoryHead, tag: std.o
 // 404 observes that `head` moved.
 fn stream_follow_load_fresh(mut source: history.ObjectPackRead, root: String, place_prefix: String,
     expected: Option[StoreId], mut buffers: host_stream.TailBuffers, mut scratch: Bytes,
-    ceiling: u64, initial: bool) -> Result[(history.HistoryHead, std.object.ETag, Option[
-    format.Attach], Bytes, pager.JournalReplay), Error] waits {
+    ceiling: u64, initial: bool) -> Result[(history.HistoryHead, s3.ETag, Option[format.Attach],
+    Bytes, pager.JournalReplay), Error] waits {
     // Unbounded: refetches the head until a capture is consistent.
     loop forever {
         let (take capture, take attach, tag) = failure_result_from_rep(
@@ -86,7 +86,7 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
         Some(r) => string.from(r),
         None => return Error(Missing("stream_root")),
     }
-    let place_prefix = std.object.bucket_config(source.client).prefix
+    let place_prefix = s3.bucket_config(source.client).prefix
     let old_charge = match previous {
         Some(old_capture) => old_capture.resident,
         None => 0u64,
@@ -102,7 +102,7 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
         entry: pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0u64),
         checkpoint: pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0u64), floor: 0,
         binding: [0u8; 32], origin: None)
-    let mut cur_tag = std.object.ETag(octets: [0u8; 64], len: 0)
+    let mut cur_tag = s3.ETag(octets: [0u8; 64], len: 0)
     let mut cur_attach: Option[format.Attach] = None
     let mut cur_bytes: Bytes = list.new()
     let mut scan_from = 0u64
@@ -247,15 +247,14 @@ fn stream_follow_capture(mut source: history.ObjectPackRead, previous: Option[Ar
         let deadline = source.deadline
         // Step 1: read X's slices from `scan_from` until first not-yet-created.
         let (take slices, stop_seq, _) = host_stream.stream_at_root(mut source.client, scoped fn(
-            mut c: std.object.Client) -> Result[(List[host_stream.FollowSlice], u64, bool),
-            Error] waits {
+            mut c: s3.Client) -> Result[(List[host_stream.FollowSlice], u64, bool), Error] waits {
             failure_result_from_rep(host_stream.stream_follow_scan_slices(mut c, mut lane,
                 mut buffers, place_prefix, cur_bytes, tail, store_key_to_rep(store_key_from_rep(
                 store)), epoch, scan_from, deadline))
         })?
         // Step 2: GET `S/reg`, issued AFTER the last batch read completed.
-        host_stream.stream_at_root(mut source.client, scoped fn(mut c: std.object.Client) -> Result[
-            (), Error] waits {
+        host_stream.stream_at_root(mut source.client, scoped fn(mut c: s3.Client) -> Result[(),
+            Error] waits {
             failure_result_from_rep(host_stream.stream_reg_read(mut lane, mut c, deadline))
         })?
         // Step 3: GET X's `head`, issued AFTER step 2's response.

@@ -4,7 +4,7 @@ pub type StoreId: codec + key {
     lo: u64
 }
 
-pub type StorageKind: send = Directory() | Bucket(std.object.Bucket)
+pub type StorageKind: send = Directory() | Bucket(s3.Bucket)
 
 pub type Caller: codec + key + shareable + cross {
     issuer: u8,

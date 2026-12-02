@@ -11,17 +11,16 @@ fn restore_pack_part(mut file: HostFile, path: String, offset: u64, width: u64, 
     Ok(take part)
 }
 
-fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Upload,
-    mut file: HostFile, path: String, size: u64, width: u64, hdr: Bytes, op_ms: u64) -> Result[(),
-    Error] waits {
+fn restore_upload_parts(mut dst: s3.Client, mut upload: s3.Upload, mut file: HostFile, path: String,
+    size: u64, width: u64, hdr: Bytes, op_ms: u64) -> Result[(), Error] waits {
     let mut pos = 0u64
     while pos < size limit size {
         let part_length = order.min(width, size - pos)
         let raw = restore_pack_part(mut file, path, pos, part_length, hdr)?
         let mut batch: List[Bytes] = list.with_capacity(1)
         list.push(mut batch, take raw)
-        let due = std.object.deadline_after_ms(dst, op_ms)
-        let (sent, _) = std.object.parts(mut dst, mut upload, take batch, due)
+        let due = s3.deadline_after_ms(dst, op_ms)
+        let (sent, _) = s3.parts(mut dst, mut upload, take batch, due)
         let _ = sent ?=> Remote
         pos += part_length
     }
@@ -30,8 +29,8 @@ fn restore_upload_parts(mut dst: std.object.Client, mut upload: std.object.Uploa
 
 // Every request starts its own `op_ms` deadline: a pack upload and its
 // readback grow with the pack, so the budget bounds one request only.
-fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, seq: u64,
-    op_ms: u64) -> Result[pages.HistoryRef, Error] waits {
+fn restore_upload_pack(mut dst: s3.Client, d: Dir, id: types.StoreKey, seq: u64, op_ms: u64) ->
+    Result[pages.HistoryRef, Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
     let size = (failure_result_from_rep(manifest.disk_io(host.stat_file(mut file)))?).size
@@ -54,35 +53,35 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
     let part_size = history.history_part_width(size)
     if size <= part_size {
         let raw = restore_pack_part(mut file, path, 0, size, hdr)?
-        let due = std.object.deadline_after_ms(dst, op_ms)
-        let (result_put, _) = std.object.store_if_retry(mut dst, name, Absent, take raw, due)
+        let due = s3.deadline_after_ms(dst, op_ms)
+        let (result_put, _) = s3.store_if_retry(mut dst, name, Absent, take raw, due)
         match take result_put {
             Ok(_) => (),
             Error(Uncertain(_)) => (),
             Error(take e) => return Error(Remote(take e)),
         }
     } else {
-        let opened = std.object.deadline_after_ms(dst, op_ms)
-        let mut upload = std.object.upload(mut dst, name, NoClobber, opened) ?=> Remote
+        let opened = s3.deadline_after_ms(dst, op_ms)
+        let mut upload = s3.upload(mut dst, name, NoClobber, opened) ?=> Remote
         if let Error(take problem) = restore_upload_parts(mut dst, mut upload, mut file, path, size,
             part_size, hdr, op_ms) {
-            let due = std.object.deadline_after_ms(dst, op_ms)
-            let _ = std.object.abort(mut dst, take upload, due)
+            let due = s3.deadline_after_ms(dst, op_ms)
+            let _ = s3.abort(mut dst, take upload, due)
             return Error(take problem)
         }
-        let completing = std.object.deadline_after_ms(dst, op_ms)
-        let completed = std.object.complete_unresolved(mut dst, upload, completing)
-        let due = std.object.deadline_after_ms(dst, op_ms)
+        let completing = s3.deadline_after_ms(dst, op_ms)
+        let completed = s3.complete_unresolved(mut dst, upload, completing)
+        let due = s3.deadline_after_ms(dst, op_ms)
         match completed {
             Ok(Created(_)) => (),
             Ok(Exists) => {
-                let _ = std.object.abort(mut dst, take upload, due)
+                let _ = s3.abort(mut dst, take upload, due)
             },
             Error(Uncertain(_)) => {
-                let _ = std.object.abort(mut dst, take upload, due)
+                let _ = s3.abort(mut dst, take upload, due)
             },
             Error(take e) => {
-                let _ = std.object.abort(mut dst, take upload, due)
+                let _ = s3.abort(mut dst, take upload, due)
                 return Error(Remote(take e))
             },
         }
@@ -90,8 +89,7 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
     pos = 0
     while pos < size limit size {
         let width = order.min(65536u64, size - pos)
-        let (meta, take seen) = restore_range_read(std.object.opener(dst), name, pos, pos + width,
-            op_ms)?
+        let (meta, take seen) = restore_range_read(s3.opener(dst), name, pos, pos + width, op_ms)?
         let want = restore_pack_part(mut file, path, pos, width, hdr)?
         if meta.size != size || seen != want {
             return Error(failure_from_rep(format.disk_fault(name, pos, Checksum)))

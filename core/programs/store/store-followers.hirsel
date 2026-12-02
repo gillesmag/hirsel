@@ -24,7 +24,7 @@ pub opaque type Follower {
     open: u64,
     pager: Option[FollowerPager],
     slot: FollowerSlot,
-    workers: Option[std.object.Workers],
+    workers: Option[s3.Workers],
     on_log: bool,
     op_ms: u64,
     clock: Clock,
@@ -271,7 +271,7 @@ fn follower_apply(commands: Receiver[FollowerCommand], ceiling: u64, poll_ns: u6
     let mut source: object_writer.FollowerSource = match take transport {
         DirectoryFollow(directory, c) => DirectorySource(directory, c, poll_ns),
         ObjectFollow(take requests, kind, take stream_root, cache, _) => {
-            let mut remote = history.history_reader(std.object.attach(take requests, None), due)
+            let mut remote = history.history_reader(s3.attach(take requests, None), due)
             remote.following = true
             remote.authority_kind = kind
             remote.stream_root = take stream_root
@@ -318,7 +318,7 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
     let opened = history.HISTORY_OPEN_LIMIT | minted
     let mut witnessed: Option[Dir] = None
     let (take transport, take workers, on_log, op_ms, due): (object_writer.FollowerTransport,
-        Option[std.object.Workers], bool, u64, u64) = match (slot.plan.kind, take authority) {
+        Option[s3.Workers], bool, u64, u64) = match (slot.plan.kind, take authority) {
         (Directory, LogAuthority(directory, _)) => {
             witnessed = Some(directory)
             (DirectoryFollow(directory, c), None, true, 0u64, 0u64)
@@ -341,19 +341,18 @@ pub fn follower(mut source: Followers, take slot: FollowerSlot, take authority: 
         op_ms, clock: c, capture: take captured, stopped: None, directory: take witnessed))
 }
 
-fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: std.object.LaneConfig,
-    kind: u8) -> Result[(object_writer.FollowerTransport, Option[std.object.Workers], bool, u64,
-    u64), Error] {
+fn object_follow_transport(take config: ObjectAuthorityConfig, lanes: s3.LaneConfig, kind: u8) ->
+    Result[(object_writer.FollowerTransport, Option[s3.Workers], bool, u64, u64), Error] {
     let ObjectAuthorityConfig(client: take client, op_ms, stream_root: take stream_root, cache,
         ..) = take config
-    if kind == 2 && !std.object.simulated(client) {
+    if kind == 2 && !s3.simulated(client) {
         return Error(Endpoint(NotSimulator))
     }
-    if !std.object.matches_lanes(client, lanes) {
+    if !s3.matches_lanes(client, lanes) {
         return Error(Missing("follower_kind"))
     }
-    let deadline = std.object.deadline_after_ms(client, op_ms)
-    let (take requests, take workers) = std.object.split(take client)
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let (take requests, take workers) = s3.split(take client)
     Ok((ObjectFollow(take requests, kind, take stream_root, cache, op_ms), take workers, false,
         op_ms, deadline))
 }

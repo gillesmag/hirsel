@@ -5,13 +5,13 @@ pub fn main(d: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks, secret
     let Some(endpoint) = args.get(argv, 0) else {
         return Error(Exit(status: 2u8))
     }
-    let bucket = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
+    let bucket = s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
         bucket: "drill", prefix: "fixture/", style: Path)
     let credentials = std.cred.from_secret("reader", secret.share(secret_key), "")
-    let started = result.unwrap(std.object.start(net, tasks, take bucket, take credentials, None,
-        System, clock, random, std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080),
+    let started = result.unwrap(s3.start(net, tasks, take bucket, take credentials, None, System,
+        clock, random, s3.LaneConfig(requested_lanes: 2, lane_bytes: 83886080),
         std.clock.deadline_after_ms(host.mono_ns(clock), 30000u64)))
-    let reader = std.object.opener(started)
+    let reader = s3.opener(started)
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open_preview_directory(tasks, d, clock, random, options,
         reader, 30000u64))

@@ -1,5 +1,5 @@
 // Sealed-tail cursor rewrite (STORE-SPEC §12.11.11 M4/M6).
-fn stream_sealed_publish(mut client: std.object.Client, mut register: history.HistoryRegister,
+fn stream_sealed_publish(mut client: s3.Client, mut register: history.HistoryRegister,
     authority: Bytes, mut buffers: history.HistoryBuffers, has_entry: bool,
     take next_attach: Option[format.Attach], deadline: u64) -> Result[SettleOutcome,
     types.Failure] waits {
@@ -59,15 +59,14 @@ fn stream_sealed_step_attach(base: format.Attach, cursor_seq: u64, cursor_frame:
     Ok(format.Attach(settles: base.settles + 1, live: base.live, sealed: take out))
 }
 
-fn stream_sealed_tail_epoch(mut client: std.object.Client, mut buffers: TailBuffers, root: String,
+fn stream_sealed_tail_epoch(mut client: s3.Client, mut buffers: TailBuffers, root: String,
     st: format.SealedTail, store: types.StoreKey, deadline: u64) -> Result[u64,
     types.Failure] waits {
     let dir = stream_key(root, stream_dir(st.tail.sid))
     let mut cut_name = string.with_capacity(48)
     format.stream_batch_key(mut cut_name, st.tail.inc, st.cutoff)
     let cut_key = stream_key(dir, cut_name)
-    stream_at_root(mut client, scoped fn(mut c: std.object.Client) -> Result[u64,
-        types.Failure] waits {
+    stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[u64, types.Failure] waits {
         if let None = stream_tail_range(mut c, cut_key, 0, format.STREAM_INDEX_PROBE,
             mut buffers.index, deadline)? {
             return Error(format.disk_fault(cut_key, 0, Absent))
@@ -97,11 +96,11 @@ fn stream_sealed_tail_epoch(mut client: std.object.Client, mut buffers: TailBuff
     })
 }
 
-fn stream_sealed_fetch_slice(mut client: std.object.Client, mut buffers: TailBuffers, key: String,
+fn stream_sealed_fetch_slice(mut client: s3.Client, mut buffers: TailBuffers, key: String,
     sid: types.HostStreamIdRep, inc: u64, seq: u64, store: types.StoreKey, tail_epoch: u64,
     deadline: u64) -> Result[Option[format.BatchRow], types.Failure] waits {
-    stream_at_root(mut client, scoped fn(mut c: std.object.Client) -> Result[Option[
-        format.BatchRow], types.Failure] waits {
+    stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[Option[format.BatchRow],
+        types.Failure] waits {
         if let None = stream_tail_range(mut c, key, 0, format.STREAM_INDEX_PROBE, mut buffers.index,
             deadline)? {
             return Error(format.disk_fault(key, 0, Absent))
@@ -143,10 +142,9 @@ fn stream_sealed_fetch_slice(mut client: std.object.Client, mut buffers: TailBuf
 // `sealed[0].tail.(from_seq, from_frame)` past the frames the entry holds, sets
 // `at` of every remaining sealed entry to the new head position, and drops
 // `sealed[0]` with its last frame.
-pub fn stream_settle_sealed_core(mut client: std.object.Client,
-    mut register: history.HistoryRegister, authority: Bytes, mut buffers: history.HistoryBuffers,
-    root: String, op_ms: u64, group_bytes: u64, group_commits: u64) -> Result[SettleOutcome,
-    types.Failure] waits {
+pub fn stream_settle_sealed_core(mut client: s3.Client, mut register: history.HistoryRegister,
+    authority: Bytes, mut buffers: history.HistoryBuffers, root: String, op_ms: u64,
+    group_bytes: u64, group_commits: u64) -> Result[SettleOutcome, types.Failure] waits {
     let mut tail_bufs = stream_tail_buffers()?
     // Unbounded: settles sealed tails until none remain.
     loop forever {
@@ -158,7 +156,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
             return Ok(SettleApplied)
         }
         let store = history.register_head(register).store
-        let due_ep = std.object.deadline_after_ms(client, op_ms)
+        let due_ep = s3.deadline_after_ms(client, op_ms)
         let tail_epoch = stream_sealed_tail_epoch(mut client, mut tail_bufs, root, st, store,
             due_ep)?
         let dir = stream_key(root, stream_dir(st.tail.sid))
@@ -171,7 +169,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
         while seq <= st.cutoff limit int.saturating_add(st.cutoff, 1) {
             format.stream_batch_key(mut name, st.tail.inc, seq)
             let key = stream_key(dir, name)
-            let due = std.object.deadline_after_ms(client, op_ms)
+            let due = s3.deadline_after_ms(client, op_ms)
             let fetched = stream_sealed_fetch_slice(mut client, mut tail_bufs, key, st.tail.sid,
                 st.tail.inc, seq, store, tail_epoch, due)?
             if let Some(row) = fetched {
@@ -202,7 +200,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
                                         cursor_frame, next_pos, false)?,
                                     None => return Ok(SettleNotApplied),
                                 }
-                                let pub_due = std.object.deadline_after_ms(client, op_ms)
+                                let pub_due = s3.deadline_after_ms(client, op_ms)
                                 match stream_sealed_publish(mut client, mut register, authority,
                                     mut buffers, true, Some(take step_attach), pub_due)? {
                                     SettleApplied => (),
@@ -256,7 +254,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
             Some(cur) => stream_sealed_step_attach(cur, cursor_seq, cursor_frame, next_pos, true)?,
             None => return Ok(SettleNotApplied),
         }
-        let pub_due = std.object.deadline_after_ms(client, op_ms)
+        let pub_due = s3.deadline_after_ms(client, op_ms)
         match stream_sealed_publish(mut client, mut register, authority, mut buffers, entry_frames >
             0, Some(take done_attach), pub_due)? {
             SettleApplied => (),
@@ -266,7 +264,7 @@ pub fn stream_settle_sealed_core(mut client: std.object.Client,
 }
 
 // Collect only this Place's frames after its settlement cursor in the batch.
-fn reclaim_batch_packs(mut client: std.object.Client, mut buffers: TailBuffers, root: String,
+fn reclaim_batch_packs(mut client: s3.Client, mut buffers: TailBuffers, root: String,
     tail: format.StreamRef, seq: u64, store: types.StoreKey, epoch: u64, mut keep: Map[String, ()],
     deadline: u64) -> Result[(), types.Failure] waits {
     let dir = stream_key(root, stream_dir(tail.sid))
@@ -306,7 +304,7 @@ fn reclaim_batch_packs(mut client: std.object.Client, mut buffers: TailBuffers, 
     Ok(())
 }
 
-pub fn reclaim_attached_packs(mut client: std.object.Client, head: history.HistoryHead,
+pub fn reclaim_attached_packs(mut client: s3.Client, head: history.HistoryHead,
     attach: format.Attach, root: String, batches: List[u64], mut keep: Map[String, ()],
     deadline: u64) -> Result[(), types.Failure] waits {
     if list.len(attach.sealed) == 0 && list.len(batches) == 0 {

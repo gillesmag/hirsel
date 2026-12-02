@@ -6,7 +6,7 @@ fn expiry_hold(mut held: Map[String, ()], name: String) -> Result[(), Error] {
     Ok(())
 }
 
-fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn expiry_object_mark(mut src: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     ref: pages.HistoryRef, scratch: Dir, mut held: Map[String, ()], deep: bool, op_ms: u64) ->
     Result[List[pages.HistoryRef], Error] waits {
     let id = store_key_to_rep(parent)
@@ -20,7 +20,7 @@ fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u
         take bytes_in))?
     let old_prefix = expiry_push_namespace(mut src, id, inc)
     let locator = history.history_locator_at(mut src, id, ref, mark, raw, EachRequest(op_ms))
-    let _ = std.object.set_prefix(mut src, take old_prefix)
+    let _ = s3.set_prefix(mut src, take old_prefix)
     let located = failure_result_from_rep(take locator)?
     for chunk in history.locator_chunks(located) {
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("l-", chunk))?)?
@@ -41,9 +41,9 @@ fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u
     Ok(clone(mark.retained))
 }
 
-fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
-    idx: history.RestoreIndex, parent: StoreId, row: format.ArchiveBaseRowRep, work: Dir,
-    mut held: Map[String, ()], deep: bool, op_ms: u64) -> Result[(), Error] waits {
+fn expiry_base_work(mut src: s3.Client, head: format.ArchiveHeadRep, idx: history.RestoreIndex,
+    parent: StoreId, row: format.ArchiveBaseRowRep, work: Dir, mut held: Map[String, ()],
+    deep: bool, op_ms: u64) -> Result[(), Error] waits {
     let inc = head.incarnation
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     let (take m, _) = restore_archive_manifest(mut src, parent, inc, head.source_kind, row, op_ms)?
@@ -107,12 +107,12 @@ fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
     Ok(())
 }
 
-fn expiry_verify_survivors(mut src: std.object.Client, head: format.ArchiveHeadRep, parent: StoreId,
+fn expiry_verify_survivors(mut src: s3.Client, head: format.ArchiveHeadRep, parent: StoreId,
     scratch: Dir, op_ms: u64) -> Result[Map[String, ()], Error] waits {
     verify_archive_bases(mut src, head, parent, scratch, true, op_ms)
 }
 
-fn verify_archive_bases(mut src: std.object.Client, head: format.ArchiveHeadRep, parent: StoreId,
+fn verify_archive_bases(mut src: s3.Client, head: format.ArchiveHeadRep, parent: StoreId,
     scratch: Dir, deep: bool, op_ms: u64) -> Result[Map[String, ()], Error] waits {
     let mut held: Map[String, ()] = map.new()
     let _ = restore_archive_scan_with_packs(mut src, head, Latest, op_ms, true, mut held)?

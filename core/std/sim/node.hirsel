@@ -5,16 +5,10 @@ pub opaque type Node {
     tasks: List[Task[()]]
 }
 
-type Way = Bucket(Net, Addr) | Datagrams(Net, Ip, Ip) | Stream(Net, Ip, Ip)
+type Way = Datagrams(Net, Ip, Ip) | Stream(Net, Ip, Ip)
 
 pub fn node() -> Node noalloc {
     Node(links: list.new(), tasks: list.new())
-}
-
-/// The node reaches the sim.s3 service served on `n` through `address`,
-/// which must be its own address there (see `sim.s3_node.join`).
-pub fn reaches_s3(mut machine: Node, n: Net, address: Addr) {
-    list.push(mut machine.links, Bucket(n, address))
 }
 
 /// The node sends and receives sim.udp datagrams on `n` as `own` to `peer`.
@@ -42,7 +36,6 @@ pub fn crash(take machine: Node) -> Result[(), NetError] waits {
     let mut outcome: Result[(), NetError] = Ok(())
     for way in ways {
         let done = match way {
-            Bucket(n, address) => sim.s3_node.cut(n, address),
             Datagrams(n, own, peer) => match sim.udp.link(n, own, peer, Cut) {
                 Ok(()) => sim.udp.link(n, peer, own, Cut),
                 Error(e) => Error(e),

@@ -5,7 +5,7 @@ type PreviewPrefix {
     terminal: bool
 }
 
-fn preview_prefix(archive_reader: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
+fn preview_prefix(archive_reader: s3.Opener, parent: StoreId, inc: Inline[u8, 16],
     base: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[List[Arc[
     format.DirectBlob]], Error] waits {
     let mut selected = PreviewPrefix(direct: list.new(), terminal: b.frame_end == 0)

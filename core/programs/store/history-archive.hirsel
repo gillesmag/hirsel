@@ -1,8 +1,8 @@
 // Archive sink transport, A1 exact-GET/CAS/Q5, 64 KiB chained index spilling,
 // journal chunk conflict handling, and A2 no-relisting verification (§15.7).
 pub type ArchiveCasOutcome =
-    ArchiveCasApplied(std.object.ETag)
-    | ArchiveCasConflict(format.ArchiveHeadRep, std.object.ETag)
+    ArchiveCasApplied(s3.ETag)
+    | ArchiveCasConflict(format.ArchiveHeadRep, s3.ETag)
     | ArchiveCasUncertain
 
 pub type ArchiveUnitPut = UnitStored | UnitDiverged(String)
@@ -16,7 +16,7 @@ pub type ArchiveFetchReq: send {
     key: String,
     max_bytes: u64,
     deadline: u64,
-    reply: Sender[Result[(Bytes, std.object.ETag), types.Failure]]
+    reply: Sender[Result[(Bytes, s3.ETag), types.Failure]]
 }
 
 // §11.17 "Repair sources": one exact GET of an archive object through the
@@ -29,8 +29,8 @@ pub type ArchiveSinkGetReq: send {
     reply: Sender[Result[Bytes, types.Failure]]
 }
 
-pub fn archive_sink_get(mut sink: std.object.Client, key: String, max_bytes: u64, deadline: u64) ->
-    Result[Bytes, types.Failure] waits {
+pub fn archive_sink_get(mut sink: s3.Client, key: String, max_bytes: u64, deadline: u64) -> Result[
+    Bytes, types.Failure] waits {
     let mut raw = manifest.disk_read_buffer(max_bytes)?
     let _ = history_fetch(mut sink, key, mut raw, deadline)?
     Ok(take raw)
@@ -39,12 +39,12 @@ pub fn archive_sink_get(mut sink: std.object.Client, key: String, max_bytes: u64
 pub type ArchiveHeadProbeReq: send {
     store: types.StoreKey,
     deadline: u64,
-    reply: Sender[Result[Option[(format.ArchiveHeadRep, std.object.ETag)], types.Failure]]
+    reply: Sender[Result[Option[(format.ArchiveHeadRep, s3.ETag)], types.Failure]]
 }
 
-// Serves one exact-GET request on an existing `std.object.Client` without
+// Serves one exact-GET request on an existing `s3.Client` without
 // reaching `Net` authority in callers.
-pub fn archive_serve_fetch(mut client: std.object.Client, take req: ArchiveFetchReq) waits {
+pub fn archive_serve_fetch(mut client: s3.Client, take req: ArchiveFetchReq) waits {
     let ArchiveFetchReq(key: take key, max_bytes, deadline, reply: take reply) = take req
     let buf = match manifest.disk_read_buffer(max_bytes) {
         Ok(take b) => take b,
@@ -53,8 +53,8 @@ pub fn archive_serve_fetch(mut client: std.object.Client, take req: ArchiveFetch
             return
         },
     }
-    let (take res, take out) = std.object.fetch(mut client, key, take buf, deadline)
-    let answer: Result[(Bytes, std.object.ETag), types.Failure] = match take res {
+    let (take res, take out) = s3.fetch(mut client, key, take buf, deadline)
+    let answer: Result[(Bytes, s3.ETag), types.Failure] = match take res {
         Ok(meta) => Ok((take out, meta.etag)),
         Error(take problem) => Error(Remote(take problem)),
     }
@@ -64,9 +64,9 @@ pub fn archive_serve_fetch(mut client: std.object.Client, take req: ArchiveFetch
 // Exact GET of any key through a channel-backed source client (zero `Net`
 // authority, zero LIST).
 pub fn archive_channel_fetch(source: Sender[ArchiveFetchReq], key: String, max_bytes: u64,
-    deadline: u64) -> Result[(Bytes, std.object.ETag), types.Failure] waits {
-    let (reply_tx, reply_rx): (Sender[Result[(Bytes, std.object.ETag), types.Failure]], Receiver[
-        Result[(Bytes, std.object.ETag), types.Failure]]) = channel.new(1)
+    deadline: u64) -> Result[(Bytes, s3.ETag), types.Failure] waits {
+    let (reply_tx, reply_rx): (Sender[Result[(Bytes, s3.ETag), types.Failure]], Receiver[Result[(
+        Bytes, s3.ETag), types.Failure]]) = channel.new(1)
     if let Error(_) = channel.send(source, ArchiveFetchReq(key: string.from(key), max_bytes,
         deadline, reply: take reply_tx)) {
         return Error(Io(Closed))
@@ -77,8 +77,8 @@ pub fn archive_channel_fetch(source: Sender[ArchiveFetchReq], key: String, max_b
     }
 }
 
-pub fn archive_head_fetch(mut sink: std.object.Client, store: types.StoreKey, deadline: u64) ->
-    Result[Option[(format.ArchiveHeadRep, std.object.ETag)], types.Failure] waits {
+pub fn archive_head_fetch(mut sink: s3.Client, store: types.StoreKey, deadline: u64) -> Result[
+    Option[(format.ArchiveHeadRep, s3.ETag)], types.Failure] waits {
     let key = format.archive_head_key(store)
     let mut raw = manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?
     let meta = match history_fetch(mut sink, key, mut raw, deadline) {
@@ -97,15 +97,15 @@ pub fn archive_head_fetch(mut sink: std.object.Client, store: types.StoreKey, de
 // sink client with a bounded wait so Bucket reclaim never deadlocks with an
 // in-flight archiver step (falling back conservatively on busy/timeout).
 pub fn archive_head_fetch_channel(sink_control: Sender[ArchiveLaneMsg], store: types.StoreKey,
-    c: Clock, deadline: u64, probe_ns: u64) -> Result[Option[(format.ArchiveHeadRep,
-    std.object.ETag)], types.Failure] waits {
+    c: Clock, deadline: u64, probe_ns: u64) -> Result[Option[(format.ArchiveHeadRep, s3.ETag)],
+    types.Failure] waits {
     let now = host.mono_ns(c)
     if now >= deadline {
         return Ok(None)
     }
     let probe_until = order.min(deadline, int.saturating_add(now, probe_ns))
-    let (reply_tx, reply_rx): (Sender[Result[Option[(format.ArchiveHeadRep, std.object.ETag)],
-        types.Failure]], Receiver[Result[Option[(format.ArchiveHeadRep, std.object.ETag)],
+    let (reply_tx, reply_rx): (Sender[Result[Option[(format.ArchiveHeadRep, s3.ETag)],
+        types.Failure]], Receiver[Result[Option[(format.ArchiveHeadRep, s3.ETag)],
         types.Failure]]) = channel.new(1)
     if let Error(_) = channel.try_send(sink_control, ArchiveSinkHeadProbe(ArchiveHeadProbeReq(store,
         deadline: probe_until, reply: take reply_tx))) {
@@ -117,13 +117,12 @@ pub fn archive_head_fetch_channel(sink_control: Sender[ArchiveLaneMsg], store: t
     }
 }
 
-pub fn archive_head_cas(mut sink: std.object.Client, store: types.StoreKey,
-    pre: std.object.Precondition, head: format.ArchiveHeadRep, deadline: u64) -> Result[
-    ArchiveCasOutcome, types.Failure] waits {
+pub fn archive_head_cas(mut sink: s3.Client, store: types.StoreKey, pre: s3.Precondition,
+    head: format.ArchiveHeadRep, deadline: u64) -> Result[ArchiveCasOutcome, types.Failure] waits {
     let key = format.archive_head_key(store)
     let encoded = format.encode_archive_head(head)?
-    let (take outcome, take returned) = std.object.store_if_retry(mut sink, key, pre, clone(
-        encoded), deadline)
+    let (take outcome, take returned) = s3.store_if_retry(mut sink, key, pre, clone(encoded),
+        deadline)
     let _ = take returned
     match take outcome {
         Ok(Applied(meta)) => Ok(ArchiveCasApplied(meta.etag)),
@@ -133,7 +132,7 @@ pub fn archive_head_cas(mut sink: std.object.Client, store: types.StoreKey,
     }
 }
 
-fn archive_head_reconcile(mut sink: std.object.Client, store: types.StoreKey, key: String,
+fn archive_head_reconcile(mut sink: s3.Client, store: types.StoreKey, key: String,
     expected_raw: Bytes, deadline: u64) -> Result[ArchiveCasOutcome, types.Failure] waits {
     let mut witness = manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?
     let meta = match history_fetch(mut sink, key, mut witness, deadline) {
@@ -152,10 +151,9 @@ fn archive_head_reconcile(mut sink: std.object.Client, store: types.StoreKey, ke
 
 // Create-only immutable unit PUT (`Absent`). On `Mismatch` (Exists), exact-GET
 // and verify byte identity; differing bytes are a hard `UnitDiverged` stop.
-pub fn archive_put_immutable(mut sink: std.object.Client, key: String, take raw: Bytes,
-    deadline: u64) -> Result[ArchiveUnitPut, types.Failure] waits {
-    let (take outcome, take returned) = std.object.store_if_retry(mut sink, key, Absent, take raw,
-        deadline)
+pub fn archive_put_immutable(mut sink: s3.Client, key: String, take raw: Bytes, deadline: u64) ->
+    Result[ArchiveUnitPut, types.Failure] waits {
+    let (take outcome, take returned) = s3.store_if_retry(mut sink, key, Absent, take raw, deadline)
     match take outcome {
         Ok(Applied(_)) => Ok(UnitStored),
         Ok(Mismatch) => {
@@ -235,13 +233,12 @@ pub fn archive_verify_journal_chunk(key: String, store: types.StoreKey, seq: u64
 // - identical bytes -> `ChunkStored(from + len)`
 // - shorter complete verified prefix -> `ChunkAdoptedPrefix(from + existing_len, main_ver, main_at)`
 // - differing or torn bytes -> `ChunkDiverged(key)` (hard stop).
-pub fn archive_put_journal_chunk(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8,
-    16], seq: u64, from: u64, take raw: Bytes, init_ver: u64, init_at: u64, deadline: u64) ->
-    Result[ArchiveChunkPut, types.Failure] waits {
+pub fn archive_put_journal_chunk(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    seq: u64, from: u64, take raw: Bytes, init_ver: u64, init_at: u64, deadline: u64) -> Result[
+    ArchiveChunkPut, types.Failure] waits {
     let key = format.archive_key(store, inc, format.archive_log_journal_rel(seq, from))
     let expected_len = list.len(raw)
-    let (take outcome, take returned) = std.object.store_if_retry(mut sink, key, Absent, take raw,
-        deadline)
+    let (take outcome, take returned) = s3.store_if_retry(mut sink, key, Absent, take raw, deadline)
     match take outcome {
         Ok(Applied(_)) => Ok(ChunkStored(from + expected_len)),
         Ok(Mismatch) => archive_reconcile_journal_chunk(mut sink, store, key, seq, from, returned,
@@ -252,7 +249,7 @@ pub fn archive_put_journal_chunk(mut sink: std.object.Client, store: types.Store
     }
 }
 
-fn archive_reconcile_journal_chunk(mut sink: std.object.Client, store: types.StoreKey, key: String,
+fn archive_reconcile_journal_chunk(mut sink: s3.Client, store: types.StoreKey, key: String,
     seq: u64, from: u64, candidate: Bytes, init_ver: u64, init_at: u64, deadline: u64) -> Result[
     ArchiveChunkPut, types.Failure] waits {
     let mut existing = manifest.disk_read_buffer(list.len(candidate))?
@@ -273,10 +270,10 @@ fn archive_reconcile_journal_chunk(mut sink: std.object.Client, store: types.Sto
 // Spills a base row (paging its `packs` across 1 or more chained <= 64 KiB
 // `index-<ordinal>-<xxh3>` objects) and any spilled closed intervals.
 // Returns the new `index_tail` ref, or `Error(Diverged(..))` on key conflict.
-pub fn archive_spill_base_index(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8,
-    16], source_kind: u8, prev_tail: Option[format.ArchiveIndexRefRep],
-    base: format.ArchiveBaseRowRep, spilled_intervals: List[format.ArchiveIntervalRep],
-    deadline: u64) -> Result[(format.ArchiveIndexRefRep, u64), types.Failure] waits {
+pub fn archive_spill_base_index(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    source_kind: u8, prev_tail: Option[format.ArchiveIndexRefRep], base: format.ArchiveBaseRowRep,
+    spilled_intervals: List[format.ArchiveIntervalRep], deadline: u64) -> Result[(
+    format.ArchiveIndexRefRep, u64), types.Failure] waits {
     let mut cur_prev = prev_tail
     let mut next_ord = match prev_tail {
         Some(p) => p.ordinal + 1,
@@ -346,9 +343,9 @@ pub fn archive_spill_base_index(mut sink: std.object.Client, store: types.StoreK
 
 // Walks `index_tail` backwards by exact GET (zero LIST) to reconstruct the most
 // recently advertised base row and its complete pack map (for A2 no-relisting).
-pub fn archive_load_latest_base(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8,
-    16], tail: format.ArchiveIndexRefRep, deadline: u64) -> Result[(format.ArchiveBaseRowRep, Map[
-    u64, format.ArchivePackRefRep]), types.Failure] waits {
+pub fn archive_load_latest_base(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    tail: format.ArchiveIndexRefRep, deadline: u64) -> Result[(format.ArchiveBaseRowRep, Map[u64,
+    format.ArchivePackRefRep]), types.Failure] waits {
     let mut cur = Some(tail)
     let mut packs: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut latest_summary: Option[format.ArchiveBaseRowRep] = None
@@ -421,7 +418,7 @@ pub fn archive_check_no_relisting(prev_base: format.ArchiveBaseRowRep, prev_pack
 
 // A1 exact-GET-only closure verifier: walks `index_tail` down to `floor` and
 // verifies every index segment and every unit of the latest base (zero LIST).
-pub fn archive_verify_head_closure(mut sink: std.object.Client, store: types.StoreKey,
+pub fn archive_verify_head_closure(mut sink: s3.Client, store: types.StoreKey,
     head: format.ArchiveHeadRep, deadline: u64) -> Result[(), types.Failure] waits {
     let inc = head.incarnation
     let Some(tail) = head.index_tail else {

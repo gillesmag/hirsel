@@ -1,6 +1,6 @@
-fn history_apply_entry(domain: core.Cell[u64], mut client: std.object.Client, deadline: u64,
-    path: String, id: StoreId, reference: pages.HistoryRef, raw: Bytes,
-    mut replay: pager.JournalReplay, ceiling: Option[u64]) -> Result[(), Error] waits {
+fn history_apply_entry(domain: core.Cell[u64], mut client: s3.Client, deadline: u64, path: String,
+    id: StoreId, reference: pages.HistoryRef, raw: Bytes, mut replay: pager.JournalReplay,
+    ceiling: Option[u64]) -> Result[(), Error] waits {
     let (ctx, _) = failure_result_from_rep(history.history_entry_context(path, store_key_to_rep(id),
         reference, raw))?
     failure_result_from_rep(history.history_object_digest(path, reference, raw))?
@@ -45,10 +45,9 @@ fn history_apply_entry(domain: core.Cell[u64], mut client: std.object.Client, de
     Ok(())
 }
 
-fn history_apply_suffix(domain: core.Cell[u64], mut client: std.object.Client,
-    head: history.HistoryHead, after: u64, chain: List[history.HistoryLink],
-    mut replay: pager.JournalReplay, ceiling: Option[u64], deadline: u64) -> Result[(),
-    Error] waits {
+fn history_apply_suffix(domain: core.Cell[u64], mut client: s3.Client, head: history.HistoryHead,
+    after: u64, chain: List[history.HistoryLink], mut replay: pager.JournalReplay, ceiling: Option[
+    u64], deadline: u64) -> Result[(), Error] waits {
     for i in 0u64 .. list.len(chain) {
         let reference = history.history_length(chain[i], after + i + 1)
         let name = failure_result_from_rep(history.history_read_key("e-", reference))?

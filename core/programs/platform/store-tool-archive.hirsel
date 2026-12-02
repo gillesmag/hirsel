@@ -68,7 +68,7 @@ fn review_text(v: store.ArchiveReview) -> String {
             std.json.field_string(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
                 v.head.store.lo))
             let mut tag: Bytes = list.new()
-            std.object.push_tag(mut tag, v.tag)
+            s3.push_tag(mut tag, v.tag)
             let mut etag = string.new()
             std.hex.encode(mut etag, tag)
             std.json.field_string(obj, mut obj_out, mut fields, "etag", etag)
@@ -115,8 +115,8 @@ fn review_text(v: store.ArchiveReview) -> String {
     take text
 }
 
-fn archive_review(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout,
-    err: Stderr, check: store.ArchiveCheck) -> Result[(), Exit] waits {
+fn archive_review(mut src: s3.Client, parent: store.StoreId, work: Dir, out: Stdout, err: Stderr,
+    check: store.ArchiveCheck) -> Result[(), Exit] waits {
     match store.review_archive(mut src, parent, check, work, ARCHIVE_OP_MS) {
         Ok(take v) => say(out, review_text(v)),
         Error(e) => archive_failure(err, e),
@@ -124,7 +124,7 @@ fn archive_review(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
 }
 
 pub fn archive_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random,
-    out: Stdout, err: Stderr, take bucket: std.object.Bucket, take creds: std.cred.Credentials,
+    out: Stdout, err: Stderr, take bucket: s3.Bucket, take creds: std.cred.Credentials,
     parent_text: String, argv: Args) -> Result[(), Exit] waits {
     let parent = archive_parent(parent_text)?
     let mut src = open_tool_bucket(net, tasks, c, r, take bucket, take creds, err)?
@@ -193,8 +193,8 @@ fn approved_expiry(argv: Args) -> Result[store.ExpiryPlan, Exit] {
     for i in 0u64 .. list.len(bytes_in) {
         octets[i] = bytes_in[i]
     }
-    let tag = std.object.ETag(octets, len: list.len(bytes_in))
-    if !std.object.strong_match(tag, bytes_in) {
+    let tag = s3.ETag(octets, len: list.len(bytes_in))
+    if !s3.strong_match(tag, bytes_in) {
         return Error(usage())
     }
     let Some(floor) = store.decode_restore_token(operand(argv, 4)?) else {
@@ -206,8 +206,8 @@ fn approved_expiry(argv: Args) -> Result[store.ExpiryPlan, Exit] {
     Ok(store.ExpiryPlan(head: tag, floor, previous))
 }
 
-fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, out: Stdout,
-    err: Stderr, argv: Args, apply: bool) -> Result[(), Exit] waits {
+fn expiry_command(mut src: s3.Client, parent: store.StoreId, work: Dir, out: Stdout, err: Stderr,
+    argv: Args, apply: bool) -> Result[(), Exit] waits {
     let number = count_arg(argv, 2)?
     let cutoff: store.ExpiryCutoff = if operand(argv, 1)? == "at" {
         KeepFromTime(number)
@@ -231,7 +231,7 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
             let mut tag: Bytes = list.new()
-            std.object.push_tag(mut tag, answer.plan.head)
+            s3.push_tag(mut tag, answer.plan.head)
             let mut etag = string.new()
             std.hex.encode(mut etag, tag)
             std.json.field_string(obj, mut obj_out, mut fields, "etag", etag)
@@ -248,11 +248,11 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     say(out, text)
 }
 
-fn open_tool_bucket(net: Net, tasks: Tasks, c: Clock, r: Random, take bucket: std.object.Bucket,
-    take creds: std.cred.Credentials, err: Stderr) -> Result[std.object.Client, Exit] waits {
+fn open_tool_bucket(net: Net, tasks: Tasks, c: Clock, r: Random, take bucket: s3.Bucket,
+    take creds: std.cred.Credentials, err: Stderr) -> Result[s3.Client, Exit] waits {
     let due = std.clock.deadline_after_ms(host.mono_ns(c), ARCHIVE_OP_MS)
-    let Ok(take started) = std.object.start(net, tasks, take bucket, take creds, None, System, c, r,
-        std.object.LaneConfig(requested_lanes: 2, lane_bytes: 83886080), due) else {
+    let Ok(take started) = s3.start(net, tasks, take bucket, take creds, None, System, c, r,
+        s3.LaneConfig(requested_lanes: 2, lane_bytes: 83886080), due) else {
         let _ = archive_busy(err)
         return Error(Exit(status: 75u8))
     }

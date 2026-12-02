@@ -227,19 +227,18 @@ fn l84_page(offset: u64, direction: pager.TieredDirection) -> pager.TieredDemand
         checksum: 1, stamp: 2)), direction: direction)
 }
 
-fn l84_fetch_window(tasks: Tasks, model: std.sim.bucket.Bucket, item: pages.HistoryRef,
+fn l84_fetch_window(tasks: Tasks, model: s3.bucket.Bucket, item: pages.HistoryRef,
     window: pager.TieredRange) -> Result[(), Error] waits {
     let mut source = bucket_law_client_lanes(model, tasks, "s3.test", 9, true, 1)?
     let mut data: Bytes = list.with_capacity(500000)
     list.fill(mut data, 500000, 0u8)
     data[7290u64] = 17
     data[261071u64] = 29
-    let until = std.object.deadline_after_ms(source, BUCKET_LAW_OP_MS)
-    let (take stored, _) = std.object.store(mut source, history.history_key("p-", item), take data,
-        until)
+    let until = s3.deadline_after_ms(source, BUCKET_LAW_OP_MS)
+    let (take stored, _) = s3.store(mut source, history.history_key("p-", item), take data, until)
     let _ = stored ?=> |problem| Remote(problem)
-    let raw = failure_result_from_rep(history.read_tiered_bucket_window(std.object.opener(source),
-        item, window, until))?
+    let raw = failure_result_from_rep(history.read_tiered_bucket_window(s3.opener(source), item,
+        window, until))?
     if list.len(raw) != 253782 || raw[0u64] != 17 || raw[253781u64] != 29 {
         fail("L84: provider did not return the expected merged byte range")
     }
@@ -273,7 +272,7 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         lo: 720, hi: 300744) {
         fail("L84: boundary, small pack or large frame range")
     }
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8420))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(8420))
     let got = l84_fetch_window(tasks, model, item, windows[0u64].range)
     let report = bucket_law_finish(take model)
     if report.writes != 1 {
@@ -489,7 +488,7 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     verified
 }
 
-fn l84_parallel_read(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), Error] waits {
+fn l84_parallel_read(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error] waits {
     let mut source = bucket_law_client_lanes(model, tasks, "s3.test", 9, true, 2)?
     let item = pages.HistoryRef(seq: 7, epoch: 1, len: 500000, digest: 23)
     let missing_pack = pages.HistoryRef(seq: 8, epoch: 1, len: 500000, digest: 24)
@@ -499,9 +498,8 @@ fn l84_parallel_read(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), E
     raw[131143u64] = 4
     raw[300000u64] = 5
     raw[431071u64] = 6
-    let until = std.object.deadline_after_ms(source, BUCKET_LAW_OP_MS)
-    let (take stored, _) = std.object.store(mut source, history.history_key("p-", item), take raw,
-        until)
+    let until = s3.deadline_after_ms(source, BUCKET_LAW_OP_MS)
+    let (take stored, _) = s3.store(mut source, history.history_key("p-", item), take raw, until)
     let _ = stored ?=> |problem| Remote(problem)
     let mut requests: List[pager.TieredBucketGet] = list.new()
     let near = pager.TieredRange(lo: 72, hi: 131144)
@@ -510,8 +508,8 @@ fn l84_parallel_read(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), E
         deadline: until))
     list.push(mut requests, pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(
         lo: 300000, hi: 431072), deadline: until))
-    let received = failure_result_from_rep(history.read_tiered_bucket_windows(std.object.opener(
-        source), requests, 2))?
+    let received = failure_result_from_rep(history.read_tiered_bucket_windows(s3.opener(source),
+        requests, 2))?
     if list.len(received) != 3 {
         fail("L84: a range response disappeared")
     }
@@ -533,7 +531,7 @@ fn l84_parallel_read(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), E
 
 @test
 fn test_l84_parallel_bucket_windows(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(6282))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(6282))
     let status = l84_parallel_read(tasks, model)
     let _ = bucket_law_finish(take model)
     status
@@ -889,16 +887,16 @@ fn l68_object_pack(mut source: history.ObjectPackRead, owner: StoreId, seq: u64,
     failure_result_from_rep(history.history_copy_header(mut object_bytes, format.DiskContext(
         store: store_key_to_rep(owner), role: 3, seq: seq), 1, 1))?
     let item = history.history_new_ref(seq, 1, object_bytes)
-    let (take stored, _) = std.object.store(mut source.client, history.history_key("p-", item),
+    let (take stored, _) = s3.store(mut source.client, history.history_key("p-", item),
         take object_bytes, source.deadline)
     let _ = stored ?=> |problem| Remote(problem)
     history.fixture_set_pack(mut source.locator, item)
     Ok(ptr)
 }
 
-fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), Error] waits {
+fn l68_bucket_restore(tasks: Tasks, model: s3.bucket.Bucket) -> Result[(), Error] waits {
     let client = bucket_law_client(model, tasks, "s3.test", 68)?
-    let until = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let until = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut source = history.history_reader(take client, until)
     let owner = StoreId(hi: 3, lo: 4)
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
@@ -962,7 +960,7 @@ fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), 
 
 @test
 fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(6811))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(6811))
     let checked = l68_bucket_restore(tasks, model)
     let report = bucket_law_finish(take model)
     if report.writes != 2 {
@@ -972,24 +970,22 @@ fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] w
 }
 
 // K1's pack objects: byte i of a pack is i % 251, so any window checks itself.
-fn k1_pack(mut client: std.object.Client, seq: u64, len: u64) -> Result[pages.HistoryRef,
-    Error] waits {
+fn k1_pack(mut client: s3.Client, seq: u64, len: u64) -> Result[pages.HistoryRef, Error] waits {
     let mut data: Bytes = list.with_capacity(len)
     for at in 0u64 .. len {
         list.push(mut data, int.truncate(at % 251))
     }
     let item = pages.HistoryRef(seq, epoch: 1, len, digest: std.check.xxh3(data, 0, len))
-    let until = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (take stored, _) = std.object.store(mut client, history.history_key("p-", item), take data,
-        until)
+    let until = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (take stored, _) = s3.store(mut client, history.history_key("p-", item), take data, until)
     let _ = stored ?=> |problem| Remote(problem)
     Ok(item)
 }
 
-fn k1_read(client: std.object.Opener, mut cache: Option[pager.PackCacheIndex],
-    item: pages.HistoryRef, lo: u64, hi: u64) -> Result[(), Error] waits {
+fn k1_read(client: s3.Opener, mut cache: Option[pager.PackCacheIndex], item: pages.HistoryRef,
+    lo: u64, hi: u64) -> Result[(), Error] waits {
     let request = pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(lo, hi),
-        deadline: std.object.opener_deadline_ms(client, BUCKET_LAW_OP_MS))
+        deadline: s3.opener_deadline_ms(client, BUCKET_LAW_OP_MS))
     let (take raw, _) = failure_result_from_rep(object_writer.read_checked_bucket_window(client,
         mut cache, request, scoped fn(wire: Bytes) -> Result[(), types.Failure] {
         Ok(())
@@ -1005,7 +1001,7 @@ fn k1_read(client: std.object.Opener, mut cache: Option[pager.PackCacheIndex],
     Ok(())
 }
 
-fn k1_gets(report: std.sim.s3.Report, item: pages.HistoryRef) -> u64 {
+fn k1_gets(report: s3.sim.Report, item: pages.HistoryRef) -> u64 {
     let key = history.history_key("p-", item)
     let mut gets = 0u64
     for request in report.requests {
@@ -1016,12 +1012,12 @@ fn k1_gets(report: std.sim.s3.Report, item: pages.HistoryRef) -> u64 {
     gets
 }
 
-fn k1_covering_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(
-    pages.HistoryRef, pages.HistoryRef), Error] waits {
+fn k1_covering_reads(d: Dir, tasks: Tasks, model: s3.bucket.Bucket) -> Result[(pages.HistoryRef,
+    pages.HistoryRef), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5001, true, 1)?
     let whole = k1_pack(mut client, 7, 500000)?
     let ranged = k1_pack(mut client, 8, 600000)?
-    let opener = std.object.opener(client)
+    let opener = s3.opener(client)
     let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
         pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 4194304,
         warmup_budget_bytes: 0))))
@@ -1041,7 +1037,7 @@ fn k1_covering_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Resu
 // every window inside it with no Bucket GET.
 @test
 fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(5001))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(5001))
     let read = k1_covering_reads(d, tasks, model)
     let report = bucket_law_finish(take model)
     let (whole, ranged) = read?
@@ -1053,13 +1049,13 @@ fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] 
     Ok(())
 }
 
-fn k1_resident_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(
-    pages.HistoryRef, pages.HistoryRef, u64), Error] waits {
+fn k1_resident_reads(d: Dir, tasks: Tasks, model: s3.bucket.Bucket) -> Result[(pages.HistoryRef,
+    pages.HistoryRef, u64), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5002, true, 1)?
     let window = 65536u64
     let hot = k1_pack(mut client, 9, 4 * window)?
     let cold = k1_pack(mut client, 10, 32 * window)?
-    let opener = std.object.opener(client)
+    let opener = s3.opener(client)
     // Room for twice the hot set and one cold window; the scan streams 32.
     let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
         pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 9 * (window + 8),
@@ -1086,7 +1082,7 @@ fn k1_resident_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Resu
 // once, when it opens, however many files it publishes after.
 @test
 fn test_k1_hot_windows_resident(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(5002))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(5002))
     let read = k1_resident_reads(d, tasks, model)
     let report = bucket_law_finish(take model)
     let (hot, _, walks) = read?
@@ -1106,12 +1102,12 @@ const K7_ROWS: u64 = 2000
 
 const K7_CACHE: u64 = 8388608
 
-fn k7_open(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
+fn k7_open(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
     create: bool) -> Result[Db, Error] waits {
     k7_open_at(model, tasks, r, cache, budget, create, "k7/")
 }
 
-fn k7_open_at(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
+fn k7_open_at(model: s3.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
     create: bool, prefix: String) -> Result[Db, Error] waits {
     let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7001, prefix, 2)?
     let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), cache, K7_CACHE,
@@ -1139,7 +1135,7 @@ fn k7_touch(mut db: Db, rows: Table[u64, Bytes]) -> Result[(), Error] waits {
 
 // One open on an empty cache directory: the warm-up, then the hot reads.
 // `cut` also commits and cuts after the reads, so the holder writes a hint.
-fn k7_reopen(d: Dir, model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, rows: Table[u64, Bytes],
+fn k7_reopen(d: Dir, model: s3.bucket.Bucket, tasks: Tasks, r: Random, rows: Table[u64, Bytes],
     aux: Option[Table[u64, Bytes]], budget: u64, phase: String) -> Result[Warmup, Error] waits {
     df_marker(model, tasks, "spare.test", "\(phase)-open")?
     let mut db = k7_open(model, tasks, r, disk_test_directory(d), budget, false)?
@@ -1155,9 +1151,9 @@ fn k7_reopen(d: Dir, model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, rows
     Ok(report)
 }
 
-fn k7_put_hint(mut probe: std.object.Client, body: Bytes) -> Result[(), Error] waits {
-    let due = std.object.deadline_after_ms(probe, DF_OP_MS)
-    let (take written, _) = std.object.store(mut probe, "warm", clone(body), due)
+fn k7_put_hint(mut probe: s3.Client, body: Bytes) -> Result[(), Error] waits {
+    let due = s3.deadline_after_ms(probe, DF_OP_MS)
+    let (take written, _) = s3.store(mut probe, "warm", clone(body), due)
     let _ = (take written) ?=> Remote
     Ok(())
 }
@@ -1186,7 +1182,7 @@ fn k7_forged(good: Bytes) -> Bytes {
 }
 
 // The pack GETs between two markers and the bytes of the objects they name.
-fn k7_pack_gets(report: std.sim.s3.Report, from: String, to: String) -> (u64, u64) {
+fn k7_pack_gets(report: s3.sim.Report, from: String, to: String) -> (u64, u64) {
     let mut inside = false
     let mut gets = 0u64
     let mut sizes = 0u64
@@ -1205,7 +1201,7 @@ fn k7_pack_gets(report: std.sim.s3.Report, from: String, to: String) -> (u64, u6
     (gets, sizes)
 }
 
-fn k7_warm_case(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[u64,
+fn k7_warm_case(d: Dir, model: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[u64,
     Error] waits {
     let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002, "k7/", 1)?
     // A hint that outlived an earlier history is all the prefix holds: genesis
@@ -1233,8 +1229,8 @@ fn k7_warm_case(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
     close(take db)?
     // No hint yet: this open pays the cold GETs, then writes the hint.
     let _ = k7_reopen(d, model, tasks, r, rows, Some(clone(aux)), K7_CACHE, "cold")?
-    let (take status, take good) = std.object.fetch(mut probe, "warm", list.with_capacity(
-        pager.WARM_HINT_BYTES), std.object.deadline_after_ms(probe, DF_OP_MS))
+    let (take status, take good) = s3.fetch(mut probe, "warm", list.with_capacity(
+        pager.WARM_HINT_BYTES), s3.deadline_after_ms(probe, DF_OP_MS))
     if let Error(_) = status {
         fail("K7: the holder stored no warm hint at its cut")
     }
@@ -1273,8 +1269,7 @@ fn k7_warm_case(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
     }
     reclaim_barrier(holder)?
     close(take holder)?
-    match std.object.stat(std.object.opener(probe), "warm", std.object.deadline_after_ms(probe,
-        DF_OP_MS)) {
+    match s3.stat(s3.opener(probe), "warm", s3.deadline_after_ms(probe, DF_OP_MS)) {
         Ok(_) => (),
         Error(_) => fail("K7: reclaim removed the warm hint"),
     }
@@ -1285,7 +1280,7 @@ fn k7_warm_case(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
 fn test_k7_warm_hints(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let model = df_complete_expired_sim(tasks, c, 7111)
     let outcome = k7_warm_case(d, model, r, tasks)
-    let report = std.sim.bucket.finish(take model)
+    let report = s3.bucket.finish(take model)
     let small = outcome?
     let (cold, _) = k7_pack_gets(report, "cold-read", "cold-end")
     let (hot, _) = k7_pack_gets(report, "warm-read", "warm-end")

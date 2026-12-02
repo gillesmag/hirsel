@@ -1,10 +1,10 @@
 // Exact native units are named by the pinned archive head and its index.
-fn restore_archive_bytes(mut sink: std.object.Client, path: String, reference: pages.HistoryRef,
+fn restore_archive_bytes(mut sink: s3.Client, path: String, reference: pages.HistoryRef,
     op_ms: u64) -> Result[Bytes, Error] waits {
-    restore_archive_bytes_read(std.object.opener(sink), path, reference, op_ms)
+    restore_archive_bytes_read(s3.opener(sink), path, reference, op_ms)
 }
 
-fn restore_archive_bytes_read(sink: std.object.Opener, path: String, reference: pages.HistoryRef,
+fn restore_archive_bytes_read(sink: s3.Opener, path: String, reference: pages.HistoryRef,
     op_ms: u64) -> Result[Bytes, Error] waits {
     let (_, take raw) = restore_range_read(sink, path, 0, reference.len, op_ms)?
     failure_result_from_rep(history.history_object_digest(path, reference, raw))?
@@ -29,14 +29,14 @@ fn restore_base_token(parent: StoreId, kind: u8, row: format.ArchiveBaseRowRep, 
     RestoreToken(parent, binding_id, capture_attempt: [0; 16], boundary)
 }
 
-fn restore_archive_manifest(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    kind: u8, row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
+fn restore_archive_manifest(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16], kind: u8,
+    row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
     history.HistoryActivation), Error] waits {
-    restore_archive_manifest_read(std.object.opener(sink), parent, inc, kind, row, op_ms)
+    restore_archive_manifest_read(s3.opener(sink), parent, inc, kind, row, op_ms)
 }
 
-fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
-    kind: u8, row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
+fn restore_archive_manifest_read(sink: s3.Opener, parent: StoreId, inc: Inline[u8, 16], kind: u8,
+    row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
     history.HistoryActivation), Error] waits {
     let id = store_key_to_rep(parent)
     let reference = restore_base_ref(row)
@@ -74,28 +74,28 @@ fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: 
     Ok((take m, activation))
 }
 
-fn restore_range(mut sink: std.object.Client, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[(
-    std.object.Meta, Bytes), Error] waits {
-    restore_range_read(std.object.opener(sink), key, lo, hi, op_ms)
+fn restore_range(mut sink: s3.Client, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[(s3.Meta,
+    Bytes), Error] waits {
+    restore_range_read(s3.opener(sink), key, lo, hi, op_ms)
 }
 
 // An archive walk grows with the archive, so `op_ms` bounds each request and
 // never the walk: every range read starts its own deadline here.
-fn restore_range_read(sink: std.object.Opener, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[
-    (std.object.Meta, Bytes), Error] waits {
-    restore_range_until(sink, key, lo, hi, std.object.opener_deadline_ms(sink, op_ms))
+fn restore_range_read(sink: s3.Opener, key: String, lo: u64, hi: u64, op_ms: u64) -> Result[(
+    s3.Meta, Bytes), Error] waits {
+    restore_range_until(sink, key, lo, hi, s3.opener_deadline_ms(sink, op_ms))
 }
 
-fn restore_range_until(sink: std.object.Opener, key: String, lo: u64, hi: u64, deadline: u64) ->
-    Result[(std.object.Meta, Bytes), Error] waits {
+fn restore_range_until(sink: s3.Opener, key: String, lo: u64, hi: u64, deadline: u64) -> Result[(
+    s3.Meta, Bytes), Error] waits {
     let buf = failure_result_from_rep(manifest.disk_read_buffer(hi - lo))?
-    let reply = std.object.read_range(sink, std.object.GetRange(key: clone(key), lo, hi,
-        buffer: take buf, deadline))
+    let reply = s3.read_range(sink, s3.GetRange(key: clone(key), lo, hi, buffer: take buf,
+        deadline))
     restore_range_result(key, lo, hi, take reply)
 }
 
-fn restore_range_result(key: String, lo: u64, hi: u64, take reply: (Result[std.object.Meta,
-    std.object.Error], Bytes)) -> Result[(std.object.Meta, Bytes), Error] {
+fn restore_range_result(key: String, lo: u64, hi: u64, take reply: (Result[s3.Meta, s3.Error],
+    Bytes)) -> Result[(s3.Meta, Bytes), Error] {
     let (take answer, take raw) = take reply
     let meta = (take answer) ?=> Remote
     if list.len(raw) != hi - lo || meta.size < hi {
@@ -104,13 +104,13 @@ fn restore_range_result(key: String, lo: u64, hi: u64, take reply: (Result[std.o
     Ok((meta, take raw))
 }
 
-fn restore_entry_chain(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn restore_entry_chain(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, end: pages.HistoryRef, op_ms: u64) -> Result[List[
     history.HistoryLink], Error] waits {
-    restore_entry_chain_read(std.object.opener(sink), parent, inc, row, end, op_ms)
+    restore_entry_chain_read(s3.opener(sink), parent, inc, row, end, op_ms)
 }
 
-fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
+fn restore_entry_chain_read(sink: s3.Opener, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, end: pages.HistoryRef, op_ms: u64) -> Result[List[
     history.HistoryLink], Error] waits {
     let start = restore_base_ref(row)
@@ -137,13 +137,13 @@ fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inlin
     Ok(take suffix)
 }
 
-fn restore_read_entry[S](mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn restore_read_entry[S](mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     unit: pages.HistoryRef, op_ms: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
     Bytes) -> Result[(), Error] waits) -> Result[(), Error] waits {
-    restore_read_entry_read(std.object.opener(sink), parent, inc, unit, op_ms, mut state, visit)
+    restore_read_entry_read(s3.opener(sink), parent, inc, unit, op_ms, mut state, visit)
 }
 
-fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
+fn restore_read_entry_read[S](sink: s3.Opener, parent: StoreId, inc: Inline[u8, 16],
     unit: pages.HistoryRef, op_ms: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
     Bytes) -> Result[(), Error] waits) -> Result[(), Error] waits {
     let key = restore_object_key(parent, inc, "e-", unit)?
@@ -213,7 +213,7 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
     Ok(())
 }
 
-fn restore_archive_entries(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn restore_archive_entries(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, end: pages.HistoryRef, mut walk: RestoreScan, op_ms: u64) ->
     Result[(), Error] waits {
     let suffix = restore_entry_chain(mut sink, parent, inc, row, end, op_ms)?

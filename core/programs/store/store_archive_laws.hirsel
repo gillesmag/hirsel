@@ -4,17 +4,17 @@
 //   L-A6 (stale archiver fenced on holder/binding change, no overwrite/splice/receipt unlink)
 //   L-A1 unit order (a step inside a cut still publishes that cut's base)
 //   Real TLA+ archive/gap trace emitter for proofs/store/check_proofs.py --trace-only.
-fn arch_law_sink_client(s: std.sim.bucket.Bucket, tasks: Tasks, seed: u64, prefix: String) ->
-    Result[std.object.Client, Error] waits {
+fn arch_law_sink_client(s: s3.bucket.Bucket, tasks: Tasks, seed: u64, prefix: String) -> Result[
+    s3.Client, Error] waits {
     df_client_host(s.endpoint, s.time, tasks, "spare.test", seed, prefix, 2)
 }
 
-fn arch_law_put_garbage(mut sink: std.object.Client, key: String, fill: u8, len: u64, op_ms: u64) ->
-    Result[(), Error] waits {
+fn arch_law_put_garbage(mut sink: s3.Client, key: String, fill: u8, len: u64, op_ms: u64) -> Result[
+    (), Error] waits {
     let mut raw: Bytes = list.with_capacity(len)
     list.fill(mut raw, len, fill)
-    let due = std.object.deadline_after_ms(sink, op_ms)
-    let (take res, _) = std.object.store(mut sink, key, take raw, due)
+    let due = s3.deadline_after_ms(sink, op_ms)
+    let (take res, _) = s3.store(mut sink, key, take raw, due)
     match take res {
         Ok(_) => Ok(()),
         Error(take e) => Error(Remote(take e)),
@@ -74,7 +74,7 @@ fn archive_probe_retry_deadline(c: Clock, tasks: Tasks) -> Result[(), Error] wai
     Ok(())
 }
 
-fn arch_law_count_sink_lists(report: std.sim.s3.Report) -> u64 {
+fn arch_law_count_sink_lists(report: s3.sim.Report) -> u64 {
     let mut n = 0u64
     for entry in report.requests {
         if entry.method == "LIST" {
@@ -95,13 +95,13 @@ fn test_la1_named_after_stored_and_no_relisting(d: Dir, c: Clock, r: Random, tas
     // Separate request logs let us check that the sink never receives a LIST.
     let sink_sim = df_complete_expired_sim(tasks, c, 33271)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut bucket_spec = std.sim.bucket.spec(33272)
+    let mut bucket_spec = s3.bucket.spec(33272)
     bucket_spec.cut = Some(uncut)
-    let (place_endpoint, take place_server) = std.sim.bucket.serve(tasks, sink_sim.time,
+    let (place_endpoint, take place_server) = s3.bucket.serve(tasks, sink_sim.time,
         take bucket_spec)
     let outcome = la1_run(d, sink_sim, place_endpoint, tasks, r)
     let _ = result.unwrap(task.join(take place_server))
-    let sink_report = std.sim.bucket.finish(take sink_sim)
+    let sink_report = s3.bucket.finish(take sink_sim)
     outcome?
     // Verify zero LIST requests were issued against the archive sink simulator.
     if arch_law_count_sink_lists(sink_report) != 0 {
@@ -110,7 +110,7 @@ fn test_la1_named_after_stored_and_no_relisting(d: Dir, c: Clock, r: Random, tas
     Ok(())
 }
 
-fn la1_run(d: Dir, sim: std.sim.bucket.Bucket, place_endpoint: std.sim.s3.Endpoint, tasks: Tasks,
+fn la1_run(d: Dir, sim: s3.bucket.Bucket, place_endpoint: s3.sim.Endpoint, tasks: Tasks,
     r: Random) -> Result[(), Error] waits {
     // --- Part 1: log@1 (Directory) A1, A2, A3, and j-<seq>-<from> conflict rules ---
     let dir1 = disk_test_directory(d)
@@ -180,7 +180,7 @@ fn la1_run(d: Dir, sim: std.sim.bucket.Bucket, place_endpoint: std.sim.s3.Endpoi
     let seg_raw = failure_result_from_rep(manifest.read_disk_bytes(mut seg_f, seg_path, 0,
         cur2.sub))?
     host.close(take seg_f) ?=> Io
-    let due_j = std.object.deadline_after_ms(probe_sink, DF_OP_MS)
+    let due_j = s3.deadline_after_ms(probe_sink, DF_OP_MS)
     // (a) Identical chunk re-PUT at existing key -> ChunkStored.
     match failure_result_from_rep(history.archive_put_journal_chunk(mut probe_sink,
         store_key_to_rep(store_id), h2.incarnation, cur2.ordinal, 0, clone(seg_raw), 0, 0,
@@ -339,11 +339,11 @@ fn test_la3_typed_gap_mandatory_and_attention(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33273)
     let outcome = la3_run(d, sim, tasks, c, r)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn la3_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
+fn la3_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
     Error] waits {
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
@@ -407,7 +407,7 @@ fn la3_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random
     let committed_m_key = format.archive_key(store_key_to_rep(store_id), before_head.incarnation,
         format.archive_log_manifest_rel(before_cur.gen, before_cur.digest))
     // Save committed manifest bytes, then corrupt it on sink.
-    let due_p = std.object.deadline_after_ms(probe, DF_OP_MS)
+    let due_p = s3.deadline_after_ms(probe, DF_OP_MS)
     let mut saved_m: Bytes = list.with_capacity(before_cur.len)
     let _ = failure_result_from_rep(history.history_fetch(mut probe, committed_m_key, mut saved_m,
         due_p))?
@@ -433,8 +433,8 @@ fn la3_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random
     }
     close(take db_dmg)?
     // Restore committed manifest bytes so genuine budget release commits mandatory typed Gap.
-    let (take put_res, _) = std.object.store(mut probe, committed_m_key, take saved_m,
-        std.object.deadline_after_ms(probe, DF_OP_MS))
+    let (take put_res, _) = s3.store(mut probe, committed_m_key, take saved_m, s3.deadline_after_ms(
+        probe, DF_OP_MS))
     let _ = put_res ?=> Remote
     let sink_rec = arch_law_sink_client(sim, tasks, 304, string.from("la3-dir/"))?
     let auth_rec = archived(log_authority(dir1), take sink_rec, 1)?
@@ -518,11 +518,11 @@ fn test_la6_stale_archiver_fenced(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33276)
     let outcome = la6_run(d, sim, tasks, c, r)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn la6_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
+fn la6_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
     Error] waits {
     // --- Part 1: Directory detach/rebind fences stale binding 1 and preserves binding 2's receipts ---
     let dir1 = disk_test_directory(d)
@@ -578,7 +578,7 @@ fn la6_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random
     }
     // Stale binding-1 archiver attempts a step against the same Directory + sink -> MUST fence!
     let mut stale_sink = arch_law_sink_client(sim, tasks, 604, string.from("la6-dir/"))?
-    let due = std.object.deadline_after_ms(stale_sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(stale_sink, DF_OP_MS)
     match failure_result_from_rep(history.archive_step_directory(r, dir1, store_key_to_rep(
         store_id), 1, false, mut stale_sink, due)) {
         Error(Fenced(_)) => (),
@@ -635,7 +635,7 @@ fn la6_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random
     }
     // Resume stale archiver pinned to holder epoch 1 -> MUST be fenced!
     let mut stale_obj_sink = arch_law_sink_client(sim, tasks, 610, string.from("la6-obj-sink/"))?
-    let due2 = std.object.deadline_after_ms(stale_obj_sink, DF_OP_MS)
+    let due2 = s3.deadline_after_ms(stale_obj_sink, DF_OP_MS)
     match failure_result_from_rep(history.archive_step_objects(r, take stale_src_tx,
         store_key_to_rep(obj_id), 1, obj_ep1, false, mut stale_obj_sink, due2)) {
         Error(Fenced(ep)) if ep == obj_ep1 => (),
@@ -659,11 +659,11 @@ fn test_archive_retention_trace(d: Dir, c: Clock, r: Random, tasks: Tasks, out: 
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33279)
     let outcome = archive_trace_run(d, sim, tasks, c, r, out)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn archive_trace_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random,
+fn archive_trace_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, c: Clock, r: Random,
     out: Stdout) -> Result[(), Error] waits {
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
@@ -747,7 +747,7 @@ fn archive_trace_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock,
     let key = format.archive_key(store_key_to_rep(db_rec.store), survivor.incarnation,
         format.archive_log_manifest_rel(before.base_ordinal, before.base_digest))
     let mut raw: Bytes = list.with_capacity(1)
-    let due = std.object.deadline_after_ms(expired, DF_OP_MS)
+    let due = s3.deadline_after_ms(expired, DF_OP_MS)
     match history.history_fetch(mut expired, key, mut raw, due) {
         Error(Remote(NotFound)) => string.push(mut trace_out,
             "{\"kind\":\"expire\",\"op\":\"erase\",\"floor\":5,\"key\":[\"unit\",1]}\n"),
@@ -767,15 +767,15 @@ fn test_la1_step_inside_cut_publishes_base(d: Dir, c: Clock, r: Random, tasks: T
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 30018)
     let outcome = la1_inside_cut_run(d, sim, tasks, r)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     outcome
 }
 
-fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: std.object.Client) -> Result[
-    (), Error] waits {
+fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: s3.Client) -> Result[(),
+    Error] waits {
     let mut steps = 0u64
     while steps < 16 limit 16 {
-        let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+        let due = s3.deadline_after_ms(sink, DF_OP_MS)
         let step = failure_result_from_rep(history.archive_step_directory(r, src, store_key_to_rep(
             id), 42, false, mut sink, due))?
         if !step.advanced {
@@ -786,7 +786,7 @@ fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: std.object.
     fail("L-A1 unit order: the archive did not settle")
 }
 
-fn la1_inside_cut_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+fn la1_inside_cut_run(d: Dir, sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let mut db = open_funded(tasks, src, sim.time, r, archive_hold_options(true))?

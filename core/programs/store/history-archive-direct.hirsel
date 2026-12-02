@@ -64,7 +64,7 @@ fn archive_unit_direct(path: String, raw: Bytes, start: u64) -> Result[List[Arc[
 
 type ArchivePackSource = DirectoryPacks(Dir) | ObjectPacks(Sender[ArchiveFetchReq])
 
-fn archive_secure_direct(source: ArchivePackSource, mut sink: std.object.Client,
+fn archive_secure_direct(source: ArchivePackSource, mut sink: s3.Client,
     head: format.ArchiveHeadRep, path: String, raw: Bytes, start: u64, deadline: u64) -> Result[(),
     types.Failure] waits {
     let refs = archive_unit_direct(path, raw, start)?
@@ -115,9 +115,9 @@ fn archive_secure_direct(source: ArchivePackSource, mut sink: std.object.Client,
 
 // Walk the predecessor bindings back to the selected MARK. Include GROUPs
 // overwritten later in the interval, and count shared names only once.
-pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
-    newest: pages.HistoryRef, mark: pages.HistoryRef, live: Map[String, ()], mut seen: Map[String,
-    ()], deadline: u64) -> Result[Option[u64], types.Failure] waits {
+pub fn retained_entry_names(mut client: s3.Client, id: types.StoreKey, newest: pages.HistoryRef,
+    mark: pages.HistoryRef, live: Map[String, ()], mut seen: Map[String, ()], deadline: u64) ->
+    Result[Option[u64], types.Failure] waits {
     let mut entry = newest
     let mut added = Some(0u64)
     while entry.seq > mark.seq limit int.saturating_sub(entry.seq, mark.seq) {
@@ -159,10 +159,10 @@ pub fn retained_entry_names(mut client: std.object.Client, id: types.StoreKey,
     Ok(added)
 }
 
-fn archive_read_staged(mut sink: std.object.Client, path: String, limit: u64, deadline: u64) ->
-    Result[Bytes, types.Failure] waits {
-    let (take found, _) = std.object.fetch_range(mut sink, path, 0, 1, manifest.disk_read_buffer(
-        1)?, deadline)
+fn archive_read_staged(mut sink: s3.Client, path: String, limit: u64, deadline: u64) -> Result[
+    Bytes, types.Failure] waits {
+    let (take found, _) = s3.fetch_range(mut sink, path, 0, 1, manifest.disk_read_buffer(1)?,
+        deadline)
     let meta = (take found) ?=> Remote
     if meta.size == 0 || meta.size > limit {
         return Error(format.disk_fault(path, 0, Truncated))
@@ -175,7 +175,7 @@ fn archive_read_staged(mut sink: std.object.Client, path: String, limit: u64, de
     Ok(take raw)
 }
 
-fn archive_check_unit_packs(mut sink: std.object.Client, head: format.ArchiveHeadRep, key: String,
+fn archive_check_unit_packs(mut sink: s3.Client, head: format.ArchiveHeadRep, key: String,
     raw: Bytes, start: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     for place in archive_unit_direct(key, raw, start)? {
@@ -188,7 +188,7 @@ fn archive_check_unit_packs(mut sink: std.object.Client, head: format.ArchiveHea
     Ok(())
 }
 
-fn archive_check_log_interval(mut sink: std.object.Client, head: format.ArchiveHeadRep,
+fn archive_check_log_interval(mut sink: s3.Client, head: format.ArchiveHeadRep,
     iv: format.ArchiveIntervalRep, deadline: u64) -> Result[(), types.Failure] waits {
     let mut seq = iv.through.ordinal
     let mut limit = iv.through.sub
@@ -221,7 +221,7 @@ fn archive_check_log_interval(mut sink: std.object.Client, head: format.ArchiveH
         if limit == 0 {
             let path = format.archive_key(head.store, head.incarnation,
                 format.archive_log_journal_rel(seq, 0))
-            let (take found, take header) = std.object.fetch_range(mut sink, path, 0, 72,
+            let (take found, take header) = s3.fetch_range(mut sink, path, 0, 72,
                 manifest.disk_read_buffer(72)?, deadline)
             let _ = (take found) ?=> Remote
             previous = manifest.disk_read_header(path, header, 2, Some(seq), Some(
@@ -235,8 +235,8 @@ fn archive_check_log_interval(mut sink: std.object.Client, head: format.ArchiveH
     }
 }
 
-fn archive_check_promised_direct(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    deadline: u64) -> Result[(), types.Failure] waits {
+fn archive_check_promised_direct(mut sink: s3.Client, head: format.ArchiveHeadRep, deadline: u64) ->
+    Result[(), types.Failure] waits {
     let index = archive_restore_index(mut sink, head, StepUntil(deadline))?
     for iv in index.intervals {
         if head.source_kind == format.ARCHIVE_SOURCE_LOG {

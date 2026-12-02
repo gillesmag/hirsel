@@ -1,6 +1,6 @@
 // Amazon Route 53 as a DNS-01 provider of certs@1 (docs/spec/certs.md, CERT-4): one TXT
 // record set per name, written with ChangeResourceRecordSets and read with
-// ListResourceRecordSets, signed with std.sigv4. Like `acme`, this is a pure step
+// ListResourceRecordSets, signed with s3.sigv4 (hirsel.ai/s3). Like `acme`, this is a pure step
 // function over a call value: it sends nothing and holds no state, and the caller carries
 // each request. README.md states the contract.
 /// What the call does. Present leaves the value in the name's TXT set and returns once
@@ -195,11 +195,11 @@ fn signed(p: Provider, clock: Clock, method: String, path: String, query: String
     Result[std.http_client.Fetch, Error] {
     let now = host.wall_ms(clock)
     let root = secret.share(p.credentials.secret)
-    let signer = std.sigv4.open(clock, take root, string.from(REGION), string.from(
+    let signer = s3.sigv4.open(clock, take root, string.from(REGION), string.from(
         SERVICE)) ?=> |_| Signing
-    let keys = std.sigv4.share_keys(signer)
+    let keys = s3.sigv4.share_keys(signer)
     let mut date: Bytes = list.with_capacity(16u64)
-    std.sigv4.write_date(mut date, now) ?=> |_| Signing
+    s3.sigv4.write_date(mut date, now) ?=> |_| Signing
     let mut headers: List[std.http_client.Header] = list.new()
     list.push(mut headers, field("host", HOST))
     list.push(mut headers, std.http_client.Header(name: "x-amz-date", value: Public(clone(date))))
@@ -207,12 +207,12 @@ fn signed(p: Provider, clock: Clock, method: String, path: String, query: String
     if token {
         list.push(mut headers, field("x-amz-security-token", p.credentials.session_token))
     }
-    let request = std.sigv4.Request(method: string.from(method), uri: string.from(path),
+    let request = s3.sigv4.Request(method: string.from(method), uri: string.from(path),
         query: string.from(query), headers: take headers, payload: Sha256(std.sha256.hash(
         string.as_bytes(body))))
     let mut scratch: Bytes = list.with_capacity(4096u64)
     let mut authorization: Bytes = list.with_capacity(512u64)
-    std.sigv4.authorize(keys, mut authorization, mut scratch, now, now, p.credentials.access_key_id,
+    s3.sigv4.authorize(keys, mut authorization, mut scratch, now, now, p.credentials.access_key_id,
         request) ?=> |_| Signing
     let mut sent: List[std.http_client.Header] = list.new()
     list.push(mut sent, std.http_client.Header(name: "authorization", value: Public(

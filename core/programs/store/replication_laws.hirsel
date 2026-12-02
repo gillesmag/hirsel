@@ -10,11 +10,11 @@ type ReplicationWriter {
     buffers: history.HistoryBuffers
 }
 
-fn replication_writer(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, seed: u64,
-    expected: Option[StoreId]) -> Result[ReplicationWriter, Error] waits {
+fn replication_writer(tasks: Tasks, r: Random, sim: s3.bucket.Bucket, seed: u64, expected: Option[
+    StoreId]) -> Result[ReplicationWriter, Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", seed, true, 1)?
     let authority = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(client), "bucket")))?
+        history.object_history_config(s3.bucket_config(client), "bucket")))?
     let mut source = history.history_reader(take client, 0)
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
@@ -78,7 +78,7 @@ fn replication_advance(mut writer: ReplicationWriter, entry_version: u64, value:
     Error] waits {
     replication_packet(mut writer.buffers.packet, history.register_head(writer.register),
         entry_version, value)?
-    let due = std.object.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
     let verdict = failure_result_from_rep(history.history_register_advance(mut writer.source.client,
         mut writer.register, writer.authority, mut writer.buffers, due))?
     let HistoryApplied(_) = verdict else {
@@ -91,7 +91,7 @@ fn replication_advance(mut writer: ReplicationWriter, entry_version: u64, value:
 }
 
 fn replication_open_follower(mut ids: Followers, tasks: Tasks, owner: FollowerOwner,
-    plan: FollowerPlan, sim: std.sim.bucket.Bucket, host_name: String, seed: u64, store: StoreId,
+    plan: FollowerPlan, sim: s3.bucket.Bucket, host_name: String, seed: u64, store: StoreId,
     op_ms: u64) -> Result[Follower, Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, host_name, seed, true, 1)?
     follower(mut ids, follower_slot(owner, plan)?, object_authority(take client, "bucket", op_ms),
@@ -165,8 +165,8 @@ fn replication_follow(mut f: Follower, node: String, seed: u64, entry_version: u
     replication_check(node, seed, f.capture.state.tips[0], entry_version, expected)
 }
 
-fn replication_run(tasks: Tasks, sim: std.sim.bucket.Bucket, seed: u64,
-    follow_plan: FollowerPlan) -> Result[(), Error] waits {
+fn replication_run(tasks: Tasks, sim: s3.bucket.Bucket, seed: u64, follow_plan: FollowerPlan) ->
+    Result[(), Error] waits {
     let mut plan = std.sim.world.plan(seed)
     let r = provide.random(seed)
     let mut writer = replication_writer(tasks, r, sim, seed, None)?
@@ -192,7 +192,7 @@ fn replication_run(tasks: Tasks, sim: std.sim.bucket.Bucket, seed: u64,
             let old_epoch = history.register_head(writer.register).pair.epoch
             replication_packet(mut writer.buffers.packet, history.register_head(writer.register), n,
                 0)?
-            let due = std.object.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
+            let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
             if let Error(Fenced(epoch)) = failure_result_from_rep(history.history_register_advance(
                 mut writer.source.client, mut writer.register, writer.authority, mut writer.buffers,
                 due)) {
@@ -240,9 +240,9 @@ fn bucket_test_m2_replication(c: Clock, tasks: Tasks, seed_grant: Env) -> Result
     let seed = bucket_law_seed(seed_grant, 711)
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
     let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 3) {
-        let mut sim_spec = std.sim.bucket.spec(seed)
+        let mut sim_spec = s3.bucket.spec(seed)
         sim_spec.cut = Some(bucket_law_wire_cut(0, false))
-        let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+        let sim = s3.bucket.start(tasks, c, take sim_spec)
         let checked = replication_run(tasks, sim, seed, plan)
         let trusted = match take checked {
             Ok(()) => trust_bucket_sim(tasks, sim, "spare.test"),

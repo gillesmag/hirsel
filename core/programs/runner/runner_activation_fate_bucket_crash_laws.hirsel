@@ -1,5 +1,5 @@
 // RUNNER-SPEC L70 (d) on a Bucket store: the install of r2 with (a)'s fates
-// runs through `s3.test` under a wire cut (std.sim.s3.Cut) at each request in
+// runs through `s3.test` under a wire cut (s3.sim.Cut) at each request in
 // turn, both with the cut request applied unanswered and dropped. The handle
 // is then dropped, as a crash drops a process, and the store is reopened
 // through the uncut `spare.test`: it holds r1 with all six rows unchanged, or
@@ -7,7 +7,7 @@
 // sweep must see both, so cuts land on both sides of the head replace that
 // publishes the activation commit.
 fn fate_bucket_options(create: bool) -> store.Opening {
-    let mut options = store.writer_opening(Bucket(std.object.LaneConfig(requested_lanes: 1u64,
+    let mut options = store.writer_opening(Bucket(s3.LaneConfig(requested_lanes: 1u64,
         lane_bytes: 1048576u64)), 2147483648u64, store.default_settings())
     options.settings.create = Some(create)
     options.settings.group_commits = Some(2u32)
@@ -18,27 +18,26 @@ fn fate_bucket_options(create: bool) -> store.Opening {
 
 // A client of the simulated bucket through `host_name` ("s3.test" may be cut; "spare.test"
 // never is).
-fn fate_bucket_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r: Random,
-    host_name: String) -> Result[std.object.Client, store.Error] waits {
+fn fate_bucket_client(endpoint: s3.sim.Endpoint, time: Clock, tasks: Tasks, r: Random,
+    host_name: String) -> Result[s3.Client, store.Error] waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
     let mut address = string.from("http://")
     string.push(mut address, host_name)
     string.push(mut address, ":8080")
-    let place = std.object.Bucket(endpoint: take address, aws_region: "us-east-1", bucket: "bucket",
+    let place = s3.Bucket(endpoint: take address, aws_region: "us-east-1", bucket: "bucket",
         prefix: "", style: Virtual)
-    let lane = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let lane = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = clock.deadline_after_ms(host.mono_ns(time), 30000u64)
-    match std.object.start_simulated(endpoint, tasks, take place, take credentials, time, r, lane,
-        due) {
+    match s3.start_simulated(endpoint, tasks, take place, take credentials, time, r, lane, due) {
         Ok(take c) => Ok(take c),
         Error(take e) => Error(Remote(take e)),
     }
 }
 
 // Opens the Place through `host_name`.
-fn fate_bucket_open(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
+fn fate_bucket_open(s: s3.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
     create: bool) -> Result[store.Db, store.Error] waits {
     let client = fate_bucket_client(s.endpoint, s.time, tasks, r, host_name)?
     let authority = store.object_authority(take client, "bucket", 30000u64)
@@ -52,10 +51,10 @@ fn fate_bucket_open(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, host_name
 fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool) ->
     FateCrashCut waits {
     let n_place = 1048576u64
-    let mut spec = std.sim.bucket.spec(70u64)
-    spec.cut = Some(std.sim.s3.Cut(after, apply: applied, spare: Addr(ip: V4(127, 0, 0, 2),
+    let mut spec = s3.bucket.spec(70u64)
+    spec.cut = Some(s3.sim.Cut(after, apply: applied, spare: Addr(ip: V4(127, 0, 0, 2),
         port: 8080u16)))
-    let s = std.sim.bucket.start(tasks, c, take spec)
+    let s = s3.bucket.start(tasks, c, take spec)
     let mut db = result.unwrap(fate_bucket_open(s, tasks, r, "spare.test", true))
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
         code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
@@ -121,7 +120,7 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
         CutAtR2
     }
     result.unwrap(store.close(take db3))
-    let _ = std.sim.bucket.finish(take s)
+    let _ = s3.bucket.finish(take s)
     if beyond {
         return CutBeyond
     }

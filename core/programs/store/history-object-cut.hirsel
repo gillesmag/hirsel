@@ -3,7 +3,7 @@ pub const HISTORY_LOCATE_ROWS: u64 = 32768
 const HISTORY_PART_TARGET: u64 = 8 * MIB
 
 pub fn history_part_width(total: u64) -> u64 {
-    let parts = std.object.MULTIPART_MAX_PARTS
+    let parts = s3.MULTIPART_MAX_PARTS
     let required = total / parts + if total % parts == 0 {
         0
     } else {
@@ -86,8 +86,8 @@ fn history_reusable_chunk(inherited: HistoryLocator, rows: List[pages.HistoryRef
     Some((candidate.reference, until))
 }
 
-pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.StoreKey, seq: u64,
-    epoch: u64, kind: u8, take packs: List[pages.HistoryRef], inherited: HistoryLocator,
+pub fn history_make_locator_reusing(mut client: s3.Client, id: types.StoreKey, seq: u64, epoch: u64,
+    kind: u8, take packs: List[pages.HistoryRef], inherited: HistoryLocator,
     mut located: HistoryLocator, mut workspace: HistoryBuffers, deadline: u64) -> Result[
     HistoryLocateRoot, types.Failure] waits {
     let mut rows = take packs
@@ -165,7 +165,7 @@ pub fn history_make_locator_reusing(mut client: std.object.Client, id: types.Sto
     Ok(HistoryLocateRoot(depth, rows: take rows))
 }
 
-pub fn history_make_locator(mut client: std.object.Client, id: types.StoreKey, seq: u64, epoch: u64,
+pub fn history_make_locator(mut client: s3.Client, id: types.StoreKey, seq: u64, epoch: u64,
     kind: u8, take packs: List[pages.HistoryRef], mut workspace: HistoryBuffers, deadline: u64) ->
     Result[HistoryLocateRoot, types.Failure] waits {
     let inherited = empty_history_locator()
@@ -174,7 +174,7 @@ pub fn history_make_locator(mut client: std.object.Client, id: types.StoreKey, s
         mut located, mut workspace, deadline)
 }
 
-pub fn history_publish_checkpoint(mut client: std.object.Client, mut register: HistoryRegister,
+pub fn history_publish_checkpoint(mut client: s3.Client, mut register: HistoryRegister,
     authority: Bytes, manifest: pages.HistoryRef, retained: HistoryRetention,
     locator: HistoryLocateRoot, activation_update: Option[HistoryActivation], take attach: Option[
     format.Attach], mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite,
@@ -209,7 +209,7 @@ pub fn history_checkpoint_candidate(old: HistoryHead, manifest: pages.HistoryRef
     Ok(candidate)
 }
 
-pub fn history_advance_checkpoint(mut client: std.object.Client, mut register: HistoryRegister,
+pub fn history_advance_checkpoint(mut client: s3.Client, mut register: HistoryRegister,
     candidate: HistoryHead, authority: Bytes, take attach: Option[format.Attach],
     mut workspace: HistoryBuffers, deadline: u64) -> Result[HistoryWrite, types.Failure] waits {
     let previous = replace(mut register.attach, take attach)
@@ -222,9 +222,9 @@ pub fn history_advance_checkpoint(mut client: std.object.Client, mut register: H
     take written
 }
 
-pub fn history_create_manifest(mut client: std.object.Client, id: types.StoreKey, epoch: u64,
-    kind: u8, page_record: manifest.PageManifest, mut workspace: HistoryBuffers, deadline: u64) ->
-    Result[pages.HistoryRef, types.Failure] waits {
+pub fn history_create_manifest(mut client: s3.Client, id: types.StoreKey, epoch: u64, kind: u8,
+    page_record: manifest.PageManifest, mut workspace: HistoryBuffers, deadline: u64) -> Result[
+    pages.HistoryRef, types.Failure] waits {
     let (take prepared, take header) = manifest.disk_allocation(scoped fn() -> Result[(Bytes,
         Bytes), types.Failure] {
         let raw = manifest.disk_page_manifest_bytes(id, page_record)?
@@ -261,15 +261,15 @@ pub fn history_copy_header(mut raw: Bytes, ctx: format.DiskContext, epoch: u64, 
     Ok(())
 }
 
-fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Upload, raw: Bytes,
-    mut bodies: List[Bytes], width: u64, deadline: u64) -> Result[(), types.Failure] waits {
+fn history_pack_parts(mut client: s3.Client, mut upload: s3.Upload, raw: Bytes, mut bodies: List[
+    Bytes], width: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let mut at = 0u64
     while at < list.len(raw) limit list.len(raw) {
         let end = at + order.min(list.len(raw) - at, width)
         list.clear(mut bodies[0u64])
         list.append(mut bodies[0u64], list.slice(raw, at, end))
-        let (take sent, take returned) = std.object.parts(mut client, mut upload, replace(
-            mut bodies, list.new()), deadline)
+        let (take sent, take returned) = s3.parts(mut client, mut upload, replace(mut bodies,
+            list.new()), deadline)
         bodies = take returned
         if let Error(take problem) = sent {
             return Error(Remote(take problem))
@@ -279,23 +279,22 @@ fn history_pack_parts(mut client: std.object.Client, mut upload: std.object.Uplo
     Ok(())
 }
 
-fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, mut scratch: Bytes,
+fn history_confirm_pack(mut client: s3.Client, key: String, raw: Bytes, mut scratch: Bytes,
     deadline: u64) -> Result[bool, types.Failure] waits {
     let length = list.len(raw)
     let width = order.min(length, 65536u64)
     list.clear(mut scratch)
     types.capacity(list.try_reserve(mut scratch, width))?
     let mut at = 0u64
-    let mut tag: Option[std.object.ETag] = None
+    let mut tag: Option[s3.ETag] = None
     // Unbounded: fetches and compares a written object range by range.
     loop forever {
         let end = at + order.min(width, length - at)
         list.clear(mut scratch)
         let (take fetched, take bytes_back) = if length == 0 {
-            std.object.fetch(mut client, key, replace(mut scratch, list.new()), deadline)
+            s3.fetch(mut client, key, replace(mut scratch, list.new()), deadline)
         } else {
-            std.object.fetch_range(mut client, key, at, end, replace(mut scratch, list.new()),
-                deadline)
+            s3.fetch_range(mut client, key, at, end, replace(mut scratch, list.new()), deadline)
         }
         scratch = take bytes_back
         match take fetched {
@@ -316,10 +315,10 @@ fn history_confirm_pack(mut client: std.object.Client, key: String, raw: Bytes, 
     }
 }
 
-pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Bytes,
-    mut scratch: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
+pub fn history_upload_pack(mut client: s3.Client, key: String, raw: Bytes, mut scratch: Bytes,
+    deadline: u64) -> Result[(), types.Failure] waits {
     let width = history_part_width(list.len(raw))
-    if width > std.object.MULTIPART_MAX_PART_BYTES {
+    if width > s3.MULTIPART_MAX_PART_BYTES {
         return Error(Remote(TooLarge))
     }
     let mut bodies = manifest.disk_allocation(scoped fn() -> Result[List[Bytes], types.Failure] {
@@ -327,22 +326,22 @@ pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Byte
         list.push(mut part_batch, list.with_capacity(width))
         Ok(take part_batch)
     })?
-    let mut last_upload_error: std.object.Error = Retriable(Deadline)
+    let mut last_upload_error: s3.Error = Retriable(Deadline)
     for attempt in 0u64 .. HISTORY_UPLOAD_ATTEMPTS {
-        if std.object.deadline_after_ms(client, 0) >= deadline {
+        if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }
-        let mut upload = match std.object.upload(mut client, key, NoClobber, deadline) {
+        let mut upload = match s3.upload(mut client, key, NoClobber, deadline) {
             Ok(take active) => take active,
             Error(take problem) => return Error(Remote(take problem)),
         }
         if let Error(take problem) = history_pack_parts(mut client, mut upload, raw, mut bodies,
             width, deadline) {
-            let _ = std.object.abort(mut client, take upload, deadline)
+            let _ = s3.abort(mut client, take upload, deadline)
             return Error(take problem)
         }
-        let (restart, completed): (bool, std.object.Error) = match std.object.complete_unresolved(
-            mut client, upload, deadline) {
+        let (restart, completed): (bool, s3.Error) = match s3.complete_unresolved(mut client,
+            upload, deadline) {
             Ok(Created(_)) => return Ok(()),
             Ok(Exists) => (false, NotFound),
             Error(take problem) => (true, take problem),
@@ -354,7 +353,7 @@ pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Byte
                 history_confirm_pack(mut client, key, raw, mut scratch, deadline),
             _ => Error(Remote(clone(completed))),
         }
-        let _ = std.object.abort(mut client, take upload, deadline)
+        let _ = s3.abort(mut client, take upload, deadline)
         if found? {
             return Ok(())
         }
@@ -363,7 +362,7 @@ pub fn history_upload_pack(mut client: std.object.Client, key: String, raw: Byte
         }
         last_upload_error = take completed
         if attempt + 1 < HISTORY_UPLOAD_ATTEMPTS {
-            std.object.pause_retry(mut client, attempt, deadline)
+            s3.pause_retry(mut client, attempt, deadline)
         }
     }
     Error(Remote(take last_upload_error))

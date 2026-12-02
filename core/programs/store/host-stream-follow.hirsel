@@ -10,9 +10,9 @@ pub type FollowSlice {
     skip: u64
 }
 
-pub fn stream_follow_fetch_head(mut client: std.object.Client, authority_kind: u8,
-    mut scratch: Bytes, deadline: u64, initial: bool) -> Result[(history.HistoryCapture, Option[
-    format.Attach], std.object.ETag), types.Failure] waits {
+pub fn stream_follow_fetch_head(mut client: s3.Client, authority_kind: u8, mut scratch: Bytes,
+    deadline: u64, initial: bool) -> Result[(history.HistoryCapture, Option[format.Attach],
+    s3.ETag), types.Failure] waits {
     let outcome = history.history_fetch(mut client, "head", mut scratch, deadline)
     let tag = match take outcome {
         Ok(meta) => meta.etag,
@@ -54,7 +54,7 @@ pub fn stream_follow_find_sealed(attach: format.Attach, sid: types.HostStreamIdR
 // Step 1 of a follower round (§12.11.9): reads X's slices in batches from
 // `start_seq` until the first not-yet-created batch, TERM, or retired-404
 // head move, buffering slices without publishing them yet.
-pub fn stream_follow_scan_slices(mut client: std.object.Client, mut lane: StreamLane,
+pub fn stream_follow_scan_slices(mut client: s3.Client, mut lane: StreamLane,
     mut buffers: TailBuffers, place_prefix: String, head_witness: Bytes, tail: format.StreamRef,
     store: types.StoreKey, epoch: u64, start_seq: u64, deadline: u64) -> Result[(List[FollowSlice],
     u64, bool), types.Failure] waits {
@@ -133,9 +133,9 @@ pub opaque type StreamFollowMaterial {
     watermark: u64
 }
 
-pub fn stream_follow_make_capture(head: history.HistoryHead, tag: std.object.ETag,
-    take attach: Option[format.Attach], take head_bytes: Bytes, live_next_seq: u64,
-    take replay: pager.JournalReplay) -> Result[StreamFollowMaterial, types.Failure] {
+pub fn stream_follow_make_capture(head: history.HistoryHead, tag: s3.ETag, take attach: Option[
+    format.Attach], take head_bytes: Bytes, live_next_seq: u64, take replay: pager.JournalReplay) ->
+    Result[StreamFollowMaterial, types.Failure] {
     let resident = journal.journal_account(replay)?
     let pager.JournalReplay(state: take state, next_node, tiered, limits, ..) = take replay
     let remote = ObjectFollowHead(current: head, tag, next_node, tiered, limits,

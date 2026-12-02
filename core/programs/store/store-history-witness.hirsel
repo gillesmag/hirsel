@@ -5,11 +5,11 @@ pub type HistoryWitness =
 
 // A missing pack, manifest or chunk belongs to the checkpoint that named
 // it. Checking another retained locator would answer for a different capture.
-pub fn history_witness(mut client: std.object.Client, capture: HistoryHead, required_pair: Option[
+pub fn history_witness(mut client: s3.Client, capture: HistoryHead, required_pair: Option[
     HistoryPair], file: String, missing_seq: Option[u64], mut observed: Bytes, deadline: u64) ->
     Result[HistoryWitness, types.Failure] waits {
     // Unbounded: retries until its deadline passes.
-    while std.object.deadline_after_ms(client, 0) < deadline forever {
+    while s3.deadline_after_ms(client, 0) < deadline forever {
         let _ = history_fetch(mut client, "head", mut observed, deadline)?
         if let Some(pair) = required_pair {
             let (_, field) = history_head_frame(observed)?
@@ -59,7 +59,7 @@ pub fn observe_checkpoint(mut source: ObjectPackRead, head: HistoryHead, mark: H
     let value = checkpoint_observation(head, mark.retained)?
     source.observed = Some(manifest.disk_allocation(scoped fn() -> Result[pages.BucketObservations,
         types.Failure] {
-        let place = std.object.bucket_config(source.client)
+        let place = s3.bucket_config(source.client)
         Ok(pages.BucketObservations(namespace: arc.new((string.from(place.bucket), string.from(
             place.prefix), head.authority_kind)), apply: latest.new(arc.share(value)),
             missing: latest.new(arc.share(value))))
@@ -103,11 +103,11 @@ fn publish_checkpoint(slot: Latest[pages.RetainedCheckpoints], take next: Arc[
     Ok(())
 }
 
-fn witness_bytes(opener: std.object.Opener, name: String, capacity: u64, due: u64) -> Result[Bytes,
+fn witness_bytes(opener: s3.Opener, name: String, capacity: u64, due: u64) -> Result[Bytes,
     types.Failure] waits {
-    let request = std.object.GetRange(key: string.from(name), lo: 0, hi: 18446744073709551615u64,
+    let request = s3.GetRange(key: string.from(name), lo: 0, hi: 18446744073709551615u64,
         buffer: manifest.disk_read_buffer(capacity)?, deadline: due)
-    let (take outcome, take raw) = std.object.read_range(opener, take request)
+    let (take outcome, take raw) = s3.read_range(opener, take request)
     match take outcome {
         Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => Ok(take raw),
         Ok(_) => Error(format.disk_fault(name, 0, Truncated)),
@@ -115,11 +115,11 @@ fn witness_bytes(opener: std.object.Opener, name: String, capacity: u64, due: u6
     }
 }
 
-pub fn refresh_missing_capture(opener: std.object.Opener, op_ms: u64, owner: types.StoreKey,
+pub fn refresh_missing_capture(opener: s3.Opener, op_ms: u64, owner: types.StoreKey,
     observed: pages.BucketObservations) -> Result[(), types.Failure] waits {
-    let due = std.object.opener_deadline_ms(opener, op_ms)
+    let due = s3.opener_deadline_ms(opener, op_ms)
     // Unbounded: retries until its deadline passes.
-    while std.object.opener_deadline_ms(opener, 0) < due forever {
+    while s3.opener_deadline_ms(opener, 0) < due forever {
         let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
         let (take capture, _) = history_decode_head_attach(bytes_in)?
         manifest.check_expected_store(Some(owner), capture.head.store)?

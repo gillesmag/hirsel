@@ -242,13 +242,12 @@ fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Err
 fn soak_archive(n: Net, d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, root: Secret) ->
     Result[Authority, Error] waits {
     let endpoint = option.unwrap(args.get(argv, 2))
-    let cfg = std.object.Bucket(endpoint: string.from(endpoint), aws_region: string.from(
-        "us-east-1"), bucket: string.from("drill"), prefix: string.from("soak/"), style: Path)
+    let cfg = s3.Bucket(endpoint: string.from(endpoint), aws_region: string.from("us-east-1"),
+        bucket: string.from("drill"), prefix: string.from("soak/"), style: Path)
     let creds = std.cred.from_secret(string.from("writer"), secret.share(root), string.new())
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
-    let sink = match std.object.start(n, tasks, take cfg, take creds, None, System, c, r, lanes,
-        deadline) {
+    let sink = match s3.start(n, tasks, take cfg, take creds, None, System, c, r, lanes, deadline) {
         Ok(take client) => take client,
         Error(_) => fail("could not start the soak archive client"),
     }

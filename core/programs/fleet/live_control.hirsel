@@ -90,7 +90,7 @@ pub type Control {
     rows: Map[u64, PlaceRow],
     sent_at: Map[u64, u64],
     // One bucket client per Place for head reads, and when each last read.
-    heads: Map[u64, std.object.Client],
+    heads: Map[u64, s3.Client],
     read_at: Map[u64, u64],
     source: Option[HeadSource],
     witness: Map[u64, Witness],
@@ -175,8 +175,7 @@ pub fn control_open(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place
 /// with no client is never head_store, and a move of it is refused `NoHead`.
-pub fn control_attach(mut c: Control, place: u64, take client: std.object.Client) -> Result[(),
-    MoveError] {
+pub fn control_attach(mut c: Control, place: u64, take client: s3.Client) -> Result[(), MoveError] {
     if place == 0 {
         return Error(UnknownPlace)
     }
@@ -196,15 +195,15 @@ fn attach_head(mut c: Control, place: u64) -> Result[(), MoveError] waits {
     control_attach(mut c, place, take client)
 }
 
-fn head_client(c: Control, place: u64) -> Result[Option[std.object.Client], MoveError] waits {
+fn head_client(c: Control, place: u64) -> Result[Option[s3.Client], MoveError] waits {
     let Some(src) = view c.source else {
         return Ok(None)
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
-    let client = std.object.start(src.at.net, src.tasks, platform.fleet_place_bucket(src.at.bucket,
-        place), std.cred.from_secret(clone(src.at.access), secret.share(src.at.key), ""), None,
-        System, src.clock, src.random, std.object.LaneConfig(requested_lanes: 1u64,
-        lane_bytes: 1048576u64), deadline) ?=> |_| NoHead
+    let client = s3.start(src.at.net, src.tasks, platform.fleet_place_bucket(src.at.bucket, place),
+        std.cred.from_secret(clone(src.at.access), secret.share(src.at.key), ""), None, System,
+        src.clock, src.random, s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        deadline) ?=> |_| NoHead
     Ok(Some(take client))
 }
 

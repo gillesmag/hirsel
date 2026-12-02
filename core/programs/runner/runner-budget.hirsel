@@ -340,8 +340,8 @@ fn minimum_store_share(backing: Backing, clock: Clock, kind: store.Kind, sizes: 
 
 fn minimum_head_store(backing: Backing, floor: u64, weak: u64) -> u64 {
     if let Sim(b, _) = backing {
-        let lanes = std.object.request_lanes(b.requests)
-        let transport = option.unwrap(std.object.lane_reservation(lanes))
+        let lanes = s3.request_lanes(b.requests)
+        let transport = option.unwrap(s3.lane_reservation(lanes))
         return int.saturating_add(int.saturating_sub(floor, transport), weak)
     }
     floor

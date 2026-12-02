@@ -1164,18 +1164,18 @@ fn shortlived_ip_renewal(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
 // ---- A-L1 on objects@1: the claim moves between two live hosts ----
 type S3: send {
     listener: Listener,
-    service: std.sim.s3.Loopback,
+    service: s3.sim.Loopback,
     clock: Clock
 }
 
 fn serve_s3(take job: S3) -> () waits {
     let S3(listener: take listener, service: take service, clock: clock) = take job
     let mut serving = take listener
-    let _ = std.sim.s3.serve_loopback(mut serving, take service, clock)
+    let _ = s3.sim.serve_loopback(mut serving, take service, clock)
 }
 
-fn lanes() -> std.object.LaneConfig {
-    std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+fn lanes() -> s3.LaneConfig {
+    s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
 }
 
 // The head is read only at an open and written at every commit: a deposed host learns
@@ -1191,8 +1191,8 @@ fn bucket_sizes() -> store.Settings {
     sizes
 }
 
-fn spot(endpoint: String) -> std.object.Bucket {
-    std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1", bucket: "certs-law",
+fn spot(endpoint: String) -> s3.Bucket {
+    s3.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1", bucket: "certs-law",
         prefix: "", style: Path)
 }
 
@@ -1212,7 +1212,7 @@ fn bucket(n: Net, r: Random, endpoint: String, key: Secret) -> runner.Backing {
 fn open_bucket(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) ->
     store.Db waits {
     let due = std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)
-    let client = result.unwrap(std.object.start(n, tasks, spot(endpoint), std.cred.from_secret(
+    let client = result.unwrap(s3.start(n, tasks, spot(endpoint), std.cred.from_secret(
         "AKIACERTSLAW", secret.share(key), ""), None, System, c, r, lanes(), due))
     let authority = store.object_authority(take client, "bucket", 15000u64)
     let mut opening = store.writer_opening(Bucket(lanes()), 134217728u64, bucket_sizes())
@@ -1255,7 +1255,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move, trace_si
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "certs-law-bucket-secret-key-00000")), "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
+    let service = s3.sim.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
     let s3 = task.spawn(tasks, bytes 16777216u64, S3(listener: take listener, service: take service,
@@ -1441,29 +1441,29 @@ fn one_key(scalar: Bytes, public: Bytes) -> bool {
 
 fn bucket_objects(n: Net, tasks: Tasks, c: Clock, r: Random, endpoint: String, key: Secret) -> List[
     Bytes] waits {
-    let mut client = result.unwrap(std.object.start(n, tasks, spot(endpoint), std.cred.from_secret(
+    let mut client = result.unwrap(s3.start(n, tasks, spot(endpoint), std.cred.from_secret(
         "AKIACERTSLAW", secret.share(key), ""), None, System, c, r, lanes(),
         std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
     let mut names: List[String] = list.new()
     let mut after = string.new()
     loop {
-        let mut entries: List[std.object.Entry] = list.with_capacity(64u64)
-        let page = result.unwrap(std.object.list(mut client, mut entries, "", after, 64,
+        let mut entries: List[s3.Entry] = list.with_capacity(64u64)
+        let page = result.unwrap(s3.list(mut client, mut entries, "", after, 64,
             std.clock.deadline_after_ms(host.mono_ns(c), 15000u64)))
         for e in entries {
             let mut name = string.new()
-            std.object.push_key(mut name, e.key)
+            s3.push_key(mut name, e.key)
             list.push(mut names, take name)
         }
         if !page.truncated {
             break
         }
         string.clear(mut after)
-        std.object.push_key(mut after, page.after)
+        s3.push_key(mut after, page.after)
     }
     let mut out: List[Bytes] = list.new()
     for name in names {
-        let (got, take body) = std.object.fetch(mut client, name, list.with_capacity(1048576u64),
+        let (got, take body) = s3.fetch(mut client, name, list.with_capacity(1048576u64),
             std.clock.deadline_after_ms(host.mono_ns(c), 15000u64))
         if let Error(_) = got {
             fail("certs law: an object could not be read")
@@ -1508,7 +1508,7 @@ fn key_never_clear_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 64u16))
     let key = result.unwrap(secret.seal(string.into_bytes(string.from(
         "certs-law-bucket-secret-key-00000")), "kdf"))
-    let service = std.sim.s3.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
+    let service = s3.sim.Loopback(bucket: "certs-law", access_key: "AKIACERTSLAW",
         aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
         max_body: 16777216u64)
     let s3 = task.spawn(tasks, bytes 16777216u64, S3(listener: take listener, service: take service,

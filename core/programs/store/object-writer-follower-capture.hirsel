@@ -1,6 +1,6 @@
-pub fn history_check_follower_path(client: std.object.Client) -> Result[(), types.Failure] {
+pub fn history_check_follower_path(client: s3.Client) -> Result[(), types.Failure] {
     manifest.disk_allocation(scoped fn() -> Result[(), types.Failure] {
-        let place = std.object.bucket_config(client)
+        let place = s3.bucket_config(client)
         // Even escaped, these fields and a 60-byte Store key fit in the
         // transport's existing 4 KiB request-path buffer.
         let name_width = string.byte_len(place.bucket)
@@ -12,8 +12,7 @@ pub fn history_check_follower_path(client: std.object.Client) -> Result[(), type
 }
 
 pub fn object_follow_head(mut source: history.ObjectPackRead, previous: Option[Arc[FollowCapture]],
-    mut scratch: Bytes) -> Result[Option[(history.HistoryCapture, std.object.ETag)],
-    types.Failure] waits {
+    mut scratch: Bytes) -> Result[Option[(history.HistoryCapture, s3.ETag)], types.Failure] waits {
     if let Some(capture) = previous {
         let Some(old) = view capture.remote else {
             fail("object follower missing remote head")

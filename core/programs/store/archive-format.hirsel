@@ -128,7 +128,7 @@ pub fn archive_log_journal_rel(seq: u64, from: u64) -> String {
 
 // Two Bucket namespaces overlap iff they address the same endpoint + bucket
 // and either prefix is a prefix of the other.
-pub fn archive_bucket_overlaps(a: std.object.Bucket, b: std.object.Bucket) -> bool {
+pub fn archive_bucket_overlaps(a: s3.Bucket, b: s3.Bucket) -> bool {
     if a.endpoint != b.endpoint || a.bucket != b.bucket {
         return false
     }

@@ -1,4 +1,4 @@
-fn l84_write_blob_pack(mut client: std.object.Client, owner: StoreId, pack_seq: u64, first: u64,
+fn l84_write_blob_pack(mut client: s3.Client, owner: StoreId, pack_seq: u64, first: u64,
     frame_count: u64, value_bytes: u64) -> Result[(pages.HistoryRef, pages.PagePack, List[
     format.TieredTarget]), Error] waits {
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner),
@@ -23,14 +23,14 @@ fn l84_write_blob_pack(mut client: std.object.Client, owner: StoreId, pack_seq: 
     }
     let (take raw, pack) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     let object_ref = history.history_new_ref(pack_seq, 1, raw)
-    let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (take stored, _) = std.object.store(mut client, history.history_key("p-", object_ref),
-        take raw, deadline)
+    let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (take stored, _) = s3.store(mut client, history.history_key("p-", object_ref), take raw,
+        deadline)
     let _ = stored ?=> |problem| Remote(problem)
     Ok((object_ref, pack, take written))
 }
 
-fn l84_bucket_pager_batch(model: std.sim.bucket.Bucket, tasks: Tasks, cache: Option[
+fn l84_bucket_pager_batch(model: s3.bucket.Bucket, tasks: Tasks, cache: Option[
     pager.ObjectsCache]) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
@@ -57,9 +57,8 @@ fn l84_bucket_pager_batch(model: std.sim.bucket.Bucket, tasks: Tasks, cache: Opt
         values: ValuesNone, room: 0, direction: TieredBackward, paths: list.new(),
         siblings: take siblings, ahead: NoAhead, packs: take packs, next_stamp: 44, deadline: 0,
         grant: None)
-    let mut input: pager.TieredPagerInput = PagerObjects(std.object.opener(client),
-        BUCKET_LAW_OP_MS, object_writer.pack_cache_open_index(history.pack_cache_directory(cache)),
-        None)
+    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS,
+        object_writer.pack_cache_open_index(history.pack_cache_directory(cache)), None)
     let runs = if let None = cache {
         2u64
     } else {
@@ -91,7 +90,7 @@ fn l84_bucket_pager_batch(model: std.sim.bucket.Bucket, tasks: Tasks, cache: Opt
 // A demand with several key paths (§13.3 "Batched point misses") delivers
 // each path's frames in path order, a frame two paths share once per path,
 // and reads the paths' frames as one batch: one GET per pack.
-fn l84_bucket_pager_paths(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+fn l84_bucket_pager_paths(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (first, first_pack, take first_blobs) = l84_write_blob_pack(mut client, owner, 8, 40, 2,
@@ -115,8 +114,8 @@ fn l84_bucket_pager_paths(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[
         values: ValuesNone, room: 0, direction: TieredForward, paths: take paths,
         siblings: list.new(), ahead: NoAhead, packs: take packs, next_stamp: 43, deadline: 0,
         grant: None)
-    let mut input: pager.TieredPagerInput = PagerObjects(std.object.opener(client),
-        BUCKET_LAW_OP_MS, None, None)
+    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None,
+        None)
     let mut cache_state = pager.new_tiered_cache(1048576)
     let delivered = failure_result_from_rep(object_writer.tiered_pager_point(mut input,
         mut cache_state, store_key_to_rep(owner), demand))?
@@ -134,7 +133,7 @@ fn l84_bucket_pager_paths(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[
 // A demand that reads values (§13.3 "Values") delivers, after the leaf, the
 // BLOB of the row at its key, then a forward scan's later values in key
 // order while their charges (16 + 8 + 1,025 = 1,049 bytes each) fit its room.
-fn l84_bucket_pager_values(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+fn l84_bucket_pager_values(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (blobs, blob_pack, take refs) = l84_write_blob_pack(mut client, owner, 8, 40, 3, 1025)?
@@ -166,8 +165,8 @@ fn l84_bucket_pager_values(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result
     }
     let (take raw, leaf_pack) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     let leaves = pages.HistoryRef(seq: 9, epoch: 1, len: list.len(raw), digest: 88)
-    let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let (take stored, _) = std.object.store(mut client, history.history_key("p-", leaves), take raw,
+    let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (take stored, _) = s3.store(mut client, history.history_key("p-", leaves), take raw,
         deadline)
     let _ = stored ?=> |problem| Remote(problem)
     let mut ids = 0u64
@@ -176,8 +175,8 @@ fn l84_bucket_pager_values(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result
         inventory: blob_pack, object: Some(blobs)))
     let (take packs, _) = std.omap.insert(mut ids, one, leaves.seq, pages.TieredPagerPack(
         inventory: leaf_pack, object: Some(leaves)))
-    let mut input: pager.TieredPagerInput = PagerObjects(std.object.opener(client),
-        BUCKET_LAW_OP_MS, None, None)
+    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None,
+        None)
     let mut cache_state = pager.new_tiered_cache(1048576)
     // (values, room, the delivered frames: the leaf (43), then the BLOBs of
     // keys 2 (41) and 3 (42) while delivered, held)
@@ -271,27 +270,27 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
 fn test_l84_pager_coalesces_sibling_demands(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     l84_branch_scan_demands(false)?
     l84_branch_scan_demands(true)?
-    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8464))
+    let model = s3.bucket.start(tasks, c, s3.bucket.spec(8464))
     let result = l84_bucket_pager_batch(model, tasks, None)
-    let report = std.sim.bucket.finish(take model)
+    let report = s3.bucket.finish(take model)
     result?
     // Three PUTs and one cold GET per pack, including the shared 262,168-byte
     // frame. The second demand is fully cached.
     if report.attempts != 6 {
         fail("L84: nearby frames and duplicate oversized ranges share a GET")
     }
-    let paths_model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8465))
+    let paths_model = s3.bucket.start(tasks, c, s3.bucket.spec(8465))
     let paths_result = l84_bucket_pager_paths(paths_model, tasks)
-    let paths_report = std.sim.bucket.finish(take paths_model)
+    let paths_report = s3.bucket.finish(take paths_model)
     paths_result?
     // Two PUTs and one GET per pack: the three distinct frames of four paths
     // are read as one batch.
     if paths_report.attempts != 4 {
         fail("L84: the frames of a demand's paths share a GET per pack")
     }
-    let values_model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8466))
+    let values_model = s3.bucket.start(tasks, c, s3.bucket.spec(8466))
     let values_result = l84_bucket_pager_values(values_model, tasks)
-    let _ = std.sim.bucket.finish(take values_model)
+    let _ = s3.bucket.finish(take values_model)
     values_result?
     Ok(())
 }

@@ -32,7 +32,7 @@ pub type HistoryHead {
 }
 
 pub type HistoryConfig {
-    place: std.object.Bucket,
+    place: s3.Bucket,
     levels: List[String]
 }
 
@@ -85,7 +85,7 @@ fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[Histo
     if list.len(raw) == 0 || raw[0] > 1 {
         return Error(format.disk_fault("head", frame_at, Malformed))
     }
-    let style: std.object.Style = if raw[0] == 0 {
+    let style: s3.Style = if raw[0] == 0 {
         Virtual
     } else {
         Path
@@ -122,7 +122,7 @@ fn history_config(raw: Bytes, frame_at: u64, authority_kind: u8) -> Result[Histo
     if cursor != list.len(raw) {
         return Error(format.disk_fault("head", frame_at, Malformed))
     }
-    let place = std.object.Bucket(endpoint: take endpoint, aws_region: take aws_region_name,
+    let place = s3.Bucket(endpoint: take endpoint, aws_region: take aws_region_name,
         bucket: take bucket_name, prefix: take key_prefix, style)
     Ok(HistoryConfig(place: take place, levels: take names))
 }
@@ -450,8 +450,7 @@ pub fn history_encode_head(mut raw_bytes: Bytes, head: HistoryHead, authority: B
     Ok(())
 }
 
-pub fn object_history_config(take place: std.object.Bucket, take single_name: String) ->
-    HistoryConfig {
+pub fn object_history_config(take place: s3.Bucket, take single_name: String) -> HistoryConfig {
     let mut names: List[String] = list.with_capacity(1)
     list.push(mut names, take single_name)
     HistoryConfig(place: take place, levels: take names)

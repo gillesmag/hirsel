@@ -79,7 +79,7 @@ fn request_retained(mut pending: List[pages.HistoryRef], item: pages.HistoryRef,
 
 type DiskState {
     leases: Option[HolderLeases],
-    scrub_reader: Option[(std.object.Opener, u64)],
+    scrub_reader: Option[(s3.Opener, u64)],
     preview: Option[pager.PreviewRead],
     random: Random,
     open: u64,
@@ -210,8 +210,8 @@ fn prepare_granted_archive(tasks: Tasks, settings: Option[ArchiveSettings], gran
     Ok((policy, take grant))
 }
 
-fn start_bound_archive(take opened: Db, d: Dir, take sink: std.object.Client,
-    arch_opts: ArchivePolicy, take grant: ArchiveWorkerGrant) -> Result[Db, Refusal] waits {
+fn start_bound_archive(take opened: Db, d: Dir, take sink: s3.Client, arch_opts: ArchivePolicy,
+    take grant: ArchiveWorkerGrant) -> Result[Db, Refusal] waits {
     let mut db = take opened
     if archive_binding_id(db) == 0 {
         if let Error(take problem) = bind_archive_hold(mut db, arch_opts.binding_id,
@@ -248,7 +248,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
     Error] waits {
     let group_room: u64 = int.widen(options.group_bytes)
     let simulated = match opening {
-        Some(source) => std.object.simulated(source.client),
+        Some(source) => s3.simulated(source.client),
         None => fail("object writer requires a source"),
     }
     if authority_kind == 2 && !simulated {
@@ -270,7 +270,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         }
         list.push(mut names_in_order, string.from(level_name))
         let place = match opening {
-            Some(source) => std.object.bucket_config(source.client),
+            Some(source) => s3.bucket_config(source.client),
             None => fail("object writer requires a source"),
         }
         Ok(history.HistoryConfig(place: take place, levels: take names_in_order))
@@ -308,8 +308,8 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
     let (take register, take opened, (take started, take tiered, take held_options),
         take metadata) = history_open_with(mut opening, c, r, options, declaration.levels,
         authority_kind, take genesis_authority, mut workspace, op_ms, mut link, fund, scoped fn(
-        id: StoreId, epoch: u64, deferred: bool, client: std.object.Client,
-        replay: pager.JournalReplay) -> Result[(Db, pager.DiskPagerState, OpenPlan), Error] {
+        id: StoreId, epoch: u64, deferred: bool, client: s3.Client, replay: pager.JournalReplay) ->
+        Result[(Db, pager.DiskPagerState, OpenPlan), Error] {
         let resolved = fund(replay.limits)?
         let (take state, take disk_pager, plan) = prepare_recovered_object_state(c, id, resolved,
             replay, deferred)?
@@ -317,7 +317,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         let mut tiered = take disk_pager
         let pager_task = if let Some(funding) = plan {
             let authority = disk_allocation(scoped fn() -> Result[pager.TieredPagerSource, Error] {
-                Ok(bucket_pager(std.object.opener(client), op_ms, cache, preview))
+                Ok(bucket_pager(s3.opener(client), op_ms, cache, preview))
             })?
             let connected = failure_result_from_rep(object_writer.start_tiered_pager_link(tasks,
                 store_key_to_rep(id), epoch, take authority, funding))?
@@ -411,9 +411,9 @@ pub fn selected_follower_plan(mut authority: Authority, input: Opening) -> Resul
     }
 }
 
-fn bucket_capture_plan(mut client: std.object.Client, op_ms: u64, input: Opening) -> Result[
-    FollowerPlan, Error] waits {
-    let deadline = std.object.deadline_after_ms(client, op_ms)
+fn bucket_capture_plan(mut client: s3.Client, op_ms: u64, input: Opening) -> Result[FollowerPlan,
+    Error] waits {
+    let deadline = s3.deadline_after_ms(client, op_ms)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
     let _ = history.history_fetch_head(mut client, mut raw, deadline) ?=> Remote
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
@@ -436,7 +436,7 @@ fn open_bucket_request(tasks: Tasks, take config: ObjectAuthorityConfig, c: Cloc
     input: Opening, authority_kind: u8, take preview: Option[pager.PreviewRead]) -> Result[Db,
     Refusal] waits {
     if let Bucket(lanes) = input.kind {
-        if !std.object.matches_lanes(config.client, lanes) {
+        if !s3.matches_lanes(config.client, lanes) {
             return Error(Refusal(error: Missing("client_lanes"), authority: wrap_object_authority(
                 take config, authority_kind)))
         }
@@ -533,8 +533,8 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     let head = history.register_head(register)
     let history.ObjectPackRead(preview: take source_preview, client: take owned_client,
         locator: take locator, admitted_base: take base, ..) = take read_source
-    let scrub_reader = std.object.opener(owned_client)
-    let src_bucket = std.object.bucket_config(owned_client)
+    let scrub_reader = s3.opener(owned_client)
+    let src_bucket = s3.bucket_config(owned_client)
     let chosen_base = match take base {
         Some(take admitted) => take admitted,
         None => take blank,
@@ -547,7 +547,7 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         let pager.ClaimPacks(disk: take accepted, ..) = take won
         manifest.install_claim_packs(mut pages, take accepted)
     }
-    let (take requests, take workers) = std.object.split(take owned_client)
+    let (take requests, take workers) = s3.split(take owned_client)
     let (take object, force_open_cut, take start, take initial) = object_writer.stage_worker(
         take journal_worker, take requests, take workers, take src_bucket, take register,
         take metadata, take workspace, op_ms, sweep, generation, uncovered,
@@ -582,7 +582,7 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     }
     if let Error((take problem, take returned)) = take activation {
         let restored = write_disk(mut db.disk, take returned, fn(mut state: DiskState,
-            take pending: object_writer.ObjectJournalStart) -> std.object.Client {
+            take pending: object_writer.ObjectJournalStart) -> s3.Client {
             if let ObjectBackend(mut writer) = state.backend {
                 return object_writer.refused_open_client(mut writer, take pending)
             }

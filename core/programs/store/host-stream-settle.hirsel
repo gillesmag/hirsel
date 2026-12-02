@@ -34,7 +34,7 @@ pub fn stream_settle_attach(base: format.Attach, sid: types.HostStreamIdRep, inc
 // A worker's settlement state. Slot metadata is copied, and the batch
 // list and root move temporarily out of the link. The link retains its queues.
 pub opaque type SettleView {
-    client: std.object.Client,
+    client: s3.Client,
     register: history.HistoryRegister,
     authority: Bytes,
     buffers: history.HistoryBuffers,
@@ -47,7 +47,7 @@ pub opaque type SettleView {
     cursor_frame: u32
 }
 
-pub fn settle_view(take client: std.object.Client, take register: history.HistoryRegister,
+pub fn settle_view(take client: s3.Client, take register: history.HistoryRegister,
     take authority: Bytes, take buffers: history.HistoryBuffers, op_ms: u64, mut stream: Option[
     SlotLink]) -> SettleView {
     let (slot, take root, last_acked, take known_batches) = match stream {
@@ -60,8 +60,8 @@ pub fn settle_view(take client: std.object.Client, take register: history.Histor
         known_batches: take known_batches, cursor_seq: 0, cursor_frame: 0)
 }
 
-pub fn return_settle_view(take settled: SettleView, mut stream: Option[SlotLink]) -> (
-    std.object.Client, history.HistoryRegister, Bytes, history.HistoryBuffers) {
+pub fn return_settle_view(take settled: SettleView, mut stream: Option[SlotLink]) -> (s3.Client,
+    history.HistoryRegister, Bytes, history.HistoryBuffers) {
     let SettleView(client: take client, register: take register, authority: take authority,
         buffers: take buffers, root: take root, known_batches: take batches, ..) = take settled
     if let Some(mut link) = stream {
@@ -88,7 +88,7 @@ pub fn stream_poll_head(mut lane: SettleView) -> Result[Option[(u64, Option[u64]
         Some((sid, inc)) => (sid, inc),
         None => return Ok(None),
     }
-    let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+    let due = s3.deadline_after_ms(lane.client, lane.op_ms)
     let _ = history.history_fetch(mut lane.client, "head", mut lane.buffers.witness, due)?
     let (take capture, take attach) = history.history_decode_head_attach(lane.buffers.witness)?
     if capture.head.pair.epoch > history.register_head(lane.register).pair.epoch {
@@ -189,12 +189,12 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
     lane.cursor_seq = live_tail.from_seq
     lane.cursor_frame = live_tail.from_frame
     for seq in seqs {
-        let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+        let due = s3.deadline_after_ms(lane.client, lane.op_ms)
         let mut name = string.with_capacity(48)
         format.stream_batch_key(mut name, inc, seq)
         let key = stream_key(dir, name)
-        let fetched = stream_at_root(mut lane.client, scoped fn(mut c: std.object.Client) -> Result[
-            Option[format.BatchRow], types.Failure] waits {
+        let fetched = stream_at_root(mut lane.client, scoped fn(mut c: s3.Client) -> Result[Option[
+            format.BatchRow], types.Failure] waits {
             if let None = stream_tail_range(mut c, key, 0, format.STREAM_INDEX_PROBE,
                 mut buffers.index, due)? {
                 return Ok(None)
@@ -255,7 +255,7 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
                                     lane.cursor_seq, lane.cursor_frame)?,
                                 None => return Ok(SettleNotApplied),
                             }
-                            let pub_due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+                            let pub_due = s3.deadline_after_ms(lane.client, lane.op_ms)
                             match stream_settle_publish(mut lane, sid, inc, true, Some(
                                 take step_attach), drop_attach, pub_due)? {
                                 SettleApplied => (),
@@ -308,7 +308,7 @@ pub fn stream_settle(mut lane: SettleView, through_seq: u64, next_seq: u64, drop
             None => return Ok(SettleNotApplied),
         }
     }
-    let pub_due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+    let pub_due = s3.deadline_after_ms(lane.client, lane.op_ms)
     stream_settle_publish(mut lane, sid, inc, entry_frames > 0, take final_attach, drop_attach,
         pub_due)
 }

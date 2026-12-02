@@ -286,7 +286,7 @@ def bucket_minio(args, origin, bucket, prefix):
                 emit('bucket-' + fault, 'pass', scheduled=fault, recovered_on=recovered_on,
                      native=relay.outcome, **oracle)
 
-        # 6. Product std.object multipart completion faults (HTTP-200 <Error>, 409, 404 NoSuchUpload).
+        # 6. Product hirsel.ai/s3 multipart completion faults (HTTP-200 <Error>, 409, 404 NoSuchUpload).
         for fault, want_status, want_code in (
             ('multipart-error', 200, 'InternalError'),
             ('conflict', 409, 'ConditionalRequestConflict'),
@@ -297,7 +297,7 @@ def bucket_minio(args, origin, bucket, prefix):
                 res = run_bucket(fixture, 'multipart', ep, 'us-east-1', bucket, sub, access_id, ca,
                                  extra=('mp-' + fault,))
                 require(res.returncode == 8 and 'MP_COMPLETE_ERR' in res.stdout,
-                        f'std.object accepted faulted complete ({fault}): rc={res.returncode} out={res.stdout!r}')
+                        f'hirsel.ai/s3 accepted faulted complete ({fault}): rc={res.returncode} out={res.stdout!r}')
                 require(relay.observed.wait(2)
                         and relay.outcome == dict(status=want_status, code=want_code, forwarded=False),
                         f'missing native witness on bucket-{fault}: {relay.outcome}')

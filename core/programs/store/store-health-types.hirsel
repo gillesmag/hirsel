@@ -3,7 +3,7 @@ pub type Health: shareable + send =
     | Fenced(u64)
     | Undecided
     | Poisoned(IoError)
-    | Remote(std.object.Error)
+    | Remote(s3.Error)
     | Latched(StreamLatch)
 
 // Why a Place's host stream latched (STORE-SPEC §12.11.10).

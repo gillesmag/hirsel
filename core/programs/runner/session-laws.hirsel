@@ -1150,7 +1150,7 @@ fn reader_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 }
 
 fn reader_law_plan() -> store.FollowerPlan {
-    let lane = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let lane = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let mut settings = store.default_settings()
     settings.resident_limit = Some(1048576u64)
     settings.pack_bytes = Some(65536u64)
@@ -1170,7 +1170,7 @@ fn reader_law_room() -> u64 {
 }
 
 type ReaderLawJob: send {
-    endpoint: std.sim.s3.Endpoint,
+    endpoint: s3.sim.Endpoint,
     time: Clock,
     rnd: Random,
     tasks: Tasks,
@@ -1206,7 +1206,7 @@ type ReaderLawReader {
     running: Task[bool]
 }
 
-fn reader_law_start(s: std.sim.bucket.Bucket, rnd: Random, tasks: Tasks, poll_ms: u64) ->
+fn reader_law_start(s: s3.bucket.Bucket, rnd: Random, tasks: Tasks, poll_ms: u64) ->
     ReaderLawReader {
     let (to, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
@@ -1331,7 +1331,7 @@ fn reader_law_witness(mut hd: ReaderLawHolder, mut model: ReaderLawModel, time: 
     }
 }
 
-fn reader_law_holder(s: std.sim.bucket.Bucket, rnd: Random, tasks: Tasks, create: bool,
+fn reader_law_holder(s: s3.bucket.Bucket, rnd: Random, tasks: Tasks, create: bool,
     mut model: ReaderLawModel) -> ReaderLawHolder waits {
     let mut db = result.unwrap(fate_bucket_open(s, tasks, rnd, "spare.test", create))
     let h = if create {
@@ -1504,10 +1504,10 @@ fn reader_law_draw(mut state: u64, n: u64) -> u64 {
 
 @test
 fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
-    let mut spec = std.sim.bucket.spec(70u64)
-    spec.cut = Some(std.sim.s3.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(
-        127, 0, 0, 2), port: 8080u16)))
-    let s = std.sim.bucket.start(tasks, real, take spec)
+    let mut spec = s3.bucket.spec(70u64)
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
+        0, 0, 2), port: 8080u16)))
+    let s = s3.bucket.start(tasks, real, take spec)
     let mut model = ReaderLawModel(values: list.new(), head: 0u64)
     let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
     let mut rd = reader_law_start(s, rnd, tasks, 3600000u64)
@@ -1572,7 +1572,7 @@ fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     reader_law_leave(mut c)
     reader_law_stop(take rd)
     reader_law_retire(take hd)
-    let _ = std.sim.bucket.finish(take s)
+    let _ = s3.bucket.finish(take s)
     Ok(())
 }
 
@@ -1598,11 +1598,11 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     // Every request takes a quarter of a virtual second, so a catch-up over many commits ends
     // long after the head it applies was read.
     let link_ns = 250000000u64
-    let mut spec = std.sim.bucket.spec(70u64)
-    spec.cut = Some(std.sim.s3.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(
-        127, 0, 0, 2), port: 8080u16)))
+    let mut spec = s3.bucket.spec(70u64)
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
+        0, 0, 2), port: 8080u16)))
     spec.latency_ns = link_ns
-    let s = std.sim.bucket.start(tasks, real, take spec)
+    let s = s3.bucket.start(tasks, real, take spec)
     let mut model = ReaderLawModel(values: list.new(), head: 0u64)
     let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
     let mut commits: List[(u64, u64)] = list.new()
@@ -1649,7 +1649,7 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     let _ = reader_law_bounded(unseen, cut_off, 1000u64, commits)
     reader_law_stop(take rd)
     reader_law_retire(take hd)
-    let _ = std.sim.bucket.finish(take s)
+    let _ = s3.bucket.finish(take s)
     Ok(())
 }
 
@@ -1706,10 +1706,10 @@ fn hint_law_position(reader: ReaderLawReader, c: Clock) -> store.Position waits 
 @test
 fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
     ()] waits {
-    let mut spec = std.sim.bucket.spec(30117u64)
-    spec.cut = Some(std.sim.s3.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(
-        127, 0, 0, 2), port: 8080u16)))
-    let s = std.sim.bucket.start(tasks, real, take spec)
+    let mut spec = s3.bucket.spec(30117u64)
+    spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: Addr(ip: V4(127,
+        0, 0, 2), port: 8080u16)))
+    let s = s3.bucket.start(tasks, real, take spec)
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1u64)
     let serving = task.spawn(tasks, bytes 134217728u64, (s.endpoint, s.time, rnd, take inbox, tasks,
@@ -1789,6 +1789,6 @@ fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetr
     let _ = result.unwrap(task.join(take holder_group))
     drop(take directory)
     let _ = task.join(take routing)
-    let _ = std.sim.bucket.finish(take s)
+    let _ = s3.bucket.finish(take s)
     Ok(())
 }

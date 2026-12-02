@@ -5,25 +5,25 @@ fn history_genesis_debris(key: String) -> bool {
     name.epoch == 1 && (name.kind == b'p' || name.seq == 1)
 }
 
-pub fn history_check_empty(mut client: std.object.Client, deadline: u64) -> Result[(),
+pub fn history_check_empty(mut client: s3.Client, deadline: u64) -> Result[(),
     types.Failure] waits {
     let mut after = string.new()
-    let mut listed_entries = manifest.disk_allocation(scoped fn() -> Result[List[std.object.Entry],
+    let mut listed_entries = manifest.disk_allocation(scoped fn() -> Result[List[s3.Entry],
         types.Failure] {
-        Ok(list.with_capacity(int.widen(std.object.LIST_PAGE_MAX)))
+        Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
     })?
     // Unbounded: object listing pages until the bucket reports no more.
     loop forever {
         list.clear(mut listed_entries)
-        let page = match std.object.list(mut client, mut listed_entries, "", after,
-            std.object.LIST_PAGE_MAX, deadline) {
+        let page = match s3.list(mut client, mut listed_entries, "", after, s3.LIST_PAGE_MAX,
+            deadline) {
             Ok(value) => value,
             Error(take e) => return Error(Remote(take e)),
         }
         let mut name = string.new()
         for member in listed_entries {
             string.clear(mut name)
-            std.object.push_key(mut name, member.key)
+            s3.push_key(mut name, member.key)
             // A warm hint that outlived its history is advice (§13.2).
             if name != pager.WARM_KEY && !history_genesis_debris(name) {
                 return Error(Exists("authority"))
@@ -33,7 +33,7 @@ pub fn history_check_empty(mut client: std.object.Client, deadline: u64) -> Resu
             return Ok(())
         }
         let mut following = string.new()
-        std.object.push_key(mut following, page.after)
+        s3.push_key(mut following, page.after)
         if order.compare(following, after) != Greater {
             return Error(format.disk_fault("authority", 0, Malformed))
         }
@@ -73,11 +73,11 @@ pub fn history_binding_equals(octets: Bytes, schema_binding: Inline[u8, 32]) -> 
 // (X, 1), the head is created with ATTACH naming that live tail and no step
 // 5a probe (the service probed the endpoint), and X's CLAIM is its first
 // frame in the stream. Open returns once that frame is acked.
-pub fn history_stream_genesis(mut client: std.object.Client, mut link: host_stream.SlotLink,
+pub fn history_stream_genesis(mut client: s3.Client, mut link: host_stream.SlotLink,
     id: types.StoreKey, holder: types.StoreKey, authority_kind: u8, authority: Bytes,
     mut workspace: history.HistoryBuffers, deadline: u64, limits: types.LimitsRep,
     streams_max: u64) -> Result[history.HistoryRegister, types.Failure] waits {
-    let place_prefix = std.object.bucket_config(client).prefix
+    let place_prefix = s3.bucket_config(client).prefix
     let (inc, first_seq) = host_stream.slot_attach(mut link, id, 1, place_prefix, limits)?
     let attach = format.Attach(settles: 0, live: Some(format.StreamRef(sid: host_stream.slot_sid(
         link), inc, from_seq: first_seq, from_frame: 0)), sealed: list.new())

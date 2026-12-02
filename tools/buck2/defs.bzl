@@ -634,6 +634,8 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
     if any([path in data for path in ["core/tools/store_tests.py", "core/tools/m1.py", "core/tools/law_board.py", "core/tools/sim_campaign.py"]]) or name in ("test-fmt", "test-check-boundaries", "test-check-target", "test-vopr-failure-groups"):
         if "//tools/toolchain-dist:hcfg.py" not in data:
             data = data + ["//tools/toolchain-dist:hcfg.py"]
+        # store_tests reads the packages core/programs pins from the vendored store.
+        data = data + [path for path in native.glob(["core/vendor/**"]) if path not in data]
         files_env = dict(files_env, HIRSEL_CONFIG_EXPORTER = "//:hirsel-config-export-bin-hirsel-config-export")
     binary = name + "-script"
     _script_binary(name = binary, script = script)

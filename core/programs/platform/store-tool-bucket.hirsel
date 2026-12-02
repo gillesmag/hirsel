@@ -1,12 +1,12 @@
 pub type BucketAccess: send {
-    location: std.object.Bucket,
+    location: s3.Bucket,
     credentials: std.cred.Credentials
 }
 
 pub fn bucket_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random,
     out: Stdout, err: Stderr, take dest: BucketAccess, take archive: Option[(BucketAccess, String)],
-    take source_place: Option[std.object.Bucket], take host_stream: Option[std.object.Bucket],
-    level_name: String, argv: Args) -> Result[(), Exit] waits {
+    take source_place: Option[s3.Bucket], take host_stream: Option[s3.Bucket], level_name: String,
+    argv: Args) -> Result[(), Exit] waits {
     let names = store.RestoreNamespaces(source_place: take source_place,
         host_stream: take host_stream)
     let BucketAccess(location: take location, credentials: take creds) = take dest

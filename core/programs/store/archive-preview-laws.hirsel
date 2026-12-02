@@ -15,7 +15,7 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     let sim = df_complete_expired_sim(tasks, c, 346801)
     let mut cold_keys: Map[String, u8] = map.new()
     let checked = la14_directory(d, c, sim, r, tasks, out, mut cold_keys, existing)
-    let report = std.sim.bucket.finish(take sim)
+    let report = s3.bucket.finish(take sim)
     checked?
     let mut mounting = false
     let mut reading = false
@@ -92,8 +92,8 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     Ok(())
 }
 
-fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
-    out: Stdout, mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
+fn la14_directory(d: Dir, c: Clock, sim: s3.bucket.Bucket, r: Random, tasks: Tasks, out: Stdout,
+    mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
     let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
@@ -136,7 +136,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let expected_version = version(snapshot(db))
     deploy_result(close(take db))?
     let mut sink = deploy_result(arch_law_sink_client(sim, tasks, 3468, "preview/"))?
-    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(sink, DF_OP_MS)
     deploy_result(la14_ship_suffix(r, src, parent, mut sink, due))?
     let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Latest,
         DF_OP_MS))? else {
@@ -148,7 +148,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let id = StoreId(hi: 3468, lo: 1)
     let hold = result.unwrap(preview_admit(mut sink, id, point.token, PreviewSettings(
         until_ms: 18446744073709551615u64), DF_OP_MS))
-    let opener = std.object.opener(sink)
+    let opener = s3.opener(sink)
     let origin = deploy_result(preview_origin(hold, point,[1; 16]))?
     let read_source = deploy_result(preview_source(opener, hold.record.child, origin, DF_OP_MS))?
     let suffix_ref = deploy_result(failure_result_from_rep(pager.preview_pack_ref(read_source,
@@ -165,7 +165,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
         string.push(mut name, path)
         map.insert(mut cold_keys, take name, class)
     }
-    let _ = std.object.stat(opener, "mount-begin", due)
+    let _ = s3.stat(opener, "mount-begin", due)
     let start = host.mono_ns(c)
     let mounted = mount_preview_directory_funded(tasks, opener, hold, point, dst,[1; 16], sim.time,
         r, opts, DF_OP_MS)?
@@ -176,7 +176,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let mut child = deploy_result(open_preview_directory_funded(tasks, dst, sim.time, r, opts,
         opener, DF_OP_MS))?
     let opened_ns = host.mono_ns(c)
-    let _ = std.object.stat(opener, "mount-end", due)
+    let _ = s3.stat(opener, "mount-end", due)
     let mut directory_files: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(dst, mut directory_files, None))
     let mut dir_bytes = 0u64
@@ -193,17 +193,17 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
             fail("child copied a Tiered pack")
         }
     }
-    let _ = std.object.stat(opener, "read-begin", due)
+    let _ = s3.stat(opener, "read-begin", due)
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t,
         7u64))? != Some(clone(payload)) {
         fail("foreign blob read changed the parent value")
     }
     deploy_result(la14_check_suffix(mut child))?
-    let _ = std.object.stat(opener, "read-end", due)
+    let _ = s3.stat(opener, "read-end", due)
     // A read-only capture of the child reads its foreign Cold packs from the
     // archive and answers what the child's writer answers.
-    let _ = std.object.stat(opener, "capture-begin", due)
+    let _ = s3.stat(opener, "capture-begin", due)
     let captured = deploy_result(open_read_only_preview_funded(dst, sim.time, opts, opener,
         DF_OP_MS))?
     let capture_rows = deploy_result(read_only_table(captured, "rows", std.codec.key_u64(),
@@ -217,7 +217,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
             fail("read-only capture of a Preview child differs from its writer")
         }
     }
-    let _ = std.object.stat(opener, "capture-end", due)
+    let _ = s3.stat(opener, "capture-end", due)
     let forbidden = disk_test_directory(d)
     match begin_backup(mut child, forbidden, exit_attempt(6)) {
         Error(Store(PreviewSource)) => (),
@@ -237,7 +237,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
         until_ms: 18446744073709551615u64), DF_OP_MS))
     let mut dest = take child_client
     let names = RestoreNamespaces(source_place: None, host_stream: None)
-    let _ = std.object.stat(opener, "mount-begin", due)
+    let _ = s3.stat(opener, "mount-begin", due)
     let before_mount = host.mono_ns(c)
     let installed = mount_preview_bucket_funded(tasks, preview_archive(sink), other_hold, point,
         mut dest, "bucket", names, disk_test_directory(d),[2; 16], sim.time, r, opts, DF_OP_MS)?
@@ -249,11 +249,11 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let mut bucket_child = deploy_result(open_preview_bucket_funded(tasks, take dest, "bucket",
         opener, sim.time, r, object_opts, DF_OP_MS))?
     let after_open = host.mono_ns(c)
-    let _ = std.object.stat(opener, "mount-end", due)
+    let _ = s3.stat(opener, "mount-end", due)
     let mut inspect = deploy_result(arch_law_sink_client(sim, tasks, 3482, "preview-child/"))?
-    let mut child_objects: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, mut child_objects, "", "", 128, due) ?=> |e| Store(
-        Remote(take e))
+    let mut child_objects: List[s3.Entry] = list.with_capacity(128)
+    let listing = s3.list(mut inspect, mut child_objects, "", "", 128, due) ?=> |e| Store(Remote(
+        take e))
     if listing.truncated || list.len(child_objects) == 0 {
         fail("incomplete child Bucket inventory")
     }
@@ -267,13 +267,13 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let _ = stdout.write(out, object_receipt)
     let bt = deploy_result(table(mut bucket_child, "rows", std.codec.key_u64(),
         std.codec.of_bytes()))?
-    let _ = std.object.stat(opener, "read-begin", due)
+    let _ = s3.stat(opener, "read-begin", due)
     if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, snapshot(
         bucket_child), bt, 7u64))? != Some(clone(payload)) {
         fail("Bucket foreign read changed the parent value")
     }
     deploy_result(la14_check_suffix(mut bucket_child))?
-    let _ = std.object.stat(opener, "read-end", due)
+    let _ = s3.stat(opener, "read-end", due)
     for i in 0u64 .. 2 {
         let mut tour = if i == 0 {
             deploy_result(begin_scrub(mut child))?
@@ -346,7 +346,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     let grant = deploy_result(arch_law_sink_client(sim, tasks, 3481, "preview/"))?
     let successor = restore_from_archive_funded(tasks, take grant, parent, successor_dir, sim.time,
         r, opts, Boundary(point.token),[3; 16], DF_OP_MS)?
-    let _ = std.object.stat(opener, "damage-begin", due)
+    let _ = s3.stat(opener, "damage-begin", due)
     let mut seq = 0u64
     for (ordinal, class) in cold {
         if class == 4 {
@@ -377,8 +377,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     other.digest = std.check.xxh3(valid_alternative, 0, list.len(valid_alternative))
     let substitute_key = format.archive_key(store_key_to_rep(parent), hold.incarnation,
         format.archive_log_pack_rel(seq, other.digest))
-    let (take put_other, _) = std.object.store(mut sink, substitute_key, clone(valid_alternative),
-        due)
+    let (take put_other, _) = s3.store(mut sink, substitute_key, clone(valid_alternative), due)
     let _ = (take put_other) ?=> |e| Store(Remote(take e))
     let mut substituted: pages.PagePack = clone(listed)
     substituted.foreign = Some(other)
@@ -398,14 +397,14 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     for i in 0u64 .. 72 {
         misplaced[i] = wrong_header[i]
     }
-    let (take replaced, _) = std.object.store(mut sink, path, take misplaced, due)
+    let (take replaced, _) = s3.store(mut sink, path, take misplaced, due)
     let _ = (take replaced) ?=> |e| Store(Remote(take e))
     match failure_result_from_rep(pager.preview_pack_range(read_source, seq, ref, 72, 88, 0)) {
         Error(Corrupt(Fault(file: name, offset: 0, why: Header))) if name == path => (),
         _ => fail("range read accepted another store's sealed HEADER"),
     }
     // All frame envelopes are valid here. Only the held whole-pack digest differs.
-    let (take stored, _) = std.object.store(mut sink, path, take valid_alternative, due)
+    let (take stored, _) = s3.store(mut sink, path, take valid_alternative, due)
     let _ = (take stored) ?=> |e| Store(Remote(take e))
     {
         let mut tour = deploy_result(begin_scrub(mut child))?
@@ -418,7 +417,7 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
             fail("wrong corruption verdict")
         }
     }
-    std.object.erase(mut sink, path, due) ?=> |e| Store(Remote(take e))
+    s3.erase(mut sink, path, due) ?=> |e| Store(Remote(take e))
     match pager.preview_pack_range(read_source, seq, ref, 0, 72, 0) {
         Error(Lost) => (),
         _ => fail("missing held parent pack must be Lost"),
@@ -451,17 +450,16 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
         Error(PreviewExpired) => (),
         _ => fail("missing parent pack after release must be PreviewExpired"),
     }
-    let mut objects: List[std.object.Entry] = list.with_capacity(128)
-    let page = std.object.list(mut sink, mut objects, "", "", 128, due) ?=> |e| Store(Remote(
-        take e))
+    let mut objects: List[s3.Entry] = list.with_capacity(128)
+    let page = s3.list(mut sink, mut objects, "", "", 128, due) ?=> |e| Store(Remote(take e))
     if page.truncated || list.len(objects) == 0 {
         fail("incomplete archive erase")
     }
     let mut name = string.new()
     for item in objects {
         string.clear(mut name)
-        std.object.push_key(mut name, item.key)
-        std.object.erase(mut sink, name, due) ?=> |e| Store(Remote(take e))
+        s3.push_key(mut name, item.key)
+        s3.erase(mut sink, name, due) ?=> |e| Store(Remote(take e))
     }
     deploy_result(la14_ship_suffix(r, src, parent, mut sink, due))?
     let RestorePresent(again_point) = deploy_result(plan_archive_restore(mut sink, parent, Latest,
@@ -516,8 +514,8 @@ fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks
     deploy_result(close(take independent))
 }
 
-fn la14_ship_suffix(r: Random, src: Dir, parent: StoreId, mut sink: std.object.Client, due: u64) ->
-    Result[(), Error] waits {
+fn la14_ship_suffix(r: Random, src: Dir, parent: StoreId, mut sink: s3.Client, due: u64) -> Result[
+    (), Error] waits {
     for _ in 0u64 .. 2 {
         let shipped = failure_result_from_rep(history.archive_step_directory(r, src,
             store_key_to_rep(parent), 42, false, mut sink, due))?
@@ -583,8 +581,8 @@ fn la14_substitute(dir: Dir, id: StoreId, before: pages.PagePack, after: pages.P
 }
 
 // Reopen the same completed pack writes on either side of the child MANIFEST rename.
-fn la14_crash_cut(d: Dir, mounted: Dir, opener: std.object.Opener, c: Clock, r: Random,
-    tasks: Tasks, opts: OpenPlan, original: Bytes) -> Result[(), Error] waits {
+fn la14_crash_cut(d: Dir, mounted: Dir, opener: s3.Opener, c: Clock, r: Random, tasks: Tasks,
+    opts: OpenPlan, original: Bytes) -> Result[(), Error] waits {
     let before = disk_test_directory(d)
     let after = disk_test_directory(d)
     archive_hold_copy_dir(mounted, before)?
@@ -727,12 +725,12 @@ fn test_preview_branch_after_dropped_head(d: Dir, c: Clock, r: Random, tasks: Ta
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 39761)
     let checked = preview_dropped_head_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn preview_dropped_head_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
-    (), DeployError] waits {
+fn preview_dropped_head_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
     let src = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let mut db = deploy_result(open_funded(tasks, src, sim.time, r, opts))?
@@ -751,7 +749,7 @@ fn preview_dropped_head_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     deploy_result(durable(mut db, bind_ticket))?
     deploy_result(close(take db))?
     let mut sink = deploy_result(arch_law_sink_client(sim, tasks, 39762, RESTORE_LAW_PREFIX))?
-    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = deploy_result(failure_result_from_rep(history.archive_step_directory(r, src,
         store_key_to_rep(parent), 42, false, mut sink, due)))?
     let RestorePresent(point) = deploy_result(plan_archive_restore(mut sink, parent, Version(
@@ -765,8 +763,8 @@ fn preview_dropped_head_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
     let hold = result.unwrap(preview_admit(mut sink, child, point.token, PreviewSettings(
         until_ms: 18446744073709551615u64), DF_OP_MS))
     let to = disk_test_directory(d)
-    match mount_preview_directory_funded(tasks, std.object.opener(sink), hold, point, to,[9; 16],
-        sim.time, r, opts, DF_OP_MS) {
+    match mount_preview_directory_funded(tasks, s3.opener(sink), hold, point, to,[9; 16], sim.time,
+        r, opts, DF_OP_MS) {
         Ok(done) => if done.child != child {
             fail("the Preview mounted another child")
         },

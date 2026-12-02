@@ -26,6 +26,6 @@ for example by signing a probe or sending a signed request. Parsing is not a pro
 
 | owner | proof | installs with |
 |---|---|---|
-| the object client (`std.object`) | a signed bucket `HEAD` | its lane's `AuthState`, and the refresh channel to each lane |
+| the object client (`hirsel.ai/s3`) | a signed bucket `HEAD` | its lane's `AuthState`, and the refresh channel to each lane |
 | the WebTransport endpoint | the key signs a probe that the leaf's public key verifies | `quic.set_identity` |
 | the JWKS refresher (`jwtbind`) | the set holds a usable key | `latest.publish` of the verifier's seed |

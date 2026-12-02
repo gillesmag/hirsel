@@ -1,8 +1,7 @@
 // The successor HEADER proves the previous segment's sealed end, including
 // when the newly advertised cursor is still at offset zero in the successor.
-pub fn archive_stage_successor(d: Dir, mut sink: std.object.Client, store: types.StoreKey,
-    inc: Inline[u8, 16], seq: u64, previous_end: u64, deadline: u64) -> Result[(),
-    types.Failure] waits {
+pub fn archive_stage_successor(d: Dir, mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8,
+    16], seq: u64, previous_end: u64, deadline: u64) -> Result[(), types.Failure] waits {
     let path = manifest.journal_path(seq, "")?
     let mut f = manifest.disk_io(host.open(d, path, Read))?
     let header = manifest.read_disk_bytes(mut f, path, 0, 72)?
@@ -12,7 +11,7 @@ pub fn archive_stage_successor(d: Dir, mut sink: std.object.Client, store: types
         return Error(format.disk_fault(path, 0, Order))
     }
     let key = format.archive_key(store, inc, format.archive_log_journal_rel(seq, 0))
-    let (take issued, take expected) = std.object.store_if_retry(mut sink, key, Absent, take header,
+    let (take issued, take expected) = s3.store_if_retry(mut sink, key, Absent, take header,
         deadline)
     match take issued {
         Ok(Applied(_)) => Ok(()),
@@ -24,11 +23,10 @@ pub fn archive_stage_successor(d: Dir, mut sink: std.object.Client, store: types
     }
 }
 
-fn archive_compare_successor(mut sink: std.object.Client, key: String, expected: Bytes,
-    deadline: u64) -> Result[(), types.Failure] waits {
+fn archive_compare_successor(mut sink: s3.Client, key: String, expected: Bytes, deadline: u64) ->
+    Result[(), types.Failure] waits {
     let buf = manifest.disk_read_buffer(72)?
-    let (take outcome, take observed) = std.object.fetch_range(mut sink, key, 0, 72, take buf,
-        deadline)
+    let (take outcome, take observed) = s3.fetch_range(mut sink, key, 0, 72, take buf, deadline)
     let _ = (take outcome) ?=> Remote
     if observed != expected {
         return Error(Diverged(0))

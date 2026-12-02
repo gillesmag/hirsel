@@ -5,7 +5,7 @@ pub type Credential: send = StaticKey(String, Secret) | Refreshing(Cred)
 pub type Rights: send {
     catalog: Socket,
     endpoint_net: Net,
-    home: std.object.Bucket,
+    home: s3.Bucket,
     credential: Credential,
     transfer: fn(u64) -> Option[runner.JournalPair]
 }
@@ -16,9 +16,9 @@ type Host {
     clock: Clock,
     random: Random,
     net: Net,
-    home: std.object.Bucket,
+    home: s3.Bucket,
     credential: Credential,
-    lanes: std.object.LaneConfig,
+    lanes: s3.LaneConfig,
     op_ms: u64,
     share: u64,
     slot_budget: u64,
@@ -28,8 +28,8 @@ type Host {
     peers: List[Task[()]]
 }
 
-fn client(tasks: Tasks, c: Clock, r: Random, n: Net, home: std.object.Bucket, prefix: String,
-    credential: Credential, lanes: std.object.LaneConfig, op_ms: u64) -> Result[std.object.Client,
+fn client(tasks: Tasks, c: Clock, r: Random, n: Net, home: s3.Bucket, prefix: String,
+    credential: Credential, lanes: s3.LaneConfig, op_ms: u64) -> Result[s3.Client,
     store.Error] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), op_ms)
     let (keys, renewal): (std.cred.Credentials, Option[std.cred.RefreshSource]) = match credential {
@@ -43,14 +43,14 @@ fn client(tasks: Tasks, c: Clock, r: Random, n: Net, home: std.object.Bucket, pr
             (take keys, Some(take source))
         },
     }
-    let bucket = std.object.Bucket(endpoint: string.from(home.endpoint), aws_region: string.from(
+    let bucket = s3.Bucket(endpoint: string.from(home.endpoint), aws_region: string.from(
         home.aws_region), bucket: string.from(home.bucket), prefix: string.from(prefix),
         style: home.style)
-    Ok(std.object.start(n, tasks, take bucket, take keys, renewal, System, c, r, lanes,
+    Ok(s3.start(n, tasks, take bucket, take keys, renewal, System, c, r, lanes,
         deadline) ?=> |problem| Remote(take problem))
 }
 
-fn place_client(h: Host, prefix: String) -> Result[std.object.Client, store.Error] waits {
+fn place_client(h: Host, prefix: String) -> Result[s3.Client, store.Error] waits {
     client(h.tasks, h.clock, h.random, h.net, h.home, prefix, h.credential, h.lanes, h.op_ms)
 }
 
@@ -196,7 +196,7 @@ pub fn serve(argv: Args, tasks: Tasks, c: Clock, r: Random, take rights: Rights)
     }
     let Rights(catalog: take catalog, endpoint_net, home: take home, credential: take credential,
         transfer) = take rights
-    let lanes = std.object.LaneConfig(requested_lanes: count, lane_bytes)
+    let lanes = s3.LaneConfig(requested_lanes: count, lane_bytes)
     let object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes,
         op_ms) ?=> |_| Exit(status: 74)
     let svc = store.journal_service(tasks, store.object_authority(take object, "bucket", op_ms),

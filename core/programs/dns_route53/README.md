@@ -16,7 +16,7 @@ pub fn share(p: Provider) -> Provider
 operator's AWS credential, granted to the Place as an entry and never written in source:
 
 - an access key id;
-- the secret access key, as a `Secret` sealed for `kdf` (std.sigv4 derives the signing
+- the secret access key, as a `Secret` sealed for `kdf` (`s3.sigv4` of `hirsel.ai/s3` derives the signing
   key from it, and its bytes are never read);
 - the session token, or `""`.
 

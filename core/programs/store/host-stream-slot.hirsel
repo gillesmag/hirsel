@@ -272,7 +272,7 @@ pub opaque type ServiceHandle {
     control: Sender[ServiceControl],
     bell: Client[u32],
     reports: Client[SlotReport],
-    workers: Option[std.object.Workers],
+    workers: Option[s3.Workers],
     sid: types.HostStreamIdRep,
     endpoint: String,
     aws_region: String,
@@ -313,9 +313,8 @@ pub fn service_plan(sid: types.HostStreamIdRep, prefix: String, max_wait_ms: u64
         index_every, pin_ttl_s, slot_bytes))
 }
 
-pub fn validate_slot(slot: ServiceSlotHandle, client: std.object.Client) -> Result[(),
-    types.Failure] {
-    let place = std.object.bucket_config(client)
+pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), types.Failure] {
+    let place = s3.bucket_config(client)
     if place.endpoint != slot.endpoint || place.aws_region != slot.aws_region || place.bucket !=
         slot.bucket {
         return Error(Foreign)
@@ -339,10 +338,10 @@ fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Optio
     int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
 }
 
-pub fn stream_service_start(tasks: Tasks, take client: std.object.Client, plan: ServicePlan,
-    budget: u64, c: Clock, kind: u8, holder: types.StoreKey, op_ms: u64) -> Result[ServiceHandle, (
-    std.object.Client, types.Failure)] waits {
-    let home = std.object.bucket_config(client)
+pub fn stream_service_start(tasks: Tasks, take client: s3.Client, plan: ServicePlan, budget: u64,
+    c: Clock, kind: u8, holder: types.StoreKey, op_ms: u64) -> Result[ServiceHandle, (s3.Client,
+    types.Failure)] waits {
+    let home = s3.bucket_config(client)
     let mut root = string.with_capacity(string.byte_len(home.prefix) + string.byte_len(
         plan.prefix) + 1)
     string.push(mut root, home.prefix)
@@ -363,7 +362,7 @@ pub fn stream_service_start(tasks: Tasks, take client: std.object.Client, plan: 
         channel.new(slots + 1)
     let (ready_send, ready_receive): (Sender[Result[(), types.Failure]], Receiver[Result[(),
         types.Failure]]) = channel.new(1)
-    let (take requests, take workers) = std.object.split(take client)
+    let (take requests, take workers) = s3.split(take client)
     let input = StreamServiceInput(requests: take requests, clock: c, plan: clone(plan),
         dir: stream_root_dir(plan.prefix), authority_kind: kind, holder: holder, op_ms,
         control: take control_receive, rings: take rings, reports: take report_inbox,
@@ -372,7 +371,7 @@ pub fn stream_service_start(tasks: Tasks, take client: std.object.Client, plan: 
         Ok(take handle) => take handle,
         Error((problem, take back)) => {
             let StreamServiceInput(requests: take returned, ..) = take back
-            let restored = std.object.attach(take returned, take workers)
+            let restored = s3.attach(take returned, take workers)
             return Error((take restored, Full(Allocation(problem))))
         },
     }
@@ -384,7 +383,7 @@ pub fn stream_service_start(tasks: Tasks, take client: std.object.Client, plan: 
         let ended = task.join(take running)
         return match take ended {
             Ok(StreamServiceEnd(requests: take returned, ..)) => {
-                let restored = std.object.attach(take returned, take workers)
+                let restored = s3.attach(take returned, take workers)
                 Error((take restored, take problem))
             },
             Error(_) => fail("journal_service: the service task failed at its start"),
@@ -587,10 +586,9 @@ pub fn slot_unsettled_batches(link: SlotLink, from_seq: u64) -> u64 {
     n
 }
 
-pub fn slot_root_bucket(slot: ServiceSlotHandle) -> std.object.Bucket {
-    std.object.Bucket(endpoint: string.from(slot.endpoint), aws_region: string.from(
-        slot.aws_region), bucket: string.from(slot.bucket), prefix: string.from(slot.root),
-        style: Path)
+pub fn slot_root_bucket(slot: ServiceSlotHandle) -> s3.Bucket {
+    s3.Bucket(endpoint: string.from(slot.endpoint), aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket), prefix: string.from(slot.root), style: Path)
 }
 
 pub opaque type DeferredSlotReport {

@@ -1,5 +1,5 @@
 pub opaque type ObjectJournalStart: send {
-    requests: std.object.Requests,
+    requests: s3.Requests,
     register: history.HistoryRegister,
     authority: Bytes,
     buffers: history.HistoryBuffers,
@@ -31,7 +31,7 @@ type ObjectJournalTask: send {
     clock: Option[Clock]
 }
 
-fn history_probe_writer(mut client: std.object.Client, mut register: history.HistoryRegister,
+fn history_probe_writer(mut client: s3.Client, mut register: history.HistoryRegister,
     mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(), types.Failure] waits {
     let result = history.history_probe_head(mut client, history.register_tag(register),
         mut workspace.witness, deadline)?
@@ -47,7 +47,7 @@ fn history_probe_writer(mut client: std.object.Client, mut register: history.His
     Ok(())
 }
 
-fn history_probe_writer_attach(mut client: std.object.Client, mut register: history.HistoryRegister,
+fn history_probe_writer_attach(mut client: s3.Client, mut register: history.HistoryRegister,
     mut workspace: history.HistoryBuffers, deadline: u64) -> Result[(), types.Failure] waits {
     let result = history.history_probe_head_attach(mut client, history.register_tag(register),
         mut workspace.witness, deadline)?
@@ -64,7 +64,7 @@ fn history_probe_writer_attach(mut client: std.object.Client, mut register: hist
 }
 
 pub opaque type ObjectJournalSession {
-    client: std.object.Client,
+    client: s3.Client,
     register: history.HistoryRegister,
     authority: Bytes,
     buffers: history.HistoryBuffers,
@@ -86,7 +86,7 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
         issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
         weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim) = take input
-    ObjectJournalSession(client: std.object.attach(take requests, None), register: take register,
+    ObjectJournalSession(client: s3.attach(take requests, None), register: take register,
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
         issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
         weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim)
@@ -97,7 +97,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         authority: take authority, buffers: take buffers, op_ms, failed_polls, sweep,
         issued_generation, next_pack, export_lease: take export_lease, reclaim: take reclaim,
         weak: take weak, stream: take stream, archive_reclaim: take archive_reclaim) = take active
-    let (take requests, _) = std.object.split(take client)
+    let (take requests, _) = s3.split(take client)
     ObjectJournalStart(requests: take requests, register: take register, authority: take authority,
         buffers: take buffers, op_ms, failed_polls, sweep, issued_generation, next_pack,
         export_lease: take export_lease, reclaim: take reclaim, weak: take weak,
@@ -106,7 +106,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
 
 fn object_journal_advance(mut lane: ObjectJournalSession, sequence: u64) -> Result[(),
     types.Failure] waits {
-    let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+    let due = s3.deadline_after_ms(lane.client, lane.op_ms)
     let mut candidate = history.register_head(lane.register)
     let next_position = history.history_next_id(candidate.entry.seq)?
     candidate.entry = history.history_new_ref(next_position, candidate.pair.epoch,
@@ -523,7 +523,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                 if armed_at != None && armed_at != Some(written) {
                     continue
                 }
-                let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+                let due = s3.deadline_after_ms(lane.client, lane.op_ms)
                 let observed = history_probe_writer(mut lane.client, mut lane.register,
                     mut lane.buffers, due)
                 let previous = lane.failed_polls
@@ -543,7 +543,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                 }
             },
             ObjectFresh(take destination, deadline) => {
-                let due = order.min(deadline, std.object.deadline_after_ms(lane.client, lane.op_ms))
+                let due = order.min(deadline, s3.deadline_after_ms(lane.client, lane.op_ms))
                 let observed = object_journal_fresh_probe(mut lane, due)
                 let terminal = match observed {
                     Error(Fenced(e)) => Some(e),
@@ -561,7 +561,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                     history.fence_register(mut lane.register, clone(fenced))
                     Error(fenced)
                 } else {
-                    let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+                    let due = s3.deadline_after_ms(lane.client, lane.op_ms)
                     history_probe_writer_attach(mut lane.client, mut lane.register,
                         mut lane.buffers, due)
                 }
@@ -667,8 +667,8 @@ pub fn object_journal_fresh_probe(mut lane: ObjectJournalSession, due: u64) -> R
         if let Some(link) = lane.stream {
             let dir = host_stream.stream_key(host_stream.slot_root(link), host_stream.stream_dir(
                 tail.sid))
-            let reg = host_stream.stream_at_root(mut lane.client, scoped fn(
-                mut c: std.object.Client) -> Result[format.StreamRegister, types.Failure] waits {
+            let reg = host_stream.stream_at_root(mut lane.client, scoped fn(mut c: s3.Client) ->
+                Result[format.StreamRegister, types.Failure] waits {
                 host_stream.stream_reg_fetch_once(mut c, dir, tail.sid, host_stream.slot_max_rows(
                     link), due)
             })?
@@ -758,7 +758,7 @@ pub fn paused_terminal(lane: ObjectJournalSession) -> bool {
 }
 
 pub fn paused_deadline(lane: ObjectJournalSession) -> u64 {
-    std.object.deadline_after_ms(lane.client, lane.op_ms)
+    s3.deadline_after_ms(lane.client, lane.op_ms)
 }
 
 // Stores the warm hint once the pager has answered: one unconditional PUT
@@ -773,8 +773,8 @@ fn store_warm_hint(mut lane: ObjectJournalSession, mut pending: Option[Receiver[
         Ok(Some(take body)) => {
             let sum = list.word_le(body, list.len(body) - 8)
             if sum != stored {
-                let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
-                let (written, _) = std.object.store(mut lane.client, pager.WARM_KEY, take body, due)
+                let due = s3.deadline_after_ms(lane.client, lane.op_ms)
+                let (written, _) = s3.store(mut lane.client, pager.WARM_KEY, take body, due)
                 if let Ok(_) = written {
                     stored = sum
                 }

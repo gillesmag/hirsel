@@ -21,6 +21,7 @@ import subprocess
 import time
 
 from std_native import ROOT, library_sources, wait_load
+from store_tests import vendored_package
 
 PROGRAM = ROOT / 'bench/programs/omap'
 
@@ -47,13 +48,17 @@ def hardware_counts(row):
 EXPECTED = {'overwrite': 5000050000, 'insert': 100000, 'lookup': 5000050000, 'range': 5000000000, 'snapshots': 500500, 'bulk': 100000, 'unwrap': 100000, 'unique': 100000}
 
 
-def inputs(source):
+def inputs(source, pinned=()):
+    """The corpus of one benchmark source over core and std, plus the vendored copy of each
+    package named in `pinned` (core/vendor), which the source reaches under its last name."""
     core, std, app = [dict(name=n, version='1') for n in ('core', 'std', 'omap_bench')]
     def library(package, signatures):
         return dict(package=package, dependencies=[] if package == core else [core],
                     sources=library_sources(ROOT / 'core' / package['name'], signatures))
-    return dict(core=core, packages=[library(core, True), library(std, False),
-                dict(package=app, dependencies=[core, std], sources=[dict(file=str(source), modules=['main'], signatures=False)])])
+    pins = [vendored_package(ROOT, name) for name in pinned]
+    return dict(core=core, packages=[library(core, True), library(std, False), *pins,
+                dict(package=app, dependencies=[core, std, *(pin['package'] for pin in pins)],
+                     sources=[dict(file=str(source), modules=['main'], signatures=False)])])
 
 
 def command(argv, log, env, *, admit=True):

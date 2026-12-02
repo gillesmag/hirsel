@@ -10,9 +10,9 @@ fn tiered_window_cache_store(mut index: pager.PackCacheIndex, request: pager.Tie
     key
 }
 
-pub fn read_checked_bucket_window[T](client: std.object.Opener, mut cache: Option[
-    pager.PackCacheIndex], request: pager.TieredBucketGet, check: scoped[view] fn(Bytes) -> Result[
-    T, types.Failure]) -> Result[(Bytes, T), types.Failure] waits {
+pub fn read_checked_bucket_window[T](client: s3.Opener, mut cache: Option[pager.PackCacheIndex],
+    request: pager.TieredBucketGet, check: scoped[view] fn(Bytes) -> Result[T, types.Failure]) ->
+    Result[(Bytes, T), types.Failure] waits {
     if let Some(mut local) = cache {
         if let Some((take raw, key)) = history.tiered_window_cached(mut local, request) {
             if let Ok(take checked_frame) = check(raw) {

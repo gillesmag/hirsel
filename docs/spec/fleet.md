@@ -104,7 +104,7 @@ namespace, and writes nothing:
 
 ```text
 pub type HeadSettlement: codec + key + shareable + cross = HeadOpen | HeadWon(u64) | HeadDead(Claim)
-pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor: Claim, attempt: Bytes, op_ms: u64) -> Result[HeadSettlement, Error] waits
+pub fn settle_permit(mut client: s3.Client, store: StoreId, predecessor: Claim, attempt: Bytes, op_ms: u64) -> Result[HeadSettlement, Error] waits
 ```
 
 | Fresh head read | Settlement | Controller action |
@@ -167,7 +167,7 @@ package carries them to and from the Place's head:
 ```text
 pub fn head_claim(pair: move_kernel.HeadPair) -> store.Claim
 pub fn head_auth(auth: move_kernel.ClaimAuth) -> store.ClaimAuth
-pub fn place_head(mut client: std.object.Client, expect: Option[store.StoreId], op_ms: u64) -> Result[(store.StoreId, move_kernel.HeadView), store.Error] waits
+pub fn place_head(mut client: s3.Client, expect: Option[store.StoreId], op_ms: u64) -> Result[(store.StoreId, move_kernel.HeadView), store.Error] waits
 ```
 
 - A holder is `hi` then `lo`, each little-endian, the order of the head pair. An attempt is
@@ -1084,7 +1084,7 @@ cause.
 ### The seat
 
 A **seat** is what the host gives a group's serving launch in place of a Store of the
-host's own: the `std.object.Bucket` of the group's Place, which is the enrolled
+host's own: the `s3.Bucket` of the group's Place, which is the enrolled
 coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the group's claim.
 
 - **Who has one.** A group whose `platform.assignments` row names a Place, on a host
@@ -1335,7 +1335,7 @@ the Fleet signed for that purpose.
   Place elsewhere or removes it.
 
 Rejected: an S3 client in the Rust launcher (a second implementation of signing, listing
-and the head's conditional write beside `std.object`); erasing from the catalog host (it
+and the head's conditional write beside `hirsel.ai/s3`); erasing from the catalog host (it
 would hold `Net` and a bucket credential, and it speaks to the launcher alone); erasing
 on the host's own decision under the group's `Continue` (a host partitioned from the
 Fleet could erase a Place the Fleet is moving); a tombstone frame on the head (a Store

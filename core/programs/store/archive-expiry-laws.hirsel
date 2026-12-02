@@ -2,11 +2,11 @@
 fn test_la7_expiry_fences(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33477)
     let answer = expiry_law_run(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     answer
 }
 
-fn expiry_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn expiry_law_run(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -45,7 +45,7 @@ fn expiry_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
     if plan.plan.floor.boundary.base_ordinal <= plan.plan.previous.boundary.base_ordinal {
         fail("floor did not advance")
     }
-    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head2, EachRequest(
         DF_OP_MS)))?
     let bases = restore_base_rows(mut inspect, head2, idx, DF_OP_MS)?
@@ -109,7 +109,7 @@ fn expiry_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
         18446744073709551615)), None, Some(latest.plan), work, DF_OP_MS)?
     let prefix = expiry_push_namespace(mut inspect, store_key_to_rep(id), head2.incarnation)
     let _ = expiry_erase(mut inspect, head2.source_kind, floor, held, DF_OP_MS)?
-    let _ = std.object.set_prefix(mut inspect, take prefix)
+    let _ = s3.set_prefix(mut inspect, take prefix)
     let RestorePresent(point) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("late deleter damaged the latest interval")
     }
@@ -118,7 +118,7 @@ fn expiry_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -
     let last_key = format.archive_key(store_key_to_rep(id), head2.incarnation,
         format.archive_log_manifest_rel(point.token.boundary.base_ordinal,
         point.token.boundary.base_digest))
-    std.object.erase(mut inspect, last_key, due) ?=> Remote
+    s3.erase(mut inspect, last_key, due) ?=> Remote
     match plan_archive_restore(mut inspect, id, Latest, DF_OP_MS) {
         Error(Lost) => (),
         _ => fail("missing promised manifest was not Lost"),
@@ -131,11 +131,11 @@ fn test_la12_preview_floor_and_stamp(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345012)
     let answer = preview_floor_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     answer
 }
 
-fn preview_floor_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn preview_floor_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -166,8 +166,8 @@ fn preview_floor_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks
     let maximum = 18446744073709551615u64
     let older = result.unwrap(preview_admit(mut inspect, first, initial.token, PreviewSettings(
         until_ms: maximum - 10), DF_OP_MS))
-    let opener = std.object.opener(inspect)
-    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let opener = s3.opener(inspect)
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let (take before_extend, tag_before_extend) = preview_head(mut inspect, id, due)?
     let mut stale_retirement = take before_extend
     stale_retirement.rev += 1
@@ -215,7 +215,7 @@ fn preview_floor_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks
         Error(PreviewExpired) => (),
         _ => fail("old Preview accepted the new hold"),
     }
-    if std.object.client_wall_ms(inspect) < format.PREVIEW_GRACE_MS {
+    if s3.client_wall_ms(inspect) < format.PREVIEW_GRACE_MS {
         std.clock.sleep_ns(sim.time, format.PREVIEW_GRACE_MS * 1000000)
     }
     let expiry = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
@@ -244,11 +244,11 @@ fn test_la12_archive_recreation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345013)
     let checked = preview_recreation_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn preview_recreation_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let mut db = open_funded(tasks, src, sim.time, r, archive_hold_options(true))?
@@ -259,7 +259,7 @@ fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: 
     close(take db)?
     let mut sink = arch_law_sink_client(sim, tasks, 909, "recreated/")?
     let key = store_key_to_rep(id)
-    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, key, 42, false, mut sink,
         due))?
     let RestorePresent(at) = plan_archive_restore(mut sink, id, Latest, DF_OP_MS)? else {
@@ -269,7 +269,7 @@ fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: 
     let (take first_head, first_tag) = preview_head(mut sink, id, due)?
     let old = result.unwrap(preview_admit(mut sink, child, at.token, PreviewSettings(
         until_ms: 18446744073709551615u64), DF_OP_MS))
-    let archive_reader = std.object.opener(sink)
+    let archive_reader = s3.opener(sink)
     result.unwrap(preview_check(archive_reader, old, DF_OP_MS))
     result.unwrap(preview_release(mut sink, old, DF_OP_MS))
     match preview_check(archive_reader, old, DF_OP_MS) {
@@ -280,16 +280,16 @@ fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: 
     if list.len(quiescent.holds) != 0 {
         fail("recreation fixture still has a hold")
     }
-    let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let page = std.object.list(mut sink, mut files, "", "", 128, due) ?=> Remote
+    let mut files: List[s3.Entry] = list.with_capacity(128)
+    let page = s3.list(mut sink, mut files, "", "", 128, due) ?=> Remote
     if page.truncated || list.len(files) == 0 {
         fail("archive deletion fixture is incomplete")
     }
     let mut name = string.new()
     for item in files {
         string.clear(mut name)
-        std.object.push_key(mut name, item.key)
-        std.object.erase(mut sink, name, due) ?=> Remote
+        s3.push_key(mut name, item.key)
+        s3.erase(mut sink, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, key, 42, false, mut sink,
         due))?
@@ -329,11 +329,11 @@ fn test_la12_recreated_archive_survives_old_eraser(d: Dir, c: Clock, r: Random, 
     Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345014)
     let checked = preview_eraser_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn preview_eraser_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -366,7 +366,7 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     let RestorePresent(later) = plan_archive_restore(mut inspect, id, Latest, DF_OP_MS)? else {
         fail("Preview has no second boundary")
     }
-    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let (take before, tag) = preview_head(mut inspect, id, due)?
     let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, before,
         EachRequest(DF_OP_MS)))?
@@ -383,16 +383,16 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     }
     // The floor writer has applied its CAS and has not yet sent its first LIST.
     close(take db)?
-    let mut files: List[std.object.Entry] = list.with_capacity(128)
-    let listing = std.object.list(mut inspect, mut files, "", "", 128, due) ?=> Remote
+    let mut files: List[s3.Entry] = list.with_capacity(128)
+    let listing = s3.list(mut inspect, mut files, "", "", 128, due) ?=> Remote
     if listing.truncated || list.len(files) == 0 {
         fail("incomplete erase fixture")
     }
     let mut name = string.new()
     for item in files {
         string.clear(mut name)
-        std.object.push_key(mut name, item.key)
-        std.object.erase(mut inspect, name, due) ?=> Remote
+        s3.push_key(mut name, item.key)
+        s3.erase(mut inspect, name, due) ?=> Remote
     }
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, before.store,
         before.binding_id, false, mut inspect, due))?
@@ -401,7 +401,7 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     }
     let hold = result.unwrap(preview_admit(mut inspect, StoreId(hi: 500, lo: 4), recreated.token,
         PreviewSettings(until_ms: 18446744073709551615u64), DF_OP_MS))
-    let opener = std.object.opener(inspect)
+    let opener = s3.opener(inspect)
     result.unwrap(preview_check(opener, hold, DF_OP_MS))
     let (take new_head, _) = preview_head(mut inspect, id, due)?
     if new_head.incarnation == before.incarnation {
@@ -414,19 +414,19 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
     let base_key = format.archive_key(before.store, new_head.incarnation,
         format.archive_log_manifest_rel(recreated.token.boundary.base_ordinal,
         recreated.token.boundary.base_digest))
-    let _ = std.object.stat(opener, key, due) ?=> Remote
-    let _ = std.object.stat(opener, base_key, due) ?=> Remote
+    let _ = s3.stat(opener, key, due) ?=> Remote
+    let _ = s3.stat(opener, base_key, due) ?=> Remote
     // The old eraser resumes in the directory of the head its floor write installed.
     let prefix = expiry_push_namespace(mut inspect, before.store, candidate.incarnation)
     let _ = expiry_erase(mut inspect, before.source_kind, floor, held, DF_OP_MS)?
-    let _ = std.object.set_prefix(mut inspect, take prefix)
+    let _ = s3.set_prefix(mut inspect, take prefix)
     result.unwrap(preview_check(opener, hold, DF_OP_MS))
-    match std.object.stat(opener, base_key, due) {
+    match s3.stat(opener, base_key, due) {
         Error(NotFound) => fail("an applied old floor erased the base the new Preview lists"),
         Error(take problem) => return Error(Remote(take problem)),
         Ok(_) => (),
     }
-    match std.object.stat(opener, key, due) {
+    match s3.stat(opener, key, due) {
         Error(NotFound) => fail("an applied old floor erased the listed new Preview's index"),
         Error(take problem) => Error(Remote(take problem)),
         Ok(_) => Ok(()),
@@ -444,7 +444,7 @@ fn test_la7_timeline_reader_races_expiry(d: Dir, c: Clock, r: Random, tasks: Tas
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33478)
     let answer = timeline_expiry_law(d, sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     answer
 }
 
@@ -465,7 +465,7 @@ fn timeline_law_page(session: DeskSession, take resume: Option[Bytes]) -> Result
 
 // What a reader opened now on `capture` gets for its first Page: the refusal's name, or ""
 // when a row was served.
-fn timeline_law_outcome(capture: ReadOnly, archive: std.object.Opener) -> String waits {
+fn timeline_law_outcome(capture: ReadOnly, archive: s3.Opener) -> String waits {
     let opened = match read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN) {
         Ok(take rd) => take rd,
         Error(e) => return refusal_name(e),
@@ -480,7 +480,7 @@ fn timeline_law_outcome(capture: ReadOnly, archive: std.object.Opener) -> String
     }
 }
 
-fn timeline_expiry_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn timeline_expiry_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -514,7 +514,7 @@ fn timeline_expiry_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tas
     if later_base <= bases[0].token.boundary.base_ordinal {
         fail("L-A7: the fixture has one base")
     }
-    let archive = std.object.opener(inspect)
+    let archive = s3.opener(inspect)
     let (capture, _) = desk_timeline_mount(d, sim, r, archive, bases[0], None)?
     let (floor_capture, _) = desk_timeline_mount(d, sim, r, archive, bases[1], None)?
     let session = desk_session(read_only_preview_reader(capture, archive, DF_OP_MS,
@@ -576,7 +576,7 @@ fn timeline_expiry_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tas
     }
     let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head, EachRequest(
         DF_OP_MS)))?
-    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
     let mut erased = 0u64
     for entry in idx.pages {
         let page = failure_result_from_rep(history.archive_index_page(mut inspect, head.store,
@@ -588,7 +588,7 @@ fn timeline_expiry_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tas
             for pack in item.packs {
                 let key = format.archive_key(store_key_to_rep(id), head.incarnation,
                     format.archive_log_pack_rel(pack.seq, pack.digest))
-                std.object.erase(mut inspect, key, due) ?=> Remote
+                s3.erase(mut inspect, key, due) ?=> Remote
                 erased += 1
             }
         }

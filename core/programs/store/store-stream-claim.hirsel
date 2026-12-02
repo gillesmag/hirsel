@@ -1,6 +1,6 @@
 // Reads batch `seq` of incarnation `inc` and applies X's slice at `epoch`
 // to `replay`, from frame `skip` on. Resolves 404 via §12.11.8's full table.
-fn stream_tail_batch(domain: core.Cell[u64], mut client: std.object.Client,
+fn stream_tail_batch(domain: core.Cell[u64], mut client: s3.Client,
     mut lane: host_stream.StreamLane, mut buffers: host_stream.TailBuffers, place_prefix: String,
     head_witness: Bytes, sid: HostStreamId, inc: u64, seq: u64, store: StoreId, epoch: u64,
     skip: u64, stop_rev: u64, in_sealed_range: bool, seen_higher_batch: bool,
@@ -67,7 +67,7 @@ fn stream_tail_key(dir: String, inc: u64, seq: u64) -> Result[String, Error] {
 // X's frames in one slice, sealed under (X, BATCH, seq) at slice offsets
 // (§12.11.2): commits apply in order and are re-admitted after each; the
 // CLAIM names this epoch; nothing else may ride a Place's slice.
-fn stream_tail_apply(domain: core.Cell[u64], mut client: std.object.Client, prefix: String,
+fn stream_tail_apply(domain: core.Cell[u64], mut client: s3.Client, prefix: String,
     head_witness: Bytes, deadline: u64, key: String, slice: Bytes, row: format.BatchRow, seq: u64,
     store: StoreId, epoch: u64, skip: u64, mut replay: pager.JournalReplay, ceiling: Option[u64]) ->
     Result[bool, Error] waits {
@@ -125,11 +125,11 @@ fn stream_tail_apply(domain: core.Cell[u64], mut client: std.object.Client, pref
 // Reads batches from `cursor.next` until one is not yet created, hits TERM,
 // sees head move on a retired 404, or (for the delta) has `seen_rev ≥ stop_rev`
 // (§12.11.5 steps 2 and 4, §12.11.8 404 table).
-fn stream_tail_scan(domain: core.Cell[u64], mut client: std.object.Client,
-    mut lane: host_stream.StreamLane, mut buffers: host_stream.TailBuffers, place_prefix: String,
-    head_witness: Bytes, tail: format.StreamRef, store: StoreId, epoch: u64,
-    mut cursor: host_stream.TailScan, stop_rev: u64, mut replay: pager.JournalReplay,
-    deadline: u64) -> Result[host_stream.TailStop, Error] waits {
+fn stream_tail_scan(domain: core.Cell[u64], mut client: s3.Client, mut lane: host_stream.StreamLane,
+    mut buffers: host_stream.TailBuffers, place_prefix: String, head_witness: Bytes,
+    tail: format.StreamRef, store: StoreId, epoch: u64, mut cursor: host_stream.TailScan,
+    stop_rev: u64, mut replay: pager.JournalReplay, deadline: u64) -> Result[host_stream.TailStop,
+    Error] waits {
     // Unbounded: scans stream batches until the tail stops.
     loop forever {
         let skip: u64 = if cursor.next == tail.from_seq {
@@ -164,7 +164,7 @@ fn stream_tail_scan(domain: core.Cell[u64], mut client: std.object.Client,
 // Step 2 XINDEX fast path (§12.11.5 step 2): when `reg.index` covers
 // `(tail.inc, cursor.next)`, fetches `x-<k>` and reads only the batches X had
 // rows in up to `covers_seq`, falling back cleanly on corrupt/missing XINDEX.
-fn stream_tail_prescan_xindex(domain: core.Cell[u64], mut client: std.object.Client,
+fn stream_tail_prescan_xindex(domain: core.Cell[u64], mut client: s3.Client,
     mut source_lane: host_stream.StreamLane, mut tail_buffers: host_stream.TailBuffers,
     place_prefix: String, head_witness: Bytes, tail: format.StreamRef, store: StoreId, epoch: u64,
     mut cursor: host_stream.TailScan, mut replay: pager.JournalReplay, deadline: u64) -> Result[
@@ -215,7 +215,7 @@ fn stream_tail_prescan_xindex(domain: core.Cell[u64], mut client: std.object.Cli
 // The no-hold rule (§12.11.7): when `live.inc < reg.inc`, scan through the
 // terminal fence of `live.inc`. If no TERM sits at the first 404, create it
 // there (advancing over any late batch that won the race so it is included).
-fn stream_no_hold_scan(domain: core.Cell[u64], mut client: std.object.Client,
+fn stream_no_hold_scan(domain: core.Cell[u64], mut client: s3.Client,
     mut source_lane: host_stream.StreamLane, mut tail_buffers: host_stream.TailBuffers,
     place_prefix: String, head_witness: Bytes, tail: format.StreamRef, store: StoreId, epoch: u64,
     authority_kind: u8, mut cursor: host_stream.TailScan, mut replay: pager.JournalReplay,
@@ -233,7 +233,7 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: std.object.Client,
                 failure_result_from_rep(format.stream_term_encode(mut source_lane.body,
                     host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)), tail.inc, cursor.next,
                     authority_kind))?
-                let (take outcome, take buffer) = std.object.store_if_retry(mut client, key, Absent,
+                let (take outcome, take buffer) = s3.store_if_retry(mut client, key, Absent,
                     replace(mut source_lane.body, list.new()), deadline)
                 source_lane.body = take buffer
                 match take outcome {
@@ -265,8 +265,8 @@ fn stream_no_hold_scan(domain: core.Cell[u64], mut client: std.object.Client,
 fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_stream.SlotLink,
     r: Random, holder: StoreId, options: BucketChoice, requested_levels: List[String],
     authority_kind: u8, cleanup_ms: u64, mut workspace: history.HistoryBuffers,
-    prepare_writer: scoped fn(StoreId, u64, bool, std.object.Client, pager.JournalReplay) -> Result[
-    T, Error]) -> (history.ObjectPackRead, Result[(history.HistoryRegister, pager.JournalReplay, T,
+    prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
+    Error]) -> (history.ObjectPackRead, Result[(history.HistoryRegister, pager.JournalReplay, T,
     Bytes), Error]) waits {
     let mut read_source = take input
     let initial = stream_claim_side(link, authority_kind, holder)
@@ -283,7 +283,7 @@ fn stream_open_attached[T](take input: history.ObjectPackRead, mut link: host_st
     // Unbounded: retries the claim until it succeeds or the deadline passes.
     loop forever {
         let deadline = read_source.deadline
-        if std.object.deadline_after_ms(read_source.client, 0) >= deadline {
+        if s3.deadline_after_ms(read_source.client, 0) >= deadline {
             return (take read_source, Error(Lost))
         }
         let reserved = cell.get(read_source.direct_floor)
@@ -330,7 +330,7 @@ fn stream_claim_side(link: host_stream.SlotLink, authority_kind: u8, holder: Sto
 // X's unique row in `st.cutoff` (Fable §3 guarantees it exists), then applies
 // X's slices in `[st.tail.from_seq, st.cutoff]` at that epoch. Returns `false`
 // if a 404 resolved to a moved head (restart attempt).
-fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: std.object.Client,
+fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: s3.Client,
     mut buffers: host_stream.TailBuffers, root: String, place_prefix: String, head_witness: Bytes,
     authority_kind: u8, st: format.SealedTail, store: StoreId, mut replay: pager.JournalReplay,
     ceiling: Option[u64], deadline: u64) -> Result[bool, Error] waits {
@@ -340,8 +340,8 @@ fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: std.object.Clien
         Ok(host_stream.stream_key(root, seal_lane.dir))
     })?
     let cut_key = stream_tail_key(seal_lane.dir, st.tail.inc, st.cutoff)?
-    let tail_epoch_opt = host_stream.stream_at_root(mut client, scoped fn(
-        mut c: std.object.Client) -> Result[Option[u64], Error] waits {
+    let tail_epoch_opt = host_stream.stream_at_root(mut client, scoped fn(mut c: s3.Client) ->
+        Result[Option[u64], Error] waits {
         if let None = failure_result_from_rep(host_stream.stream_tail_range(mut c, cut_key, 0,
             format.STREAM_INDEX_PROBE, mut buffers.index, deadline))? {
             if let Some(outcome) = failure_result_from_rep(host_stream.stream_resolve_404(mut c,
@@ -392,8 +392,8 @@ fn stream_apply_sealed_tail(domain: core.Cell[u64], mut client: std.object.Clien
         } else {
             0
         }
-        let ok = host_stream.stream_at_root(mut client, scoped fn(mut c: std.object.Client) ->
-            Result[bool, Error] waits {
+        let ok = host_stream.stream_at_root(mut client, scoped fn(mut c: s3.Client) -> Result[bool,
+            Error] waits {
             match stream_tail_batch(domain, mut c, mut seal_lane, mut buffers, place_prefix,
                 head_witness, host_stream_id_from_rep(st.tail.sid), st.tail.inc, seq, store,
                 tail_epoch, skip, 18446744073709551615u64, true, false, mut replay, ceiling,
@@ -498,8 +498,8 @@ type StreamClaimPreflight[T] =
 fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: host_stream.SlotLink,
     mut side: host_stream.ClaimStream, holder: StoreId, mut options: BucketChoice,
     requested_levels: List[String], authority_kind: u8, mut workspace: history.HistoryBuffers,
-    prepare_writer: scoped fn(StoreId, u64, bool, std.object.Client, pager.JournalReplay) -> Result[
-    T, Error]) -> Result[StreamClaimPreflight[T], Error] waits {
+    prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
+    Error]) -> Result[StreamClaimPreflight[T], Error] waits {
     let deadline = read_source.deadline
     let (take capture, take attached) = failure_result_from_rep(history.history_decode_head_attach(
         workspace.witness))?
@@ -590,8 +590,8 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
     let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
     let mut no_hold = false
     let domain: core.Cell[u64] = cell.new(cell.get(read_source.direct_floor))
-    let step = host_stream.stream_at_root(mut read_source.client, scoped fn(
-        mut c: std.object.Client) -> Result[bool, Error] waits {
+    let step = host_stream.stream_at_root(mut read_source.client, scoped fn(mut c: s3.Client) ->
+        Result[bool, Error] waits {
         failure_result_from_rep(host_stream.stream_reg_read(mut side.lane, mut c, deadline))?
         if side.lane.reg.inc < tail.inc {
             return Error(failure_from_rep(format.disk_fault("reg", 0, Regressed)))
@@ -640,8 +640,8 @@ fn stream_claim_prepare[T](mut read_source: history.ObjectPackRead, mut link: ho
 fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
     take side: host_stream.ClaimStream, take request: LiveClaimInput, r: Random, holder: StoreId,
     cleanup_ms: u64, mut link: host_stream.SlotLink, mut work: history.HistoryBuffers,
-    prepare_writer: scoped fn(StoreId, u64, bool, std.object.Client, pager.JournalReplay) -> Result[
-    T, Error]) -> (history.ObjectPackRead, host_stream.ClaimStream, Result[Option[(
+    prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
+    Error]) -> (history.ObjectPackRead, host_stream.ClaimStream, Result[Option[(
     history.HistoryRegister, pager.JournalReplay, T, Bytes)], Error]) waits {
     let LiveClaimInput(head, attach: take attach, tail, auth: take auth, cursor,
         replay: take replay, place_prefix: take place_prefix, no_hold, next_slot) = take request
@@ -661,14 +661,14 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
         stream_root: take stream_root, cache) = take input
     let (take client, take reused, take step) = host_stream.stream_claim_live(take transport,
         take side, head.store, head.pair.epoch, tail.inc, no_hold, token, cleanup_ms, deadline,
-        take replay, mut link, mut work, scoped fn(mut c: std.object.Client,
+        take replay, mut link, mut work, scoped fn(mut c: s3.Client,
         mut lane: host_stream.StreamLane, mut buffers: host_stream.TailBuffers, rev_hold: Option[
         u64], mut replayed: pager.JournalReplay, mut buffers_h: history.HistoryBuffers) -> Result[
-        Option[(std.object.ETag, history.HistoryHead, Option[format.StreamRef],
+        Option[(s3.ETag, history.HistoryHead, Option[format.StreamRef],
         history.PreparedRegisterHead, Bytes, T)], types.Failure] waits {
         let mut tail_scan = cursor
-        let delta_ok = host_stream.stream_at_root(mut c, scoped fn(
-            mut stream_client: std.object.Client) -> Result[bool, Error] waits {
+        let delta_ok = host_stream.stream_at_root(mut c, scoped fn(mut stream_client: s3.Client) ->
+            Result[bool, Error] waits {
             match rev_hold {
                 Some(rev) => match stream_tail_scan(direct_floor, mut stream_client, mut lane,
                     mut buffers, place_prefix, buffers_h.witness, tail, store_key_from_rep(
@@ -711,8 +711,8 @@ fn stream_claim_live_attempt[T](take input: history.ObjectPackRead,
     (take restored, take reused, take outcome)
 }
 
-fn stream_claim_conflict[T](client: std.object.Client, head: history.HistoryHead, witness: Bytes) ->
-    Result[Option[T], Error] {
+fn stream_claim_conflict[T](client: s3.Client, head: history.HistoryHead, witness: Bytes) -> Result[
+    Option[T], Error] {
     let (take moved, _) = failure_result_from_rep(history.history_decode_head_attach(witness))?
     if !history.history_pair_matches(moved.head.pair, head.pair) {
         return Error(history_superseded_by(client, store_key_from_rep(head.store), witness))
@@ -722,11 +722,10 @@ fn stream_claim_conflict[T](client: std.object.Client, head: history.HistoryHead
 
 // Step 5: prepares the writer state and re-reads `head`; exact step 1 bytes go
 // on with its tag, another pair returns `Lost`, and a same-pair move restarts.
-fn stream_claim_final_head[T](mut client: std.object.Client, deadline: u64,
-    head: history.HistoryHead, deferred: bool, replay: pager.JournalReplay,
-    mut workspace: history.HistoryBuffers, prepare_writer: scoped fn(StoreId, u64, bool,
-    std.object.Client, pager.JournalReplay) -> Result[T, Error]) -> Result[Option[(T,
-    std.object.ETag)], Error] waits {
+fn stream_claim_final_head[T](mut client: s3.Client, deadline: u64, head: history.HistoryHead,
+    deferred: bool, replay: pager.JournalReplay, mut workspace: history.HistoryBuffers,
+    prepare_writer: scoped fn(StoreId, u64, bool, s3.Client, pager.JournalReplay) -> Result[T,
+    Error]) -> Result[Option[(T, s3.ETag)], Error] waits {
     let store = store_key_from_rep(head.store)
     let next_epoch = failure_result_from_rep(history.history_next_id(head.pair.epoch))?
     let admitted = prepare_writer(store, next_epoch, deferred, client, replay)?

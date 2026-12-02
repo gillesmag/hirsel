@@ -138,7 +138,7 @@ pub fn journal_service(tasks: Tasks, take a: Authority, plan: StreamPlan, budget
     }
 }
 
-fn stream_rewrap(kind: u8, take client: std.object.Client, take level_name: String, op_ms: u64,
+fn stream_rewrap(kind: u8, take client: s3.Client, take level_name: String, op_ms: u64,
     take sim: Option[(List[String], LevelSync)], take stream: Option[JournalSlot],
     take stream_root: Option[String], cache: Option[pager.ObjectsCache], take archive: Option[
     ArchiveAttachConfig]) -> Authority {
@@ -208,7 +208,7 @@ pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, 
     failure_result_from_rep(host_stream.validate_slot(slot.inner, config.client))?
     if let Some(arch) = view config.archive {
         if format.archive_bucket_overlaps(host_stream.slot_root_bucket(slot.inner),
-            std.object.bucket_config(arch.sink)) {
+            s3.bucket_config(arch.sink)) {
             return Error(Stream(Overlap))
         }
     }
@@ -233,7 +233,7 @@ pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, E
         SimAuthority(take config) => take config,
         LogAuthority(_, _) => return Error(Unsupported(0)),
     }
-    let place = std.object.bucket_config(config.client)
+    let place = s3.bucket_config(config.client)
     let dir = host_stream.stream_root_dir(root.prefix)
     if host_stream.stream_overlaps(place.prefix, dir) {
         return Error(Stream(Overlap))

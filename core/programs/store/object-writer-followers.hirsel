@@ -9,7 +9,7 @@ pub type FollowCapture: shareable + send {
 
 pub type FollowerTransport: send =
     DirectoryFollow(Dir, Clock)
-    | ObjectFollow(std.object.Requests, u8, Option[String], Option[pager.ObjectsCache], u64)
+    | ObjectFollow(s3.Requests, u8, Option[String], Option[pager.ObjectsCache], u64)
 
 pub type FollowerRequest: send =
     Bind(FollowerTransport, Option[types.StoreKey], u64, u64)

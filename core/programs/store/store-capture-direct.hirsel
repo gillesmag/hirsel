@@ -41,9 +41,9 @@ fn capture_fixed_stamps(id: StoreId, mut segments: List[journal.CaptureSegment],
 
 // All expected failures of I/O and verification propagate unchanged. Only
 // the opener which owns the changed reservation restarts its private replay.
-fn capture_object_event(mut client: std.object.Client, prefix: String, id: types.StoreKey,
-    authority: u8, epoch: u64, deadline: u64, take event: format.JournalEvent, domain: core.Cell[
-    u64], mut replay: pager.JournalReplay) -> Result[format.JournalEvent, Error] waits {
+fn capture_object_event(mut client: s3.Client, prefix: String, id: types.StoreKey, authority: u8,
+    epoch: u64, deadline: u64, take event: format.JournalEvent, domain: core.Cell[u64],
+    mut replay: pager.JournalReplay) -> Result[format.JournalEvent, Error] waits {
     match take event {
         Commit(take captured) => {
             let mut commit = take captured
@@ -111,8 +111,8 @@ pub fn open_read_only_pin(d: Dir, c: Clock, input: Opening, name: String) -> Res
 /// Captures a Preview child Directory (§15.7). `archive` grants range reads
 /// of the parent's archive and nothing else: the capture and its Readers
 /// send GET requests only and write no hold, lease or head.
-pub fn open_read_only_preview(d: Dir, c: Clock, input: Opening, archive: std.object.Opener,
-    op_ms: u64) -> Result[ReadOnly, Error] waits {
+pub fn open_read_only_preview(d: Dir, c: Clock, input: Opening, archive: s3.Opener, op_ms: u64) ->
+    Result[ReadOnly, Error] waits {
     capture_read_only(d, c, None, Some(view archive), op_ms, scoped fn(id: StoreId,
         limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
         let plan = bind_recorded_directory(input, id, limits, quota)?
@@ -132,8 +132,8 @@ pub type TimelineSelect {
 /// end at the point is `Lost`. With `select.other`, the second Snapshot is the
 /// other point's branch at its version, taken inside the same replay, so the
 /// two may be passed to `changes_page`.
-pub fn open_read_only_timeline(d: Dir, c: Clock, input: Opening, archive: std.object.Opener,
-    op_ms: u64, select: TimelineSelect) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
+pub fn open_read_only_timeline(d: Dir, c: Clock, input: Opening, archive: s3.Opener, op_ms: u64,
+    select: TimelineSelect) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
     capture_selected(d, c, None, Some(view archive), op_ms, Some(view select), scoped fn(
         id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
         let plan = bind_recorded_directory(input, id, limits, quota)?
@@ -149,10 +149,10 @@ pub fn directory_archive_binding(d: Dir) -> Result[(StoreId, u64), Error] waits 
 }
 
 /// The binding id the archive head of `parent` carries now.
-pub fn archive_head_binding(mut src: std.object.Client, parent: StoreId, op_ms: u64) -> Result[u64,
+pub fn archive_head_binding(mut src: s3.Client, parent: StoreId, op_ms: u64) -> Result[u64,
     Error] waits {
     let Some((head, _)) = failure_result_from_rep(history.archive_head_fetch(mut src,
-        store_key_to_rep(parent), std.object.deadline_after_ms(src, op_ms)))? else {
+        store_key_to_rep(parent), s3.deadline_after_ms(src, op_ms)))? else {
         return Error(NotFound)
     }
     Ok(head.binding_id)
@@ -188,12 +188,12 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
     read_only_funded(d, c, options, None, 0)
 }
 
-fn open_read_only_preview_funded(d: Dir, c: Clock, options: OpenPlan, archive: std.object.Opener,
+fn open_read_only_preview_funded(d: Dir, c: Clock, options: OpenPlan, archive: s3.Opener,
     op_ms: u64) -> Result[ReadOnly, Error] waits {
     read_only_funded(d, c, options, Some(view archive), op_ms)
 }
 
-fn read_only_funded(d: Dir, c: Clock, options: OpenPlan, archive: Option[View[std.object.Opener]],
+fn read_only_funded(d: Dir, c: Clock, options: OpenPlan, archive: Option[View[s3.Opener]],
     op_ms: u64) -> Result[ReadOnly, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
@@ -213,16 +213,16 @@ fn read_only_funded(d: Dir, c: Clock, options: OpenPlan, archive: Option[View[st
 // Cold, and the capture keeps the identity of the MANIFEST it read so that a
 // Reader can decide each Cold result against the directory (§13.5).
 fn capture_read_only(d: Dir, c: Clock, take selection: Option[String], archive: Option[View[
-    std.object.Opener]], op_ms: u64, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64,
-    u64), Error]) -> Result[ReadOnly, Error] waits {
+    s3.Opener]], op_ms: u64, fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64),
+    Error]) -> Result[ReadOnly, Error] waits {
     let (take captured, _) = capture_selected(d, c, take selection, archive, op_ms, None, fund)?
     Ok(take captured)
 }
 
 fn capture_selected(d: Dir, c: Clock, take selection: Option[String], archive: Option[View[
-    std.object.Opener]], op_ms: u64, timeline: Option[View[TimelineSelect]], fund: scoped fn(
-    StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error]) -> Result[(ReadOnly, Option[
-    Snapshot]), Error] waits {
+    s3.Opener]], op_ms: u64, timeline: Option[View[TimelineSelect]], fund: scoped fn(StoreId,
+    types.LimitsRep, u64) -> Result[(u64, u64), Error]) -> Result[(ReadOnly, Option[Snapshot]),
+    Error] waits {
     let mut restarted = false
     // Unbounded: restarts while the MANIFEST changes under capture.
     loop forever {

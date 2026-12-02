@@ -7,8 +7,8 @@ fn restore_same_base(a: format.ArchiveBaseRowRep, b: format.ArchiveBaseRowRep) -
         a.frontier.next_offset == b.frontier.next_offset
 }
 
-fn restore_base_rows(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    idx: history.RestoreIndex, op_ms: u64) -> Result[List[format.ArchiveBaseRowRep], Error] waits {
+fn restore_base_rows(mut sink: s3.Client, head: format.ArchiveHeadRep, idx: history.RestoreIndex,
+    op_ms: u64) -> Result[List[format.ArchiveBaseRowRep], Error] waits {
     let mut rows: List[format.ArchiveBaseRowRep] = list.new()
     let mut p = list.len(idx.pages)
     while p > 0 limit p {
@@ -40,7 +40,7 @@ fn restore_base_rows(mut sink: std.object.Client, head: format.ArchiveHeadRep,
     Ok(take rows)
 }
 
-fn restore_log_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn restore_log_prefix(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, following: Option[format.ArchiveBaseRowRep],
     through: format.ArchiveCursorRep, mut walk: RestoreScan, op_ms: u64) -> Result[(),
     Error] waits {
@@ -62,7 +62,7 @@ fn restore_log_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[
     restore_archive_log(mut sink, parent, inc, row.first_unit, seq, end, mut walk, op_ms)
 }
 
-fn restore_object_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
+fn restore_object_prefix(mut sink: s3.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, following: Option[format.ArchiveBaseRowRep],
     through: format.ArchiveCursorRep, mut walk: RestoreScan, op_ms: u64) -> Result[(),
     Error] waits {
@@ -121,13 +121,13 @@ fn restore_gap(mut walk: RestoreScan, high: Option[RestoreToken], next_branch: O
     }
 }
 
-fn restore_archive_scan(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    target: RestoreTarget, op_ms: u64) -> Result[RestoreResolution, Error] waits {
+fn restore_archive_scan(mut sink: s3.Client, head: format.ArchiveHeadRep, target: RestoreTarget,
+    op_ms: u64) -> Result[RestoreResolution, Error] waits {
     let mut held: Map[String, ()] = map.new()
     restore_archive_scan_with_packs(mut sink, head, target, op_ms, false, mut held)
 }
 
-fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.ArchiveHeadRep,
+fn restore_archive_scan_with_packs(mut sink: s3.Client, head: format.ArchiveHeadRep,
     target: RestoreTarget, op_ms: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
     RestoreResolution, Error] waits {
     let inc = head.incarnation
@@ -210,10 +210,10 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
     Ok(restore_finish(take walk))
 }
 
-pub fn plan_archive_restore(mut sink: std.object.Client, parent: StoreId, target: RestoreTarget,
+pub fn plan_archive_restore(mut sink: s3.Client, parent: StoreId, target: RestoreTarget,
     op_ms: u64) -> Result[RestoreResolution, Error] waits {
     let mut captured = failure_result_from_rep(history.archive_head_fetch(mut sink,
-        store_key_to_rep(parent), std.object.deadline_after_ms(sink, op_ms)))?
+        store_key_to_rep(parent), s3.deadline_after_ms(sink, op_ms)))?
     // Unbounded: runs until an exit inside the body.
     loop forever {
         let Some((take head, _)) = replace(mut captured, None) else {
@@ -223,8 +223,7 @@ pub fn plan_archive_restore(mut sink: std.object.Client, parent: StoreId, target
         match take result {
             Error(Remote(NotFound)) => {
                 let Some((take now, tag)) = failure_result_from_rep(history.archive_head_fetch(
-                    mut sink, store_key_to_rep(parent), std.object.deadline_after_ms(sink,
-                    op_ms)))? else {
+                    mut sink, store_key_to_rep(parent), s3.deadline_after_ms(sink, op_ms)))? else {
                     return Error(Lost)
                 }
                 if now.binding_id != head.binding_id {
@@ -245,7 +244,7 @@ pub fn plan_archive_restore(mut sink: std.object.Client, parent: StoreId, target
     }
 }
 
-pub fn resolve_at(mut sink: std.object.Client, parent: StoreId, branch_id: u32, time_ms: u64,
-    op_ms: u64) -> Result[RestoreResolution, Error] waits {
+pub fn resolve_at(mut sink: s3.Client, parent: StoreId, branch_id: u32, time_ms: u64, op_ms: u64) ->
+    Result[RestoreResolution, Error] waits {
     plan_archive_restore(mut sink, parent, At(branch_id, time_ms), op_ms)
 }

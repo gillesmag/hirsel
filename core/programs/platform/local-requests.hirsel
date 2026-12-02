@@ -61,15 +61,15 @@ type Seeding = Seeded(Option[store.Claim]) | PastGenesis
 
 // The object authority of one session's Place: a client of its own at the session's prefix.
 fn session_authority(a: Actor, b: LocalBucket) -> Result[store.Authority, Refused] waits {
-    let place = std.object.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(
-        b.aws_region), bucket: string.from(b.bucket), prefix: string.from(b.prefix),
-        style: bucket_style(b.path_style))
+    let place = s3.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(b.aws_region),
+        bucket: string.from(b.bucket), prefix: string.from(b.prefix), style: bucket_style(
+        b.path_style))
     let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
         string.from(b.session_token))
     let lanes = bucket_lane_config(b)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(a.clock), b.op_ms)
-    let client = match std.object.start(a.net, a.tasks, take place, take credentials, None, System,
-        a.clock, a.random, lanes, deadline) {
+    let client = match s3.start(a.net, a.tasks, take place, take credentials, None, System, a.clock,
+        a.random, lanes, deadline) {
         Ok(take c) => take c,
         Error(_) => return Error(Failed("session bucket client")),
     }

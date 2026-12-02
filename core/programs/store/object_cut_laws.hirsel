@@ -1,4 +1,4 @@
-fn object_cut_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result[(), Error] waits {
+fn object_cut_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut source = history.history_reader(take client, 0)
     let mut workspace = failure_result_from_rep(history.history_buffers(1057000))?
@@ -7,7 +7,7 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result
     let mut held = take opened
     let id = history.register_head(held).store
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(source.client), "bucket")))?
+        history.object_history_config(s3.bucket_config(source.client), "bucket")))?
     bucket_m2_law_commit_packet(mut workspace.packet, history.register_head(held), 1)?
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
         mut source.client, mut held, metadata, mut workspace, source.deadline))? else {
@@ -49,7 +49,7 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result
         _ => fail("checkpoint accepted a head with another activation binding"),
     }
     // Older checkpoints and groups are not needed by the new capture.
-    match std.object.erase(mut source.client, old_checkpoint, source.deadline) {
+    match s3.erase(mut source.client, old_checkpoint, source.deadline) {
         Ok(()) => (),
         Error(take problem) => return Error(Remote(take problem)),
     }
@@ -100,7 +100,7 @@ fn object_locator_boundary(mut source: history.ObjectPackRead, head: history.His
 @test
 fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let seed = 992u64
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(seed))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
     object_cut_law(tasks, provide.random(seed), sim)?
     let control = bucket_law_finish(take sim)
     let Some(published) = map.get(control.objects, "head") else {
@@ -113,12 +113,12 @@ fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error
         }
         chunks += 1
         for apply in[false, true] {
-            let mut holds: List[std.sim.s3.Hold] = list.new()
-            list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(request.key), from: 1,
+            let mut holds: List[s3.sim.Hold] = list.new()
+            list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(request.key), from: 1,
                 count: 1, until: At(0), then: CutWire(apply)))
-            let mut replay_spec = std.sim.bucket.spec(seed)
+            let mut replay_spec = s3.bucket.spec(seed)
             replay_spec.holds = take holds
-            let replay = std.sim.bucket.start(tasks, c, take replay_spec)
+            let replay = s3.bucket.start(tasks, c, take replay_spec)
             let result = object_cut_law(tasks, provide.random(seed), replay)
             let stopped = bucket_law_finish(take replay)
             if let Ok(()) = result {
@@ -153,9 +153,9 @@ fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error
     Ok(())
 }
 
-fn locator_reuse_law(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(), Error] waits {
+fn locator_reuse_law(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
-    let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(1057000))?
     let mut input: List[pages.HistoryRef] = list.with_capacity(32770)
     for pack in 1u64 .. 32771 {
@@ -221,7 +221,7 @@ fn locator_reuse_law(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(), Err
 
 @test
 fn bucket_test_m2_locator_reuse(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(530))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(530))
     let outcome = locator_reuse_law(tasks, sim)
     let report = bucket_law_finish(take sim)
     outcome?
@@ -231,11 +231,11 @@ fn bucket_test_m2_locator_reuse(c: Clock, tasks: Tasks) -> Result[(), Error] wai
     Ok(())
 }
 
-fn upload_pack_with_expired_completion(tasks: Tasks, sim: std.sim.bucket.Bucket, name: String,
+fn upload_pack_with_expired_completion(tasks: Tasks, sim: s3.bucket.Bucket, name: String,
     raw: Bytes) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut scratch: Bytes = list.new()
-    let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     failure_result_from_rep(history.history_upload_pack(mut client, name, raw, mut scratch,
         deadline))
 }
@@ -248,7 +248,7 @@ fn bucket_test_m2_multipart_restart(c: Clock, tasks: Tasks) -> Result[(), Error]
     if history.history_part_width(83886080000 + 1) != 8388609 {
         fail("multipart width did not grow at the 10,000-part boundary")
     }
-    let mut faults: List[std.sim.s3.Fault] = list.with_capacity(2)
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(2)
     list.push(mut faults, Clean)
     list.push(mut faults, CompleteExpired)
     let mut draws: List[u64] = list.with_capacity(16)
@@ -258,10 +258,10 @@ fn bucket_test_m2_multipart_restart(c: Clock, tasks: Tasks) -> Result[(), Error]
     list.push(mut streams, take draws)
     let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 54, streams: take streams),
         0)
-    let mut sim_spec = std.sim.bucket.spec(54)
+    let mut sim_spec = s3.bucket.spec(54)
     sim_spec.faults = take faults
     sim_spec.plan = take plan
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let name = "p-00000000000000000007-00000000000000000001-0123456789abcdef"
     let raw = string.into_bytes(string.from("these are the complete pack bytes"))
     let sent = upload_pack_with_expired_completion(tasks, sim, name, raw)
@@ -277,8 +277,8 @@ fn bucket_test_m2_multipart_restart(c: Clock, tasks: Tasks) -> Result[(), Error]
     Ok(())
 }
 
-fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
-    Result[(), Error] waits {
+fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[
+    (), Error] waits {
     let clean = bucket_law_authority(sim, tasks, "spare.test", 1)?
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -293,7 +293,7 @@ fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.
         error: take problem, ..)| take problem
     bucket_law_commit(mut writer, 1)?
     let mut witness = bucket_law_client_with(sim, tasks, "spare.test", 3, true)?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
         mut workspace.witness, deadline))?
@@ -321,13 +321,13 @@ fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.
 @test
 fn bucket_test_m2_multipart_refused_cut(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut sim_spec = std.sim.bucket.spec(540)
+    let mut sim_spec = s3.bucket.spec(540)
     sim_spec.cut = Some(uncut)
     sim_spec.faults = take faults
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let outcome = object_cut_upload_budget_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -418,8 +418,8 @@ fn object_import_rows(read_handle: Reader, visible: Snapshot, table_handle: Tabl
     Ok(())
 }
 
-fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
-    Result[(), DeployError] waits {
+fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    DeployError] waits {
     let original = disk_test_directory(d)
     deploy_result(crash_install_init(original, c, r, tasks))?
     let log_options = disk_crash_options("install")
@@ -470,7 +470,7 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.buc
         fail("the import did not refuse the failed pack upload")
     }
     let mut witness = deploy_result(bucket_law_client_with(sim, tasks, "spare.test", 2, true))?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = deploy_result(failure_result_from_rep(history.history_buffers(65536)))?
     if let Error(Remote(NotFound)) = failure_result_from_rep(history.history_fetch(mut witness,
         "head", mut workspace.witness, deadline)) {} else {
@@ -531,13 +531,13 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.buc
 @test
 fn bucket_test_m2_standalone_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut sim_spec = std.sim.bucket.spec(1207)
+    let mut sim_spec = s3.bucket.spec(1207)
     sim_spec.cut = Some(uncut)
     sim_spec.faults = take faults
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let outcome = object_import_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -558,8 +558,8 @@ fn check_object_export(take job: ExportCopy, c: Clock, expected: Option[u64]) ->
     Ok((version(visible), image.stamp.end))
 }
 
-fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
-    Result[(), DeployError] waits {
+fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
+    DeployError] waits {
     let first = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 1))?
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -611,7 +611,7 @@ fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.buc
 @test
 fn bucket_test_m2_export_replay(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(611))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(611))
     let outcome = object_export_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -649,8 +649,8 @@ fn stage_object_preparation(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, at
     Ok(digest)
 }
 
-fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
-    sim: std.sim.bucket.Bucket) -> Result[(), DeployError] waits {
+fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) ->
+    Result[(), DeployError] waits {
     let original = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 1))?
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -667,7 +667,7 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
         fail("could not write rows at versions 2 and 3")
     }
     let mut witness = deploy_result(bucket_law_client_with(sim, tasks, "s3.test", 2, true))?
-    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = deploy_result(failure_result_from_rep(history.history_buffers(65536)))?
     let too_small = install_fixture_bytes(16, 1)
     let refused_digest = stage_object_preparation(mut writer, d, c, tasks, too_small, 1)?
@@ -737,13 +737,13 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks,
 @test
 fn bucket_test_m2_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(612))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(612))
     let outcome = object_prepared_install_law(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
 }
 
-fn object_pack_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result[(), Error] waits {
+fn object_pack_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut source = history.history_reader(take client, 0)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
@@ -792,7 +792,7 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Resul
     let kept = failure_result_from_rep(object_writer.history_retain(mark, history.register_head(
         held).checkpoint, 3, 2))?
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(source.client), "bucket")))?
+        history.object_history_config(s3.bucket_config(source.client), "bucket")))?
     let HistoryApplied(_) = failure_result_from_rep(history.history_publish_checkpoint(
         mut source.client, mut held, metadata, manifest_ref, kept, loc, None, None, mut workspace,
         source.deadline))? else {
@@ -812,13 +812,13 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Resul
 
 @test
 fn bucket_test_m2_pack_emission(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(992))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(992))
     let outcome = object_pack_law(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     outcome
 }
 
-fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(),
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut options = object_law_options(0)
@@ -910,15 +910,15 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Buc
 
 @test
 fn bucket_test_m2_binding(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(77))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(77))
     let outcome = object_binding_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
 }
 
-fn object_conflict_sim(tasks: Tasks, c: Clock, seed: u64, tape: Inline[std.sim.s3.Fault, 18]) ->
-    std.sim.bucket.Bucket waits {
-    let mut faults: List[std.sim.s3.Fault] = list.with_capacity(18)
+fn object_conflict_sim(tasks: Tasks, c: Clock, seed: u64, tape: Inline[s3.sim.Fault, 18]) ->
+    s3.bucket.Bucket waits {
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(18)
     let mut words: List[u64] = list.with_capacity(36)
     // world.pick maps word w to the high word of w * 18, so i * stride picks i.
     let stride = 18446744073709551615u64 / 18 + 1
@@ -931,20 +931,20 @@ fn object_conflict_sim(tasks: Tasks, c: Clock, seed: u64, tape: Inline[std.sim.s
     list.push(mut streams, take words)
     let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: seed, streams: take streams),
         0)
-    let mut spec = std.sim.bucket.spec(seed)
+    let mut spec = s3.bucket.spec(seed)
     spec.faults = take faults
     spec.plan = take plan
-    std.sim.bucket.start(tasks, c, take spec)
+    s3.bucket.start(tasks, c, take spec)
 }
 
-fn object_conflict_race(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[Bytes, Error] waits {
+fn object_conflict_race(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[Bytes, Error] waits {
     let mut first = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut second = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(first), "bucket")))?
+        history.object_history_config(s3.bucket_config(first), "bucket")))?
     let mut a_buf = failure_result_from_rep(history.history_buffers(1024))?
     let mut b_buf = failure_result_from_rep(history.history_buffers(1024))?
-    let due = std.object.deadline_after_ms(first, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(first, BUCKET_LAW_OP_MS)
     let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
         StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut a_buf,
         due, limits_to_rep(default_limits()), 0, None))?
@@ -981,12 +981,12 @@ fn object_conflict_single_advance(seq: u64, writes: u64) -> bool {
     seq == 3 && writes == 8
 }
 
-fn object_conflict_budget(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[Bytes, Error] waits {
+fn object_conflict_budget(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[Bytes, Error] waits {
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let metadata = failure_result_from_rep(history.history_config_bytes(
-        history.object_history_config(std.object.bucket_config(client), "bucket")))?
+        history.object_history_config(s3.bucket_config(client), "bucket")))?
     let mut scratch = failure_result_from_rep(history.history_buffers(1024))?
-    let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let genesis = failure_result_from_rep(history.history_publish_genesis(mut client,
         store_key_to_rep(StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1,
         metadata, mut scratch, due, limits_to_rep(default_limits()), 0, None))?
@@ -1028,10 +1028,10 @@ fn object_conflict_budget_held(attempts: u64, writes: u64) -> bool {
 
 fn bucket_m2_head_conflict_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 39)
-    let clean: std.sim.s3.Fault = Clean
-    let conflict: std.sim.s3.Fault = Conflict
-    let lost: std.sim.s3.Fault = ResetAfterBody
-    let slow: std.sim.s3.Fault = SlowDown
+    let clean: s3.sim.Fault = Clean
+    let conflict: s3.sim.Fault = Conflict
+    let lost: s3.sim.Fault = ResetAfterBody
+    let slow: s3.sim.Fault = SlowDown
     let race_tape =[clean, clean, clean, clean, clean, clean, clean, clean, clean, conflict, lost,
         clean, clean, clean, conflict, clean, clean, clean]
     let race = object_conflict_sim(tasks, c, seed, race_tape)
@@ -1079,10 +1079,10 @@ fn bucket_test_m2_head_conflict(c: Clock, tasks: Tasks, seed_grant: Env) -> Resu
 // payload). AUTHORITY's frame starts at 224, so its payload is [240, 240 + len). The
 // frames after it (ATTACH, and a claimed head's ORIGIN) are left out: ORIGIN names
 // each claim, so it changes when AUTHORITY must not.
-fn bucket_law_head_authority(s: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(u64, u64, Bytes),
+fn bucket_law_head_authority(s: s3.bucket.Bucket, tasks: Tasks) -> Result[(u64, u64, Bytes),
     Error] waits {
     let mut client = bucket_law_client(s, tasks, "spare.test", 17)?
-    let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, due))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
@@ -1104,9 +1104,9 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
     let seed = bucket_law_seed(e, 0)
     let after = seed % 12
     let apply = (seed / 12) % 2 == 0
-    let mut s_spec = std.sim.bucket.spec(seed)
+    let mut s_spec = s3.bucket.spec(seed)
     s_spec.cut = Some(bucket_law_wire_cut(after, apply))
-    let s = std.sim.bucket.start(tasks, c, take s_spec)
+    let s = s3.bucket.start(tasks, c, take s_spec)
     let writer = bucket_law_authority(s, tasks, "spare.test", 1)?
     let mut db = open_authority_funded(tasks, take writer, s.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
@@ -1157,11 +1157,11 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
 // refused at genesis, before any head exists.
 fn bucket_ignored_conditions_run(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(1)
     list.push(mut faults, IgnoreConditions)
-    let mut sim_spec = std.sim.bucket.spec(bucket_law_seed(seed_grant, 2111))
+    let mut sim_spec = s3.bucket.spec(bucket_law_seed(seed_grant, 2111))
     sim_spec.faults = take faults
-    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1)?
     let refused = match open_authority_funded(tasks, take authority, sim.time, r,
         bucket_law_options(true)) {

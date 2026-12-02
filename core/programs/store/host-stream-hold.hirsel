@@ -7,9 +7,9 @@ const HOLD_REGISTER_ROWS: u64 = (format.REG_LIMIT - format.REG_FIXED_BYTES) / fo
 // binding and 8 for a fault key. The grant syntax requires a literal.
 type AbandonScratch {
     prefix: String,
-    io: std.object.IsolatedRequest,
+    io: s3.IsolatedRequest,
     explicit_prefix: String,
-    explicit_io: std.object.IsolatedRequest,
+    explicit_io: s3.IsolatedRequest,
     sid: types.HostStreamIdRep,
     authority_kind: u8,
     read: Bytes,
@@ -18,7 +18,7 @@ type AbandonScratch {
 }
 
 pub opaque resource type HoldGuard grant bytes 19392 {
-    client: std.object.Client,
+    client: s3.Client,
     lane: StreamLane,
     buffers: TailBuffers,
     token: types.StoreKey,
@@ -26,7 +26,7 @@ pub opaque resource type HoldGuard grant bytes 19392 {
     cleanup: AbandonScratch,
     cleanup_ms: u64
 } drop(guard) {
-    let deadline = std.object.deadline_after_ms(guard.client, guard.cleanup_ms)
+    let deadline = s3.deadline_after_ms(guard.client, guard.cleanup_ms)
     let _ = abandon_prepared(mut guard.client, mut guard.cleanup.prefix, mut guard.cleanup.io,
         mut guard.cleanup.read, mut guard.cleanup.rows, guard.cleanup.sid,
         guard.cleanup.authority_kind, guard.token, deadline)
@@ -38,16 +38,15 @@ type AbandonResult = Abandoned | AbandonFailed(types.Failure)
 
 type Released = ReleaseSuperseded | ReleaseRefused
 
-fn hold_begin(take client: std.object.Client, take lane: StreamLane, take buffers: TailBuffers,
-    token: types.StoreKey, against: u64, cleanup_ms: u64) -> Result[HoldGuard, (std.object.Client,
+fn hold_begin(take client: s3.Client, take lane: StreamLane, take buffers: TailBuffers,
+    token: types.StoreKey, against: u64, cleanup_ms: u64) -> Result[HoldGuard, (s3.Client,
     StreamLane, TailBuffers, types.Failure)] {
     let scratch = manifest.disk_allocation(scoped fn() -> Result[AbandonScratch, types.Failure] {
-        Ok(AbandonScratch(prefix: string.from(lane.dir), io: std.object.isolated_request(client,
-            lane.dir, "reg"), explicit_prefix: string.from(lane.dir),
-            explicit_io: std.object.isolated_request(client, lane.dir, "reg"), sid: lane.sid,
-            authority_kind: lane.authority_kind, read: list.with_capacity(HOLD_REGISTER_ROOM),
-            body: list.with_capacity(HOLD_REGISTER_ROOM), rows: list.with_capacity(
-            HOLD_REGISTER_ROWS)))
+        Ok(AbandonScratch(prefix: string.from(lane.dir), io: s3.isolated_request(client, lane.dir,
+            "reg"), explicit_prefix: string.from(lane.dir), explicit_io: s3.isolated_request(client,
+            lane.dir, "reg"), sid: lane.sid, authority_kind: lane.authority_kind,
+            read: list.with_capacity(HOLD_REGISTER_ROOM), body: list.with_capacity(
+            HOLD_REGISTER_ROOM), rows: list.with_capacity(HOLD_REGISTER_ROWS)))
     })
     let cleanup = match take scratch {
         Ok(take reserved) => take reserved,
@@ -77,9 +76,9 @@ fn hold_issue(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, deadline:
     let token = guard.token
     let against = guard.against
     let row = format.RegRow(store, epoch, token, rev_hold: 0, abandoned: false)
-    let place = std.object.set_prefix(mut guard.client, string.new())
+    let place = s3.set_prefix(mut guard.client, string.new())
     let issue = stream_reg_write(mut guard.lane, mut guard.client, Hold(row, against), deadline)
-    let _ = std.object.set_prefix(mut guard.client, take place)
+    let _ = s3.set_prefix(mut guard.client, take place)
     match take issue {
         Ok(_) => hold_observed(guard, Undecided),
         Error(Full(Register(room))) => Refused(Full(Register(room))),
@@ -88,25 +87,24 @@ fn hold_issue(mut guard: HoldGuard, store: types.StoreKey, epoch: u64, deadline:
 }
 
 fn hold_reconcile(mut guard: HoldGuard, deadline: u64) -> HoldIssue waits {
-    let place = std.object.set_prefix(mut guard.client, string.new())
+    let place = s3.set_prefix(mut guard.client, string.new())
     let fetched = stream_reg_read(mut guard.lane, mut guard.client, deadline)
-    let _ = std.object.set_prefix(mut guard.client, take place)
+    let _ = s3.set_prefix(mut guard.client, take place)
     match take fetched {
         Ok(()) => hold_observed(guard, Undecided),
         Error(take failure) => Unknown(take failure),
     }
 }
 
-fn hold_release(take guard: HoldGuard, proof: Released) -> (std.object.Client, StreamLane,
-    TailBuffers) {
+fn hold_release(take guard: HoldGuard, proof: Released) -> (s3.Client, StreamLane, TailBuffers) {
     let HoldGuard(client: take client, lane: take lane, buffers: take buffers, ..) = take guard
     (take client, take lane, take buffers)
 }
 
-fn hold_abandon(take guard: HoldGuard) -> (std.object.Client, StreamLane, TailBuffers,
+fn hold_abandon(take guard: HoldGuard) -> (s3.Client, StreamLane, TailBuffers,
     AbandonResult) waits {
     let mut armed = take guard
-    let deadline = std.object.deadline_after_ms(armed.client, armed.cleanup_ms)
+    let deadline = s3.deadline_after_ms(armed.client, armed.cleanup_ms)
     let done = abandon_prepared(mut armed.client, mut armed.cleanup.explicit_prefix,
         mut armed.cleanup.explicit_io, mut armed.cleanup.body, mut armed.cleanup.rows,
         armed.cleanup.sid, armed.cleanup.authority_kind, armed.token, deadline)
@@ -114,30 +112,29 @@ fn hold_abandon(take guard: HoldGuard) -> (std.object.Client, StreamLane, TailBu
     (take client, take lane, take buffers, take done)
 }
 
-fn abandon_prepared(mut client: std.object.Client, mut prefix: String,
-    mut io: std.object.IsolatedRequest, mut raw: Bytes, mut rows: List[format.RegRow],
-    sid: types.HostStreamIdRep, authority_kind: u8, token: types.StoreKey, deadline: u64) ->
-    AbandonResult waits {
-    let place = std.object.set_prefix(mut client, replace(mut prefix, string.new()))
+fn abandon_prepared(mut client: s3.Client, mut prefix: String, mut io: s3.IsolatedRequest,
+    mut raw: Bytes, mut rows: List[format.RegRow], sid: types.HostStreamIdRep, authority_kind: u8,
+    token: types.StoreKey, deadline: u64) -> AbandonResult waits {
+    let place = s3.set_prefix(mut client, replace(mut prefix, string.new()))
     let outcome = abandon_register(mut client, mut io, mut raw, mut rows, sid, authority_kind,
         token, deadline)
-    prefix = std.object.set_prefix(mut client, take place)
+    prefix = s3.set_prefix(mut client, take place)
     match take outcome {
         Ok(()) => Abandoned,
         Error(take problem) => AbandonFailed(take problem),
     }
 }
 
-fn abandon_register(mut client: std.object.Client, mut io: std.object.IsolatedRequest,
-    mut raw: Bytes, mut rows: List[format.RegRow], sid: types.HostStreamIdRep, authority_kind: u8,
+fn abandon_register(mut client: s3.Client, mut io: s3.IsolatedRequest, mut raw: Bytes,
+    mut rows: List[format.RegRow], sid: types.HostStreamIdRep, authority_kind: u8,
     token: types.StoreKey, deadline: u64) -> Result[(), types.Failure] waits {
     for attempt in 0u64 .. STREAM_REG_ATTEMPTS {
-        if std.object.deadline_after_ms(client, 0) >= deadline {
+        if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }
         list.clear(mut raw)
-        let (take received, take read) = std.object.fetch_isolated(mut client, mut io, replace(
-            mut raw, list.new()), deadline)
+        let (take received, take read) = s3.fetch_isolated(mut client, mut io, replace(mut raw,
+            list.new()), deadline)
         raw = take read
         let meta = received ?=> |problem| Remote(problem)
         if meta.size != list.len(raw) || meta.etag.len == 0 {
@@ -159,8 +156,8 @@ fn abandon_register(mut client: std.object.Client, mut io: std.object.IsolatedRe
         let encoded = format.stream_register_encode(mut raw, reg, authority_kind)
         rows = replace(mut reg.rows, list.new())
         encoded?
-        let (take result, take body) = std.object.store_if_isolated(mut client, mut io, Match(
-            meta.etag), replace(mut raw, list.new()), deadline)
+        let (take result, take body) = s3.store_if_isolated(mut client, mut io, Match(meta.etag),
+            replace(mut raw, list.new()), deadline)
         raw = take body
         match take result {
             Ok(Applied(_)) => return Ok(()),
@@ -170,16 +167,16 @@ fn abandon_register(mut client: std.object.Client, mut io: std.object.IsolatedRe
             Error(take problem) => return Error(Remote(take problem)),
         }
         if attempt + 1 < STREAM_REG_ATTEMPTS {
-            std.object.pause_retry(mut client, attempt, deadline)
+            s3.pause_retry(mut client, attempt, deadline)
         }
     }
     Error(Undecided)
 }
 
-type Armed = Guarded(HoldGuard) | Unguarded(std.object.Client, StreamLane, TailBuffers)
+type Armed = Guarded(HoldGuard) | Unguarded(s3.Client, StreamLane, TailBuffers)
 
 type Disarmed {
-    client: std.object.Client,
+    client: s3.Client,
     lane: StreamLane,
     buffers: TailBuffers,
     hold: Option[(types.StoreKey, AbandonScratch, u64)]
@@ -189,8 +186,8 @@ type Handoff =
     Issued(Disarmed, history.IssuedRegisterHead)
     | NotIssued(Armed, history.PreparedRegisterHead, types.Failure)
 
-fn hold_handoff(take armed: Armed, tag: std.object.ETag,
-    take candidate: history.PreparedRegisterHead, deadline: u64) -> Handoff waits {
+fn hold_handoff(take armed: Armed, tag: s3.ETag, take candidate: history.PreparedRegisterHead,
+    deadline: u64) -> Handoff waits {
     match take armed {
         Guarded(take guard) => {
             let mut held = take guard
@@ -227,7 +224,7 @@ fn hold_conflict_abandon(mut disarmed: Disarmed) -> AbandonResult waits {
         return Abandoned
     }
     let mut cleanup = take scratch
-    let deadline = std.object.deadline_after_ms(disarmed.client, cleanup_ms)
+    let deadline = s3.deadline_after_ms(disarmed.client, cleanup_ms)
     abandon_prepared(mut disarmed.client, mut cleanup.prefix, mut cleanup.io, mut cleanup.read,
         mut cleanup.rows, cleanup.sid, cleanup.authority_kind, token, deadline)
 }
@@ -245,7 +242,7 @@ type ClaimPhase[T] =
     Init
     | Acquiring(HoldGuard)
     | Held(HoldGuard, u64)
-    | NoHold(std.object.Client, StreamLane, TailBuffers)
+    | NoHold(s3.Client, StreamLane, TailBuffers)
     | ReadyToBuild(Armed, Option[u64])
     | HIssued(Disarmed, history.IssuedRegisterHead, history.HistoryHead, Option[format.StreamRef],
         Bytes, pager.JournalReplay, T)
@@ -266,8 +263,7 @@ pub type ClaimStep[T] =
     | ClaimDone(history.HistoryRegister, pager.JournalReplay, T, Bytes)
 
 fn claim_pre_h_failure[T](mut machine: ClaimMachine[T], take armed: Armed,
-    take problem: types.Failure) -> (std.object.Client, StreamLane, TailBuffers, ClaimStep[
-    T]) waits {
+    take problem: types.Failure) -> (s3.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
     let (take client, take lane, take buffers, take abandon) = match take armed {
         Guarded(take guard) => {
             let (take transport, take reg, take scratch, take outcome) = hold_abandon(take guard)
@@ -280,8 +276,7 @@ fn claim_pre_h_failure[T](mut machine: ClaimMachine[T], take armed: Armed,
     (take client, take lane, take buffers, ClaimFailed(take problem))
 }
 
-fn claim_restart[T](take armed: Armed) -> (std.object.Client, StreamLane, TailBuffers, ClaimStep[
-    T]) waits {
+fn claim_restart[T](take armed: Armed) -> (s3.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
     match take armed {
         Guarded(take guard) => {
             let (take client, take lane, take buffers, _) = hold_abandon(take guard)
@@ -292,10 +287,10 @@ fn claim_restart[T](take armed: Armed) -> (std.object.Client, StreamLane, TailBu
     }
 }
 
-fn claim_acquire[T](mut machine: ClaimMachine[T], take client: std.object.Client,
-    take lane: StreamLane, take buffers: TailBuffers, token: types.StoreKey, store: types.StoreKey,
-    epoch: u64, inc: u64, cleanup_ms: u64, deadline: u64) -> Result[(), (std.object.Client,
-    StreamLane, TailBuffers, ClaimStep[T])] waits {
+fn claim_acquire[T](mut machine: ClaimMachine[T], take client: s3.Client, take lane: StreamLane,
+    take buffers: TailBuffers, token: types.StoreKey, store: types.StoreKey, epoch: u64, inc: u64,
+    cleanup_ms: u64, deadline: u64) -> Result[(), (s3.Client, StreamLane, TailBuffers, ClaimStep[
+    T])] waits {
     let guard = match hold_begin(take client, take lane, take buffers, token, inc, cleanup_ms) {
         Ok(take armed) => take armed,
         Error((take back_client, take back_lane, take back_buffers, take why)) => {
@@ -345,10 +340,10 @@ fn hold_resolve(mut guard: HoldGuard, take attempted: HoldIssue, deadline: u64) 
         other => return take other,
     }
     // Unbounded: retries until its deadline passes.
-    while std.object.deadline_after_ms(guard.client, 0) < deadline forever {
+    while s3.deadline_after_ms(guard.client, 0) < deadline forever {
         let observed = hold_reconcile(mut guard, deadline)
         if let Unknown(_) = observed {
-            std.object.pause_retry(mut guard.client, 0, deadline)
+            s3.pause_retry(mut guard.client, 0, deadline)
         } else {
             return take observed
         }
@@ -356,14 +351,13 @@ fn hold_resolve(mut guard: HoldGuard, take attempted: HoldIssue, deadline: u64) 
     Unknown(take why)
 }
 
-pub fn stream_claim_live[T](take client: std.object.Client, take side: ClaimStream,
-    store: types.StoreKey, epoch: u64, inc: u64, no_hold: bool, token: types.StoreKey,
-    cleanup_ms: u64, deadline: u64, take replay: pager.JournalReplay, mut link: SlotLink,
-    mut work: history.HistoryBuffers, build: scoped fn(mut std.object.Client, mut StreamLane,
-    mut TailBuffers, Option[u64], mut pager.JournalReplay, mut history.HistoryBuffers) -> Result[
-    Option[(std.object.ETag, history.HistoryHead, Option[format.StreamRef],
-    history.PreparedRegisterHead, Bytes, T)], types.Failure] waits) -> (std.object.Client,
-    ClaimStream, ClaimStep[T]) waits {
+pub fn stream_claim_live[T](take client: s3.Client, take side: ClaimStream, store: types.StoreKey,
+    epoch: u64, inc: u64, no_hold: bool, token: types.StoreKey, cleanup_ms: u64, deadline: u64,
+    take replay: pager.JournalReplay, mut link: SlotLink, mut work: history.HistoryBuffers,
+    build: scoped fn(mut s3.Client, mut StreamLane, mut TailBuffers, Option[u64],
+    mut pager.JournalReplay, mut history.HistoryBuffers) -> Result[Option[(s3.ETag,
+    history.HistoryHead, Option[format.StreamRef], history.PreparedRegisterHead, Bytes, T)],
+    types.Failure] waits) -> (s3.Client, ClaimStream, ClaimStep[T]) waits {
     let ClaimStream(lane: take lane, buffers: take buffers, granted) = take side
     let created: Result[ClaimMachine[T], (Capacity, ClaimPhase[T])] = ClaimMachine(phase: Init)
     let mut machine = match take created {
@@ -387,10 +381,10 @@ pub fn stream_claim_live[T](take client: std.object.Client, take side: ClaimStre
 
 fn claim_build_and_publish[T](mut machine: ClaimMachine[T], take replay: pager.JournalReplay,
     mut link: SlotLink, deadline: u64, mut work: history.HistoryBuffers, build: scoped fn(
-    mut std.object.Client, mut StreamLane, mut TailBuffers, Option[u64], mut pager.JournalReplay,
-    mut history.HistoryBuffers) -> Result[Option[(std.object.ETag, history.HistoryHead, Option[
+    mut s3.Client, mut StreamLane, mut TailBuffers, Option[u64], mut pager.JournalReplay,
+    mut history.HistoryBuffers) -> Result[Option[(s3.ETag, history.HistoryHead, Option[
     format.StreamRef], history.PreparedRegisterHead, Bytes, T)], types.Failure] waits) -> (
-    std.object.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
+    s3.Client, StreamLane, TailBuffers, ClaimStep[T]) waits {
     let next: ClaimPhase[T] = match replace(mut machine.phase, Init) {
         Held(take guard, rev_hold) => ReadyToBuild(Guarded(take guard), Some(rev_hold)),
         NoHold(take client, take lane, take buffers) => ReadyToBuild(Unguarded(take client,
@@ -468,7 +462,7 @@ fn claim_build_and_publish[T](mut machine: ClaimMachine[T], take replay: pager.J
 }
 
 fn claim_ambiguous[T](mut machine: ClaimMachine[T], take transport: Disarmed,
-    take problem: types.Failure) -> (std.object.Client, StreamLane, TailBuffers, ClaimStep[T]) {
+    take problem: types.Failure) -> (s3.Client, StreamLane, TailBuffers, ClaimStep[T]) {
     let token = match transport.hold {
         Some((token, _, _)) => Some(token),
         None => None,
@@ -478,9 +472,8 @@ fn claim_ambiguous[T](mut machine: ClaimMachine[T], take transport: Disarmed,
     (take client, take lane, take buffers, ClaimFailed(take problem))
 }
 
-fn claim_publish[T](mut client: std.object.Client, mut published: ClaimPublished[T],
-    mut link: SlotLink, deadline: u64, mut work: history.HistoryBuffers) -> Result[(),
-    types.Failure] waits {
+fn claim_publish[T](mut client: s3.Client, mut published: ClaimPublished[T], mut link: SlotLink,
+    deadline: u64, mut work: history.HistoryBuffers) -> Result[(), types.Failure] waits {
     if let Some(_) = published.live {
         slot_claim_frame(mut work.packet, published.head.pair.epoch, published.head.pair.holder)
         slot_send(link, work.packet, 0)?

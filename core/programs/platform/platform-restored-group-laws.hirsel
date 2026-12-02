@@ -10,13 +10,13 @@ fn restored_rows(mut schema: store.Declare) -> Result[store.Table[u64, u64], sto
     store.finish(mut schema, take rows)
 }
 
-fn restored_client(sim: std.sim.bucket.Bucket, tasks: Tasks, seed: u64) -> std.object.Client waits {
+fn restored_client(sim: s3.bucket.Bucket, tasks: Tasks, seed: u64) -> s3.Client waits {
     let mut client = recovery_bucket_wire_client(sim.endpoint, sim.time, tasks, seed)
-    let _ = std.object.set_prefix(mut client, "restored/")
+    let _ = s3.set_prefix(mut client, "restored/")
     take client
 }
 
-fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: s3.bucket.Bucket,
     desc: runner.Describe) -> store.Restored waits {
     let source = restore_law_dir(d)
     let captured = restore_law_dir(d)
@@ -106,7 +106,7 @@ fn restore_group_spec(restored: store.Restored) -> NewGroup {
 }
 
 fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
-    mut client: std.object.Client) -> store.ClaimAuth waits {
+    mut client: s3.Client) -> store.ClaimAuth waits {
     let spec = restore_group_spec(restored)
     let added = must(add_restored_bucket_group(mut fixture.h, spec, mut client, 30000, restored,
         desc), "restore registration")
@@ -134,10 +134,10 @@ fn start_restored(mut fixture: Rig, restored: store.Restored, desc: runner.Descr
     take auth
 }
 
-fn open_restored_claim(tasks: Tasks, rnd: Random, sim: std.sim.bucket.Bucket,
-    restored: store.Restored, auth: store.ClaimAuth) -> runner.PlaceClaim waits {
+fn open_restored_claim(tasks: Tasks, rnd: Random, sim: s3.bucket.Bucket, restored: store.Restored,
+    auth: store.ClaimAuth) -> runner.PlaceClaim waits {
     let client = restored_client(sim, tasks, 3358)
-    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut opts = store.writer_opening(Bucket(lanes), 2147483648u64, store.default_settings())
     opts.expect = Some(restored.child)
     opts.activation = Some(restored.point.activation)
@@ -165,7 +165,7 @@ fn open_restored_claim(tasks: Tasks, rnd: Random, sim: std.sim.bucket.Bucket,
 }
 
 fn cannot_enroll_with_parent(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
-    mut client: std.object.Client) waits {
+    mut client: s3.Client) waits {
     match add_restored_bucket_group(mut fixture.h, restore_group_spec(restored), mut client, 30000,
         restored, desc) {
         Error(Store(Conflict(_))) => (),
@@ -175,7 +175,7 @@ fn cannot_enroll_with_parent(mut fixture: Rig, restored: store.Restored, desc: r
 }
 
 fn finish_restored_parent(mut fixture: Rig, restored: store.Restored, desc: runner.Describe,
-    mut client: std.object.Client) waits {
+    mut client: s3.Client) waits {
     add(mut fixture, "source", "t")
     op_wake(mut fixture, "source")
     let serving = last(fixture, "source")
@@ -206,8 +206,8 @@ fn finish_restored_parent(mut fixture: Rig, restored: store.Restored, desc: runn
 @test
 fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(),
     ()] waits {
-    let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "restored/head", from: 1, count: 1,
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(mut holds, s3.sim.Hold(method: "PUT", key: "restored/head", from: 1, count: 1,
         until: At(0), then: ApplyLoseReply))
     let sim = recovery_bucket_with(tasks, c, 33471, take holds)
     let desc = describe_of(image())
@@ -272,7 +272,7 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     }
     let _ = take client
     unplug(mut duplicate)
-    let events = std.sim.bucket.finish(take sim)
+    let events = s3.bucket.finish(take sim)
     let mut applied_genesis = false
     let mut readback = false
     for req in events.requests {

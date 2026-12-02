@@ -7,10 +7,10 @@ fn bucket_restore_release(db: Db, selected: RestorePoint, verify: fn(Db) -> Resu
     Ok(point)
 }
 
-fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.object.Client,
-    work: Dir, c: Clock, r: Random, options: RestoreFunding, selected: RestorePoint,
-    attempt: Inline[u8, 16], exact_retry: bool, level_name: String, op_ms: u64, verify: fn(Db) ->
-    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
+fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: s3.Client, work: Dir,
+    c: Clock, r: Random, options: RestoreFunding, selected: RestorePoint, attempt: Inline[u8, 16],
+    exact_retry: bool, level_name: String, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease,
+    Error] waits) -> Result[Restored, DeployError] waits {
     let mut point = selected
     let requested = restore_origin_for(point, attempt)
     let stamp = restore_stage(tasks, mut source, work, point)?
@@ -33,41 +33,38 @@ fn restore_bucket_staged(tasks: Tasks, mut source: RestoreSource, mut dst: std.o
     deploy_result(restore_emit_bucket(mut dst, foundation, child, origin, RestoreRelease(
         activation: point.activation, binding: point.binding), level_name, r, op_ms))?
     // The head now carries the reservation's identity and provenance.
-    let due = std.object.deadline_after_ms(dst, op_ms)
-    let _ = std.object.erase(mut dst, RESTORE_RESERVATION, due)
+    let due = s3.deadline_after_ms(dst, op_ms)
+    let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
     Ok(Restored(child, point, attempt))
 }
 
-pub fn restore_to_bucket(tasks: Tasks, take input: RestoreSource,
-    mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
-    scratch: Dir, c: Clock, r: Random, request: Opening, target: RestoreTarget, attempt: Inline[u8,
-    16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored,
-    DeployError] waits {
+pub fn restore_to_bucket(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
+    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
+    request: Opening, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) ->
+    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
     restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
         c, r, SelectedOpening(clone(request)), target, attempt, op_ms, verify)
 }
 
-fn restore_to_bucket_funded(tasks: Tasks, take input: RestoreSource,
-    mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
-    scratch: Dir, c: Clock, r: Random, options: OpenPlan, target: RestoreTarget, attempt: Inline[u8,
-    16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored,
-    DeployError] waits {
+fn restore_to_bucket_funded(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
+    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
+    options: OpenPlan, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) ->
+    Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
     restore_to_bucket_selected(tasks, take input, mut destination, level_name, namespaces, scratch,
         c, r, FundedRestore(clone(options)), target, attempt, op_ms, verify)
 }
 
-fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource,
-    mut destination: std.object.Client, level_name: String, namespaces: RestoreNamespaces,
-    scratch: Dir, c: Clock, r: Random, options: RestoreFunding, target: RestoreTarget,
-    attempt: Inline[u8, 16], op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) ->
-    Result[Restored, DeployError] waits {
+fn restore_to_bucket_selected(tasks: Tasks, take input: RestoreSource, mut destination: s3.Client,
+    level_name: String, namespaces: RestoreNamespaces, scratch: Dir, c: Clock, r: Random,
+    options: RestoreFunding, target: RestoreTarget, attempt: Inline[u8, 16], op_ms: u64, verify: fn(
+    Db) -> Result[RestoreRelease, Error] waits) -> Result[Restored, DeployError] waits {
     let mut source = take input
-    deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
+    deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
     let resolution = bucket_restore_selection(mut source, target)?
     let RestorePresent(point) = take resolution else {
         return Error(ExportMismatch)
     }
-    let checking = std.object.deadline_after_ms(destination, op_ms)
+    let checking = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination,
         checking)))?
     let mut tmp = string.with_capacity(64)
@@ -94,20 +91,20 @@ fn bucket_restore_selection(mut source: RestoreSource, target: RestoreTarget) ->
     }
 }
 
-pub fn plan_bucket_restore(tasks: Tasks, mut source: RestoreSource,
-    mut destination: std.object.Client, namespaces: RestoreNamespaces, work: Dir, c: Clock,
-    request: Opening, target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease,
-    Error] waits) -> Result[RestoreResolution, DeployError] waits {
+pub fn plan_bucket_restore(tasks: Tasks, mut source: RestoreSource, mut destination: s3.Client,
+    namespaces: RestoreNamespaces, work: Dir, c: Clock, request: Opening, target: RestoreTarget,
+    op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) -> Result[RestoreResolution,
+    DeployError] waits {
     plan_bucket_restore_selected(tasks, mut source, mut destination, namespaces, work, c,
         SelectedOpening(clone(request)), target, op_ms, verify)
 }
 
-fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource,
-    mut destination: std.object.Client, namespaces: RestoreNamespaces, work: Dir, c: Clock,
-    options: RestoreFunding, target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[
-    RestoreRelease, Error] waits) -> Result[RestoreResolution, DeployError] waits {
-    deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
-    let due = std.object.deadline_after_ms(destination, op_ms)
+fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource, mut destination: s3.Client,
+    namespaces: RestoreNamespaces, work: Dir, c: Clock, options: RestoreFunding,
+    target: RestoreTarget, op_ms: u64, verify: fn(Db) -> Result[RestoreRelease, Error] waits) ->
+    Result[RestoreResolution, DeployError] waits {
+    deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
+    let due = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
     let _ = deploy_result(restore_check_keys(mut destination, map.new(), op_ms))?
     let resolution = bucket_restore_selection(mut source, target)?
@@ -120,7 +117,7 @@ fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource,
     Ok(RestorePresent(bucket_restore_release(recovered.db, point, verify)?))
 }
 
-pub fn published_bucket_restore(mut dst: std.object.Client, token: RestoreToken, branch_id: u32,
+pub fn published_bucket_restore(mut dst: s3.Client, token: RestoreToken, branch_id: u32,
     selected_version: u64, at: u64, attempt: Inline[u8, 16], op_ms: u64) -> Result[Option[StoreId],
     Error] waits {
     let expected = manifest.RestoreOrigin(parent: store_key_to_rep(token.parent),

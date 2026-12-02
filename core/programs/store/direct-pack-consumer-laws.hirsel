@@ -48,12 +48,12 @@ fn test_la13_direct_journal_consumers(d: Dir, c: Clock, r: Random, tasks: Tasks)
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 3469)
     let checked = direct_directory_law(d, c, r, tasks, sim)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
-    Result[(), Error] waits {
+fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) -> Result[
+    (), Error] waits {
     let src = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let mut db = open_funded(tasks, src, c, r, opts)?
@@ -78,7 +78,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.
     let (place, take wire) = direct_law_pack(owner, key, m.next_pack, m.next_stamp, 0, stored)?
     let pack = failure_result_from_rep(manifest.paged_pack_path(place.pack))?
     let mut sink = arch_law_sink_client(sim, tasks, 701, "direct/")?
-    let due = std.object.deadline_after_ms(sink, DF_OP_MS)
+    let due = s3.deadline_after_ms(sink, DF_OP_MS)
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
         mut sink, due))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
@@ -147,7 +147,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.
     if still != base_tag {
         fail("failed pack PUT changed archive-head")
     }
-    std.object.erase(mut sink, dst, due) ?=> Remote
+    s3.erase(mut sink, dst, due) ?=> Remote
     if catch_up(mut f, forever)?.version != v + 1 {
         fail("verified pack did not advance follower")
     }
@@ -166,7 +166,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.
     }
     let prefix_before_erase = expiry_push_namespace(mut sink, owner, base.incarnation)
     let _ = expiry_erase(mut sink, base.source_kind, floor, prior_packs, DF_OP_MS)?
-    let _ = std.object.set_prefix(mut sink, take prefix_before_erase)
+    let _ = s3.set_prefix(mut sink, take prefix_before_erase)
     if restore_archive_bytes(mut sink, dst, history.direct_history_ref(place), DF_OP_MS)? != wire {
         fail("delayed eraser damaged the newly archived journal pack")
     }
@@ -214,7 +214,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.
     if !map.contains(held, rel) {
         fail("expiry forgot an overwritten journal-only reference")
     }
-    std.object.erase(mut sink, dst, due) ?=> Remote
+    s3.erase(mut sink, dst, due) ?=> Remote
     if let Ok(_) = archive_expire(mut sink, id, ArchiveExpirySettings(keep_from: KeepFromBase(
         m.generation)), None, None, scratch, DF_OP_MS) {
         fail("expiry accepted damage to a promised pack")
@@ -273,12 +273,12 @@ fn test_la13_bucket_stamp_rebase(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 1) {
         let sim = df_complete_expired_sim(tasks, c, 3471)
         let checked = direct_bucket_law(d, sim, r, tasks)
-        let _ = std.sim.bucket.finish(take sim)
+        let _ = s3.bucket.finish(take sim)
         checked
     }, "direct pack fixture")
 }
 
-fn direct_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+fn direct_bucket_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", 402, true, 1)?
     let auth = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
@@ -331,8 +331,8 @@ fn direct_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks
     }
     let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
         place)))?
-    let due = std.object.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
-    let (take stored_pack, _) = std.object.store_if(mut writer.source.client, name, Absent, clone(
+    let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
+    let (take stored_pack, _) = s3.store_if(mut writer.source.client, name, Absent, clone(
         object.wire), due)
     let Applied(_) = (take stored_pack) ?=> Remote else {
         fail("pack already existed")
@@ -376,7 +376,7 @@ fn direct_law_advance(mut writer: ReplicationWriter, body: Bytes) -> Result[(), 
         head.pair.epoch, head.authority_kind, head.entry))?
     list.append(mut writer.buffers.packet, failure_result_from_rep(types.capacity(format.disk_seal(
         ctx, 112, 0x0011, 1, body)))?)
-    let due = std.object.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(writer.source.client, BUCKET_LAW_OP_MS)
     let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(
         mut writer.source.client, mut writer.register, writer.authority, mut writer.buffers,
         due))? else {
@@ -385,7 +385,7 @@ fn direct_law_advance(mut writer: ReplicationWriter, body: Bytes) -> Result[(), 
     Ok(())
 }
 
-fn direct_law_fetcher(take input: (std.sim.s3.Endpoint, Clock, Tasks, Receiver[
+fn direct_law_fetcher(take input: (s3.sim.Endpoint, Clock, Tasks, Receiver[
     history.ArchiveFetchReq])) -> Result[(), Error] waits {
     let (endpoint, time, tasks, take rx) = take input
     let mut client = df_client_host(endpoint, time, tasks, "spare.test", 406, "", 1)?
@@ -396,13 +396,13 @@ fn direct_law_fetcher(take input: (std.sim.s3.Endpoint, Clock, Tasks, Receiver[
     Ok(())
 }
 
-fn direct_bucket_archive_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
+fn direct_bucket_archive_law(d: Dir, sim: s3.bucket.Bucket, r: Random, tasks: Tasks,
     mut writer: ReplicationWriter, blobs: Blobs[u64], source: Sender[history.ArchiveFetchReq],
     ver: u64, wall: u64) -> Result[(), Error] waits {
     let start = history.register_head(writer.register)
     let (id, collection) = blobs_identity(blobs)
     let mut sink = arch_law_sink_client(sim, tasks, 407, "group-archive/")?
-    let due = std.object.deadline_after_ms(sink, BUCKET_LAW_OP_MS)
+    let due = s3.deadline_after_ms(sink, BUCKET_LAW_OP_MS)
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
         let advanced = failure_result_from_rep(history.archive_step_objects(r, channel.sender(
@@ -446,7 +446,7 @@ fn direct_bucket_archive_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     }
     let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
         place)))?
-    let (take packed_put, _) = std.object.store_if(mut writer.source.client, name, Absent, clone(
+    let (take packed_put, _) = s3.store_if(mut writer.source.client, name, Absent, clone(
         packed.wire), due)
     let Applied(_) = (take packed_put) ?=> Remote else {
         fail("duplicate pack")
@@ -497,8 +497,8 @@ fn direct_bucket_archive_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
         place.stamp + 1, start.pair.epoch, 3u8 - start.authority_kind, key, arc.new(clone(body))))?
     let foreign_name = failure_result_from_rep(history.history_read_key("p-",
         history.direct_history_ref(wrong)))?
-    let (take stored, _) = std.object.store_if(mut writer.source.client, foreign_name, Absent,
-        clone(other_pack.wire), due)
+    let (take stored, _) = s3.store_if(mut writer.source.client, foreign_name, Absent, clone(
+        other_pack.wire), due)
     let Applied(_) = (take stored) ?=> Remote else {
         fail("foreign authority fixture already existed")
     }
@@ -520,12 +520,11 @@ fn direct_bucket_archive_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
 fn test_la13_attached_direct(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 3472)
     let checked = direct_attached_law(sim, r, tasks)
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     checked
 }
 
-fn direct_attached_law(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
+fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let prefix = "direct-place/"
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 501, df_sid_a(), 2, 0,
         DF_OP_MS)?
@@ -573,9 +572,8 @@ fn direct_attached_law(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> R
         1)?
     let name = failure_result_from_rep(history.history_read_key("p-", history.direct_history_ref(
         place)))?
-    let due = std.object.deadline_after_ms(place_client, DF_OP_MS)
-    let (take added, _) = std.object.store_if(mut place_client, name, Absent, clone(packed.wire),
-        due)
+    let due = s3.deadline_after_ms(place_client, DF_OP_MS)
+    let (take added, _) = s3.store_if(mut place_client, name, Absent, clone(packed.wire), due)
     let Applied(_) = (take added) ?=> Remote else {
         fail("attached pack already existed")
     }
@@ -638,7 +636,7 @@ fn test_la13_backup_pack_window(d: Dir) -> Result[(), Error] waits {
 @test
 fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(346905))
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(346905))
     let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 551)?,
         sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let mut schema = declare(db, Migrate)?
@@ -701,6 +699,6 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, value, blob_law_widths(1, 1024,
         0))?
     close(take reopened)?
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     Ok(())
 }

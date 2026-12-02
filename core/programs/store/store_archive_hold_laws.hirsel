@@ -21,8 +21,8 @@ fn archive_hold_options(create: bool) -> OpenPlan {
     result.unwrap(bind_settings(Directory, 67108864u64, archive_hold_settings(create)))
 }
 
-fn archive_budget_writer(tasks: Tasks, directory: Dir, c: Clock, r: Random,
-    sim: std.sim.bucket.Bucket, limit: u64, seed: u64) -> Result[Db, Error] waits {
+fn archive_budget_writer(tasks: Tasks, directory: Dir, c: Clock, r: Random, sim: s3.bucket.Bucket,
+    limit: u64, seed: u64) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "la2-budget/")?
     let mut settings = archive_hold_settings(false)
     settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(42u64),
@@ -358,7 +358,7 @@ fn test_la2_directory_durable_hold_and_budget(d: Dir, c: Clock, r: Random, tasks
     }
     release_export(mut over_db, kept_att)
     close(take over_db)?
-    let _ = std.sim.bucket.finish(take sim)
+    let _ = s3.bucket.finish(take sim)
     let _ = archive_hold_check_all_present(copy_over, id)?
     let _ = (m_rec, exact_extra)
     Ok(())

@@ -91,11 +91,11 @@ fn budget_adopt_auth() -> store.ClaimAuth {
 
 fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: String, key: Secret,
     trace_sink: Telemetry) -> PlaceConfig[(), (), (), ()] {
-    let bucket = BucketBacking(net: n, place: std.object.Bucket(endpoint: string.from(endpoint),
+    let bucket = BucketBacking(net: n, place: s3.Bucket(endpoint: string.from(endpoint),
         aws_region: "us-east-1", bucket: "bucket", prefix: "", style: Path),
-        credentials: std.cred.from_secret("access", secret.share(key), ""),
-        lanes: std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        level: "bucket", op_ms: 30000u64, cache: None, claim_auth: Some(budget_adopt_auth()))
+        credentials: std.cred.from_secret("access", secret.share(key), ""), lanes: s3.LaneConfig(
+        requested_lanes: 1u64, lane_bytes: 1048576u64), level: "bucket", op_ms: 30000u64,
+        cache: None, claim_auth: Some(budget_adopt_auth()))
     let mut config = budget_config(bucket_backing(take bucket), c, r, tasks, n, trace_sink)
     config.sizes = {
         let mut supplied_store = store.default_settings()
@@ -206,10 +206,10 @@ fn exercise_bucket_budget(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink:
     }
 }
 
-fn budget_bucket_server(take input: (Listener, std.sim.s3.Loopback, Clock)) waits {
+fn budget_bucket_server(take input: (Listener, s3.sim.Loopback, Clock)) waits {
     let (take listener, take bucket, clock) = take input
     let mut serving = take listener
-    let _ = std.sim.s3.serve_loopback(mut serving, take bucket, clock)
+    let _ = s3.sim.serve_loopback(mut serving, take bucket, clock)
 }
 
 fn seed_budget_bucket(take config: PlaceConfig[(), (), (), ()]) -> Result[store.StoreId,
@@ -257,7 +257,7 @@ fn exercise_bucket_capture(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink
     string.push_u64(mut endpoint, int.widen(address.port))
     // The fixture only writes small activation records and uses a 64 KiB pack.
     // 512 KiB leaves room beside the exact child root for the loopback peer.
-    let server = task.spawn(tasks, bytes 524288u64, (take listener, std.sim.s3.Loopback(
+    let server = task.spawn(tasks, bytes 524288u64, (take listener, s3.sim.Loopback(
         bucket: "bucket", access_key: "access", aws_region: "us-east-1", root: secret.share(key),
         exists_status: 412u16, max_body: 65536u64), c), budget_bucket_server)
     let id = seed_budget_bucket(capture_budget_config(c, r, tasks, n, endpoint, key, trace_sink))?
@@ -456,8 +456,8 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
     result.unwrap(store.close(take parent))
     let BucketBacking(place: take place, credentials: take credentials, lanes: lanes, op_ms: op_ms,
         ..) = cold_budget_backing(c, r, tasks, n, endpoint, key, None, trace_sink)
-    let mut dst = result.unwrap(std.object.start(n, tasks, take place, take credentials, None,
-        System, c, r, lanes, std.clock.deadline_after_ms(host.mono_ns(c), op_ms)))
+    let mut dst = result.unwrap(s3.start(n, tasks, take place, take credentials, None, System, c, r,
+        lanes, std.clock.deadline_after_ms(host.mono_ns(c), op_ms)))
     let child = result.unwrap(store.restore_to_bucket(tasks, StampedBackup(backup), mut dst,
         "bucket", store.RestoreNamespaces(source_place: None, host_stream: None),
         triggers.law_directory(d), c, r, directory, Latest, store.restore_attempt(r), 30000u64,
@@ -506,7 +506,7 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(address.port))
-    let server = task.spawn(tasks, bytes 524288u64, (take listener, std.sim.s3.Loopback(
+    let server = task.spawn(tasks, bytes 524288u64, (take listener, s3.sim.Loopback(
         bucket: "bucket", access_key: "access", aws_region: "us-east-1", root: secret.share(key),
         exists_status: 412u16, max_body: 65536u64), c), budget_bucket_server)
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)

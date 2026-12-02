@@ -121,7 +121,7 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
     if list.len(misses) != 0 {
         if let PagerObjects(client, op_ms, mut cache, _) = input {
             let deadline = if demand.deadline == 0 {
-                std.object.opener_deadline_ms(client, op_ms)
+                s3.opener_deadline_ms(client, op_ms)
             } else {
                 demand.deadline
             }
@@ -153,7 +153,7 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
 
 // The batch's cached and stored files stay pinned until it ends, so making
 // room for a later window never evicts an earlier one (§13.2).
-fn fetch_bucket_batch(client: std.object.Opener, mut cache: Option[pager.PackCacheIndex],
+fn fetch_bucket_batch(client: s3.Opener, mut cache: Option[pager.PackCacheIndex],
     owner: types.StoreKey, next_stamp: u64, misses: List[pager.TieredBucketTarget],
     batch: pager.TieredBucketBatch, mut outcomes: List[Option[Result[Arc[format.TieredFrame],
     types.Failure]]]) -> Result[(), types.Failure] waits {

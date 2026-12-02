@@ -13,17 +13,15 @@ const RESTORE_PACK_IN_FLIGHT_BYTES: u64 = 262144
 
 const RESTORE_PACK_WORKER_BYTES: u64 = RESTORE_PACK_CHUNK + 16384
 
-fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file: HostFile,
-    parent: StoreId, pack: pages.HistoryRef, object_header: bool, op_ms: u64) -> Result[(),
-    Error] waits {
+fn restore_stream_unit(src: s3.Opener, lane: u64, key: String, mut file: HostFile, parent: StoreId,
+    pack: pages.HistoryRef, object_header: bool, op_ms: u64) -> Result[(), Error] waits {
     let mut pos = 0u64
     let mut digest = std.check.start()
     while pos < pack.len limit pack.len {
         let end = pos + order.min(RESTORE_PACK_CHUNK, pack.len - pos)
         let buffer = failure_result_from_rep(manifest.disk_read_buffer(end - pos))?
-        let fetched = std.object.read_range_joined(src, lane, std.object.GetRange(key: clone(key),
-            lo: pos, hi: end, buffer: take buffer, deadline: std.object.opener_deadline_ms(src,
-            op_ms)))
+        let fetched = s3.read_range_joined(src, lane, s3.GetRange(key: clone(key), lo: pos, hi: end,
+            buffer: take buffer, deadline: s3.opener_deadline_ms(src, op_ms)))
         let (meta, take raw) = restore_range_result(key, pos, end, take fetched)?
         if meta.size != pack.len {
             return Error(Lost)
@@ -47,13 +45,13 @@ fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file:
     Ok(())
 }
 
-fn restore_copy_pack(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+fn restore_copy_pack(mut src: s3.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
     ref: pages.HistoryRef, objects: bool, op_ms: u64) -> Result[(), Error] waits {
-    restore_copy_pack_read(std.object.opener(src), 0, dir, parent, inc, ref, objects, op_ms)
+    restore_copy_pack_read(s3.opener(src), 0, dir, parent, inc, ref, objects, op_ms)
 }
 
-fn restore_copy_pack_read(src: std.object.Opener, lane: u64, dir: Dir, parent: StoreId, inc: Inline[
-    u8, 16], ref: pages.HistoryRef, objects: bool, op_ms: u64) -> Result[(), Error] waits {
+fn restore_copy_pack_read(src: s3.Opener, lane: u64, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+    ref: pages.HistoryRef, objects: bool, op_ms: u64) -> Result[(), Error] waits {
     let key = if objects {
         restore_object_key(parent, inc, "p-", ref)?
     } else {
@@ -68,7 +66,7 @@ fn restore_copy_pack_read(src: std.object.Opener, lane: u64, dir: Dir, parent: S
 }
 
 type RestorePackCopy: send {
-    src: std.object.Opener,
+    src: s3.Opener,
     lane: u64,
     dir: Dir,
     parent: StoreId,
@@ -96,12 +94,11 @@ fn restore_pack_batch_count(packs: List[format.ArchivePackRefRep], start: u64, w
     limit
 }
 
-fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[
-    u8, 16], packs: List[format.ArchivePackRefRep], objects: bool, op_ms: u64) -> Result[(),
-    Error] waits {
+fn restore_copy_packs(tasks: Tasks, src: s3.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+    packs: List[format.ArchivePackRefRep], objects: bool, op_ms: u64) -> Result[(), Error] waits {
     // Each worker owns a file and at most one live range buffer until it
     // writes it. Reserve a full chunk per slot even for a short final range.
-    let width = order.min(std.object.range_lanes(src), order.min(RESTORE_PACK_WRITE_SLOTS,
+    let width = order.min(s3.range_lanes(src), order.min(RESTORE_PACK_WRITE_SLOTS,
         RESTORE_PACK_IN_FLIGHT_BYTES / RESTORE_PACK_CHUNK))
     let mut batch_start = 0u64
     while batch_start < list.len(packs) limit list.len(packs) {
@@ -109,7 +106,7 @@ fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: St
         let batch_count = restore_pack_batch_count(packs, batch_start, width)
         let mut active: List[Task[Result[(), Error]]] = list.with_capacity(batch_count)
         for lane in 0u64 .. batch_count {
-            let job = RestorePackCopy(src: std.object.share_opener(src), lane, dir, parent, inc,
+            let job = RestorePackCopy(src: s3.share_opener(src), lane, dir, parent, inc,
                 pack: packs[batch_start + lane], objects, op_ms)
             let worker = task.try_spawn(tasks, bytes RESTORE_PACK_WORKER_BYTES, take job,
                 restore_pack_copy_worker) ?=> |(room, _)| Full(Allocation(room))
@@ -137,13 +134,13 @@ fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: St
     Ok(())
 }
 
-fn restore_copy_log(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+fn restore_copy_log(mut src: s3.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
-    restore_copy_log_read(std.object.opener(src), dir, parent, inc, row, b, op_ms)
+    restore_copy_log_read(s3.opener(src), dir, parent, inc, row, b, op_ms)
 }
 
-fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
+fn restore_copy_log_read(src: s3.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
     let mut seq = row.first_unit
@@ -194,13 +191,13 @@ fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc:
     }
 }
 
-fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, point: RestorePoint,
+fn restore_copy_archive(tasks: Tasks, mut src: s3.Client, dir: Dir, point: RestorePoint,
     op_ms: u64) -> Result[ExportStamp, DeployError] waits {
     let parent = point.token.parent
     let id = store_key_to_rep(parent)
     let b = point.token.boundary
     let Some((take head, _)) = deploy_result(failure_result_from_rep(history.archive_head_fetch(
-        mut src, id, std.object.deadline_after_ms(src, op_ms))))? else {
+        mut src, id, s3.deadline_after_ms(src, op_ms))))? else {
         return Error(Store(Lost))
     }
     if head.binding_id != point.token.binding_id {
@@ -218,7 +215,7 @@ fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
         result_copy => return take result_copy,
     }
     let Some((take new_head, _)) = deploy_result(failure_result_from_rep(history.archive_head_fetch(
-        mut src, id, std.object.deadline_after_ms(src, op_ms))))? else {
+        mut src, id, s3.deadline_after_ms(src, op_ms))))? else {
         return Error(Store(Lost))
     }
     if new_head.binding_id != point.token.binding_id {
@@ -232,7 +229,7 @@ fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
     Error(Store(Lost))
 }
 
-fn restore_copy_covered(tasks: Tasks, mut src: std.object.Client, dir: Dir, point: RestorePoint,
+fn restore_copy_covered(tasks: Tasks, mut src: s3.Client, dir: Dir, point: RestorePoint,
     head: format.ArchiveHeadRep, op_ms: u64) -> Result[ExportStamp, DeployError] waits {
     let inc = head.incarnation
     let parent = point.token.parent
@@ -250,8 +247,8 @@ fn restore_copy_covered(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
                 if !row.pack_continuation {
                     found = Some(format.archive_base_summary(row))
                 }
-                deploy_result(restore_copy_packs(tasks, std.object.opener(src), dir, parent, inc,
-                    row.packs, objects, op_ms))?
+                deploy_result(restore_copy_packs(tasks, s3.opener(src), dir, parent, inc, row.packs,
+                    objects, op_ms))?
             }
         }
     }

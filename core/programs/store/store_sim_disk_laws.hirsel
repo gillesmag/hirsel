@@ -237,9 +237,9 @@ fn sim_bucket_and_disk_ports_refunded_on_end(tasks: Tasks, c: Clock) -> Result[(
     match (bound bytes 4194304 {
         let mut ips: List[Ip] = list.with_capacity(1)
         for i in 0u64 .. 8 {
-            let mut spec = std.sim.bucket.spec(200 + i)
+            let mut spec = s3.bucket.spec(200 + i)
             spec.server_bytes = 1048576
-            let sim = std.sim.bucket.start(tasks, c, take spec)
+            let sim = s3.bucket.start(tasks, c, take spec)
             let (d, disk_server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(
                 200 + i), 524288)
             list.clear(mut ips)
@@ -247,7 +247,7 @@ fn sim_bucket_and_disk_ports_refunded_on_end(tasks: Tasks, c: Clock) -> Result[(
                 sim.time, 1000)))
             failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
             let _ = sim_disk_unmount(take d, take disk_server)
-            let report = std.sim.bucket.finish(take sim)
+            let report = s3.bucket.finish(take sim)
             if resolved != 1 || report.writes != 0 {
                 fail("sim bucket/disk port refund probe returned an unexpected outcome")
             }

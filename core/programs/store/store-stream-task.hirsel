@@ -3,7 +3,7 @@
 // runs the writer cycle, answers each Place, handles stalls/settles/rules
 // (a)/(b)/(c)/(f) and runs the idle register and orphan-row head polls.
 type StreamServiceInput: send {
-    requests: std.object.Requests,
+    requests: s3.Requests,
     clock: Clock,
     plan: ServicePlan,
     dir: String,
@@ -19,7 +19,7 @@ type StreamServiceInput: send {
 }
 
 type StreamServiceEnd: send {
-    requests: std.object.Requests,
+    requests: s3.Requests,
     result: Result[(), types.Failure]
 }
 
@@ -102,7 +102,7 @@ type BatchEntry {
 
 type StreamService {
     lane: StreamLane,
-    client: std.object.Client,
+    client: s3.Client,
     clock: Clock,
     plan: ServicePlan,
     op_ms: u64,
@@ -132,7 +132,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     let StreamServiceInput(requests: take requests, clock, plan: take plan, dir: take dir,
         authority_kind, holder, op_ms, control: take control, rings: take rings,
         reports: take reports, ready: take ready, tasks, bell: take bell) = take input
-    let mut client = std.object.attach(take requests, None)
+    let mut client = s3.attach(take requests, None)
     let slot_count: u64 = int.widen(plan.limits.max_slots)
     let rows = 2 * slot_count
     let built = stream_lane(plan.sid, authority_kind, rows, holder)
@@ -144,13 +144,13 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         },
     }
     lane.dir = stream_key(dir, stream_dir(plan.sid))
-    let start_due = std.object.deadline_after_ms(client, op_ms)
+    let start_due = s3.deadline_after_ms(client, op_ms)
     let started = stream_elect(mut lane, mut client, false, start_due)
     let fenced_term = match take started {
         Ok(term) => term,
         Error(problem) => {
             let _ = channel.send(ready, Error(clone(problem)))
-            let (take returned, _) = std.object.split(take client)
+            let (take returned, _) = s3.split(take client)
             return StreamServiceEnd(requests: take returned, result: Error(clone(problem)))
         },
     }
@@ -160,9 +160,9 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     if let Some(term) = fenced_term {
         let old_inc = lane.inc - 1
         if let Error(problem) = stream_gc_rebuild(mut gc, mut prefixes, mut client, lane, old_inc,
-            term, now, std.object.deadline_after_ms(client, op_ms)) {
+            term, now, s3.deadline_after_ms(client, op_ms)) {
             let _ = channel.send(ready, Error(clone(problem)))
-            let (take returned, _) = std.object.split(take client)
+            let (take returned, _) = s3.split(take client)
             return StreamServiceEnd(requests: take returned, result: Error(clone(problem)))
         }
     }
@@ -181,7 +181,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         let _ = task.join(take t)
     }
     let StreamService(client: take back, ..) = take service
-    let (take returned, _) = std.object.split(take back)
+    let (take returned, _) = s3.split(take back)
     StreamServiceEnd(requests: take returned, result: take result)
 }
 
@@ -584,7 +584,7 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
     }
     let batch_inc = s.lane.inc
     let batch_seq = s.lane.seq
-    let deadline = std.object.deadline_after_ms(s.client, s.op_ms)
+    let deadline = s3.deadline_after_ms(s.client, s.op_ms)
     let mut outcome = stream_cycle(mut s.lane, mut s.client, slices, deadline)
     // Unbounded: retries a stream cycle until it is decided.
     loop forever {
@@ -595,10 +595,10 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
                     s.last_reg_ns)?
                 s.gc.batches_since_checkpoint += 1
                 stream_service_decided(mut s, decided)
-                stream_process_reg(mut s, std.object.deadline_after_ms(s.client, s.op_ms))?
+                stream_process_reg(mut s, s3.deadline_after_ms(s.client, s.op_ms))?
                 if !stream_is_latched(s.lane) && s.gc.batches_since_checkpoint >=
                     s.plan.limits.index_every {
-                    stream_gc_checkpoint(mut s, std.object.deadline_after_ms(s.client, s.op_ms))?
+                    stream_gc_checkpoint(mut s, s3.deadline_after_ms(s.client, s.op_ms))?
                 }
                 return Ok(())
             },
@@ -614,8 +614,8 @@ fn stream_service_batch(mut s: StreamService, take batch: List[BatchEntry]) -> R
         }
         host.sleep_until(s.clock, std.clock.deadline_after_ms(host.mono_ns(s.clock),
             s.plan.limits.idle_poll_ms))
-        outcome = stream_decide_pending(mut s.lane, mut s.client, std.object.deadline_after_ms(
-            s.client, s.op_ms))
+        outcome = stream_decide_pending(mut s.lane, mut s.client, s3.deadline_after_ms(s.client,
+            s.op_ms))
     }
 }
 

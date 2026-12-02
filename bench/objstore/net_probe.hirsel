@@ -1,11 +1,11 @@
 const BODY: u64 = 8388608
 
-fn transfer(mut client: std.object.Client, take buf: Bytes, put: bool) -> Bytes waits {
-    let until = std.object.deadline_after_ms(client, 10000)
+fn transfer(mut client: s3.Client, take buf: Bytes, put: bool) -> Bytes waits {
+    let until = s3.deadline_after_ms(client, 10000)
     let (received, data) = if put {
-        std.object.store(mut client, "object", take buf, until)
+        s3.store(mut client, "object", take buf, until)
     } else {
-        std.object.fetch(mut client, "object", take buf, until)
+        s3.fetch(mut client, "object", take buf, until)
     }
     let meta = result.unwrap(take received)
     if meta.size != BODY || list.len(data) != BODY {
@@ -32,14 +32,14 @@ fn profile(net: Net, time: Clock, tasks: Tasks, random: Random, input: Stdin, ou
     port: u16, count: u64, put: bool) waits {
     let mut url = string.from("http://localhost:")
     string.push_u64(mut url, int.widen(port))
-    let bucket = std.object.Bucket(endpoint: take url, aws_region: string.from("us-east-1"),
+    let bucket = s3.Bucket(endpoint: take url, aws_region: string.from("us-east-1"),
         bucket: string.from("bench"), prefix: string.new(), style: Path)
     let mut key: Bytes = list.with_capacity(32)
     list.fill(mut key, 32, 165u8)
     let secret_key = result.unwrap(secret.seal(take key, "kdf"))
     let credentials = std.cred.from_secret(string.from("bench"), take secret_key, string.new())
-    let mut client = result.unwrap(std.object.start(net, tasks, take bucket, take credentials, None,
-        System, time, random, std.object.LaneConfig(requested_lanes: 1, lane_bytes: 4194304),
+    let mut client = result.unwrap(s3.start(net, tasks, take bucket, take credentials, None, System,
+        time, random, s3.LaneConfig(requested_lanes: 1, lane_bytes: 4194304),
         clock.deadline_after_ms(host.mono_ns(time), 10000)))
     let mut buf: Bytes = list.with_capacity(BODY)
     if put {

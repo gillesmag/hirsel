@@ -125,8 +125,8 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
                     fail("Bucket writer owns a read opener")
                 }
                 disk_allocation(scoped fn() -> Result[pager.TieredPagerSource, Error] {
-                    Ok(bucket_pager(std.object.share_opener(opener), ms, object_writer.cache_grant(
-                        writer), state.preview))
+                    Ok(bucket_pager(s3.share_opener(opener), ms, object_writer.cache_grant(writer),
+                        state.preview))
                 })?
             },
         }

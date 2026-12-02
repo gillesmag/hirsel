@@ -1,31 +1,31 @@
 // STORE §12.2: the live client's transport. The store never asks which
 // company runs the endpoint; conditional writes are checked at genesis.
-pub fn history_check_endpoint(mut client: std.object.Client, deadline: u64) -> Result[(),
+pub fn history_check_endpoint(mut client: s3.Client, deadline: u64) -> Result[(),
     types.Failure] waits {
-    if std.object.simulated(client) {
+    if s3.simulated(client) {
         return Ok(())
     }
-    if std.object.proven(client) {
+    if s3.proven(client) {
         // The client refuses any answer without the loopback simulator's
         // proof for its credential, so one answered request proves it.
         let location = types.capacity(bound bytes 16 {
-            std.object.bucket_location(mut client, deadline)
+            s3.bucket_location(mut client, deadline)
         })?
         let Ok(_) = location else {
             return Error(Endpoint(Unproven))
         }
         return Ok(())
     }
-    if !std.object.endpoint_secure(client) {
+    if !s3.endpoint_secure(client) {
         return Error(Endpoint(Insecure))
     }
     Ok(())
 }
 
-pub fn history_check_namespace(capture: HistoryCapture, client: std.object.Client) -> Result[(),
+pub fn history_check_namespace(capture: HistoryCapture, client: s3.Client) -> Result[(),
     types.Failure] {
     manifest.disk_allocation(scoped fn() -> Result[(), types.Failure] {
-        let live_bytes = std.object.bucket_config(client)
+        let live_bytes = s3.bucket_config(client)
         if capture.config.place.bucket != live_bytes.bucket || capture.config.place.prefix !=
             live_bytes.prefix {
             return Error(Foreign)
@@ -34,12 +34,11 @@ pub fn history_check_namespace(capture: HistoryCapture, client: std.object.Clien
     })
 }
 
-pub fn history_probe_head(mut client: std.object.Client, cached_tag: std.object.ETag,
-    mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)],
-    types.Failure] waits {
+pub fn history_probe_head(mut client: s3.Client, cached_tag: s3.ETag, mut scratch: Bytes,
+    deadline: u64) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag,
-        replace(mut scratch, list.new()), deadline)
+    let (take outcome, take body) = s3.fetch_if_changed(mut client, "head", cached_tag, replace(
+        mut scratch, list.new()), deadline)
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),
@@ -56,12 +55,11 @@ pub fn history_probe_head(mut client: std.object.Client, cached_tag: std.object.
     }
 }
 
-pub fn history_probe_head_attach(mut client: std.object.Client, cached_tag: std.object.ETag,
-    mut scratch: Bytes, deadline: u64) -> Result[Option[(HistoryCapture, std.object.ETag)],
-    types.Failure] waits {
+pub fn history_probe_head_attach(mut client: s3.Client, cached_tag: s3.ETag, mut scratch: Bytes,
+    deadline: u64) -> Result[Option[(HistoryCapture, s3.ETag)], types.Failure] waits {
     list.clear(mut scratch)
-    let (take outcome, take body) = std.object.fetch_if_changed(mut client, "head", cached_tag,
-        replace(mut scratch, list.new()), deadline)
+    let (take outcome, take body) = s3.fetch_if_changed(mut client, "head", cached_tag, replace(
+        mut scratch, list.new()), deadline)
     scratch = take body
     match take outcome {
         Ok(None) => Ok(None),

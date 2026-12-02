@@ -3,7 +3,7 @@
 // exchanges. Every expected request is written here from the vendor's API reference, not
 // from the provider packages, and every reply is the documented response shape.
 // Route 53: API Reference 2013-04-01, ListResourceRecordSets, ChangeResourceRecordSets and
-// GetChange. Its Authorization values were computed apart from std.sigv4, with Python's
+// GetChange. Its Authorization values were computed apart from s3.sigv4 (hirsel.ai/s3), with Python's
 // hmac and hashlib over the AWS documentation's example key AKIDEXAMPLE at
 // 20150830T123600Z, following "Create a signed AWS API request".
 // Cloudflare: API v4, DNS Records for a Zone (list, create, delete), with the reference's

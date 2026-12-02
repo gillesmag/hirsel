@@ -179,8 +179,8 @@ fn dir_segment_exists(d: Dir, seq: u64) -> Result[bool, types.Failure] waits {
     journal.disk_exists(d, path)
 }
 
-fn dir_verify_sink_base_intact(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[u8,
-    16], cur: format.ArchiveCursorRep, deadline: u64) -> Result[(), types.Failure] waits {
+fn dir_verify_sink_base_intact(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    cur: format.ArchiveCursorRep, deadline: u64) -> Result[(), types.Failure] waits {
     let m_key = format.archive_key(store, inc, format.archive_log_manifest_rel(cur.gen, cur.digest))
     let mut m_raw = manifest.disk_read_buffer(cur.len)?
     match history_fetch(mut sink, m_key, mut m_raw, deadline) {
@@ -214,9 +214,9 @@ fn archive_incarnation(r: Random) -> Result[Inline[u8, 16], types.Failure] {
 // publishes nothing: every object is then stored in that head's directory,
 // and creators that race converge on one incarnation. A creator that loses
 // uses the head it finds and draws none.
-fn archive_create_head(r: Random, mut sink: std.object.Client, store: types.StoreKey,
-    source_kind: u8, binding_id: u64, holder_epoch: u64, deadline: u64) -> Result[(
-    format.ArchiveHeadRep, std.object.ETag), types.Failure] waits {
+fn archive_create_head(r: Random, mut sink: s3.Client, store: types.StoreKey, source_kind: u8,
+    binding_id: u64, holder_epoch: u64, deadline: u64) -> Result[(format.ArchiveHeadRep, s3.ETag),
+    types.Failure] waits {
     let candidate = format.ArchiveHeadRep(store, source_kind, binding_id, holder_epoch, rev: 1,
         open_gap: false, through: None, floor_base: None, index_tail: None, intervals: list.new(),
         incarnation: archive_incarnation(r)?, holds: list.new())
@@ -230,10 +230,10 @@ fn archive_create_head(r: Random, mut sink: std.object.Client, store: types.Stor
 // Uploads a log@1 base (`p-<seq>-<xxh3>`, `m-<gen>-<xxh3>`), checks A2
 // no-relisting against any prior advertised base, spills `index-` segment(s),
 // and CASes `archive-head`.
-fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64,
-    mut sink: std.object.Client, take existing: (format.ArchiveHeadRep, std.object.ETag),
-    m_raw: Bytes, m_rec: manifest.PageManifest, m_path: String, continuous: bool, deadline: u64,
-    take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult, types.Failure] waits {
+fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64, mut sink: s3.Client,
+    take existing: (format.ArchiveHeadRep, s3.ETag), m_raw: Bytes, m_rec: manifest.PageManifest,
+    m_path: String, continuous: bool, deadline: u64, take trace_in: List[ArchiveTraceEvent]) ->
+    Result[ArchiveStepResult, types.Failure] waits {
     let mut trace = take trace_in
     let (take prev_head, tag) = take existing
     let inc = prev_head.incarnation
@@ -302,7 +302,7 @@ fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64,
             first_base: format.archive_base_summary(base_row), through: cursor,
             closed_by_gap: false))?
     }
-    let pre: std.object.Precondition = Match(tag)
+    let pre: s3.Precondition = Match(tag)
     let prev_tail = prev_head.index_tail
     let rev = prev_head.rev + 1
     let floor_opt: Option[format.ArchiveBaseRowRep] = clone(prev_head.floor_base)
@@ -348,10 +348,9 @@ fn archive_publish_dir_base(d: Dir, store: types.StoreKey, binding_id: u64,
     }
 }
 
-fn archive_commit_gap(mut sink: std.object.Client, store: types.StoreKey, source_kind: u8,
-    binding_id: u64, holder_epoch: u64, prev_head: format.ArchiveHeadRep, tag: std.object.ETag,
-    deadline: u64, take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult,
-    types.Failure] waits {
+fn archive_commit_gap(mut sink: s3.Client, store: types.StoreKey, source_kind: u8, binding_id: u64,
+    holder_epoch: u64, prev_head: format.ArchiveHeadRep, tag: s3.ETag, deadline: u64,
+    take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult, types.Failure] waits {
     let mut trace = take trace_in
     match archive_check_promised_direct(mut sink, prev_head, deadline) {
         Error(Remote(NotFound)) => return Error(Lost),
@@ -403,12 +402,12 @@ pub fn kept_preview_holds(holds: List[format.PreviewHoldRep], now_ms: u64) -> Re
     Ok(take kept)
 }
 
-fn retire_preview_tick(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    tag: std.object.ETag, deadline: u64) -> Result[bool, types.Failure] waits {
+fn retire_preview_tick(mut sink: s3.Client, head: format.ArchiveHeadRep, tag: s3.ETag,
+    deadline: u64) -> Result[bool, types.Failure] waits {
     if list.len(head.holds) == 0 {
         return Ok(false)
     }
-    let kept = kept_preview_holds(head.holds, std.object.client_wall_ms(sink))?
+    let kept = kept_preview_holds(head.holds, s3.client_wall_ms(sink))?
     if list.len(kept) == list.len(head.holds) {
         return Ok(false)
     }
@@ -421,7 +420,7 @@ fn retire_preview_tick(mut sink: std.object.Client, head: format.ArchiveHeadRep,
 
 // Performs one bounded archive step for a Directory (`log@1`) store.
 pub fn archive_step_directory(r: Random, d: Dir, store: types.StoreKey, binding_id: u64,
-    allow_rebind: bool, mut sink: std.object.Client, deadline: u64) -> Result[ArchiveStepResult,
+    allow_rebind: bool, mut sink: s3.Client, deadline: u64) -> Result[ArchiveStepResult,
     types.Failure] waits {
     let trace: List[ArchiveTraceEvent] = list.new()
     let (take cur_raw, take cur_manifest, take cur_path) = read_dir_manifest_candidate(d, store,
@@ -640,7 +639,7 @@ fn opener_fetch_object(source: Sender[ArchiveFetchReq], key: String, reference: 
     Ok(take raw)
 }
 
-fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: std.object.Client,
+fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
     store: types.StoreKey, inc: Inline[u8, 16], mark_ref: pages.HistoryRef, file: String, depth: u8,
     raw: Bytes, mut packs_out: List[format.ArchivePackRefRep], deadline: u64) -> Result[(),
     types.Failure] waits {
@@ -681,7 +680,7 @@ fn opener_fetch_locator_deps(source: Sender[ArchiveFetchReq], mut sink: std.obje
 
 // Uploads a MARK checkpoint entry `mark_ref` and all its transitive dependencies
 // (`m-`, `l-`, `p-`, retained MARKs and their closures, then `e-`).
-fn opener_ship_mark_closure(source: Sender[ArchiveFetchReq], mut sink: std.object.Client,
+fn opener_ship_mark_closure(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
     store: types.StoreKey, inc: Inline[u8, 16], mark_ref: pages.HistoryRef, deadline: u64) ->
     Result[(manifest.PageManifest, List[format.ArchivePackRefRep]), types.Failure] waits {
     let e_rel = history_read_key("e-", mark_ref)?
@@ -791,8 +790,8 @@ fn entry_main_version_and_at(file: String, store: types.StoreKey, reference: pag
     Ok((false, main_ver, main_at))
 }
 
-fn verify_sink_object_entry_intact(mut sink: std.object.Client, store: types.StoreKey, inc: Inline[
-    u8, 16], cur: format.ArchiveCursorRep, deadline: u64) -> Result[(), types.Failure] waits {
+fn verify_sink_object_entry_intact(mut sink: s3.Client, store: types.StoreKey, inc: Inline[u8, 16],
+    cur: format.ArchiveCursorRep, deadline: u64) -> Result[(), types.Failure] waits {
     let r = pages.HistoryRef(seq: cur.ordinal, epoch: cur.sub, len: cur.len, digest: cur.digest)
     let e_key = format.archive_key(store, inc, history_read_key("e-", r)?)
     let mut raw = manifest.disk_read_buffer(cur.len)?
@@ -814,11 +813,10 @@ fn objects_check_holder_still_valid(source: Sender[ArchiveFetchReq], store: type
     Ok(capture.head)
 }
 
-fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: std.object.Client,
+fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: s3.Client,
     store: types.StoreKey, binding_id: u64, holder_epoch: u64, take existing: (
-    format.ArchiveHeadRep, std.object.ETag), mark_ref: pages.HistoryRef, continuous: bool,
-    deadline: u64, take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult,
-    types.Failure] waits {
+    format.ArchiveHeadRep, s3.ETag), mark_ref: pages.HistoryRef, continuous: bool, deadline: u64,
+    take trace_in: List[ArchiveTraceEvent]) -> Result[ArchiveStepResult, types.Failure] waits {
     let trace = take trace_in
     let (take prev_head, tag) = take existing
     let inc = prev_head.incarnation
@@ -855,7 +853,7 @@ fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: std.o
             first_base: format.archive_base_summary(base_row), through: cursor,
             closed_by_gap: false))?
     }
-    let pre: std.object.Precondition = Match(tag)
+    let pre: s3.Precondition = Match(tag)
     let prev_tail = prev_head.index_tail
     let rev = prev_head.rev + 1
     let floor_opt: Option[format.ArchiveBaseRowRep] = clone(prev_head.floor_base)
@@ -892,8 +890,8 @@ fn archive_publish_objects_base(source: Sender[ArchiveFetchReq], mut sink: std.o
 
 // Performs one bounded archive step for an `objects@1` (Bucket) store.
 pub fn archive_step_objects(r: Random, source: Sender[ArchiveFetchReq], store: types.StoreKey,
-    binding_id: u64, holder_epoch: u64, allow_rebind: bool, mut sink: std.object.Client,
-    deadline: u64) -> Result[ArchiveStepResult, types.Failure] waits {
+    binding_id: u64, holder_epoch: u64, allow_rebind: bool, mut sink: s3.Client, deadline: u64) ->
+    Result[ArchiveStepResult, types.Failure] waits {
     let trace: List[ArchiveTraceEvent] = list.new()
     let src_head = objects_check_holder_still_valid(source, store, holder_epoch, deadline)?
     let (take prev_head, tag) = match archive_head_fetch(mut sink, store, deadline)? {

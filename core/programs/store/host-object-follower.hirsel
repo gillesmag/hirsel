@@ -1,6 +1,6 @@
 pub type ObjectFollowHead: shareable + send {
     current: history.HistoryHead,
-    tag: std.object.ETag,
+    tag: s3.ETag,
     next_node: u64,
     tiered: pager.ReplayTieredAccount,
     limits: types.LimitsRep,
