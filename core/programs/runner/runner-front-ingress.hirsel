@@ -187,9 +187,10 @@ type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()
 // NetworkClient's flag is false for a socket of a provided Net, which no shared receive
 // takes (NET-20): its connection's reader feeds the framed session instead. An EdgeClient
 // is a connection the edge accepted on 443 and decrypted: its halves are TLS halves, which
-// no shared receive takes either.
+// no shared receive takes either. EdgeH2Client is an edge connection that negotiated h2.
 type FrontArrival: send = NetworkClient(Socket, Addr, bool) | LocalClient(std.wsock.Dial,
-    std.wsock.Config) | EdgeClient(ReadHalf, WriteHalf, Addr)
+    std.wsock.Config) | EdgeClient(ReadHalf, WriteHalf, Addr) | EdgeH2Client(ReadHalf, WriteHalf,
+    Addr)
 
 // A group with no listener (a class child) accepts nothing of its own: its connections
 // arrive through the directory's Place route as relayed legs.
@@ -201,7 +202,8 @@ type FrontEvent: send = AcceptedClient(FrontArrival, u64) | HandedClient(FrontAr
     | ToPlace(FrontIn) | ClientFinished(u64) | PlaceOutput(FrontOut) | PlaceDisconnected
     | WithdrawListener(Sender[Listener]) | ListenerReleased | Handed(u64, ReadHalf, Bytes)
     | RowBytes(u64, Bytes) | SharedReady | BeginRelay(u64, LegId, Sender[FrontEvent]) | RelayOpen(
-    RouteLeg) | RelayGone(LegId)
+    RouteLeg) | RelayGone(LegId) | H2LegOpen(H2RouteLeg) | H2LegAbort(LegId, u32, Sender[
+    H2FrontInbox]) | H2ConnectionFinished(u64)
 
 /// A supervisor keeps the command end for the lifetime of one attachment.
 pub opaque type FrontControl: send {
@@ -220,6 +222,17 @@ pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writ
     peer: Addr, accepted: u64) -> bool {
     match channel.try_send(control.events, HandedClient(EdgeClient(take reader, take writer, peer),
         accepted)) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+/// Hand the group an HTTP/2 connection the edge accepted and decrypted. False when the
+/// group is gone or its command queue is full; the connection then closes.
+pub fn hand_front_h2_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
+    peer: Addr, accepted: u64) -> bool {
+    match channel.try_send(control.events, HandedClient(EdgeH2Client(take reader, take writer,
+        peer), accepted)) {
         Ok(()) => true,
         Error(_) => false,
     }
@@ -540,11 +553,42 @@ fn write_front_client(take job: FrontWriteJob) waits {
     }
 }
 
+type ClientReadSink: send = Http1Read(Sender[ClientReadOrder]) | H2Read(u32, Sender[H2FrontInbox])
+
+type ClientWriteSink: send = Http1Write(Sender[ClientWriteOrder]) | H2Write(u32, Sender[
+    H2FrontInbox])
+
+fn send_read_order(sink: ClientReadSink, take order_in: ClientReadOrder) -> Result[(), ()] {
+    match sink {
+        Http1Read(tx) => match channel.try_send(tx, take order_in) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+        H2Read(stream, tx) => match channel.try_send(tx, H2ReadOrder(stream, take order_in)) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+    }
+}
+
+fn send_write_order(sink: ClientWriteSink, take order_in: ClientWriteOrder) -> Result[(), ()] {
+    match sink {
+        Http1Write(tx) => match channel.try_send(tx, take order_in) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+        H2Write(stream, tx) => match channel.try_send(tx, H2WriteOrder(stream, take order_in)) {
+            Ok(()) => Ok(()),
+            Error(_) => Error(()),
+        },
+    }
+}
+
 type FrontConnection {
     session: Option[u64],
     outstanding: u64,
-    orders: Sender[ClientReadOrder],
-    writes: Sender[ClientWriteOrder],
+    orders: ClientReadSink,
+    writes: ClientWriteSink,
     tasks: Option[(Task[()], Task[()])],
     // Set on the accepting loop while another loop serves this client's exchange.
     away: Option[(LegId, Sender[FrontEvent])],
@@ -633,6 +677,8 @@ type FrontGroup {
     events: Sender[FrontEvent],
     legs: Map[LegId, u64],
     routing: Option[FrontRouting],
+    h2_connections: Map[u64, Task[()]],
+    draining_work: Map[u64, (u32, Sender[H2FrontInbox])],
 }
 
 type DialReadJob: send {
@@ -707,6 +753,30 @@ fn front_dial_until_close(take job: DialReadJob) waits {
     }
 }
 
+fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writer: WriteHalf,
+    peer: Addr, accepted: u64) -> bool {
+    if map.len(group.h2_connections) >= group.cfg.sockets_max {
+        return true
+    }
+    if group.last_connection == 18446744073709551615u64 {
+        return false
+    }
+    group.last_connection += 1u64
+    let id = group.last_connection
+    let cap = order.min(group.cfg.sockets_max, H2_DEFAULT_STREAMS_MAX)
+    let h2_cfg = h2_front_defaults(cap)
+    let budget = order.max(group.limits.reader_bytes + group.limits.writer_bytes,
+        H2_MIN_DRIVER_BYTES)
+    let job = H2ConnectionJob(id, reader: take reader, writer: take writer, peer, accepted,
+        cfg: h2_cfg, group_events: channel.sender(group.events), routing: share_front_routing(
+        group.routing), clock: group.clock, tasks: group.tasks, stop: None)
+    if let Ok(take running) = task.try_spawn(group.tasks, bytes budget, take job,
+        serve_h2_front_connection) {
+        map.insert(mut group.h2_connections, id, take running)
+    }
+    true
+}
+
 fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepted: u64) ->
     bool waits {
     if group.last_connection == 18446744073709551615u64 {
@@ -763,6 +833,7 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             }
             (Local(take output), take reader_task)
         },
+        EdgeH2Client(..) => return true,
     }
     let job = FrontWriteJob(sink: take output, clock: group.clock, write_ms: group.cfg.write_ms,
         orders: take frames, events: channel.sender(group.events))
@@ -772,18 +843,28 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
         return true
     }
     map.insert(mut group.connections, id, FrontConnection(session: None, outstanding: 0u64,
-        orders: take orders, writes: take writes, tasks: Some((take reading, take writing)),
-        away: None, leg: None))
+        orders: Http1Read(take orders), writes: Http1Write(take writes), tasks: Some((take reading,
+        take writing)), away: None, leg: None))
     true
 }
 
 // The session this connection carried and the cause to report, unless the Place
 // has been told already.
 fn stop_front_client(mut group: FrontGroup, id: u64) -> Option[(u64, Option[FrontCause])] waits {
+    stop_front_client_notify(mut group, id, true)
+}
+
+fn stop_front_client_notify(mut group: FrontGroup, id: u64, notify_h2: bool) -> Option[(u64, Option[
+    FrontCause])] waits {
     let Some(take held) = map.remove(mut group.connections, id) else {
         return None
     }
-    let FrontConnection(session, tasks: take tasks, leg, ..) = take held
+    let FrontConnection(session, writes: take writes, tasks: take tasks, leg, ..) = take held
+    if notify_h2 {
+        if let H2Write(stream, tx) = take writes {
+            let _ = channel.try_send(tx, H2LegClosed(stream))
+        }
+    }
     let mut cause: Option[FrontCause] = Some(Lost)
     if let Some(s) = session {
         let _ = map.remove(mut group.sessions, s)
@@ -881,7 +962,7 @@ fn begin_front_exchange(mut group: FrontGroup, connection: u64, take opening: Fr
     group.last_session += 1u64
     let session = group.last_session
     client.session = Some(session)
-    let ready = channel.try_send(client.orders, Assigned(session))
+    let ready = send_read_order(client.orders, Assigned(session))
     map.insert(mut group.connections, connection, take client)
     map.insert(mut group.sessions, session, connection)
     if let Error(_) = ready {
@@ -921,7 +1002,7 @@ fn front_read_order(mut group: FrontGroup, session: u64, take order_in: ClientRe
         let Some(client) = map.get(group.connections, id) else {
             return false
         }
-        if let Ok(()) = channel.try_send(client.orders, take order_in) {
+        if let Ok(()) = send_read_order(client.orders, take order_in) {
             return true
         }
     }
@@ -991,7 +1072,7 @@ fn front_write_frames(mut group: FrontGroup, spans: List[(u64, u64)], data: Byte
                     return false
                 }
                 let part: Bytes = clone(list.slice(data, at, at + count))
-                channel.try_send(client.writes, WriteFrame(session, take part))
+                send_write_order(client.writes, WriteFrame(session, take part))
             }
             if let Error(_) = take queued {
                 if !finish_front_client(mut group, id, out) {
@@ -1023,7 +1104,7 @@ fn front_write_unit(mut group: FrontGroup, session: u64, auth_end: Option[u64], 
         let Some(client) = map.get(group.connections, id) else {
             return false
         }
-        channel.try_send(client.writes, WriteUnit(session, auth_end, take data))
+        send_write_order(client.writes, WriteUnit(session, auth_end, take data))
     }
     if let Error(_) = take queued {
         return finish_front_client(mut group, id, out)
@@ -1059,6 +1140,9 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         Bound(session, calls, byte_count) => front_bound(mut group, session, calls, byte_count,
             out),
         Reusable(session) => {
+            if let Some((stream, take inbox)) = map.remove(mut group.draining_work, session) {
+                let _ = channel.try_send(inbox, H2WorkDone(stream))
+            }
             if !front_read_order(mut group, session, ReuseClient, out) {
                 return false
             }
@@ -1072,6 +1156,9 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         Close(session, code) => {
             if session == 0u64 || session > group.last_session {
                 return false
+            }
+            if let Some((stream, take inbox)) = map.remove(mut group.draining_work, session) {
+                let _ = channel.try_send(inbox, H2WorkDone(stream))
             }
             front_place_close(mut group, session, code, out)
         },
@@ -1241,7 +1328,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         scratch_left: limits.scratch, spans: list.new(), batch: list.new(), closing: deque.new(),
         slow: deque.new(), last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits,
         index: arc.new(take index), clock, tasks, events: take to, legs: map.new(),
-        routing: take routing)
+        routing: take routing, h2_connections: map.new(), draining_work: map.new())
     let mut pending = false
     let mut parked = false
     let mut withdrawn = false
@@ -1305,12 +1392,16 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
                 start_front_client(mut group, take arrival, accepted)
             },
             // A handed connection takes no accept permit, so it is held to the socket
-            // limit here; one over the limit is closed.
-            HandedClient(take arrival, accepted) => if map.len(group.connections) >=
-                group.cfg.sockets_max {
-                true
-            } else {
-                start_front_client(mut group, take arrival, accepted)
+            // limit here; one over the limit is closed. An H2 connection checks its own
+            // cap inside start_front_h2_client so it does not consume a Place slot while idle.
+            HandedClient(take arrival, accepted) => match take arrival {
+                EdgeH2Client(take reader, take writer, peer) => start_front_h2_client(mut group,
+                    take reader, take writer, peer, accepted),
+                take other => if map.len(group.connections) >= group.cfg.sockets_max {
+                    true
+                } else {
+                    start_front_client(mut group, take other, accepted)
+                },
             },
             BeginExchange(id, take head) => begin_front_exchange(mut group, id, take head, out),
             BeginRelay(id, leg, take port) => begin_front_relay(mut group, id, leg, take port),
@@ -1318,6 +1409,15 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             RelayGone(leg) => match front_leg_connection(group, leg) {
                 Some(id) => finish_front_client(mut group, id, out),
                 None => true,
+            },
+            H2LegOpen(take leg) => admit_front_h2_leg(mut group, take leg, out),
+            H2LegAbort(leg, h2_stream, take h2_inbox) => abort_front_h2_leg(mut group, leg,
+                h2_stream, take h2_inbox, out),
+            H2ConnectionFinished(id) => {
+                if let Some(take ended) = map.remove(mut group.h2_connections, id) {
+                    let _ = task.join(take ended)
+                }
+                true
             },
             ReadPart(s, take data) => forward_front_part(mut group, s, take data, out),
             ToPlace(take message) => front_send(mut group, out, take message),
@@ -1394,6 +1494,24 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             map.insert(mut group.connections, id, take client)
         }
         let _ = stop_front_client(mut group, id)
+    }
+    let mut h2_ids: List[u64] = list.with_capacity(map.len(group.h2_connections))
+    for (id, _) in group.h2_connections {
+        list.push(mut h2_ids, id)
+    }
+    for id in h2_ids {
+        if let Some(take running) = map.remove(mut group.h2_connections, id) {
+            let _ = task.cancel_join(take running)
+        }
+    }
+    let mut draining_ids: List[u64] = list.with_capacity(map.len(group.draining_work))
+    for (s, _) in group.draining_work {
+        list.push(mut draining_ids, s)
+    }
+    for s in draining_ids {
+        if let Some((h2_stream, take h2_inbox)) = map.remove(mut group.draining_work, s) {
+            let _ = channel.try_send(h2_inbox, H2WorkDone(h2_stream))
+        }
     }
     // Close this inbox before telling other loops that their clients are gone, so two
     // loops that end together cannot wait on each other.

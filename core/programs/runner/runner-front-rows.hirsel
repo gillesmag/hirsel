@@ -20,7 +20,7 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
         return Some(false)
     }
     let queued = match map.get(group.connections, row.connection) {
-        Some(client) => match channel.try_send(client.writes, CloseFrame(front_close_frame(sent),
+        Some(client) => match send_write_order(client.writes, CloseFrame(front_close_frame(sent),
             last)) {
             Ok(()) => true,
             Error(_) => false,
@@ -58,7 +58,7 @@ fn front_echoing(mut group: FrontGroup, session: u64, mut row: FrontRow, code: u
 // The writer ends once what is queued is written.
 fn front_drain(group: FrontGroup, connection: u64) -> bool {
     match map.get(group.connections, connection) {
-        Some(client) => match channel.try_send(client.writes, Drain) {
+        Some(client) => match send_write_order(client.writes, Drain) {
             Ok(()) => true,
             Error(_) => false,
         },

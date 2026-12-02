@@ -152,8 +152,8 @@ type Arrivals: send {
 fn answer_arrivals(take job: Arrivals) waits {
     let Arrivals(arrivals: take arrivals) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(key: _, reader: take r, writer: take w, peer, accepted: _) =
-            take arrival
+        let runner.EdgeArrival(key: _, protocol: _, reader: take r, writer: take w, peer,
+            accepted: _) = take arrival
         let mut reader = take r
         let mut writer = take w
         let mut head: Bytes = list.with_capacity(std.http1.HEAD_MAX)

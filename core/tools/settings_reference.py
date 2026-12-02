@@ -56,10 +56,19 @@ def declaration(path):
     return (ROOT / path).read_text()
 
 
+def _tracked_source(file_path):
+    rel = Path(file_path).relative_to(ROOT).as_posix()
+    prefix = ".buck2/vendor-sources/"
+    if rel.startswith(prefix):
+        digest = rel[len(prefix):].split("/", 1)[0]
+        return f"core/vendor/{digest[:2]}/{digest[2:]}"
+    return rel
+
+
 def operator_inputs():
     """Every repository path docs/operator-settings.md is generated from, itself included."""
     probe = inputs(ROOT, package="runner")
-    compiled = (Path(source["file"]).relative_to(ROOT).as_posix()
+    compiled = (_tracked_source(source["file"])
                 for package in probe["packages"] for source in package["sources"])
     return sorted({"core/tools/settings_reference.py", "core/tools/std_native.py", "core/tools/store_tests.py",
                    "docs/operator-settings.md", *DECLARATIONS, *compiled})

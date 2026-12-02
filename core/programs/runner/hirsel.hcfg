@@ -74,6 +74,7 @@ pkg_v1.Package(
         ("runner-front-supervised.hirsel", "runner"),
         ("runner-secret-rights.hirsel", "runner"),
         ("runner-front-edge.hirsel", "runner"),
+        ("runner-front-h2.hirsel", "runner"),
         ("runner-http-relay.hirsel", "runner"),
         ("runner-http-binding.hirsel", "runner"),
         ("runner-keyed-binding.hirsel", "runner"),
@@ -125,6 +126,18 @@ pkg_v1.Package(
         ("grant_mint_model.hirsel", "grant_mint_model"),
     ],
     dependencies: [
+        ("h2", Published(
+            package: "hirsel.ai/h2",
+            major: 4,
+            root: "sha256:772f72fa2fb9c80e6dea2acdb59f9bed5e5765fd1efa31883c6e480c307a82f2",
+            locator: Git(
+                url: "https://github.com/hirsel-lang/h2",
+                rev: "04c78267da1acb87126fc233e7b448e0a26459af",
+                reference: None,
+                dir: None,
+            ),
+            authority: [Net, Clock, Tasks, Secret],
+        )),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
     ],
@@ -226,6 +239,7 @@ pkg_v1.Package(
             ("runner-sim-release-law.hirsel", "runner"),
             ("runner_owner_laws.hirsel", "runner"),
             ("runner-front-route-law.hirsel", "runner"),
+            ("runner-front-h2-law.hirsel", "runner"),
             ("runner_spoke_laws.hirsel", "runner"),
             ("runner_placing_laws.hirsel", "runner"),
             ("runner_room_client_law.hirsel", "runner"),
@@ -347,6 +361,7 @@ pkg_v1.Package(
             ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_reader_prefix", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_bounded_stale_holds", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/front_h2_edge_matches_http1_for_asset_call_and_error", TestRun(root_limit: Some(1342177280))),
         ],
         refusals: Some([
             "refusals/ctx-escape.hirsel",

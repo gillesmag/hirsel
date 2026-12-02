@@ -586,9 +586,6 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
                 let _ = replace(mut row.writing, None)
             }
             if row.read_closed && row.write_closed {
-                if row.disconnected {
-                    return true
-                }
                 return front_close(output, id)
             }
             // The Front reads a client only to its request's end, so no later byte can

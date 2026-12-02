@@ -818,8 +818,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     let session = group.last_session
     let ready = channel.try_send(orders, Assigned(session))
     map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
-        outstanding: 0u64, orders: take orders, writes: take writes, tasks: None, away: None,
-        leg: Some(id)))
+        outstanding: 0u64, orders: Http1Read(take orders), writes: Http1Write(take writes),
+        tasks: None, away: None, leg: Some(id)))
     map.insert(mut group.sessions, session, connection)
     map.insert(mut group.legs, id, connection)
     if let Error(_) = ready {
@@ -827,6 +827,61 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
         uri: take uri, route_key, accepted), session))
+}
+
+// Admit one HTTP/2 stream leg into this group's Front loop. Refusal reports H2LegClosed
+// immediately so the H2 connection can reply 503 and release its A4 work slot.
+fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[FrontIn]) ->
+    bool waits {
+    let H2RouteLeg(id, stream, opening: take opening, inbox: take inbox) = take leg
+    if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
+        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
+        front_leg_connection(group, id)) {
+        let _ = channel.try_send(inbox, H2LegClosed(stream))
+        return true
+    }
+    let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
+        let _ = channel.try_send(inbox, H2LegClosed(stream))
+        return true
+    }
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, ..) = take opening
+    group.last_connection += 1u64
+    let connection = group.last_connection
+    group.last_session += 1u64
+    let session = group.last_session
+    let ready = channel.try_send(inbox, H2ReadOrder(stream, Assigned(session)))
+    map.insert(mut group.connections, connection, FrontConnection(session: Some(session),
+        outstanding: 0u64, orders: H2Read(stream, channel.sender(inbox)), writes: H2Write(stream,
+        take inbox), tasks: None, away: None, leg: Some(id)))
+    map.insert(mut group.sessions, session, connection)
+    map.insert(mut group.legs, id, connection)
+    if let Error(_) = ready {
+        return finish_front_client(mut group, connection, out)
+    }
+    send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
+        uri: take uri, route_key, accepted), session))
+}
+
+// Abort an active HTTP/2 stream leg (client RST_STREAM or server StreamError): tell the
+// Place `Closed(session, Lost)` and hold `inbox` in `draining_work` until the Place
+// releases the session's virtual socket (`Close` or `Reusable`), so A4 credit returns only
+// when handler work actually ends.
+fn abort_front_h2_leg(mut group: FrontGroup, leg: LegId, stream: u32, take inbox: Sender[
+    H2FrontInbox], out: Sender[FrontIn]) -> bool waits {
+    let Some(id) = front_leg_connection(group, leg) else {
+        let _ = channel.try_send(inbox, H2WorkDone(stream))
+        return true
+    }
+    match stop_front_client_notify(mut group, id, false) {
+        Some((session, Some(take cause))) => {
+            map.insert(mut group.draining_work, session, (stream, take inbox))
+            front_send(mut group, out, Closed(session, take cause))
+        },
+        _ => {
+            let _ = channel.try_send(inbox, H2WorkDone(stream))
+            true
+        },
+    }
 }
 
 fn front_leg_session(group: FrontGroup, session: u64) -> bool {
@@ -852,7 +907,7 @@ fn switch_front_leg(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -
         if none(client.leg) {
             return true
         }
-        if let Ok(()) = channel.try_send(client.writes, LegSwitched) {
+        if let Ok(()) = send_write_order(client.writes, LegSwitched) {
             return true
         }
     }
@@ -869,7 +924,7 @@ fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
         if none(client.leg) {
             return false
         }
-        let _ = channel.try_send(client.writes, LegDone)
+        let _ = send_write_order(client.writes, LegDone)
     }
     if let Some(take held) = map.remove(mut group.connections, id) {
         let FrontConnection(session, leg, ..) = take held

@@ -104,6 +104,13 @@ source = "member:fleet"
 edges = ["fleet_kernel@1", "hirsel.ai/compute@1", "lease_directory@1", "platform@1", "quic@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "hirsel.ai/h2@4"
+version = "4.0.1"
+root = "sha256:772f72fa2fb9c80e6dea2acdb59f9bed5e5765fd1efa31883c6e480c307a82f2"
+source = "git:https://github.com/hirsel-lang/h2#04c78267da1acb87126fc233e7b448e0a26459af"
+edges = ["std@1"]
+
+[[package]]
 id = "hirsel.ai/markdown@1"
 version = "1.0.0"
 root = "sha256:f87fc46ee2b32360e9c8359bfd5884614cf8b823bf4fe27126e59bb811e43b33"
@@ -319,7 +326,7 @@ edges = ["media_bits@1", "rtp@1", "std@1"]
 id = "runner@1"
 version = "1.0.0"
 source = "member:runner"
-edges = ["std@1", "store@1"]
+edges = ["hirsel.ai/h2@4", "std@1", "store@1"]
 
 [[package]]
 id = "search@1"

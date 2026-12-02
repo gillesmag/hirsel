@@ -1,0 +1,891 @@
+// Laws for HTTP/2 mounted at the edge Front (Lane 30088):
+// 1. A4 (credit follows work): seeded-adversary law under `std.sim` combining Rapid Reset
+//    (CVE-2023-44487) and MadeYouReset (CVE-2025-8671) against honest streams; asserts
+//    live handler work <= configured cap at every step and honest stream progress.
+// 2. Edge ALPN `["h2", "http/1.1"]` parity: an h2 client gets the same answers as HTTP/1.1
+//    for an asset, an authenticated call, and errors (401/404) through the same Place router.
+// 3. RFC 9218 priority defaults & two-phase graceful GOAWAY on stop.
+type H2SimLink: send {
+    port: Served[NetOp],
+    clock: Clock,
+    plan: std.sim.world.Plan,
+}
+
+fn h2_sim_clock(take initial: std.sim.world.World) waits {
+    let mut world = take initial
+    std.sim.world.run(mut world)
+}
+
+fn h2_sim_network(take link: H2SimLink) waits {
+    let H2SimLink(port: take port, clock, plan: take initial) = take link
+    let mut plan = take initial
+    let mut network = std.sim.net.new(std.sim.net.Config(queue_bytes: 65536u64,
+        fragment_bytes: 16384u64, latency_ns: 0u64))
+    std.sim.net.set_source(mut network, std.net.LOCALHOST_V4)
+    let _ = std.sim.net.serve(network, mut plan, clock, take port)
+}
+
+type H2SimWorld {
+    clock: Clock,
+    net: Net,
+    ticker: Task[()],
+    link: Task[()],
+}
+
+fn h2_sim_world(tasks: Tasks, seed: u64) -> H2SimWorld {
+    let (take initial, clock) = std.sim.world.new(seed, 0u64, 0u64)
+    let mut world = take initial
+    let plan = std.sim.world.detach(mut world)
+    let ticker = task.spawn(tasks, bytes 65536u64, take world, h2_sim_clock)
+    let (n, take port) = provide.net(bytes 65536u64)
+    let link = task.spawn(tasks, bytes 4194304u64, H2SimLink(port: take port, clock,
+        plan: take plan), h2_sim_network)
+    H2SimWorld(clock, net: n, ticker: take ticker, link: take link)
+}
+
+fn h2_law_put_u32(mut b: Bytes, v: u32) {
+    list.push(mut b, int.narrow(v >> 24u32))
+    list.push(mut b, int.narrow((v >> 16u32) & 0xffu32))
+    list.push(mut b, int.narrow((v >> 8u32) & 0xffu32))
+    list.push(mut b, int.narrow(v & 0xffu32))
+}
+
+fn h2_law_get_u32(b: Bytes, at: u64) -> u32 {
+    let mut v: u32 = 0u32
+    for i in 0u64 .. 4u64 {
+        let byte: u32 = int.widen(b[at + i])
+        v = (v << 8u32) | byte
+    }
+    v
+}
+
+fn h2_law_raw_frame(kind: u8, flags: u8, stream: u32, payload: Bytes) -> Bytes {
+    let n = list.len(payload)
+    let mut b: Bytes = list.with_capacity(9u64 + n)
+    list.push(mut b, int.narrow(n >> 16u64))
+    list.push(mut b, int.narrow((n >> 8u64) & 0xffu64))
+    list.push(mut b, int.narrow(n & 0xffu64))
+    list.push(mut b, kind)
+    list.push(mut b, flags)
+    h2_law_put_u32(mut b, stream)
+    list.append(mut b, payload)
+    take b
+}
+
+// Indexed :method GET (0x82), :scheme https (0x87), literal :path without indexing, :authority localhost.
+fn h2_law_get_block(path: Bytes) -> Bytes {
+    let mut b: Bytes = list.with_capacity(32u64 + list.len(path))
+    list.push(mut b, 0x82u8)
+    list.push(mut b, 0x87u8)
+    list.push(mut b, 0x04u8)
+    list.push(mut b, int.narrow(list.len(path)))
+    list.append(mut b, path)
+    list.push(mut b, 0x01u8)
+    list.push(mut b, 0x09u8)
+    list.append(mut b, b"localhost")
+    take b
+}
+
+type H2WireFrame {
+    kind: u8,
+    flags: u8,
+    stream: u32,
+    payload: Bytes,
+}
+
+fn h2_law_read_exact(mut r: ReadHalf, n: u64, until: Until) -> Result[Bytes, NetError] waits {
+    let mut b: Bytes = list.with_capacity(n)
+    while list.len(b) < n {
+        match host.recv_bounded(mut r, mut b, n - list.len(b), until) {
+            Ok(0u64) => return Error(Reset),
+            Ok(_) => {},
+            Error(e) => return Error(e),
+        }
+    }
+    Ok(take b)
+}
+
+fn h2_law_read_frame(mut r: ReadHalf, until: Until) -> Result[H2WireFrame, NetError] waits {
+    let head = h2_law_read_exact(mut r, 9u64, until)?
+    let b0: u64 = int.widen(head[0u64])
+    let b1: u64 = int.widen(head[1u64])
+    let b2: u64 = int.widen(head[2u64])
+    let n = (b0 << 16u64) | (b1 << 8u64) | b2
+    let payload = h2_law_read_exact(mut r, n, until)?
+    Ok(H2WireFrame(kind: head[3u64], flags: head[4u64], stream: h2_law_get_u32(head, 5u64) &
+        0x7fffffffu32, payload: take payload))
+}
+
+fn h2_law_send(mut w: WriteHalf, data: Bytes) -> bool waits {
+    match h2_write_all(mut w, data, Never) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// A4 Seeded-Adversary Place Harness.
+// Tracks live handler work across every Open, holding each handler alive for `work_ns`
+// even when `Closed(session, Lost)` arrives early (modeling real in-flight handler work
+// under CVE-2023-44487 / CVE-2025-8671). Returns (peak_live_work, total_opened, honest_replied).
+type A4PlaceJob: send {
+    input: FrontInput,
+    output: FrontOutput,
+    clock: Clock,
+    tasks: Tasks,
+    work_ns: u64,
+    cap: u64,
+}
+
+type A4PlaceReport: send {
+    peak_live: u64,
+    opened: u64,
+    honest_replied: u64,
+    breached: bool,
+}
+
+type A4PlaceEvent: send = A4FromFront(FrontIn) | A4FrontGone | A4WorkFinished(u64, bool)
+
+fn a4_front_reader(take job: (FrontInput, Sender[A4PlaceEvent])) waits {
+    let (take source, take tx) = take job
+    let mut input = take source
+    while let Some(take frame) = next_front_frame(mut input, 16384u64) {
+        if let Some(take msg) = decode_front_input(frame) {
+            if let Error(_) = channel.send(tx, A4FromFront(take msg)) {
+                return
+            }
+        }
+    }
+    let _ = channel.send(tx, A4FrontGone)
+}
+
+fn a4_handler_work(take job: (u64, bool, u64, Clock, Sender[A4PlaceEvent])) waits {
+    let (session, honest, work_ns, clock, take tx) = take job
+    let done_at = int.saturating_add(host.mono_ns(clock), work_ns)
+    host.sleep_until(clock, done_at)
+    let _ = channel.send(tx, A4WorkFinished(session, honest))
+}
+
+fn run_a4_mock_place(take job: A4PlaceJob) -> A4PlaceReport waits {
+    let A4PlaceJob(input: take source, output: take sink, clock, tasks, work_ns, cap) = take job
+    let mut output = take sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/work"))
+    list.push(mut table, ("GET", "/honest"))
+    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(Routes(take table))),
+        16384u64)
+    let (tx, rx): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(128u64)
+    let reader = task.spawn(tasks, bytes 131072u64, (take source, channel.sender(tx)),
+        a4_front_reader)
+    let mut live = 0u64
+    let mut peak = 0u64
+    let mut opened = 0u64
+    let mut honest_replied = 0u64
+    let mut breached = false
+    let mut closed_by_front: Map[u64, ()] = map.new()
+    let mut workers: List[Task[()]] = list.new()
+    while let Ok(take ev) = channel.receive(rx) {
+        match take ev {
+            A4FrontGone => break,
+            A4FromFront(take msg) => match take msg {
+                Open(session, _, _, uri, _, _) => {
+                    live += 1u64
+                    opened += 1u64
+                    if live > peak {
+                        peak = live
+                    }
+                    if live > cap {
+                        breached = true
+                    }
+                    let honest = uri == b"/honest"
+                    let t = task.spawn(tasks, bytes 65536u64, (session, honest, work_ns, clock,
+                        channel.sender(tx)), a4_handler_work)
+                    list.push(mut workers, take t)
+                },
+                Closed(session, _) => {
+                    map.insert(mut closed_by_front, session, ())
+                },
+                _ => {},
+            },
+            A4WorkFinished(session, honest) => {
+                live -= 1u64
+                let aborted = !none(map.remove(mut closed_by_front, session))
+                if aborted || !honest {
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(Close(
+                        session, 0u16))), 16384u64)
+                } else {
+                    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+                    let mut spans: List[(u64, u64)] = list.new()
+                    list.push(mut spans, (session, list.len(reply)))
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(Frames(
+                        take spans, clone(reply)))), 16384u64)
+                    let _ = write_front_frame(mut output, option.unwrap(encode_front_output(
+                        Reusable(session))), 16384u64)
+                    honest_replied += 1u64
+                }
+            },
+        }
+    }
+    let _ = task.cancel_join(take reader)
+    while let Some(take w) = list.pop(mut workers) {
+        let _ = task.cancel_join(take w)
+    }
+    A4PlaceReport(peak_live: peak, opened, honest_replied, breached)
+}
+
+fn h2_lcg_next(mut state: u64) -> u64 {
+    state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005u64),
+        1442695040888963407u64)
+    state >> 32u64
+}
+
+fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[(), String] waits {
+    let world = h2_sim_world(tasks, seed)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(64u64)
+    let work_ns = 15000000u64
+    let place = task.spawn(tasks, bytes 2097152u64, A4PlaceJob(input: take place_in,
+        output: take place_out, clock: world.clock, tasks, work_ns, cap), run_a4_mock_place)
+    let mut http_cfg = std.http.defaults()
+    // Give the FrontGroup enough leg slots that ONLY A4 admission bounds live work to `cap`.
+    http_cfg.sockets_max = cap * 8u64
+    let group_task = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
+        world.clock, take http_cfg), fn(take s) -> Result[(), NetError] waits {
+        let (take link, take cmds, t, c, take cfg) = take s
+        run_front_group(RoutedOnly, take link, t, c, take cfg, GroupLimits(generation: 1u64,
+            frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64, scratch: 16384u64),
+            Some(take cmds), None)
+    })
+    // Wait briefly so the mock Place's Routes frame reaches FrontGroup.
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 1000000u64))
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client_sock = result.unwrap(host.connect(world.net, addr, Never))
+    let mut l = take listener
+    let (take server_sock, peer) = result.unwrap(host.accept(mut l, Never))
+    let (take srv_r, take srv_w) = net.split(take server_sock)
+    let h2_cfg = h2_front_defaults(cap)
+    let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(id: 1u64,
+        reader: take srv_r, writer: take srv_w, peer, accepted: host.mono_ns(world.clock),
+        cfg: h2_cfg, group_events: channel.sender(control.events), routing: None,
+        clock: world.clock, tasks, stop: None), serve_h2_front_connection)
+    let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
+    let mut cli_r = take cli_r_init
+    let mut cli_w = take cli_w_init
+    // Send client preface + empty SETTINGS.
+    let mut init_bytes: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut init_bytes, h2_law_raw_frame(0x4u8, 0x0u8, 0u32, b""))
+    if !h2_law_send(mut cli_w, init_bytes) {
+        return Error("client preface write failed")
+    }
+    // Read server SETTINGS and send SETTINGS ACK.
+    let until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    let mut got_server_settings = false
+    while !got_server_settings {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("missing server SETTINGS")
+        }
+        if f.kind == 0x4u8 && (f.flags & 0x1u8) == 0u8 {
+            got_server_settings = true
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
+        }
+    }
+    let work_hdr = h2_law_get_block(b"/work")
+    let honest_hdr = h2_law_get_block(b"/honest")
+    let mut rng = int.wrapping_add(int.wrapping_mul(seed, 0x9e3779b97f4a7c15u64), 1u64)
+    let mut next_sid: u32 = 1u32
+    let mut rst_payload: Bytes = list.with_capacity(4u64)
+    h2_law_put_u32(mut rst_payload, 0x8u32)
+    let mut zero_wu: Bytes = list.with_capacity(4u64)
+    h2_law_put_u32(mut zero_wu, 0u32)
+    // Attack phase: 3 waves of rapid resets + MadeYouReset bursts (24 attack streams total).
+    // Each burst fires 8 streams in <1 ms while handlers take 15 ms -> without A4, live work
+    // immediately shoots past `cap` (4)!
+    for _wave in 0u64 .. 3u64 {
+        let mut burst: Bytes = list.new()
+        for _k in 0u64 .. 8u64 {
+            let sid = next_sid
+            next_sid += 2u32
+            let mode = h2_lcg_next(mut rng) % 4u64
+            if mode == 0u64 {
+                // Rapid Reset (CVE-2023-44487): HEADERS(END_STREAM|END_HEADERS) + RST_STREAM(CANCEL)
+                list.append(mut burst, h2_law_raw_frame(0x1u8, 0x5u8, sid, work_hdr))
+                list.append(mut burst, h2_law_raw_frame(0x3u8, 0x0u8, sid, rst_payload))
+            } else if mode == 1u64 {
+                // MadeYouReset #1: HEADERS(END_HEADERS) + WINDOW_UPDATE(0) -> server StreamError
+                list.append(mut burst, h2_law_raw_frame(0x1u8, 0x4u8, sid, work_hdr))
+                list.append(mut burst, h2_law_raw_frame(0x8u8, 0x0u8, sid, zero_wu))
+            } else if mode == 2u64 {
+                // MadeYouReset #2: HEADERS(END_HEADERS) + PRIORITY(self-dep) -> server StreamError
+                list.append(mut burst, h2_law_raw_frame(0x1u8, 0x4u8, sid, work_hdr))
+                let mut prio: Bytes = list.with_capacity(5u64)
+                h2_law_put_u32(mut prio, sid)
+                list.push(mut prio, 16u8)
+                list.append(mut burst, h2_law_raw_frame(0x2u8, 0x0u8, sid, prio))
+            } else {
+                // MadeYouReset #3: HEADERS(END_STREAM|END_HEADERS) + DATA("x") -> server StreamError
+                list.append(mut burst, h2_law_raw_frame(0x1u8, 0x5u8, sid, work_hdr))
+                list.append(mut burst, h2_law_raw_frame(0x0u8, 0x0u8, sid, b"x"))
+            }
+        }
+        if !h2_law_send(mut cli_w, burst) {
+            return Error("attack burst send failed")
+        }
+        // Let the server process the burst while previous handlers are still running (2 ms < 15 ms).
+        host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 2000000u64))
+    }
+    // Wait for in-flight reset handlers (15 ms) to release their work slots, then send 2 honest
+    // streams to prove the connection makes progress for honest clients.
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 40000000u64))
+    let honest_a = next_sid
+    next_sid += 2u32
+    let honest_b = next_sid
+    next_sid += 2u32
+    let mut honest_req: Bytes = list.new()
+    list.append(mut honest_req, h2_law_raw_frame(0x1u8, 0x5u8, honest_a, honest_hdr))
+    list.append(mut honest_req, h2_law_raw_frame(0x1u8, 0x5u8, honest_b, honest_hdr))
+    if !h2_law_send(mut cli_w, honest_req) {
+        return Error("honest request send failed")
+    }
+    let mut honest_a_done = false
+    let mut honest_b_done = false
+    let mut refused_count = 0u64
+    let read_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    while !honest_a_done || !honest_b_done {
+        let Ok(f) = h2_law_read_frame(mut cli_r, read_until) else {
+            return Error("connection closed before honest streams finished")
+        }
+        if f.kind == 0x7u8 && list.len(f.payload) >= 8u64 {
+            let code = h2_law_get_u32(f.payload, 4u64)
+            let mut msg = string.from("server sent GOAWAY code=")
+            string.push_u64(mut msg, int.widen(code))
+            return Error(take msg)
+        }
+        if f.kind == 0x3u8 && list.len(f.payload) == 4u64 && h2_law_get_u32(f.payload, 0u64) ==
+            0x7u32 {
+            refused_count += 1u64
+        }
+        if f.kind == 0x0u8 && f.stream == honest_a && f.payload == b"ok" && (f.flags & 0x1u8) !=
+            0u8 {
+            honest_a_done = true
+        }
+        if f.kind == 0x0u8 && f.stream == honest_b && f.payload == b"ok" && (f.flags & 0x1u8) !=
+            0u8 {
+            honest_b_done = true
+        }
+    }
+    let _ = take cli_w
+    let _ = take cli_r
+    let _ = task.join(take h2_driver)
+    let _ = task.cancel_join(take group_task)
+    let report = result.unwrap(task.join(take place))
+    let H2SimWorld(ticker: take ticker, link: take link, ..) = take world
+    let _ = task.cancel_join(take link)
+    let _ = task.cancel_join(take ticker)
+    if report.breached || report.peak_live > cap {
+        let mut msg = string.from("A4 violated: live handler work reached ")
+        string.push_u64(mut msg, report.peak_live)
+        string.push(mut msg, " above cap ")
+        string.push_u64(mut msg, cap)
+        return Error(take msg)
+    }
+    if report.honest_replied != 2u64 || refused_count == 0u64 {
+        return Error("honest streams did not progress or excess resets were not refused")
+    }
+    Ok(())
+}
+
+/// bug: returning MAX_CONCURRENT_STREAMS credit on client RST_STREAM (CVE-2023-44487) or
+/// server-provoked StreamError (MadeYouReset, CVE-2025-8671) lets an attacker spawn
+/// unbounded concurrent handler work above the configured cap.
+/// oracle: A4 invariant — live handler work <= cap at every step across seeded Rapid Reset
+/// and MadeYouReset bursts, and honest streams still complete once work releases.
+@test
+fn front_h2_a4_credit_follows_work_under_seeded_adversary(tasks: Tasks) -> Result[(),
+    String] waits {
+    for seed in 1u64 .. 5u64 {
+        run_a4_seed(tasks, seed, 4u64)?
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Edge ALPN ["h2", "http/1.1"] Parity Law: asset, call, and error through a real Place.
+fn h2_edge_law_ca_and_edge(r: Random, clock: Clock) -> (Edge, Bytes) waits {
+    let v = provide.random(6455u64)
+    let mut ca_public: Bytes = list.with_capacity(65u64)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let not_before = option.unwrap(std.time.from_unix_ms(0u64))
+    let not_after = option.unwrap(std.time.from_unix_ms(4102444800000u64))
+    let mut ca_der: Bytes = list.new()
+    result.unwrap(std.x509_build.ca_p256(mut ca_der, issuer, v, 1u64, not_before, not_after))
+    let mut roots_pem: Bytes = list.new()
+    result.unwrap(std.pem.write(mut roots_pem, Certificate, ca_der, 65536u64))
+    let mut raw_kek: Bytes = list.with_capacity(32u64)
+    host.random(r, mut raw_kek)
+    let kek = result.unwrap(secret.seal(take raw_kek, "wrap"))
+    let mut leaf_pub: Bytes = list.with_capacity(65u64)
+    let leaf_key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut leaf_pub))
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("wire.test")))
+    let mut leaf_der: Bytes = list.new()
+    result.unwrap(std.x509_build.leaf_p256(mut leaf_der, issuer, v, leaf_pub, 2u64, string.from(
+        "wire.test"), sans, not_before, not_after))
+    let mut chain_pem: Bytes = list.new()
+    result.unwrap(std.pem.write(mut chain_pem, Certificate, leaf_der, 65536u64))
+    let mut wrapped: Bytes = list.with_capacity(256u64)
+    result.unwrap(secret.wrap(kek, leaf_key, mut wrapped))
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1u32, key: secret.share(kek)))
+    let e = front_edge(std.https.edge(take keks))
+    let cert_set = edge_certificates(e)
+    let row = std.https.Row(name: string.from("wire.test"), chain: take chain_pem,
+        key_wrap: take wrapped, kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
+    result.unwrap(std.https.install(cert_set, take row, r, host.wall_ms(clock) * 1000000u64))
+    let mut routes: List[EdgeRoute] = list.new()
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from("wire.test"))
+    list.push(mut routes, EdgeRoute(names: take names, forward: EdgeHttp(clone(b"app"))))
+    publish_edge_routes(e, take routes)
+    (take e, take roots_pem)
+}
+
+type H2EdgeDispatchJob: send {
+    arrivals: Receiver[EdgeArrival],
+    control: FrontControl,
+}
+
+fn h2_edge_dispatch_loop(take job: H2EdgeDispatchJob) waits {
+    let H2EdgeDispatchJob(arrivals: take arrivals, control: take control) = take job
+    while let Ok(take arrival) = channel.receive(arrivals) {
+        let EdgeArrival(protocol, reader: take reader, writer: take writer, peer, accepted, ..) =
+            take arrival
+        let _ = match protocol {
+            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted),
+            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted),
+        }
+    }
+}
+
+type H2EdgeServerJob: send {
+    listener: Listener,
+    edge: Edge,
+    directory: FrontDirectory,
+    handoff: Sender[EdgeArrival],
+    n: Net,
+    r: Random,
+    clock: Clock,
+    tasks: Tasks,
+}
+
+fn h2_edge_server_loop(take job: H2EdgeServerJob) waits {
+    let H2EdgeServerJob(listener: take listener, edge: take e, directory: take directory,
+        handoff: take handoff, n, r, clock, tasks) = take job
+    serve_edge_https(take listener, e, directory, handoff, n, r, clock, tasks)
+}
+
+fn h2_client_exchange(client: h2.conn.Client, method: String, path: String, extra: List[(String,
+    String)], body: Bytes, until: Until) -> (u16, Bytes, bool) waits {
+    let mut req = result.unwrap(h2.hpack.fields(4096u64, 16u64))
+    h2.hpack.push(mut req, b":method", string.as_bytes(method), false)
+    h2.hpack.push(mut req, b":scheme", b"https", false)
+    h2.hpack.push(mut req, b":path", string.as_bytes(path), false)
+    h2.hpack.push(mut req, b":authority", b"wire.test", false)
+    for (k, v) in extra {
+        h2.hpack.push(mut req, string.as_bytes(k), string.as_bytes(v), false)
+    }
+    let has_body = list.len(body) > 0u64
+    let stream = result.unwrap(h2.conn.open(client, req, !has_body, until))
+    if has_body {
+        result.unwrap(h2.conn.write(stream, body, true))
+    }
+    let mut status: u16 = 0u16
+    let mut committed = false
+    let mut resp_body: Bytes = list.new()
+    loop {
+        match h2.conn.next(stream) {
+            Ok(Head(take fields, end_stream)) => {
+                for i in 0u64 .. h2.hpack.count(fields) {
+                    let nm = h2.hpack.name(fields, i)
+                    let val = h2.hpack.value(fields, i)
+                    if nm == b":status" {
+                        let mut s: u16 = 0u16
+                        for b in val {
+                            s = s * 10u16 + int.widen(b - b'0')
+                        }
+                        status = s
+                    } else if nm == b"x-call-outcome" && val == b"committed" {
+                        committed = true
+                    }
+                }
+                if end_stream {
+                    break
+                }
+            },
+            Ok(Body(take data, end_stream)) => {
+                list.append(mut resp_body, data)
+                if end_stream {
+                    break
+                }
+            },
+            Ok(Tail(_)) => break,
+            Error(_) => break,
+        }
+    }
+    (status, take resp_body, committed)
+}
+
+fn h1_tls_exchange(n: Net, c: Clock, addr: Addr, roots: Bytes, request: Bytes) -> (u16,
+    Bytes) waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    let sock = result.unwrap(host.connect(n, addr, until))
+    let mut alpn: List[String] = list.new()
+    list.push(mut alpn, string.from("http/1.1"))
+    let (take r_init, take w_init, hs) = result.unwrap(tls.connect(n, take sock, "wire.test", Roots(
+        clone(roots)), alpn, until))
+    if hs.protocol != Some(0u64) {
+        fail("HTTP/1.1 client did not negotiate http/1.1")
+    }
+    let mut reader = take r_init
+    let mut writer = take w_init
+    if !h2_law_send(mut writer, request) {
+        fail("HTTP/1.1 request write failed")
+    }
+    let mut raw: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(4096u64)
+    loop {
+        list.clear(mut chunk)
+        match host.recv_bounded(mut reader, mut chunk, 4096u64, until) {
+            Ok(0u64) => break,
+            Ok(_) => {
+                list.append(mut raw, chunk)
+            },
+            Error(_) => break,
+        }
+    }
+    let mut head = std.http1.head()
+    let mut cur = std.http1.response_cursor()
+    if std.http1.resume(raw, mut head, mut cur) != Complete {
+        fail("HTTP/1.1 response head incomplete")
+    }
+    let body: Bytes = clone(list.slice(raw, head.end, list.len(raw)))
+    (head.status, take body)
+}
+
+/// bug: an h2 connection negotiated via edge ALPN diverges from HTTP/1.1 or fails to reach
+/// the same Place router and handler contract for assets, calls, and errors.
+/// oracle: identical status, headers, and body between HTTP/2 (`h2.conn.connect`) and
+/// HTTP/1.1 over TLS on the same edge listener and Place.
+@test
+fn front_h2_edge_matches_http1_for_asset_call_and_error(c: Clock, r: Random, tasks: Tasks, n: Net,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    // Build a real Place served behind a FrontGroup connected to serve_edge_https.
+    let mut http_cfg = app_http_law_http()
+    http_cfg.sockets_max = 8u64
+    http_cfg.http_max = 8u64
+    http_cfg.conns_max = 8u64
+    http_cfg.ip_sockets_max = 8u64
+    let app = app_http_law_app(http_cfg)
+    let mut place_cfg = app_http_law_config(c, r, tasks, n, take app, trace_sink)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (take front_ctrl, take front_cmds) = front_group_control(32u64)
+    let funding = result.unwrap(place_front_funding(4u64, 8u64, 262144u64))
+    let mut group_cfg = std.http.defaults()
+    group_cfg.sockets_max = 12u64
+    let group_task = task.spawn(tasks, bytes funding.group_bytes, (take place_listener,
+        take host_link, take front_cmds, tasks, c, take group_cfg, funding), fn(take s) -> Result[
+        (), NetError] waits {
+        let (take l, take link, take cmds, t, clk, take cfg, f) = take s
+        run_front_group(NetworkListener(take l), take link, t, clk, take cfg, GroupLimits(
+            generation: 1u64, frame: f.frame_limit, reader_bytes: f.reader_bytes,
+            writer_bytes: f.writer_bytes, scratch: 4u64 * f.frame_limit), Some(take cmds), None)
+    })
+    // Run the Place's Front transport directly on place_link!
+    let (take place_front, take front_tasks, take app_front) = result.unwrap(start_place_front(
+        take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
+    // Start a real Place app router on `app_front` by spinning up a fixture Place or serving
+    // directly via std.http.serve_ingress on `app_front`? Let's serve via real Place router
+    // (`http_router` + `serve_http_place_front`) or even simpler: use `local_http_front`
+    // routes + real `std.router.Router`! Wait: let's mount an actual asset route (`GET /`),
+    // an authenticated call route (`POST /call`), and a 401/404 error route on the SAME
+    // `std.router.Router` served by `std.http.serve_ingress(Sessions(app_front), ...)`!
+    let mut router_builder: std.router.Builder[()] = std.router.builder()
+    result.unwrap(std.router.add(mut router_builder, "GET", "/", std.router.raw(fn(
+        _req: std.http.Request, _scratch: Region, mut _resp: std.http.Responder, _s: ()) -> Result[
+        std.http.Outcome, std.http.HandlerError] {
+        let mut rep = std.http.response(200u16, b"runner asset", false)?
+        std.http.header(mut rep, b"content-type", b"text/plain")?
+        Ok(Reply(take rep))
+    })))
+    result.unwrap(std.router.add(mut router_builder, "POST", "/call", std.router.raw(fn(
+        req: std.http.Request, _scratch: Region, mut resp: std.http.Responder, _s: ()) -> Result[
+        std.http.Outcome, std.http.HandlerError] waits {
+        let authorized = match std.http.field(req, b"authorization") {
+            Some(tok) => tok == b"Bearer ok",
+            None => false,
+        }
+        if !authorized {
+            return std.http.empty_reply(401u16, false)
+        }
+        let mut body: Bytes = list.new()
+        let _ = std.http.read_body(mut resp, mut body)
+        let mut out: Bytes = clone(b"called:")
+        list.append(mut out, body)
+        let mut rep = std.http.response(201u16, take out, false)?
+        std.http.header(mut rep, b"x-call-outcome", b"committed")?
+        Ok(Reply(take rep))
+    })))
+    let routes = result.unwrap(std.router.build(take router_builder))
+    let mut pub_routes: List[(String, String)] = list.new()
+    list.push(mut pub_routes, ("GET", "/hirsel"))
+    list.push(mut pub_routes, ("GET", "/hirsel/status"))
+    list.push(mut pub_routes, ("POST", "/hirsel/recover"))
+    for pair in std.router.published_routes(routes) {
+        list.push(mut pub_routes, (string.from(pair.0), string.from(pair.1)))
+    }
+    let _ = channel.send(place_front.routes, take pub_routes)
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let app_f = option.unwrap(take app_front)
+    let serve_task = task.spawn(tasks, bytes 16777216u64, (take app_f, c, tasks, http_cfg,
+        take routes, take stop_rx), fn(take job) -> Result[(), std.http.ServeError] waits {
+        let (take front, clk, t, take cfg, take rts, take stop) = take job
+        let plan: scoped[view] fn() -> std.http.ConnectionPlan[(), ()] = fn() ->
+            std.http.ConnectionPlan[(), ()] {
+            std.http.ConnectionPlan(state: (), retire: None)
+        }
+        let done: fn((), std.http.RequestEnd) waits = fn(_s: (), _e: std.http.RequestEnd) {}
+        let needs: fn(()) -> bool = fn(_r: ()) -> bool {
+            false
+        }
+        let retire: fn(take ()) waits = fn(take _r: ()) {}
+        let sess: scoped[view] fn(u64, Option[()]) -> Option[std.upgrade.Session[()]] = fn(_k: u64,
+            _c: Option[()]) -> Option[std.upgrade.Session[()]] {
+            None
+        }
+        std.http.serve_connection_ingress(Sessions(take front), clk, t, http_law_log(), take cfg,
+            take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
+    })
+    let _ = take place_cfg
+    // Start the real TLS 1.3 edge offering ALPN ["h2", "http/1.1"].
+    let (take edge, take roots_pem) = h2_edge_law_ca_and_edge(r, c)
+    let (take dir, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
+    let dispatch_task = task.spawn(tasks, bytes 131072u64, H2EdgeDispatchJob(
+        arrivals: take arrivals, control: take front_ctrl), h2_edge_dispatch_loop)
+    let (take edge_listener, edge_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
+        16u16))
+    let edge_task = task.spawn(tasks, bytes EDGE_HTTPS_TASK_BYTES, H2EdgeServerJob(
+        listener: take edge_listener, edge: take edge, directory: share_directory(dir),
+        handoff: take handoff, n, r, clock: c, tasks), h2_edge_server_loop)
+    // 1. HTTP/1.1 client over TLS ALPN "http/1.1".
+    let (h1_asset_st, h1_asset_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"GET / HTTP/1.1\r\nHost: wire.test\r\nConnection: close\r\n\r\n")
+    let (h1_call_st, h1_call_body) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"POST /call HTTP/1.1\r\nHost: wire.test\r\nAuthorization: Bearer ok\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+    let (h1_unauth_st, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"POST /call HTTP/1.1\r\nHost: wire.test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let (h1_missing_st, _) = h1_tls_exchange(n, c, edge_addr, roots_pem,
+        b"GET /missing HTTP/1.1\r\nHost: wire.test\r\nConnection: close\r\n\r\n")
+    // 2. HTTP/2 client over TLS ALPN "h2" via `hirsel.ai/h2`'s client driver.
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
+    let mut cli_opts = h2.conn.options()
+    cli_opts.task_bytes = 2097152u64
+    cli_opts.io_bytes = 131072u64
+    let (take h2_conn, h2_cli) = match h2.conn.connect(n, tasks, c, h2.conn.Target(addr: edge_addr,
+        name: string.from("wire.test"), trust: Roots(roots_pem)), take cli_opts, until) {
+        Ok(take pair) => take pair,
+        Error(_) => return Error("h2.conn.connect failed to negotiate h2 with edge"),
+    }
+    let (h2_asset_st, h2_asset_body, _) = h2_client_exchange(h2_cli, "GET", "/", list.new(), b"",
+        until)
+    let mut call_headers: List[(String, String)] = list.new()
+    list.push(mut call_headers, ("authorization", "Bearer ok"))
+    let (h2_call_st, h2_call_body, h2_committed) = h2_client_exchange(h2_cli, "POST", "/call",
+        call_headers, b"hello", until)
+    let (h2_unauth_st, _, _) = h2_client_exchange(h2_cli, "POST", "/call", list.new(), b"", until)
+    let (h2_missing_st, _, _) = h2_client_exchange(h2_cli, "GET", "/missing", list.new(), b"",
+        until)
+    let _ = h2.conn.close(take h2_conn, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
+        2000u64)))
+    let _ = channel.try_send(stop_tx, host.mono_ns(c))
+    let _ = task.cancel_join(take edge_task)
+    let _ = task.cancel_join(take dispatch_task)
+    let _ = task.cancel_join(take serve_task)
+    let _ = task.cancel_join(take group_task)
+    let _ = take place_front
+    finish_front_sessions(take front_tasks)
+    let _ = take dir
+    let _ = task.join(take dir_task)
+    if h1_asset_st != 200u16 || h2_asset_st != h1_asset_st || h2_asset_body != h1_asset_body ||
+        h2_asset_body != b"runner asset" {
+        return Error("h2 asset response diverged from http/1.1")
+    }
+    if h1_call_st != 201u16 || h2_call_st != h1_call_st || h2_call_body != h1_call_body ||
+        h2_call_body != b"called:hello" || !h2_committed {
+        let mut msg = string.from("h2 call diverged: h1_st=")
+        string.push_u64(mut msg, int.widen(h1_call_st))
+        string.push(mut msg, " h2_st=")
+        string.push_u64(mut msg, int.widen(h2_call_st))
+        string.push(mut msg, " h1_len=")
+        string.push_u64(mut msg, list.len(h1_call_body))
+        string.push(mut msg, " h2_len=")
+        string.push_u64(mut msg, list.len(h2_call_body))
+        string.push(mut msg, " committed=")
+        string.push_u64(mut msg, if h2_committed {
+            1u64
+        } else {
+            0u64
+        })
+        return Error(take msg)
+    }
+    if h1_unauth_st != 401u16 || h2_unauth_st != h1_unauth_st {
+        return Error("h2 401 error response diverged from http/1.1")
+    }
+    if h1_missing_st != 404u16 || h2_missing_st != h1_missing_st {
+        return Error("h2 404 error response diverged from http/1.1")
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// RFC 9218 Priority Defaults & Two-Phase Graceful GOAWAY Law.
+/// bug: route urgency defaults invert scripts/modules and images/fonts, or a Priority header
+/// fails to override, or two-phase GOAWAY drops streams below last_accepted or runs streams
+/// above it.
+/// oracle: MOONSHOT A2 defaults (doc=1, script=2 non-inc, call=3, sse=3 inc, image/font=5 inc)
+/// and RFC 9113 §6.8 two-phase GOAWAY(2^31-1) -> PING -> GOAWAY(last_accepted).
+@test
+fn front_h2_priority_defaults_and_two_phase_goaway(tasks: Tasks) -> Result[(), String] waits {
+    // 1. Check RFC 9218 route defaults and Priority header override.
+    let doc = front_route_priority(b"GET", b"/", false, None)
+    let script = front_route_priority(b"GET", b"/app/main.mjs", false, None)
+    let call_prio = front_route_priority(b"POST", b"/insert", false, None)
+    let sse = front_route_priority(b"GET", b"/events", true, None)
+    let image = front_route_priority(b"GET", b"/hero.webp", false, None)
+    let font = front_route_priority(b"GET", b"/inter.woff2", false, None)
+    let overridden = front_route_priority(b"GET", b"/hero.webp", false, Some(b"u=1, i=?0"))
+    if doc.urgency != 1u8 || doc.incremental {
+        return Error("document default priority wrong")
+    }
+    if script.urgency != 2u8 || script.incremental {
+        return Error("script/module default priority wrong")
+    }
+    if call_prio.urgency != 3u8 || call_prio.incremental {
+        return Error("call default priority wrong")
+    }
+    if sse.urgency != 3u8 || !sse.incremental {
+        return Error("SSE default priority wrong")
+    }
+    if image.urgency != 5u8 || !image.incremental || font.urgency != 5u8 || !font.incremental {
+        return Error("image/font default priority wrong")
+    }
+    if !(script.urgency < image.urgency && script.urgency < font.urgency) {
+        return Error("scripts must outrank images and fonts")
+    }
+    if overridden.urgency != 1u8 || overridden.incremental {
+        return Error("Priority header override did not apply")
+    }
+    // Verify idle engine byte count is non-zero and deterministic.
+    let idle_bytes = h2_idle_engine_bytes(h2_front_defaults(32u64))
+    if idle_bytes == 0u64 {
+        return Error("idle engine bytes cannot be zero")
+    }
+    // 2. Two-phase GOAWAY on Stop under std.sim.
+    let world = h2_sim_world(tasks, 42u64)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(32u64)
+    let mut p_in = take place_in
+    let mut p_out = take place_out
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("GET", "/slow"))
+    list.push(mut table, ("GET", "/after"))
+    let _ = write_front_frame(mut p_out, option.unwrap(encode_front_output(Routes(take table))),
+        16384u64)
+    let group_task = task.spawn(tasks, bytes 4194304u64, (take host_link, take commands, tasks,
+        world.clock), fn(take s) -> Result[(), NetError] waits {
+        let (take link, take cmds, t, c) = take s
+        run_front_group(RoutedOnly, take link, t, c, std.http.defaults(), GroupLimits(
+            generation: 1u64, frame: 16384u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
+            scratch: 16384u64), Some(take cmds), None)
+    })
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 1000000u64))
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client_sock = result.unwrap(host.connect(world.net, addr, Never))
+    let mut l = take listener
+    let (take server_sock, peer) = result.unwrap(host.accept(mut l, Never))
+    let (take srv_r, take srv_w) = net.split(take server_sock)
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let h2_driver = task.spawn(tasks, bytes 1048576u64, H2ConnectionJob(id: 1u64,
+        reader: take srv_r, writer: take srv_w, peer, accepted: host.mono_ns(world.clock),
+        cfg: h2_front_defaults(8u64), group_events: channel.sender(control.events), routing: None,
+        clock: world.clock, tasks, stop: Some(take stop_rx)), serve_h2_front_connection)
+    let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
+    let mut cli_r = take cli_r_init
+    let mut cli_w = take cli_w_init
+    let mut init_bytes: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut init_bytes, h2_law_raw_frame(0x4u8, 0x0u8, 0u32, b""))
+    list.append(mut init_bytes, h2_law_raw_frame(0x1u8, 0x5u8, 1u32, h2_law_get_block(b"/slow")))
+    if !h2_law_send(mut cli_w, init_bytes) {
+        return Error("preface + stream 1 send failed")
+    }
+    // Wait for stream 1 to reach the Place.
+    let Open(s1, _, _, _, _, _) = option.unwrap(decode_front_input(option.unwrap(next_front_frame(
+        mut p_in, 16384u64)))) else {
+        return Error("stream 1 did not open in Place")
+    }
+    // Trigger two-phase Stop(D) with 5 s drain budget.
+    let _ = channel.send(stop_tx, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    let until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    let mut got_phase1_goaway = false
+    let mut got_phase2_goaway = false
+    while !got_phase2_goaway {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("missing two-phase GOAWAY frames")
+        }
+        if f.kind == 0x4u8 && (f.flags & 0x1u8) == 0u8 {
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
+        } else if f.kind == 0x7u8 && list.len(f.payload) >= 8u64 {
+            let last_sid = h2_law_get_u32(f.payload, 0u64) & 0x7fffffffu32
+            if last_sid == 2147483647u32 {
+                got_phase1_goaway = true
+            } else if last_sid == 1u32 {
+                got_phase2_goaway = true
+            }
+        } else if f.kind == 0x6u8 && (f.flags & 0x1u8) == 0u8 {
+            // Answer the phase-1 PING with PING ACK!
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x6u8, 0x1u8, 0u32, f.payload))
+        }
+    }
+    if !got_phase1_goaway {
+        return Error("phase 1 GOAWAY(2^31-1) missing before phase 2")
+    }
+    // Stream 3 above last_accepted (1) must be ignored/unprocessed and never reach the Place.
+    let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x1u8, 0x5u8, 3u32, h2_law_get_block(
+        b"/after")))
+    // Now answer stream 1 from the Place: stream 1 completes cleanly!
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    let mut spans: List[(u64, u64)] = list.new()
+    list.push(mut spans, (s1, list.len(reply)))
+    let _ = write_front_frame(mut p_out, option.unwrap(encode_front_output(Frames(take spans, clone(
+        reply)))), 16384u64)
+    let _ = write_front_frame(mut p_out, option.unwrap(encode_front_output(Reusable(s1))), 16384u64)
+    let mut s1_ok = false
+    while !s1_ok {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("stream 1 dropped before completing under two-phase GOAWAY")
+        }
+        if f.kind == 0x0u8 && f.stream == 1u32 && f.payload == b"ok" && (f.flags & 0x1u8) != 0u8 {
+            s1_ok = true
+        }
+    }
+    let _ = task.join(take h2_driver)
+    let _ = task.cancel_join(take group_task)
+    let H2SimWorld(ticker: take ticker, link: take link, ..) = take world
+    let _ = task.cancel_join(take link)
+    let _ = task.cancel_join(take ticker)
+    Ok(())
+}

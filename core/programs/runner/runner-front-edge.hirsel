@@ -26,9 +26,13 @@ pub opaque type Edge: send {
     routes: Latest[List[EdgeRoute]],
 }
 
+/// Which HTTP version the edge negotiated for an Http route.
+pub type EdgeProtocol: key + send = EdgeHttp1 | EdgeHttp2
+
 /// An Http connection the edge accepted and decrypted, for the group serving `key`.
 pub type EdgeArrival: send {
     key: Bytes,
+    protocol: EdgeProtocol,
     reader: ReadHalf,
     writer: WriteHalf,
     peer: Addr,
@@ -204,16 +208,22 @@ fn route_https_connection(take socket: Socket, peer: Addr, accepted: u64, e: Edg
     }
     let mut alpn: List[String] = list.new()
     if let EdgeHttp(_) = forward {
+        list.push(mut alpn, string.from("h2"))
         list.push(mut alpn, string.from("http/1.1"))
     }
-    let Ok((take reader, take writer, _)) = std.https.accept(take hello, e.certs, alpn,
+    let Ok((take reader, take writer, selected)) = std.https.accept(take hello, e.certs, alpn,
         until) else {
         return
     }
     match forward {
         EdgeHttp(key) => {
-            let _ = channel.send(handoff, EdgeArrival(key: clone(key), reader: take reader,
-                writer: take writer, peer, accepted))
+            let protocol: EdgeProtocol = if selected == Some(0u64) {
+                EdgeHttp2
+            } else {
+                EdgeHttp1
+            }
+            let _ = channel.send(handoff, EdgeArrival(key: clone(key), protocol,
+                reader: take reader, writer: take writer, peer, accepted))
         },
         EdgeStream(target, idle_ns) => relay_edge_stream(take reader, take writer, peer, local,
             target, idle_ns, n, clock, tasks),

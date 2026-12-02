@@ -202,13 +202,16 @@ fn run_edge_http(take job: (Listener, FrontDirectory, Clock, Tasks)) waits {
 // An Http connection from the edge goes to the group attached under its key; with no
 // such group it closes.
 fn hand_edge_arrival(groups: IngressGroups, take arrival: EdgeArrival) {
-    let EdgeArrival(key: take key, reader: take reader, writer: take writer, peer, accepted) =
-        take arrival
+    let EdgeArrival(key: take key, protocol, reader: take reader, writer: take writer, peer,
+        accepted) = take arrival
     let Some(transfer) = map.get(groups.keys, key) else {
         return
     }
     if let Some(control) = map.get(groups.controls, transfer) {
-        let _ = hand_front_client(control, take reader, take writer, peer, accepted)
+        let _ = match protocol {
+            EdgeHttp1 => hand_front_client(control, take reader, take writer, peer, accepted),
+            EdgeHttp2 => hand_front_h2_client(control, take reader, take writer, peer, accepted),
+        }
     }
 }
 
