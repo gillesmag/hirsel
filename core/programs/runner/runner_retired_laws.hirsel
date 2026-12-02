@@ -981,3 +981,46 @@ fn drained(from: PublisherInbox) -> u64 {
     }
     n
 }
+
+// A retiring anonymous caller whose stream is still admitted (Held) does not hold up the others:
+// every quiet retiring caller whose streams are free is reclaimed and forgotten.
+@test
+fn retirement_passes_a_held_caller(tasks: Tasks, clock: Clock, random: Random,
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    let mut rig = w3c_rig(tasks, clock, random, trace_sink)
+    let mut open: List[store.Completion] = list.new()
+    let mut free: List[Caller] = list.new()
+    for i in 0u64 .. 8u64 {
+        let caller = option.unwrap(anonymous_caller(random))
+        let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: rig.t, n: 1u64))
+        let Admitted(take seed) = result.unwrap(store.admit(mut rig.head.db, stream, 0u64,
+            store.request_digest(b"retire", b"first"))) else {
+            return Error("the first call on a fresh stream was not admitted")
+        }
+        if let Ok(Committed(_)) = store.conclude(mut rig.head.db, store.untried(take seed), clone(
+            b"done"), Resident) {} else {
+            return Error("the first reply was not committed")
+        }
+        see_anonymous(mut rig.head.anonymous, caller)
+        if i % 2u64 == 0u64 {
+            let Admitted(take next) = result.unwrap(store.admit(mut rig.head.db, stream, 1u64,
+                store.request_digest(b"retire", b"second"))) else {
+                return Error("the second call was not admitted")
+            }
+            list.push(mut open, take next)
+        } else {
+            list.push(mut free, clone(caller))
+        }
+        retire_head_caller(mut rig.head, caller)
+    }
+    for _ in 0u64 .. 16u64 {
+        let _ = result.unwrap(advance_stream_retirement(mut rig.head))
+    }
+    for caller in free {
+        if map.contains(rig.head.anonymous.callers, caller) {
+            return Error("a held retiring caller starved the reclamation of a free one")
+        }
+    }
+    let _ = take open
+    Ok(())
+}

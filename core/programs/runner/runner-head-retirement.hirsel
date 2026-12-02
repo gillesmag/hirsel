@@ -1,11 +1,16 @@
 type AnonymousStreams {
+    // Each anonymous caller the head has seen, and whether it is retiring.
     callers: Map[Caller, bool],
+    // Retiring callers in the order they are tried. A caller that is busy or Held goes to the
+    // back, so it never keeps the callers behind it from being reclaimed.
+    retiring: Deque[Caller],
     startup: Option[store.AnonymousCursor],
     blocked: bool
 }
 
 fn anonymous_streams() -> AnonymousStreams {
-    AnonymousStreams(callers: map.new(), startup: Some(store.anonymous_cursor()), blocked: false)
+    AnonymousStreams(callers: map.new(), retiring: deque.new(), startup: Some(
+        store.anonymous_cursor()), blocked: false)
 }
 
 fn see_anonymous(mut state: AnonymousStreams, caller: Caller) {
@@ -15,10 +20,15 @@ fn see_anonymous(mut state: AnonymousStreams, caller: Caller) {
 }
 
 fn retire_head_caller[G: send, H: shareable + inert + send](mut hd: Head[G, H], caller: Caller) {
-    if !map.contains(hd.anonymous.callers, caller) {
-        return
+    let retiring = option.copied(map.get(hd.anonymous.callers, caller))
+    match retiring {
+        Some(false) => {
+            map.insert(mut hd.anonymous.callers, clone(caller), true)
+            deque.push_back(mut hd.anonymous.retiring, clone(caller))
+        },
+        Some(true) => (),
+        None => return,
     }
-    map.insert(mut hd.anonymous.callers, clone(caller), true)
     let mut at = 0u64
     while at < list.len(hd.waiting) {
         if hd.waiting[at].req.caller == caller {
@@ -45,33 +55,38 @@ fn anonymous_quiet[G: send, H: shareable + inert + send](hd: Head[G, H], caller:
     true
 }
 
-fn quiet_anonymous[G: send, H: shareable + inert + send](hd: Head[G, H]) -> Option[Caller] {
-    for (caller, retiring) in hd.anonymous.callers {
-        if retiring == true && anonymous_quiet(hd, caller) {
-            return Some(clone(caller))
-        }
-    }
-    None
-}
-
+// Tries each retiring caller at most once and reclaims the first quiet one whose streams are
+// free. Busy and Held callers go to the back of the queue.
 fn advance_stream_retirement[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[
     bool, store.Error] waits {
     if hd.anonymous.blocked {
         return Ok(false)
     }
-    let candidate = quiet_anonymous(hd)
-    if let Some(caller) = candidate {
+    let mut tries = deque.len(hd.anonymous.retiring)
+    while tries != 0u64 {
+        tries -= 1u64
+        let Some(take caller) = deque.pop_front(mut hd.anonymous.retiring) else {
+            break
+        }
+        if !anonymous_quiet(hd, caller) {
+            deque.push_back(mut hd.anonymous.retiring, take caller)
+            continue
+        }
         match store.reclaim_streams(mut hd.db, caller) {
             Ok(_) => {
                 let _ = map.remove(mut hd.anonymous.callers, caller);
                 return Ok(true)
             },
-            Error(Held) => (),
+            Error(Held) => deque.push_back(mut hd.anonymous.retiring, take caller),
             Error(Full(_)) => {
+                deque.push_front(mut hd.anonymous.retiring, take caller)
                 hd.anonymous.blocked = true;
                 return Ok(false)
             },
-            Error(take problem) => return Error(take problem),
+            Error(take problem) => {
+                deque.push_front(mut hd.anonymous.retiring, take caller)
+                return Error(take problem)
+            },
         }
     }
     scan_anonymous_streams(mut hd.db, mut hd.anonymous)
