@@ -1,3 +1,0 @@
-type Hold {
-    proof: auth.Proof
-}

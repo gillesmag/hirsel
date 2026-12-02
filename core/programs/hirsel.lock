@@ -8,28 +8,10 @@ source = "member:acme"
 edges = ["std@1"]
 
 [[package]]
-id = "auth@1"
-version = "1.0.0"
-source = "member:auth"
-edges = ["effect@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "blob@1"
-version = "1.0.0"
-source = "member:blob"
-edges = ["auth@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
 id = "certs@1"
 version = "1.0.0"
 source = "member:certs"
 edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "coordination@1"
-version = "1.0.0"
-source = "member:coordination"
-edges = ["effect@1", "inbox@1", "jwtbind@1", "reservation@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "dns_cloudflare@1"
@@ -48,12 +30,6 @@ id = "dtls@1"
 version = "1.0.0"
 source = "member:dtls"
 edges = ["replay@1", "std@1"]
-
-[[package]]
-id = "effect@1"
-version = "1.0.0"
-source = "member:effect"
-edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "fleet_kernel@1"
@@ -151,12 +127,6 @@ id = "hirsel.ai/wire@1"
 version = "1.0.0"
 source = "member:wire"
 edges = ["hirsel.ai/runner_fixtures@1", "platform@1", "runner@1", "std@1", "store@1"]
-
-[[package]]
-id = "inbox@1"
-version = "1.0.0"
-source = "member:inbox"
-edges = ["effect@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "jwtbind@1"
@@ -276,12 +246,6 @@ id = "telemetry@1"
 version = "1.0.0"
 source = "member:telemetry"
 edges = ["std@1"]
-
-[[package]]
-id = "tenants@1"
-version = "1.0.0"
-source = "member:tenants"
-edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "turn@1"

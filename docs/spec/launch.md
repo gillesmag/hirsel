@@ -2266,7 +2266,7 @@ class child is granted at each start, the Front's Place route of a class child, 
 open line of a deploy (its allow list, its preview line, its hold on change and the refusal
 of a change between a recipe and `Open`). Open classes support `publish`, `on` and live-child
 `upgrade` over the `places` stream. The harness answers as for a fixed class.
-`tenants@1` records each directory row's template (TEN-2) and rolls out template changes
+`hirsel.ai/tenants@1` records each directory row's template (TEN-2) and rolls out template changes
 (TEN-8). See "Open classes" for the cold-child wake still to build.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
@@ -2694,7 +2694,7 @@ it had. There is no rollback operation: moving back is an `upgrade` to the earli
 template, with that template's own migration. Each `upgrade` counts against the
 tenant's deploy rate and answers `Error(Full(Rate))` over it.
 
-A Hub that keeps its children with `tenants@1` records on each directory row the template
+A Hub that keeps its children with `hirsel.ai/tenants@1` records on each directory row the template
 its child was ensured or last moved on, and moves a class's children from one template to
 another with that package's rollout steps
 ([TEN-2](tenants.md#ten-2-directories), [TEN-8](tenants.md#ten-8-rollout)).

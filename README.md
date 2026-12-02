@@ -103,7 +103,6 @@ for scope enrollment, recovery files, and the verified release receipt.
 - **[runner](core/programs/runner/)** — durable calls, live diff subscriptions, Rooms, and generated TypeScript/Swift SDKs ([SDK docs](sdk/client/README.md)).
 - **[platform](core/programs/platform/)** — Place hosting, cutovers, and recovery.
 - **[fleet](core/programs/fleet/)** & **[compute](core/programs/compute/)** — multi-host controller, host links and seeded simulator; elastic remote compute.
-- **[auth](core/programs/auth/)** — scoped bearer credentials.
 - **[mcp](core/programs/mcp/)**, **[quic](core/programs/quic/)**, **[webtransport](core/programs/webtransport/)** & **[webrtc_sfu](core/programs/webrtc_sfu/)** — MCP over Streamable HTTP, and a realtime media stack from RTP/DTLS/ICE to a WebRTC SFU.
 
 Highlights from [github.com/hirsel-lang](https://github.com/hirsel-lang):
@@ -112,6 +111,8 @@ Highlights from [github.com/hirsel-lang](https://github.com/hirsel-lang):
 - **Libraries** — [h2](https://github.com/hirsel-lang/h2), [h3](https://github.com/hirsel-lang/h3) (`hirsel.ai/h3`), [grpc](https://github.com/hirsel-lang/grpc), [llm](https://github.com/hirsel-lang/llm), [codecs](https://github.com/hirsel-lang/codecs) (AV1, Opus, H.264, images), [formats](https://github.com/hirsel-lang/formats) (`cbor`, `csv`, `toml`, `tz`, `xml`, `yaml`), [math](https://github.com/hirsel-lang/math), [regex](https://github.com/hirsel-lang/regex), [markdown](https://github.com/hirsel-lang/markdown), [cli](https://github.com/hirsel-lang/cli) (command-line parsing and terminal output), [search](https://github.com/hirsel-lang/search), [vector](https://github.com/hirsel-lang/vector), [doc](https://github.com/hirsel-lang/doc).
   - **[postgres](https://github.com/hirsel-lang/postgres)** — PostgreSQL client with TLS and streaming query results.
   - **[sqlite](https://github.com/hirsel-lang/sqlite)** — SQLite bindings with explicit `Foreign` capabilities.
+  - [durable](https://github.com/hirsel-lang/durable) provides durable effects, message delivery, authentication, coordination, and tenant lifecycle.
+  - [blob](https://github.com/hirsel-lang/blob) provides HTTP upload and download routes for Store blob collections.
 - **Apps** — [lash](https://github.com/hirsel-lang/lash) (durable LLM agent harness), [js](https://github.com/hirsel-lang/js) (JavaScript/TypeScript VM), [fank](https://github.com/hirsel-lang/fank) (Fleet-native CI/CD), [checkboxes](https://github.com/hirsel-lang/checkboxes) (One Million Checkboxes), [brownout](https://github.com/hirsel-lang/brownout) (3D robot arena).
 
 Browse the full catalog at **[pkg.hirsel.ai](https://pkg.hirsel.ai)** and [github.com/hirsel-lang](https://github.com/hirsel-lang). The toolchain ships a pinned Global route for the unwitnessed preview registry at `pkg.hirsel.ai`. Run `hirsel add <scope>/<pkg>@1` and `hirsel audit`.

@@ -309,7 +309,7 @@ has the prefix. Narrowing twice keeps both limits: the prefixes must both match,
 `remove` stays dropped. The prefix is a byte prefix and the test knows nothing of how a
 key was built, so a caller that builds composite keys must make them prefix-free: with
 keys of the form tenant id followed by session id, `within(sessions, "ab")` also reaches
-the sessions of tenant `abc`. In `tenants@1`, keys are built only by `keys.join`, which
+the sessions of tenant `abc`. In `hirsel.ai/tenants@1`, keys are built only by `keys.join`, which
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
 components to narrow by ([TEN-1](tenants.md#ten-1-keys)). `on` keeps one template of an
 open class ([Open classes](launch.md#open-classes)): narrowing to two different templates

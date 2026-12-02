@@ -1,7 +1,7 @@
 # Tenants
 
-`tenants@1` is the toolchain package a Hub uses to keep track of the children of its Place
-classes ([Launch, "Place classes"](launch.md#place-classes)). The platform owns what must
+[`hirsel.ai/tenants@1`](https://github.com/hirsel-lang/durable/tree/main/tenants)
+keeps track of a Hub's Place-class children ([Launch, "Place classes"](launch.md#place-classes)). The platform owns what must
 commit together or be approved: a child's identity, store, charge, route and removal. The
 package owns what is policy and lives in the Hub's own Store: which children the Hub wants,
 under which keys, in which state, and how a child proves itself to the Hub.
@@ -9,12 +9,12 @@ under which keys, in which state, and how a child proves itself to the Hub.
 | concern | owner |
 |---|---|
 | key to `PlaceKey`, the child's store, the class bound, the tombstone | the platform |
-| the application key of each child and its epoch | `tenants@1` (TEN-1, TEN-2) |
-| `Creating`, `Active`, `Suspended`, `Removed` | `tenants@1` (TEN-3) |
-| calling `places.ensure` and `places.remove` durably | `tenants@1` (TEN-4) |
-| drift between the directory and the class | `tenants@1` (TEN-5) |
-| a child's credential for calling the Hub | `tenants@1` (TEN-6) |
-| which template each child of an open class runs, and moving it | `tenants@1` (TEN-2, TEN-8) |
+| the application key of each child and its epoch | `hirsel.ai/tenants@1` (TEN-1, TEN-2) |
+| `Creating`, `Active`, `Suspended`, `Removed` | `hirsel.ai/tenants@1` (TEN-3) |
+| calling `places.ensure` and `places.remove` durably | `hirsel.ai/tenants@1` (TEN-4) |
+| drift between the directory and the class | `hirsel.ai/tenants@1` (TEN-5) |
+| a child's credential for calling the Hub | `hirsel.ai/tenants@1` (TEN-6) |
+| which template each child of an open class runs, and moving it | `hirsel.ai/tenants@1` (TEN-2, TEN-8) |
 
 The package is pure Hirsel. Its modules are `keys`, `lifecycle`, `directory`, `effects`,
 `reconcile`, `rollout` and `child`. `keys`, `lifecycle` and `child` take no capability but a `Secret`
@@ -28,12 +28,7 @@ child are the application's.
 its bytes. The length is an unsigned LEB128 number in its shortest form. `prefix` writes
 leading components the same way, and `split` reads a key back.
 
-```hirsel signatures tenants/keys
-// package tenants, module keys
-pub fn join(parts: List[Bytes]) -> Bytes
-pub fn prefix(parts: List[Bytes]) -> Bytes
-pub fn split(key: Bytes) -> Option[List[Bytes]]
-```
+See the [`keys` module](https://github.com/hirsel-lang/durable/blob/main/tenants/keys.hirsel) for its public declarations.
 
 - **Prefix-free.** `prefix(p)` is a byte prefix of `join(k)` exactly when the components of
   `p` are the leading components of `k`. `places.within(sessions, keys.prefix([tenant]))`
@@ -45,7 +40,7 @@ pub fn split(key: Bytes) -> Option[List[Bytes]]
   past the end, or a length not in its shortest form.
 - **Permanent.** A key names a child's store for good
   ([Launch, "Identity"](launch.md#place-classes)), so this encoding does not change within
-  `tenants@1`.
+  `hirsel.ai/tenants@1`.
 - A Hub that builds a class key any other way gets no guarantee from `within`.
 
 ### TEN-2: Directories
@@ -55,37 +50,7 @@ one directory per class, each under its own **directory name**. Everything the p
 stores, schedules and reconciles is keyed by that name, so two directories in one Store
 share no row.
 
-```hirsel signatures tenants/directory
-// package tenants, module directory
-pub opaque type Directory: shareable + send
-pub type Row: codec + send {
-    entry: lifecycle.Entry,
-    seed: Bytes,
-    template: Option[places.Template],
-    unmoved: Option[Unmoved]
-}
-pub type Unmoved: codec + send {
-    template: places.Template,
-    refused: places.MoveRefused
-}
-pub type Error: send = Name | SlugTaken | Lifecycle(lifecycle.Invalid) | Store(store.Error)
-    | Trigger(runner.triggers.Error)
-
-pub fn declare(mut d: store.Declare, label: String) -> Result[Directory, Error]
-pub fn name(dir: Directory) -> String
-pub fn key(id: Bytes, epoch: u32) -> Bytes
-pub fn entry_of(class_key: Bytes) -> Option[(Bytes, u32)]
-pub fn row(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[Row], Error]
-pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes, template: Option[
-    places.Template]) -> Result[lifecycle.Effect, Error]
-pub fn apply(mut tx: store.Tx, dir: Directory, id: Bytes, event: lifecycle.Event) -> Result[
-    lifecycle.Effect, Error]
-pub fn reach(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[places.Reach], Error]
-pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, Row)], Error]
-pub fn alias(mut tx: store.Tx, dir: Directory, slug: String, id: Bytes) -> Result[(), Error]
-pub fn unalias(mut tx: store.Tx, dir: Directory, slug: String) -> Result[(), Error]
-pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Bytes], Error]
-```
+See the [`directory` module](https://github.com/hirsel-lang/durable/blob/main/tenants/directory.hirsel) for its public declarations.
 
 - **Name.** A directory name is one to 64 bytes of `a` to `z`, `0` to `9` and `_`.
   `declare` refuses any other with `Error(Name)`. It declares the tables
@@ -123,27 +88,7 @@ pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Byte
 
 The lifecycle is one pure function over an entry. It reads no clock and no Store.
 
-```hirsel signatures tenants/lifecycle
-// package tenants, module lifecycle
-pub type State: codec + key + send = Creating | Active | Suspended | Removed
-pub type Entry: codec + send {
-    epoch: u32,
-    state: State,
-    reach: Option[places.Reach],
-    refused: Option[places.Refused]
-}
-pub type Event: codec + send = Add | Ensured(u32, places.Reach) | Refused(u32, places.Refused)
-    | Suspend | Resume | Remove
-pub type Effect: codec + key + send = Nothing | Ensure(u32) | Remove(u32)
-pub type Invalid: codec + key + send = Exists | Unknown | NotActive | NotSuspended | Epochs
-pub type Step: codec + send {
-    entry: Entry,
-    effect: Effect
-}
-
-pub fn step(take prior: Option[Entry], event: Event) -> Result[Step, Invalid]
-pub fn wanted(entry: Entry) -> bool
-```
+See the [`lifecycle` module](https://github.com/hirsel-lang/durable/blob/main/tenants/lifecycle.hirsel) for its public declarations.
 
 | prior | event | next | effect |
 |---|---|---|---|
@@ -182,44 +127,7 @@ The two outside calls run as durable Runner steps
 applies a lifecycle event stages the job its effect names, so an entry and its job commit
 together. A granted worker entry of the Hub drives the job.
 
-```hirsel signatures tenants/effects
-// package tenants, module effects
-pub type Grant: send {
-    classes: Map[String, places.Places],
-    hub: Secret
-}
-pub type Call: codec + send = Ensure(Bytes, Option[places.Template]) | Remove | Upgrade(
-    places.Template, places.Fates)
-pub type Job: codec + send {
-    directory: String,
-    key: Bytes,
-    call: Call
-}
-pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed | Moved(
-    places.Moved) | Unmoved(places.MoveRefused)
-pub type Ack: codec + send {
-    job: Job,
-    answer: Answer
-}
-pub opaque type Worker
-
-pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Caller, take Job) ->
-    Result[R, Capacity] waits]) -> Result[Worker, directory.Error]
-pub fn allow(mut entries: runner.triggers.Entries, w: Worker) -> Result[(), directory.Error]
-pub fn register[G: send, H: shareable + inert + send, App: inert + send, R: codec](
-    mut reg: runner.Registry[G, H], triggers: fn(H) -> runner.triggers.Tables, steps: fn(H) ->
-    runner.steps.Tables, app: fn(H) -> App, entry: StaticFn[fn(G, runner.Caller, take Job) ->
-    Result[R, Capacity] waits], fold: StaticFn[fn(mut store.Tx, App, Ack) -> Result[(), ()]],
-    encoded: u64, budget: u64) -> Result[(), runner.RegisterError]
-pub fn stage(mut tx: store.Tx, w: Worker, dir: directory.Directory, id: Bytes,
-    effect: lifecycle.Effect) -> Result[(), directory.Error]
-pub fn drive[H: inert + send](mut ctx: runner.steps.Ctx[Grant], take job: Job, fold: StaticFn[fn(
-    mut store.Tx, H, Ack) -> Result[(), ()]]) -> Result[(), runner.steps.StepError[()]] waits
-pub fn run(context: runner.TriggerContext, take grant: Grant, take job: Job, body: fn(
-    mut runner.steps.Ctx[Grant], take Job) -> Result[(), runner.steps.StepError[()]] waits) ->
-    Result[(), runner.steps.StepError[()]] waits
-pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[(), directory.Error]
-```
+See the [`effects` module](https://github.com/hirsel-lang/durable/blob/main/tenants/effects.hirsel) for its public declarations.
 
 - **A job names a class key.** `stage` writes `Job(directory, key(id, e), call)`: `Ensure`
   with the entry's seed bytes and template for the effect `Ensure(e)`, `Remove` for `Remove(e)`, and
@@ -259,16 +167,7 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
 Reconciliation compares one directory with the listing of its class and converges the
 class to the directory's intent. It runs only when the application schedules it.
 
-```hirsel signatures tenants/reconcile
-// package tenants, module reconcile
-pub type Drift: codec + key + send = Missing(Bytes, u32) | Unwanted(Bytes)
-
-pub fn plan(rows: List[(Bytes, lifecycle.Entry)], children: List[Bytes]) -> List[Drift]
-pub fn census(grant: effects.Grant, take directory: String) -> Result[List[Bytes],
-    places.Refused] waits
-pub fn repair(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[
-    Bytes]) -> Result[List[Drift], directory.Error]
-```
+See the [`reconcile` module](https://github.com/hirsel-lang/durable/blob/main/tenants/reconcile.hirsel) for its public declarations.
 
 - **Intent.** An entry that is `Creating`, `Active` or `Suspended` at epoch `e` intends
   the child `key(id, e)` to be registered. The directory intends no other key of the
@@ -304,26 +203,7 @@ The platform attests nothing about a caller
 authenticates the child itself. The Hub holds one `Secret`, the **hub secret**, and stores
 no secret per child.
 
-```hirsel signatures tenants/child
-// package tenants, module child
-pub type Seed: codec + send {
-    directory: String,
-    mac: Bytes,
-    body: Bytes
-}
-pub type Bound: codec + key + send {
-    directory: String,
-    key: Bytes,
-    expires_ms: u64
-}
-pub type Rejected: codec + key + send = Malformed | Mac | Expired
-
-pub fn mac_key(hub: Secret, directory: String, key: Bytes) -> Result[Bytes, MacError]
-pub fn seed(hub: Secret, directory: String, key: Bytes, body: Bytes) -> Result[Bytes, MacError]
-pub fn open(raw: Bytes) -> Option[Seed]
-pub fn credential(s: Seed, key: Bytes, expires_ms: u64) -> Bytes
-pub fn verify(hub: Secret, presented: Bytes, now_ms: u64) -> Result[Bound, Rejected]
-```
+See the [`child` module](https://github.com/hirsel-lang/durable/blob/main/tenants/child.hirsel) for its public declarations.
 
 - **The child's key.** `mac_key` is
   `k = HMAC-SHA256(hub secret, "tenants.v1.child" ‖ keys.join([directory, key]))`, with
@@ -376,24 +256,7 @@ platform has no rollout of an open class ([Launch, "`upgrade`"](launch.md#open-c
 so the Hub decides when each step runs, the fates of each move and what to do with a
 refusal.
 
-```hirsel signatures tenants/rollout
-// package tenants, module rollout
-pub type Page: codec + send {
-    children: List[Bytes],
-    next: Option[places.PlaceKey]
-}
-pub type Step: codec + send {
-    staged: List[Bytes],
-    refused: List[(Bytes, places.MoveRefused)]
-}
-
-pub fn page(grant: effects.Grant, take directory: String, old: places.Template, after: Option[
-    places.PlaceKey]) -> Result[Page, places.Refused] waits
-pub fn step(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[Bytes],
-    template: places.Template, fates: places.Fates) -> Result[Step, directory.Error]
-pub fn upgrade(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, id: Bytes,
-    template: places.Template, fates: places.Fates) -> Result[(), directory.Error]
-```
+See the [`rollout` module](https://github.com/hirsel-lang/durable/blob/main/tenants/rollout.hirsel) for its public declarations.
 
 - **`page`** runs in the granted entry (TEN-4). It reads one page of
   `places.list(places.on(p, old), after, n)` and answers its class keys, and in `next`

@@ -146,7 +146,7 @@ TEST_DATA = {
         "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",
         "README.md", "docs/COOKBOOK.md", "docs/FIRST-DAY.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
         "docs/coverage.md", "docs/internal/containment-generator.md",
-        "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/acme/README.md", "core/programs/auth/README.md",
+        "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/acme/README.md",
         "core/programs/dns_cloudflare/README.md", "core/programs/dns_route53/README.md",
         "core/programs/rtp_jitter/README.md",
         "core/programs/runner/RUNNER-SPEC.md",
