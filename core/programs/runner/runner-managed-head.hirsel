@@ -146,6 +146,22 @@ fn head_ended[G: send, H: shareable + inert + send, S: send](take job: ManagedHe
     let _ = channel.send(to, HeadEnded(take ended))
 }
 
+// Serves the Place, then writes its `place.end` record.
+fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
+    take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
+    H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
+    Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
+    take fields: ServingFields, take options: store.Opening, store_bytes: u64,
+    take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
+    on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
+    let t = p.telemetry
+    let ended = serve_place_until_end(take registries, settings, take p, take stop, status,
+        take watching, take observer, report, n_place, take fields, take options, store_bytes,
+        take follower_plan, claims, rooms, on_ready)
+    note_place_end(t, ended)
+    take ended
+}
+
 type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64)
 
 fn backing_start_error(take failure: BackingOpenError) -> StartError {
@@ -288,6 +304,9 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
         idle: idle, fields: take fields, hosted: hosted, publishing: take reads,
         http: take app_http, ..) = take job
+    let mut tel = head_telemetry(telemetry, random, operator.sample_ppm(settings))
+    let wake = open_wake(mut tel, fields.wake)
+    let mut migrated = false
     let expected_store = fields.store_id
     let persistent = persistent_backing(backing)
     let mut opening = take options
@@ -348,16 +367,18 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
             return Error(Open(StoreMismatch(expected, actual)))
         }
     }
+    mark_wake(wake, WAKE_STORE_OPEN)
     if !head_advance(to, inbox, Recovered) {
         close_store(take db) ?=> Open
+        end_wake(take wake, migrated, false)
         return Ok(None)
     }
     let prepared = match take registration {
         Some((take reg, take description, take record)) => head_prepare_for(mut db, selection,
             persistent, Ok(take reg), schema, n_place, tasks, Some((take description, take record)),
-            fields, None),
+            fields, None, mut migrated),
         None => head_prepare_for(mut db, selection, persistent, Ok(option.unwrap(take head_source)),
-            schema, n_place, tasks, None, fields, None),
+            schema, n_place, tasks, None, fields, None, mut migrated),
     }
     let (take prepared_reg, local, release) = match take prepared {
         Ok(take values) => take values,
@@ -367,6 +388,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         },
     }
     let mut reg = take prepared_reg
+    mark_wake(wake, WAKE_REGISTERED)
     // A place directory reopens a disk store at this version (RUNNER-SPEC §13.3).
     let version = if persistent {
         match activation_version(db) {
@@ -404,6 +426,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
     if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
         take read, take reported)) {
         close_store(take db) ?=> Open
+        end_wake(take wake, migrated, false)
         return Ok(None)
     }
     let running_grants = match take granting {
@@ -456,13 +479,16 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         clock: clock, tasks: tasks, head_to: take head_to, n_place: n_place, cut: take cut,
         idle: idle, fields: take fields))
     match publish_head(take db, take reg, take local, take publisher_registry, settings, n_place,
-        inbox, take mail, tasks, n_publisher, closing, take trigger_drive, take reads,
-        head_telemetry(telemetry, random, operator.sample_ppm(settings))) {
-        Ok(Some((take hd, take publishing))) => Ok(Some(ServingHead(head: take hd,
-            publishing: take publishing, inbox: take inbox, drain: take closing, tasks: tasks,
-            grants: take running_grants, temporary: take temporary))),
+        inbox, take mail, tasks, n_publisher, closing, take trigger_drive, take reads, take tel) {
+        Ok(Some((take hd, take publishing))) => {
+            end_wake(take wake, migrated, true)
+            Ok(Some(ServingHead(head: take hd, publishing: take publishing, inbox: take inbox,
+                drain: take closing, tasks: tasks, grants: take running_grants,
+                temporary: take temporary)))
+        },
         Ok(None) => {
             stop_grants(take running_grants)
+            end_wake(take wake, migrated, false)
             Ok(None)
         },
         Error(take problem) => {

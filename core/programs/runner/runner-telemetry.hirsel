@@ -96,11 +96,13 @@ pub const ROOM_DROP: u32 = 5
 
 pub const PLACE_WAKE: u32 = 6
 
-pub const PLACE_END: u32 = 7
+pub const PLACE_IDLE_STOP: u32 = 7
+
+pub const PLACE_END: u32 = 8
 
 /// The names `runner_names` registers first, in id order.
 pub fn runner_name_texts() -> List[String] {
-    let mut texts: List[String] = list.with_capacity(8)
+    let mut texts: List[String] = list.with_capacity(9)
     list.push(mut texts, "wire.call")
     list.push(mut texts, "store.txn")
     list.push(mut texts, "trigger.fire")
@@ -108,6 +110,7 @@ pub fn runner_name_texts() -> List[String] {
     list.push(mut texts, "call.unpark")
     list.push(mut texts, "room.drop")
     list.push(mut texts, "place.wake")
+    list.push(mut texts, "place.idle_stop")
     list.push(mut texts, "place.end")
     texts
 }
@@ -125,7 +128,7 @@ pub type CallTag: key =
     | ReplyMax
 
 /// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 7.
-pub const WIRE_CALLS_NAME: u32 = 8
+pub const WIRE_CALLS_NAME: u32 = 9
 
 pub fn wire_calls() -> telemetry.Counter[CallTag] noalloc {
     telemetry.Counter(name: telemetry.Name(id: WIRE_CALLS_NAME), first: telemetry.Cell(index: 0))
@@ -337,4 +340,107 @@ type RoomDrop {
 
 fn note_room_drop(t: Telemetry, sub: u32, state: bool, lost: u32) {
     telemetry.emit(t, telemetry.Name(id: ROOM_DROP), RoomDrop(sub, state, lost))
+}
+
+// A serving start's `place.wake` span: open from the head's start until the Place serves.
+type Wake {
+    span: Option[CallSpan],
+    at: std.telemetry.Context,
+    woken: bool
+}
+
+// The phase a `place.wake` mark records: the store opened, the registration prepared.
+const WAKE_STORE_OPEN: u64 = 1
+
+const WAKE_REGISTERED: u64 = 2
+
+// A serving start's wide record: whether a wake launch started it, whether its schema was
+// declared Migrate rather than Open, and whether the Place reached serving rather than a
+// stop that came while it opened.
+type WakeRecord {
+    woken: bool,
+    migrated: bool,
+    served: bool
+}
+
+// Opens the head's `place.wake` span on a new root. woken is the launch's wake word.
+fn open_wake(mut tel: HeadTelemetry, woken: bool) -> Wake {
+    let at = trace_root(mut tel.ids)
+    Wake(span: open_span(tel.t, at, PLACE_WAKE), at, woken)
+}
+
+// A phase mark under the wake span: one keyed record, stamped when the phase is reached.
+fn mark_wake(w: Wake, phase: u64) {
+    if let Some(s) = w.span {
+        std.telemetry.annotate(std.telemetry.scope(s.t, Some(w.at)), telemetry.Name(id: PLACE_WAKE),
+            Uint(phase))
+    }
+}
+
+// Closes the wake span with its record. A failed start never reaches here: its span closes
+// Abandoned with the failed bit.
+fn end_wake(take w: Wake, migrated: bool, served: bool) {
+    let Wake(span: take span, at: _, woken: woken) = take w
+    let Some(take s) = take span else {
+        return
+    }
+    let (sink, id, name) = end_span(take s)
+    telemetry.close(sink, id, name, WakeRecord(woken, migrated, served))
+}
+
+// An idle stop's point record: the idle window in ms that passed with no work.
+type IdleStop {
+    idle_ms: u64
+}
+
+// Writes `place.idle_stop` when a drain that starts is an idle stop of a Place with an idle
+// window, and returns whether it is one.
+fn note_idle_stop(t: Telemetry, idle: Option[u64], idle_stop: bool) -> bool {
+    if let Some(idle_ms) = idle {
+        if idle_stop {
+            telemetry.emit(t, telemetry.Name(id: PLACE_IDLE_STOP), IdleStop(idle_ms))
+        }
+    }
+    idle_stop
+}
+
+// How a Place's serving ended: 0 Stopped, 1 Unstarted, 2 Forced, 3 Deposed, 4 a start error;
+// number is the start error's variant ordinal in `StartError` order, else 0.
+type PlaceEnd {
+    result: u8,
+    number: u8
+}
+
+fn start_error_number(e: StartError) -> u8 {
+    match e {
+        Open(_) => 0,
+        Listen(_) => 1,
+        Missing(_) => 2,
+        DuplicateSetting(_) => 3,
+        InapplicableSetting(_) => 4,
+        Exceeds(_) => 5,
+        ServerReserve(_) => 6,
+        Full(_) => 7,
+        Route(_) => 8,
+        StopLost => 9,
+    }
+}
+
+// The `place.end` point record of a serving that returned ended. A Forced end and a start
+// error carry the failed bit.
+fn note_place_end(t: Telemetry, ended: Result[Ended, StartError]) {
+    let (result, number): (u8, u8) = match ended {
+        Ok(Stopped(_)) => (0, 0),
+        Ok(Unstarted) => (1, 0),
+        Ok(Forced(_)) => (2, 0),
+        Ok(Deposed(_, _)) => (3, 0),
+        Error(e) => (4, start_error_number(e)),
+    }
+    let name = telemetry.Name(id: PLACE_END)
+    let named = if result >= 2 && result != 3 {
+        std.telemetry.failed(name)
+    } else {
+        name
+    }
+    telemetry.emit(t, named, PlaceEnd(result, number))
 }

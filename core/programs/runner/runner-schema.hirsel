@@ -21,15 +21,16 @@ fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.D
     tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[G, H], H,
     Bytes), OpenError] waits {
     let launch = launch_env()
+    let mut migrated = false
     head_prepare_for(mut db, selection, persistent, take registration, schema, n_place, tasks,
-        take prepared, standalone_fields(launch), predecessor_bytes(launch))
+        take prepared, standalone_fields(launch), predecessor_bytes(launch), mut migrated)
 }
 
 fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
     persistent: bool, take registration: Result[Registry[G, H], RegisterError], schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks,
     take prepared: Option[(Bytes, ReleaseRecord)], fields: ServingFields, predecessor: Option[
-    Bytes]) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
+    Bytes], mut migrated: bool) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     if !store.is_disk(db) {
         let reg = (take registration) ?=> Place
         let installing = match selection {
@@ -42,6 +43,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
             reg.t.exported)) ?=> Store)?
         let h = if installing {
+            migrated = true
             let mut declaration = store.declare(db, Migrate) ?=> Migrate
             let made = match (code.callable(schema))(mut declaration) {
                 Ok(take made) => take made,
@@ -141,6 +143,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let ReleaseRecord(release: take release, ..) = take record
         return Ok((take reg, take h, take release))
     }
+    migrated = true
     let mut declaration = store.declare(db, Migrate) ?=> Migrate
     let h = match (code.callable(schema))(mut declaration) {
         Ok(take made) => take made,

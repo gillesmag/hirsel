@@ -305,7 +305,7 @@ pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made:
     take ended
 }
 
-fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
+fn serve_place_until_end[G: send, H: shareable + inert + send, S: send](
     take registries: ServingRegistries[G, H], settings: operator.BoundPlace, take p: PlaceConfig[G,
     H, S], take stop: StopInput, status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]], take observer: Option[StatusObserver], report: Option[Stderr], n_place: u64,
@@ -613,7 +613,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                 let started = host.mono_ns(clock)
                 phase = DrainingPlace(was_online)
                 let idle_stop = !none(hold_head)
-                fenced_drain = idle_stop
+                fenced_drain = note_idle_stop(telemetry, idle, idle_stop)
                 let bounds = if idle_stop {
                     Stop(lag_ms: 0u64, grace_ms: stop_config.grace_ms)
                 } else {
