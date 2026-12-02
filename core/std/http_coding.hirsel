@@ -169,7 +169,7 @@ pub fn body(kind: http_client.ContentCoding, max: u64, max_window: u64, clock: C
     let decoder: Decoder = match kind {
         Gzip => Flate(flate.decoder(Gzip)),
         Deflate => Flate(flate.decoder(Zlib)),
-        Zstd => Zstd(zstd.decoder_bounded(max_window, max)),
+        Zstd => Zstd(zstd.decoder(max_window, max, None())),
     }
     Body(decoder: take decoder, input: list.with_capacity(8192), cursor: 0, consumed: 0,
         remaining: max, clock, deadline, boundary: false, wire_end: false)

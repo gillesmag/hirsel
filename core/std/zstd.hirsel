@@ -36,10 +36,14 @@ type Tables: send {
     repeats: Inline[u64, 3]
 }
 
-pub opaque type Dictionary {
+type DictionaryState: send {
     id: u64,
     content: Bytes,
     tables: Tables
+}
+
+pub opaque type Dictionary {
+    state: DictionaryState
 }
 
 pkg type Weights {
@@ -694,7 +698,7 @@ pub fn dictionary(data: Bytes) -> Result[Dictionary, Error] {
     }
     let mut content: Bytes = list.with_capacity(list.len(data) - c.pos)
     list.append(mut content, list.slice(data, c.pos, list.len(data)))
-    Ok(Dictionary(id: id, content: take content, tables: tables))
+    Ok(Dictionary(state: DictionaryState(id: id, content: take content, tables: tables)))
 }
 
 // github.com/cespare/xxhash/v2 @ab37246c889f9db16b606fda1c232d659df9271d
@@ -872,7 +876,8 @@ type Scratch: send {
     tables: List[Tables]
 }
 
-pub opaque type Decoder: send {
+type DecodeState: send {
+    reserve_on_header: bool,
     max_window: u64,
     max_output: u64,
     total: u64,
@@ -885,6 +890,11 @@ pub opaque type Decoder: send {
     scratch: Scratch
 }
 
+pub opaque type Decoder: send {
+    state: DecodeState,
+    dict: Option[DictionaryState]
+}
+
 pkg fn smaller(a: u64, b: u64) -> u64 {
     if a < b {
         a
@@ -893,31 +903,47 @@ pkg fn smaller(a: u64, b: u64) -> u64 {
     }
 }
 
-pub fn decoder_bounded(max_window: u64, max_output: u64) -> Decoder {
-    let block_size = smaller(BLOCK_LIMIT, max_window)
-    let history: Bytes = list.with_capacity(smaller(max_window, max_output))
-    let pending: Bytes = list.with_capacity(smaller(block_size, max_output))
-    let literals: Bytes = list.with_capacity(smaller(block_size, max_output))
-    let header: Bytes = list.with_capacity(14)
-    let payload: Bytes = list.with_capacity(if block_size == 0 {
+fn reserve_buffers(mut d: DecodeState, window: u64, output: u64) {
+    let block_size = smaller(BLOCK_LIMIT, window)
+    list.clear(mut d.scratch.history)
+    list.clear(mut d.scratch.pending)
+    list.clear(mut d.scratch.literals)
+    list.clear(mut d.payload)
+    let decoded_block = smaller(block_size, output)
+    list.reserve(mut d.scratch.history, smaller(window, output))
+    list.reserve(mut d.scratch.pending, decoded_block)
+    list.reserve(mut d.scratch.literals, decoded_block)
+    list.reserve(mut d.payload, if block_size == 0 {
         1
     } else {
         block_size
     })
+}
+
+fn decode_state(max_window: u64, max_output: u64, reserve_on_header: bool) -> DecodeState {
     let mut tables: List[Tables] = list.with_capacity(1)
     list.push(mut tables, empty_tables())
     let frame = Frame(window: 0, size: 0, declared: None(), checksum: false, hash: xxh_start(),
         last: false)
-    let scratch = Scratch(history: take history, pending: take pending, literals: take literals,
+    let scratch = Scratch(history: list.new(), pending: list.new(), literals: list.new(),
         tables: take tables)
-    Decoder(max_window: max_window, max_output: max_output, total: 0, phase: Magic(), fault: None(),
-        header: take header, payload: take payload, flushed: 0, frame: frame, scratch: take scratch)
+    let mut d = DecodeState(reserve_on_header: reserve_on_header, max_window: max_window,
+        max_output: max_output, total: 0, phase: Magic(), fault: None(), header: list.with_capacity(
+        14), payload: list.new(), flushed: 0, frame: frame, scratch: take scratch)
+    if !reserve_on_header {
+        reserve_buffers(mut d, max_window, max_output)
+    }
+    take d
 }
 
 /// Start a frame decoder. The history and fixed block buffers are admitted
 /// up front, and step calls use only their existing capacity.
-pub fn decoder(max_window: u64) -> Decoder {
-    decoder_bounded(max_window, 0xffffffffffffffff)
+pub fn decoder(max_window: u64, max_output: u64, take dict: Option[Dictionary]) -> Decoder {
+    let saved = match take dict {
+        Some(Dictionary(state: take state)) => Some(take state),
+        None() => None(),
+    }
+    Decoder(state: decode_state(max_window, max_output, false), dict: take saved)
 }
 
 fn emit(mut f: Frame, mut s: Scratch, value: u8) {
@@ -952,6 +978,7 @@ fn emit_literals(mut f: Frame, mut s: Scratch, lo: u64, hi: u64) {
 fn emit_match(mut f: Frame, mut s: Scratch, distance: u64, n: u64, dict: Bytes) -> Result[(),
     ZstdError] {
     let dictionary_size = list.len(dict)
+    // RFC 8878 §5 keeps the dictionary available through exactly Window_Size.
     if distance > f.size {
         if f.size > f.window || distance - f.size > dictionary_size {
             return Error(Corrupt())
@@ -1057,8 +1084,8 @@ fn compressed_block(data: Bytes, mut f: Frame, mut s: Scratch, dict: Bytes, room
     Ok(())
 }
 
-fn block(mut d: Decoder, kind: u64, size: u64, dict: Option[View[Dictionary]]) -> Result[(),
-    ZstdError] {
+fn block(mut d: DecodeState, kind: u64, size: u64, dict: Option[View[DictionaryState]]) -> Result[
+    (), ZstdError] {
     let room = d.max_output - d.total
     if kind == 2 {
         match dict {
@@ -1116,7 +1143,7 @@ fn content_width(descriptor: u64) -> u64 {
     }
 }
 
-fn frame_header(mut d: Decoder, dict: Option[View[Dictionary]]) -> Result[(), ZstdError] {
+fn frame_header(mut d: DecodeState, dict: Option[View[DictionaryState]]) -> Result[(), ZstdError] {
     let mut c = Cursor(pos: 0)
     let descriptor = word(d.header, mut c, 1)?
     if descriptor & 8 != 0 {
@@ -1146,7 +1173,7 @@ fn frame_header(mut d: Decoder, dict: Option[View[Dictionary]]) -> Result[(), Zs
     }
     match dict {
         Some(saved) => {
-            if saved.id != id {
+            if id != 0 && saved.id != id {
                 return Error(Corrupt())
             }
             d.scratch.tables[0] = saved.tables
@@ -1159,7 +1186,17 @@ fn frame_header(mut d: Decoder, dict: Option[View[Dictionary]]) -> Result[(), Zs
             d.scratch.tables[0] = t
         },
     }
-    list.clear(mut d.scratch.history)
+    if d.reserve_on_header {
+        let room = d.max_output - d.total
+        let output = if width == 0 {
+            room
+        } else {
+            content
+        }
+        reserve_buffers(mut d, size, output)
+    } else {
+        list.clear(mut d.scratch.history)
+    }
     d.frame.window = size
     d.frame.size = 0
     d.frame.declared = if width == 0 {
@@ -1174,8 +1211,8 @@ fn frame_header(mut d: Decoder, dict: Option[View[Dictionary]]) -> Result[(), Zs
     Ok(())
 }
 
-fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[View[
-    Dictionary]]) -> Result[Option[flate.Stop], ZstdError] {
+fn advance(mut d: DecodeState, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[
+    View[DictionaryState]]) -> Result[Option[flate.Stop], ZstdError] {
     let phase = d.phase
     match phase {
         Magic() => {
@@ -1299,8 +1336,8 @@ fn advance(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes
     Ok(None())
 }
 
-fn run(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[View[
-    Dictionary]]) -> Result[flate.Stop, ZstdError] {
+fn run(mut d: DecodeState, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, dict: Option[View[
+    DictionaryState]]) -> Result[flate.Stop, ZstdError] {
     while true {
         match advance(mut d, input, mut at, limit, mut out, dict) {
             Ok(None()) => (),
@@ -1324,14 +1361,27 @@ fn run(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, di
 /// frame at the returned boundary. Alloc: none.
 pub fn decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[
     flate.Step, ZstdError] {
-    if let Some(error) = d.fault {
+    if let Some(error) = d.state.fault {
         return Error(error)
     }
     let chunk = list.slice(input, lo, hi)
     let start = list.len(out)
     let limit = list.capacity(out)
     let mut at: u64 = 0
-    let stop = run(mut d, chunk, mut at, limit, mut out, None())?
+    let stepped = {
+        let dict: Option[View[DictionaryState]] = match d.dict {
+            Some(saved) => Some(view saved),
+            None() => None(),
+        }
+        run(mut d.state, chunk, mut at, limit, mut out, dict)
+    }
+    let stop = match stepped {
+        Ok(stop) => stop,
+        Error(error) => {
+            d.dict = None()
+            return Error(error)
+        },
+    }
     Ok(flate.Step(consumed: at, produced: list.len(out) - start, stop: stop))
 }
 
@@ -1353,12 +1403,12 @@ fn frame_prefix(data: Bytes, at: u64) -> bool {
 }
 
 fn decode_frames(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64, dict: Option[View[
-    Dictionary]]) -> Result[(), Error] {
+    DictionaryState]]) -> Result[(), Error] {
     if list.len(data) == 0 {
         return Error(Data(Truncated()))
     }
     let entry = list.len(out)
-    let mut d = decoder_bounded(max_window, max_output)
+    let mut d = decode_state(max_window, max_output, true)
     let mut at: u64 = 0
     while true {
         let limit = list.capacity(out)
@@ -1395,7 +1445,7 @@ pub fn decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> 
 /// As decode, with a reusable validated dictionary.
 pub fn decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) ->
     Result[(), Error] {
-    decode_frames(mut out, data, max_output, max_window, Some(view d))
+    decode_frames(mut out, data, max_output, max_window, Some(view d.state))
 }
 
 pkg fn block_header(mut out: Bytes, n: u64, kind: u64, last: bool) {

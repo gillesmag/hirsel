@@ -15,7 +15,7 @@ pub type Error = Data(ZstdError)
 pub fn zstd.dictionary(data: Bytes) -> Result[Dictionary, Error]
 pub fn zstd.decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]
 pub fn zstd.decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]
-pub fn zstd.decoder(max_window: u64) -> Decoder
+pub fn zstd.decoder(max_window: u64, max_output: u64, take dict: Option[Dictionary]) -> Decoder
 pub fn zstd.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[flate.Step, ZstdError]
 pub fn zstd.encoder(level: u8) -> Encoder
 pub fn zstd.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> flate.Step
@@ -31,9 +31,11 @@ decoder must hold. RFC 8878 recommends that decoders support 8 MiB, which suits
 bytes (`ContentSize`). A frame with a checksum must match the low 32 bits of its XXH64
 (`Checksum`). XXH64 is private to this module. Bytes that are not a frame give
 `TrailingData(offset)`. `Dictionary` is a validated dictionary or raw-content prefix,
-reused across frames. Its frames must name its ID. `decode_step` is `flate.decode_step`'s
-push protocol, with the same [`Step` and stop reasons](flate.md#streaming), and it reports
-`Done` after each frame.
+reused across frames. A frame that names a dictionary ID must match it, while a frame that
+omits the ID may still use the supplied dictionary. `decoder` constructs a streaming decoder
+bounded by `max_window` and `max_output`, with an optional owned `Dictionary`. `decode_step`
+is `flate.decode_step`'s push protocol, with the same [`Step` and stop reasons](flate.md#streaming),
+and it reports `Done` after each frame.
 
 **Encoding.** `encoder`, `encode_step` and `finish_step` mirror `std.flate`'s streaming
 push protocol (reusing `flate.Step` and `flate.Stop`), compressing blocks with LZ77 bounded
@@ -45,8 +47,10 @@ appends `data` and that `zstd -d` accepts the frame. Levels 1 through 19 select 
 window log, hash log, chain depth, search length and target length.
 
 - **Authority.** None.
-- **Charging.** A decoder admits its window (at most `max_window`) and its tables, and an
-  encoder admits its level's sliding window, hash/chain tables and per-block scratch up front
+- **Charging.** A streaming `decoder` admits its window (at most `min(max_window, max_output)`)
+  and its tables up front; one-shot `decode` and `decode_with` size their history and block
+  buffers from each parsed frame header within those caps. An encoder admits its level's
+  sliding window, hash/chain tables and per-block scratch up front
   (about 1.1 MiB at level 1, 1.8 MiB at level 3, 3.8 MiB at level 9, and 8.3 MiB at level 19).
   Both are under the current limit. Whole-buffer outputs grow by GROWTH and are refunded on
   failure. The step operations admit nothing.

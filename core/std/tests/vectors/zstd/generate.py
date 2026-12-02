@@ -83,6 +83,10 @@ def refresh():
             packed = zstd("-c", "-3", "-D", str(dictionary), "--check", data=inputs[4])
             assert zstd("-dc", "-D", str(dictionary), data=packed) == inputs[4]
             frames.append([4, index, packed.hex()])
+        packed = zstd("-c", "-3", "-D", str(formatted), "--no-dictID", "--check", data=inputs[4])
+        assert packed[4] & 3 == 0
+        assert zstd("-dc", "-D", str(formatted), data=packed) == inputs[4]
+        frames.append([4, 1, packed.hex()])
 
     corpus = dict(inputs=[x.hex() for x in inputs], frames=frames, dictionaries=dictionaries)
     CORPUS.write_text(json.dumps(corpus, indent=2) + "\n")
