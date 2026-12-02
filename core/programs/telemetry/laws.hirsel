@@ -228,3 +228,64 @@ fn l10_one_batch() -> Result[(), ()] {
     assert(list.capacity(b.raw) == raw_capacity && list.capacity(b.w.out) == wire_capacity)
     Ok(())
 }
+
+fn two_sinks() -> exporter.Own {
+    let mut o = exporter.own()
+    // Two live regions with one sink each and a closed region between them.
+    for (transfer, at) in[(7u64, 0u64), (0u64, 1u64), (9u64, 2u64)] {
+        list.push(mut o.transfers, transfer)
+        list.push(mut o.base, at)
+        list.push(mut o.width, 1u64)
+        list.push(mut o.dropped, 0u64)
+        list.push(mut o.dropped, 0u64)
+        list.push(mut o.high, 0u64)
+    }
+    o
+}
+
+/// bug: a continuously busy first region consumes the whole batch every time.
+/// oracle: a quarter of 16 KiB holds one 4 KiB drain. The two busy sinks take turns.
+@test
+fn l10_telemetry_busy_sinks_take_turns() -> Result[(), ()] {
+    let mut b = exporter.batch(16384)
+    let mut o = two_sinks()
+    let drain = scoped fn(slot: u64, sink: u64, mut chunk: Inline[u8, 4096]) -> u64 {
+        assert((slot == 0 || slot == 2) && sink == 0)
+        chunk[0] = int.narrow(slot)
+        4096
+    }
+    for slot in[0u8, 2u8, 0u8, 2u8] {
+        exporter.fill(mut b, mut o, drain)
+        assert(list.len(b.raw) == 4096 && b.raw[0] == slot)
+    }
+    Ok(())
+}
+
+/// bug: a unit metric that cannot fit retries the same position, and dropped
+/// requests account for zero metrics even when they contained points.
+/// oracle: a 96-byte writer leaves 64 bytes after framing slack, too little for
+/// the envelope plus any unit point. With no size pressure, each live region
+/// writes five sink points and two region points, followed by three unit points.
+@test
+fn l10_telemetry_metrics_make_progress() -> Result[(), ()] {
+    let read = scoped fn(_slot: u64, _sink: u64, _cell: u64) -> u64 {
+        0
+    }
+    let from = exporter.From(slot: 0, sink: 0, item: 0)
+    let mut cells: List[u64] = list.with_capacity(67)
+    let mut empty = exporter.own()
+    let mut small = otlp.writer(96)
+    let tiny = exporter.metrics(mut small, read, mut empty, mut cells, from, 0, clocks(), service())
+    if let Some(_) = tiny.next {
+        fail("an empty metrics request must finish")
+    }
+    assert(tiny.items == 0 && tiny.lost == 3)
+    let mut o = two_sinks()
+    let mut w = otlp.writer(65536)
+    let full = exporter.metrics(mut w, read, mut o, mut cells, from, 0, clocks(), service())
+    if let Some(_) = full.next {
+        fail("all 17 points fit in one request")
+    }
+    assert(full.items == 17 && full.lost == 0)
+    Ok(())
+}
