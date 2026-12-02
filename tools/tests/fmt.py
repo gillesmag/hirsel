@@ -106,7 +106,11 @@ if __name__ == '__main__':
         print('launch settings reference')
         sys.exit(int(os.environ.get('FIXTURE_LAUNCH_STATUS', '0')))
 ''')
-        self.write('editors/tree-sitter-hirsel/check-local', '')
+        self.write('editors/tree-sitter-hirsel/check-local', '''import os, sys
+if status := os.environ.get('FIXTURE_PARSER_STATUS'):
+    print('parser corpus')
+    sys.exit(int(status))
+''')
         self.write('core/std/API-INDEX.md', 'current')
         self.write('core/tools/check_std_api_recipes.py', '''import os, sys
 print('API signatures')
@@ -179,24 +183,40 @@ sys.exit(index.read_text() != 'current')
 
     def test_documentation_runs_doc_checks_without_compiler_or_driver_checks(self):
         self.write('tools/check_doc_refs.py', 'print("doc references")\n')
-        self.write('editors/tree-sitter-hirsel/check-local', 'print("parser corpus")\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'checks')
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-        self.write('docs/spec/memory.md', 'Updated specification\n')
+        self.write('docs/INSTALL.md', 'Updated installation instructions\n')
         self.write('tools/buck2/toolchains/README.md', 'Updated toolchain documentation\n')
         self.git('add', '.')
-        status, output = self.run_fmt_result('--check')
+        with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '7'}):
+            status, output = self.run_fmt_result('--check')
         self.assertEqual(status, 0)
-        for check in ('doc references', 'parser corpus'):
-            self.assertIn(check, output)
-        for check in GATED + ('Darwin archive import law',):
+        self.assertIn('doc references', output)
+        for check in GATED + ('Darwin archive import law', 'parser corpus'):
             self.assertNotIn(check, output)
 
+    def test_editor_and_corpus_changes_propagate_parser_failure(self):
+        for path in ('editors/tree-sitter-hirsel/grammar.js', 'core/front/cases/new.hirsel',
+                     'docs/spec/syntax.md', 'docs/PRIMER.md', 'core/programs/new/hirsel.hcfg'):
+            with self.subTest(path=path):
+                changed = self.write(path, 'changed\n')
+                try:
+                    with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '7'}):
+                        status, output = self.run_fmt_result('--check')
+                    self.assertEqual(status, 7, output)
+                    self.assertIn('parser corpus', output)
+                finally:
+                    changed.unlink()
+        (self.root / 'core/front/cases/deleted.hirsel').unlink()
+        with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '7'}):
+            self.assertEqual(self.run_fmt('--check'), 7)
+
     def test_full_run_runs_every_gated_check(self):
-        status, output = self.run_fmt_result('--check', '--full-tree')
+        with patch.dict(os.environ, {'FIXTURE_PARSER_STATUS': '0'}):
+            status, output = self.run_fmt_result('--check', '--full-tree')
         self.assertEqual(status, 0)
-        for check in GATED:
+        for check in GATED + ('parser corpus',):
             self.assertIn(check, output)
 
     def test_change_to_what_a_gated_check_reads_runs_it_and_its_red_fails(self):

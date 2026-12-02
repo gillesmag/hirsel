@@ -16,8 +16,8 @@ and the launch settings reference only when the change touches what they read: t
 Buck inputs, the build graph, and the files the check scripts read. A full run runs them all.
 Native host source, ABI row and build-rule changes must compile every shipped
 standalone runtime slot on its release targets.
-The editor parser checks the core and
-spec corpus. Explicit
+The editor parser checks the corpus when its grammar or corpus inputs change.
+Explicit
 expectation comments exclude refusal/gap fixtures to preserve diagnostic coordinates.
 """
 
@@ -135,6 +135,16 @@ def build_graph(path):
 
 def changed_files(*paths):
     return [path for path in changed_paths(*paths) if (ROOT / path).is_file()]
+
+
+def editor_corpus_input(path):
+    # Keep this inventory in step with editors/tree-sitter-hirsel/check-corpus.
+    file = Path(path)
+    return (under(path, 'editors/tree-sitter-hirsel')
+            or (file.suffix == '.hirsel' and under(path, 'core'))
+            or file.suffix == '.hcfg'
+            or (file.suffix == '.md' and file.parent == Path('docs/spec'))
+            or path == 'docs/PRIMER.md')
 
 
 def config_projection(path, schema='--auto'):
@@ -350,10 +360,11 @@ def run(argv):
                                  '--materializations', 'none', '//:native-host-release-archives'], cwd=ROOT).returncode
         if status:
             return status
-    corpus = subprocess.run(
-        [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
-    if corpus.returncode:
-        return corpus.returncode
+    if change.paths is None or any(map(editor_corpus_input, change.paths)):
+        corpus = subprocess.run(
+            [sys.executable, str(ROOT / 'editors/tree-sitter-hirsel/check-local')], cwd=ROOT)
+        if corpus.returncode:
+            return corpus.returncode
     try:
         docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
                 or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
