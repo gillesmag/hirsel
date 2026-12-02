@@ -14,7 +14,7 @@ use std::{
 
 const NAME_BYTES: usize = size_of::<libc::sockaddr_storage>();
 const CONTROL_BYTES: usize = HEADER_BYTES - NAME_BYTES;
-const MAX_MESSAGES: usize = 64;
+const MAX_MESSAGES: usize = super::MAX_UDP_BATCH as usize;
 
 struct Record {
     slot: usize,
@@ -90,7 +90,7 @@ impl ReceivePool {
     pub(crate) fn read_arrived(
         &mut self,
         socket: &Socket,
-        budget: &mut TurnBudget,
+        budget: &TurnBudget,
         want: usize,
     ) -> io::Result<usize> {
         let mut taken = 0;
@@ -113,7 +113,7 @@ impl ReceivePool {
         &mut self,
         socket: &Socket,
         ingress: Option<&UdpRules>,
-        budget: &mut TurnBudget,
+        budget: &TurnBudget,
     ) -> io::Result<usize> {
         let count = budget.read_limit(self.free.len(), self.options);
         if count == 0 {
@@ -155,7 +155,6 @@ impl ReceivePool {
             let slot = self.free[free - 1 - i];
             let length = message.msg_len as usize;
             let captured = length.min(room);
-            budget.captured(captured);
             let header = &message.msg_hdr;
             // SAFETY: each header's name and control space were initialized before issue.
             let peer = unsafe { decode_address(header.msg_name.cast(), header.msg_namelen) };

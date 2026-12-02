@@ -229,6 +229,12 @@ impl Call {
                     if n != 0 && appended != length {
                         break;
                     }
+                    if !budget.dispatch(payload.len()) {
+                        if n == 0 {
+                            return Ok(Received::BudgetExhausted);
+                        }
+                        break;
+                    }
                     let packet = PacketCarrier {
                         case: 0,
                         peer: peer.into(),
@@ -271,7 +277,7 @@ impl Call {
                         break;
                     };
                     let ingress = (!resource.bound).then_some(resource.rules.as_ref());
-                    if socket.pool.read(&socket.socket, ingress, &mut budget)? == 0 {
+                    if socket.pool.read(&socket.socket, ingress, &budget)? == 0 {
                         return Ok(Received::BudgetExhausted);
                     }
                 }

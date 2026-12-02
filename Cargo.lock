@@ -1200,6 +1200,9 @@ dependencies = [
 [[package]]
 name = "hirsel-client"
 version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+]
 
 [[package]]
 name = "hirsel-client-tap"

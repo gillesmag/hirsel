@@ -171,7 +171,7 @@ impl Intake {
                 captured_at,
             } => {
                 let index = steer.select(members, peer, payload);
-                if !budget.dispatch(length) {
+                if !budget.dispatch(payload.len()) {
                     return false;
                 }
                 let discarded = match &mut queues[usize::from(index)] {

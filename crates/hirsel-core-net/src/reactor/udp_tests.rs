@@ -27,12 +27,12 @@ fn udp_receive_captures_gro_and_short_slots() {
     ];
     assert_eq!(sender.send_window(&data, &train).unwrap(), Window::Sent(2));
     let mut pool = ReceivePool::new(full).unwrap();
-    let mut budget = TurnBudget::default();
+    let budget = TurnBudget::default();
     // Linux coalesces the train into one GRO capture; Darwin has no GRO and
     // captures each datagram, with the same segments either way.
     let train_captures = if cfg!(target_os = "linux") { 1 } else { 2 };
     assert_eq!(
-        pool.read_arrived(&receiver, &mut budget, train_captures)
+        pool.read_arrived(&receiver, &budget, train_captures)
             .unwrap(),
         train_captures,
         "GRO capture"
@@ -60,9 +60,9 @@ fn udp_receive_captures_gro_and_short_slots() {
             Window::Sent(1)
         );
     }
-    let mut budget = TurnBudget::default();
+    let budget = TurnBudget::default();
     assert_eq!(
-        pool.read_arrived(&receiver, &mut budget, 2).unwrap(),
+        pool.read_arrived(&receiver, &budget, 2).unwrap(),
         2,
         "ordinary captures"
     );
@@ -87,8 +87,8 @@ fn udp_receive_captures_gro_and_short_slots() {
         Window::Sent(1)
     );
     let mut pool = ReceivePool::new(short).unwrap();
-    let mut budget = TurnBudget::default();
-    assert_eq!(pool.read_arrived(&receiver, &mut budget, 1).unwrap(), 1);
+    let budget = TurnBudget::default();
+    assert_eq!(pool.read_arrived(&receiver, &budget, 1).unwrap(), 1);
     let Some(Captured::Datagram {
         peer: source,
         ecn,
@@ -145,9 +145,9 @@ fn first_receive_into_a_fresh_pool_takes_no_page_faults() {
         );
     }
     let mut pool = ReceivePool::new(options).unwrap();
-    let mut budget = TurnBudget::default();
+    let budget = TurnBudget::default();
     let before = minor_faults();
-    assert_eq!(pool.read(&receiver, None, &mut budget).unwrap(), 64);
+    assert_eq!(pool.read(&receiver, None, &budget).unwrap(), 64);
     let faults = minor_faults() - before;
     assert!(faults <= 2, "first read faulted {faults} pages in");
 }

@@ -7,13 +7,17 @@ repository.workspace = true
 rust-version.workspace = true
 description = "The Hirsel client kernel: the pure step, its codecs and the transport driver."
 
-# The client corpus (core/tools/client_corpus.py --rust) is this crate's harness.
+# The client corpus (core/tools/client_corpus.py --rust) is this crate's harness. The
+# transport's socket laws, which a corpus step cannot reach, are in tests/.
 [lib]
 test = false
 doctest = false
 
 # The kernel is published as source with every generated Place binding, so it has no dependency.
 [dependencies]
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_tap)"] }

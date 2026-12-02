@@ -209,7 +209,7 @@ impl NetworkSettings {
                     "host.net.udp_batch",
                     net.udp_batch.unwrap_or(UDP_BATCH),
                     1,
-                    128,
+                    crate::udp::MAX_UDP_BATCH,
                 )?,
                 udp_bytes: check(
                     "host.net.udp_bytes",

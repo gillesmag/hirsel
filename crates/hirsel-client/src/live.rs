@@ -290,29 +290,17 @@ impl Transport for WebSocket {
                 return Read::Closed(code, from_peer);
             }
             let unread = &self.input[self.at..];
-            let header = match unread.get(1).map(|second| second & 0x7f) {
-                None => 2,
-                Some(126) => 4,
-                Some(127) => 10,
-                Some(_) => 2,
-            };
-            if unread.len() < header {
+            let Some((header, length)) = frame_bounds(unread) else {
                 if !self.fill() && self.closed.is_none() {
                     return Read::Idle;
                 }
                 continue;
-            }
+            };
             let (first, second) = (unread[0], unread[1]);
             if first & 0x70 != 0 || second & 0x80 != 0 {
                 self.closed = Some((1002, false));
                 continue;
             }
-            let length = match header {
-                2 => usize::from(second & 0x7f),
-                4 => usize::from(u16::from_be_bytes([unread[2], unread[3]])),
-                _ => usize::try_from(u64::from_be_bytes(unread[2..10].try_into().unwrap()))
-                    .unwrap_or(usize::MAX),
-            };
             if length > limit.saturating_sub(self.message.len()) {
                 self.closed = Some((1009, false));
                 continue;
@@ -377,23 +365,49 @@ impl Transport for WebSocket {
     }
 
     fn wait(&mut self, limit: Duration) {
-        if self.closed.is_some() || self.at < self.input.len() || limit.is_zero() {
+        if self.closed.is_some() || limit.is_zero() {
             return;
         }
-        // A blocking write of what is queued, then a blocking look at the next byte.
+        // A whole frame already buffered is news for `read`; a partial one waits for more.
+        let unread = &self.input[self.at..];
+        if frame_bounds(unread).is_some_and(|(header, length)| unread.len() - header >= length) {
+            return;
+        }
+        // One deadline bounds the write of what is queued and the look at the next byte.
+        // Each accepted write advances `written`, so a write the deadline cuts short resumes
+        // where it stopped and never resends a prefix.
+        let deadline = Instant::now() + limit;
         let blocking = (|| {
             self.stream.set_nonblocking(false)?;
-            self.stream.set_write_timeout(Some(limit))?;
-            self.stream.set_read_timeout(Some(limit))?;
-            let wrote = self.stream.write_all(&self.output[self.written..]);
-            if wrote.is_ok() {
-                self.output.clear();
-                self.written = 0;
+            while self.written < self.output.len() {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(());
+                }
+                self.stream.set_write_timeout(Some(left))?;
+                match self.stream.write(&self.output[self.written..]) {
+                    Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                    Ok(n) => self.written += n,
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                        return Ok(());
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            self.output.clear();
+            self.written = 0;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                self.stream.set_read_timeout(Some(left))?;
                 let _ = self.stream.peek(&mut [0u8]);
             }
-            self.stream.set_nonblocking(true)
+            Ok(())
         })();
-        if blocking.is_err() {
+        if blocking
+            .and_then(|()| self.stream.set_nonblocking(true))
+            .is_err()
+        {
             self.closed = Some((1006, true));
         }
     }
@@ -406,6 +420,23 @@ impl Transport for WebSocket {
         let _ = self.stream.shutdown(Shutdown::Both);
         self.closed.get_or_insert((1000, false));
     }
+}
+
+/// The header length and payload length of the frame `unread` starts with, once its header
+/// is complete. A 64-bit length past `usize` saturates, so the message limit refuses it.
+fn frame_bounds(unread: &[u8]) -> Option<(usize, usize)> {
+    let header = match unread.get(1)? & 0x7f {
+        126 => 4,
+        127 => 10,
+        _ => 2,
+    };
+    let length = match header {
+        2 => usize::from(unread[1] & 0x7f),
+        4 => usize::from(u16::from_be_bytes(unread.get(2..4)?.try_into().unwrap())),
+        _ => usize::try_from(u64::from_be_bytes(unread.get(2..10)?.try_into().unwrap()))
+            .unwrap_or(usize::MAX),
+    };
+    Some((header, length))
 }
 
 fn base64(bytes: &[u8]) -> String {

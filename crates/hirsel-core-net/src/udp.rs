@@ -16,6 +16,9 @@ pub use socket::Socket;
 
 pub const HEADER_BYTES: usize = 256;
 pub const FULL_SLOT_BYTES: u32 = 65_792;
+/// Most datagrams one turn may start, and the size of one receive call's header scratch.
+/// `host.net.udp_batch` accepts up to this bound, so a read never outgrows its scratch.
+pub const MAX_UDP_BATCH: u32 = 128;
 const ENTRY_STEP: u128 = 64;
 const BYTE_STEP: u128 = 16 * 1024;
 
@@ -217,13 +220,12 @@ impl TurnBudget {
         }
     }
 
+    /// Datagrams one receive may capture: each could fill a slot's payload room. Capture
+    /// charges nothing; a datagram's bytes are charged once, when [`Self::dispatch`] hands
+    /// it on, whether it was captured this turn or carried over from an earlier one.
     pub fn read_limit(&self, free: usize, options: Options) -> usize {
         free.min(self.datagrams)
             .min(self.bytes / options.payload_room())
-    }
-
-    pub fn captured(&mut self, bytes: usize) {
-        self.bytes -= bytes;
     }
 
     pub fn dispatch(&mut self, copied_bytes: usize) -> bool {
