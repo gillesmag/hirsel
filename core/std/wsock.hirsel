@@ -1089,8 +1089,18 @@ pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random
     if code != 101 {
         return Error(Http(code))
     }
-    Ok(Connected(reader: Reader(half: Local(take inbox), input: list.new(), cursor: 0,
+    admitted_client(Local(take inbox), Local(take to), config, clock, random)
+}
+
+/// Start client framing on an already admitted Wire transport (a local dial or
+/// a reader's launcher-stream write leg). Each client frame gets a fresh mask.
+pub fn admitted_client(take input: In, take output: Out, config: Config, clock: Clock,
+    random: Random) -> Result[Connected, Error] {
+    if !valid(config) {
+        return Error(Configuration)
+    }
+    Ok(Connected(reader: Reader(half: take input, input: list.new(), cursor: 0,
         decoder: websocket.decoder(Client, config.max_frame), clock, message_end: None),
-        writer: Writer(half: Local(take to), buffer: write_buffer()), outgoing: outbound(Client,
+        writer: Writer(half: take output, buffer: write_buffer()), outgoing: outbound(Client,
         config, Some(random))?, timers: timers(config, host.mono_ns(clock))))
 }

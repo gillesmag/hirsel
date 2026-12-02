@@ -3215,8 +3215,12 @@ holder, and a holder that moves leaves the reader. An exchange under the key goe
 reader while one is registered, and otherwise to the holder; a key whose holder has stopped
 and that has no reader answers as stopped. A reader registers once its first catch-up has
 returned, withdraws while its follower restarts, and is never started by a request: a
-request for a cold Place wakes or reaches the holder. An exchange that the reader's own
-group relays under the reader's own key is the reader's write leg and goes to the holder.
+request for a cold Place wakes or reaches the holder. The reader's session task sends `OpenWriteLeg` on its launcher Front
+stream to reach the holder under its own registered key. For an exchange opened on a registered
+group's own launcher stream, the Front sets `caller = Some(PlaceCaller(key, role,
+registration))` from its live table.
+Opens on unauthenticated peer links and all listener opens carry `None`. Dialing the
+reader group's address follows the same reader-first rule as any other listener.
 The launcher takes the attachment's role from the selected child's placement. The
 role word is 0 for a holder and 1 for a local reader. Reattaching that child
 preserves its role.

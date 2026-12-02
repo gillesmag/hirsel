@@ -509,6 +509,19 @@ fn open_socket(take socket: Socket, authority: Bytes, c: Clock, random: Random, 
     greet(take connected, c, random, keys, take token, until, mut greeting)
 }
 
+/// Open a reader's write leg on its group's Front stream and send the client's
+/// Hello. The session checks the returned Caller, store and branch before dispatch.
+pub fn open_write_leg(front: runner.FrontFence, c: Clock, random: Random, keys: List[Bytes],
+    take token: Option[Bytes], config: std.wsock.Config, until: Until) -> Result[Opened,
+    ConnectError] waits {
+    let socket = runner.reader_write_leg(front, until) ?=> |e| Transport(Network(e))
+    let (take input, take output) = net.split(take socket)
+    let connected = std.wsock.admitted_client(Stream(take input), Stream(take output), config, c,
+        random) ?=> Transport
+    let mut greeting = Greeting(welcomed: false, close_code: None, bookmark: None)
+    greet(take connected, c, random, keys, take token, until, mut greeting)
+}
+
 pub fn open_dial(dialer: std.wsock.Dialer, c: Clock, random: Random, keys: List[Bytes],
     take token: Option[Bytes], config: std.wsock.Config) -> Result[Opened, ConnectError] waits {
     let dest = Destination(route: InProcess(std.wsock.copy_dialer(dialer)), clock: c, random,

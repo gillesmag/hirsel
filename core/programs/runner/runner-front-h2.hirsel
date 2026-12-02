@@ -664,7 +664,7 @@ fn h2_resolve_place_task(take job: H2ResolveJob) waits {
     let H2ResolveJob(stream_id, key: take key, routing: take routing, clock, timeout_ms,
         inbox: take inbox) = take job
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), timeout_ms))
-    let (origin, take answer) = resolve_front_place(routing, take key, until)
+    let (origin, take answer) = resolve_front_place(routing, take key, None, until)
     let _ = channel.send(inbox, H2PlaceFound(stream_id, origin, take answer))
 }
 
@@ -746,7 +746,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
         OwnTarget => {
             let leg_id: LegId = (0u64, m.connection_id, serial)
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
-                uri: take path, route_key: None, accepted, trace)
+                uri: take path, route_key: None, accepted, trace, caller: None)
             let s = H2Stream(id: stream_id, state: StreamActive, is_head, chunked_req,
                 req_ended: end_stream, req_head: take http1_head, req_body: list.new(),
                 req_unconsumed: 0u64, leg_id, session: None, read_credit: 0u64, port: Some(
@@ -774,7 +774,7 @@ fn h2_open_stream(mut m: H2FrontMachine, stream_id: u32, end_stream: bool) waits
             }
             let stripped_uri: Bytes = clone(list.slice(path, prefix, list.len(path)))
             let opening = FrontHead(peer: host_front_peer(m.peer), method: take method,
-                uri: take stripped_uri, route_key: None, accepted, trace)
+                uri: take stripped_uri, route_key: None, accepted, trace, caller: None)
             let leg_id: LegId = (0u64, m.connection_id, serial)
             let s = H2Stream(id: stream_id, state: StreamResolving, is_head, chunked_req,
                 req_ended: end_stream, req_head: take stripped_head, req_body: list.new(),
@@ -1227,7 +1227,7 @@ fn h2_on_command(mut m: H2FrontMachine, take cmd: H2FrontInbox) -> bool waits {
                 return true
             }
             match take answer {
-                PlaceLive(take port) => {
+                PlaceLive(take port, _) => {
                     let Some(take opening) = replace(mut s.opening, None) else {
                         h2_remove_stream_order(mut m, sid)
                         let _ = h2.engine.release_stream(mut m.c, sid)

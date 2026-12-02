@@ -27,7 +27,14 @@ type LegWriter: send {
 /// holder, which runs on this host or is reached over a peer link to `node`, and at most
 /// one local reader. A later registration of either kind replaces the earlier one of
 /// that kind and leaves the other.
-pub type RouteRole: send = HolderRoute | RemoteRoute(u64) | ReaderRoute
+pub type RouteRole: codec + send = HolderRoute | RemoteRoute(u64) | ReaderRoute
+
+/// Identity of the live group whose launcher stream opened an exchange.
+pub type PlaceCaller: codec + send {
+    key: Bytes,
+    role: RouteRole,
+    registration: u64,
+}
 
 // `LocalHolder(origin)` is a group of this host; `RemoteHolder(node)` is the peer link's.
 type PlaceHolder = LocalHolder(u64) | RemoteHolder(u64)
@@ -39,18 +46,21 @@ type PlaceEntry {
     reader: Option[(u64, Sender[FrontEvent])],
 }
 
-type PlaceAnswer: send = PlaceLive(Sender[FrontEvent]) | PlaceStopped | PlaceUnknown
+type PlaceAnswer: send =
+    PlaceLive(Sender[FrontEvent], Option[PlaceCaller])
+    | PlaceStopped
+    | PlaceUnknown
 
 /// What the host says of a key under which no Place is live (docs/spec/launch.md "Place
 /// routes"): no registered Place has it, its Place cannot be woken, or its Place is waking
 /// and registers when it serves.
 pub type PlaceFinding: send = FoundUnknown | FoundStopped | FoundWaking
 
-// `ResolvePlace` with `true` asks for the holder alone: the write leg of a reader's session.
+// A write leg carries the origin of the launcher stream on which the Front received its open.
 type DirectoryOrder: send =
     RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent])
     | StopPlace(Bytes, u64, RouteRole)
-    | ResolvePlace(Bytes, bool, Sender[PlaceAnswer])
+    | ResolvePlace(Bytes, Option[u64], Sender[PlaceAnswer])
     | FoundPlace(Bytes, PlaceFinding)
     | HintPlace(Bytes, store.Position)
     | RegisterChallenge(Bytes, Bytes)
@@ -104,23 +114,33 @@ fn role_reads(role: RouteRole) -> bool noalloc {
 
 // The live registrant a resolve reaches: the key's reader unless the exchange is a write
 // leg, else its holder (RUNNER-SPEC §16.6).
-fn live_place(entry: PlaceEntry, holder_only: bool) -> Option[Sender[FrontEvent]] {
-    match entry.reader {
-        Some((_, port)) if !holder_only => return Some(channel.sender(port)),
-        _ => (),
+fn live_place(key: Bytes, entry: PlaceEntry, reader: Option[u64]) -> Option[PlaceAnswer] {
+    if let Some(origin) = reader {
+        let Some((registered, _)) = view entry.reader else {
+            return Some(PlaceStopped)
+        }
+        if registered != origin {
+            return Some(PlaceStopped)
+        }
+        return match entry.holder {
+            LiveHolder(LocalHolder(_), _, port) => Some(PlaceLive(channel.sender(port), Some(
+                PlaceCaller(key: clone(key), role: ReaderRoute, registration: registered)))),
+            LiveHolder(RemoteHolder(_), _, port) => Some(PlaceLive(channel.sender(port), None)),
+            NoHolder => None,
+        }
+    }
+    if let Some((_, port)) = entry.reader {
+        return Some(PlaceLive(channel.sender(port), None))
     }
     match entry.holder {
-        LiveHolder(_, _, port) => Some(channel.sender(port)),
+        LiveHolder(_, _, port) => Some(PlaceLive(channel.sender(port), None)),
         NoHolder => None,
     }
 }
 
-// The exchanges waiting on one key the host was asked about, each with whether it is a
-// write leg that only the holder serves. `asked` is true until the host answers, so one
-// miss asks once however many exchanges wait on it.
 type PlaceWaiters {
     asked: bool,
-    replies: List[(bool, Sender[PlaceAnswer])],
+    replies: List[(Option[u64], Sender[PlaceAnswer])],
 }
 
 fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool) {
@@ -133,23 +153,22 @@ fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool) {
     }
 }
 
-// Serve the waiters a registration in `role` reaches, and keep the write legs a reader
-// does not serve.
-fn serve_place_waiters(take waiting: PlaceWaiters, role: RouteRole, port: Sender[FrontEvent]) ->
-    Option[PlaceWaiters] {
-    let reads = role_reads(role)
-    let mut kept: List[(bool, Sender[PlaceAnswer])] = list.new()
-    for (holder_only, reply) in waiting.replies {
-        if reads && holder_only {
-            list.push(mut kept, (holder_only, channel.sender(reply)))
+// A waking holder may register after the requesting reader was replaced or withdrew.
+fn serve_place_waiters(key: Bytes, entry: PlaceEntry, mut waiting: Map[Bytes, PlaceWaiters]) {
+    let Some(take parked) = map.remove(mut waiting, key) else {
+        return
+    }
+    let mut kept: List[(Option[u64], Sender[PlaceAnswer])] = list.new()
+    for (reader, reply) in parked.replies {
+        if let Some(take answer) = live_place(key, entry, reader) {
+            let _ = channel.try_send(reply, take answer)
         } else {
-            let _ = channel.try_send(reply, PlaceLive(channel.sender(port)))
+            list.push(mut kept, (reader, channel.sender(reply)))
         }
     }
-    if list.len(kept) == 0u64 {
-        return None
+    if list.len(kept) != 0u64 {
+        map.insert(mut waiting, clone(key), PlaceWaiters(asked: parked.asked, replies: take kept))
     }
-    Some(PlaceWaiters(asked: waiting.asked, replies: take kept))
 }
 
 fn has_place_host(seek: Option[Sender[Bytes]]) -> bool noalloc {
@@ -197,11 +216,6 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                 let _ = channel.try_send(reply, take answer)
             },
             RegisterPlace(take key, origin, role, take port) => {
-                if let Some(take parked) = map.remove(mut waiting, key) {
-                    if let Some(take kept) = serve_place_waiters(take parked, role, port) {
-                        map.insert(mut waiting, clone(key), take kept)
-                    }
-                }
                 let mut entry = match map.remove(mut places, key) {
                     Some(take held) => take held,
                     None => PlaceEntry(holder: NoHolder, reader: None),
@@ -217,6 +231,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                         entry.reader = Some((origin, take port))
                     },
                 }
+                serve_place_waiters(key, entry, mut waiting)
                 map.insert(mut places, take key, take entry)
             },
             StopPlace(take key, origin, role) => {
@@ -241,6 +256,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                         entry.holder = NoHolder
                     }
                 }
+                serve_place_waiters(key, entry, mut waiting)
                 let empty = none(entry.reader) && match entry.holder {
                     NoHolder => true,
                     _ => false,
@@ -256,13 +272,14 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     }
                 }
             },
-            ResolvePlace(take key, holder_only, take reply) => {
+            ResolvePlace(take key, reader, take reply) => {
                 let live = match map.get(places, key) {
-                    Some(entry) => live_place(entry, holder_only),
+                    Some(entry) => live_place(key, entry, reader),
+                    None if !none(reader) => Some(PlaceStopped),
                     None => None,
                 }
-                if let Some(take port) = live {
-                    let _ = channel.try_send(reply, PlaceLive(take port))
+                if let Some(take answer) = live {
+                    let _ = channel.try_send(reply, take answer)
                     continue
                 }
                 if !has_place_host(seek) {
@@ -273,7 +290,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     Some(take held) => take held,
                     None => PlaceWaiters(asked: false, replies: list.new()),
                 }
-                list.push(mut parked.replies, (holder_only, take reply))
+                list.push(mut parked.replies, (reader, take reply))
                 if !parked.asked {
                     // A host that cannot be asked cannot wake the Place.
                     if !ask_place_host(seek, key) {
@@ -327,8 +344,7 @@ pub fn found_front_place(directory: FrontDirectory, take key: Bytes, finding: Pl
 }
 
 /// A group's routing in `directory`. With no key the group reaches other Places and is
-/// not reachable itself. A key that `place_key` refuses gives None. An exchange for its own
-/// key that a reader's group relays reaches the holder: it is a write leg (RUNNER-SPEC §16.6).
+/// not reachable itself. A key that `place_key` refuses gives None.
 pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[Bytes],
     role: RouteRole) -> Option[FrontRouting] {
     if let Some(named) = key {
@@ -673,8 +689,8 @@ type RelayJob {
 // and in the request line of the head bytes.
 fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: u64) -> (FrontHead,
     FrontClient) {
-    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace) =
-        take opening
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace,
+        ..) = take opening
     let rest: Bytes = clone(list.slice(uri, prefix, list.len(uri)))
     let mut client = take owned
     let from = client.target_at
@@ -684,21 +700,17 @@ fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: 
     list.append(mut data, list.slice(client.buffered, from + prefix, total))
     client.buffered = take data
     client.head_left -= prefix
-    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted, trace),
-        take client)
+    (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted, trace,
+        caller: None), take client)
 }
 
 // A Place the host is waking that has not registered by `until` is answered as one that
 // cannot be woken.
-fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, until: Until) -> (u64,
-    PlaceAnswer) waits {
+fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, reader: Option[u64],
+    until: Until) -> (u64, PlaceAnswer) waits {
     if let Some(held) = routing {
-        let holder_only = role_reads(held.role) && match held.key {
-            Some(own) => own == key,
-            None => false,
-        }
         let (reply, resolving): (Sender[PlaceAnswer], Receiver[PlaceAnswer]) = channel.new(1u64)
-        if let Ok(()) = channel.send(held.orders, ResolvePlace(take key, holder_only, take reply)) {
+        if let Ok(()) = channel.send(held.orders, ResolvePlace(take key, reader, take reply)) {
             return match channel.receive_until(resolving, until) {
                 Ok(take found) => (held.origin, take found),
                 Error(_) => (held.origin, PlaceStopped),
@@ -708,6 +720,99 @@ fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, until: Un
     (0u64, PlaceUnknown)
 }
 
+type WriteLegJob: send {
+    routing: FrontRouting,
+    back: core.Client[Bytes],
+    orders: Receiver[ClientWriteOrder],
+    events: Sender[FrontEvent],
+    clock: Clock,
+    until: Until,
+    write_ms: u64,
+}
+
+// Only this worker can send a dial to the selected holder. The socket on the
+// reader stream speaks the same masked WebSocket frames as a local Wire dial.
+fn write_reader_leg(take work: WriteLegJob) waits {
+    let WriteLegJob(routing: take routing, back: take back, orders: take orders,
+        events: take events, clock, until, write_ms) = take work
+    let named: Bytes = match routing.key {
+        Some(key) => clone(key),
+        None => return
+    }
+    let origin = routing.origin
+    let (_, take answer) = resolve_front_place(Some(take routing), take named, Some(origin), until)
+    let PlaceLive(take port, take caller) = take answer else {
+        return
+    }
+    let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
+        conn.new(1u64, bytes 0u64)
+    let Ok((take accept, take answers)) = take made else {
+        return
+    }
+    let dial = std.wsock.Dial(back: take back, accept: take accept)
+    let cfg = std.wsock.defaults(std.http_origin.native_origin())
+    if let Error(_) = channel.try_send(port, HandedClient(LocalClient(take dial, take cfg,
+        take caller), host.mono_ns(clock))) {
+        return
+    }
+    let Ok(std.wsock.Accepted(code: 101u16, to: take to)) = conn.receive_until(answers,
+        until) else {
+        return
+    }
+    write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, orders: take orders,
+        events: take events, stop: None))
+}
+
+fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool waits {
+    let Some(take routing) = share_front_routing(group.routing) else {
+        return front_send(mut group, out, WriteLegOpened(request, None))
+    }
+    if !role_reads(routing.role) || none(routing.key) || map.len(group.connections) >=
+        group.cfg.sockets_max || group.last_connection == 18446744073709551615u64 ||
+        group.last_session >= FRONT_CONTROL_HANDLE - 1u64 {
+        return front_send(mut group, out, WriteLegOpened(request, None))
+    }
+    let Ok((take back, take replies)) = std.wsock.local_conn(std.wsock.defaults(
+        std.http_origin.native_origin())) else {
+        return front_send(mut group, out, WriteLegOpened(request, None))
+    }
+    let id = group.last_connection + 1u64
+    let session = group.last_session + 1u64
+    let (orders, inbox): (Sender[ClientReadOrder], Receiver[ClientReadOrder]) = channel.new(3u64)
+    let (writes, frames): (Sender[ClientWriteOrder], Receiver[ClientWriteOrder]) = channel.new(2u64)
+    let read = (id, session, take replies, take inbox, channel.sender(group.events))
+    let Ok(take reading) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes, take read,
+        fn(take job: (u64, u64, Inbox[Bytes], Receiver[ClientReadOrder], Sender[
+        FrontEvent])) waits {
+        let (connection, s, take data, take grants, take events) = take job
+        front_upgraded_reads(Local(take data), list.new(), 0u64, s, grants, events)
+        let _ = channel.send(events, ClientFinished(connection))
+    }) else {
+        return front_send(mut group, out, WriteLegOpened(request, None))
+    }
+    let job = WriteLegJob(routing: take routing, back: take back, orders: take frames,
+        events: channel.sender(group.events), clock: group.clock, until: At(group.clock,
+        std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)),
+        write_ms: group.cfg.write_ms)
+    let Ok(take writing) = task.try_spawn(group.tasks, bytes group.limits.writer_bytes, (id,
+        take job), fn(take seed: (u64, WriteLegJob)) waits {
+        let (connection, take work) = take seed
+        let events = channel.sender(work.events)
+        write_reader_leg(take work)
+        let _ = channel.send(events, ClientFinished(connection))
+    }) else {
+        let _ = task.cancel_join(take reading)
+        return front_send(mut group, out, WriteLegOpened(request, None))
+    }
+    group.last_connection = id
+    group.last_session = session
+    map.insert(mut group.connections, id, FrontConnection(session: Some(session), outstanding: 0u64,
+        orders: Http1Read(take orders), writes: Http1Write(take writes), tasks: Some((take reading,
+        take writing)), away: None, leg: None, lease: None))
+    map.insert(mut group.sessions, session, id)
+    front_send(mut group, out, WriteLegOpened(request, Some(session)))
+}
+
 // Resolve the key once, when the head is complete, and relay this exchange to that
 // registrant. A later registration under the key serves only later exchanges.
 fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], writes: Sender[
@@ -715,9 +820,9 @@ fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], write
     ExchangeEnd waits {
     let RelayJob(connection, serial, key: take key, prefix, opening: take opening,
         client: take owned) = take job
-    let (origin, take resolved) = resolve_front_place(routing, take key, until)
+    let (origin, take resolved) = resolve_front_place(routing, take key, None, until)
     let port = match take resolved {
-        PlaceLive(take live) => take live,
+        PlaceLive(take live, _) => take live,
         PlaceStopped => {
             refuse_front_place(writes, true)
             return ExchangeOver
@@ -826,7 +931,7 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace), session))
+        uri: take uri, route_key, accepted, trace, caller: None), session))
 }
 
 // Admit one HTTP/2 stream leg into this group's Front loop. Refusal reports H2LegClosed
@@ -860,7 +965,7 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace), session))
+        uri: take uri, route_key, accepted, trace, caller: None), session))
 }
 
 // Abort an active HTTP/2 stream leg (client RST_STREAM or server StreamError): tell the

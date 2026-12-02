@@ -138,6 +138,7 @@ The receiver applies the configured maximum to the complete WebSocket frame.
 
 Runner's Front owns both connections. Once the Place admits the local session,
 `local_upgrade` starts the Wire reader, writer and timers on its exchange.
-The source for authentication is loopback. The host acknowledges the dial and
+`admitted_client` starts the client framing on the corresponding admitted transport
+and draws a fresh mask for each frame. The source for authentication is loopback. The host acknowledges the dial and
 transfers bytes on the common Front stream. Direct `local_server` callers can
 also admit a dial on bounded connections.

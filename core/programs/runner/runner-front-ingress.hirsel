@@ -31,6 +31,7 @@ type FrontHead: send {
     route_key: Option[u64],
     accepted: u64,
     trace: Option[std.telemetry.Context],
+    caller: Option[PlaceCaller],
 }
 
 // A traceparent is usable only when the request contains exactly one such field.
@@ -52,9 +53,10 @@ fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.C
 }
 
 fn announce_front(take opening: FrontHead, session: u64) -> FrontIn noalloc {
-    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace) =
-        take opening
-    Open(session, take peer, take method, take uri, route_key, accepted, trace)
+    let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace,
+        caller: take caller) = take opening
+    Open(session, peer: take peer, method: take method, uri: take uri, route_key,
+        accepted_ns: accepted, trace, caller: take caller)
 }
 
 fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
@@ -96,7 +98,7 @@ fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
     let std.http.FrontRequest(method: take method, target: take uri, route_key, body: take body,
         can_upgrade, close: close_after) = take req
     let envelope = FrontHead(peer: host_front_peer(peer), method: take method, uri: take uri,
-        route_key, accepted, trace: front_traceparent(data, head))
+        route_key, accepted, trace: front_traceparent(data, head), caller: None)
     let gzip = head.version == 1u8 && front_accepts_gzip(data, head)
     Ok((take envelope, FrontClient(reader: take input, buffered: take data, head_left: head.end,
         target_at: head.target.start, body: take body, body_done: false, can_upgrade, close_after,
@@ -198,14 +200,15 @@ fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] {
 }
 
 // The same route table that selects network upgrades selects bounded local dials.
-fn dial_front_head(index: std.router.RouteIndex, accepted: u64) -> Option[FrontHead] {
+fn dial_front_head(index: std.router.RouteIndex, accepted: u64, take caller: Option[PlaceCaller]) ->
+    Option[FrontHead] {
     let mut path: List[String] = list.new()
     let Ok(()) = std.router.request_segments(mut path, b"/hirsel") else {
         return None
     }
     let key = std.router.route_key(index, b"GET", path)?
     Some(FrontHead(peer: Local, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted,
-        trace: None))
+        trace: None, caller: take caller))
 }
 
 resource type PendingFrontDial: send {
@@ -249,7 +252,7 @@ type ClientWriteOrder: send =
 // read from it. EdgeH2Client is an edge connection that negotiated h2.
 type FrontArrival: send =
     NetworkClient(Socket, Addr, bool)
-    | LocalClient(std.wsock.Dial, std.wsock.Config)
+    | LocalClient(std.wsock.Dial, std.wsock.Config, Option[PlaceCaller])
     | EdgeClient(ReadHalf, WriteHalf, Addr, Option[EdgeStop], Option[EdgeLease], Bytes)
     | EdgeH2Client(ReadHalf, WriteHalf, Addr, Option[Receiver[u64]], Option[EdgeLease])
 
@@ -1006,8 +1009,8 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             }
             (Stream(take writer), take reader_task, take write_stop, take lease)
         },
-        LocalClient(take dial, take socket_cfg) => {
-            let Some(take opening) = dial_front_head(group.index, accepted) else {
+        LocalClient(take dial, take socket_cfg, take caller) => {
+            let Some(take opening) = dial_front_head(group.index, accepted, take caller) else {
                 let _ = std.wsock.try_refuse(take dial, 503u16)
                 return true
             }
@@ -1326,6 +1329,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         },
         ParkAccept(_) => false,
         ResumeAccept(_) => false,
+        OpenWriteLeg(request) => open_front_write_leg(mut group, request, out),
         Advanced(at) => {
             hint_front_reader(group.routing, at)
             true
@@ -1420,8 +1424,8 @@ fn front_accept(take job: FrontAcceptJob) waits {
                 Error(_) => break,
             },
             LocalDials(dials, cfg) => match conn.receive_until(dials, until) {
-                Ok(take dial) => AcceptedClient(LocalClient(take dial, clone(cfg)), host.mono_ns(
-                    clock)),
+                Ok(take dial) => AcceptedClient(LocalClient(take dial, clone(cfg), None),
+                    host.mono_ns(clock)),
                 Error(Empty) => AcceptInterrupted,
                 Error(_) => break,
             },

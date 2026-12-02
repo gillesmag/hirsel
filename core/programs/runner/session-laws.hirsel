@@ -1653,20 +1653,6 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     Ok(())
 }
 
-fn hint_law_link(s: std.sim.bucket.Bucket, tasks: Tasks, directory: FrontDirectory, origin: u64,
-    role: RouteRole) -> (FrontLink, Task[Result[(), NetError]]) {
-    let routing = option.unwrap(front_routing(directory, origin, Some(clone(b"hint-law")), role))
-    let (take host_side, take place_side) = local_front_link()
-    let running = task.spawn(tasks, bytes 4194304u64, (take host_side, tasks, s.time, take routing),
-        fn(take job) -> Result[(), NetError] waits {
-        let (take link, workers, time, take routes) = take job
-        run_front_group(RoutedOnly, take link, workers, time, std.http.defaults(), GroupLimits(
-            generation: 1u64, frame: 4096u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
-            scratch: 4096u64), None, Some(take routes))
-    })
-    (take place_side, take running)
-}
-
 fn hint_law_ready(front: PlaceFront, time: Clock) waits {
     let mut routes: List[(String, String)] = list.new()
     list.push(mut routes, ("GET", "/hirsel"))
@@ -1752,16 +1738,16 @@ fn test_reader_hint(real: Clock, rnd: Random, tasks: Tasks, trace_sink: Telemetr
     let (take directory, take routing) = result.unwrap(front_directory(tasks, None))
     let cfg = FrontFunding(frame_limit: 4096u64, row_bytes: 4068u64, group_bytes: 0u64,
         reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)
-    let (take holder_link, take holder_group) = hint_law_link(s, tasks, directory, 1u64,
-        HolderRoute)
+    let (take holder_link, take holder_group) = route_law_link(s.time, tasks, directory,
+        b"hint-law", 1u64, HolderRoute)
     let (take holder, take holder_tasks) = result.unwrap(start_front_sessions(take holder_link,
         tasks, 1u64, 8u64, cfg))
     hint_law_ready(holder, s.time)
     result.unwrap(channel.send(head, HintFront(channel.sender(holder.fence.responses))))
     let _ = option.unwrap(stream_time(head, None))
     let read = reader_law_start(s, rnd, tasks, 60000u64)
-    let (take reader_link, take reader_group) = hint_law_link(s, tasks, directory, 2u64,
-        ReaderRoute)
+    let (take reader_link, take reader_group) = route_law_link(s.time, tasks, directory,
+        b"hint-law", 2u64, ReaderRoute)
     let (take reader, take reader_tasks) = result.unwrap(start_reader_front(take reader_link, tasks,
         1u64, 8u64, cfg, channel.sender(read.to)))
     hint_law_ready(reader, s.time)
