@@ -4,6 +4,7 @@ pub const WIRE_OWNER_FLOOR: u64 = 65536u64
 
 const WIRE_OVERHEAD: u64 = 67108864u64
 
+/// Bounds pooled work charged to one admitted session, including credit backing and live subscription inputs.
 const WIRE_SESSION_CEILING: u64 = 16777216u64
 
 pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
@@ -15,10 +16,14 @@ pub const WIRE_POOL_BYTES: u64 = 384u64 * 1024u64 * 1024u64
 const CREDIT_RETURN_BATCH: u64 = 64u64
 
 pub type WireConfig: send {
+    /// Shared backing for admitted grants and pooled session work. The session task checks Place and session room before raising a grant.
     n_pool: u64,
+    /// Reserves the session's admitted granted-call work. Completions return to the session task by session and send identity.
     n_granted: u64,
+    /// Maximum live and deferred subscriptions on an admitted session row.
     max_subs: u64,
     socket: std.wsock.Config,
+    /// Per-session publication budget. Content stays charged while staged or held for a blocked write.
     budget: u64,
     n_service: u64,
     n_relay: u64,
@@ -60,7 +65,7 @@ const REFUSAL_ROW_BYTES: u64 = 48u64
 const MIN_REPLY_MAX: u64 = DONE_POSITION_BYTES + 12u64 + 255u64
 
 /// Largest reply_max accepted by with_reply_max at registration.
-pub const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / WIRE_OWNER_INBOX -
+pub const REPLY_CEILING: u64 = (WIRE_FRAME_MAX - BATCH_HEADER_BYTES) / SESSION_OUTPUT_C -
     REFUSAL_ROW_BYTES
 
 /// Encoded result bytes that fit in a Returned outcome at a valid reply_max.

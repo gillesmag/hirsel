@@ -26,7 +26,7 @@ Commits the reserved terminal reply on this refusal. Changing the count leaves e
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in calls. The default is 4096 and the range is 1 through 4294967295.
 
-Caps outstanding call credit across the Place. Old grants keep their backing until returned. Refuses a value outside the range of usable call counts in hirsel.10 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
+Caps outstanding calls across the Place's session rows. The session task backs each grant and sends its cumulative call and byte totals to the Front. A forwarded call stays charged until its head work and output settle. Refuses a value outside the range of usable call counts in hirsel.10 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
 
 <a id="place-call-window-item-bytes"></a>
 
@@ -34,7 +34,7 @@ Caps outstanding call credit across the Place. Old grants keep their backing unt
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in bytes. The default is 786432 and the range is 36 through 1844674407370955.
 
-Caps outstanding encoded item bytes across the Place. Old grants keep their backing until returned. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.10 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
+Caps outstanding encoded item bytes across the Place. The Front deducts accepted items and forfeits in arrival order. A repeated bound restores no bytes. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.10 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
 
 <a id="place-call-window-reclaim-delay-ms"></a>
 
@@ -42,7 +42,7 @@ Caps outstanding encoded item bytes across the Place. Old grants keep their back
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 30000 and the range is 1 through 18446744073709.
 
-Sets the time a peer has to forfeit excess unused credit. A running timer keeps its deadline. Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.
+Sets the time a peer has to forfeit excess unused credit. The session task records the first deadline in its session heap. Later advertisements leave a running deadline in place. Refuses zero, an unrepresentable duration or a first deadline outside the activation clock's range.
 
 <a id="place-http-relay-principal-max"></a>
 
@@ -734,7 +734,7 @@ Platform binds this `PlaceBacking` when opening an in-process host. Required sto
 
 ## `host.place_bytes`
 
-Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's Place shards. Each Place must fit one share. Omission refuses with `host.place_bytes`.
+Platform binds this `u64` when opening an in-process host. Required bytes partitioned among the host's Place shards. The admitted Place, its session capacity and its multiplexed transport must fit the shard reservation. Omission refuses with `host.place_bytes`.
 
 <a id="host-front-bytes"></a>
 
@@ -752,7 +752,7 @@ Platform binds this `u64` when opening an in-process host. Required positive hel
 
 ## `host.sessions`
 
-Platform binds this `u64` when opening an in-process host. Required positive wire session count per Place. Each Place funds its transport before starting. Omission refuses with `host.sessions`.
+Platform binds this `u64` when opening an in-process host. Required positive session capacity per Place. The session task funds the admitted rows, including pending cleanup after loss of the Front connection. Omission refuses with `host.sessions`.
 
 <a id="host-journal"></a>
 
@@ -764,13 +764,13 @@ Platform binds this `JournalBinding` when opening an in-process host. Required e
 
 ## `place.publisher_bytes`
 
-Runner binds this `u64` at Place open. Required positive staging bytes. The publisher must fund all admitted frames.
+Runner binds this `u64` at Place open. Required positive staging bytes, in addition to registration. The publisher funds each admitted read and subscription delivery through its final use.
 
 <a id="place-server-bytes"></a>
 
 ## `place.server_bytes`
 
-Runner binds this `u64` at Place open. Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers and fit the host reservation.
+Runner binds this `u64` at Place open. Required positive server grant in bytes. The relay, serving control, connections and handovers must fit the host reservation.
 
 <a id="place-state-bytes"></a>
 
@@ -800,7 +800,7 @@ Runner binds this `u64` at Place open. Required positive maximum frame size in b
 
 ## `place.stream_queue`
 
-Runner binds this `u64` at Place open. Required queued stream deliveries, from zero through four.
+Runner binds this `u64` at Place open. Required queued stream deliveries, from zero through four. A staged delivery keeps its charge through rendering and writing.
 
 <a id="place-move-max-outbox"></a>
 
@@ -824,7 +824,7 @@ Fleet binds this `u64` at controller open. Defaults to 6000 milliseconds. A posi
 
 ## `place.room_msg_blocks`
 
-Runner binds this `u64` at relay creation. Defaults to four message blocks per owner. The count is also each session's room send window: a session may have that many `Send` frames unfinished, and the owner returns one [send credit](../core/programs/runner/RUNNER-SPEC.md#send-credit) as the relay copies each message. A larger count lets a sender burst further ahead of the relay and costs one largest message per block in every owner. A positive count must fit the owner ceiling, including every message buffer, and the relay must fund the corresponding queue tokens before admission.
+Runner binds this `u64` at relay creation. Defaults to four message blocks per session. The count is also each session's room send window: a session may have that many `Send` frames unfinished, and the session returns one [send credit](../core/programs/runner/RUNNER-SPEC.md#send-credit) as the relay copies each message. A larger count lets a sender burst further ahead of the relay and costs one largest message per block in every session. A positive count and all its message buffers must fit the session ceiling. The relay funds the corresponding queue tokens before admission.
 
 <a id="place-room-ring-bytes"></a>
 

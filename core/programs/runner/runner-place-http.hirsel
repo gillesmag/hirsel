@@ -361,9 +361,9 @@ fn finish_place_http(take running: PlaceHttpTasks, clock: Clock) -> Result[(), S
 }
 
 pub type HttpAllowances: shareable + send {
-    /// Required positive staging bytes. The publisher must fund all admitted frames.
+    /// Required positive staging bytes, in addition to registration. The publisher funds each admitted read and subscription delivery through its final use.
     publisher_bytes: Option[u64],
-    /// Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers and fit the host reservation.
+    /// Required positive server grant in bytes. The relay, serving control, connections and handovers must fit the host reservation.
     server_bytes: Option[u64],
     /// Required positive factory grant per connection, in bytes. It must cover the connection's adapters over the Place registration.
     state_bytes: Option[u64],
@@ -373,7 +373,7 @@ pub type HttpAllowances: shareable + send {
     subscription_read_bytes: Option[u64],
     /// Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame, including the retiring session.
     frame_bytes: Option[u64],
-    /// Required queued stream deliveries, from zero through four.
+    /// Required queued stream deliveries, from zero through four. A staged delivery keeps its charge through rendering and writing.
     stream_queue: Option[u64],
 }
 

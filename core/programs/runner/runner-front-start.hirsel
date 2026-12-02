@@ -18,6 +18,7 @@ pub fn local_listen() -> Result[(Listen, Inbox[std.wsock.Dialer]), Capacity] {
 /// frame_limit bounds one message of the link; row_bytes bounds what one exchange
 /// or raw upgrade may have in flight.
 pub type FrontFunding: shareable + send {
+    /// Maximum frame on the multiplexed Place connection. Framed WebSocket admission requires room for the session's maximum message plus 128 bytes.
     frame_limit: u64,
     row_bytes: u64,
     group_bytes: u64,

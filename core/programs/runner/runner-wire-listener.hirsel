@@ -865,7 +865,7 @@ fn serve_rows[C: send, S: send](take seed: ServeTransport, take lifecycle: Optio
                 let read_window = if hooked {
                     1u64
                 } else {
-                    WIRE_OWNER_INBOX
+                    SESSION_OUTPUT_C
                 }
                 let opened = wire_row_open(WireOwner(upgraded: take up, service: take held,
                     publisher: share_post(pub_to), config: clone(config),

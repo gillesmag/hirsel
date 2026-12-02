@@ -194,7 +194,7 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
     set(mut db, table, 2u64, 0u64)
     let base = store.snapshot(db)
     let initial = store.version(base)
-    let churn = WIRE_OWNER_INBOX * 2u64
+    let churn = SESSION_OUTPUT_C * 2u64
     let mut keys: List[Bytes] = list.new()
     for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty,
         base)).rows {
@@ -253,7 +253,7 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
     let (asked, rounds): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
     result.unwrap(send_input(outbox, RoomRounds(take asked)))
     let _ = result.unwrap(channel.receive(rounds))
-    if list.len(stalled) != WIRE_OWNER_INBOX || !slot_law_empty(inbox) {
+    if list.len(stalled) != SESSION_OUTPUT_C || !slot_law_empty(inbox) {
         return Error("the stalled join row did not retain exactly C updates")
     }
     let mut slow = Client(caches: list.new(), last: list.new())

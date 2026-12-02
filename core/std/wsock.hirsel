@@ -1,10 +1,15 @@
 // Socket driver for websocket. Ingress policy is in `ingress_policy`.
 pub type Config: send {
+    /// Maximum WebSocket message size. For Hirsel framing the Place sends this value to the Front and funds a link frame limit at least 128 bytes larger.
     max_frame: u64,
     upgrade_ms: u64,
+    /// Time allowed for Hello. The serving session task schedules expiry in its session heap.
     hello_ms: u64,
+    /// Maximum pending handshakes. A pending handshake also occupies a Place admission slot.
     pending_max: u64,
+    /// Time allowed for the close handshake. The Place sends it with the framed upgrade and the Front schedules the transport linger.
     close_ms: u64,
+    /// Idle interval for a WebSocket. The serving session task schedules the idle probe and subsequent timeout for that session.
     idle_ms: u64,
     origin: http_origin.OriginPolicy,
 }

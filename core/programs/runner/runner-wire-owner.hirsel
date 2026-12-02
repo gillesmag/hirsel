@@ -1174,7 +1174,7 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
             return
         }
         st.done = Some(box.new(take mail))
-        if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
+        if wire_taken(mut st.run, SESSION_OUTPUT_C) {
             let _ = wire_owner_step(mut st, WDrained)
         }
     }
@@ -1418,7 +1418,7 @@ fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
     if list.len(st.deferred) != 0u64 || !none(st.held) || !none(st.done) {
         return
     }
-    while st.run + 1u64 < WIRE_OWNER_INBOX && (match deque.front(st.mail) {
+    while st.run + 1u64 < SESSION_OUTPUT_C && (match deque.front(st.mail) {
         Some(WireEvent(e: Input(f, ..))) => wire_plain(f),
         _ => false,
     }) {
@@ -1516,7 +1516,7 @@ fn wire_owner_runner[C: send](mut st: WireRow[C], shared: WireShared[C], take e:
 // run, in inbox order, and staged by one delivery job, so an owner whose staging falls behind
 // the publisher's rounds takes its backlog at once instead of one job per round.
 fn wire_take_updates[C: send](mut st: WireRow[C], mut updates: List[Update]) {
-    let wakes = wire_take_queued(mut st.mail, mut st.run, WIRE_OWNER_INBOX, mut updates,
+    let wakes = wire_take_queued(mut st.mail, mut st.run, SESSION_OUTPUT_C, mut updates,
         mut st.held)
     if wakes != 0u64 {
         let _ = wire_owner_step(mut st, WDrained)

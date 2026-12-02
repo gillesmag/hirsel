@@ -302,7 +302,7 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
         tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
     let owner = WireOwner(upgraded: take up, service: box.new(take service), publisher: take pub_to,
         config, reclaim_ns: 0u64, clock: time, tasks, managed: None, front: FrontPort(session: 1u64,
-        output: take seat_output), to: row_port(1u64, seat_grant), read_window: WIRE_OWNER_INBOX)
+        output: take seat_output), to: row_port(1u64, seat_grant), read_window: SESSION_OUTPUT_C)
     let running = task.spawn(tasks, bytes 16777216u64, EventLawBacklog(owner: take owner,
         round: take register, fence: take fence, to: take seat_grant, inbox: take seat_messages),
         event_law_backlog_owner)
@@ -581,7 +581,7 @@ fn latest_flood_closes_1008(tasks: Tasks) -> Result[(), String] waits {
         tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
     let owner = WireOwner(upgraded: take up, service: box.new(take service), publisher: take pub_to,
         config, reclaim_ns: 0u64, clock: time, tasks, managed: None, front: FrontPort(session: 1u64,
-        output: take seat_output), to: row_port(1u64, seat_grant), read_window: WIRE_OWNER_INBOX)
+        output: take seat_output), to: row_port(1u64, seat_grant), read_window: SESSION_OUTPUT_C)
     let running = task.spawn(tasks, bytes 16777216u64, LatestFloodOwner(owner: take owner,
         to: take seat_grant, inbox: take seat_messages), latest_flood_owner)
     let mut received: Bytes = list.with_capacity(EVENT_PIPE)

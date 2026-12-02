@@ -68,13 +68,13 @@ pub type Settings: send {
     shards: Option[ShardSettings],
     /// Required storage authority for session Places, DiskBacking or BucketBacking.
     backing: Option[PlaceBacking],
-    /// Required bytes partitioned among the host's Place shards. Each Place must fit one share.
+    /// Required bytes partitioned among the host's Place shards. The admitted Place, its session capacity and its multiplexed transport must fit the shard reservation.
     place_bytes: Option[u64],
     /// Required bytes partitioned among the host's shards for their live Places' Fronts, beside `host.place_bytes`. Each share must fund one Front at `host.sessions`, and each start's Front must fit its shard's room.
     front_bytes: Option[u64],
     /// Required positive helper count. The host funds the control reservation of every helper.
     units: Option[u64],
-    /// Required positive wire session count per Place. Each Place funds its transport before starting.
+    /// Required positive session capacity per Place. The session task funds the admitted rows, including pending cleanup after loss of the Front connection.
     sessions: Option[u64],
     /// Required explicit Standalone or Streamed journal. A stream plan requires Bucket authority.
     journal: Option[JournalBinding],

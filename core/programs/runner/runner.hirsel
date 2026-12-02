@@ -145,9 +145,11 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send, A: shareable
     n_place: u64,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
+    /// Maximum admitted session rows, including pending handshakes and disconnect cleanup. Pending obligations retain their admission slots.
     max_sessions: u64,
     proxies: List[std.net.Prefix],
     publisher_bytes: Option[u64],
+    /// Selects the generation's Front ingress. The Front takes the TCP listener or admits local opens. Both reach the Place over one multiplexed connection.
     listen: Listen,
     net: Net,
     tasks: Tasks,
@@ -229,10 +231,6 @@ fn cut_activity() -> Result[CutActivity, StartError] {
     let stopped = arc.new(CutStatus(started: false))
     let root = latest.new(arc.share(stopped))
     Ok(CutActivity(root: take root, started: take started, stopped: take stopped))
-}
-
-fn serve_inbox_capacity(limit: u64) -> u64 {
-    int.saturating_add(int.saturating_mul(limit, 2u64 + WIRE_OWNER_INBOX), 22u64)
 }
 
 fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sender[LifeEvent],

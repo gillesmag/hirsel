@@ -275,8 +275,8 @@ fn reserve_join(mut rounds: RoundRegister, take fence: Option[Latest[Fence]], li
 
 fn reserve_publication_slots() -> Result[List[Arc[()]], Capacity] {
     bound bytes publisher_join_slot_bytes() {
-        let mut seats: List[Arc[()]] = list.with_capacity(WIRE_OWNER_INBOX)
-        for _ in 0u64 .. WIRE_OWNER_INBOX {
+        let mut seats: List[Arc[()]] = list.with_capacity(SESSION_OUTPUT_C)
+        for _ in 0u64 .. SESSION_OUTPUT_C {
             list.push(mut seats, arc.new(()))
         }
         take seats

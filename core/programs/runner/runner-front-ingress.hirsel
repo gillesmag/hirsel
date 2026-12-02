@@ -801,13 +801,12 @@ fn front_write_until_close(take job: (u64, FrontWriteJob)) waits {
     let _ = channel.send(events, ClientFinished(id))
 }
 
-// scratch bounds the bytes all framed sessions together may hold for messages
-// larger than one receive loan that no call grant covers.
 type GroupLimits: cross + shareable + send {
     generation: u64,
     frame: u64,
     reader_bytes: u64,
     writer_bytes: u64,
+    /// Front-wide backing for framed non-Call input growing beyond 8,192 bytes. If the reservation does not fit, that session closes with 1013.
     scratch: u64,
 }
 

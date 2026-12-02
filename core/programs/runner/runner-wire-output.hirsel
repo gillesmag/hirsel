@@ -43,7 +43,7 @@ fn wire_queue_external(mut work: WireWork, max_frame: u64, budget: u64, take fra
     if wire_output_size(frame) > max_frame {
         return Error(Protocol(1009u16))
     }
-    if list.len(work.state.output) >= WIRE_OWNER_INBOX || wire_queued_bytes(work.state.output) +
+    if list.len(work.state.output) >= SESSION_OUTPUT_C || wire_queued_bytes(work.state.output) +
         wire_output_charge(frame, false) > int.saturating_sub(budget, held_external_bytes(
         work.state.sending)) {
         return Error(Busy)

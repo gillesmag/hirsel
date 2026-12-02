@@ -1,9 +1,16 @@
 const CREDIT_ITEM_FIXED: u64 = 228u64
 
-const WIRE_OWNER_INBOX: u64 = 5u64
+// RUNNER-SPEC §3 per-session output staging capacity C: the units a session stages
+// ahead of its writer, the run of takes that offers a progress token and a Drained wake,
+// and the replies the F12 reserve sizes.
+const SESSION_OUTPUT_C: u64 = 5u64
+
+fn serve_inbox_capacity(limit: u64) -> u64 {
+    int.saturating_add(int.saturating_mul(limit, 2u64 + SESSION_OUTPUT_C), 22u64)
+}
 
 fn done_frame_reserve(maximum: u64) -> u64 noalloc {
-    WIRE_OWNER_INBOX * (maximum + REFUSAL_ROW_BYTES)
+    SESSION_OUTPUT_C * (maximum + REFUSAL_ROW_BYTES)
 }
 
 fn wire_subscription_frame_limit(frame_max: u64, maximum: u64) -> u64 noalloc {

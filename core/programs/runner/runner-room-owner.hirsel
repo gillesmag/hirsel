@@ -672,7 +672,7 @@ fn wire_room_pass[C: send](mut st: WireRow[C]) -> Option[WireEvent] {
     match wire_take_mail(mut st.mail) {
         Some(take received_event) => {
             st.room_pass = Some(left - 1u64)
-            if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
+            if wire_taken(mut st.run, SESSION_OUTPUT_C) {
                 let _ = wire_owner_step(mut st, WDrained)
             }
             Some(take received_event)
@@ -695,7 +695,7 @@ fn wire_room_offer[C: send](mut st: WireRow[C]) -> bool waits {
     }
     if st.room_pass != Some(0u64) {
         if let None = st.room_pass {
-            st.room_pass = Some(WIRE_OWNER_INBOX);
+            st.room_pass = Some(SESSION_OUTPUT_C);
             return true
         }
         return false
