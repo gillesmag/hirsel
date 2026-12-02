@@ -88,6 +88,8 @@ pub type Control {
     me: u64,
     tables: ControlTables,
     rows: Map[u64, PlaceRow],
+    fencing: Map[u64, u64],
+    fences_sent_ns: u64,
     inventory: Map[u64, RegistrationInput],
     sent_at: Map[u64, u64],
     // One bucket client per Place for head reads, and when each last read.
@@ -125,6 +127,8 @@ fn row_places(c: Control) -> List[u64] {
 pub type ControlTables {
     places: store.Table[u64, PlaceRow],
     removals: store.Table[u64, Removal],
+    fences: store.Table[GenesisRecipient, FenceEvidence],
+    revoked_buckets: store.Table[u64, u64],
     registrations: store.Table[Bytes, RegisteredRow]
 }
 
@@ -143,7 +147,15 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
     let removal_codec: std.codec.Codec[Removal] = std.codec.of()
     let removals = store.declare_table(mut d, "fleet.removals", std.codec.key_u64(),
         take removal_codec)?
+    let recipient_key: std.codec.Key[GenesisRecipient] = std.codec.key_of()
+    let evidence: std.codec.Codec[FenceEvidence] = std.codec.of()
+    let fences = store.declare_table(mut d, "fleet.genesis_fences", take recipient_key,
+        take evidence)?
+    let revoked = store.declare_table(mut d, "fleet.revoked_buckets", std.codec.key_u64(),
+        std.codec.of_u64())?
     Ok(ControlTables(places, removals: store.finish(mut d, take removals)?,
+        fences: store.finish(mut d, take fences)?,
+        revoked_buckets: store.finish(mut d, take revoked)?,
         registrations: store.finish(mut d, take reg)?))
 }
 
@@ -192,9 +204,17 @@ pub fn control_open(db: store.Db, me: u64, take tables: ControlTables,
         }
         map.insert(mut rows, place, take saved)
     }
-    Ok(Control(dns: None, policy, me, tables: take tables, rows: take rows, inventory: map.new(),
-        sent_at: map.new(), heads: map.new(), read_at: map.new(), source: None, witness: map.new(),
-        bucket: None))
+    let mut fencing: Map[u64, u64] = map.new()
+    let mut pending = store.scan(reader, snap, tables.removals, Unbounded,
+        Unbounded) ?=> |_| Storage
+    while let Some((place, row)) = store.next(reader, mut pending) ?=> |_| Storage {
+        if row.phase == Fencing {
+            map.insert(mut fencing, place, row.generation)
+        }
+    }
+    Ok(Control(dns: None, policy, me, tables: take tables, rows: take rows, fencing: take fencing,
+        fences_sent_ns: 0, inventory: map.new(), sent_at: map.new(), heads: map.new(),
+        read_at: map.new(), source: None, witness: map.new(), bucket: None))
 }
 
 /// Give the controller the bucket client it reads `place`'s head with. A Place
@@ -554,6 +574,7 @@ pub type OperatorAsk: codec + send =
     | MintInvite(Option[u64])
     | Registered(u64, platform.operator.RegistrationKey)
     | RemovePlace(u64)
+    | ConfirmBucketRevoked(u64)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -576,6 +597,8 @@ pub type OperatorAnswer: codec + send =
     | RegistryUnavailable
     | RemovalRecorded(u64, RemovalPhase, u64)
     | HistoryUnavailable
+    | BucketRevocationRecorded(u64, u64)
+    | MustRevokeNode(u64)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -588,6 +611,15 @@ pub fn operator(mut c: Control, mut d: Deliveries, mut db: store.Db, mut hub: ho
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
+        ConfirmBucketRevoked(node) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            match confirm_bucket_revoked(mut db, c.tables, cell, node) {
+                Ok(take answer) => take answer,
+                Error(e) => DeployRefused(e),
+            }
+        },
         RemovePlace(place) => {
             if !host_links.can_configure(hub) {
                 return NotController

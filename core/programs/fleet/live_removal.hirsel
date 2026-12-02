@@ -35,6 +35,9 @@ pub type Removal: codec + send {
 fn begin_removal(mut c: Control, mut d: Deliveries, mut db: store.Db, place: u64) -> Result[
     OperatorAnswer, MoveError] waits {
     let answer = record_removal(mut db, c.tables, d.tables, place)?
+    if let RemovalRecorded(generation, Fencing, _) = answer {
+        map.insert(mut c.fencing, place, generation)
+    }
     if let RemovalRecorded(..) = answer {
         let _ = map.remove(mut c.rows, place)
         let _ = map.remove(mut d.rows, place)
@@ -94,4 +97,135 @@ pub fn record_removal(mut db: store.Db, control: ControlTables, orders: Delivery
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
     Ok(RemovalRecorded(generation, phase, count))
+}
+
+// The catalog key is enrolled by the controller's join transaction. A relay can repeat
+// this datagram after a link restart. Only the first receipt for this recipient changes
+// the outstanding count, in the same commit that stores its signature.
+fn receive_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
+    generation: u64, sig: Bytes) -> Result[(), MoveError] waits {
+    let snap = store.snapshot(db)
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if !ed25519.verify(key,
+        platform.fence_receipt_message(who.place, who.node, who.incarnation, generation), sig) {
+        return Ok(())
+    }
+    finish_fence(mut db, mut c, orders, who, generation, CatalogFence(store.copy_env(sig)))
+}
+
+fn finish_fence(mut db: store.Db, mut c: Control, orders: DeliveryTables, who: GenesisRecipient,
+    generation: u64, take evidence: FenceEvidence) -> Result[(), MoveError] waits {
+    let snap = store.snapshot(db)
+    let control = view c.tables
+    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let Some(removal) = store.get(reader, snap, control.removals, who.place) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if removal.phase != Fencing || removal.generation != generation || removal.outstanding == 0 {
+        return Ok(())
+    }
+    let Some(issued) = store.get(reader, snap, orders.genesis, who) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if issued >= generation {
+        return Ok(())
+    }
+    if let Some(_) = store.get(reader, snap, control.fences, who) ?=> |_| Storage {
+        return Ok(())
+    }
+    let final_recipient = removal.outstanding == 1u64
+    let mut next = take removal
+    next.outstanding -= 1u64
+    if next.outstanding == 0 {
+        next.phase = ReadyToErase
+    }
+    let ran = store.run(mut db, None, (store.copy_env(control), who, take evidence, take next), fn(
+        mut tx, e) -> Result[(), store.Error] {
+        store.put(mut tx, e.0.fences, e.1, clone(e.2))?
+        store.put(mut tx, e.0.removals, e.1.place, clone(e.3))
+    }) ?=> |_| Storage
+    let Committed(take done) = take ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    if final_recipient {
+        let _ = map.remove(mut c.fencing, who.place)
+    }
+    Ok(())
+}
+
+pub fn fence_pump(mut c: Control, d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
+    clock: Clock) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    if map.len(c.fencing) == 0 || now - c.fences_sent_ns < ASSIGN_RESEND_NS {
+        return Ok(())
+    }
+    c.fences_sent_ns = now
+    let snap = store.snapshot(db)
+    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let mut evicted: List[(GenesisRecipient, u64, u64)] = list.new()
+    for (place, generation) in c.fencing {
+        let first = GenesisRecipient(place, node: 0, incarnation: 0)
+        let last = GenesisRecipient(place, node: 18446744073709551615u64,
+            incarnation: 18446744073709551615u64)
+        let mut rows = store.scan(reader, snap, d.tables.genesis, Included(first), Included(
+            last)) ?=> |_| Storage
+        while let Some((who, _)) = store.next(reader, mut rows) ?=> |_| Storage {
+            if let Some(_) = store.get(reader, snap, c.tables.fences, who) ?=> |_| Storage {
+                continue
+            }
+            if let Some(revision) = store.get(reader, snap, c.tables.revoked_buckets,
+                who.node) ?=> |_| Storage {
+                list.push(mut evicted, (who, generation, revision))
+                continue
+            }
+            if !host_links.connected(hub, who.node) {
+                continue
+            }
+            let message = platform.genesis_fence_message(place, who.node, who.incarnation,
+                generation)
+            let Some(take sig) = sign_bytes(d.signer, message) else {
+                return Error(Storage)
+            }
+            send(mut hub, who.node, 0, FenceGenesis(who, generation, take sig))
+        }
+    }
+    for (who, generation, revision) in evicted {
+        finish_fence(mut db, mut c, d.tables, who, generation, RevokedBucket(revision))?
+    }
+    Ok(())
+}
+
+pub type FenceEvidence: codec + send = CatalogFence(Bytes) | RevokedBucket(u64)
+
+// Only the administrative listener can submit this request. A roster revocation
+// disconnects the Fleet link. The operator separately confirms that the external
+// Bucket authority for this node has been revoked.
+fn confirm_bucket_revoked(mut db: store.Db, tables: ControlTables, cell: store.Cell[
+    fleet_kernel.roster.Roster], node: u64) -> Result[OperatorAnswer, MoveError] waits {
+    let written = store.run(mut db, None,
+        (store.copy_env(cell), store.copy_env(tables.revoked_buckets), node), fn(mut tx, e) ->
+        Result[OperatorAnswer, store.Error] {
+        let Some(roster) = store.cell_fetch(tx, e.0)? else {
+            return Ok(UnknownNode(e.2))
+        }
+        let Some(member) = fleet_kernel.roster.lookup(roster, e.2) else {
+            return Ok(UnknownNode(e.2))
+        }
+        if member.status != Revoked {
+            return Ok(MustRevokeNode(e.2))
+        }
+        if store.fetch(tx, e.1, e.2)? != Some(member.revision) {
+            store.put(mut tx, e.1, e.2, member.revision)?
+        }
+        Ok(BucketRevocationRecorded(e.2, member.revision))
+    }) ?=> |_| Storage
+    let Committed(take done) = take written else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(store.copy_env(done.value))
 }

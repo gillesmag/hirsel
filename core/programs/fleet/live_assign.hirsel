@@ -334,6 +334,12 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
     let Some(take msg) = decode(data) else {
         return Ok(())
     }
+    if let FencedGenesis(who, generation, sig) = msg {
+        if who.node == from && incarnation >= who.incarnation {
+            return receive_fence(mut db, mut c, d.tables, who, generation, sig)
+        }
+        return Ok(())
+    }
     let Assigned(place, generation, take outcome) = take msg else {
         return Ok(())
     }

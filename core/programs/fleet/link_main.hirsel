@@ -151,6 +151,17 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
                 continue
             }
             if from == controller {
+                if let Some(FenceGenesis(who, generation, take sig)) = live.decode(data) {
+                    if who.node == node && who.incarnation <= incarnation {
+                        let query: platform.operator.Ask = FenceGenesisAsk(who.place, who.node,
+                            who.incarnation, generation, take sig)
+                        if let Some(FenceReceiptAnswer(take receipt)) = ask_host(n, c, query) {
+                            live.send(mut hub, controller, 0,
+                                FencedGenesis(who, generation, take receipt))
+                        }
+                    }
+                    continue
+                }
                 if let Some(RegistrationAck(digest, offset)) = live.decode(data) {
                     let finished = match pending {
                         Some(mut offer) => live.registration_ack(mut offer, digest, offset),

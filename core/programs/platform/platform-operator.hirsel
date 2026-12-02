@@ -26,11 +26,7 @@ fn fleet_operator(mut h: Host, conn: u64, ask: operator.Ask, now: Now, mut out: 
     launcher.Request]) waits {
     match ask {
         FenceGenesisAsk(place, node, incarnation, generation, sig) => {
-            let observed: Result[operator.Answer, Refused] = match fence_genesis(mut h, place, node,
-                incarnation, generation, sig) {
-                Ok(()) => node_view(h),
-                Error(e) => Error(clone(e)),
-            }
+            let observed = fence_genesis(mut h, place, node, incarnation, generation, sig)
             answer_observation(mut h, conn, take observed)
         },
         RegistrationAsk(cursor) => {

@@ -414,8 +414,8 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
         return
     }
     let ServingMode(gen, serve) = take mode else {
-        list.push(mut events, Refused(launcher.Child(group: clone(group), role: role), Unbuilt(
-            string.from("in-process launcher serves only"))))
+        list.push(mut events, Refused(launcher.Child(group: clone(group), role: role),
+            Unbuilt(string.from("in-process launcher serves only"))))
         return
     }
     let child = launcher.Child(group: clone(group), role: Serving(gen))
@@ -431,8 +431,8 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     }
     let bucket_session: Option[LocalBucket] = match a.backing {
         DiskBacking => None,
-        BucketBacking(b) => Some(share_bucket_with_prefix(b, bucket_session_prefix(b.prefix,
-            group.name))),
+        BucketBacking(b) => Some(
+            share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, group.name))),
     }
     let built: Result[LaunchBacking, Refused] = match take bucket_session {
         None => {
@@ -469,8 +469,9 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     a.next_job += 1u64
     list.push(mut a.kids, Kid(child: take child, stop: None, stopping: false, status: take root,
         job: job, shard: 0u64, charge: 0u64, expect: serve.store_id, ready: false,
-        store_accepted: false, selected: launcher.Selection(activation: serve.activation,
-        assembly: take assembly), dialer: None))
+        store_accepted: false,
+        selected: launcher.Selection(activation: serve.activation, assembly: take assembly),
+        dialer: None))
     list.push(mut a.pending, Launch(job: job, name: string.from(group.name),
         backing: take launch_backing, claim: clone(serve.move_envelope), sizing: a.sizing,
         version: serve.activation, idle: serve.idle, sessions: a.sessions, available: 0u64))
@@ -666,12 +667,12 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         CollectBegin => list.push(mut events, Fenced),
         Collect(_) => list.push(mut events, Collected(0u64)),
         CollectAbort => list.push(mut events, Collected(0u64)),
-        Admit(_, take attempt, _, _, _) => list.push(mut events, AdmissionFailed(take attempt,
-            Unassembled(string.from("in-process launcher")))),
+        Admit(_, take attempt, _, _, _) => list.push(mut events,
+            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher")))),
         AdmitData(_, _) => (),
         AdmitEnd(_) => (),
-        Assemble(take attempt) => list.push(mut events, AdmissionFailed(take attempt, Unassembled(
-            string.from("in-process launcher")))),
+        Assemble(take attempt) => list.push(mut events,
+            AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher")))),
         CutoverAck(_, _) => (),
         SelectServing(take c, cut) => select_serving(mut a, take c, cut),
         // A place task here has no `places` stream, so nothing is ever asked of the host.
@@ -805,8 +806,8 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
     if mismatch {
         let want = option.unwrap(a.kids[i].expect)
         stop_kid(mut a.kids[i])
-        list.push(mut events, Placed(take child, PlaceStoreMismatch(want.0, want.1, s.store_id.0,
-            s.store_id.1)))
+        list.push(mut events,
+            Placed(take child, PlaceStoreMismatch(want.0, want.1, s.store_id.0, s.store_id.1)))
     } else {
         a.kids[i].ready = true
         a.kids[i].dialer = Some(take dialing)
@@ -870,8 +871,8 @@ fn on_down(mut a: Actor, i: u64, take ended: Result[runner.Ended, runner.StartEr
     let mut events: List[launcher.Event] = list.new()
     let mut failed: Option[Refused] = None
     if let Ok(Deposed(claim, origin)) = ended {
-        list.push(mut events, Placed(clone(k.child), PlaceDeposed(claim.epoch, clone(claim.holder),
-            clone(origin))))
+        list.push(mut events,
+            Placed(clone(k.child), PlaceDeposed(claim.epoch, clone(claim.holder), clone(origin))))
         if !k.ready {
             failed = Some(Failed(string.from("deposed")))
         }
@@ -969,10 +970,11 @@ fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K]
 fn open_sessions(mut db: store.Db, max_places: u64) -> Result[Option[(Sessions, platform.Tables)],
     store.Error] waits {
     let mut d = store.declare(db, Migrate)?
-    let catalog = Catalog(sessions: declared(mut d, "local.sessions", std.codec.key_u64(),
-        std.codec.of())?, keys: declared(mut d, "local.keys", std.codec.key_bytes(),
-        std.codec.of())?, meta: declared(mut d, "local.meta", std.codec.key_u64(), std.codec.of())?)
-    let tables = platform.declare_tables(mut d)?
+    let catalog = Catalog(
+        sessions: declared(mut d, "local.sessions", std.codec.key_u64(), std.codec.of())?,
+        keys: declared(mut d, "local.keys", std.codec.key_bytes(), std.codec.of())?,
+        meta: declared(mut d, "local.meta", std.codec.key_u64(), std.codec.of())?)
+    let tables = platform.declare_tables(mut d, store.snapshot(db))?
     let _ = store.seal(mut db, take d)?
     let snap = store.snapshot(db)
     let next_id = match store.get(result.unwrap(store.reader(db, 0u64)), snap, catalog.meta,
@@ -1080,8 +1082,8 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     let (host_to, host_from): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(
         64u64)
     let fwd: fn(take Forward) -> () waits = forward_host
-    let forwarding = task.spawn(tasks, bytes 65536u64, Forward(from: take host_from,
-        to: channel.sender(me)), fwd)
+    let forwarding = task.spawn(tasks, bytes 65536u64,
+        Forward(from: take host_from, to: channel.sender(me)), fwd)
     let timers = platform.driver(tasks, clock, take host_to)
     let sizing = place_sizing(backing, options)
     let mut a = Actor(h: take opened_host, driving: take timers, shards: take shards,

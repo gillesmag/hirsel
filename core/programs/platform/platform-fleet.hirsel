@@ -556,8 +556,16 @@ pub fn genesis_fence_message(place: u64, node: u64, incarnation: u64, generation
     message
 }
 
+pub fn fence_receipt_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
+    let mut message = b"hirsel fleet fence receipt v1\x00"
+    for word in [place, node, incarnation, generation] {
+        list.put_word_le(mut message, word)
+    }
+    message
+}
+
 fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generation: u64,
-    sig: Bytes) -> Result[(), Refused] waits {
+    sig: Bytes) -> Result[operator.Answer, Refused] waits {
     if place == 0u64 || generation == 0u64 || incarnation == 0u64 || incarnation >
         h.node.incarnation || enrolled(h) != Some(node) || !fleet_signed(h,
         genesis_fence_message(place, node, incarnation, generation), sig) {
@@ -573,7 +581,25 @@ fn fence_genesis(mut h: Host, place: u64, node: u64, incarnation: u64, generatio
         }
         st(store.put(mut tx, env.0, env.1, env.2))
     })
-    decided(mut h, take written)
+    decided(mut h, take written)?
+    synced(mut h)?
+    let Some(starts) = view h.t.genesis_starts else {
+        return Error(Denied("genesis launch history unavailable"))
+    }
+    let reader = st(store.reader(h.db, 0u64))?
+    if let Some(_) = st(store.get(reader, store.snapshot(h.db), starts, place))? {
+        return Error(Denied("genesis launch requires Bucket credential revocation"))
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let key = catalog_signing_key(h, mut public)?
+    let message = fence_receipt_message(place, node, incarnation, generation)
+    let mut receipt: Bytes = list.with_capacity(64)
+    let width = secret.sign(key, Ed25519, h.random, message, mut receipt) ?=> |_| Missing(
+        "catalog signature")
+    if width != 64u64 {
+        return Error(Missing("catalog signature"))
+    }
+    Ok(FenceReceiptAnswer(take receipt))
 }
 
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
@@ -702,6 +728,14 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             let mut assignment: AssignmentRow = clone(call_env.1)
             if let Some(prior) = recorded {
                 assignment.journal_store = prior.journal_store
+            }
+            // An unclaimed signed assignment authorizes a genesis seat. Record the
+            // possibility of its conditional PUT in the same commit, before any Start
+            // leaves the catalog. Keep it even if the group disappears or a head binds.
+            if call_env.5 && list.len(call_env.4) == 0u64 {
+                if let Some(starts) = call_env.3.genesis_starts {
+                    st(store.put(mut tx, starts, assignment.place, 1u8))?
+                }
             }
             st(store.put(mut tx, call_env.3.assignments, call_env.0, take assignment))?
             // The move this generation completes no longer needs its reservation.

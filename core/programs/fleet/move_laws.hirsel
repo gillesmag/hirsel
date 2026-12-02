@@ -305,6 +305,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         result.unwrap(live.control_pump(mut cl.control, mut cl.db, mut cl.root.hub, clock))
         result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
     }
+    result.unwrap(live.fence_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     result.unwrap(live.delivery_pump(mut cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     if !cl.offline1 {
         tick(mut cl.b, clock)

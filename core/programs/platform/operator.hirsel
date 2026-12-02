@@ -742,6 +742,7 @@ pub type Answer: codec + send =
     | PlacementAnswer(Bytes, PlacementResult)
     | OperatorKeyAnswer(Bytes, bool)
     | CatalogAttestationAnswer(Bytes)
+    | FenceReceiptAnswer(Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

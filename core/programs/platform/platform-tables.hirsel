@@ -28,6 +28,7 @@ pub opaque type Tables {
     attestation: store.Table[u64, Bytes],
     node: store.Table[u64, NodeRow],
     genesis_floors: store.Table[u64, u64],
+    genesis_starts: Option[store.Table[u64, u8]],
     assignments: store.Table[String, AssignmentRow],
     reservations: store.Table[String, ReservationRow],
     // Place classes and the index of each class's children by PlaceKey (launch.md "Place
@@ -43,7 +44,14 @@ fn declared[K, V](mut d: store.Declare, name: String, take key: std.codec.Key[K]
     store.finish(mut d, take table)
 }
 
-pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
+pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Tables, store.Error] {
+    // A migrated catalog cannot establish that the node never launched a genesis seat.
+    let starts = if store.version(before) == 0 || store.has_table(before,
+        "platform.genesis_starts")? {
+        Some(declared(mut d, "platform.genesis_starts", std.codec.key_u64(), std.codec.of_u8())?)
+    } else {
+        None
+    }
     Ok(Tables(
         name_generations: declared(mut d, "platform.name_generations", std.codec.key_string(),
             std.codec.of_u64())?,
@@ -79,6 +87,7 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
         genesis_floors: declared(mut d, "platform.genesis_floors", std.codec.key_u64(),
             std.codec.of_u64())?,
+        genesis_starts: take starts,
         assignments: declared(mut d, "platform.assignments", std.codec.key_string(),
             std.codec.of())?,
         reservations: declared(mut d, "platform.reservations", std.codec.key_string(),

@@ -1327,7 +1327,13 @@ the Fleet signed for that purpose.
   key and its pending Place, recipient, incarnation and removal generation. Fence and
   erase receipts have distinct signature domains. The link helper only relays them.
   A recipient stays outstanding until its verified fence arrives or the node is evicted
-  and its Bucket credentials are revoked. Credential revocation cannot recall a copy of
+  and its Bucket credentials are revoked. For eviction the controller requires the
+  durable roster tombstone `Revoked`. After revoking that node's external Bucket
+  credentials, the administrator sends `ConfirmBucketRevoked(node)` through the local
+  owner's `fleet.sock`. The controller refuses the request until the tombstone exists.
+  It records the roster revision durably before releasing that node's outstanding
+  fences. The placement socket and Fleet link cannot submit this confirmation.
+  Credential revocation cannot recall a copy of
   an earlier conditional create still deliverable by the object service. Deleting the
   head while such a copy is deliverable is outside the guarantee.
 - **The erase barrier.** After all recipients are fenced, including those issued an

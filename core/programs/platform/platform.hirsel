@@ -443,7 +443,7 @@ pub fn open(take opened: store.Db, random: Random, input: Settings) -> Result[(H
     let events = reserve_events(first)?
     let mut db = take opened
     let mut d = st(store.declare(db, Migrate))?
-    let t = st(declare_tables(mut d))?
+    let t = st(declare_tables(mut d, store.snapshot(db)))?
     let _ = st(store.seal(mut db, take d))?
     open_reserved(take db, random, take t, first, take events)
 }
