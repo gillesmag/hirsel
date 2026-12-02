@@ -128,7 +128,7 @@ accepted order through `router.Observer`. For an edge join, the RTC-8
 adapter requests a canonical `(participant, epoch)` on the room stream. CAS-1 governs the assignment. The edge waits for the answer before admitting the join.
 
 **Streams.** Stream frames contain a variable-length tag, a variable-length
-body length and the body. [Wire message definitions](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/wire.hirsel)
+body length and the body. [Wire message definitions](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/wire.hirsel)
 give the tags and field encodings. Room-scoped control messages carry
 `(room_num, term, seq)`. The sequence is per room, stream and direction.
 The receiver applies messages in order and acknowledgments name the sequence
@@ -159,12 +159,12 @@ layer number. A receiver drops and counts datagrams for an unannounced layer.
 
 On the link, RTP header-extension IDs follow the RTC-1 `Ext` order starting
 at 1. Payload types follow the RTC-2 codec order starting at 96. The sender
-rewrites to this [canonical table](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/canon.hirsel).
+rewrites to this [canonical table](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/canon.hirsel).
 The receiver treats the layer as a publication negotiated with that table
 and applies the RTC-5 subscriber rewrite.
 
 The link's DPLPMTUD-validated payload must reach
-[`place.cascade.mtu`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L5) to carry
+[`place.cascade.mtu`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L5) to carry
 media. The standalone link opener binds that path floor after validating it.
 The sender also checks that the RTP packet plus its cascade header fits the
 link's validated QUIC-7 `max_datagram_payload`.
@@ -196,9 +196,9 @@ delivery and repair share the RTP payload. Fan-out adds no payload copy per edge
   per-publication throttle.
 - QUIC-6 bounds each link. When QUIC counts a congestion drop, the sender
   sheds the highest forwarded layers first on that link, at most one encoding per
-  [`place.cascade.congestion_step_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L17).
+  [`place.cascade.congestion_step_ms`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L17).
   It restores one encoding after
-  [`place.cascade.congestion_recover_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L20)
+  [`place.cascade.congestion_recover_ms`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L20)
   without a drop or another change. Other links and local allocations keep their
   layers. The two timers move only the link's encoding ceiling. CAS-5 lease
   deadlines and the control stream's priority do not read them.
@@ -345,11 +345,11 @@ outside its bounds with `LinkError.Setting` naming the setting, then a grant
 below this price with `LinkError.Grant`, and only then creates the endpoint.
 `start_cascade` adds the price to the cascade unit's and refuses a smaller
 unit grant before it starts the unit. QUIC stages at most
-[`place.cascade.send_batch`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L14)
+[`place.cascade.send_batch`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L14)
 packets before a send.
 
 Each `process_events` call or `drive_links` round is one drain. It emits at most
-[`place.cascade.drain_events`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L10)
+[`place.cascade.drain_events`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L10)
 stream and media events across all links, plus at most one close and one
 readiness report per connection. Media datagrams count in arrival order. One
 that arrives after the count is spent is dropped and counted. Readable streams
@@ -416,11 +416,11 @@ The serving Place belongs with the SFU in the realtime repository after cut 3.
 | Edge renewal interval | `lease_ms / 3` | Time between renewal requests |
 | `LinkLimits.drift_ppm` | 1,000 ppm | Assumed rate bound for directory, home and every edge |
 | `LinkLimits.guard_ms` | 5 ms | UDP send guard and transitive lease margin |
-| [`place.cascade.mtu`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L5) | 1,400 bytes | Minimum validated datagram payload |
-| [`place.cascade.drain_events`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L10) | 256 | Stream and media events per drain |
-| [`place.cascade.send_batch`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L14) | 64 | Staged packets per send |
-| [`place.cascade.congestion_step_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L17) | 150 ms | Shortest time between sheds on a link |
-| [`place.cascade.congestion_recover_ms`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/settings.hirsel#L20) | 3,000 ms | Quiet time before a link restores an encoding |
+| [`place.cascade.mtu`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L5) | 1,400 bytes | Minimum validated datagram payload |
+| [`place.cascade.drain_events`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L10) | 256 | Stream and media events per drain |
+| [`place.cascade.send_batch`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L14) | 64 | Staged packets per send |
+| [`place.cascade.congestion_step_ms`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L17) | 150 ms | Shortest time between sheds on a link |
+| [`place.cascade.congestion_recover_ms`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/settings.hirsel#L20) | 3,000 ms | Quiet time before a link restores an encoding |
 
 The common drift default allows for the Linux NTP frequency term of ±500 ppm.
 Linux can also adjust the tick and phase. Apple's `adjtime` slews calendar time
@@ -445,9 +445,9 @@ rounded wait, including for a grant between millisecond boundaries. Reconnecting
 at the same node with a new ledger owner leaves the old grant outstanding.
 
 
-- [Cascade directory and link laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/laws.hirsel)
-- [Cascade lease and revocation laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/fence_laws.hirsel)
-- [Cascade forwarding laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/forward_laws.hirsel)
-- [Cascade repair laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/repair_laws.hirsel)
-- [Cascade fault and admission laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/fault_laws.hirsel)
-- [Three-node qualification runner](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/cascade/k10/run.py)
+- [Cascade directory and link laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/laws.hirsel)
+- [Cascade lease and revocation laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/fence_laws.hirsel)
+- [Cascade forwarding laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/forward_laws.hirsel)
+- [Cascade repair laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/repair_laws.hirsel)
+- [Cascade fault and admission laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/fault_laws.hirsel)
+- [Three-node qualification runner](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/cascade/k10/run.py)

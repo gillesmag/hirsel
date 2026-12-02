@@ -14,7 +14,10 @@ checking that package's closure as for any package; the tool writes the bound ma
 `hirsel lock` records the pin in its workspace lock. Then the tool resolves every pin of the
 in-tree manifests in one scratch cohort, fetching through CACHE what
 HIRSEL does not vendor already, and replaces core/vendor with `hirsel vendor`'s store of that
-cohort. HIRSEL must support `lock` and `fetch` with `--libraries` and run without the new pins.
+cohort. HIRSEL must support `lock` and `fetch` with `--libraries`. Its embedded toolchain dependency
+table must agree with the new pins when an external package reaches them through a bundled
+package. For a repin in that graph, first fetch and vendor the direct pins in a standalone
+package, then build a refresh driver with those entries and the updated toolchain manifests.
 The vendored store holds library entries only: a commit record
 names where a copy came from, and the toolchain trusts the copy by its root alone."""
 

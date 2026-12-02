@@ -2,15 +2,43 @@
 version = 2
 
 [[package]]
+id = "hirsel.ai/h2@4"
+version = "4.1.0"
+root = "sha256:bbf14fdc411a7a8e23323dfe9fb83a2794f6dda7efd66c0d4e1f439f31a977fc"
+source = "via:runner@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/h3@1"
+version = "1.0.0"
+root = "sha256:58ec4f421318afbed74bac79ecc203c318e3b6614565256cfd2f890a4f1a0389"
+source = "via:runner@1"
+edges = ["hirsel.ai/quic@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/quic@1"
+version = "1.0.0"
+root = "sha256:f1b60d02e9a3874f15867df797332a12624b96b4da204a1ce30ee51bddce1939"
+source = "via:hirsel.ai/h3@1"
+edges = ["std@1"]
+
+[[package]]
 id = "hirsel.ai/recovery_drill@1"
 version = "1.0.0"
 source = "member:."
 edges = ["runner@1", "std@1", "store@1"]
 
 [[package]]
+id = "hirsel.ai/s3@1"
+version = "1.0.0"
+root = "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40"
+source = "via:runner@1"
+edges = ["std@1"]
+
+[[package]]
 id = "runner@1"
 source = "toolchain"
-edges = ["std@1", "store@1"]
+edges = ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"]
 
 [[package]]
 id = "std@1"
@@ -20,4 +48,4 @@ edges = []
 [[package]]
 id = "store@1"
 source = "toolchain"
-edges = ["std@1"]
+edges = ["hirsel.ai/s3@1", "std@1"]

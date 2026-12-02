@@ -54,8 +54,10 @@ Bind a bundled library by major version in `hirsel.hcfg`, for example
 `("runner", Toolchain(package: "runner", major: 1, authority: []))` in `dependencies`.
 The installed prefix supplies its toolchain dependencies.
 
-The WebRTC stack, QUIC, WebTransport, MoQ, SFrame and the media packages are published from the
+The WebRTC stack, WebTransport, MoQ, SFrame and the media packages are published from the
 [realtime repository](https://github.com/hirsel-lang/realtime) as `hirsel.ai/<name>@1`.
+[QUIC](https://github.com/hirsel-lang/quic) and [HTTP/3](https://github.com/hirsel-lang/h3)
+are published as `hirsel.ai/quic@1` and `hirsel.ai/h3@1`.
 Add [`hirsel.ai/cli`](https://github.com/hirsel-lang/cli),
 [`hirsel.ai/certs`](https://github.com/hirsel-lang/certs), and
 [`hirsel.ai/mcp`](https://github.com/hirsel-lang/mcp) as package dependencies.

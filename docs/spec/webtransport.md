@@ -155,7 +155,7 @@ input under WT-4 and returns the next deadline for the QUIC driver's wait.
 ## WT-3: Session establishment
 
 1. The server holds decoded requests until the peer's SETTINGS arrive.
-   [`place.webtransport.pending_connects`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L24)
+   [`place.webtransport.pending_connects`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L24)
    bounds requests per connection from the start of header buffering through the application
    verdict. The server resets excess requests with `H3_REQUEST_REJECTED`.
    RFC 9114 §6.2.1 and RFC 9204 §4.2
@@ -163,9 +163,9 @@ input under WT-4 and returns the next deadline for the QUIC driver's wait.
 2. The client sends the extended CONNECT of draft 17 §3.2 with the token selected by WT-1.
    It may open streams and send datagrams after sending CONNECT while awaiting the response.
 3. At admission, the server answers an authority outside
-   [`place.webtransport.authorities`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L9)
+   [`place.webtransport.authorities`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L9)
    with `404`. It applies the shared [upgrade origin policy](http.md#websocket-origin-policy)
-   to [`place.webtransport.origin`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L16)
+   to [`place.webtransport.origin`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L16)
    under SPEC-RULE-1128. A refusal sends `403` before `200` and delivers no
    `Requested` event.
 4. The application calls `answer` once. `Accept` sends `200` with any selected protocol from
@@ -200,12 +200,12 @@ An invalid session ID on a stream is a connection error (`H3_ID_ERROR`). A strea
 for a closed session receives `WT_SESSION_GONE`.
 
 Draft 17 §4.6 leaves the choice of which input to discard to the endpoint. Per connection,
-[`place.webtransport.buffered`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L33) limits pending streams
-and [`place.webtransport.buffered_datagrams`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L35)
+[`place.webtransport.buffered`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L33) limits pending streams
+and [`place.webtransport.buffered_datagrams`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L35)
 limits pending datagrams.
 At capacity the endpoint resets the newest stream with `WT_BUFFERED_STREAM_REJECTED`
 or drops the newest datagram. Pending input expires after the configured number of QUIC PTOs
-([`place.webtransport.early_expiry`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L43)).
+([`place.webtransport.early_expiry`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L43)).
 Expiry or closure of the pending CONNECT rejects buffered streams with the same code
 and drops buffered datagrams.
 
@@ -227,14 +227,14 @@ a concurrent second CONNECT and the server resets one with `H3_REQUEST_REJECTED`
 Browser profiles use QUIC credit only and allow one session per connection within
 `sessions_per_connection` and `sessions`.
 
-[`place.webtransport.sessions_per_connection`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L21)
+[`place.webtransport.sessions_per_connection`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L21)
 limits simultaneous sessions on a connection and
-[`place.webtransport.sessions`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L19)
+[`place.webtransport.sessions`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L19)
 limits them across the endpoint. The server answers a CONNECT past either limit with `429`
 subject to the draft 17 single-session restriction above. Both endpoints advertise
-[`place.webtransport.streams_uni`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L28),
-[`place.webtransport.streams_bidi`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L26) and
-[`place.webtransport.data`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L31) as the initial
+[`place.webtransport.streams_uni`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L28),
+[`place.webtransport.streams_bidi`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L26) and
+[`place.webtransport.data`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L31) as the initial
 session windows (draft 17 §§5.3–5.5).
 
 Charge each stream's highest received body offset, including the final size on reset and
@@ -255,7 +255,7 @@ In this profile, an insert or a positive capacity instruction on the encoder str
 `QPACK_ENCODER_STREAM_ERROR`. A dynamic field reference or a nonzero Required Insert Count
 is `QPACK_DECOMPRESSION_FAILED` (RFC 9204 §§3.2, 4.3, 4.5 and 6).
 
-[`place.webtransport.header_bytes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L37)
+[`place.webtransport.header_bytes`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L37)
 sets the advertised SETTINGS_MAX_FIELD_SECTION_SIZE. The decoder stops at the
 decoded limit. RFC 9114 §4.2.2 permits refusing oversized sections. Hirsel treats the
 message as malformed and resets the stream with `H3_MESSAGE_ERROR`.
@@ -276,7 +276,7 @@ address in subjectAltName.
 `browser_server` serves the current identity. The page or signaling service publishes
 `certificate_hashes` in order, current pin then next pin. `certificate_rotation_at` gives
 the Unix second before which the server rotates. The deadline derives from the credential's
-validity and [`place.webtransport.cert_rotate`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/endpoint.hirsel#L47).
+validity and [`place.webtransport.cert_rotate`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/endpoint.hirsel#L47).
 An explicit age at or after expiry refuses before minting a key. `rotate` promotes the next identity for new handshakes
 and installs the supplied successor, under the rotation lifecycle of [TLS-10](tls.md#tls-10-rotation):
 `browser_server` and `rotate` pass each next identity through `std.rotate.admit` at `now`
@@ -297,9 +297,9 @@ The endpoint validates its settings at creation.
 
 ## Laws
 
-- [Codepoint and QPACK laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/laws.hirsel)
-- [CONNECT negotiation and refusal laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/session_laws.hirsel)
-- [Buffering, close and stream laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/stream_laws.hirsel)
-- [Session flow-control laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/flow_laws.hirsel)
-- [Certificate laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/certificate_laws.hirsel)
-- [Browser qualification runner](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webtransport/browser/run.py)
+- [Codepoint and QPACK laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/laws.hirsel)
+- [CONNECT negotiation and refusal laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/session_laws.hirsel)
+- [Buffering, close and stream laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/stream_laws.hirsel)
+- [Session flow-control laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/flow_laws.hirsel)
+- [Certificate laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/certificate_laws.hirsel)
+- [Browser qualification runner](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webtransport/browser/run.py)

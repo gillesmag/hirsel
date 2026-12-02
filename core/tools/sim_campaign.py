@@ -524,7 +524,7 @@ def main():
     parser.add_argument('--package', action='append',
                         help='prepare or list only this seeded package directory (repeatable)')
     parser.add_argument('--external-workspace', type=Path, metavar='PINSET',
-                        help='take the members this pinset binds from its one pinned source revision')
+                        help='take the members this pinset binds from their pinned source revisions')
     parser.add_argument('--list', action='store_true')
     args = parser.parse_args()
     if args.external_workspace and not args.compiler:
@@ -543,7 +543,7 @@ def main():
         if args.external_workspace:
             external = external_workspace(args.external_workspace.resolve(strict=True),
                                           work / 'external' / args.external_workspace.name,
-                                          args.compiler.resolve())
+                                          args.compiler.resolve(), fetch=not args.list)
         return campaign(parser, args, work, external)
 
 

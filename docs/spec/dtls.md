@@ -147,13 +147,13 @@ or the SFU peer profile. The caller supplies the three SRTP stream limits to eac
 | Transcript budget | 3 × `max_message` | Package policy, in bytes including canonical handshake headers |
 | `send_streams`, `receive_streams`, `ended_streams` | Explicit | Maximum live send SSRCs, live receive SSRCs and retained receive SSRCs respectively |
 
-The Place binds [`place.dtls.transport.mtu`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L5),
-[`place.dtls.transport.start_rto_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L6),
-[`place.dtls.transport.max_rto_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L7),
-[`place.dtls.transport.retries`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L8),
-[`place.dtls.transport.handshake_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L9),
-[`place.dtls.transport.max_message`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L10)
-and [`place.dtls.transport.max_ahead`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/endpoint.hirsel#L11).
+The Place binds [`place.dtls.transport.mtu`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L5),
+[`place.dtls.transport.start_rto_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L6),
+[`place.dtls.transport.max_rto_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L7),
+[`place.dtls.transport.retries`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L8),
+[`place.dtls.transport.handshake_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L9),
+[`place.dtls.transport.max_message`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L10)
+and [`place.dtls.transport.max_ahead`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/endpoint.hirsel#L11).
 
 Construction returns `Config` for empty suite or group preferences or duplicates
 in any preference list. An out-of-range transport field returns `TransportProfile`
@@ -224,7 +224,7 @@ The bound on held ciphertext fragment bytes is this maximum size times
 `max_ahead`. Records in any other epoch count as `stale_epoch`.
 
 For epoch 1, the build sets the window with
-[`place.dtls.replay_width`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/records.hirsel#L2).
+[`place.dtls.replay_width`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/records.hirsel#L2).
 A record below the DTLS replay window or already marked in it
 counts as `replayed` before opening. The endpoint marks an authenticated
 record even if it discards the contents, except for application data
@@ -249,7 +249,7 @@ connectivity check authenticated under the peer's credentials. For every
 unproven address, call `admit` before constructing an endpoint. It requires
 no identity, randomness or per-address state.
 
-At startup the listener resolves [`host.dtls.cookie_age`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/admit.hirsel#L21).
+At startup the listener resolves [`host.dtls.cookie_age`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/admit.hirsel#L21).
 At each Place activation, call `bind_cookie` with the Place's handshake deadline.
 It refuses with `HandshakeDeadline` unless the guaranteed cookie lifetime covers that
 deadline. Pass the resulting policy to both the stateless gate and the server endpoint.
@@ -271,7 +271,7 @@ record and message sequence numbers and continues from them.
 
 The cookie is HMAC-SHA256 over the big-endian u64 bucket, address family,
 address, big-endian port and client random, in that order. The bucket is
-`now` divided by [`host.dtls.cookie_bucket_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/admit.hirsel#L8).
+`now` divided by [`host.dtls.cookie_bucket_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/admit.hirsel#L8).
 The verifier uses constant-time digest equality
 over the buckets allowed by the cookie age policy, excluding negative
 buckets. Rotating the key for both `admit` and `server` invalidates cookies
@@ -572,7 +572,7 @@ On an established stream, `protect_rtp`, `protect_rtp_into`,
 ### SRTP-4: Receiving, ROC estimation and replay
 
 Each receiving SSRC has separate RTP and SRTCP replay windows of the built
-[`srtp.replay_width`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/srtp/replay.hirsel#L4).
+[`srtp.replay_width`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/srtp/replay.hirsel#L4).
 Without an explicit start the first RTP
 estimate uses ROC zero and the packet's sequence number. An unknown SSRC
 claims a live slot only after authentication. If `receive_streams` is
@@ -639,9 +639,9 @@ a new session.
 
 ## Build laws
 
-- [DTLS law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/hirsel.hcfg)
-- [DTLS loss and retransmission laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/loss_laws.hirsel)
-- [DTLS OpenSSL and dimpl interoperability runner](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/dtls/interop.py)
-- [SRTP laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/srtp/laws.hirsel)
-- [SRTP packet vectors](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/srtp/vectors.hirsel)
+- [DTLS law declarations](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/hirsel.hcfg)
+- [DTLS loss and retransmission laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/loss_laws.hirsel)
+- [DTLS OpenSSL and dimpl interoperability runner](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/dtls/interop.py)
+- [SRTP laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/srtp/laws.hirsel)
+- [SRTP packet vectors](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/srtp/vectors.hirsel)
 - [SRTP allocation check](../../bench/srtp/cost.py)

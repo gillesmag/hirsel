@@ -1,4 +1,5 @@
 // Packages shipped as archives alongside the built-in std image.
+// Published dependencies, including QUIC and H3, use the exact pins in package manifests.
 toolchain_v1.Packages(
     packages: [
         "reservation",

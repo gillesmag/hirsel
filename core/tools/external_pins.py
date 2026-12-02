@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
 import hcfg
 
 sys.path.insert(0, str(ROOT / "core/tools"))
-from pinned_workspace import REALTIME  # noqa: E402
+from pinned_workspace import REALTIME, checkout_revision, fetch_workspace  # noqa: E402
 
 COHORTS = {"realtime": REALTIME}
 
@@ -54,9 +54,9 @@ def pinned_members(compiler, cohorts=COHORTS):
             if binding["case"] != "Published" or locator["case"] != "Git":
                 raise PinError(f"{pinset}: {alias} is not an exact Git binding")
             git = locator["fields"]
-            directory = hcfg.option(git["dir"])
-            if directory is None or hcfg.option(git["reference"]) is not None:
-                raise PinError(f"{pinset}: {alias} needs a member dir and no reference")
+            directory = hcfg.option(git["dir"]) or "."
+            if hcfg.option(git["reference"]) is not None:
+                raise PinError(f"{pinset}: {alias} needs a commit without a reference")
             found.append(Member(pinset, alias, fields["package"], fields["root"],
                                 git["url"], git["rev"], directory))
     return found
@@ -81,14 +81,7 @@ def materialize(compiler, members, scratch, package_store, env, cohorts=COHORTS)
     checkouts = {}
     for url, rev in sorted({(member.url, member.rev) for member in members}):
         checkout = scratch / rev
-        checkout.mkdir(parents=True)
-        git = ["git", "-C", checkout, "-c", "advice.detachedHead=false"]
-        run([*git, "init", "-q"], env=env)
-        run([*git, "fetch", "-q", "--depth", "1", url, rev], env=env)
-        run([*git, "checkout", "-q", "--detach", "FETCH_HEAD"], env=env)
-        head = run([*git, "rev-parse", "HEAD"], env=env).strip()
-        if head != rev:
-            raise PinError(f"{url} gave commit {head} for {rev}")
-        run([compiler, "fetch", checkout, "--locked", "--package-store", package_store], env=env)
+        checkout_revision(checkout, url, rev, env=env)
+        fetch_workspace(compiler, checkout, "--package-store", package_store, env=env)
         checkouts[url, rev] = checkout
     return [(member, checkouts[member.url, member.rev] / member.dir) for member in members]

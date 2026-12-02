@@ -159,7 +159,7 @@ def http_body(case, raw):
 
 # The native cohorts whose owner law reads a test-only projection of its bundle:
 # one constant in the owner source, a row per case. A `repository` cohort's owner
-# source is in that repository (hirsel-lang/realtime), whose CI checks it through
+# source is in that repository, whose CI checks it through
 # hirsel-fixtures. `classes` are the law's
 # result classes by exit digit; `selectors` name a cohort's surfaces by the byte
 # that selects one. `streaming` cohorts take each schedule as a partition and
@@ -178,7 +178,7 @@ NATIVE = {
     },
     "quic-tls": {
         "law": "reviewed_crypto_stream", "input_kind": "crypto-stream", "oracle": "python-rfc8446-client-hello",
-        "repository": "realtime", "source": "quic/initial_laws.hirsel", "constant": "REVIEWED_QUIC_TLS", "streaming": True,
+        "repository": "quic", "source": "initial_laws.hirsel", "constant": "REVIEWED_QUIC_TLS", "streaming": True,
         "classes": ("accepted", "partial", "tls-alert", "crypto-buffer", "other-message"),
     },
     "qpack": {

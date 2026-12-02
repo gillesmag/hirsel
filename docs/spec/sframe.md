@@ -120,12 +120,12 @@ the qualified name. An impossible key slot reservation returns `Keys`.
 
 | Setting | Binding |
 | --- | --- |
-| [`place.sframe.frame_bytes`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L2) | Input frame and wire envelope |
-| [`place.sframe.window`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L3) | Replay counters per receiving key |
-| [`place.sframe.keys`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L4) | Key slots per receiver |
-| [`place.sframe.ranges`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L5) | Clear ranges per layout |
-| [`place.sframe.jump`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L6) | Maximum forward counter gap |
-| [`place.sframe.kept_steps`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/settings.hirsel#L7) | Retained steps behind each generation's current key |
+| [`place.sframe.frame_bytes`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L2) | Input frame and wire envelope |
+| [`place.sframe.window`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L3) | Replay counters per receiving key |
+| [`place.sframe.keys`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L4) | Key slots per receiver |
+| [`place.sframe.ranges`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L5) | Clear ranges per layout |
+| [`place.sframe.jump`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L6) | Maximum forward counter gap |
+| [`place.sframe.kept_steps`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/settings.hirsel#L7) | Retained steps behind each generation's current key |
 
 `Ratchet.bits` and `Follow.bits` supply one through sixteen low KID bits.
 `Follow.forward` supplies one through sixteen steps of permitted forward
@@ -610,9 +610,9 @@ addition to those charges.
 
 ## Laws
 
-- [SFrame sealing and replay](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/laws.hirsel)
-- [Sender and receiver keys](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/key_laws.hirsel)
-- [Codec ranges and normalization](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/codec_laws.hirsel)
-- [RFC vectors](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/vectors.hirsel) and [independent oracle](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/sframe/oracle.py)
-- [SFU clear-range routing](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/webrtc_sfu/e2ee_laws.hirsel)
+- [SFrame sealing and replay](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/laws.hirsel)
+- [Sender and receiver keys](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/key_laws.hirsel)
+- [Codec ranges and normalization](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/codec_laws.hirsel)
+- [RFC vectors](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/vectors.hirsel) and [independent oracle](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/sframe/oracle.py)
+- [SFU clear-range routing](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/e2ee_laws.hirsel)
 - [Core schedule laws](../../core/std/tests/sframe_schedule.hirsel)

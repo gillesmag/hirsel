@@ -145,7 +145,7 @@ arithmetic and indexing retain their usual failure semantics.
 For a request-local timeout, put `isolate` inside the request's `bound steps` scope and
 fund that scope with an outer `bound bytes`. Exhaustion passes through `isolate` to the
 current step bound. Cancellation reaches the task's joiner. A shared execution stop ends
-both sessions. See the [MoQ receiver](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/moq/data_rx.hirsel) and
+both sessions. See the [MoQ receiver](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/moq/data_rx.hirsel) and
 [FAIL-16](spec/failure.md#fail-16-isolation).
 
 ## 3. HTTP server, parameterized router, and JSON responses

@@ -21,7 +21,7 @@ The receive side is timed in process by batch.hirsel: one full 64-packet udp_rec
 1,100-byte datagrams through the endpoint, BATCH_ROUNDS times on CPU SENDER; the median,
 10th and 90th percentile are reported.
 
-The quic package comes from the realtime commit core/programs/realtime_cohort pins, staged
+The quic package comes from the commit core/programs/realtime_cohort pins, staged
 under OUT. --tree builds the Hirsel programs from another checkout's pinned quic and bench/quic
 (a before arm) instead of this one's.
 
@@ -34,6 +34,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -45,7 +46,7 @@ import hcfg
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'core/tools'))
-from pinned_workspace import realtime  # noqa: E402
+from pinned_workspace import quic as quic_source  # noqa: E402
 from measurement_artifacts import (  # noqa: E402
     ALLOCATION_RUNTIME_TARGET, COMPILER_TARGET, PLATFORM, RUNTIME_TARGET, allocation_linker,
     phase_allocations,
@@ -62,7 +63,7 @@ TICK = os.sysconf('SC_CLK_TCK')
 
 
 def interop(out):
-    spec = importlib.util.spec_from_file_location('quic_interop', out / 'realtime/quic/interop.py')
+    spec = importlib.util.spec_from_file_location('quic_interop', out / 'interop.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -81,7 +82,8 @@ def build_hirsel(out, tree):
         ROOT / '.buck2/bin/buck2', 'build', '-j4', '--target-platforms', '//tools/buck2:release',
         '--show-json-output', COMPILER_TARGET, RUNTIME_TARGET, ALLOCATION_RUNTIME_TARGET], cwd=ROOT))
     compiler = ROOT / paths['root' + COMPILER_TARGET]
-    quic_dir = realtime(out, compiler, cohort=tree / 'core/programs/realtime_cohort') / 'quic'
+    quic_dir = quic_source(out, compiler, cohort=tree / 'core/programs/realtime_cohort')
+    shutil.copyfile(quic_dir / 'interop.py', out / 'interop.py')
     cc = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'
     manifest = hcfg.package(quic_dir, compiler)
     core, std = ({'name': n, 'version': '1'} for n in ('core', 'std'))

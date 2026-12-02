@@ -3850,7 +3850,7 @@ For a hosted group, the catalog's `groups` row has `front: Option[Front]`, with
 routes to the group, the way it forwards them (as HTTP through the Front route table, or
 as a stream with a PROXY v2 header), and the ACME challenge that proves each name
 ([CERT-4](certs.md#cert-4-challenges)). A `Turn` forward carries the
-Place's resolved [`place.turn.lifetime_max_s`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/turn/relay.hirsel#L39)
+Place's resolved [`place.turn.lifetime_max_s`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/turn/relay.hirsel#L39)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
 A group serves either HTTP or one stream protocol on its listener, never both. The host's
 routing table carries `front`. The ingress receives that table over the edge feed

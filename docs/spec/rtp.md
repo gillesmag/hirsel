@@ -78,17 +78,17 @@ constructor binds the effective policy for the lifetime of its state.
 | RTP-9 | Loss candidate increase / decrease factors | 1.02 / 0.95 |
 | RTP-9 | Loss recovery interval / initial hold / hold ceiling / ramp-up interval / recovery floor / recovery factor | 300 ms / 300 ms / 60 s / 60 s / 5,000 bit/s / 1.3 |
 | RTP-9 | Acked growth factor / held growth factor / hold comparison factor | 1.5 / 1.2 / 1.3 |
-| RTP-9 | [Startup interval](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L10) / start loss ceiling | Configured interval / 0.1% of reported packets |
-| RTP-9 | Probe rate factor / [packet minimum](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L12) / [duration](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L15) / [lifetime](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L17) / received fraction | 2 / configured / configured / configured / 80% |
+| RTP-9 | [Startup interval](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L10) / start loss ceiling | Configured interval / 0.1% of reported packets |
+| RTP-9 | Probe rate factor / [packet minimum](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L12) / [duration](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L15) / [lifetime](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L17) / received fraction | 2 / configured / configured / configured / 80% |
 | RTP-10 | Pacing factor | 2.5 in the SFU |
-| RTP-10 | [`place.rtp.pacer.max_debt_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L30) | Debt interval |
+| RTP-10 | [`place.rtp.pacer.max_debt_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L30) | Debt interval |
 | RTP-10 | Minimum probe size / probe sizing interval / queue drain interval floor | 200 bytes / 1 ms / 1 ms |
 | RTP-13 | Maximum ring depth / maximum redundancy distance (`red.MAX_DISTANCE`) | 8 / 2 primaries |
-| RTP-13 | [`place.rtp.red.rise_1`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L35), [`place.rtp.red.rise_2`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L37) | Rise thresholds |
-| RTP-13 | [`place.rtp.red.hold_1`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L39), [`place.rtp.red.hold_2`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L41) | Hold thresholds |
-| RTP-13 | [`place.rtp.red.dwell_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L43) | Redundancy dwell |
+| RTP-13 | [`place.rtp.red.rise_1`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L35), [`place.rtp.red.rise_2`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L37) | Rise thresholds |
+| RTP-13 | [`place.rtp.red.hold_1`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L39), [`place.rtp.red.hold_2`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L41) | Hold thresholds |
+| RTP-13 | [`place.rtp.red.dwell_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L43) | Redundancy dwell |
 | RTP-14 | Longest protected packet (`fec.LONGEST`) | 1,400 bytes |
-| RTP-14 | [`place.rtp.fec.slow_rtt_ns`](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/profile.hirsel#L49) | Slow RTT threshold |
+| RTP-14 | [`place.rtp.fec.slow_rtt_ns`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/profile.hirsel#L49) | Slow RTT threshold |
 | RTP-14 | Positive loss boundaries for increased protection | 3, 13 (loss in 1/256 units) |
 | RTP-14 | Keyframe group sizes by level, starting at zero | 8, 4, 2, 2 |
 | RTP-14 | Base-layer group sizes by level, starting at zero | off, 15, 8, 4 |
@@ -1223,6 +1223,6 @@ no NACK. Multiple losses in a protected group still need RTP-6 and RTP-7.
 
 ## Build laws
 
-- [RTP law declarations](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/rtp/hirsel.hcfg)
-- [Media unit adapter laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/media_bits/vp8-laws.hirsel)
-- [SRTP integration laws](https://github.com/hirsel-lang/realtime/blob/5c4414489ad41d9d1fb6aeda08f9805eb5795c14/srtp/laws.hirsel)
+- [RTP law declarations](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/rtp/hirsel.hcfg)
+- [Media unit adapter laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/media_bits/vp8-laws.hirsel)
+- [SRTP integration laws](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/srtp/laws.hirsel)
