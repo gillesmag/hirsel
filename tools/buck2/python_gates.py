@@ -84,9 +84,10 @@ def python_gates(out, call, Raw, reads, root):
                             srcs=Raw('''{p: p for p in glob(["core/core/*.hirsel", "core/std/**/*.hirsel"],
     exclude = ["core/std/tests/**"]) + [
     "bench/programs/omap/main.hirsel", "core/tools/omap_bench.py", "core/tools/std_native.py",
+    "core/tools/store_tests.py",
     "core/tools/std_contracts.py", "core/tools/contract_exec.py", "core/tools/case_progress.py",
     "tools/loopback_peer.py",
-]}''')))
+]} | {"tools/toolchain-dist/hcfg.py": "//tools/toolchain-dist:hcfg.py"}''')))
     out.append("\n" + call("filegroup", name="fast-perf-canary-structures-sources", copy=False,
                             visibility=["//bench/perf-canary:"],
                             srcs=Raw('''{p: p for p in glob(["bench/structures/hirsel/*.hirsel", "core/core/*.hirsel",
