@@ -1146,8 +1146,10 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     Ok(())
 }
 
+// The reader holds its write half while it reads: the Front ends an exchange whose
+// Place releases the write half.
 fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] waits {
-    let (take source, _) = net.split(take stream)
+    let (take source, take held) = net.split(take stream)
     let mut input = take source
     host.recv_ready(mut input, Never)?
     let mut data: Bytes = list.with_capacity(8u64)
@@ -1156,6 +1158,7 @@ fn probe_then_read_front_twice(take stream: Socket) -> Result[Bytes, NetError] w
     let mut second: Bytes = list.with_capacity(8u64)
     let _ = host.recv_bounded(mut input, mut second, 8u64, Never)?
     list.append(mut data, second)
+    let _ = take held
     Ok(take data)
 }
 
@@ -1638,6 +1641,17 @@ fn framed_law_client(mut law: FramedLaw, n: Net) -> (u64, ReadHalf, WriteHalf) w
     (session, take reader, take writer)
 }
 
+// The client's Hello, delivered to the Place. The Front refuses a Call that arrives
+// before it, so a law about the grant opens with one.
+fn framed_law_hello(mut law: FramedLaw, session: u64, mut writer: WriteHalf) waits {
+    result.unwrap(host.send_pair(mut writer, framed_law_frame(130u8, b"\x00\x00\x00\x00"), b"",
+        Never))
+    framed_law_send(mut law, Credit(session, 1u64))
+    let Messages(_, _) = framed_law_receive(mut law) else {
+        fail("no Hello")
+    }
+}
+
 // One client frame of at most 125 payload bytes under the all-zero mask.
 fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
     let mut frame: Bytes = list.with_capacity(6u64 + list.len(payload))
@@ -1735,6 +1749,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     let (greedy, take greedy_source, take greedy_sink) = framed_law_client(mut law, n)
     let mut greedy_reader = take greedy_source
     let mut greedy_writer = take greedy_sink
+    framed_law_hello(mut law, greedy, mut greedy_writer)
     framed_law_send(mut law, Bound(greedy, 1u64, 4096u64))
     framed_law_send(mut law, ParkAccept(1u64))
     let AcceptParked(..) = framed_law_receive(mut law) else {
@@ -1757,6 +1772,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     let (spender, take spender_source, take spender_sink) = framed_law_client(mut law, n)
     let mut spender_reader = take spender_source
     let mut spender_writer = take spender_sink
+    framed_law_hello(mut law, spender, mut spender_writer)
     framed_law_send(mut law, Bound(spender, 1u64, 36u64))
     framed_law_send(mut law, Credit(spender, 4u64))
     let one = framed_law_call(1u8)
@@ -1787,6 +1803,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(n: Net, c: Clock, tasks: Task
     // Call that follows is refused.
     let (quitter, _quitter_source, take quitter_sink) = framed_law_client(mut law, n)
     let mut quitter_writer = take quitter_sink
+    framed_law_hello(mut law, quitter, mut quitter_writer)
     framed_law_send(mut law, Bound(quitter, 1u64, 36u64))
     framed_law_send(mut law, Credit(quitter, 4u64))
     framed_law_send(mut law, ParkAccept(1u64))
