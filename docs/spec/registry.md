@@ -808,14 +808,17 @@ are insufficient to acknowledge it.
 | `e/<digest>` | Immutable public evidence or compiler facts. Expired tokens here are raw compact JWS, other evidence has the canonical encoding in §§1–3. |
 | `log/pending/<N>`, `status/pending/<N>` | Private, immutable winning proposal at parent size N (ungrouped decimal). |
 | `log/tile/…`, `status/tile/…` | Immutable C2SP hash tiles and entry bundles. |
-| `deny/<scope>.json` | Public deny snapshot. A JSON array of `["scope",scope,reason]` and `["subject",subject,reason]` rows. The writer publishes the scope's own row and subject rows matching its grants at startup and after accepting a new deny version. It removes snapshots for scopes with no remaining rows. |
 | `log/checkpoint`, `status/checkpoint` | Current signed checkpoint, including required cosignatures. Initialize a signed empty head by conditional creation. |
 | `log/heads/<size>`, `status/heads/<size>` | First quorum envelope for a batch ending at size, immutable. It becomes a publication-time receipt only after inclusion in the committed history. |
 
 At the origin, expose the two C2SP prefixes, content and public evidence. Keep reservations
-and pending private. Serve `/deny/<scope>.json` with `Cache-Control: no-store`.
-The Directory reads this public object for `/s/<scope>` and the JSON and MCP
-`scope` results. A missing object means no deny rows. The JSON and MCP results
+and pending private. For `/deny/<scope>.json`, derive a JSON array of
+`["scope",scope,reason]` and `["subject",subject,reason]` rows from the active deny policy and
+the scope's grants at the verified release checkpoint. Serve a strong validator for the exact
+body and send `Cache-Control: no-store` on both positive and negative responses. A bind or
+rebind evicts the scope's URL at a configured CDN.
+The Directory reads this URL for `/s/<scope>` and the JSON and MCP
+`scope` results. HTTP 404 means no deny rows. The JSON and MCP results
 include a `denials` array of objects with `kind`, `target` and `reason` fields.
 The target is the scope name or the subject's fingerprint.
 The derived static version hint at `/versions/<name>` is a canonical list
