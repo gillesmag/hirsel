@@ -32,11 +32,22 @@ class CanaryTest(unittest.TestCase):
                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
         return subprocess.check_output(["git", "-C", self.remote, *args], text=True, env=fixture).strip()
 
-    def tick(self, build):
-        with patch.dict(self.main.__globals__, mem_available=lambda: 10**12, build=build), \
+    def tick(self, **overrides):
+        with patch.dict(self.main.__globals__, mem_available=lambda: 10**12, **overrides), \
              patch.dict(os.environ, HIRSEL_CANARY_PUBLISH="0", TMPDIR=str(self.home / "tmp")), \
              patch.object(sys, "argv", ["canary", "tick"]):
             return self.main()
+
+    def commit(self, path, text):
+        file = self.remote / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        self.git("add", path)
+        self.git("commit", "--quiet", "-m", path)
+        return self.git("rev-parse", "HEAD")
+
+    def attempt(self):
+        return json.loads(self.state.read_text())["last_attempt"]
 
     def test_tag_orders_off_main_release_above_main_and_ignores_rolling_tags(self):
         main = self.git("rev-parse", "HEAD")
@@ -53,11 +64,84 @@ class CanaryTest(unittest.TestCase):
         def finish_build(*args):
             raise self.main.__globals__["Red"]("test builder stops before signing")
 
-        self.assertEqual(self.tick(finish_build), 1)
-        attempt = json.loads(self.state.read_text())["last_attempt"]
+        self.assertEqual(self.tick(build=finish_build), 1)
+        attempt = self.attempt()
         self.assertEqual(attempt["commit"], main)
         self.assertRegex(attempt["tag"], rf"^v0\.4\.11-canary\.[0-9]{{14}}\.g{main[:7]}$")
         self.assertEqual(attempt["reason"], "test builder stops before signing")
+
+    def test_build_red_skips_unrelated_commits_until_an_input_or_sentinel_changes(self):
+        self.git("tag", "v0.4.3-pre")
+        failed = self.commit("compiler/front.rs", "broken")
+        builds = []
+        action = {"error_tags": ["ACTION_COMMAND_FAILURE"], "action_error": {
+            "key": {"owner": "root//:compiler (root//tools/buck2:dist#abc)"},
+        }}
+        report = {"error_category": "USER",
+                  "results": {"root//:bundle": {"configured": {"config": {"errors": [action]}}}}}
+
+        def builder(*command, **kwargs):
+            if command[:2] == ("python3", "tools/toolchain-dist/build"):
+                builds.append(self.git("rev-parse", "HEAD"))
+                if "--buck-report" in command:
+                    command[command.index("--buck-report") + 1].write_text(json.dumps(report))
+                raise subprocess.CalledProcessError(1, command)
+            if command[:2] == (".buck2/bin/buck2", "uquery"):
+                self.assertIn("root//:compiler", command[2])
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps(["compiler/front.rs"]))
+            return subprocess.CompletedProcess(command, 0)
+
+        def tick():
+            return self.tick(ensure_builder=lambda: None, in_builder=builder)
+
+        self.assertEqual(tick(), 1)
+        unrelated = self.commit("docs/usage.md", "unrelated")
+        self.assertEqual(tick(), 0)
+        self.assertEqual(builds, [failed])
+        self.assertEqual(self.attempt()["commit"], failed)
+        self.assertIn("root//:compiler", self.attempt()["failed_check"])
+
+        sentinel = self.home / ".local/share/hirsel-main-sentinel/state.json"
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_text(json.dumps({"last_green_sha": unrelated}))
+        self.assertEqual(tick(), 1)
+        self.assertEqual(tick(), 0)
+        self.assertEqual(builds, [failed, unrelated])
+
+        self.commit("compiler/front.rs", "edited")
+        restored = self.commit("compiler/front.rs", "broken")
+        self.commit("docs/usage.md", "also unrelated")
+        self.assertEqual(tick(), 1)
+        self.assertEqual(builds[-1], self.git("rev-parse", "HEAD"))
+        self.assertNotEqual(builds[-1], restored)
+
+        report["error_category"] = "INFRA"
+        changed = self.commit("compiler/front.rs", "changed again")
+        self.assertEqual(tick(), 1)
+        self.assertEqual(tick(), 1)
+        self.assertEqual(builds[-2:], [changed, changed])
+
+    def test_release_gate_red_prevents_the_bundle_and_retries_only_after_an_input_changes(self):
+        self.git("tag", "v0.4.3-pre")
+        failed = self.commit("NOTICES.md", "out of date")
+        checks = []
+
+        def builder(*command, **kwargs):
+            self.assertEqual(command[:2], ("python3", "tools/toolchain-dist/release-gates"))
+            checks.append(self.git("rev-parse", "HEAD"))
+            self.assertTrue(command[command.index("--tag") + 1].endswith(f".g{checks[-1][:7]}"))
+            path = command[command.index("--failure") + 1]
+            self.assertTrue(command[command.index("--work") + 1].is_dir())
+            path.write_text(json.dumps({"check": "crate notices", "inputs": ["NOTICES.md"]}))
+            raise subprocess.CalledProcessError(2, command)
+
+        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 1)
+        self.assertEqual(self.attempt()["failed_check"], "crate notices")
+        self.commit("docs/usage.md", "unrelated")
+        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 0)
+        changed = self.commit("NOTICES.md", "different")
+        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 1)
+        self.assertEqual(checks, [failed, changed])
 
 
 if __name__ == "__main__":

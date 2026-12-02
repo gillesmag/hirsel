@@ -535,6 +535,7 @@ def main():
     parser.add_argument('--num-threads', type=int, help='Buck2 execution threads')
     parser.add_argument('--thin-lto', action='store_true',
                         help='link the compiler with ThinLTO instead of fat LTO (the unprofiled hourly canary)')
+    parser.add_argument('--buck-report', type=Path, help='write the Buck2 report for an unprofiled Linux bundle')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
     args = parser.parse_args()
     if (args.bolt or args.pgo) and args.output is None:
@@ -546,6 +547,8 @@ def main():
                      'erratum 843419 workaround its link applies')
     if args.thin_lto and (args.pgo or args.train_profile or args.output is None):
         parser.error('--thin-lto builds an unprofiled --output bundle; profiled releases link fat')
+    if args.buck_report is not None and (args.output is None or args.host or args.pgo):
+        parser.error('--buck-report requires an unprofiled Linux --output bundle')
     if args.llvm_profdata and args.train_profile is None:
         parser.error('--llvm-profdata requires --train-profile')
     if args.runtime_archives is not None and (args.host is None or args.output is None):
@@ -610,6 +613,8 @@ def main():
         options.extend(['-c', 'hirsel.dist_lto=thin'])
     if args.num_threads is not None:
         options.extend(['--num-threads', str(args.num_threads)])
+    if args.buck_report is not None:
+        options.extend(['--build-report', str(args.buck_report.resolve())])
     bundle_jobs = 1
     if args.local and args.num_threads and args.num_threads > 1:
         bundle_jobs = min(args.num_threads, len(os.sched_getaffinity(0)))

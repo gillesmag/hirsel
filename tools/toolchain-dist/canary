@@ -21,9 +21,8 @@ installer smoke runs in a clean container.
 
 Settings are operator policy: the skip threshold, pointer lifetime, renewal age
 and retention below, passed to tools/toolchain-dist/catalog when publishing.
-`status.json` in STATE holds the last attempt, the last green commit, the
-reason and the age of the `nightly` record. A failed tick exits nonzero, writes
-no statement and leaves every pointer as it was.
+`status.json` in STATE holds the last attempt, the last green commit, failed
+checks and the age of the `nightly` record. A failed build never signs its release.
 """
 import argparse
 from contextlib import contextmanager
@@ -53,6 +52,7 @@ HOME = Path.home()
 SHARE = HOME / ".local/share/hirsel-canary"
 CHECKOUT = SHARE / "checkout"
 STATE = HOME / ".local/state/hirsel-canary"
+SENTINEL = HOME / ".local/share/hirsel-main-sentinel/state.json"
 UNITS = HOME / ".config/systemd/user"
 REPOSITORY = Path(os.environ.get("HIRSEL_CANARY_REPOSITORY", "/workspace/code/hirsellang"))
 KEY = HOME / ".config/hirsel/hirsel-release-rolling.der"
@@ -73,6 +73,11 @@ DIST = ["--target-platforms", "//tools/buck2:dist", "-c", "hirsel.dist_pgo=off",
         "-c", "hirsel.dist_lto=thin", "-c", "hirsel.dist_link=host"]
 HELPERS = ("//:hirsel-distribution-bin-hirsel-install", "//:hirsel-distribution-bin-hirsel-launcher",
            "//:hirsel-distribution-example-fault-worker", "//:hirsel-distribution-bin-hirsel-release")
+# Buck reports the failed action's source closure. These files can change the
+# graph or toolchain itself, even when they aren't action sources.
+BUILD_GRAPH = (".buckconfig", ".buckroot", ".cargo", "Cargo.lock", "rust-toolchain.toml",
+               "tools/buck2", "tools/native-toolchain", "tools/toolchain-dist/build", "tools/toolchain-dist/canary",
+               ":(glob)**/BUCK", ":(glob)**/Cargo.toml", ":(glob)**/*.bzl")
 
 # Operator settings (PLAN 5114 §D).
 MEMORY_FLOOR = 25 * 10**9
@@ -87,6 +92,14 @@ class Red(Exception):
     """A failed qualification: the unit fails and nothing is signed."""
 
 
+class InputRed(Red):
+    """A failed check with the Git pathspecs that can invalidate its verdict."""
+
+    def __init__(self, check, inputs):
+        super().__init__(check)
+        self.inputs = inputs
+
+
 def log(message):
     print(f"canary: {message}", flush=True)
 
@@ -99,8 +112,8 @@ def output(*command, **kwargs):
     return subprocess.check_output([str(part) for part in command], text=True, **kwargs).strip()
 
 
-def git(*args):
-    return output("git", "-C", CHECKOUT, *args)
+def git(*args, **kwargs):
+    return output("git", "-C", CHECKOUT, *args, **kwargs)
 
 
 def write_json(path, value):
@@ -187,7 +200,7 @@ def builder_image():
     (channel,) = re.findall(r'^channel = "([0-9.]+)"$', (CHECKOUT / "rust-toolchain.toml").read_text(), re.M)
     recipe = "\n".join([
         f"FROM {base}",
-        "RUN dnf -y install bubblewrap dpkg zstd && dnf clean all",
+        "RUN dnf -y install bubblewrap dash dpkg zstd && dnf clean all",
         f"RUN curl --proto =https --tlsv1.2 -fsSL -o /tmp/rustup-init "
         f"https://static.rust-lang.org/rustup/archive/{RUSTUP_INIT_VERSION}/{HOST}/rustup-init "
         f"&& echo \"{RUSTUP_INIT_SHA256}  /tmp/rustup-init\" | sha256sum --check "
@@ -270,9 +283,51 @@ def in_builder(*command, env=(), check=True, **kwargs):
 def phase(name, timings):
     started = time.monotonic()
     log(name)
-    yield
-    timings[name] = round(time.monotonic() - started, 1)
-    log(f"{name} took {timings[name]:.0f} s")
+    try:
+        yield
+    finally:
+        timings[name] = round(time.monotonic() - started, 1)
+        log(f"{name} took {timings[name]:.0f} s")
+
+
+def failed_buck_actions(path):
+    report = read_json(path, {})
+    if report.get("error_category") != "USER":
+        return []
+    actions = set()
+    for target in report["results"].values():
+        for configured in target["configured"].values():
+            for error in configured["errors"]:
+                action = error["action_error"]
+                if not action or "ACTION_COMMAND_FAILURE" not in error["error_tags"]:
+                    continue
+                owner = action["key"]["owner"].partition(" ")[0]
+                if owner.startswith("root//"):
+                    actions.add(owner)
+    return sorted(actions)
+
+
+@contextmanager
+def buck_phase(name, timings, report):
+    report.unlink(missing_ok=True)
+    with phase(name, timings):
+        try:
+            yield
+        except subprocess.CalledProcessError as error:
+            try:
+                actions = failed_buck_actions(report)
+                if actions:
+                    targets = " ".join(map(json.dumps, actions))
+                    result = in_builder(".buck2/bin/buck2", "uquery", f"inputs(deps(set({targets})))", "--json",
+                                        stdout=subprocess.PIPE, text=True)
+                    tracked = set(git("ls-tree", "-rtz", "--name-only", "HEAD").split("\0"))
+                    sources = tracked.intersection(json.loads(result.stdout))
+                    inputs = {f":(literal){source}" for source in sources}
+                    if inputs:
+                        raise InputRed(f"{name} ({', '.join(actions)})", sorted(inputs | set(BUILD_GRAPH))) from error
+            except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as diagnosis:
+                log(f"cannot identify failed action inputs: {diagnosis}")
+            raise
 
 
 def build(tag, commit, work, timings):
@@ -280,20 +335,29 @@ def build(tag, commit, work, timings):
     qualifier and verifier executables."""
     with phase("prepare builder", timings):
         ensure_builder()
-        in_builder("cargo", "fetch", "--locked", stdout=subprocess.DEVNULL)
-        # The build tool reads the product's config projections before it prepares.
-        in_builder("python3", "tools/buck2/prepare.py", stdout=subprocess.DEVNULL)
+    work.mkdir(parents=True, exist_ok=True)
+    with phase("release gates", timings):
+        failure_path = work / "gate-failure.json"
+        failure_path.unlink(missing_ok=True)
+        try:
+            in_builder("python3", "tools/toolchain-dist/release-gates", "--tag", tag,
+                       "--work", work, "--failure", failure_path)
+        except subprocess.CalledProcessError as error:
+            if failure := read_json(failure_path, {}):
+                raise InputRed(failure["check"], failure["inputs"]) from error
+            raise
     prefix, release, helpers = work / "prefix", work / "release", work / "helpers"
     for path in (prefix, release, helpers, work / "pack"):
         shutil.rmtree(path, ignore_errors=True)
     release.mkdir(parents=True)
     helpers.mkdir()
     env = (("RELEASE_TAG", tag),)
-    with phase("build bundle", timings):
+    with buck_phase("build bundle", timings, work / "bundle-buck.json"):
         in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--thin-lto", "--output", prefix,
-                   "--work", SHARE / "work/build", env=env)
-    with phase("build helpers", timings):
+                   "--work", SHARE / "work/build", "--buck-report", work / "bundle-buck.json", env=env)
+    with buck_phase("build helpers", timings, work / "helpers-buck.json"):
         built = in_builder(".buck2/bin/buck2", "build", *DIST, *HELPERS, "--show-json-output",
+                           "--build-report", work / "helpers-buck.json",
                            stdout=subprocess.PIPE, text=True).stdout
         outputs = json.loads(built)
         for target in HELPERS:
@@ -455,6 +519,38 @@ def nightly_age(now):
 
 # The tick ---------------------------------------------------------------------
 
+def sentinel_green():
+    try:
+        value = read_json(SENTINEL, {}).get("last_green_sha")
+        return value if isinstance(value, str) else None
+    except (OSError, ValueError, AttributeError) as error:
+        log(f"cannot read main sentinel: {error}")
+        return None
+
+
+def ancestor(older, newer):
+    return subprocess.run(["git", "-C", CHECKOUT, "merge-base", "--is-ancestor", older, newer],
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def skip_reason(last, commit):
+    previous = last.get("commit")
+    if last.get("result") == "green" and previous == commit:
+        return "main unchanged since the green attempt"
+    failure = last.get("input_red")
+    if not failure or not ancestor(previous, commit):
+        return None
+    green = sentinel_green()
+    if green and green != failure["sentinel_green"] and ancestor(previous, green) and ancestor(green, commit):
+        return None
+    # Buck inputs can outgrow the host's argument limit. Git reads pathspecs
+    # after the -- separator on stdin.
+    scope = "\n".join(("--", *failure["inputs"], ""))
+    if git("log", "--stdin", "--full-history", "-1", "--format=%H", f"{previous}..{commit}", input=scope):
+        return None
+    return f"known red at {previous[:8]} ({last['failed_check']}), with no changed input or newer sentinel green"
+
+
 def tick(args):
     STATE.mkdir(parents=True, exist_ok=True)
     tmpdir()
@@ -477,16 +573,17 @@ def tick(args):
             return 0
         main = fetch_main()
         commit = git("rev-parse", "--verify", (args.commit or main) + "^{commit}")
-        last = status.get("last_attempt") or {}
+        slot = "last_manual_attempt" if args.commit else "last_attempt"
+        last = status.get(slot) or {}
         verifier = STATE / "hirsel-release"
         code = 0
-        if last.get("commit") == commit and not args.commit:
-            status["last_skip"] = dict(at=now, reason=f"main unchanged since the {last.get('result')} attempt")
-            log(status["last_skip"]["reason"])
-            code = 1 if last.get("result") == "red" else 0
+        if not args.commit and (reason := skip_reason(last, commit)):
+            status["last_skip"] = dict(at=now, commit=commit, reason=reason)
+            log(reason)
         else:
-            attempt = dict(commit=commit, started=now, result="red")
-            status["last_attempt"] = attempt
+            green_before = sentinel_green()
+            attempt = dict(commit=commit, started=now, result="running")
+            status[slot] = attempt
             write_json(STATE / "status.json", status)
             timings = {}
             try:
@@ -496,9 +593,10 @@ def tick(args):
                 log(f"{tag} from {commit}")
                 work = SHARE / "work/tick"
                 release, helpers = build(tag, commit, work, timings)
-                shutil.copyfile(helpers / "release", verifier)
-                verifier.chmod(0o755)
-                source = evidence(tag, commit, now, release)
+                with phase("record evidence", timings):
+                    shutil.copyfile(helpers / "release", verifier)
+                    verifier.chmod(0o755)
+                    source = evidence(tag, commit, now, release)
                 with phase("sign" if not publishing else "publish", timings):
                     if args.sign_into:
                         into = args.sign_into.resolve()
@@ -510,7 +608,10 @@ def tick(args):
                 attempt.update(result="green", reason=None)
                 status["last_green"] = dict(commit=commit, tag=tag, at=now, published=publishing)
             except (Red, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-                attempt["reason"] = str(error)
+                attempt.update(result="red", reason=str(error), failed_check=next(reversed(timings), "checkout/tag"))
+                if isinstance(error, InputRed):
+                    attempt.update(failed_check=str(error),
+                                   input_red=dict(inputs=error.inputs, sentinel_green=green_before))
                 log(f"red: {error}")
                 code = 1
             finally:
