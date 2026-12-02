@@ -801,16 +801,46 @@ fn clock_end(to: u64) -> Bytes {
     end
 }
 
+type AffectedRoutes {
+    hits: List[(u64, bool)],
+    resets: Map[u64, ()]
+}
+
+fn incarnation_hits(subs: Subscriptions, events: List[store.Incarnation], mut invalid: Map[u64,
+    bool]) -> Result[(), store.Error] {
+    for changed in events {
+        for id in changed.collections {
+            let lo = cover_prefix(id, 4)
+            let hi = cover_prefix(id + 1, 4)
+            route_hit(subs.root, lo, Some(view hi), false, mut invalid) ?=> |problem| Full(
+                Allocation(problem))
+        }
+    }
+    Ok(())
+}
+
 fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
-    Result[List[(u64, bool)], store.Error] waits {
+    Result[AffectedRoutes, store.Error] waits {
     let base: Option[store.Snapshot] = Some(clone(published_rows(b.base)))
     let mut high: Bytes = list.with_capacity(4u64)
     list.fill(mut high, 4u64, 255u8)
     let mut low: Bytes = list.new()
     let mut hits: Map[u64, bool] = map.new()
+    let mut invalid: Map[u64, bool] = map.new()
     loop {
-        let page = (b.reads.changes)(b.read_handle, base, newest, low, high,
-            publication_page_limits())?
+        let page = match (b.reads.changes)(b.read_handle, base, newest, low, high,
+            publication_page_limits()) {
+            Error(Foreign) => {
+                let events = store.changed_incarnations(b.read_handle, published_rows(b.base),
+                    newest)?
+                incarnation_hits(b.subs, events, mut invalid)?
+                for (serial, _) in b.subs.indexed {
+                    map.insert(mut hits, serial, true)
+                }
+                break
+            },
+            other => other?,
+        }
         for ch in page.changes {
             route_hit(b.subs.root, ch.tree_key, None, false, mut hits) ?=> |problem| Full(
                 Allocation(problem))
@@ -822,6 +852,7 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
         for id in page.bounds {
             route_hit(b.subs.root, id, None, true, mut hits) ?=> |problem| Full(Allocation(problem))
         }
+        incarnation_hits(b.subs, page.incarnations, mut invalid)?
         let store.ChangePage(next: take resume, ..) = take page
         match take resume {
             Some(take continuation) => {
@@ -841,6 +872,14 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
             }
         }
     }
+    let mut resets: Map[u64, ()] = map.new()
+    for (serial, _) in invalid {
+        let _ = map.remove(mut hits, serial)
+        let shared = option.unwrap(map.get(b.subs.indexed, serial))
+        for (_, id) in shared.subscribers {
+            map.insert(mut resets, id.who, ())
+        }
+    }
     let mut ordered: List[(u64, bool)] = list.with_capacity(map.len(hits))
     for (serial, read) in hits {
         list.push(mut ordered, (serial, read))
@@ -855,7 +894,7 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
             Equal
         }
     })
-    Ok(take ordered)
+    Ok(AffectedRoutes(hits: take ordered, resets: take resets))
 }
 
 // The sub keeps the read set of its last run as its ended entry.
@@ -945,23 +984,6 @@ fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: st
     }
 }
 
-fn rebase_routes(subs: Subscriptions) -> List[(u64, bool)] {
-    let mut ordered: List[(u64, bool)] = list.with_capacity(map.len(subs.indexed))
-    for (serial, _) in subs.indexed {
-        list.push(mut ordered, (serial, true))
-    }
-    list.sort(mut ordered, scoped fn(a: (u64, bool), right: (u64, bool)) -> Order {
-        if a.0 < right.0 {
-            Less
-        } else if a.0 > right.0 {
-            Greater
-        } else {
-            Equal
-        }
-    })
-    take ordered
-}
-
 // G2: one round from the base to the newest snapshot released.
 // `fenced` gets every session with a read-set hit, found before any sub is advanced or ended;
 // a lost diff fences them all.
@@ -974,10 +996,6 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
     let version = store.version(newest)
     let hits = match affected_routes(b, newest) {
         Ok(take x) => take x,
-        // §16.1 "The re-base round": a follower's Snapshots on either side of an installed
-        // CHECKPOINT share no stamp domain. Every indexed view is hit in its read set, so
-        // each live one is run again and its rows are the difference of the two images.
-        Error(Foreign) => rebase_routes(b.subs),
         Error(problem) => {
             reset_subscriptions(mut b.subs, mut owes, version)
             let failed = read_failed(problem)
@@ -995,9 +1013,9 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
             return take owes
         },
     }
-    mark_round_hits(b.subs, hits, mut fenced)
+    mark_round_hits(b.subs, hits.hits, mut fenced)
     let mut projected: Option[CoverProjection] = None
-    for (serial, read) in hits {
+    for (serial, read) in hits.hits {
         if let Some(take planned) = view_round(b, newest, serial, read, mut projected) {
             let ViewRound(key: take key, members: take members, update: take progress) =
                 take planned
@@ -1005,8 +1023,17 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
                 take progress)
         }
     }
+    reset_incarnation_sessions(mut b.subs, mut owes, mut fenced, hits.resets, version)
     b.base = RowsAt(take newest)
     take owes
+}
+
+fn reset_incarnation_sessions(mut subs: Subscriptions, mut owes: Owes, mut fenced: Fenced,
+    sessions: Map[u64, ()], version: u64) {
+    for (who, _) in sessions {
+        map.insert(mut fenced.sessions, who, ())
+        reset_session(mut subs, mut owes, who, version)
+    }
 }
 
 fn live_instance(subs: Subscriptions, id: SubId) -> Option[(u64, bool, u64)] {

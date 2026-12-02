@@ -7,16 +7,18 @@ fn snapshot_paged(s: Snapshot) -> bool {
 
 // `changes` between two Snapshots of one open (§1.5).
 fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] waits {
-    if !snapshot_paged(a) && !snapshot_paged(b) {
-        return compare_page_collections(a.roots.collections, b.roots.collections)
-    }
     if pages.tree_stamp(a.roots.collections) == pages.tree_stamp(b.roots.collections) {
-        return Ok(Changes(rows: list.new(), trimmed: list.new(), bounds: list.new()))
+        return Ok(changes_from_output(change_output(None)))
     }
-    let out = tiered_changes(r, a, b, None, None, None)?
-    let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds, ..) =
-        take out
-    Ok(Changes(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds))
+    let resets = incarnation_ranges(a, b, None)?
+    if snapshot_paged(a) || snapshot_paged(b) {
+        let out = tiered_changes(r, a, b, None, None, None, resets)?
+        return Ok(changes_from_output(take out))
+    }
+    let mut out = change_output(None)
+    failure_result_from_rep(read.walk_page_changes(mut out, Some(view a.roots.collections),
+        b.roots.collections, None, None, resets))?
+    Ok(changes_from_output(take out))
 }
 
 // The base diff over stores with a pager. The page walk diffs every Memory
@@ -28,7 +30,8 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
 // is skipped by its stamp, and in one that changed the merge reads only the
 // spans `tiered_diff_spans` leaves (§1.5).
 fn tiered_changes(r: Reader, a: Snapshot, b: Snapshot, take lo: Option[Bytes], hi: Option[Bytes],
-    limits: Option[Limits]) -> Result[ChangeOutput, Error] waits {
+    limits: Option[Limits], resets: Map[u32, Option[Incarnation]]) -> Result[ChangeOutput,
+    Error] waits {
     let mut out = change_output(limits)
     let mut low = take lo
     // Unbounded: reads changes part by part until the span is done.
@@ -37,13 +40,14 @@ fn tiered_changes(r: Reader, a: Snapshot, b: Snapshot, take lo: Option[Bytes], h
             let mut part = read.change_output(out.limits, change_row, trimmed_span)
             part.remaining = out.remaining
             part.carried = out.carried + list.len(out.rows) + list.len(out.trimmed) + list.len(
-                out.bounds)
-            walk_page_changes(mut part, Some(view a.roots.collections), b.roots.collections, clone(
-                low), clone(hi))?
+                out.bounds) + list.len(out.incarnations)
+            failure_result_from_rep(read.walk_page_changes(mut part, Some(view a.roots.collections),
+                b.roots.collections, clone(low), clone(hi), resets))?
             Ok(take part)
         })?
         let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-            remaining, next: take resume, deferred: take deferred, ..) = take part
+            incarnations: take incarnations, remaining, next: take resume, deferred: take deferred,
+            ..) = take part
         failure_result_from_rep(types.capacity(list.try_reserve(mut out.rows, list.len(rows))))?
         for take row in take rows {
             list.push(mut out.rows, take row)
@@ -57,6 +61,9 @@ fn tiered_changes(r: Reader, a: Snapshot, b: Snapshot, take lo: Option[Bytes], h
             changed_bounds))))?
         for take edge in take changed_bounds {
             list.push(mut out.bounds, take edge)
+        }
+        for take marker in take incarnations {
+            list.push(mut out.incarnations, take marker)
         }
         out.remaining = remaining
         out.next = take resume

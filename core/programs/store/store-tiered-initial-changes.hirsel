@@ -51,9 +51,9 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
         }
     }
     let read.ChangeOutput(rows: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        next: take resume, ..) = take out
+        incarnations: take incarnations, next: take resume, ..) = take out
     Ok(ChangePage(changes: take rows, trimmed: take trimmed, bounds: take changed_bounds,
-        next: take resume))
+        incarnations: take incarnations, next: take resume))
 }
 
 fn snapshot_tiered_initial_changes(r: Reader, s: Snapshot, inventory: pages.TieredReadInventory,

@@ -672,6 +672,31 @@ pub fn law_catalog_invalid(c: Clock) -> bool waits {
     meta.record = CatalogTable
     meta.id = 17
     let another = result.unwrap(encode_catalog(meta))
+    meta.by = result.unwrap(catalog.prefix(meta.id))
+    let built = result.unwrap(encode_catalog(meta))
+    let table_key = result.unwrap(catalog.table_key("built"))
+    if let Error(ImportMalformed) = transfer.validate_delta(transfer.CatalogChange(key: clone(
+        table_key), before: Some(clone(another)), after: Some(take built)), 1000) {} else {
+        return false
+    }
+    meta.id = 1000
+    let mut added: List[transfer.CatalogChange] = list.new()
+    list.push(mut added, transfer.CatalogChange(key: clone(table_key), before: None, after: Some(
+        result.unwrap(encode_catalog(meta)))))
+    if let Ok(()) = transfer.validate_table_lines(added, 1000) {
+        return false
+    }
+    list.push(mut added, transfer.CatalogChange(key: result.unwrap(catalog.table_key("prior")),
+        before: Some(clone(another)), after: None))
+    if let Error(_) = transfer.validate_table_lines(added, 1000) {
+        return false
+    }
+    meta.id = 1001
+    list.push(mut added, transfer.CatalogChange(key: result.unwrap(catalog.table_key("other")),
+        before: None, after: Some(result.unwrap(encode_catalog(meta)))))
+    if let Ok(()) = transfer.validate_table_lines(added, 1000) {
+        return false
+    }
     match decode_catalog(another) {
         Ok(catalog) => catalog.id == 17 && catalog.epoch == 9,
         _ => false

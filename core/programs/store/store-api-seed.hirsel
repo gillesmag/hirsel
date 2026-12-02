@@ -296,7 +296,7 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
     }
     let mut cause = string.from("seed ")
     string.push(mut cause, name)
-    stage_seed_targets(mut d.plan, d.targets, take out, cause, read)?
+    stage_seed_targets(mut d.plan, d.base.catalog, d.targets, take out, cause, read)?
     d.failed = false
     Ok(())
 }
@@ -347,8 +347,8 @@ fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed,
 
 // Build each target the seed owns as a new table with one schema number,
 // from the rows its fold emitted (§6.6).
-fn stage_seed_targets(mut plan: SchemaPlan, targets: List[SeedTarget], take out: Seed,
-    cause: String, read: u64) -> Result[(), Error] {
+fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, targets: List[SeedTarget],
+    take out: Seed, cause: String, read: u64) -> Result[(), Error] {
     let mut seeded = take out
     let mut roots = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node
@@ -368,9 +368,19 @@ fn stage_seed_targets(mut plan: SchemaPlan, targets: List[SeedTarget], take out:
         let mut schemas: List[catalog.ValueSchema] = list.new()
         list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: std.codec.fingerprint_of(
             held.schema), schema: clone(held.schema)))
+        let origin = match pages.get_page_row(base_catalog, k) {
+            Some(original) => {
+                let prior = decode_catalog(original)?
+                match indexes.table_origin(prior) {
+                    Some(ancestor) => ancestor,
+                    None => prior.id,
+                }
+            },
+            None => id,
+        }
         let raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-            key: clone(held.key_schema), schemas: take schemas, next: 1, by: list.new(),
-            revision: list.new()))?
+            key: clone(held.key_schema), schemas: take schemas, next: 1,
+            by: failure_result_from_rep(catalog.prefix(origin))?, revision: list.new()))?
         live_bytes = int.saturating_add(live_bytes, 126 + txn.entry(k, raw))
         let mut rows = replace(mut seeded.written[at], list.new())
         for row in rows {

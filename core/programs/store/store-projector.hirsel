@@ -162,6 +162,7 @@ type ProjectorState {
 }
 
 type DeclaredProjector {
+    source: u32,
     state: ProjectorState,
     run: own[send] fn(mut ProjectorState, mut Db, Limits, bool) -> Result[Stepped, ProjectError[
         Error]] waits
@@ -186,8 +187,8 @@ pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, so
         base: None, target: None, observed: None)
     let captured: Table[K, V] = clone(source)
     let folding: Fold[E, K, V, Error] = clone(fold)
-    list.push(mut d.projectors, DeclaredProjector(state: take state, run: projector_run(
-        take captured, take folding)))
+    list.push(mut d.projectors, DeclaredProjector(source: source.id, state: take state,
+        run: projector_run(take captured, take folding)))
     Ok(())
 }
 

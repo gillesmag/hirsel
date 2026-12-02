@@ -138,6 +138,19 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
         }
         string.push(mut text, "\n")
     }
+    for cut in plan.observers {
+        string.push(mut text, "incarnation ")
+        string.push(mut text, cut.table)
+        string.push(mut text,
+            ": one change event. Affected views reset their subscribers. Followers rebind across a checkpoint.\n")
+        for name in cut.projectors {
+            string.push(mut text, "rebuild projection ")
+            string.push(mut text, name)
+            string.push(mut text, " over ")
+            string.push(mut text, cut.table)
+            string.push(mut text, "\n")
+        }
+    }
     for refusal in plan.refusals {
         string.push(mut text, "refuse ")
         string.push(mut text, store.refusal_line(refusal))

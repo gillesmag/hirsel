@@ -175,8 +175,56 @@ fn sequence_renames(edits: List[CatalogChange], initial: u32) -> Result[Map[u32,
     Ok(take retained)
 }
 
+// A new table may continue a line only if the cut retires its previous
+// table. Each retired line can supply one successor, including across a rename.
+pub fn validate_table_lines(edits: List[CatalogChange], initial: u32) -> Result[(), types.Failure] {
+    let mut retired: Map[u32, ()] = map.new()
+    let mut successors: Map[u32, ()] = map.new()
+    for change in edits {
+        let old_id = match change.before {
+            Some(raw) => indexes.decode_catalog(raw)?.id,
+            None => 0u32,
+        }
+        let new_id = match change.after {
+            Some(raw) => indexes.decode_catalog(raw)?.id,
+            None => 0u32,
+        }
+        if old_id == new_id {
+            continue
+        }
+        if let Some(raw) = view change.before {
+            let previous = indexes.decode_catalog(raw)?
+            if let CatalogTable = previous.record {
+                let origin = match indexes.table_origin(previous) {
+                    Some(first) => first,
+                    None => previous.id,
+                }
+                map.insert(mut retired, origin, ())
+            }
+        }
+        if let Some(raw) = view change.after {
+            let current = indexes.decode_catalog(raw)?
+            if let Some(first) = indexes.table_origin(current) {
+                if first != current.id {
+                    if first >= initial || map.contains(successors, first) {
+                        return Error(pages.malformed(0))
+                    }
+                    map.insert(mut successors, first, ())
+                }
+            }
+        }
+    }
+    for (first, _) in successors {
+        if !map.contains(retired, first) {
+            return Error(pages.malformed(0))
+        }
+    }
+    Ok(())
+}
+
 pub fn changed_ranges(edits: List[CatalogChange], initial: u32, advanced: u32) -> Result[List[
     RangeChange], types.Failure] {
+    validate_table_lines(edits, initial)?
     let renamed = sequence_renames(edits, initial)?
     let mut changes_by_id: List[RangeChange] = list.new()
     for change in edits {

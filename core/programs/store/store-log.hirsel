@@ -276,7 +276,7 @@ pub fn window_changes[V](r: Reader, a: Snapshot, b: Snapshot, l: Log[V], t: u64)
         let lo = failure_result_from_rep(pager.log_key(id, overlap_first))?
         let hi = failure_result_from_rep(pager.log_key(id, overlap_next))?
         let read.ChangeOutput(rows: take rows, ..) = tiered_changes(r, a, b, Some(take lo), Some(
-            take hi), None)?
+            take hi), None, map.new())?
         failure_result_from_rep(types.capacity(list.try_reserve(mut out.rows, list.len(rows))))?
         for take row in take rows {
             list.push(mut out.rows, take row)

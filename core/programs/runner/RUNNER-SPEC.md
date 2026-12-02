@@ -1955,9 +1955,11 @@ The publisher, the interval index, shared views, the release check and the frame
 
 `run_reader` answers no read before its first `fresh` returns, and a reader registers with the Front's Place routes only after that. On `Reclaimed` it withdraws, restarts its follower and registers again; its sessions get `Reset`. A request for a cold Place never starts a reader.
 
+When an evolution cut changes a table incarnation, the publisher looks up all reads and covers that overlap the affected table and index id ranges. At release it fences each matching session and sends that session one subscription reset. Subscribers sharing a view receive the same cut version. A session with no matching view follows the ordinary publication rules. A staged round holds its reset until release. Subscribers bind the new view when they subscribe again.
+
 **The re-base round.** G2 step 1 calls `changes(r, a, b)`. On a follower that call answers only while `a` and `b` are in one stamp domain: a catch-up that replays GROUPs keeps the domain, and a catch-up that installs a CHECKPOINT starts a new one, across which `changes` is `Foreign` (STORE-SPEC §12.5 "`changes` between a follower's Snapshots", §13.5). Each holder checkpoint a reader observes is therefore one round with no `changes`. In that round the publisher:
 
-- treats every live view as hit in its read set: it re-runs each with `look` at `b` and sends the rows of §3 "Slot images" from the old registration at `a` to the new one at `b` (`rerun_rows`, which enumerates each Snapshot by itself and compares no stamps);
+- compares the two catalogs by table identity across stamp domains. A changed incarnation resets the affected sessions as above. For the other views, it treats every live view as hit in its read set: it re-runs each with `look` at `b` and sends the rows of §3 "Slot images" from the old registration at `a` to the new one at `b` (`rerun_rows`, which enumerates each Snapshot by itself and compares no stamps);
 - publishes a fence for every session with a live view or an ended entry, then R = b once (G2 step 3);
 - costs O(sum of the views' covers), once per holder checkpoint, where an ordinary round costs O(k log n).
 

@@ -118,6 +118,19 @@ pub type IndexRecord {
     state: BuildState
 }
 
+// A table's construction identity occupies its catalog identity blob. New
+// ordinary tables have an empty blob. A build keeps the first id in the line
+// through later builds and renames. The table record layout stays readable
+// by releases predating incarnation events.
+pub fn table_origin(c: Catalog) -> Option[u32] {
+    if let CatalogTable = c.record {
+        if list.len(c.by) == 4 {
+            return Some(list.word_be(c.by, 0))
+        }
+    }
+    None
+}
+
 pub fn catalog_kind(record: CatalogRecord) -> page_descriptor.CollectionKind {
     match record {
         CatalogTable => TableCollection,
@@ -253,6 +266,15 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     }
     let next_number: u16 = int.truncate(take_le(raw, mut at, 2)?)
     let by = take_blob(raw, mut at)?
+    if kind == TableKind && list.len(by) != 0 {
+        if list.len(by) != 4 {
+            return Error(pages.malformed(at))
+        }
+        let first: u32 = list.word_be(by, 0)
+        if first == 0 || first > id {
+            return Error(pages.malformed(at - 4))
+        }
+    }
     let revision = take_blob(raw, mut at)?
     let record: CatalogRecord = match kind {
         TableKind => CatalogTable,

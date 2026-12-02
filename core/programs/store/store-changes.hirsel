@@ -48,7 +48,8 @@ pub fn change_in_range(key: Bytes, low: Option[Bytes], high: Option[Bytes]) -> b
 pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -> Result[bool,
     types.Failure] {
     if let Some((rows, _)) = out.limits {
-        let filled = out.carried + list.len(out.rows) + list.len(out.trimmed) + list.len(out.bounds)
+        let filled = out.carried + list.len(out.rows) + list.len(out.trimmed) + list.len(
+            out.bounds) + list.len(out.incarnations)
         if filled == rows || (filled != 0 && width > out.remaining) {
             out.next = Some(types.copied(key)?)
             return Ok(false)
@@ -235,8 +236,16 @@ fn collection_row_changes[C, T](mut out: ChangeOutput[C, T], id: u32, left: page
     page_change_rows(mut out, id, mut from, mut until, stop)
 }
 
+pub type Incarnation: shareable + send {
+    table: String,
+    before: Option[u32],
+    after: Option[u32],
+    collections: List[u32]
+}
+
 pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[pages.PageTree]],
-    after: pages.PageTree, low: Option[Bytes], high: Option[Bytes]) -> Result[(), types.Failure] {
+    after: pages.PageTree, low: Option[Bytes], high: Option[Bytes], resets: Map[u32, Option[
+    Incarnation]]) -> Result[(), types.Failure] {
     let low_id: Option[Bytes] = match low {
         None => None,
         Some(key) => Some(clone(list.slice(key, 0, order.min(4, list.len(key))))),
@@ -252,6 +261,24 @@ pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[
         list.clear(mut key)
         let Some(comparison) = page_walk.diff_position(mut left, mut right, mut key, high) else {
             break
+        }
+        let id: u32 = list.word_be(key, 0)
+        if let Some(marker) = map.get(resets, id) {
+            if let Some(event) = view marker {
+                let position = match low {
+                    Some(lower) if lower > key => types.copied(lower)?,
+                    _ => types.copied(key)?,
+                }
+                if change_in_range(position, low, high) {
+                    let width = 12 + string.byte_len(event.table) + 4 * list.len(event.collections)
+                    if !admit_change(mut out, position, width)? {
+                        break
+                    }
+                    list.push(mut out.incarnations, clone(event))
+                }
+            }
+            diff_advance(mut left, mut right, comparison)
+            continue
         }
         let kind = {
             let descriptor = if comparison == Less {
@@ -283,6 +310,7 @@ pub type ChangeOutput[C, T] {
     rows: List[C],
     trimmed: List[T],
     bounds: List[Bytes],
+    incarnations: List[Incarnation],
     remaining: u64,
     limits: Option[(u64, u64)],
     next: Option[Bytes],
@@ -300,8 +328,9 @@ pub fn change_output[C, T](limits: Option[(u64, u64)], row: fn(take Bytes, take 
         Some((_, limit)) => limit,
         None => 0u64
     }
-    ChangeOutput(rows: list.new(), trimmed: list.new(), bounds: list.new(), remaining: remaining,
-        limits: limits, next: None, carried: 0, deferred: None, row: row, trim: trim)
+    ChangeOutput(rows: list.new(), trimmed: list.new(), bounds: list.new(),
+        incarnations: list.new(), remaining: remaining, limits: limits, next: None, carried: 0,
+        deferred: None, row: row, trim: trim)
 }
 
 pub fn compare_page_collections[C, T](before: pages.PageTree, after: pages.PageTree, row: fn(
@@ -311,7 +340,7 @@ pub fn compare_page_collections[C, T](before: pages.PageTree, after: pages.PageT
         return Ok(change_output(None, row, trim))
     }
     let mut out = change_output(None, row, trim)
-    walk_page_changes(mut out, Some(view before), after, None, None)?
+    walk_page_changes(mut out, Some(view before), after, None, None, map.new())?
     Ok(take out)
 }
 

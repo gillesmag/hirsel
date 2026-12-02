@@ -349,9 +349,14 @@ fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: 
     let mut schemas: List[catalog.ValueSchema] = list.new()
     list.push(mut schemas, catalog.ValueSchema(number: number, fingerprint: fp,
         schema: take schema))
+    let source_record = catalog_entry_in(plan.schema.roots.catalog, from_key)?
+    let origin = match indexes.table_origin(source_record) {
+        Some(ancestor) => ancestor,
+        None => from_id,
+    }
     let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-        key: take key_schema, schemas: take schemas, next: number + 1, by: list.new(),
-        revision: list.new()))?
+        key: take key_schema, schemas: take schemas, next: number + 1, by: failure_result_from_rep(
+        catalog.prefix(origin))?, revision: list.new()))?
     let shown = failure_result_from_rep(catalog.named(to_name))?
     let base = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node

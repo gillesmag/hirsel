@@ -1206,3 +1206,117 @@ fn test_changes_follower(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
     let _ = bucket_law_finish(take sim)
     observed
 }
+
+// A seed publishes its target at the declaration cut. Observers of that cut
+// must rebind once, even when the fold filled several pages.
+@test
+fn test_seed_incarnation_changes(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let grants = bind_declaration(mut db, Migrate, sd_grants)?
+    for k in 0u64 .. 129 {
+        ev_put(mut db, grants, k, k)?
+    }
+    let before = snapshot(db)
+    let plan = plan_evolution(db, code.describe(sd_release))?
+    if list.len(plan.observers) != 1 || plan.observers[0].table != "owners" {
+        fail("R7: plan omitted the seeded table's observers")
+    }
+    let owners = bind_declaration(mut db, Migrate, sd_release)?
+    let after = snapshot(db)
+    let rd = reader(db, 0)?
+    let delta = changes(rd, before, after)?
+    if list.len(delta.rows) != 0 {
+        fail("R7: changes published seeded rows individually")
+    }
+    if list.len(delta.incarnations) != 1 || delta.incarnations[0].before != None ||
+        delta.incarnations[0].after != Some(owners.id) || delta.incarnations[0].table != "owners" {
+        fail("R7: seed must publish one incarnation")
+    }
+    let reverse = changes(rd, after, before)?
+    if list.len(reverse.rows) != 0 || list.len(reverse.incarnations) != 1 ||
+        reverse.incarnations[0].before != Some(owners.id) || reverse.incarnations[0].after != None {
+        fail("R7: reverse diff must retire the seeded incarnation")
+    }
+    if get(rd, after, owners, 128)? != Some(1280u64) {
+        fail("R7: the observer did not see the complete seeded table at the cut")
+    }
+    ev_put(mut db, grants, 0, 20)?
+    let latest = snapshot(db)
+    let hi = failure_result_from_rep(catalog.prefix(owners.id + 1))?
+    let limit = Limits(rows: 1, byte_limit: 64)
+    let first = changes_page(rd, Some(clone(before)), latest, list.new(), hi, limit)?
+    if list.len(first.changes) != 1 || list.len(first.incarnations) != 0 {
+        fail("the ordinary write must occupy the first page")
+    }
+    let Some(resume) = view first.next else {
+        fail("the first page lost the seed marker")
+    }
+    let final_page = changes_page(rd, Some(clone(before)), latest, resume, hi, limit)?
+    if list.len(final_page.changes) != 0 || list.len(final_page.incarnations) != 1 ||
+        final_page.next != None {
+        fail("pagination duplicated or skipped the seed marker")
+    }
+    Ok(())
+}
+
+fn check_rewrite_observers(rd: Reader, before: Snapshot, after: Snapshot, retired: u32,
+    created: u32) -> Result[(), Error] waits {
+    for id in retired .. created + 1 {
+        if id != retired && id != created {
+            continue
+        }
+        let lo = failure_result_from_rep(catalog.logical_key(id, types.key_word(1)))?
+        let hi = failure_result_from_rep(catalog.prefix(id + 1))?
+        let page = changes_page(rd, Some(clone(before)), after, lo, hi, Limits(rows: 1,
+            byte_limit: 1))?
+        if list.len(page.changes) != 0 || page.next != None || list.len(page.incarnations) != 1 {
+            fail("a subrange of either incarnation must yield one event")
+        }
+        let event = page.incarnations[0]
+        if event.before != Some(retired) || event.after != Some(created) {
+            fail("the event must identify both table ids")
+        }
+    }
+    Ok(())
+}
+
+@test
+fn test_evolve_compact_incarnation_changes(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let old = bind_declaration(mut db, Migrate, ev_write_one)?
+    ev_put(mut db, old, 1, EvOne(a: 2))?
+    let before = snapshot(db)
+    let new = bind_declaration(mut db, Migrate, ev_release)?
+    let after = snapshot(db)
+    let rd = reader(db, 0)?
+    check_rewrite_observers(rd, before, after, old.id, new.id)?
+    if let Error(Stale(id)) = get(rd, after, old, 1) {
+        if id != old.id {
+            fail("stale handle reported the wrong id")
+        }
+    } else {
+        fail("a handle of the retired incarnation read the cut")
+    }
+    let mut renaming = declare(db, Migrate)?
+    renamed(mut renaming, "rows", "renamed_rows")?
+    let moved: Table[u64, EvRow] = ev_declared(mut renaming, "renamed_rows")?
+    let _ = seal(mut db, take renaming)?
+    let renamed_head = snapshot(db)
+    if moved.id != new.id || list.len(changes(rd, after, renamed_head)?.incarnations) != 0 {
+        fail("a rename preserved its id but invalidated its observers")
+    }
+    let through_rename = changes(rd, before, renamed_head)?
+    if list.len(through_rename.rows) != 0 || list.len(through_rename.incarnations) != 1 ||
+        through_rename.incarnations[0].before != Some(old.id) ||
+        through_rename.incarnations[0].table != "renamed_rows" {
+        fail("a rename hid the earlier rewrite")
+    }
+    let mut wide_db = test_db(c, 1073741824)
+    let original = bind_declaration(mut wide_db, Migrate, ev_write_two)?
+    ev_put(mut wide_db, original, 1, EvTwo(a: 2, b: 3))?
+    let wide = bind_declaration(mut wide_db, Migrate, ev_write_wide)?
+    let a = snapshot(wide_db)
+    let compacted = bind_declaration(mut wide_db, Migrate, ev_compacted)?
+    let b = snapshot(wide_db)
+    check_rewrite_observers(reader(wide_db, 0)?, a, b, wide.id, compacted.id)
+}

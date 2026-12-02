@@ -34,6 +34,13 @@ type Feed = Own | Second | Followed(Table[u64, u64], Follower)
 fn projector_fixture(mut db: Db, mode: Mode, take feed: Feed, c: Cadence) -> Result[
     ProjectorFixture, Error] waits {
     let mut d = declare(db, mode)?
+    let fixture = projector_declaration(mut d, take feed, c)?
+    let _ = seal(mut db, take d)?
+    Ok(take fixture)
+}
+
+fn projector_declaration(mut d: Declare, take feed: Feed, c: Cadence) -> Result[ProjectorFixture,
+    Error] {
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
     let cursor = projection(mut d, "fixture")?
@@ -62,7 +69,6 @@ fn projector_fixture(mut db: Db, mode: Mode, take feed: Feed, c: Cadence) -> Res
         projector_merge_law), drop: code.describe(projector_drop_law))
     projector(mut d, oracle, source_table, Local, oracle_folds, Cadence(
         tail: 18446744073709551615u64, ratio: 0), PROJECTOR_LAW_STEPS)?
-    let _ = seal(mut db, take d)?
     Ok(ProjectorFixture(decl: take cursor, oracle: take oracle, source_table: take source_table,
         second_table: take second_table, image_table: take image_table,
         oracle_table: take oracle_table))
@@ -826,6 +832,43 @@ fn test_follower_projector_floor(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
     if list.len(pages.holder_pins(destination.holders)) != 0 {
         return Error(MigrationFault)
+    }
+    Ok(())
+}
+
+fn projector_reseed(mut d: Declare) -> Result[ProjectorFixture, Error] {
+    let source = former_table(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let target = seed_target(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(target))
+    seed_from_former(mut d, "rekey", source, filled, read_list(0, list.new()), target,
+        code.describe(sd_owner))?
+    projector_declaration(mut d, Own, cadence())
+}
+
+@test
+fn test_projector_source_incarnation(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let old = projector_fixture(mut db, Migrate, Own, cadence())?
+    ev_put(mut db, old.source_table, 2, 8)?
+    let limits = Limits(rows: 32, byte_limit: 65536)
+    project_until_idle(mut db, limits)?
+    let plan = plan_evolution(db, code.describe(projector_reseed))?
+    if list.len(plan.observers) != 1 || plan.observers[0].before != Some(old.source_table.id) ||
+        list.len(plan.observers[0].projectors) != 2 || plan.observers[0].projectors[0] !=
+        "fixture" || plan.observers[0].projectors[1] != "oracle" {
+        fail("the reseed plan must list both registered local projectors")
+    }
+    let rebound = bind_declaration(mut db, Migrate, projector_reseed)?
+    let cursor = read_projection(db, rebound.decl)?
+    if let Some(_) = live(cursor, binding(rebound.source_table, main_branch(db))) {
+        fail("the new binding exposed the old projector image")
+    }
+    project_until_idle(mut db, limits)?
+    let rebuilt = live_view(db, rebound, rebound.decl)?
+    if projected_row(db, rebound.image_table, rebuilt.generations, 2)? != None || projected_row(db,
+        rebound.image_table, rebuilt.generations, 8)? != Some(80u64) {
+        fail("the projector did not rebuild the rekeyed source")
     }
     Ok(())
 }

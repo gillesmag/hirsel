@@ -197,7 +197,7 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     let _ = at_base(mut b, 1, 1, query_key(code.describe(q_range_prefix)), range_limit(1))
     let _ = at_base(mut b, 2, 1, query_key(code.describe(q_range_prefix)), range_limit(8))
     set(mut db, t, 8, 80)
-    let hits = result.unwrap(affected_routes(b, store.snapshot(db)))
+    let hits = result.unwrap(affected_routes(b, store.snapshot(db))).hits
     if list.len(hits) != 1 || hits[0].0 != option.unwrap(sub_at(b.subs, 2u64, 1u32)).routes ||
         !hits[0].1 {
         return false
@@ -207,7 +207,7 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
         return false
     }
     set(mut db, t, 2, 20)
-    let reruns = result.unwrap(affected_routes(b, store.snapshot(db)))
+    let reruns = result.unwrap(affected_routes(b, store.snapshot(db))).hits
     if list.len(reruns) != 2 || !reruns[0].1 || !reruns[1].1 {
         return false
     }
@@ -281,4 +281,54 @@ fn view_allowance_funded_at_open(c: Clock, r: Random, tasks: Tasks) -> Result[()
     }
     result.unwrap(store.close(take db))
     refused
+}
+
+fn incarnation_value(mut _lookup: store.Lookup, _env: (), take value: u64) -> Result[String, ()] {
+    Ok("row \(value)")
+}
+
+@test
+fn test_incarnation_resets_shared_views(c: Clock, r: Random) -> Result[(), store.Error] waits {
+    for mode in 0u64 .. 2 {
+        let mut db = store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
+            store.default_settings()))?
+        let h = install_subs_data(mut db)?
+        set(mut db, h.t, 0, 1)
+        let mut reg = result.unwrap(placed(code.describe(subs_place), 1048576))
+        result.unwrap(bind_query_slots(mut reg, h))
+        let mut b = Board(r: take reg, h: arc.new(take h), read_handle: store.reader(db, 0)?,
+            reads: publisher_reads(), base: RowsAt(store.snapshot(db)), newest: None,
+            subs: subscriptions())
+        for who in 0u64 .. 2 {
+            let _ = at_base(mut b, who, 1, query_key(code.describe(q1)), no_arg())
+        }
+        let mut decl = store.declare(db, Migrate)?
+        store.evolve(mut decl, "data", store.read_list(0, list.new()), (), code.describe(
+            incarnation_value))?
+        let table = store.declare_table(mut decl, "data", std.codec.key_u64(),
+            std.codec.of_string())?
+        let _ = store.finish(mut decl, take table)?
+        let ticket = store.seal(mut db, take decl)?
+        store.durable(mut db, ticket)?
+        let newest = store.snapshot(db)
+        let mut fenced = Fenced(sessions: map.new())
+        let owes = if mode == 1 {
+            let Some(take plans) = plan_staged(b, newest) else {
+                fail("the publisher could not stage the incarnation reset")
+            }
+            install_staged(mut b, mut fenced, take newest, take plans)
+        } else {
+            b.newest = Some(take newest)
+            round(mut b, mut fenced)
+        }
+        if list.len(owes.rows) != 2 || map.len(fenced.sessions) != 2 {
+            fail("both subscribers must get a fence and one reset")
+        }
+        for item in owes.rows {
+            if let Reset(_) = item.body {} else {
+                fail("a subscriber received rows across a table incarnation")
+            }
+        }
+    }
+    Ok(())
 }

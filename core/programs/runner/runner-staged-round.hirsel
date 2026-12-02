@@ -10,6 +10,7 @@ type StagedRound {
     base: u64,
     version: u64,
     fenced: Fenced,
+    resets: Map[u64, ()],
     views: List[ViewRound]
 }
 
@@ -103,15 +104,15 @@ fn stage_round[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
 
 fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
     Option[StagedRound] waits {
-    let hits = match affected_routes(b, newest) {
+    let mut hits = match affected_routes(b, newest) {
         Ok(take hits) => take hits,
         Error(_) => return None
     }
     let mut fenced = Fenced(sessions: map.new())
-    mark_round_hits(b.subs, hits, mut fenced)
-    let mut views: List[ViewRound] = list.with_capacity(list.len(hits))
+    mark_round_hits(b.subs, hits.hits, mut fenced)
+    let mut views: List[ViewRound] = list.with_capacity(list.len(hits.hits))
     let mut projected: Option[CoverProjection] = None
-    for (serial, read) in hits {
+    for (serial, read) in hits.hits {
         if let Some(take next) = view_round(b, newest, serial, read, mut projected) {
             if !staged_view_ok(next.update) {
                 return None
@@ -120,12 +121,13 @@ fn plan_staged[G: send, H: shareable + inert + send](b: Board[G, H], newest: sto
         }
     }
     Some(StagedRound(base: published_version(b.base), version: store.version(newest),
-        fenced: take fenced, views: take views))
+        fenced: take fenced, resets: replace(mut hits.resets, map.new()), views: take views))
 }
 
 fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: Fenced,
     take released: store.Snapshot, take prepared: StagedRound) -> Owes {
-    let StagedRound(version: version, fenced: take hits, views: take plans, ..) = take prepared
+    let StagedRound(version: version, fenced: take hits, resets: take resets, views: take plans,
+        ..) = take prepared
     fenced = take hits
     let mut owes = owes_new()
     for take planned in plans {
@@ -133,6 +135,7 @@ fn install_staged[G: send, H: shareable + inert + send](mut b: Board[G, H], mut 
         apply_view_round(mut b.subs, mut owes, mut fenced, take key, members, version,
             take progress)
     }
+    reset_incarnation_sessions(mut b.subs, mut owes, mut fenced, resets, version)
     b.base = RowsAt(take released)
     take owes
 }

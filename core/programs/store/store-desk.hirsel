@@ -391,6 +391,9 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             let low = span_bound(id, clone(lo), false)?
             let high = span_bound(id, clone(hi), true)?
             let page = span_page(session, low, high, limits, true)?
+            if list.len(page.incarnations) != 0 {
+                return Error(Store("Foreign"))
+            }
             let mut out: List[std.desk_frame.Change] = list.with_capacity(list.len(page.changes))
             let mut read = 0u64
             for change in page.changes {
@@ -486,7 +489,7 @@ fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_fra
     }
     if high <= low {
         return Ok(ChangePage(changes: list.new(), trimmed: list.new(), bounds: list.new(),
-            next: None))
+            incarnations: list.new(), next: None))
     }
     // A served source lowers the page to its bounds; the page then ends earlier at `next`.
     let (rows, byte_limit) = match session.bounds {

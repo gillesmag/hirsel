@@ -360,12 +360,20 @@ pub fn rollback_line(verdict: Rollback) -> String {
 // refused for each listed reason.
 pub type Rollback: send = Opens | Depends(List[EvolutionRefusal]) | Refused(List[EvolutionRefusal])
 
+pub type ObserverCut: send {
+    table: String,
+    before: Option[u32],
+    after: u32,
+    projectors: List[String]
+}
+
 // `partial`: a `KeyChanged`, `KindChanged`, `FormerDeclared`, `RenamedBoth`
 // or `RenamedLate` refusal ended the declaration,
 // so the collections declared after it are not classified. `failure`: an
 // error that is no refusal (a capacity, a fault, a repeated name).
 pub type EvolutionPlan {
     steps: List[EvolutionStep],
+    observers: List[ObserverCut],
     refusals: List[EvolutionRefusal],
     rollback: Rollback,
     partial: bool,
@@ -504,6 +512,42 @@ fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, schem
         }
         map.insert(mut new_positions, origin, i)
     }
+    let mut observers: List[ObserverCut] = list.new()
+    let mut old_lines: Map[u32, u32] = map.new()
+    for previous in old {
+        if previous.kind == catalog.kind_byte(TableKind) {
+            let key = failure_result_from_rep(catalog.table_key(previous.name))?
+            let c = catalog_entry_in(before.catalog, key)?
+            let first = match indexes.table_origin(c) {
+                Some(ancestor) => ancestor,
+                None => previous.id,
+            }
+            map.insert(mut old_lines, first, previous.id)
+        }
+    }
+    for current in new {
+        if map.contains(old_positions, current.id) || current.kind != catalog.kind_byte(TableKind) {
+            continue
+        }
+        let key = failure_result_from_rep(catalog.table_key(current.name))?
+        let Some(raw) = pages.get_page_row(declared.plan.schema.roots.catalog, key) else {
+            return Error(Stale(current.id))
+        }
+        let record = decode_catalog(raw)?
+        if let Some(first) = indexes.table_origin(record) {
+            let mut projectors: List[String] = list.new()
+            for registered in declared.projectors {
+                if registered.source == current.id {
+                    if let Local = view registered.state.from {
+                        list.push(mut projectors, clone(registered.state.decl.name))
+                    }
+                }
+            }
+            let previous = option.copied(map.get(old_lines, first))
+            list.push(mut observers, ObserverCut(table: clone(current.name), before: previous,
+                after: current.id, projectors: take projectors))
+        }
+    }
     let rollback = rollback_verdict(before.catalog, declared.plan.schema.roots.catalog)?
     let Declare(plan: SchemaPlan(evolution: take kept, ..), ..) = take declared
     let Evolution(builds: take builds, refusals: take refusals, stopped, ..) = take kept
@@ -554,8 +598,8 @@ fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, schem
             Some(take problem)
         },
     }
-    Ok(EvolutionPlan(steps: take steps, refusals: take refusals, rollback: take rollback,
-        partial: stopped, failure: take failure))
+    Ok(EvolutionPlan(steps: take steps, observers: take observers, refusals: take refusals,
+        rollback: take rollback, partial: stopped, failure: take failure))
 }
 
 // The reverse classification (§1.2 "The rollback verdict"): the release the
