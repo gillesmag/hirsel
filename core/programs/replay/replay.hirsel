@@ -41,11 +41,11 @@ pub fn window(n: u64) -> Result[Window, WindowError] {
 
 /// The highest committed index, or None before the first mark. Cost: O(1).
 /// Ex: `replay.top(w)`
-pub fn top(w: Window) -> Option[u64] {
+pub fn top(w: Window) -> Option[u64] noalloc {
     w.highest
 }
 
-fn word(w: Window, i: u64) -> u64 {
+fn word(w: Window, i: u64) -> u64 noalloc {
     if w.width > INLINE_BITS {
         w.wide[i]
     } else {
@@ -53,7 +53,7 @@ fn word(w: Window, i: u64) -> u64 {
     }
 }
 
-fn put_word(mut w: Window, i: u64, value: u64) {
+fn put_word(mut w: Window, i: u64, value: u64) noalloc {
     if w.width > INLINE_BITS {
         w.wide[i] = value
     } else {
@@ -64,7 +64,7 @@ fn put_word(mut w: Window, i: u64, value: u64) {
 /// Classify idx without changing w: Fresh above highest, in an empty window, or at an
 /// unmarked offset below width; Duplicate at a marked offset; TooOld at width or more
 /// behind highest. Cost: O(1), no allocation. Ex: `replay.seen(w, 7) == Fresh`
-pub fn seen(w: Window, idx: u64) -> Receipt {
+pub fn seen(w: Window, idx: u64) -> Receipt noalloc {
     let Some(highest) = w.highest else {
         return Fresh
     }
@@ -84,7 +84,7 @@ pub fn seen(w: Window, idx: u64) -> Receipt {
 
 // Move every receipt `distance` offsets older. Words move high to low so each source word
 // is read before it is overwritten; bits pushed to offsets of width or more are cleared.
-fn advance(mut w: Window, distance: u64) {
+fn advance(mut w: Window, distance: u64) noalloc {
     let last = (w.width - 1) / 64
     let whole = if distance >= w.width {
         last + 1
@@ -115,7 +115,7 @@ fn advance(mut w: Window, distance: u64) {
 /// classification. Only Fresh changes w: above highest it moves the receipts older and
 /// makes idx highest, below it marks the hole. Cost: O(ceil(width / 64)), no allocation.
 /// Ex: `let _ = replay.mark(mut w, 7)`
-pub fn mark(mut w: Window, idx: u64) -> Receipt {
+pub fn mark(mut w: Window, idx: u64) -> Receipt noalloc {
     let before = seen(w, idx)
     if before != Fresh {
         return before
