@@ -81,7 +81,7 @@ class CanaryTest(unittest.TestCase):
                   "results": {"root//:bundle": {"configured": {"config": {"errors": [action]}}}}}
 
         def builder(*command, **kwargs):
-            if command[:2] == ("python3", "tools/toolchain-dist/build"):
+            if str(command[0]) == "tools/toolchain-dist/build":
                 builds.append(self.git("rev-parse", "HEAD"))
                 if "--buck-report" in command:
                     command[command.index("--buck-report") + 1].write_text(json.dumps(report))
@@ -92,7 +92,7 @@ class CanaryTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         def tick():
-            return self.tick(ensure_builder=lambda: None, in_builder=builder, full_tests=lambda commit: None)
+            return self.tick(in_checkout=builder, full_tests=lambda commit: None)
 
         self.assertEqual(tick(), 1)
         unrelated = self.commit("docs/usage.md", "unrelated")
@@ -135,12 +135,12 @@ class CanaryTest(unittest.TestCase):
             path.write_text(json.dumps({"check": "crate notices", "inputs": ["NOTICES.md"]}))
             raise subprocess.CalledProcessError(2, command)
 
-        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 1)
+        self.assertEqual(self.tick(in_checkout=builder), 1)
         self.assertEqual(self.attempt()["failed_check"], "crate notices")
         self.commit("docs/usage.md", "unrelated")
-        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 0)
+        self.assertEqual(self.tick(in_checkout=builder), 0)
         changed = self.commit("NOTICES.md", "different")
-        self.assertEqual(self.tick(ensure_builder=lambda: None, in_builder=builder), 1)
+        self.assertEqual(self.tick(in_checkout=builder), 1)
         self.assertEqual(checks, [failed, changed])
 
     def test_full_test_failure_prevents_signing_and_publication(self):
@@ -170,7 +170,7 @@ class CanaryTest(unittest.TestCase):
 
         local_signature = self.home / "signed"
         self.assertEqual(self.tick("--publish", "--sign-into", str(local_signature),
-                                   ensure_builder=lambda: None, in_builder=cheap_gates,
+                                   in_checkout=cheap_gates,
                                    run=host_run, publish=publish), 1)
         self.assertEqual(phases, ["release gates", "tools/buck2/prepare.py", "tools/toolchain-dist/full-tests"])
         self.assertEqual(self.attempt()["failed_check"], "full tests")

@@ -228,7 +228,21 @@ jobs:
           echo "HIRSEL_CONFIG_EXPORTER=$exporter" >> "$GITHUB_ENV"
           HIRSEL_CONFIG_EXPORTER="$exporter" python3 tools/buck2/prepare.py --local
       - name: Export the Darwin link kit and driver runtime archives
-        run: python3 tools/ci/mac_native.py export-driver-inputs "$RUNNER_TEMP/driver-inputs"
+        env:
+          RELEASE_CUT: ${{ inputs.release_cut }}
+        run: |
+          options=()
+          if [[ "$RELEASE_CUT" == true ]]; then
+            options+=(--release-runtimes "$RUNNER_TEMP/release-runtimes")
+          fi
+          python3 tools/ci/mac_native.py export-driver-inputs "$RUNNER_TEMP/driver-inputs" "${options[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.release_cut
+        with:
+          name: macos-release-runtimes
+          path: ${{ runner.temp }}/release-runtimes
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mac-driver-inputs

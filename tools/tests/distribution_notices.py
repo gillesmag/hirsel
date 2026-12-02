@@ -363,7 +363,7 @@ class DistributionBuild(unittest.TestCase):
             with (patch.object(sys, 'argv', args), patch.dict(os.environ, RELEASE_TAG='v0.0.0-test'),
                   patch.object(darwin_host, 'require_host'), patch.object(darwin_host, 'run', side_effect=run),
                   patch.object(darwin_host, 'link_kit_tree', return_value=work / 'kit'),
-                  patch.object(darwin_host.darwin_foreign, 'install'),
+                  patch.object(darwin_host.darwin_foreign, 'install', side_effect=lambda output, *_: output.mkdir(parents=True)),
                   patch.object(darwin_host, 'check'), patch.object(build, 'manifest')):
                 build.main()
 
@@ -415,30 +415,35 @@ class DistributionBuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'runtime target/flavour mismatch'):
                 build.accept_fresh(passed, prefix, {target})
 
-    def test_refuses_before_preparing_buck(self):
-        # A Linux bundle off the floor host (lane 3789: Kiln RE workers at glibc 2.39)
-        # used to build for an hour and only fail --check-fresh.
-        cases = [(None, 'RELEASE_TAG'), ('v0.0.0-local', 'remote worker')]
-        for tag, message in cases:
-            with self.subTest(message), tempfile.TemporaryDirectory() as raw:
+    def test_unprofiled_release_uses_kiln_and_profiled_release_refuses_before_prepare(self):
+        cases = [
+            (None, ['--output'], 'RELEASE_TAG', False),
+            ('v0.0.0-local', ['--train-profile'], 'require --local', False),
+            ('v0.0.0-local', ['--output'], '', True),
+        ]
+        for tag, flags, message, prepares in cases:
+            with self.subTest(tag=tag, flags=flags), tempfile.TemporaryDirectory() as raw:
                 env = os.environ.copy()
                 env.pop('RELEASE_TAG', None)
                 if tag:
                     env['RELEASE_TAG'] = tag
                 root = Path(raw)
                 prepare = root / 'python3'
-                prepare.write_text('#!/bin/sh\ntouch "$DIST_PREPARE_MARKER"\nexit 1\n')
+                prepare.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$DIST_PREPARE_MARKER"\nexit 1\n')
                 prepare.chmod(0o755)
                 marker = root / 'prepared'
                 env.update(PATH=f'{root}{os.pathsep}{os.environ.get("PATH", os.defpath)}',
                            DIST_PREPARE_MARKER=str(marker))
                 run = subprocess.run(
-                    [sys.executable, ROOT / 'tools/toolchain-dist/build', '--output', root / 'dist'],
+                    [sys.executable, ROOT / 'tools/toolchain-dist/build', *flags, root / 'dist'],
                     env=env, capture_output=True, text=True,
                 )
                 self.assertNotEqual(run.returncode, 0)
-                self.assertFalse(marker.exists(), run.stderr)
-                self.assertIn(message, run.stderr)
+                if prepares:
+                    self.assertEqual(marker.read_text().splitlines(), ['tools/buck2/prepare.py'])
+                else:
+                    self.assertFalse(marker.exists(), run.stderr)
+                    self.assertIn(message, run.stderr)
 
 
 class GlibcBaseline(unittest.TestCase):
@@ -456,15 +461,14 @@ class GlibcBaseline(unittest.TestCase):
     def setUpClass(cls):
         cls.build = distribution_build()
 
-    def check(self, fixture):
+    def check(self, fixture, target='x86_64-unknown-linux-gnu'):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
             for relative in ('hirsel', 'lib/libLLVM.so.23.1', 'bin/ld.lld', 'libexec/hirsel/pack_host'):
                 (prefix / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.FIXTURES / fixture, prefix / relative)
-            with (contextlib.redirect_stdout(io.StringIO()),
-                  patch.object(self.build, 'HOST_TARGET', 'x86_64-unknown-linux-gnu')):
-                self.build.check_glibc(prefix)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.build.check_glibc(prefix, target=target)
 
     def test_weak_reference_only_in_symtab_passes(self):
         # Red before 2760: the gate read .symtab and refused the v0.2.0-pre BOLT binary.
@@ -473,6 +477,10 @@ class GlibcBaseline(unittest.TestCase):
     def test_unversioned_weak_import_passes(self):
         # Red before 5138: the aarch64 release compiler carries this import and was refused.
         self.check('weak-dynsym')
+
+    def test_glibc_compatible_x86_linker_is_refused_in_an_arm_bundle(self):
+        with self.assertRaisesRegex(SystemExit, r'bin/ld.lld: expected ELF for aarch64-unknown-linux-gnu'):
+            self.check('weak-symtab', target='aarch64-unknown-linux-gnu')
 
     def test_versioned_strong_import_still_refuses(self):
         with self.assertRaisesRegex(SystemExit, r'hirsel requires GLIBC_2\.39, newer than glibc 2\.28(.|\n)*'

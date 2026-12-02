@@ -276,12 +276,25 @@ class Catalog:
         else:
             self.store.put(path, data, cache=cache)
 
-    def write_record(self, record):
+    def write_record(self, record, *, linux_sums=None):
         digest, tag = record.paths()
         existing = self.store.get(tag)
-        require(existing is None or existing.body == record.body, f"refusing to replace {tag}")
+        if existing and existing.body == record.body:
+            self.immutable(digest, record.body, IMMUTABLE)
+            return
+        if existing:
+            before = self.record(record.tag, existing.body)
+            require(self.appends(record, before), f"refusing to replace {tag}")
+            if linux_sums is not None:
+                require(before.fields["sums_sha256"] == linux_sums, "attachment changed the Linux checksum inventory")
         self.immutable(digest, record.body, IMMUTABLE)
-        self.immutable(tag, record.body, MUTABLE)
+        self.store.put(tag, record.body, previous=existing.etag if existing else None)
+
+    def appends(self, candidate, current):
+        if candidate.tag != current.tag or candidate.kind not in ("stable", "pre"):
+            return False
+        return json.loads(self.run("compare-records", self.root, self.keys, candidate.tag,
+                                   self.file("before", current.body), self.file("after", candidate.body)))
 
     def check_exact(self, record):
         for path in record.paths():
@@ -291,6 +304,8 @@ class Catalog:
     def newer(self, candidate, current):
         if candidate.kind in ("canary", "nightly"):
             return candidate.fields["published_at"] > current.fields["published_at"]
+        if candidate.tag == current.tag:
+            return candidate.digest != current.digest and self.appends(candidate, current)
         return json.loads(self.run("compare-tags", candidate.tag, current.tag)) > 0
 
     def plan(self, selectors, record, expiry, commit_expiry, key):
@@ -329,7 +344,9 @@ class Catalog:
         if record.kind == "stable":
             selectors.insert(0, ".".join(record.tag[1:].split(".")[:2]))
         pending = self.plan(selectors, record, deadline, deadline, key)
-        require(pending or any(self.selected(selector, record.tag) for selector in selectors),
+        attached = any(row["host"] == "aarch64-apple-darwin" for row in record.fields["hosts"])
+        # An attachment to a superseded tag is still installable by exact tag.
+        require(attached or pending or any(self.selected(selector, record.tag) for selector in selectors),
                 f"out of order promotion for {record.tag}")
         commit = self.plan([f"commit:{record.fields['commit']}"], record, deadline, deadline, key)
         self.apply(commit | pending)
@@ -442,11 +459,17 @@ def hash_stream(stream, size=None):
 
 def check_assets(record, *, rolling):
     base = (DOWNLOAD + "assets/" if rolling else GITHUB) + quote(record.tag, safe="") + "/"
-    if record.kind != "canary":
-        require(load_product()["hosts"].keys() <= {row["host"] for row in record.fields["hosts"]},
-                "missing a qualified host")
+    product_hosts = load_product()["hosts"]
+    linux = {host for host, row in product_hosts.items() if row["platform"].startswith("Linux-")}
+    qualified = {row["host"] for row in record.fields["hosts"]}
+    expected = linux if rolling else product_hosts.keys()
+    require(linux <= qualified <= expected, "missing or unknown qualified host")
     with public(base + "SHA256SUMS") as response:
         sums = bounded(response, 1 << 20)
+    linux_sums = hashlib.sha256(sums).hexdigest()
+    if not rolling and "aarch64-apple-darwin" in qualified:
+        with public(base + "SHA256SUMS-macos") as response:
+            sums += bounded(response, 1 << 20)
     require(hashlib.sha256(sums).hexdigest() == record.fields["sums_sha256"], "wrong SHA256SUMS digest")
     rows = checksum_rows(sums)
     assets = {asset["name"]: asset for host in record.fields["hosts"] for asset in (host, *host["assets"])}
@@ -459,6 +482,7 @@ def check_assets(record, *, rolling):
                 require(hash_stream(response, asset.get("size")) == asset["sha256"], f"wrong digest for {name}")
             elif "size" in asset:
                 require(response.headers.get("Content-Length") == str(asset["size"]), f"wrong length for {name}")
+    return linux_sums
 
 
 def upload(store, tag, directory):
@@ -551,8 +575,8 @@ def main():
                 staged = [key.removeprefix(V2 + "tags/").removesuffix(".json")
                           for key, _ in store.list(V2 + "tags/")]
                 catalog.run("check-core", record.tag, *staged)
-                check_assets(record, rolling=False)
-                catalog.write_record(record)
+                linux_sums = check_assets(record, rolling=False)
+                catalog.write_record(record, linux_sums=linux_sums)
             else:
                 catalog.publish(record, args.key, lifetime, retention)
 

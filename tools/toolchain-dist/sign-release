@@ -18,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 from urllib.parse import quote
+from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
 sys.dont_write_bytecode = True
@@ -29,9 +30,11 @@ REPO = "hirsel-lang/hirsel"
 HOSTNAME = "github.com"
 WORKFLOW = ".github/workflows/release.yml"
 NIGHTLY = ".github/workflows/nightly.yml"
+MAC_WORKFLOW = ".github/workflows/release-macos.yml"
+MAC = "aarch64-apple-darwin"
+LINUX = {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}
 TRUST = Path(__file__).resolve().parent / "release-trust"
 HOST_JOBS = {
-    "aarch64-apple-darwin": "validate / darwin",
     "x86_64-unknown-linux-gnu": "validate / linux",
     "aarch64-unknown-linux-gnu": "validate / linux-arm64",
 }
@@ -39,15 +42,10 @@ HOST_JOBS = {
 REPRO_JOB = "validate / repro ({host})"
 
 
-def required_jobs(tag):
-    """The release run's jobs that must pass before `tag` is signed. A stable
-    release also needs its rebuild to match the published archive; a
-    prerelease is signed without waiting for it, and its repro result follows."""
+def required_jobs():
     jobs = {f"{host} qualification": name for host, name in HOST_JOBS.items()}
-    if not prerelease(tag):
-        for host in HOST_JOBS:
-            if "linux" in host:
-                jobs[f"{host} reproducibility against the published archive"] = REPRO_JOB.format(host=host)
+    for host in HOST_JOBS:
+        jobs[f"{host} reproducibility against the published archive"] = REPRO_JOB.format(host=host)
     return jobs
 
 
@@ -88,8 +86,8 @@ def evidence(tag, commit, run_id):
           "qualification run does not match release workflow, commit and tag")
     jobs = attempt_jobs(run)
     data = receipt(run_id, f"qualified-{tag}-attempt-{run['run_attempt']}")
-    check(data["tag"] == tag and set(data["hosts"]) == HOST_JOBS.keys(), "missing host qualification receipt")
-    for what, job_name in required_jobs(tag).items():
+    check(data["tag"] == tag and set(data["hosts"]) == LINUX, "missing host qualification receipt")
+    for what, job_name in required_jobs().items():
         passed = [job for job in jobs if job["name"] == job_name and job["conclusion"] == "success"
                   and job["head_sha"] == commit]
         check(len(passed) == 1, f"{what} job ({job_name}) has not passed")
@@ -135,7 +133,8 @@ def qualified_hosts(tag, commit, release, directory, sums_digest, receipts):
 
 def produce(args):
     tag = args.tag
-    check(re.fullmatch(TAG, tag) and args.run > 0, "expected an exact release tag and positive run ID")
+    check(re.fullmatch(TAG, tag) and tag_class(tag) == "stable" and args.run > 0,
+          "expected an exact stable release tag and positive run ID")
     release = api(f"releases/tags/{quote(tag, safe='')}")
     check(release["tag_name"] == tag and not release["draft"] and release["published_at"], "unpublished release")
     ref = quote(f"refs/tags/{tag}", safe="")
@@ -201,7 +200,7 @@ def nightly_mode(argv):
     check(tag_class(tag) == "nightly" and commit.startswith(tag.rsplit(".g", 1)[1]),
           "the receipt does not name a nightly tag of the run's commit")
     data = receipt(args.run, names[0])
-    check(data["tag"] == tag and data["hosts"], "missing host qualification receipt")
+    check(data["tag"] == tag and set(data["hosts"]) == LINUX, "missing Linux qualification receipt")
     with tempfile.TemporaryDirectory(prefix="hirsel-nightly-") as scratch:
         directory = Path(scratch)
         subprocess.run(["gh", "run", "download", str(args.run), "--repo", f"{HOSTNAME}/{REPO}",
@@ -214,7 +213,7 @@ def nightly_mode(argv):
         check(names == sums.keys() | {"SHA256SUMS"}, "inventory differs from SHA256SUMS")
         check(all(sha(directory / name) == digest for name, digest in sums.items()), "invalid checksum row")
         attested(sorted(directory / name for name in names), NIGHTLY, "refs/heads/main", commit)
-        # Every sealed host archive must be a qualified host: a nightly has every published host.
+        # Every sealed archive must match one of the qualified Linux hosts.
         entries, used = hosts(tag, commit, directory, sums, data["hosts"])
         # A rolling inventory is the host archives and their helpers; it has no fixtures.
         check(used - {f"hirsel-fixtures-{tag}-{host}.tar.gz" for host in data["hosts"]} == sums.keys(),
@@ -223,6 +222,79 @@ def nightly_mode(argv):
     # The hosts installed and ran this exact candidate, instant included.
     check(record == data["record"], "record differs from the qualified candidate")
     sign(args, record)
+
+
+def attach_macos(argv):
+    """Sign the verified macOS attachment to an existing Linux release."""
+    parser = argparse.ArgumentParser(description=attach_macos.__doc__)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--run", required=True, type=int)
+    for name in ("tool", "key", "output"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    args = parser.parse_args(argv)
+    tag = args.tag
+    check(re.fullmatch(TAG, tag) and tag_class(tag) in ("stable", "pre") and args.run > 0,
+          "expected an exact tagged release and positive run ID")
+    ref = f"refs/tags/{tag}"
+    commit = api(f"commits/{quote(ref, safe='')}")["sha"]
+    run = api(f"actions/runs/{args.run}")
+    check(run["path"] == MAC_WORKFLOW and run["head_sha"] == commit and run["head_branch"] == tag
+          and run["event"] == "workflow_dispatch" and run["conclusion"] == "success",
+          "macOS qualification does not match the release tag")
+    jobs = attempt_jobs(run)
+    for name in ("build-darwin", "test / Strict Mac CI result"):
+        check(any(job["name"] == name and job["head_sha"] == commit and job["conclusion"] == "success" for job in jobs),
+              f"missing successful job {name}")
+    release = api(f"releases/tags/{quote(tag, safe='')}")
+    check(release["tag_name"] == tag and not release["draft"], "unpublished Linux release")
+    with tempfile.TemporaryDirectory(prefix="hirsel-macos-attachment-") as raw:
+        directory = Path(raw)
+        before = directory / "linux.json"
+        with urlopen(f"https://hirsel.ai/releases/v2/tags/{quote(tag, safe='')}.json", timeout=60) as response:
+            before.write_bytes(response.read(131073))
+        verified = decode(subprocess.check_output([args.tool, "inspect-record", TRUST / "root.pub",
+                                                   TRUST / "keys.json", tag, before]))
+        prior = verified["record"]
+        check(prior["commit"] == commit and {host["host"] for host in prior["hosts"]} == LINUX,
+              "tag does not select the qualified Linux hosts of this commit")
+        subprocess.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", raw,
+                        "--pattern", "SHA256SUMS"], check=True)
+        linux_sums = (directory / "SHA256SUMS").read_bytes()
+        check(hashlib.sha256(linux_sums).hexdigest() == prior["sums_sha256"],
+              "Linux checksum inventory differs from its signed record")
+        checks = checksums(linux_sums)
+        for host in prior["hosts"]:
+            for asset in (host, *host["assets"]):
+                check(checks[asset["name"]] == asset["sha256"], "Linux asset differs from the signed record")
+        published = {asset["name"]: asset["digest"] for asset in release["assets"]}
+        check(all(published.get(name) == f"sha256:{digest}" for name, digest in checks.items()),
+              "GitHub Linux assets differ from the signed inventory")
+        mac = directory / "macos"
+        subprocess.run(["gh", "run", "download", str(args.run), "--repo", REPO,
+                        "--name", f"macos-attachment-attempt-{run['run_attempt']}", "--dir", mac], check=True)
+        mac_sums = (mac / "SHA256SUMS-macos").read_bytes()
+        attachment = checksums(mac_sums)
+        check({item.name for item in mac.iterdir()} == attachment.keys() | {"SHA256SUMS-macos"},
+              "macOS assets differ from their inventory")
+        check(not checks.keys() & attachment.keys(), "macOS assets would replace published Linux assets")
+        check(all(sha(mac / name) == digest for name, digest in attachment.items()),
+              "macOS asset differs from its qualified digest")
+        attested(sorted(mac.iterdir()), MAC_WORKFLOW, ref, commit)
+        qualified, used = hosts(tag, commit, mac, attachment, {MAC: attachment[f"hirsel-{tag}-{MAC}.tar.gz"]})
+        check(used | {"install-macos.sh"} == attachment.keys(), "unexpected macOS attachment inventory")
+        for path in sorted(mac.iterdir()):
+            digest = sha(path)
+            if path.name in published:
+                check(published[path.name] == f"sha256:{digest}", "attachment cannot replace an uploaded asset")
+            else:
+                subprocess.run(["gh", "release", "upload", tag, "--repo", REPO, "--", path], check=True)
+        complete = api(f"releases/tags/{quote(tag, safe='')}")
+        uploaded = {asset["name"]: asset["digest"] for asset in complete["assets"]}
+        check(all(uploaded.get(path.name) == f"sha256:{sha(path)}" for path in mac.iterdir()),
+              "GitHub macOS assets differ from the qualified inventory")
+        digest = hashlib.sha256(linux_sums + mac_sums).hexdigest()
+        record = dict(prior, sums_sha256=digest, hosts=sorted([*prior["hosts"], *qualified], key=lambda row: row["host"]))
+        sign(args, record)
 
 
 def canary_evidence(directory):
@@ -283,6 +355,8 @@ if __name__ == "__main__":
             nightly_mode(sys.argv[2:])
         elif sys.argv[1:2] == ["canary"]:
             canary_mode(sys.argv[2:])
+        elif sys.argv[1:2] == ["attach-macos"]:
+            attach_macos(sys.argv[2:])
         else:
             produce(parser.parse_args())
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:

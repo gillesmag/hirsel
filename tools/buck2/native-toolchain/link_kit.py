@@ -470,6 +470,7 @@ def symbol_fixture(clang, kit, triple, output):
 def fixture_main(argv):
     parser = argparse.ArgumentParser(description="Generate an iOS object for an SDK symbol link.")
     parser.add_argument("--llvm", type=Path, required=True)
+    parser.add_argument("--install-tools", type=Path, help="ship tools for this target from a different LLVM tree")
     parser.add_argument("--kit", type=Path, required=True)
     parser.add_argument("--target", required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -489,6 +490,7 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--llvm", type=Path, required=True)
+    parser.add_argument("--install-tools", type=Path, help="ship tools for this target from a different LLVM tree")
     parser.add_argument("--arm-sysroot", type=Path, required=True)
     parser.add_argument("--abilists", type=Path, required=True)
     parser.add_argument("--libunwind", type=Path, required=True)
@@ -525,7 +527,10 @@ def main():
     output = args.output
     output.mkdir(parents=True)
     archive_tools = {name: llvm / "bin" / name for name in ("llvm-ar", "llvm-objcopy")}
-    for name, tool in {"ld.lld": lld, **archive_tools}.items():
+    installed_tools = {"ld.lld": lld, **archive_tools}
+    if args.install_tools:
+        installed_tools = {name: args.install_tools / "bin" / name for name in installed_tools}
+    for name, tool in installed_tools.items():
         shutil.copy2(tool, output / name)
     pins = json.loads(args.pins.read_text())
     manifest = {
@@ -542,6 +547,8 @@ def main():
         "sources": pins,
         "targets": {},
     }
+    if args.install_tools:
+        manifest["installed_tools"] = {name: sha256(path) for name, path in installed_tools.items()}
     abilists = Abilists(args.abilists.read_bytes())
     with tempfile.TemporaryDirectory(prefix="hirsel-link-kit-") as scratch:
         scratch = Path(scratch)

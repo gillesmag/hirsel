@@ -150,6 +150,18 @@ llvm_tree(
     visibility = ["PUBLIC"],
 )
 
+# Native binaries to ship in a cross-assembled ARM64 installation.
+ARM_LLVM = "llvm-files" if BUCK_HOST == "aarch64-unknown-linux-gnu" else "llvm-files-aarch64-unknown-linux-gnu"
+llvm_tree(
+    name = "dist-arm-tools",
+    srcs = {p.removeprefix(ARM_LLVM + "/"): p for p in glob([
+        ARM_LLVM + "/bin/" + name for name in ["clang", "ld.lld", "llvm-ar", "llvm-objcopy"]
+    ] + [
+        ARM_LLVM + "/lib/" + name for name in ["libLLVM.so.23.1", "libclang-cpp.so.23.1"]
+    ])},
+    visibility = ["PUBLIC"],
+)
+
 # The shared libraries first-party binaries load (the engine libLLVM and the
 # libraries bundled for the tree), for tests on the pool to carry at their
 # source paths.

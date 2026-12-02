@@ -15,3 +15,7 @@ pub(crate) const LINUX_LOADER: Option<&str> = if cfg!(target_arch = "aarch64") {
 };
 /// Interactive bash on Linux reads `.bashrc`.
 pub(crate) const BASH_STARTUP: &str = ".bashrc";
+
+pub(crate) fn tagged_provenance(tag: &crate::Tag) -> Option<&'static str> {
+    tag.version().pre.is_empty().then_some("release.yml")
+}

@@ -53,6 +53,7 @@ const USAGE: &str = concat!(
     " | inspect-keys ROOT_PUB KEYS",
     " | sign-record ROOT_PUB KEYS KEY_DER TAG PAYLOAD",
     " | inspect-record ROOT_PUB KEYS TAG RECORD",
+    " | compare-records ROOT_PUB KEYS TAG BEFORE AFTER",
     " | verify-record ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD",
     " | sign-pointer ROOT_PUB KEYS KEY_DER SELECTOR NOW PREVIOUS PAYLOAD RECORD",
     " | inspect-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER",
@@ -98,6 +99,11 @@ fn run(args: &[String]) -> Result<()> {
             &read(payload, ENVELOPE_LIMIT)?,
             &Tag::try_from(tag.to_string())?,
         )?,
+        ["compare-records", root, keys, tag, before, after] => {
+            let (before, _) = load_record(root, keys, tag, None, before)?;
+            let (after, _) = load_record(root, keys, tag, None, after)?;
+            serde_json::to_vec(&after.appends(&before))?
+        }
         ["inspect-record", root, keys, tag, record] => {
             let (record, digest) = load_record(root, keys, tag, None, record)?;
             serde_json::to_vec(&serde_json::json!({"record": record, "record_sha256": digest}))?

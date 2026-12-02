@@ -1,9 +1,12 @@
 # Signed release statements
 
-An exact toolchain release has one host-independent record. The tag and content addresses under
-`https://hirsel.ai/releases/v2/tags/<tag>.json` and `/releases/v2/records/<digest>.json` serve its
-signed envelope. The digest is SHA-256 of the original decoded payload bytes. Whitespace and JSON
-member order affect that digest. Re-signing those bytes with an authorized replacement key preserves it.
+An exact toolchain tag selects a host-independent signed record at
+`https://hirsel.ai/releases/v2/tags/<tag>.json`. Its envelope is also available
+at `/releases/v2/records/<digest>.json`. The tag can advance to an append-only
+revision, and earlier envelopes remain available at their digest addresses. The
+digest is SHA-256 of the original decoded payload bytes. Whitespace and JSON
+member order affect that digest. Re-signing those bytes with an authorized
+replacement key preserves it.
 
 ## Wire format
 
@@ -46,13 +49,12 @@ The tag alone determines the class. A record whose `class` differs from its tag'
 | Class | Tag | Built by |
 | --- | --- | --- |
 | `stable` | No prerelease identifiers. | The Release workflow, from a Git tag. |
-| `pre` | Prerelease identifiers that do not start with `canary` or `nightly`. | The Release workflow, from a Git tag. |
+| `pre` | Prerelease identifiers that do not start with `canary` or `nightly`. | The signing host uses Kiln and builds the exact Git tag. |
 | `canary` | `v<core>-canary.<instant>.g<commit7>` | The signing host, from a commit on main. |
 | `nightly` | `v<core>-nightly.<instant>.g<commit7>` | The Nightly workflow, from a commit on main. |
 
-No two tagged records have the same `MAJOR.MINOR.PATCH`. `sign-release` and
-`catalog stage` refuse a tagged record whose core equals that of another tagged record in
-the trusted tag history. A package's
+No two distinct release tags have the same `MAJOR.MINOR.PATCH`. `sign-release`
+and `catalog stage` enforce this rule against the trusted tag history. A package's
 [minimum Hirsel](packages.md#minimum-hirsel) compares cores, so the core names one tagged
 release.
 
@@ -65,8 +67,15 @@ instant the builder fixed the tag before building, because the tag is compiled i
 toolchain. A rolling tag is not a Git tag. `<core>` is one patch above the newest release tag
 reachable from the commit, so a rolling build orders above that release and below the next one.
 
-A record has one commit for all its hosts. A `canary` record lists only the hosts the signing
-host builds. A `nightly` record lists every published host.
+A record has one commit for all its hosts. Canary, Nightly and the initial
+tagged release contain both Linux hosts. A tagged release can add the macOS
+host after its separate qualification. The new signed record retains its tag,
+class, commit, publication instant and all existing host records byte for byte
+at the field level. Its checksum digest binds the Linux inventory followed
+by the macOS inventory. An append creates a new digest-addressed record and
+advances the tag alias with a conditional write. Every existing digest still
+resolves to its original envelope. Pointer renewals for the revised tag
+advance their existing sequence.
 
 A host has `host`, `name`, `size`, `sha256`, `targets` and `assets`. The archive basename is exactly
 `hirsel-<tag>-<host>.tar.gz`. The positive size and SHA-256 describe its compressed bytes. A triple
@@ -135,8 +144,8 @@ Refuse any other selector. A channel or series selector never selects a rolling 
 `canary` and `nightly` never select a tagged one. A pointer's expiry bounds a first-time
 client's replay window. Its expiry has no effect on a pinned record.
 
-`canary` selects the newest qualified build of main for the hosts the signing host builds.
-`nightly` selects the newest qualified build that has every published host. A client whose
+`canary` and `nightly` select the newest qualified Linux build of main in their
+respective classes. A client whose
 host is absent from the selected record is refused. It is never given an older record or a
 record of another class.
 
@@ -194,8 +203,8 @@ the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 
 ## Qualification
 
-For every release cut starting with `v0.4.4-pre`, run `tools/toolchain-dist/sign-release` on
-the signing host after GitHub publishes and qualifies the tag and before promoting the catalog.
+For a stable release, run `tools/toolchain-dist/sign-release` on the signing
+host after GitHub publishes and qualifies the tag and before promoting the catalog.
 Use the run ID from the tag's Release workflow and the path to the built `hirsel-release` binary.
 
 ```sh
@@ -216,8 +225,8 @@ attempt's successful `validate / repro` job, which rebuilds the tag in a fresh c
 published profiles and compares the bundle with the published x86_64 Linux archive member by
 member (`tools/toolchain-dist/check-repro`). Validation fetches the source tag and
 verifies the downloaded archive against the published checksum before rebuilding.
-A prerelease can be signed before that job completes. Its repro
-result arrives after signing and does not block it. It refuses unless the payload it is about to sign equals the qualified
+The host signs prereleases after local qualification. Hosted validation
+checks the archive against the published inventory. The stable signer refuses unless the payload it is about to sign equals the qualified
 payload in every field except `published_at`, and unless every host has a worker and a launcher. It downloads the published assets, checks them against GitHub's metadata
 and the qualified checksums, and uses `gh attestation verify` for every asset with the expected
 repository, release workflow, tag ref and source commit. It checks each archive's source identity
@@ -250,7 +259,7 @@ Before signing, the host has done all of the following, in this order, for one c
 7. Uploaded the inventory, downloaded every asset again from its public URL, and compared
    each size and SHA-256 with the values the record binds.
 
-A `nightly` record is built by `.github/workflows/nightly.yml`, which builds every host from
+A `nightly` record is built by `.github/workflows/nightly.yml`, which builds both Linux hosts from
 one commit of main, runs the installer and smoke jobs of the Release workflow on each, attests
 every asset and uploads the inventory as workflow artifacts. The workflow holds no signing key
 and no catalog credential. Its candidate record already carries the instant the tag binds.
@@ -286,12 +295,15 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    and stable cuts with that version. Each cut uses a new tag. If a cut needs fixes, land them
    on the release branch and choose the next unused version. The dispatcher and Release
    plan refuse tags below the version in `docs/spec/package-minimum-base`.
-2. Release runs Linux and macOS tests and laws on the tagged commit after the plan passes.
-   The workflow requires both results and the packaged installer, SDK and witness checks
-   before GitHub Releases publishes the assets and attestations. For a stable tag, wait for
-   `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
+2. A stable tag starts the hosted Release workflow, which runs the full Linux
+   qualification and uses `_dist-pipeline.yml` to build and smoke both Linux
+   bundles. A prerelease tag uses `tools/toolchain-dist/cut-linux-pre TAG
+   --work DIR --key KEY` on the signing host. It runs the release gates and
+   full Linux tests, builds both compilers on Kiln with the pinned glibc 2.28
+   sysroots and smokes both bundles before uploading, signing and promoting the
+   qualified inventory. For a stable tag, wait for `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
    published archive.
-3. On the signing host, build `//:hirsel-distribution-bin-hirsel-release` and run
+3. For a stable tag, build `//:hirsel-distribution-bin-hirsel-release` and run
    `tools/toolchain-dist/sign-release` as shown above. Keep the key on that host and pass
    its path as `--key`. Keep the signed output for the next step.
 4. On the signing host, make Python `botocore` available and provision the catalog's R2
@@ -319,6 +331,18 @@ or JSON `null` if no eligible release has been promoted. Series use
 `/releases/v2/series/<major.minor>.json`. The shared store serves keys, pointers and tags
 with a 60-second TTL, and digest-addressed records as immutable. The site still serves
 `/install.sh` and the v1 channel snapshot independently.
+
+### Attach macOS to a tagged release
+
+Dispatch `release-macos.yml` at the tag after the Linux release is signed.
+The macOS qualification produces Darwin runtime archives at that commit.
+The distribution build and installer smoke run on Apple Silicon. On the
+signing host, run `sign-release attach-macos --tag TAG --run RUN --tool
+TOOL --key KEY --output FILE`. It verifies the tag, workflow, full macOS test
+result, attestations and original signed Linux inventory before adding the
+macOS assets. The release includes a separate `install-macos.sh` bootstrap
+and `SHA256SUMS-macos`. Stage the new envelope and promote it through the
+same catalog commands used for the initial release.
 
 ## Publish rolling releases
 

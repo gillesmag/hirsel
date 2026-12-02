@@ -1,0 +1,315 @@
+name: Distribution pipeline
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      linux:
+        type: string
+        required: true
+      smoke:
+        type: string
+        required: true
+      nightly:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  # Bubblewrap needs an unmasked /proc to mount a fresh copy.
+  DOCKER_OPTIONS: >-
+    --rm --cpus 4 --memory 14g --memory-swap 14g
+    --cap-add SYS_ADMIN --security-opt seccomp=unconfined
+    --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    -w /src -e RELEASE_TAG
+jobs:
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.linux) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      LINUX_TARGET: ${{ matrix.target }}
+      TRAIN: ${{ !inputs.nightly }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Free runner disk and pull manylinux image
+        run: |
+          tools/toolchain-dist/free-runner-disk "$IMAGE"
+          # The instrumented fat-LTO link of the ARM64 compiler exceeds 14 GiB.
+          # The ARM64 runner has 16 GiB, so that link pages to a swap file. The
+          # container may swap 22 GiB (36g - 14g); with the image's 3 GiB /swapfile,
+          # 20 GiB more covers it. The file shares the root disk with the build.
+          if [[ "$TRAIN" == true && "$LINUX_TARGET" == aarch64-unknown-linux-gnu ]]; then
+            sudo fallocate -l 20G /hirsel-release-swap
+            sudo chmod 600 /hirsel-release-swap
+            sudo mkswap /hirsel-release-swap
+            sudo swapon /hirsel-release-swap
+            echo 'HOST_DOCKER_OPTIONS=--memory-swap 36g' >> "$GITHUB_ENV"
+          fi
+      - name: Cache Linux pinned toolchains and bootstrap inputs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .buck2/bin
+            .buck2/prelude
+            .buck2/dist-llvm-tools
+            tools/buck2/toolchains/rust-files
+            tools/buck2/toolchains/llvm-files*
+            tools/buck2/bin
+            ${{ runner.temp }}/ci-cache/rustup
+            ${{ runner.temp }}/ci-cache/bolt-tools
+            ${{ runner.temp }}/ci-cache/xdg/hirsel/llvm-source
+          key: linux-release-tools-v1-${{ matrix.target }}-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/native.lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
+          restore-keys: |
+            linux-release-tools-v1-${{ matrix.target }}-
+      - name: Cache Linux Cargo registry
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/ci-cache/cargo/registry/index
+            ${{ runner.temp }}/ci-cache/cargo/registry/cache
+          key: linux-release-cargo-v1-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            linux-release-cargo-v1-${{ matrix.target }}-
+      - name: Build and qualify the Linux distribution
+        run: |
+          mkdir -p "$RUNNER_TEMP/profiles" "$RUNNER_TEMP/release" "$RUNNER_TEMP/qualify" \
+            "$RUNNER_TEMP/ci-cache/cargo" "$RUNNER_TEMP/ci-cache/rustup" \
+            "$RUNNER_TEMP/ci-cache/bolt-tools" "$RUNNER_TEMP/ci-cache/xdg/hirsel/llvm-source"
+          # shellcheck disable=SC2086 # Both option variables are word lists.
+          docker run $DOCKER_OPTIONS ${HOST_DOCKER_OPTIONS-} \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -v "$RUNNER_TEMP/profiles:/profiles" \
+            -v "$RUNNER_TEMP/release:/release" \
+            -v "$RUNNER_TEMP/qualify:/qualify" \
+            -v "$RUNNER_TEMP/ci-cache:/cache" \
+            -e LINUX_TARGET -e TRAIN -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+            "$IMAGE" bash -euxo pipefail -c '
+              cleanup() {
+                if [[ -x .buck2/bin/buck2 ]]; then
+                  .buck2/bin/buck2 kill >/dev/null 2>&1 || true
+                fi
+                chown -R "$HOST_UID:$HOST_GID" /cache /profiles /release /qualify \
+                  /src/.buck2 /src/tools/buck2/toolchains /src/tools/buck2/bin 2>/dev/null || true
+              }
+              trap cleanup EXIT
+              export CARGO_HOME=/cache/cargo
+              export RUSTUP_HOME=/cache/rustup
+              export HIRSEL_BOLT_TOOLS_DIR=/cache/bolt-tools
+              export XDG_CACHE_HOME=/cache/xdg
+              . tools/toolchain-dist/linux-release-setup.sh
+              if [[ "$TRAIN" == true ]]; then
+                # The glibc and BOLT gates run on the first compiler link, which
+                # shares every library compile with training, before training and packing.
+                tools/toolchain-dist/build --check-link generate --local --num-threads 4
+                tools/toolchain-dist/build --train-profile /profiles --work /tmp/train-work \
+                  --cpu 3 --local --num-threads 4
+                rm -rf /tmp/train-work
+                # Training writes a BOLT profile only for a compiler that is BOLTed: not
+                # aarch64, whose Cortex-A53 erratum workaround BOLT cannot keep.
+                shopt -s nullglob
+                profdata=(/profiles/*.profdata)
+                fdata=(/profiles/*.fdata)
+                [[ ${#profdata[@]} == 1 && ${#fdata[@]} -le 1 ]]
+                tools/toolchain-dist/build --pgo "${profdata[0]}" ${fdata[0]:+--bolt "${fdata[0]}"} \
+                  --local --num-threads 4 --linux-only --output /tmp/hirsel-prefix
+              else
+                tools/toolchain-dist/build --check-link off --local --num-threads 4
+                tools/toolchain-dist/build --local --num-threads 4 --linux-only --output /tmp/hirsel-prefix
+              fi
+              tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
+                --release "$RELEASE_TAG" --output /release
+              # The launcher is the public command. The worker installs it. The
+              # fault-worker example qualifies the unsigned candidate and is not shipped.
+              .buck2/bin/buck2 build --target-platforms //tools/buck2:dist \
+                --num-threads 4 --no-remote-cache --show-json-output \
+                //:hirsel-distribution-bin-hirsel-install //:hirsel-distribution-bin-hirsel-launcher \
+                //:hirsel-distribution-example-fault-worker > /tmp/helpers.json
+              built() {
+                python3 -c "import json,sys; print(next(v for k, v in json.load(open(sys.argv[1])).items() if k.endswith(sys.argv[2])))" /tmp/helpers.json "$1"
+              }
+              install -m 755 "$(built :hirsel-distribution-example-fault-worker)" /qualify/fault-worker
+              for helper in install launcher; do
+                asset="/release/hirsel-$helper-$LINUX_TARGET"
+                install -m 755 "$(built ":hirsel-distribution-bin-hirsel-$helper")" "$asset"
+                strip "$asset"
+                python3 tools/toolchain-dist/build --check-glibc /tmp/hirsel-prefix --check-worker "$asset"
+              done
+              readelf -W -d -V "/release/hirsel-install-$LINUX_TARGET" "/release/hirsel-launcher-$LINUX_TARGET" \
+                /tmp/hirsel-prefix/hirsel /tmp/hirsel-prefix/libexec/hirsel/fleet_sim
+              python3 tools/toolchain-dist/build --linux-only --check-fresh /tmp/hirsel-prefix
+              if [[ "$TRAIN" == true ]]; then
+                cp "${profdata[0]}" "${fdata[@]}" /release/
+              fi
+            '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: qualify-${{ matrix.target }}
+          path: ${{ runner.temp }}/qualify/fault-worker
+          if-no-files-found: error
+
+  assemble:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-*-linux-gnu
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: qualify-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/qualify
+      - name: Seal the release inventory
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+          NIGHTLY: ${{ inputs.nightly }}
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          export HIRSEL_CONFIG_EXPORTER
+          cd "$RUNNER_TEMP/release"
+          tools="$GITHUB_WORKSPACE/tools/toolchain-dist"
+          if [[ "$NIGHTLY" == true ]]; then
+            rm -f -- hirsel-fixtures-*
+            sha256sum -- hirsel-"$RELEASE_TAG"-*.tar.gz hirsel-install-* hirsel-launcher-* > SHA256SUMS
+          else
+            python3 "$tools/product.py" installer "$RELEASE_TAG" "$PWD" --linux > install.sh
+            "$tools/release-assets" "$RELEASE_TAG" --linux
+          fi
+          # The hosts qualify this record before anything is published or signed.
+          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
+          python3 "$tools/candidate" build --host x86_64-unknown-linux-gnu --host aarch64-unknown-linux-gnu "$RELEASE_TAG" "$GITHUB_SHA" "$PWD" \
+            "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !inputs.nightly }}
+        with:
+          name: release-bootstrap
+          path: |
+            ${{ runner.temp }}/release/install.sh
+            ${{ runner.temp }}/release/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.nightly
+        with:
+          name: inventory-${{ inputs.version }}
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
+  smoke:
+    needs: [build-linux, assemble]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.smoke) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.nightly
+        with:
+          name: inventory-${{ inputs.version }}
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.nightly }}
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.nightly }}
+        with:
+          name: release-bootstrap
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: qualify-${{ matrix.target }}
+          path: ${{ runner.temp }}/qualify
+      - name: Prepare the product config exporter
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.nightly && matrix.image == 'ubuntu:24.04'
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/validate-candidate
+      - name: Install the candidate natively and record the Linux receipt
+        if: inputs.nightly && matrix.image == 'ubuntu:24.04'
+        env:
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
+          export HOME="$RUNNER_TEMP/install-home"
+          mkdir "$HOME" "$RUNNER_TEMP/receipt"
+          export HIRSEL_CANDIDATE="$RUNNER_TEMP/validate-candidate"
+          export HIRSEL_QUALIFIER="$RUNNER_TEMP/qualify/fault-worker"
+          export HIRSEL_RELEASE_DIR="$RUNNER_TEMP/release"
+          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/receipt/receipt-${TARGET}.json"
+          test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.nightly && matrix.image == 'ubuntu:24.04'
+        with:
+          name: receipt-${{ matrix.target }}
+          path: ${{ runner.temp }}/receipt/receipt-${{ matrix.target }}.json
+          if-no-files-found: error
+      - name: Exercise the installer on ${{ matrix.image }}
+        env:
+          HIRSEL_VERSION: ${{ inputs.version }}
+          IMAGE: ${{ matrix.image }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 tools/toolchain-dist/candidate stage "$TARGET" "$RUNNER_TEMP/release" \
+            "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"
+          # The executable writer uses unshare(CLONE_FILES), which Docker's default filter denies.
+          docker run --rm --cpus 4 --memory 8g --memory-swap 8g \
+            --security-opt seccomp=unconfined \
+            -v "$RUNNER_TEMP/candidate:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke:/smoke:ro" \
+            -e HIRSEL_VERSION -e HIRSEL_CANDIDATE=/candidate \
+            -e HIRSEL_DOWNLOAD_BASE=file:///candidate/release "$IMAGE" dash -ec '
+              packages=$(dpkg-query -W -f="\${Package} \${Status}\n")
+              if printf "%s\n" "$packages" | grep -E "^(libc6-dev|libgcc-[0-9]+-dev) install ok installed$"; then
+                exit 1
+              fi
+              dash /candidate/release/install.sh --no-modify-path
+              cd /tmp
+              dash /smoke "$HIRSEL_VERSION"
+            '
+      - name: Exercise the native Linux install flow
+        if: ${{ !inputs.nightly && matrix.image == 'ubuntu:24.04' }}
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          tools/toolchain-dist/check-installer --qualify "$RELEASE_TAG" "$RUNNER_TEMP/release" \
+            "$RUNNER_TEMP/candidate"

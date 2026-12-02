@@ -200,7 +200,12 @@ def main():
     render.add_argument('tag')
     render.add_argument('release', type=Path, help='directory holding every finished bootstrap worker')
     subcommands.add_parser('target')
-    subcommands.add_parser('assets').add_argument('tag')
+    assets = subcommands.add_parser('assets')
+    assets.add_argument('tag')
+    for command in (render, assets):
+        group = command.add_mutually_exclusive_group()
+        group.add_argument('--linux', action='store_true', help='include only the Linux hosts')
+        group.add_argument('--macos', action='store_true', help='include only the macOS host')
     profiles = subcommands.add_parser('profiles')
     profiles.add_argument('tag')
     profiles.add_argument('release', type=Path)
@@ -217,6 +222,9 @@ def main():
         runtimes.add_argument('prefix', type=Path, help='unpacked toolchain bundle')
         runtimes.add_argument('archives', type=Path, help='directory of prebuilt runtime archives')
     args = parser.parse_args()
+
+    selected = 'Linux-' if getattr(args, 'linux', False) else 'Darwin-' if getattr(args, 'macos', False) else ''
+    hosts = {target: host for target, host in hosts.items() if host['platform'].startswith(selected)}
 
     match args.command:
         case 'linux-matrix':

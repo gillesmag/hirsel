@@ -229,6 +229,30 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     candidate.write_bytes(authentic)
     publish_pointers(latest=A)
     setup_law(root,target,command,catalog,assets,projects,digests,A,B)
+
+    # Publish a new signed digest for A through the channel while the old
+    # project pin and its installed generation still name the first record.
+    macos = "aarch64-apple-darwin"
+    attachment = dict(host=macos, name=f"hirsel-v{A}-{macos}.tar.gz",
+                      sha256="1"*64, size=1, targets=[macos], assets=[])
+    prior_digest = digests[A]
+    envelope_path = catalog / "records" / f"{prior_digest}.json"
+    prior_envelope = envelope_path.read_bytes()
+    revision = dict(records[A], sums_sha256="2"*64, hosts=[*records[A]["hosts"], attachment])
+    revised, wire = signed(b"record", revision, delegate)
+    (catalog / "tags" / f"v{A}.json").write_text(wire)
+    (catalog / "records" / f"{revised}.json").write_text(wire)
+    digests[A] = revised
+    publish_pointers(latest=A)
+    run("toolchain", "default", "latest")
+    state = prefix / ".install"
+    assert json.loads((state / "default.json").read_bytes())["record"] == revised
+    assert (state / f"record-{prior_digest}.json").read_bytes() == prior_envelope
+    command([worker,"prune","--quiesced","--prefix",prefix])
+    pinned = run("--version", cwd=projects[A], HIRSEL_OFFLINE="1")
+    assert pinned.stdout.splitlines()[0] == "hirsel " + A and readers[0][1].is_dir()
+    assert envelope_path.read_bytes() == prior_envelope
+    run("toolchain", "default", C)
     publish_pointers(stable=C)
     helper.write_bytes(b"damaged update")
     rejected = run("toolchain","self-update",code=1)

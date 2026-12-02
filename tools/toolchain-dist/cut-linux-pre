@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Build a Linux prerelease on the signing host and publish its qualified bytes."""
+import argparse
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import linux_cut
+from release_record import checksums, encode, hosts, payload, sha, tag_class
+from release_version import check_release_tag
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / 'tools/toolchain-dist'
+REPO = 'hirsel-lang/hirsel'
+
+
+def run(*arguments, **kwargs):
+    return subprocess.run(arguments, cwd=ROOT, check=True, **kwargs)
+
+
+def output(*arguments):
+    return subprocess.check_output(arguments, cwd=ROOT, text=True).strip()
+
+
+def build(tag, commit, work):
+    release = work / 'release'
+    release.mkdir(parents=True)
+    run(TOOLS / 'release-gates', '--tag', tag, '--work', work)
+    run(TOOLS / 'full-tests')
+    for target in linux_cut.TARGETS:
+        linux_cut.build_host(ROOT, target, tag, work / target, release, invoke=run)
+    candidate = linux_cut.qualify(ROOT, linux_cut.TARGETS, tag, commit, work, release, rolling=False)
+    return candidate, release
+
+
+def tag_on_origin(tag, commit):
+    ref = f'refs/tags/{tag}^{{}}'
+    if output('git', 'ls-remote', 'origin', ref) != f'{commit}\t{ref}':
+        raise ValueError(f'origin does not have the annotated tag {tag} at {commit}')
+
+
+def publish(args, commit, candidate, release):
+    tag = args.tag
+    tag_on_origin(tag, commit)
+    inventory = (release / 'SHA256SUMS').read_bytes()
+    sums = checksums(inventory)
+    if {path.name for path in release.iterdir()} != sums.keys() | {'SHA256SUMS'}:
+        raise ValueError('release directory differs from its sealed inventory')
+    if any(sha(release / name) != checksum for name, checksum in sums.items()):
+        raise ValueError('release asset changed after qualification')
+    run('gh', 'release', 'create', tag, '--repo', REPO, '--verify-tag', '--prerelease', '--latest=false',
+        '--notes-file', ROOT / 'docs/releases' / f'{tag}.md', '--', *sorted(release.iterdir()))
+    metadata = json.loads(output('gh', 'api', f'repos/{REPO}/releases/tags/{tag}'))
+    actual = {asset['name']: asset['digest'] for asset in metadata['assets']}
+    local = {name: 'sha256:' + digest for name, digest in sums.items()}
+    local['SHA256SUMS'] = 'sha256:' + hashlib.sha256(inventory).hexdigest()
+    if actual != local:
+        raise ValueError('GitHub assets differ from the qualified inventory')
+    receipt = json.loads((candidate / 'candidate.json').read_bytes())
+    published = int(datetime.fromisoformat(metadata['published_at']).timestamp())
+    if receipt['tag'] != tag or receipt['commit'] != commit or receipt['sums_sha256'] != local['SHA256SUMS'][7:]:
+        raise ValueError('candidate record differs from the release inventory')
+    records = {target: sums[f'hirsel-{tag}-{target}.tar.gz'] for target in linux_cut.TARGETS}
+    qualified, _ = hosts(tag, commit, release, sums, records)
+    record = payload(tag, commit, published, receipt['sums_sha256'], qualified)
+    if dict(record, published_at=receipt['published_at']) != receipt:
+        raise ValueError('published release differs from the qualified candidate')
+    payload_path = args.work / 'record-payload.json'
+    payload_path.write_bytes(encode(record))
+    signer = args.work / linux_cut.TARGETS[0] / 'hirsel-release'
+    trust = TOOLS / 'release-trust'
+    envelope = args.work / 'record.json'
+    with envelope.open('xb') as handle:
+        subprocess.run([signer, 'sign-record', trust / 'root.pub', trust / 'keys.json',
+                        args.key, tag, payload_path], stdout=handle, check=True)
+    run(TOOLS / 'catalog', '--tool', signer, 'stage', tag, envelope)
+    run(TOOLS / 'catalog', '--tool', signer, 'promote', tag, '--key', args.key)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tag')
+    parser.add_argument('--work', type=Path, required=True, help='fresh directory outside the checkout')
+    parser.add_argument('--key', type=Path, help='publish with this host-held signing key')
+    args = parser.parse_args()
+    check_release_tag(args.tag)
+    if tag_class(args.tag) != 'pre':
+        parser.error('expected a tagged prerelease')
+    args.work = args.work.resolve()
+    if args.work.is_relative_to(ROOT) or args.work.exists():
+        parser.error('--work must be a fresh directory outside the checkout')
+    if output('git', 'status', '--porcelain'):
+        parser.error('build from a clean checkout')
+    commit = output('git', 'rev-parse', 'HEAD')
+    parent = next(path for path in args.work.parents if path.is_dir())
+    if shutil.disk_usage(parent).free < 12 * 1024**3:
+        parser.error('release planning needs 12 GiB free in the work filesystem')
+    if args.key:
+        args.key = args.key.resolve(strict=True)
+        notes = ROOT / 'docs/releases' / f'{args.tag}.md'
+        if not notes.is_file() or notes.stat().st_size == 0:
+            parser.error(f'missing release notes at {notes.relative_to(ROOT)}')
+        tag_on_origin(args.tag, commit)
+    candidate, release = build(args.tag, commit, args.work)
+    if args.key:
+        publish(args, commit, candidate, release)
+    print(release)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f'cut-linux-pre: {error}')

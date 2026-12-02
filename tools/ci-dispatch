@@ -3,6 +3,11 @@
 
     tools/ci-dispatch WORKFLOW REF [-f KEY=VALUE ...] [--dry-run]
     tools/ci-dispatch release.yml vX.Y.Z --push-tag [--dry-run]
+    tools/ci-dispatch release.yml vX.Y.Z-pre --push-tag [--dry-run]
+    tools/ci-dispatch release-macos.yml vX.Y.Z[-pre] [--dry-run]
+
+A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut-linux-pre`
+from this same checkout on the signing host after the dispatcher creates the tag.
 
 Run it from a checkout whose HEAD is the commit the run will build (REF's commit
 on origin, or for --push-tag the head of origin's release/X.Y.Z) with no tracked
@@ -101,6 +106,12 @@ def main(argv):
         return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
     branch, tag = remote_refs(args.ref)
     release_branch = None
+    version = RELEASE_TAG.fullmatch(args.ref)
+    prerelease = version is not None and version[2] is not None
+    if workflow == 'release-macos.yml' and not tag:
+        return refuse('release-macos.yml requires an existing release tag')
+    if workflow == 'release.yml' and prerelease and not args.push_tag:
+        return refuse('run tools/toolchain-dist/cut-linux-pre on the signing host for a prerelease')
     if args.push_tag or (tag and workflow == 'release.yml'):
         try:
             release_branch = f'release/{check_release_tag(args.ref)}'
@@ -138,7 +149,8 @@ def main(argv):
         ids = ', '.join(str(run['databaseId']) for run in running)
         return refuse(f'{workflow} already has a run in flight for {args.ref}: {ids}')
     if workflow in PROBED:
-        probe = subprocess.run([str(ROOT / 'tools/toolchain-dist/link-probe/check')], cwd=ROOT)
+        args_floor = ['--floor'] if workflow == 'release.yml' and prerelease else []
+        probe = subprocess.run([str(ROOT / 'tools/toolchain-dist/link-probe/check'), *args_floor], cwd=ROOT)
         if probe.returncode:
             return refuse('the ARM64 link probe')
     if args.dry_run:

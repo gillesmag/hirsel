@@ -54,13 +54,10 @@ version from that record beside it. No build action takes the tag, so every
 tag built from one commit (each canary tick, the nightly and the release)
 reuses the same compiler, release std and bundle actions from the cache.
 
-The x86_64 C toolchain has no glibc sysroot, so the compiler links against the
-glibc of the machine that runs its link. A Linux bundle build or training
-therefore runs only with `--local` on a host whose glibc is the installer's
-2.28 floor, which is the pinned manylinux_2_28 image the release workflow uses
-(source `linux-release-setup.sh` inside it). Anywhere else, including through
-Buck2's remote pool, `build` refuses before it starts instead of producing an
-archive that fails `--check-fresh` afterwards.
+An unprofiled Linux bundle links on Kiln against the pinned glibc 2.28
+sysroot. The profiled build and training use `--local` inside the pinned
+manylinux_2_28 image, where the system glibc is 2.28. Source
+`linux-release-setup.sh` inside that image before running either command.
 
 `tools/toolchain-dist/build --pgo DIR/<sha256>.profdata --bolt DIR/<sha256>.fdata`
 rewrites the PGO-use compiler with the same BOLT options and release workloads
@@ -113,17 +110,26 @@ runtime objects, libstdc++ 8 libraries, and the pinned LLD. The LLVM bridge uses
 the existing pinned libstdc++ 13 headers against those sysroots. The ARM64 link
 also takes the outlined atomic routines from the pinned Arm GNU toolchain.
 
-The release workflow starts with a fast `plan` job that resolves the version and
-host targets. `build-darwin` takes the Darwin runtime archives from `build-linux`.
-`build-linux` runs `--train-profile` once, then immediately runs `--pgo` and
-`--bolt` with those pinned profile hashes inside the same warmed container, runs
-the glibc and fresh-root gates, and publishes `<sha256>.profdata` and
-`<sha256>.fdata` beside the archive; `release-validate.yml` (`repro`) separately
-downloads the published x86_64 Linux archive and those profiles, rebuilds the tag
-once in a fresh checkout and compares the rebuild with the archive bit for bit.
-`sign-release` requires that job for a stable tag; a prerelease is signed without it. A `workflow_dispatch` run builds a
-`v0.4.3-dispatch.<run id>` version above the retained upgrade baseline. It
-publishes only when dispatched on a `v*` tag with `publish`.
+The stable release workflow starts with a fast `plan` job for the version,
+host matrix, notices, installer and compute size gates. It runs the full Linux
+suite and calls `_dist-pipeline.yml` for the Linux build, assembly and smoke.
+Nightly calls the same workflow with profiles off. Stable Linux builds run
+in the pinned manylinux image on clean GitHub runners. Release validation
+verifies the published archive checksum before the stable reproducibility
+build with the published profiles.
+
+The signing host builds a tagged prerelease with
+`tools/toolchain-dist/cut-linux-pre TAG --work DIR --key KEY`. It runs the
+same fail-fast and full Linux gates. Prerelease and canary builds cross-link
+both Linux compilers on Kiln with `dist-floor-x86_64` and `dist-floor-aarch64`.
+The signing host uses AArch64 binfmt for actions that run the target compiler.
+The host checks the glibc floor and smokes a clean container for each
+architecture before it publishes. Signing keys remain on that host.
+
+Dispatch `release-macos.yml` for an existing tag to build and qualify a
+macOS attachment on a clean Apple Silicon runner. The signing host attaches
+the qualified assets and updates the signed record. The original Linux
+archives, checksums and signed record digest remain available.
 
 The `assemble` job renders `install.sh` after both native workers are staged
 and seals the release inventory. Both hosts test those same script bytes before
@@ -250,10 +256,9 @@ ad-hoc signature. The bundle includes `notices/` and `hirsel-build.json` with th
 version, compiler, core package and notice digests. Its crate notices cover the compiler,
 runtime and Exec helper's Darwin link inputs.
 
-Release smoke compares every registered Darwin runtime archive in the Mac
-installation against the corresponding archive exported from the Linux bundle
-using `cmp`. It also links the same demo using the Darwin runtime archive from
-the Linux smoke job and compares that image with the Linux cross build.
+The manual macOS workflow builds these archives during macOS qualification.
+It tests the installation and runs the native smoke on Apple Silicon. Linux
+cuts ship the Linux runtimes and have no dependency on this workflow.
 
 The build then checks the bundle, as
 `tools/toolchain-dist/build --host aarch64-apple-darwin --check-fresh PREFIX` does

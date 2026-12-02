@@ -132,7 +132,7 @@ pub(super) fn lease(
         return Ok(None);
     };
     if generation.tag != release.tag
-        || generation.record != release.record
+        || !catalog::same_release(state, release, generation.record)?
         || generation.archive != release.archive
     {
         return Err(Failure::integrity(
@@ -558,8 +558,8 @@ pub(super) fn verify_retained(locked: &Locked, release: &Release) -> Result<()> 
     let generation = fsx::read_record::<Generation>(state, &key(&release.tag))?
         .ok_or_else(|| missing(release))?;
     if generation.archive != release.archive
-        || generation.record != release.record
         || generation.tag != release.tag
+        || !catalog::same_release(state, release, generation.record)?
     {
         return Err(Failure::integrity(
             "retained generation differs from signed decision",
@@ -589,9 +589,17 @@ pub(super) fn verify_retained(locked: &Locked, release: &Release) -> Result<()> 
 }
 
 pub(super) fn keep(locked: &Locked, release: &Release, keep: bool) -> Result<()> {
-    let name = format!("keep-{}", release.record);
+    let state = locked.state();
+    let generation = fsx::read_record::<Generation>(state, &key(&release.tag))?;
+    let digest = match generation {
+        Some(generation) if catalog::same_release(state, release, generation.record)? => {
+            generation.record
+        }
+        _ => release.record,
+    };
+    let name = format!("keep-{digest}");
     if keep {
-        fsx::write_record(locked.state(), &name, &release.record)
+        fsx::write_record(state, &name, &digest)
     } else {
         fsx::remove(locked.state(), &name)?;
         fsx::sync(locked.state()).map_err(fsx::fs("sync retention change"))
@@ -673,12 +681,24 @@ pub(super) fn collect(locked: &Locked, dry: bool, quiesced: bool) -> Result<()> 
             continue;
         };
         let exclusive = acquire(state, generation.archive, true, false)?;
+        let matches = |digest| {
+            catalog::same_cached_release(state, &generation.tag, generation.record, digest)
+        };
         let reason = if default
             .as_ref()
-            .is_some_and(|d| d.record == generation.record)
+            .map(|d| matches(d.record))
+            .transpose()?
+            .unwrap_or(false)
         {
             "default"
-        } else if quiesced && default.as_ref().and_then(|d| d.previous) == Some(generation.record) {
+        } else if quiesced
+            && default
+                .as_ref()
+                .and_then(|d| d.previous)
+                .map(matches)
+                .transpose()?
+                .unwrap_or(false)
+        {
             "previous"
         } else if fsx::exists(state, format!("keep-{}", generation.record))? {
             "keep"

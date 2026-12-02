@@ -16,6 +16,7 @@ from product import (ASSET, FIXTURE_ASSET, HOST_INVENTORY, bundled_runtimes, hos
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prefix', type=Path, required=True)
+    parser.add_argument('--linux-target', help='Linux archive host triple, when packaging a cross-built prefix')
     parser.add_argument('--release', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
@@ -24,7 +25,10 @@ def main():
     if output.is_relative_to(prefix):
         parser.error('output must be outside the prefix')
     product = load()
-    target = host_target(product['hosts'])
+    target = args.linux_target or host_target(product['hosts'])
+    if args.linux_target and not (
+            target in product['hosts'] and product['hosts'][target]['platform'].startswith('Linux-')):
+        parser.error('--linux-target must name one of the published Linux hosts')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     changed = subprocess.check_output(
         ['git', 'status', '--porcelain', '--untracked-files=all', '--',

@@ -17,13 +17,10 @@ PGO profile and a BOLT profile, each trained once and named by its SHA-256, and
 refuses one whose bytes do not match its name. `--train-profile` writes both;
 the BOLT profile is trained on the PGO-use compiler built from the PGO profile
 beside it, the only binary it is valid for. The aarch64 Linux compiler is not
-BOLTed (product.py compiler_bolted), so there it writes and takes only the PGO profile. A Linux bundle build or training
-links the compiler against the glibc of the machine that runs the link, so it
-runs only with `--local` or `--link-local` on a host whose glibc is the
-installer's floor: the manylinux_2_28 release image (.github/workflows/release.yml,
-tools/toolchain-dist/canary). `--link-local` runs the distribution's binary links
-there and every other action on the pool. Elsewhere it is refused before it
-starts. `--host aarch64-apple-darwin` builds on an Apple Silicon Mac with Cargo
+BOLTed (product.py compiler_bolted), so there it writes and takes only the PGO profile. An unprofiled Linux bundle uses the pinned
+glibc 2.28 sysroot on Kiln. On an x86_64 release host, Buck runs AArch64 assembly
+steps through binfmt and all C and Rust links on Kiln. Profiled releases use
+`--local` on a clean runner in the pinned glibc 2.28 image. `--host aarch64-apple-darwin` builds on an Apple Silicon Mac with Cargo
 and packages runtime archives from a Linux bundle (`product.py export-runtimes`). Training
 uses one tools/capped command at a time. Keep output and work outside the
 repository; profiles are never committed.
@@ -37,10 +34,8 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -57,35 +52,31 @@ PROFILE = Path(__file__).with_name('profile.profdata')
 BOLT_COMPILER = Path(__file__).with_name('hirsel.bolt')
 COMPILER_TARGET = '//:hirsel-cli-bin-hirsel'
 RUNTIME_TARGET = '//:hirsel-core-rt-archives'
-COMPUTE_KIT_TARGET = '//:wasm32-compute-kit'
+COMPUTE_KIT_TARGET = '//:wasm32-dist-compute-kit'
 PRODUCT = load()
 HOST_TARGET = host_target(PRODUCT['hosts'])
-LINUX_LLVM = PRODUCT['hosts'][HOST_TARGET]['llvm_library']
 COMPILER_BOLT = compiler_bolted(HOST_TARGET)
 
 
-def glibc_floor():
-    return PRODUCT['hosts'][HOST_TARGET]['linux_floor']['glibc']
+def glibc_floor(target=HOST_TARGET):
+    return PRODUCT['hosts'][target]['linux_floor']['glibc']
 
 
-def floor_link_host(local):
+def floor_link_host():
     """Why this invocation cannot link a floor bundle, or None when it can.
 
     The x86_64 C toolchain carries no glibc sysroot, so the compiler binds the
     versions of the glibc where its link runs: a remote worker's, or this host's."""
     floor = glibc_floor()
     image = 'run it inside the manylinux_2_28 release image as .github/workflows/release.yml does'
-    if not local:
-        return (f'a Linux bundle links against the glibc of whichever remote worker runs the link, '
-                f'not glibc {floor}; pass --local or --link-local and {image}')
     host = os.confstr('CS_GNU_LIBC_VERSION') or 'no glibc'
     if host != f'glibc {floor}':
         return f'this host has {host}, not the glibc {floor} floor the bundle must link against; {image}'
     return None
 
 
-def check_glibc(prefix, worker=None):
-    required = {'hirsel', LINUX_LLVM, 'bin/ld.lld', 'libexec/hirsel/pack_host'}
+def check_glibc(prefix, worker=None, *, target=HOST_TARGET):
+    required = {'hirsel', PRODUCT['hosts'][target]['llvm_library'], 'bin/ld.lld', 'libexec/hirsel/pack_host'}
     elfs = []
     for path in sorted(prefix.rglob('*')):
         if not path.is_file():
@@ -98,11 +89,27 @@ def check_glibc(prefix, worker=None):
         with worker.open('rb') as candidate:
             if candidate.read(4) == b'\x7fELF':
                 elfs.append((worker.name, worker))
-    check_glibc_elfs(elfs, required)
-    check_shared_libraries(elfs)
+    for relative, path in elfs:
+        parts = Path(relative).parts
+        with path.open('rb') as binary:
+            header = binary.read(20)
+        if len(parts) > 2 and parts[0] == 'runtime':
+            image_target = parts[1]
+        elif len(parts) > 3 and parts[:2] == ('link', 'kit'):
+            image_target = parts[2]
+        elif int.from_bytes(header[16:18], 'little') == 1:
+            # Release std contains relocatable objects for both Linux targets.
+            continue
+        else:
+            image_target = target
+        expected = {'x86_64': 62, 'aarch64': 183}[image_target.split('-')[0]]
+        if header[4:6] != b'\x02\x01' or int.from_bytes(header[18:20], 'little') != expected:
+            raise SystemExit(f'{relative}: expected ELF for {image_target}')
+    check_glibc_elfs(elfs, required, target=target)
+    check_shared_libraries(elfs, target)
 
 
-def check_shared_libraries(elfs):
+def check_shared_libraries(elfs, target):
     """Check the ELF loader and DT_NEEDED entries against the published floor."""
     failures = []
     for relative, path in elfs:
@@ -110,15 +117,16 @@ def check_shared_libraries(elfs):
             continue
         parts = Path(relative).parts
         is_exec_helper = len(parts) == 4 and parts[0] == 'runtime' and parts[-1] == 'hirsel-exec-helper'
-        target = parts[1] if is_exec_helper else HOST_TARGET
-        floor = PRODUCT['hosts'][target]['linux_floor']
+        image_target = parts[1] if is_exec_helper else target
+        host = PRODUCT['hosts'][image_target]
+        floor = host['linux_floor']
         libraries = set(floor['shared_libraries'])
         loader = Path(floor['interpreter']).name
         facts = subprocess.check_output(['readelf', '--wide', '--program-headers', '--dynamic', path],
                                         env=dict(os.environ, LC_ALL='C'), text=True)
         needed = set(re.findall(r'\(NEEDED\).*?\[([^\]]+)\]', facts))
         interpreters = set(re.findall(r'Requesting program interpreter: ([^\]]+)', facts))
-        extra = needed - libraries - {loader, Path(LINUX_LLVM).name}
+        extra = needed - libraries - {loader, Path(host['llvm_library']).name}
         if relative == 'libexec/hirsel/pack_host':
             extra |= needed - libraries - {loader}
             if re.search(r'\((?:RUNPATH|RPATH)\)', facts):
@@ -131,12 +139,12 @@ def check_shared_libraries(elfs):
         raise SystemExit('\n'.join(failures))
 
 
-def check_glibc_elfs(elfs, required):
+def check_glibc_elfs(elfs, required, *, target=HOST_TARGET):
     """Refuse any of `elfs` ((name, path) pairs) that the floor glibc's loader would
     not start, and any `required` name that is missing. The one named `hirsel` also
     may not require std's pidfd functions. tools/toolchain-dist/link-probe runs this
     on a probe linked as the compiler is."""
-    floor = glibc_floor()
+    floor = glibc_floor(target)
     ceiling = (*map(int, floor.split('.')), 0)
     seen = set()
     failures = []
@@ -188,7 +196,7 @@ def check_glibc_elfs(elfs, required):
 
 
 def build_targets(mode, options, *targets, bolt='off'):
-    done = subprocess.run([str(BUCK), 'build', '--target-platforms', '//tools/buck2:dist',
+    done = subprocess.run([str(BUCK), 'build',
                            *options, '-c', 'hirsel.dist_pgo=' + mode, '-c', 'hirsel.dist_bolt=' + bolt,
                            *targets, '--show-json-output'],
                           cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
@@ -215,15 +223,15 @@ def bolt(command, mode, options, work, *arguments):
                    env=dict(os.environ, HIRSEL_JOBS=str(jobs), HIRSEL_MEMORY_LIMIT='8G'))
 
 
-def check_link(mode, options, work):
+def check_link(mode, options, work, bolted):
     """Run the compiler's link gates right after its first link, before training or
     packing: link it as `mode` does (with BOLT's relocations where it is BOLTed),
     check it against the glibc floor and, where it is BOLTed, have llvm-bolt
     instrument it. BOLT refuses a binary it cannot rewrite while reading it, so one
     instrumented function shows that."""
-    (compiler,) = build_targets(mode, options, COMPILER_TARGET, bolt='link' if COMPILER_BOLT else 'off')
+    (compiler,) = build_targets(mode, options, COMPILER_TARGET, bolt='link' if bolted else 'off')
     check_glibc_elfs([('hirsel', compiler)], {'hirsel'})
-    if COMPILER_BOLT:
+    if bolted:
         work.mkdir(parents=True, exist_ok=True)
         instrumented = work / 'link-check-instrumented'
         subprocess.run([os.environ.get('LLVM_BOLT', 'llvm-bolt'), '-thread-count=1', '-relocs', compiler,
@@ -233,11 +241,12 @@ def check_link(mode, options, work):
     print(f'dist: {HOST_TARGET} compiler link gates passed', flush=True)
 
 
-def build(mode, output, options, work, *, fdata=None):
+def build(mode, output, options, work, *, fdata=None, linux_only=False):
     # //:hirsel-toolchain-dist already builds //:wasm32-compute-kit through
     # //:hirsel-toolchain-base; install that verified kit directly instead of
     # downloading and unpacking LLVM source a second time.
-    targets = ('//:hirsel-toolchain-dist', COMPUTE_KIT_TARGET)
+    label = '//:hirsel-toolchain-linux-dist' if linux_only else '//:hirsel-toolchain-dist'
+    targets = (label, COMPUTE_KIT_TARGET)
     if fdata is not None:
         try:
             bolt('compiler', mode, options, work, BOLT_COMPILER, '--fdata', fdata)
@@ -278,7 +287,7 @@ def relocation_witness(compiler, work, env):
     for backend in ('cranelift', 'llvm'):
         executable = work / backend
         subprocess.run([compiler, 'build', project, '--backend', backend,
-                        '--grant', 'Stdout', '-o', executable],
+                        '-o', executable],
                        cwd=work, env=env, check=True)
         actual = subprocess.check_output([executable], cwd=work, env=env)
         if actual != expected:
@@ -288,7 +297,26 @@ def relocation_witness(compiler, work, env):
     return executables
 
 
-def witness(output):
+def check_compute(prefix, work, target):
+    if target == HOST_TARGET:
+        compute_smoke.check(prefix / 'hirsel', work)
+        return
+    # The compiler starts its bundled Clang with a clean environment. An
+    # ARM64 container supplies the loader to both processes through binfmt.
+    parity = ROOT / 'tools/toolchain-dist/compute_smoke.py'
+    image = 'python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64'
+    subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/arm64', '--network', 'none',
+                    '--cpus=4', '--memory=8g', '--memory-swap=8g',
+                    '--security-opt', 'seccomp=unconfined',
+                    f'--volume={prefix}:/prefix:ro', '--workdir=/work/tools',
+                    f'--volume={parity}:/work/tools/compute_smoke.py:ro',
+                    image, 'python3', '-c',
+                    'from pathlib import Path; import compute_smoke; '
+                    'compute_smoke.check(Path("/prefix/hirsel"), Path("/tmp"))'],
+                   check=True)
+
+
+def witness(output, target):
     try:
         with (tempfile.TemporaryDirectory(prefix='hirsel-prefix-', dir=output.parent) as prefix,
               tempfile.TemporaryDirectory(prefix='hirsel-witness-', dir=output.parent) as scratch):
@@ -300,8 +328,11 @@ def witness(output):
             packages.rename(shipped)
             shutil.copytree(shipped, packages)
             env = dict(PATH=os.defpath, HOME=scratch, TMPDIR=scratch, HIRSEL_JOBS='1')
+            for name in ('QEMU_LD_PREFIX', 'QEMU_SET_ENV'):
+                if value := os.environ.get(name):
+                    env[name] = value
             relocation_witness(moved / 'hirsel', work, env)
-            compute_smoke.check(moved / 'hirsel', work)
+            check_compute(moved, work, target)
             shutil.rmtree(packages)
             shipped.rename(packages)
             moved.rename(output)
@@ -311,9 +342,10 @@ def witness(output):
         raise
 
 
-def fresh_witness(prefix):
+def fresh_witness(prefix, *, linux_only=False):
     """Run the installed CLI in an empty root with a read-only prefix."""
-    targets = [triple for triple, row in PRODUCT['runtime_targets'].items() if 'platform' in row]
+    targets = [triple for triple, row in PRODUCT['runtime_targets'].items()
+               if 'platform' in row and (not linux_only or '-linux-' in triple)]
 
     relocated = '/opt/relocated-hirsel'
     sandbox = ['bwrap', '--unshare-all', '--die-with-parent',
@@ -326,34 +358,16 @@ def fresh_witness(prefix):
     # Seed only the shared libraries that let the shell and compiler start.
     # In particular, the first root has no development files or linker scripts.
     libraries = set()
-    for executable in (Path('/bin/sh'), prefix / 'hirsel', prefix / LINUX_LLVM):
+    for executable in (Path('/bin/sh'), prefix / 'hirsel', prefix / PRODUCT['hosts'][HOST_TARGET]['llvm_library']):
         dependencies = subprocess.check_output(['ldd', executable], text=True)
         for line in dependencies.splitlines():
             match = re.match(r'\s*(?:\S+ => )?(/\S+) \(', line)
             if match and not Path(match[1]).is_relative_to(prefix):
                 libraries.add(match[1])
     loader_files = [arg for path in sorted(libraries) for arg in ('--ro-bind', path, path)]
-    cross_main = '''pub fn main() -> Result[(), Exit] {
-    if result.unwrap(std.int.parse_uint("2a", 16)) == 42 {
-        Ok(())
-    } else {
-        Error(Exit(status: 1))
-    }
-}
-'''
-    with tempfile.TemporaryDirectory(prefix='hirsel-cross-') as output:
-        passed = subprocess.run([*sandbox, *loader_files, '--bind', output, '/out', '--', '/bin/sh', '-c',
-                                 f'{FRESH_SEQUENCE} && '
-                                 f"printf '%s' {shlex.quote(cross_main)} > main.hirsel && "
-                                 'hirsel build --target aarch64-apple-darwin -o /out/program-darwin'],
-                                capture_output=True, text=True, env={})
-        accept_fresh(passed, prefix, targets)
-        with (Path(output) / 'program-darwin').open('rb') as image:
-            # mach_header_64: MH_MAGIC_64, CPU_TYPE_ARM64, cpusubtype, MH_EXECUTE.
-            header = image.read(16)
-        if len(header) != 16 or struct.unpack('<II4xI', header) != (0xfeedfacf, 0x0100000c, 2):
-            raise ValueError('fresh root Darwin build did not produce an arm64 Mach-O executable')
-    print('dist: fresh-root arm64 Mach-O build passed', flush=True)
+    passed = subprocess.run([*sandbox, *loader_files, '--', '/bin/sh', '-c', FRESH_SEQUENCE],
+                            capture_output=True, text=True, env={})
+    accept_fresh(passed, prefix, targets)
     with tempfile.TemporaryDirectory(prefix='hirsel-host-') as home:
         work = Path(home)
         shutil.copyfile(ROOT / 'tools/tests/fixtures/host-admission.hcfg', work / 'admission.hcfg')
@@ -522,12 +536,12 @@ def train(output, work, options, cpu, profdata, jobs):
     pin(fdata, output, '.fdata')
 
 
-def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None):
+def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_TARGET, thin=False, linux_only=False):
     try:
-        inventory = inventory_at(PRODUCT, HOST_TARGET, output)
+        inventory = inventory_at(PRODUCT, target, output)
         (output / HOST_INVENTORY).write_text(json.dumps(inventory, sort_keys=True, indent=2) + '\n')
         if darwin_llvm is None:
-            notices.collect(output, mode)
+            notices.collect(output, mode, target)
         else:
             notices.collect_darwin(output, darwin_llvm)
     except Exception:
@@ -541,13 +555,15 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None):
                   commit=command('git', 'rev-parse', 'HEAD'),
                   patch_sha256=hashlib.sha256(command('git', 'diff', 'HEAD').encode()).hexdigest(),
                   rustc=command(rustc, '-vV'),
-                  profile='dist', pgo=mode, lto='fat', codegen_units=1,
+                  profile='dist', pgo=mode, lto='thin' if thin else 'fat', codegen_units=1,
                   training='hirsel new project: check, Cranelift, LLVM' if darwin_llvm is None else None,
                   generation_lease=1,
                   hirsel_sha256=digest(output / 'hirsel'),
                   compute_kit=notices.file_inventory(output / 'compute'),
                   core_packages_sha256=hashlib.sha256(json.dumps({str(p.relative_to(output / 'core-packages')): digest(p) for p in sorted((output / 'core-packages').rglob('*')) if p.is_file()}, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
                   notices_sha256=digest(output / 'notices/manifest.json'))
+    if linux_only:
+        record['linux_only'] = True
     if mode == 'use':
         record['profdata_sha256'] = digest(output / 'hirsel.profdata')
     record['fdata_sha256'] = digest(fdata) if fdata else None
@@ -591,14 +607,23 @@ def main():
                              '(from --train-profile, beside the --pgo profile)')
     parser.add_argument('--cpu', type=int, default=8)
     parser.add_argument('--local', action='store_true', help='build locally without the remote action cache')
-    parser.add_argument('--link-local', action='store_true',
-                        help='link the distribution binaries on this host and run every other action on the pool')
+    parser.add_argument('--linux-only', action='store_true', help='assemble only Linux targets for a release')
+    parser.add_argument('--linux-target', choices=[target for target, row in PRODUCT['hosts'].items()
+                                                   if row['platform'].startswith('Linux-')],
+                        help='Linux archive host triple (default: native host)')
     parser.add_argument('--num-threads', type=int, help='Buck2 execution threads')
     parser.add_argument('--thin-lto', action='store_true',
                         help='link the compiler with ThinLTO instead of fat LTO (the unprofiled hourly canary)')
     parser.add_argument('--buck-report', type=Path, help='write the Buck2 report for an unprofiled Linux bundle')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
     args = parser.parse_args()
+    target = args.linux_target or HOST_TARGET
+    if args.linux_target and args.local and target != HOST_TARGET:
+        parser.error('--local requires the native Linux host')
+    if not args.local and (args.train_profile or args.pgo or args.check_link == 'generate'):
+        parser.error('profiled Linux builds require --local in the pinned release image')
+    if target != HOST_TARGET and args.output and not os.environ.get('QEMU_LD_PREFIX'):
+        parser.error('set QEMU_LD_PREFIX to the pinned ARM64 runtime sysroot for local cross assembly')
     if (args.bolt or args.pgo) and args.output is None:
         parser.error('--bolt and --pgo require --output')
     if args.bolt and not args.pgo:
@@ -618,12 +643,10 @@ def main():
     if args.output is not None and not release_tag.removeprefix('v').strip():
         parser.error('set RELEASE_TAG to the release tag or an explicit unpublished tag such as v0.0.0-local')
     if args.output is not None or args.train_profile is not None or args.check_link is not None:
-        if args.local and args.link_local:
-            parser.error('--local already links on this host; drop --link-local')
-        if args.host is None and (refusal := floor_link_host(args.local or args.link_local)):
+        if args.local and args.host is None and (refusal := floor_link_host()):
             parser.error(refusal)
     if args.host is not None:
-        if (args.pgo or args.bolt or args.local or args.link_local or args.num_threads or args.train_profile
+        if (args.pgo or args.bolt or args.local or args.linux_target or args.linux_only or args.num_threads or args.train_profile
                 or args.thin_lto or args.check_glibc or args.check_link):
             parser.error('--host takes --output with --runtime-archives, or --check-fresh, and optionally --work')
         def accept(passed, prefix):
@@ -642,15 +665,17 @@ def main():
             parser.error('output must be a fresh directory outside the checkout')
         work = args.work.resolve() if args.work else output.with_name(output.name + '-work')
         llvm = darwin_host.build(output, work, archives)
-        manifest(output, release_tag, 'off', None, darwin_llvm=llvm)
+        manifest(output, release_tag, 'off', None, darwin_llvm=llvm, target=darwin_host.TARGET)
         darwin_host.check(output, FRESH_SEQUENCE, accept, relocation_witness)
         return
     if args.check_glibc is not None:
-        check_glibc(args.check_glibc.resolve(), args.check_worker)
+        check_glibc(args.check_glibc.resolve(), args.check_worker, target=target)
         return
     if args.check_fresh is not None:
-        check_glibc(args.check_fresh.resolve(), args.check_worker)
-        fresh_witness(args.check_fresh.resolve())
+        if target != HOST_TARGET:
+            parser.error('run the fresh-machine check on the target architecture')
+        check_glibc(args.check_fresh.resolve(), args.check_worker, target=target)
+        fresh_witness(args.check_fresh.resolve(), linux_only=args.linux_only)
         return
     profile = pinned_profile(args.pgo.resolve(), '.profdata') if args.pgo else None
     fdata = pinned_profile(args.bolt.resolve(), '.fdata') if args.bolt else None
@@ -664,12 +689,11 @@ def main():
             parser.error('output must be outside the checkout')
         work = args.work.resolve() if args.work else output.with_name(output.name + '-work')
     prepare = ['python3', 'tools/buck2/prepare.py']
-    options = []
+    platform = 'dist' if args.local else 'dist-floor-' + target.split('-')[0]
+    options = ['--target-platforms', '//tools/buck2:' + platform]
     if args.local:
         prepare.append('--local')
         options.append('--no-remote-cache')
-    if args.link_local:
-        options.extend(['-c', 'hirsel.dist_link=host'])
     if args.thin_lto:
         options.extend(['-c', 'hirsel.dist_lto=thin'])
     if args.num_threads is not None:
@@ -681,23 +705,23 @@ def main():
         bundle_jobs = min(args.num_threads, len(os.sched_getaffinity(0)))
     subprocess.run(prepare, cwd=ROOT, check=True)
     if args.check_link is not None:
-        check_link(args.check_link, options, work)
+        check_link(args.check_link, options, work, args.local and COMPILER_BOLT)
         return
     if args.train_profile is not None:
         with profile_lock():
             train(output, work, options, args.cpu, args.llvm_profdata, bundle_jobs)
         return
     if profile is None:
-        build('off', output, options, work)
-        manifest(output, release_tag, 'off', None)
-        witness(output)
+        build('off', output, options, work, linux_only=args.linux_only)
+        manifest(output, release_tag, 'off', None, target=target, thin=args.thin_lto, linux_only=args.linux_only)
+        witness(output, target)
         return
     with profile_lock():
         shutil.copyfile(profile, PROFILE)
-        build('use', output, options, work, fdata=fdata)
+        build('use', output, options, work, fdata=fdata, linux_only=args.linux_only)
         shutil.copyfile(profile, output / 'hirsel.profdata')
-        manifest(output, release_tag, 'use', fdata)
-        witness(output)
+        manifest(output, release_tag, 'use', fdata, linux_only=args.linux_only)
+        witness(output, target)
 
 
 if __name__ == '__main__':

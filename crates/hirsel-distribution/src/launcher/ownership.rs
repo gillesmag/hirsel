@@ -163,8 +163,15 @@ pub(super) fn bootstrap(
     offline: bool,
 ) -> Result<()> {
     let (_, digest) = asset(release)?;
-    let prior = super::default_release(super::state(home)?.as_ref())?.map(|d| d.record);
-    if prior.is_some_and(|record| record != release.record) {
+    let state = super::state(home)?;
+    let prior = super::default_release(state.as_ref())?.map(|d| d.record);
+    if let Some(record) = prior
+        && !super::catalog::same_release(
+            state.as_ref().expect("default has state"),
+            release,
+            record,
+        )?
+    {
         return Err(Failure::new(
             Code::StaleInstall,
             "prefix already has another default",

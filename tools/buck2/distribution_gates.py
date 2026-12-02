@@ -46,12 +46,20 @@ def buck_host_triple(reads):
 
 def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
-    out.append("\n" + call("genrule", name="wasm32-compute-kit", out="compute",
-                            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
-                            cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {host} '
-                                '$(location toolchains//:clang) "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" '
-                                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
-                                '--wasm-ld $(location //tools/buck2/native-toolchain:wasm-lld)'))
+    clang = '$(location toolchains//:clang)'
+    arm = "aarch64-unknown-linux-gnu"
+    for name, triple, shipped, linker in (
+        ("wasm32-compute-kit", host, clang, "$(location //tools/buck2/native-toolchain:wasm-lld)"),
+        ("wasm32-compute-kit-arm64", arm, "$(location toolchains//:dist-arm-tools)",
+         "$(location toolchains//:dist-arm-tools)/bin/ld.lld"),
+    ):
+        out.append("\n" + call(
+            "genrule", name=name, out="compute",
+            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
+            cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {triple} '
+                f'{shipped} "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" --build-llvm {clang} '
+                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source) '
+                f'--wasm-ld {linker}'))
     out.append("\n" + call("hirsel_script_test", name="test-wasm32-compute-dx",
                             script="//tools/toolchain-dist:compute_smoke.py",
                             data=["//tools/toolchain-dist:compute_smoke.py", "crates/hirsel-sdk/src/compute_loader_bytes",
@@ -64,7 +72,9 @@ def compute_kit_gate(out, call, Raw, host):
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
                             extra_env={"HIRSEL_JOBS": "1", "HIRSEL_NATIVE_TARGET": host}))
-    return kit
+    out.append("\n" + call("alias", name="wasm32-dist-compute-kit", actual=Raw(
+        'select({"//tools/buck2:dist_floor_arm": ":wasm32-compute-kit-arm64", "DEFAULT": ":wasm32-compute-kit"})')))
+    return "//:wasm32-dist-compute-kit"
 
 
 def crate_archives(buck, lock, registry, call):
@@ -274,17 +284,24 @@ def distribution_gates(out, call, Raw, reads, slots):
                             foreign_kit="//:darwin-foreign-kit",
                             exec_helpers="//:hirsel-exec-helpers",
                             std_release=std_release))
-    out.append("\n" + call("hirsel_toolchain_base", name="hirsel-toolchain-base", hirsel="//:hirsel-cli-bin-hirsel",
-                            runtimes={flag: archive + "-host" for flag, archive in runtimes.items()},
-                            exec_helpers="//:hirsel-exec-helpers-host",
-                            compute_kit=compute_kit,
-                            std_release={host: std_release[host]}))
-    out.append("\n" + call("hirsel_toolchain_helpers", name="toolchain-helpers", base="//:hirsel-toolchain-base",
-                            toolchain_packages="//:toolchain-packages",
-                            platform_sources=platform_sources))
-    for name in ("hirsel-toolchain", "hirsel-toolchain-dist"):
+    for name, choices in (
+        ("hirsel-toolchain", [host]),
+        ("hirsel-toolchain-linux-dist", [target for target in std_release if "-linux-" in target]),
+    ):
+        is_dist = name.endswith("-dist")
+        scope = "-linux" if is_dist else "-host"
+        out.append("\n" + call("hirsel_toolchain_base", name=f"{name}-base", hirsel="//:hirsel-cli-bin-hirsel",
+                                runtimes={flag: archive + scope for flag, archive in runtimes.items()},
+                                exec_helpers="//:hirsel-exec-helpers" + scope,
+                                std_release={target: std_release[target] for target in choices},
+                                **({} if is_dist else {"compute_kit": compute_kit})))
+    for name in ("hirsel-toolchain", "hirsel-toolchain-dist", "hirsel-toolchain-linux-dist"):
+        helpers = "toolchain-helpers" if name == "hirsel-toolchain" else f"{name}-helpers"
+        out.append("\n" + call("hirsel_toolchain_helpers", name=helpers, base=f"//:{name}-base",
+                                toolchain_packages="//:toolchain-packages",
+                                platform_sources=platform_sources))
         out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
-                                helpers="//:toolchain-helpers",
+                                helpers=f"//:{helpers}",
                                 pack_host="//:hirsel-cli-bin-hirsel-pack-host",
                                 retain_helper="//:store-retain",
                                 prof_helper="//:hirsel-prof-bin-hirsel-prof",
@@ -361,4 +378,4 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
                                        "HIRSEL_DISTRIBUTION_NOTICES": "//tools/toolchain-dist:notices.py",
                                        "HIRSEL_DISTRIBUTION_LLVM": "//tools/buck2/native-toolchain:llvm",
-                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-dist"}))
+                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain-linux-dist"}))

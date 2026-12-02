@@ -201,7 +201,7 @@ and marks the generation kept. Each requested check refuses before any generatio
 | `--targets` | Every named compilation target is in the selected host row. Exit 2, field `targets`. |
 | `--checksum` | The signed host archive digest equals the value, also for an installed generation. Exit 1, field `checksum`. |
 | `--archive FILE` | The supplied compressed archive has the signed size and SHA-256. It then passes the same extraction, smoke run and publication as a download. Exit 1, field `archive`, and nothing from the file is kept. |
-| `--verify signature+attestation` | GitHub lists a build attestation for the archive digest, and `gh attestation verify` accepts it for this repository, the release workflow, the tag ref and the record's commit. A `nightly` record is checked against the Nightly workflow on `refs/heads/main`. A `canary` record has no attestation and is refused. Exit 1, field `verify`. |
+| `--verify signature+attestation` | GitHub lists a build attestation for the archive digest, and `gh attestation verify` accepts its repository, workflow, ref and source commit. Stable Linux uses Release, tagged macOS uses Release macOS, and Nightly uses its workflow on `refs/heads/main`. Host-built Linux prereleases and canaries carry the release signature and have no GitHub attestation. Install with `--verify signature` for those builds. Attestation refusal exits 1 with field `verify`. |
 
 The default `--verify signature` is the signed record alone and reads no input. With
 `signature+attestation` the command reads standard input to its end: empty input asks GitHub

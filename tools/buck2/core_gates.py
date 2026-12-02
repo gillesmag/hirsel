@@ -33,7 +33,7 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
     out.append("\n" + call(
         "genrule", name="foreign-x86-closure", out="closure.sha256", remote=True,
         cmd='"$(exe :foreign-kit-key)" "$(location //tools/buck2/native-toolchain:kit)" '
-            '"$(location :hirsel-core-rt-archives[x86_64])" "$OUT"',
+            '"$(location :hirsel-core-rt-archives-linux[x86_64])" "$OUT"',
     ))
 
     lsp = "crates/hirsel-cli/src/lsp"

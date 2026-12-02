@@ -1,5 +1,5 @@
 //! Build provenance for one host archive, checked before extraction.
-use crate::{Code, Failure, ReleaseSource, Result, selection::Release};
+use crate::{Code, Failure, ReleaseSource, Result, host::tagged_provenance, selection::Release};
 use serde::Deserialize;
 use std::{
     io::Write,
@@ -38,7 +38,9 @@ impl Provenance for ReleaseSource {
         } else if pre.starts_with("nightly.") {
             ("nightly.yml", "refs/heads/main".to_owned())
         } else {
-            ("release.yml", format!("refs/tags/{tag}"))
+            let workflow = tagged_provenance(&release.tag)
+                .ok_or_else(|| refused(release, "the release host supplies the signature"))?;
+            (workflow, format!("refs/tags/{tag}"))
         };
         let url = format!(
             "https://api.github.com/repos/{REPOSITORY}/attestations/sha256:{}",

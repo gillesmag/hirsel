@@ -1,0 +1,155 @@
+name: Release macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: tag
+        name: Require an existing tagged Linux release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          version=$GITHUB_REF_NAME
+          python3 tools/toolchain-dist/release_version.py "$version"
+          gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx false
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    uses: ./.github/workflows/mac-ci.yml
+    with:
+      release_cut: true
+
+  build-darwin:
+    needs: [plan, test]
+    runs-on: macos-26
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.version }}
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Cache macOS pinned toolchains and downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ${{ runner.temp }}/build-work/llvm
+            ${{ runner.temp }}/build-work/cache
+            ${{ runner.temp }}/darwin-xdg/hirsel/llvm-source
+          key: darwin-release-tools-v2-${{ hashFiles('rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/native.lock.json', 'tools/native-toolchain/apple-targets.json') }}
+          restore-keys: |
+            darwin-release-tools-v2-
+      - name: Cache macOS Cargo registry
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: darwin-release-cargo-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            darwin-release-cargo-v1-
+      - name: Cache macOS Cargo build target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/build-work/target
+          key: darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-${{ github.sha }}
+          restore-keys: |
+            darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-
+            darwin-release-target-v1-
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-release-runtimes
+          path: ${{ runner.temp }}/darwin-runtime-archives
+      - name: Build and package the macOS distribution
+        run: |
+          echo "macOS runner CPUs: $(sysctl -n hw.ncpu)"
+          if ! rustc --version >/dev/null 2>&1; then
+            rustup toolchain install --no-self-update
+          fi
+          cargo fetch --locked
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          export HIRSEL_CONFIG_EXPORTER
+          python3 tools/buck2/bootstrap_config_exporter.py --projections
+          mkdir -p "$RUNNER_TEMP/darwin-xdg/hirsel/llvm-source"
+          XDG_CACHE_HOME="$RUNNER_TEMP/darwin-xdg" \
+            tools/toolchain-dist/build --host "$TARGET" \
+            --runtime-archives "$RUNNER_TEMP/darwin-runtime-archives" \
+            --output "$RUNNER_TEMP/prefix" --work "$RUNNER_TEMP/build-work"
+          mkdir -p "$RUNNER_TEMP/release"
+          tools/toolchain-dist/pack-release --prefix "$RUNNER_TEMP/prefix" \
+            --release "$RELEASE_TAG" --output "$RUNNER_TEMP/release"
+          floor=$(python3 tools/buck2/apple_records.py macos floor)
+          MACOSX_DEPLOYMENT_TARGET="$floor" cargo build --locked --profile dist --target "$TARGET" \
+            --target-dir "$RUNNER_TEMP/build-work/target" -p hirsel-distribution \
+            --bin hirsel-install --bin hirsel-launcher --example fault-worker
+          built="$RUNNER_TEMP/build-work/target/$TARGET/dist"
+          mkdir "$RUNNER_TEMP/qualify"
+          # The fault-worker example qualifies the unsigned candidate and is not shipped.
+          install -m 755 "$built/examples/fault-worker" "$RUNNER_TEMP/qualify/fault-worker"
+          codesign --force --sign - "$RUNNER_TEMP/qualify/fault-worker"
+          worker="$RUNNER_TEMP/release/hirsel-install-$TARGET"
+          launcher="$RUNNER_TEMP/release/hirsel-launcher-$TARGET"
+          install -m 755 "$built/hirsel-install" "$worker"
+          install -m 755 "$built/hirsel-launcher" "$launcher"
+          strip "$worker" "$launcher"
+          codesign --force --sign - "$worker"
+          codesign --force --sign - "$launcher"
+          codesign --verify --strict "$worker"
+          codesign --verify --strict "$launcher"
+          otool -L "$worker" "$launcher" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim"
+          # The release binaries carry no rpath; any LC_RPATH would widen dylib lookup.
+          load_commands=$(otool -l "$worker" "$launcher" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim")
+          if grep -A2 LC_RPATH <<<"$load_commands"; then
+            echo "release binaries must not carry LC_RPATH" >&2
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/build-work/target/dist/hirsel" \
+            "$RUNNER_TEMP/build-work/target/dist/hirsel.d"
+          du -sh "$RUNNER_TEMP/build-work/target" || true
+      - name: Qualify the attached archive and seal the macOS checksums
+        run: |
+          source="$GITHUB_WORKSPACE/tools/toolchain-dist"
+          release="$RUNNER_TEMP/release"
+          qualifier="$RUNNER_TEMP/qualify/fault-worker"
+          candidate="$RUNNER_TEMP/candidate"
+          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
+          export HIRSEL_CONFIG_EXPORTER
+          python3 "$source/product.py" installer "$RELEASE_TAG" "$release" --macos > "$release/install-macos.sh"
+          (cd "$release" && shasum -a 256 -- hirsel-* install-macos.sh > SHA256SUMS)
+          python3 "$source/candidate" build --host "$TARGET" "$RELEASE_TAG" "$GITHUB_SHA" "$release" "$qualifier" "$candidate"
+          python3 "$source/candidate" stage "$TARGET" "$release" "$qualifier" "$candidate"
+          /bin/sh "$source/check-installer" --qualify "$RELEASE_TAG" "$release" "$candidate"
+          HOME="$RUNNER_TEMP/native-home"
+          export HOME HIRSEL_CANDIDATE="$candidate" HIRSEL_DOWNLOAD_BASE="file://$candidate/release"
+          mkdir "$HOME" "$RUNNER_TEMP/native-smoke"
+          sh "$candidate/release/install.sh" --no-modify-path
+          (cd "$RUNNER_TEMP/native-smoke" && "$source/smoke" "$RELEASE_TAG")
+          mv "$release/SHA256SUMS" "$release/SHA256SUMS-macos"
+      - name: Attest the qualified macOS archive and its checksum inventory
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-attachment-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error

@@ -24,11 +24,18 @@ unpack_toolchain(
 
 # libgcc_s is a host link input. Hirsel programs use the kit's LLVM unwind archive.
 RUNTIME_LINK_KIT = {name: pin for name, pin in LINK_KIT.items() if name != "libgcc:arm64"}
-link_kit(
-    name = "kit", llvm = ":llvm", arm = ":arm", pins = dict(RUNTIME_LINK_KIT, arm_static = NATIVE["arm"]),
-    sources = {name: ":link-kit-" + name.replace(":", "-") for name in RUNTIME_LINK_KIT},
-    visibility = ["PUBLIC"],
-)
+[
+    link_kit(
+        name = name,
+        llvm = ":llvm",
+        arm = ":arm",
+        pins = dict(RUNTIME_LINK_KIT, arm_static = NATIVE["arm"]),
+        sources = {key: ":link-kit-" + key.replace(":", "-") for key in RUNTIME_LINK_KIT},
+        install_tools = tools,
+        visibility = ["PUBLIC"],
+    )
+    for name, tools in [("kit", None), ("kit-dist-arm64", "toolchains//:dist-arm-tools")]
+]
 
 # The kit's glibc 2.28 release libraries and loaders, for running executables at
 # the floor (never a link input).
@@ -64,16 +71,25 @@ unpack_toolchain(
 [http_file(name = "dist-sysroot-" + name, urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"])
  for name, pin in DIST_SYSROOT.items()]
 
+FLOOR_DEBS = {
+    arch: [":link-kit-{}-{}".format(package, arch) for package in ["glibc", "glibc-dev", "linux-headers"]] + (
+        [":link-kit-libgcc-arm64"] if arch == "arm64" else [":dist-sysroot-libgcc1-amd64"]
+    ) + [":dist-sysroot-{}-{}".format(package, arch) for package in ["libgcc-8-dev", "libstdc++6", "libstdc++-8-dev"]]
+    for arch in ["amd64", "arm64"]
+}
+
 [
     unpack_toolchain(
-        name = "dist-sysroot-" + arch,
+        name = name,
         kind = "glibc-sysroot",
-        archives = [":link-kit-{}-{}".format(package, arch) for package in ["glibc", "glibc-dev", "linux-headers"]] +
-                   ([":link-kit-libgcc-arm64"] if arch == "arm64" else [":dist-sysroot-libgcc1-amd64"]) +
-                   [":dist-sysroot-{}-{}".format(package, arch) for package in ["libgcc-8-dev", "libstdc++6", "libstdc++-8-dev"]],
+        archives = FLOOR_DEBS[arch] + extra,
         visibility = ["PUBLIC"],
     )
-    for arch in ["amd64", "arm64"]
+    for name, arch, extra in [
+        ("dist-sysroot-amd64", "amd64", []),
+        ("dist-sysroot-arm64", "arm64", []),
+        ("dist-run-sysroot-arm64", "arm64", [":dist-sysroot-zlib-arm64"]),
+    ]
 ]
 
 export_file(name = "deb_unpack.py", mode = "reference", visibility = ["root//:test-deb-unpack", "root//bench/perf-canary:"])

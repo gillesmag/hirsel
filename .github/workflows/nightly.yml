@@ -1,9 +1,8 @@
 name: Nightly
-# Builds every host from one commit of main under a rolling `nightly` tag and qualifies it
+# Builds both Linux hosts from one commit of main under a rolling `nightly` tag and qualifies it
 # through the Release workflow's installer and smoke jobs, without training, PGO or BOLT.
 # It holds no signing key and no catalog credential: the signing host verifies the
 # attested inventory and the receipt (`sign-release nightly --run`), then signs and publishes.
-# TODO(after 5097e/5107): share build, assemble and smoke with release.yml through a reusable workflow.
 on:
   schedule:
     - cron: '40 1 * * *'
@@ -13,14 +12,6 @@ permissions:
 concurrency:
   group: nightly
   cancel-in-progress: false
-env:
-  # Bubblewrap needs an unmasked /proc to mount a fresh copy.
-  DOCKER_OPTIONS: >-
-    --rm --cpus 4 --memory 14g --memory-swap 14g
-    --cap-add SYS_ADMIN --security-opt seccomp=unconfined
-    --security-opt apparmor=unconfined --security-opt systempaths=unconfined
-    -w /src -e RELEASE_TAG
-  IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:55a36963bc0504cdf004011001c1072306402f0b8b83be5a5eba7068f93eec53
 jobs:
   plan:
     if: github.ref == 'refs/heads/main'
@@ -29,10 +20,7 @@ jobs:
       build: ${{ steps.version.outputs.build }}
       version: ${{ steps.version.outputs.version }}
       linux: ${{ steps.hosts.outputs.linux }}
-      linux_target: ${{ steps.hosts.outputs.linux_target }}
-      darwin_target: ${{ steps.hosts.outputs.darwin_target }}
-      darwin_runner: ${{ steps.hosts.outputs.darwin_runner }}
-      linux_runner: ${{ steps.hosts.outputs.linux_runner }}
+      smoke: ${{ steps.hosts.outputs.smoke }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -86,243 +74,30 @@ jobs:
           echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, subprocess
-          entries = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'matrix'], text=True))['include']
-          by_target = {row['target']: row['runner'] for row in entries}
-          # Every Linux host builds; the container smokes and the assembly run on x86-64.
-          linux = 'x86_64-unknown-linux-gnu'
-          print('linux=' + subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'linux-matrix'], text=True).strip())
-          darwin = next(t for t in by_target if 'darwin' in t)
-          print(f'linux_target={linux}')
-          print(f'linux_runner={by_target[linux]}')
-          print(f'darwin_target={darwin}')
-          print(f'darwin_runner={by_target[darwin]}')
+          linux = json.loads(subprocess.check_output(['python3', 'tools/toolchain-dist/product.py', 'linux-matrix'], text=True))
+          smoke = [{'runner': row['runner'], 'target': row['target'], 'image': image}
+                   for row in linux['include']
+                   for image in ('ubuntu:22.04', 'debian:bookworm-slim', 'ubuntu:24.04', 'debian:trixie-slim')]
+          print('linux=' + json.dumps(linux))
+          print('smoke=' + json.dumps({'include': smoke}))
           PY
       - name: Check the POSIX bootstrap
         if: steps.version.outputs.build == 'true'
         run: dash tools/toolchain-dist/check-installer dash
 
-  build-linux:
-    needs: [plan]
+  dist:
+    needs: plan
     if: needs.plan.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
-    runs-on: ${{ matrix.runner }}
-    env:
-      IMAGE: ${{ matrix.image }}
-      RELEASE_TAG: ${{ needs.plan.outputs.version }}
-      DARWIN_TARGET: ${{ needs.plan.outputs.darwin_target }}
-      LINUX_TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Free runner disk and pull manylinux image
-        run: tools/toolchain-dist/free-runner-disk "$IMAGE"
-      # The same keys and paths as the Release workflow, so tags restore what main saved.
-      - name: Cache Linux pinned toolchains and bootstrap inputs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            .buck2/bin
-            .buck2/prelude
-            .buck2/dist-llvm-tools
-            tools/buck2/toolchains/rust-files
-            tools/buck2/toolchains/llvm-files
-            tools/buck2/bin
-            ${{ runner.temp }}/ci-cache/rustup
-            ${{ runner.temp }}/ci-cache/bolt-tools
-            ${{ runner.temp }}/ci-cache/xdg/hirsel/llvm-source
-          key: linux-release-tools-v1-${{ matrix.target }}-${{ hashFiles('tools/buck2/pins.json', 'tools/buck2/toolchain-lock.json', 'tools/buck2/reindeer-lock.json', 'tools/buck2/llvm-cxx-headers-lock.json', 'tools/native-toolchain/llvm-23.lock', 'rust-toolchain.toml', 'tools/toolchain-dist/profile-tools') }}
-          restore-keys: |
-            linux-release-tools-v1-${{ matrix.target }}-
-      - name: Cache Linux Cargo registry
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ${{ runner.temp }}/ci-cache/cargo/registry/index
-            ${{ runner.temp }}/ci-cache/cargo/registry/cache
-          key: linux-release-cargo-v1-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            linux-release-cargo-v1-${{ matrix.target }}-
-      - name: Build and qualify the Linux distribution without profiles
-        run: |
-          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/darwin" "$RUNNER_TEMP/qualify" \
-            "$RUNNER_TEMP/ci-cache/cargo" "$RUNNER_TEMP/ci-cache/rustup" \
-            "$RUNNER_TEMP/ci-cache/bolt-tools" "$RUNNER_TEMP/ci-cache/xdg/hirsel/llvm-source"
-          # shellcheck disable=SC2086 # DOCKER_OPTIONS is a word list.
-          docker run $DOCKER_OPTIONS \
-            -v "$GITHUB_WORKSPACE:/src" \
-            -v "$RUNNER_TEMP/release:/release" \
-            -v "$RUNNER_TEMP/darwin:/darwin" \
-            -v "$RUNNER_TEMP/qualify:/qualify" \
-            -v "$RUNNER_TEMP/ci-cache:/cache" \
-            -e DARWIN_TARGET -e LINUX_TARGET -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-            "$IMAGE" bash -euxo pipefail -c '
-              cleanup() {
-                if [[ -x .buck2/bin/buck2 ]]; then
-                  .buck2/bin/buck2 kill >/dev/null 2>&1 || true
-                fi
-                chown -R "$HOST_UID:$HOST_GID" /cache /release /darwin /qualify \
-                  /src/.buck2 /src/tools/buck2/toolchains /src/tools/buck2/bin 2>/dev/null || true
-              }
-              trap cleanup EXIT
-              export CARGO_HOME=/cache/cargo
-              export RUSTUP_HOME=/cache/rustup
-              export HIRSEL_BOLT_TOOLS_DIR=/cache/bolt-tools
-              export XDG_CACHE_HOME=/cache/xdg
-              . tools/toolchain-dist/linux-release-setup.sh
-              # The glibc and BOLT gates run on the first compiler link, before the bundle and packing.
-              tools/toolchain-dist/build --check-link off --local --num-threads 4
-              tools/toolchain-dist/build --local --num-threads 4 --output /tmp/hirsel-prefix
-              tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
-                --release "$RELEASE_TAG" --output /release
-              if [[ "$LINUX_TARGET" == x86_64-unknown-linux-gnu ]]; then
-                python3 tools/toolchain-dist/product.py export-runtimes "$DARWIN_TARGET" \
-                  /tmp/hirsel-prefix /darwin/runtime-archives
-              fi
-              # The launcher is the public command. The worker installs it. The
-              # fault-worker example qualifies the unsigned candidate and is not shipped.
-              .buck2/bin/buck2 build --target-platforms //tools/buck2:dist \
-                --num-threads 4 --no-remote-cache --show-json-output \
-                //:hirsel-distribution-bin-hirsel-install //:hirsel-distribution-bin-hirsel-launcher \
-                //:hirsel-distribution-example-fault-worker > /tmp/helpers.json
-              built() {
-                python3 -c "import json,sys; print(next(v for k, v in json.load(open(sys.argv[1])).items() if k.endswith(sys.argv[2])))" /tmp/helpers.json "$1"
-              }
-              install -m 755 "$(built :hirsel-distribution-example-fault-worker)" /qualify/fault-worker
-              for helper in install launcher; do
-                asset="/release/hirsel-$helper-$LINUX_TARGET"
-                install -m 755 "$(built ":hirsel-distribution-bin-hirsel-$helper")" "$asset"
-                strip "$asset"
-                python3 tools/toolchain-dist/build --check-glibc /tmp/hirsel-prefix --check-worker "$asset"
-              done
-              python3 tools/toolchain-dist/build --check-fresh /tmp/hirsel-prefix
-            '
-      - name: Upload the Darwin runtime archives
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: darwin-runtime-archives
-          path: ${{ runner.temp }}/darwin/runtime-archives
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-${{ matrix.target }}
-          path: ${{ runner.temp }}/release
-          compression-level: 0
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: qualify-${{ matrix.target }}
-          path: ${{ runner.temp }}/qualify/fault-worker
-          if-no-files-found: error
-
-  build-darwin:
-    needs: [plan, build-linux]
-    runs-on: ${{ needs.plan.outputs.darwin_runner }}
-    env:
-      RELEASE_TAG: ${{ needs.plan.outputs.version }}
-      TARGET: ${{ needs.plan.outputs.darwin_target }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: darwin-runtime-archives
-          path: ${{ runner.temp }}/darwin-runtime-archives
-      - name: Cache macOS pinned toolchains and downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ${{ runner.temp }}/build-work/llvm
-            ${{ runner.temp }}/build-work/cache
-            ${{ runner.temp }}/darwin-xdg/hirsel/llvm-source
-          key: darwin-release-tools-v2-${{ hashFiles('rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/native-toolchain/native.lock.json', 'tools/native-toolchain/apple-targets.json') }}
-          restore-keys: |
-            darwin-release-tools-v2-
-      - name: Cache macOS Cargo registry
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: darwin-release-cargo-v1-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            darwin-release-cargo-v1-
-      - name: Cache macOS Cargo build target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/build-work/target
-          key: darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-${{ github.sha }}
-          restore-keys: |
-            darwin-release-target-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/native-toolchain/llvm-23.lock', 'tools/buck2/profile.bzl', 'tools/native-toolchain/apple-targets.json', 'tools/toolchain-dist/darwin_host.py') }}-
-            darwin-release-target-v1-
-      - name: Build and package the macOS distribution
-        run: |
-          echo "macOS runner CPUs: $(sysctl -n hw.ncpu)"
-          if ! rustc --version >/dev/null 2>&1; then
-            rustup toolchain install --no-self-update
-          fi
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-          export HIRSEL_CONFIG_EXPORTER
-          python3 tools/buck2/bootstrap_config_exporter.py --projections
-          mkdir -p "$RUNNER_TEMP/darwin-xdg/hirsel/llvm-source"
-          XDG_CACHE_HOME="$RUNNER_TEMP/darwin-xdg" \
-            tools/toolchain-dist/build --host "$TARGET" \
-            --runtime-archives "$RUNNER_TEMP/darwin-runtime-archives" \
-            --output "$RUNNER_TEMP/prefix" --work "$RUNNER_TEMP/build-work"
-          mkdir -p "$RUNNER_TEMP/release"
-          tools/toolchain-dist/pack-release --prefix "$RUNNER_TEMP/prefix" \
-            --release "$RELEASE_TAG" --output "$RUNNER_TEMP/release"
-          floor=$(python3 tools/buck2/apple_records.py macos floor)
-          MACOSX_DEPLOYMENT_TARGET="$floor" cargo build --locked --profile dist --target "$TARGET" \
-            --target-dir "$RUNNER_TEMP/build-work/target" -p hirsel-distribution \
-            --bin hirsel-install --bin hirsel-launcher --example fault-worker
-          built="$RUNNER_TEMP/build-work/target/$TARGET/dist"
-          mkdir "$RUNNER_TEMP/qualify"
-          # The fault-worker example qualifies the unsigned candidate and is not shipped.
-          install -m 755 "$built/examples/fault-worker" "$RUNNER_TEMP/qualify/fault-worker"
-          codesign --force --sign - "$RUNNER_TEMP/qualify/fault-worker"
-          worker="$RUNNER_TEMP/release/hirsel-install-$TARGET"
-          launcher="$RUNNER_TEMP/release/hirsel-launcher-$TARGET"
-          install -m 755 "$built/hirsel-install" "$worker"
-          install -m 755 "$built/hirsel-launcher" "$launcher"
-          strip "$worker" "$launcher"
-          codesign --force --sign - "$worker"
-          codesign --force --sign - "$launcher"
-          codesign --verify --strict "$worker"
-          codesign --verify --strict "$launcher"
-          # The release binaries carry no rpath; any LC_RPATH would widen dylib lookup.
-          load_commands=$(otool -l "$worker" "$launcher" "$RUNNER_TEMP/prefix/hirsel" "$RUNNER_TEMP/prefix/libexec/hirsel/fleet_sim")
-          if grep -A2 LC_RPATH <<<"$load_commands"; then
-            echo "release binaries must not carry LC_RPATH" >&2
-            exit 1
-          fi
-          rm -f "$RUNNER_TEMP/build-work/target/dist/hirsel" \
-            "$RUNNER_TEMP/build-work/target/dist/hirsel.d"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-${{ needs.plan.outputs.darwin_target }}
-          path: ${{ runner.temp }}/release
-          compression-level: 0
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: qualify-${{ needs.plan.outputs.darwin_target }}
-          path: ${{ runner.temp }}/qualify/fault-worker
-          if-no-files-found: error
+    uses: ./.github/workflows/_dist-pipeline.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      linux: ${{ needs.plan.outputs.linux }}
+      smoke: ${{ needs.plan.outputs.smoke }}
+      nightly: true
 
   frontend-fuzz:
     name: Frontend fuzzing
-    needs: [plan, build-linux]
+    needs: [plan, dist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -330,13 +105,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: release-${{ needs.plan.outputs.linux_target }}
+          name: release-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/release
       - name: Extract the nightly compiler
         id: extract
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.version }}
-          TARGET: ${{ needs.plan.outputs.linux_target }}
+          TARGET: x86_64-unknown-linux-gnu
         run: |
           mkdir "$RUNNER_TEMP/frontend-toolchain"
           tar -xzf "$RUNNER_TEMP/release/hirsel-$RELEASE_TAG-$TARGET.tar.gz" -C "$RUNNER_TEMP/frontend-toolchain"
@@ -348,261 +123,8 @@ jobs:
         run: |
           python3 tools/recovery_fuzz.py --compiler "$RUNNER_TEMP/frontend-toolchain/hirsel" --seed 0 --count 10000 --jobs 4
 
-  assemble:
-    needs: [plan, build-linux, build-darwin]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: release-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
-          path: ${{ runner.temp }}/qualify
-      - name: Seal the rolling inventory
-        env:
-          RELEASE_TAG: ${{ needs.plan.outputs.version }}
-        run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-          export HIRSEL_CONFIG_EXPORTER
-          cd "$RUNNER_TEMP/release"
-          tools="$GITHUB_WORKSPACE/tools/toolchain-dist"
-          # A rolling release is its host archives, their helpers and SHA256SUMS, nothing else:
-          # no fixtures and no install.sh (the launcher installs it).
-          rm -f -- hirsel-fixtures-*
-          sha256sum -- hirsel-"$RELEASE_TAG"-*.tar.gz hirsel-install-* hirsel-launcher-* > SHA256SUMS
-          ls -l
-          # The hosts qualify this record, with the instant its tag binds, before anything is signed.
-          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
-          python3 "$tools/candidate" build "$RELEASE_TAG" "$GITHUB_SHA" "$PWD" \
-            "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: inventory-${{ needs.plan.outputs.version }}
-          path: ${{ runner.temp }}/release
-          compression-level: 0
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/candidate
-          if-no-files-found: error
-
-  smoke:
-    needs: [plan, assemble]
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [ubuntu:22.04, debian:bookworm-slim, ubuntu:24.04, debian:trixie-slim]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: inventory-${{ needs.plan.outputs.version }}
-          path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: qualify-${{ needs.plan.outputs.linux_target }}
-          path: ${{ runner.temp }}/qualify
-      - name: Prepare the product config exporter
-        run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
-          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: matrix.image == 'ubuntu:24.04'
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/validate-candidate
-      - name: Install the candidate natively and record the Linux receipt
-        if: matrix.image == 'ubuntu:24.04'
-        env:
-          RELEASE_TAG: ${{ needs.plan.outputs.version }}
-        run: |
-          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
-          export HOME="$RUNNER_TEMP/install-home"
-          mkdir "$HOME" "$RUNNER_TEMP/receipt"
-          export HIRSEL_CANDIDATE="$RUNNER_TEMP/validate-candidate"
-          export HIRSEL_QUALIFIER="$RUNNER_TEMP/qualify/fault-worker"
-          export HIRSEL_RELEASE_DIR="$RUNNER_TEMP/release"
-          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/receipt/receipt-linux.json"
-          test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.image == 'ubuntu:24.04'
-        with:
-          name: receipt-${{ needs.plan.outputs.linux_target }}
-          path: ${{ runner.temp }}/receipt/receipt-linux.json
-          if-no-files-found: error
-      - name: Exercise the installer on ${{ matrix.image }}
-        env:
-          HIRSEL_VERSION: ${{ needs.plan.outputs.version }}
-          IMAGE: ${{ matrix.image }}
-          TARGET: ${{ needs.plan.outputs.linux_target }}
-        run: |
-          mkdir "$RUNNER_TEMP/witness"
-          python3 tools/toolchain-dist/candidate stage "$TARGET" "$RUNNER_TEMP/release" \
-            "$RUNNER_TEMP/qualify/fault-worker" "$RUNNER_TEMP/candidate"
-          export SMOKE_MODE=native
-          if [[ "$IMAGE" == ubuntu:22.04 ]]; then
-            SMOKE_MODE=cross
-          fi
-          # The executable writer uses unshare(CLONE_FILES), which Docker's default filter denies.
-          docker run --rm --cpus 4 --memory 8g --memory-swap 8g \
-            --security-opt seccomp=unconfined \
-            -v "$RUNNER_TEMP/candidate:/candidate:ro" -v "$RUNNER_TEMP/witness:/witness" \
-            -v "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke:/smoke:ro" \
-            -e HIRSEL_VERSION -e SMOKE_MODE -e HIRSEL_CANDIDATE=/candidate \
-            -e HIRSEL_DOWNLOAD_BASE=file:///candidate/release "$IMAGE" dash -ec '
-              packages=$(dpkg-query -W -f="\${Package} \${Status}\n")
-              if printf "%s\n" "$packages" | grep -E "^(libc6-dev|libgcc-[0-9]+-dev) install ok installed$"; then
-                exit 1
-              fi
-              dash /candidate/release/install.sh --no-modify-path
-              cd /tmp
-              dash /smoke "$HIRSEL_VERSION" "$SMOKE_MODE" /witness
-            '
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.image == 'ubuntu:22.04'
-        with:
-          name: linux-cross-witness
-          path: |
-            ${{ runner.temp }}/witness/app-mac
-            ${{ runner.temp }}/witness/libhirsel_core_rt.a
-          if-no-files-found: error
-
-  smoke-darwin:
-    needs: [plan, assemble, smoke]
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Prepare the product config exporter
-        run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
-          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: inventory-${{ needs.plan.outputs.version }}
-          path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/validate-candidate
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: qualify-${{ needs.plan.outputs.darwin_target }}
-          path: ${{ runner.temp }}/qualify
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: linux-cross-witness
-          path: ${{ runner.temp }}/witness
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: darwin-runtime-archives
-          path: ${{ runner.temp }}/darwin-runtime-archives
-      - name: Install the candidate and record the macOS receipt
-        env:
-          RELEASE_TAG: ${{ needs.plan.outputs.version }}
-        run: |
-          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
-          (
-            export HOME="$RUNNER_TEMP/install-home"
-            mkdir "$HOME" "$RUNNER_TEMP/receipt"
-            export HIRSEL_CANDIDATE="$RUNNER_TEMP/validate-candidate"
-            export HIRSEL_QUALIFIER="$RUNNER_TEMP/qualify/fault-worker"
-            export HIRSEL_RELEASE_DIR="$RUNNER_TEMP/release"
-            export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/receipt/receipt-darwin.json"
-            test "$(sh tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
-          )
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: receipt-${{ needs.plan.outputs.darwin_target }}
-          path: ${{ runner.temp }}/receipt/receipt-darwin.json
-          if-no-files-found: error
-      - name: Exercise the installer and compare the runtime archives and linked programs
-        env:
-          HIRSEL_VERSION: ${{ needs.plan.outputs.version }}
-          TARGET: ${{ needs.plan.outputs.darwin_target }}
-          HIRSEL_CANDIDATE: ${{ runner.temp }}/candidate
-        run: |
-          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          /bin/sh tools/toolchain-dist/check-installer /bin/sh
-          python3 tools/toolchain-dist/candidate stage "$TARGET" "$RUNNER_TEMP/release" \
-            "$RUNNER_TEMP/qualify/fault-worker" "$HIRSEL_CANDIDATE"
-          chmod +x "$RUNNER_TEMP/witness/app-mac"
-          tools/toolchain-dist/smoke-darwin "$HIRSEL_VERSION" "$RUNNER_TEMP/release" \
-            "$RUNNER_TEMP/witness" "$RUNNER_TEMP/darwin-runtime-archives"
-
-  smoke-linux-arm64:
-    needs: [plan, assemble]
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: inventory-${{ needs.plan.outputs.version }}
-          path: ${{ runner.temp }}/release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/validate-candidate
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: qualify-aarch64-unknown-linux-gnu
-          path: ${{ runner.temp }}/qualify
-      - name: Prepare the product config exporter
-        run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
-          echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER" >> "$GITHUB_ENV"
-      - name: Install the candidate natively and record the Linux ARM64 receipt
-        env:
-          RELEASE_TAG: ${{ needs.plan.outputs.version }}
-        run: |
-          chmod +x "$RUNNER_TEMP/qualify/fault-worker"
-          export HOME="$RUNNER_TEMP/install-home"
-          mkdir "$HOME" "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
-          export HIRSEL_CANDIDATE="$RUNNER_TEMP/validate-candidate"
-          export HIRSEL_QUALIFIER="$RUNNER_TEMP/qualify/fault-worker"
-          export HIRSEL_RELEASE_DIR="$RUNNER_TEMP/release"
-          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/receipt/receipt-linux-arm64.json"
-          test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
-          cd "$RUNNER_TEMP/smoke"
-          "$GITHUB_WORKSPACE/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: receipt-aarch64-unknown-linux-gnu
-          path: ${{ runner.temp }}/receipt/receipt-linux-arm64.json
-          if-no-files-found: error
-
   qualified:
-    needs: [plan, assemble, smoke, smoke-linux-arm64, smoke-darwin]
+    needs: [plan, dist, frontend-fuzz]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -630,9 +152,9 @@ jobs:
           temp = Path(os.environ["RUNNER_TEMP"])
           tag = os.environ["RELEASE_TAG"]
           rows = [json.loads((temp / "receipts" / name).read_text())
-                  for name in ("receipt-linux.json", "receipt-linux-arm64.json", "receipt-darwin.json")]
+                  for name in ("receipt-x86_64-unknown-linux-gnu.json", "receipt-aarch64-unknown-linux-gnu.json")]
           if ({row["tag"] for row in rows} != {tag}
-                  or {row["target"] for row in rows} != {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin"}
+                  or {row["target"] for row in rows} != {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}
                   or len({row["sums_sha256"] for row in rows}) != 1
                   or len({row["record_sha256"] for row in rows}) != 1
                   or any(row["record"] != rows[0]["record"] for row in rows)):

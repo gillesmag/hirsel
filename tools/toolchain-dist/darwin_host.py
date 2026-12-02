@@ -7,7 +7,7 @@ The Mac builds the compiler and Exec helper with Cargo and packages:
 
 - the compiler, Cargo's `dist` profile against the pinned LLVM tree
   (tools/buck2/bootstrap_llvm.py), whose ld.lld and libLLVM.23.1.dylib ship;
-- the Darwin runtime archives exported from the Linux bundle;
+- the Darwin runtime archives built for the release commit;
 - the Darwin link kit, the text stubs link_kit.py makes from Hirsel's allowlists
   and the pinned Zig libSystem.tbd;
 - the core and std images, the toolchain packages and the helpers, installed by

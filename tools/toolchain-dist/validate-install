@@ -41,22 +41,38 @@ esac
 case "$bootstrap" in
     *[!0-9A-Za-z.+-]*) fail 'invalid bootstrap tag' ;;
 esac
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+    Linux-aarch64) target=aarch64-unknown-linux-gnu ;;
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    *) fail 'expected a native release host' ;;
+esac
+
+installer_name=install.sh
+sums_name=SHA256SUMS
+if [ "$target" = aarch64-apple-darwin ] && [ -n "$requested_tag" ] && [ -z "${HIRSEL_CANDIDATE-}" ]; then
+    installer_name=install-macos.sh
+    sums_name=SHA256SUMS-macos
+fi
+installer=$private/$installer_name
 if [ -n "${HIRSEL_RELEASE_DIR-}" ]; then
     [ -n "${HIRSEL_CANDIDATE-}" ] || fail 'a local rolling inventory needs a candidate'
     fetch "$bootstrap" SHA256SUMS
 else
-    fetch "$bootstrap" install.sh SHA256SUMS
-python3 - "$private" <<'PY'
+    fetch "$bootstrap" "$installer_name" "$sums_name"
+python3 - "$private" "$installer_name" "$sums_name" <<'PY'
 import hashlib
 from pathlib import Path
 import re
 import sys
 
 directory = Path(sys.argv[1])
-sums = (directory / "SHA256SUMS").read_bytes()
-rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == b"install.sh"]
-match = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]install\.sh", rows[0]) if len(rows) == 1 else None
-digest = hashlib.sha256((directory / "install.sh").read_bytes()).hexdigest().encode()
+name, inventory = sys.argv[2:]
+sums = (directory / inventory).read_bytes()
+asset = name.encode()
+rows = [line for line in sums.splitlines() if line.split() and line.split()[-1].lstrip(b"*") == asset]
+match = re.fullmatch(rb"([0-9a-fA-F]{64}) [ *]" + re.escape(asset), rows[0]) if len(rows) == 1 else None
+digest = hashlib.sha256((directory / name).read_bytes()).hexdigest().encode()
 if not sums.endswith(b"\n") or not match or match[1].lower() != digest:
     sys.exit("release validation: published install.sh differs from SHA256SUMS")
 print("verified installer " + digest.decode(), file=sys.stderr)
@@ -67,13 +83,6 @@ if [ -z "$requested_tag" ]; then
     cmp "$private/install.sh" "$private/served-installer" >&2 ||
         fail "served installer differs from $bootstrap"
 fi
-case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
-    Linux-aarch64) target=aarch64-unknown-linux-gnu ;;
-    Darwin-arm64) target=aarch64-apple-darwin ;;
-    *) fail 'expected a native release host' ;;
-esac
-installer=$private/install.sh
 launcher=$prefix/bin/hirsel
 if [ -n "${HIRSEL_CANDIDATE-}" ]; then
     # The release is published and still unsigned. Install the published
@@ -105,7 +114,7 @@ fi
 generation=$(echo "$prefix/toolchains/$tag/$target"/*)
 [ -d "$generation" ] || fail "no verified generation for $tag: $generation"
 if [ -n "$requested_tag" ] && [ -n "${HIRSEL_VALIDATION_RECEIPT-}" ]; then
-    python3 - "$private/SHA256SUMS" "$generation" "$tag" "$target" "$prefix/.install/default.json" \
+    python3 - "$private/$sums_name" "$generation" "$tag" "$target" "$prefix/.install/default.json" \
         "$private/candidate-receipt" "$HIRSEL_VALIDATION_RECEIPT" <<'PYQUALIFY'
 import hashlib
 import json

@@ -1,6 +1,7 @@
 """Pack toolchain packages and build the installed host helpers."""
 
 import fnmatch
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -144,7 +145,8 @@ def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, outp
     product = hcfg.product(product, compiler)
     store_root = store_tool_root(product)
     helpers = product['helpers']
-    target = hcfg.host_target(product['hosts'])
+    environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
+    target = environment['target']
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-') as directory:
         directory = Path(directory)

@@ -317,6 +317,31 @@ pub struct Record {
     pub hosts: Vec<Host>,
 }
 
+impl Record {
+    /// A tagged revision may add hosts to the same qualified release.
+    pub fn appends(&self, before: &Self) -> bool {
+        !self.class.is_rolling()
+            && self.schema == before.schema
+            && self.class == before.class
+            && self.tag == before.tag
+            && self.commit == before.commit
+            && self.published_at == before.published_at
+            && self.hosts.len() > before.hosts.len()
+            && before.hosts.iter().all(|host| self.hosts.contains(host))
+    }
+
+    /// Reopen an envelope whose payload digest was already authenticated.
+    pub(crate) fn cached(bytes: &[u8], tag: &Tag, digest: Digest) -> Result<Self> {
+        let envelope = Envelope::read(bytes)?;
+        let raw = b64(&envelope.payload)?;
+        require(Digest::of(&raw) == digest, "cached record digest mismatch")?;
+        let record: Self = parse(&raw)?;
+        require(&record.tag == tag, "cached record tag mismatch")?;
+        record.validate()?;
+        Ok(record)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Class {
@@ -425,7 +450,7 @@ fn utc_instant(text: &str) -> Option<u64> {
     (seconds > 0).then_some(seconds)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
     pub host: String,
@@ -444,7 +469,7 @@ pub enum AssetRole {
     Launcher,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Asset {
     pub role: AssetRole,

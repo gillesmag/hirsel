@@ -4,8 +4,9 @@
 set -euo pipefail
 shopt -s dotglob nullglob
 tag=$1
+shift
 tools=$(cd "$(dirname "$0")" && pwd)
-manifest=$(python3 "$tools/product.py" assets "$tag")
+manifest=$(python3 "$tools/product.py" assets "$tag" "$@")
 mapfile -t checksummed <<< "$manifest"
 checksummed+=(install.sh)
 profile_manifest=$(python3 "$tools/product.py" profiles "$tag" "$PWD")

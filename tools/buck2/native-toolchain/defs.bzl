@@ -64,6 +64,8 @@ def _link_kit(ctx):
         "--output", output.as_output(),
         hidden = [ctx.attrs._deb_unpack],
     )
+    if ctx.attrs.install_tools:
+        command.add("--install-tools", ctx.attrs.install_tools[DefaultInfo].default_outputs[0])
     for name in sorted(ctx.attrs.sources):
         if ":" in name:
             command.add("--deb", cmd_args(name, "=", source(name), delimiter = ""))
@@ -74,6 +76,7 @@ def _link_kit(ctx):
 # hashed into every executable's build identity.
 link_kit = rule(impl = _link_kit, attrs = {
     "llvm": attrs.dep(),
+    "install_tools": attrs.option(attrs.dep(), default = None),
     "arm": attrs.dep(),
     "sources": attrs.dict(attrs.string(), attrs.dep()),
     "pins": attrs.dict(attrs.string(), attrs.dict(attrs.string(), attrs.any())),

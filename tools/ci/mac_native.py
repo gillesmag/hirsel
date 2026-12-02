@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 
 SUITES = {
@@ -151,19 +152,34 @@ def run(source):
     return bool(failures)
 
 
-def export_driver_inputs(destination):
+def export_driver_inputs(destination, release_runtimes=None):
     targets = {name: f"root//:{name}[aarch64-apple-darwin]"
                for name in DRIVER_RUNTIMES.values()}
     packages = "root//:place-starter-packages"
+    release_archives = {}
+    if release_runtimes is not None:
+        sys.path.insert(0, str(ROOT / "tools/toolchain-dist"))
+        from product import load, runtime_slots
+
+        macos = "aarch64-apple-darwin"
+        release_archives = {
+            slot: f"root//:hirsel-core-rt{config['buck_suffix']}-archives[{macos}]"
+            for slot, config in runtime_slots(load(), macos).items()
+        }
+    archives = dict.fromkeys([*targets.values(), *release_archives.values()])
     built = json.loads(subprocess.check_output(
         [ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
-         LINK_KIT, packages, *targets.values()], cwd=ROOT, text=True,
+         LINK_KIT, packages, *archives], cwd=ROOT, text=True,
     ))
     destination.mkdir(parents=True)
     shutil.copytree(ROOT / built[LINK_KIT], destination / "kit")
     for name, target in targets.items():
         shutil.copyfile(ROOT / built[target], destination / f"{name}.a")
     shutil.copytree(ROOT / built[packages], destination / "place-packages")
+    if release_runtimes is not None:
+        release_runtimes.mkdir()
+        for slot, target in release_archives.items():
+            shutil.copyfile(ROOT / built[target], release_runtimes / f"{slot}.a")
 
 
 def build_driver(destination, inputs):
@@ -409,11 +425,14 @@ def main():
                                             "build-driver", "run-driver"))
     parser.add_argument("path", type=Path)
     parser.add_argument("inputs", type=Path, nargs="?")
+    parser.add_argument("--release-runtimes", type=Path)
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
     if (args.command in ("build-driver", "run-driver")) != (args.inputs is not None):
         parser.error("build-driver and run-driver require a driver inputs directory")
+    if args.release_runtimes is not None and args.command != "export-driver-inputs":
+        parser.error("--release-runtimes requires export-driver-inputs")
     if not 0 <= args.shard < args.shards:
         parser.error("shard must be in 0..shards")
     match args.command:
@@ -422,7 +441,7 @@ def main():
         case "run":
             return run(args.path)
         case "export-driver-inputs":
-            export_driver_inputs(args.path)
+            export_driver_inputs(args.path, args.release_runtimes)
         case "build-driver":
             build_driver(args.path, args.inputs)
         case "run-driver":

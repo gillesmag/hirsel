@@ -541,7 +541,7 @@ def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=N
     return files
 
 
-def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, archive=None, *, llvm_tree=None):
+def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, archive=None, *, llvm_tree=None, bootstrap_tree=None):
     """Only add notices; refuse missing inputs without leaving a partial directory."""
     sources = sources or notice_sources()[0]
     if llvm_tree is None:
@@ -553,7 +553,7 @@ def generate(bundle, graph, metadata, root=ROOT, cargo_home=None, sources=None, 
         linked = {pattern: cargo_linked_crates(metadata, entry['package'])
                   for pattern, entry in sources['files'].items() if 'crates' in entry}
         checked = inventory(root, sources)
-    before = check_bundle(bundle, sources, checked, llvm_tree)
+    before = check_bundle(bundle, sources, checked, llvm_tree, bootstrap_tree=bootstrap_tree)
     if not before or 'hirsel' not in before:
         raise ValueError('bundle has no compiler')
     native = {}
@@ -671,8 +671,11 @@ def bundle_free_inventory(target=None):
     return sources, metadata, linked, current
 
 
-def collect(bundle, mode):
-    return generate(bundle, *facts(mode))
+def collect(bundle, mode, target=None):
+    bootstrap = ROOT / 'tools/buck2/toolchains/llvm-files'
+    if target is not None and target != host_target():
+        bootstrap = bootstrap.with_name(f'llvm-files-{target}')
+    return generate(bundle, *facts(mode, target), sources=notice_sources(target)[0], bootstrap_tree=bootstrap)
 
 
 def darwin_metadata():

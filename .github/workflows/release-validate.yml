@@ -25,6 +25,7 @@ jobs:
       version: ${{ steps.install.outputs.version }}
       receipt: ${{ steps.install.outputs.receipt }}
       linux_matrix: ${{ steps.matrix.outputs.hosts }}
+      macos: ${{ steps.attachment.outputs.macos }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -69,6 +70,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.install.outputs.version }}
         run: |
+          export HOME="$RUNNER_TEMP/install-home"
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           git show 'FETCH_HEAD:tools/toolchain-dist/product.hcfg' > "$RUNNER_TEMP/product.hcfg"
           git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
@@ -79,25 +81,40 @@ jobs:
           from product import linux_matrix
 
           temp = Path(os.environ['RUNNER_TEMP'])
-          compiler = temp / 'install-home/.hirsel/bin/hirsel'
+          candidate = os.environ.get('HIRSEL_CANDIDATE')
+          compiler = (Path(candidate) / 'bin/hirsel' if candidate
+                      else temp / 'install-home/.hirsel/bin/hirsel')
           product = hcfg.read(temp / 'product.hcfg', 'product_v1.Product', compiler)
           print('hosts=' + json.dumps(linux_matrix(dict(product['hosts']))))
           PYTHON
-      - name: Run the Linux smoke and cross-build the Mac witness
+      - name: Run the Linux smoke
         env:
           RELEASE_TAG: ${{ steps.install.outputs.version }}
         run: |
           export HOME="$RUNNER_TEMP/install-home"
-          mkdir "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
+          mkdir "$RUNNER_TEMP/smoke"
           cd "$RUNNER_TEMP/smoke"
-          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-witness
-          path: |
-            ${{ runner.temp }}/witness/app-mac
-            ${{ runner.temp }}/witness/libhirsel_core_rt.a
-          if-no-files-found: error
+          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG"
+      - name: Read the attached hosts from the verified release record
+        id: attachment
+        if: ${{ !inputs.candidate }}
+        run: |
+          python3 - "$RUNNER_TEMP/install-home/.hirsel/.install" >> "$GITHUB_OUTPUT" <<'PY'
+          import base64
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          state = Path(sys.argv[1])
+          digest = json.loads((state / "default.json").read_bytes())["record"]
+          envelope = json.loads((state / f"record-{digest}.json").read_bytes())
+          payload = base64.b64decode(envelope["payload"], validate=True)
+          if hashlib.sha256(payload).hexdigest() != digest:
+              raise SystemExit("Installed release record differs from its verified digest")
+          attached = any(row["host"] == "aarch64-apple-darwin" for row in json.loads(payload)["hosts"])
+          print(f"macos={str(attached).lower()}")
+          PY
 
   linux-arm64:
     needs: linux
@@ -137,82 +154,42 @@ jobs:
           RELEASE_TAG: ${{ needs.linux.outputs.version }}
         run: |
           export HOME="$RUNNER_TEMP/install-home"
-          mkdir "$HOME" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/witness"
+          mkdir "$HOME" "$RUNNER_TEMP/smoke"
           export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/linux-arm64-validation.json"
           test "$(dash tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
           cd "$RUNNER_TEMP/smoke"
-          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG" cross "$RUNNER_TEMP/witness"
+          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG"
           echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
 
   darwin:
     needs: linux
+    if: needs.linux.outputs.macos == 'true'
     runs-on: macos-26
-    outputs:
-      receipt: ${{ steps.install.outputs.receipt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.candidate
-        with:
-          name: release-candidate
-          path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.candidate
-        with:
-          name: qualify-aarch64-apple-darwin
-          path: ${{ runner.temp }}/qualify
-      - name: Prepare the product config exporter
-        if: inputs.candidate
-        run: |
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER=$(python3 tools/buck2/bootstrap_config_exporter.py)
-          {
-            echo "HIRSEL_CONFIG_EXPORTER=$HIRSEL_CONFIG_EXPORTER"
-            echo "HIRSEL_CANDIDATE=$RUNNER_TEMP/candidate"
-            echo "HIRSEL_QUALIFIER=$RUNNER_TEMP/qualify/fault-worker"
-          } >> "$GITHUB_ENV"
-      - name: Install and verify the same release on macOS
-        id: install
+      - name: Install and verify the attached macOS release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.linux.outputs.version }}
         run: |
           export HOME="$RUNNER_TEMP/install-home"
           mkdir "$HOME"
-          export HIRSEL_VALIDATION_RECEIPT="$RUNNER_TEMP/darwin-validation.json"
           test "$(sh tools/toolchain-dist/validate-install "$RELEASE_TAG")" = "$RELEASE_TAG"
-          echo "receipt=$(cat "$HIRSEL_VALIDATION_RECEIPT")" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-witness
-          path: ${{ runner.temp }}/witness
-      - name: Run the macOS release smoke
-        env:
-          RELEASE_TAG: ${{ needs.linux.outputs.version }}
-        run: |
           git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           git worktree add --detach "$RUNNER_TEMP/release-source" FETCH_HEAD
-          cd "$RUNNER_TEMP/release-source"
-          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          rustup toolchain install --no-self-update
-          cargo fetch --locked
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-          export HIRSEL_CONFIG_EXPORTER
-          export HOME="$RUNNER_TEMP/install-home"
-          chmod +x "$RUNNER_TEMP/witness/app-mac"
-          tools/toolchain-dist/smoke-darwin "$RELEASE_TAG" "" "$RUNNER_TEMP/witness"
+          mkdir "$RUNNER_TEMP/smoke"
+          cd "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/release-source/tools/toolchain-dist/smoke" "$RELEASE_TAG"
 
   qualified:
-    needs: [linux, linux-arm64, darwin]
+    needs: [linux, linux-arm64]
     if: >-
       !cancelled() && inputs.tag != '' && inputs.candidate && needs.linux.result == 'success' &&
-      needs.darwin.result == 'success' && (needs.linux-arm64.result == 'success' || needs.linux-arm64.result == 'skipped')
+      needs.linux-arm64.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Record successful explicit-tag validation
@@ -222,7 +199,6 @@ jobs:
           LINUX_MATRIX: ${{ needs.linux.outputs.linux_matrix }}
           LINUX_RECEIPT: ${{ needs.linux.outputs.receipt }}
           ARM64_RECEIPT: ${{ needs.linux-arm64.outputs.receipt }}
-          DARWIN_RECEIPT: ${{ needs.darwin.outputs.receipt }}
         run: |
           python3 - <<'PY'
           import json
@@ -230,8 +206,8 @@ jobs:
           from pathlib import Path
 
           tag = "v" + os.environ["REQUESTED_TAG"].removeprefix("v")
-          expected = {row["target"] for row in json.loads(os.environ["LINUX_MATRIX"])["include"]} | {"aarch64-apple-darwin"}
-          rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "ARM64_RECEIPT", "DARWIN_RECEIPT") if os.environ[key]]
+          expected = {row["target"] for row in json.loads(os.environ["LINUX_MATRIX"])["include"]}
+          rows = [json.loads(os.environ[key]) for key in ("LINUX_RECEIPT", "ARM64_RECEIPT") if os.environ[key]]
           if (tag != os.environ["RELEASE_TAG"] or {row["tag"] for row in rows} != {tag}
                   or {row["target"] for row in rows} != expected
                   or len({row["sums_sha256"] for row in rows}) != 1
@@ -271,7 +247,8 @@ jobs:
           persist-credentials: false
       - name: Fetch the exact source tag for the reproducibility build
         run: git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-      - name: Fetch the published Linux archive and profiles
+      - name: Verify the published Linux archive and fetch its profiles
+        id: profiles
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -290,12 +267,21 @@ jobs:
           export HIRSEL_CONFIG_EXPORTER
           # Each host's bundle names the profiles it was built with.
           profiles=$(python3 tools/toolchain-dist/product.py profiles "$RELEASE_TAG" "$RUNNER_TEMP/release" "$TARGET")
-          while read -r profile; do
-            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" -p "$profile"
-          done <<< "$profiles"
+          if [[ -z "$profiles" ]]; then
+            version=${RELEASE_TAG%%+*}
+            [[ "$version" == *-* ]]
+            echo 'profiled=false' >> "$GITHUB_OUTPUT"
+          else
+            while read -r profile; do
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" -p "$profile"
+            done <<< "$profiles"
+            echo 'profiled=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Free runner disk and pull manylinux image for the reproducibility build
+        if: steps.profiles.outputs.profiled == 'true'
         run: tools/toolchain-dist/free-runner-disk "$IMAGE"
       - name: Rebuild the tag and compare it with the published Linux archive
+        if: steps.profiles.outputs.profiled == 'true'
         run: |
           docker run --rm --cpus 4 --memory 8g --memory-swap 8g \
             --cap-add SYS_ADMIN --security-opt seccomp=unconfined \

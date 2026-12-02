@@ -9,14 +9,10 @@
 `install` disables the timer. `install --live` enables publication through a
 service drop-in. Start the service with `systemctl --user start hirsel-canary.service`.
 
-A tick builds from one fixed checkout (CHECKOUT) so Buck2 and the pool stay
-warm between ticks; it never kills that daemon. The Linux bundle must link
-against the installer's glibc floor, which the pool's image is above, so the
-Buck2 daemon runs in a long-lived container of the pinned manylinux release
-image (.github/workflows/release.yml): the distribution's binary links run
-there (`build --link-local`) and every other action runs on the pool. It links
-ThinLTO (`build --thin-lto`), with no PGO, BOLT or reproducibility build. The fresh-machine check runs here and the
-installer smoke runs in a clean container.
+A tick uses the checkout's Kiln configuration to build both Linux hosts.
+It links ThinLTO without profiles. The full Linux tests and both clean
+installer smokes must pass before the signing host can publish.
+
 
 Settings are operator policy: the skip threshold, pointer lifetime, renewal age
 and retention below, passed to tools/toolchain-dist/catalog when publishing.
@@ -44,7 +40,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "buck2"))
-from prepare import configure_test_executor
+from linux_cut import TARGETS, build_host, qualify
 from release_record import encode, sha
 
 HOME = Path.home()
@@ -57,23 +53,13 @@ UNITS = HOME / ".config/systemd/user"
 REPOSITORY = Path(os.environ.get("HIRSEL_CANARY_REPOSITORY", "/workspace/code/hirsellang"))
 KEY = HOME / ".config/hirsel/hirsel-release-rolling.der"
 CLOUDFLARE = HOME / ".config/hirsel/cloudflare.env"
-REMOTE_HOOK = HOME / ".config/hirsel/buck2-remote-config"
-BUILDER = "hirsel-canary-builder"
-BUILDER_TEMP = "/tmp/hirsel-canary"
 MAIN = "refs/hirsel-canary/main"
 FULL_TESTS = "tools/toolchain-dist/full-tests"
 HOST = "x86_64-unknown-linux-gnu"
-SMOKE_IMAGE = "ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b"
-RUSTUP_INIT_VERSION = "1.29.3"
-RUSTUP_INIT_SHA256 = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
 TAG_IDENTIFIER = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
 TAGGED = re.compile(rf"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
                     rf"(?:-({TAG_IDENTIFIER}))?(?:\+{TAG_IDENTIFIER})?")
 TRUST = HERE / "release-trust"
-DIST = ["--target-platforms", "//tools/buck2:dist", "-c", "hirsel.dist_pgo=off", "-c", "hirsel.dist_bolt=off",
-        "-c", "hirsel.dist_lto=thin", "-c", "hirsel.dist_link=host"]
-HELPERS = ("//:hirsel-distribution-bin-hirsel-install", "//:hirsel-distribution-bin-hirsel-launcher",
-           "//:hirsel-distribution-example-fault-worker", "//:hirsel-distribution-bin-hirsel-release")
 # Buck reports the failed action's source closure. These files can change the
 # graph or toolchain itself, even when they aren't action sources.
 BUILD_GRAPH = (".buckconfig", ".buckroot", ".cargo", "Cargo.lock", "rust-toolchain.toml",
@@ -192,90 +178,8 @@ def update_checkout(commit, checkout):
         raise Red("the canary checkout is not at the attempted commit")
 
 
-def builder_image():
-    """The pinned release image plus what the bundle build needs: bubblewrap for the
-    fresh-machine check and the pinned Rust toolchain for `cargo metadata`."""
-    # The release build's floor image (product.py LINUX_IMAGES).
-    product = (CHECKOUT / "tools/toolchain-dist/product.py").read_text()
-    (base,) = re.findall(rf"^    '{HOST}': '(quay\.io/pypa/manylinux_2_28_x86_64@sha256:[0-9a-f]{{64}})',$", product, re.M)
-    (channel,) = re.findall(r'^channel = "([0-9.]+)"$', (CHECKOUT / "rust-toolchain.toml").read_text(), re.M)
-    recipe = "\n".join([
-        f"FROM {base}",
-        "RUN dnf -y install bubblewrap dash dpkg zstd && dnf clean all",
-        f"RUN curl --proto =https --tlsv1.2 -fsSL -o /tmp/rustup-init "
-        f"https://static.rust-lang.org/rustup/archive/{RUSTUP_INIT_VERSION}/{HOST}/rustup-init "
-        f"&& echo \"{RUSTUP_INIT_SHA256}  /tmp/rustup-init\" | sha256sum --check "
-        "&& chmod +x /tmp/rustup-init "
-        f"&& RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain {channel} "
-        "&& rm -f /tmp/rustup-init "
-        "&& chmod -R a+rX /opt/rustup /opt/cargo",
-        f"ENV PATH=/opt/rustup/toolchains/{channel}-x86_64-unknown-linux-gnu/bin:$PATH",
-        "",
-    ])
-    tag = f"{BUILDER}:{hashlib.sha256(recipe.encode()).hexdigest()[:16]}"
-    if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
-        log(f"building {tag}")
-        run("docker", "build", "--quiet", "-t", tag, "-", input=recipe.encode(), stdout=subprocess.DEVNULL)
-    return tag
-
-
-def remote_identity():
-    """Refresh the checkout's pool configuration; return the files it names."""
-    config = CHECKOUT / ".buckconfig.local"
-    # prepare.py appends its [test] section to what the hook writes; only the pool part
-    # decides whether the daemon must restart.
-    def pool():
-        return re.sub(r"\n*\[test\]\n[^\[]*", "\n", config.read_text()) if config.exists() else None
-    before = pool()
-    if REMOTE_HOOK.is_file():
-        run(REMOTE_HOOK, CHECKOUT, stderr=subprocess.DEVNULL)
-        # The hook rewrites the file without prepare.py's [test] section. Put it back now,
-        # so the builder's prepare.py finds the file it last wrote and keeps the daemon.
-        configure_test_executor(CHECKOUT)
-    text = pool()
-    files = [Path(value) for value in re.findall(r"^tls_(?:ca_certs|client_cert) = (\S+)$", text, re.M)]
-    if len(files) != 2 or "[buck2_re_client]" not in text:
-        raise Red(f"{config} does not configure the pool")
-    return files, before is not None and before != text
-
-
-def ensure_builder():
-    """Run the long-lived floor builder, recreating it when its specification changes. Its
-    Buck2 daemon and in-memory TMPDIR outlive a tick; the unit removes the host's TMPDIR."""
-    image = builder_image()
-    identity, changed = remote_identity()
-    for path in (SHARE / "home", SHARE / "cache/cargo", SHARE / "work"):
-        path.mkdir(parents=True, exist_ok=True)
-    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
-    volumes = [f"--volume={path}:{path}" for path in (CHECKOUT, common, SHARE)]
-    volumes += [f"--volume={path}:{path}:ro" for path in identity]
-    # The build's whole CPU policy (PLAN 5114 §D). The container runs outside the unit's
-    # cgroup, so the unit's settings never reach it, and a nice value inside it only ranks
-    # the container's own processes. Six CPUs bound the parallel local actions, including
-    # the ThinLTO dist link's backend threads.
-    spec =["--init", "--network", "host", f"--user={os.getuid()}:{os.getgid()}", "--cpus=6",
-            "--cpu-shares=205", "--memory=24g", "--memory-swap=24g", *volumes,
-            f"--tmpfs={BUILDER_TEMP}:rw,exec,size=16g,mode=1777", f"--env=HOME={SHARE / 'home'}",
-            f"--env=CARGO_HOME={SHARE / 'cache/cargo'}", f"--env=XDG_CACHE_HOME={SHARE / 'cache/xdg'}",
-            "--env=HIRSEL_BUCK2_REMOTE_CONFIG=/bin/false", image, "sleep", "infinity"]
-    digest = hashlib.sha256(json.dumps(spec).encode()).hexdigest()
-    inspected = subprocess.run(
-        ["docker", "inspect", "-f", '{{index .Config.Labels "hirsel-canary-spec"}} {{.State.Running}}', BUILDER],
-        capture_output=True, text=True)
-    if inspected.returncode == 0 and inspected.stdout.split() == [digest, "true"]:
-        if changed:
-            in_builder(CHECKOUT / ".buck2/bin/buck2", "kill", check=False)
-        return
-    if inspected.returncode == 0:
-        run("docker", "rm", "-f", BUILDER, stdout=subprocess.DEVNULL)
-    run("docker", "run", "--detach", "--name", BUILDER, f"--label=hirsel-canary-spec={digest}", *spec,
-        stdout=subprocess.DEVNULL)
-
-
-def in_builder(*command, env=(), check=True, **kwargs):
-    environment = [f"--env={name}={value}" for name, value in (("TMPDIR", BUILDER_TEMP), *env)]
-    return subprocess.run(["docker", "exec", "--workdir", str(CHECKOUT), *environment, BUILDER,
-                           *map(str, command)], check=check, **kwargs)
+def in_checkout(*command, **kwargs):
+    return run(*command, cwd=CHECKOUT, **kwargs)
 
 
 # Qualification ---------------------------------------------------------------
@@ -319,7 +223,7 @@ def buck_phase(name, timings, report):
                 actions = failed_buck_actions(report)
                 if actions:
                     targets = " ".join(map(json.dumps, actions))
-                    result = in_builder(".buck2/bin/buck2", "uquery", f"inputs(deps(set({targets})))", "--json",
+                    result = in_checkout(".buck2/bin/buck2", "uquery", f"inputs(deps(set({targets})))", "--json",
                                         stdout=subprocess.PIPE, text=True)
                     tracked = set(git("ls-tree", "-rtz", "--name-only", "HEAD").split("\0"))
                     sources = tracked.intersection(json.loads(result.stdout))
@@ -332,8 +236,7 @@ def buck_phase(name, timings, report):
 
 
 def full_tests(commit):
-    # Host shards need the host's systemd and kernel facilities. Give their
-    # Buck daemon a checkout separate from the manylinux builder's daemon.
+    # Host shards need their own checkout and daemon.
     if not (TEST_CHECKOUT / ".git").exists():
         run("git", "-C", CHECKOUT, "worktree", "add", "--detach", TEST_CHECKOUT, commit)
     update_checkout(commit, TEST_CHECKOUT)
@@ -342,90 +245,28 @@ def full_tests(commit):
 
 
 def build(tag, commit, work, timings):
-    """Build and qualify the Linux host; return the sealed release directory and the
-    qualifier and verifier executables."""
-    with phase("prepare builder", timings):
-        ensure_builder()
+    """Build and qualify both Linux hosts from the retained Kiln checkout."""
     work.mkdir(parents=True, exist_ok=True)
     with phase("release gates", timings):
         failure_path = work / "gate-failure.json"
         failure_path.unlink(missing_ok=True)
         try:
-            in_builder("python3", "tools/toolchain-dist/release-gates", "--tag", tag,
-                       "--work", work, "--failure", failure_path)
+            in_checkout("python3", "tools/toolchain-dist/release-gates", "--tag", tag,
+                        "--work", work, "--failure", failure_path)
         except subprocess.CalledProcessError as error:
             if failure := read_json(failure_path, {}):
                 raise InputRed(failure["check"], failure["inputs"]) from error
             raise
     with phase("full tests", timings):
         full_tests(commit)
-    prefix, release, helpers = work / "prefix", work / "release", work / "helpers"
-    for path in (prefix, release, helpers, work / "pack"):
-        shutil.rmtree(path, ignore_errors=True)
-    release.mkdir(parents=True)
-    helpers.mkdir()
-    env = (("RELEASE_TAG", tag),)
-    with buck_phase("build bundle", timings, work / "bundle-buck.json"):
-        in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--thin-lto", "--output", prefix,
-                   "--work", SHARE / "work/build", "--buck-report", work / "bundle-buck.json", env=env)
-    with buck_phase("build helpers", timings, work / "helpers-buck.json"):
-        built = in_builder(".buck2/bin/buck2", "build", *DIST, *HELPERS, "--show-json-output",
-                           "--build-report", work / "helpers-buck.json",
-                           stdout=subprocess.PIPE, text=True).stdout
-        outputs = json.loads(built)
-        for target in HELPERS:
-            name = target.rsplit("-", 1)[-1] if "example" not in target else "fault-worker"
-            asset = {"install": f"hirsel-install-{HOST}", "launcher": f"hirsel-launcher-{HOST}"}.get(name)
-            source = CHECKOUT / outputs["root" + target]
-            destination = release / asset if asset else helpers / name
-            shutil.copyfile(source, destination)
-            destination.chmod(0o755)
-            if asset:
-                in_builder("strip", destination)
-    with phase("check glibc floor and fresh machine", timings):
-        for helper in ("install", "launcher"):
-            run(sys.executable, CHECKOUT / "tools/toolchain-dist/build", "--check-glibc", prefix,
-                "--check-worker", release / f"hirsel-{helper}-{HOST}")
-        run(sys.executable, CHECKOUT / "tools/toolchain-dist/build", "--check-fresh", prefix)
-    with phase("pack", timings):
-        in_builder("python3", "tools/toolchain-dist/pack-release", "--prefix", prefix,
-                   "--release", tag, "--output", work / "pack")
-        archive = f"hirsel-{tag}-{HOST}.tar.gz"
-        (work / "pack" / archive).replace(release / archive)
-        shutil.rmtree(work / "pack")
-        shutil.rmtree(prefix)
-        names = sorted(path.name for path in release.iterdir())
-        (release / "SHA256SUMS").write_text("".join(f"{sha(release / name)}  {name}\n" for name in names))
+    release = work / "release"
+    release.mkdir()
+    for target in TARGETS:
+        with buck_phase(f"build {target}", timings, work / target / "bundle-buck.json"):
+            build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout)
     with phase("installer smoke", timings):
-        smoke(tag, commit, release, helpers / "fault-worker", work)
-    return release, helpers
-
-
-def smoke(tag, commit, release, qualifier, work):
-    """Install the candidate from the release directory with its installer worker in a
-    clean container, then run tools/toolchain-dist/smoke there."""
-    candidate, witness = work / "candidate", work / "witness"
-    for path in (candidate, witness):
-        shutil.rmtree(path, ignore_errors=True)
-    witness.mkdir()
-    tools = CHECKOUT / "tools/toolchain-dist"
-    run(sys.executable, tools / "candidate", "build", "--host", HOST, tag, commit, release, qualifier, candidate,
-        stdout=subprocess.DEVNULL)
-    run(sys.executable, tools / "candidate", "stage", HOST, release, qualifier, candidate, stdout=subprocess.DEVNULL)
-    script = ('packages=$(dpkg-query -W -f="\\${Package} \\${Status}\\n")\n'
-              'if printf "%s\\n" "$packages" | grep -E "^(libc6-dev|libgcc-[0-9]+-dev) install ok installed$"; then\n'
-              '  exit 1\nfi\n'
-              'dash /candidate/release/install.sh --no-modify-path\n'
-              'cd /tmp\n'
-              'dash /smoke "$HIRSEL_VERSION" native /witness\n')
-    run("docker", "run", "--rm", "--cpus=4", "--memory=8g", "--memory-swap=8g",
-        "--security-opt", "seccomp=unconfined",
-        f"--volume={candidate}:/candidate:ro", f"--volume={witness}:/witness",
-        f"--volume={tools / 'smoke'}:/smoke:ro", f"--env=HIRSEL_VERSION={tag.removeprefix('v')}",
-        "--env=HIRSEL_CANDIDATE=/candidate", "--env=HIRSEL_DOWNLOAD_BASE=file:///candidate/release",
-        SMOKE_IMAGE, "dash", "-ec", script)
-    shutil.rmtree(candidate)
-    shutil.rmtree(witness)
+        qualify(CHECKOUT, TARGETS, tag, commit, work, release, rolling=True)
+    return release, work / HOST
 
 
 def evidence(tag, commit, instant, release):
@@ -433,7 +274,7 @@ def evidence(tag, commit, instant, release):
     sums = (release / "SHA256SUMS").read_bytes()
     receipt = dict(v=1, tag=tag, commit=commit, published_at=instant,
                    sums_sha256=hashlib.sha256(sums).hexdigest(),
-                   hosts={HOST: sha(release / f"hirsel-{tag}-{HOST}.tar.gz")})
+                   hosts={host: sha(release / f"hirsel-{tag}-{host}.tar.gz") for host in TARGETS})
     write_json(release.parent / "qualified.json", receipt)
     return release.parent
 
@@ -610,7 +451,7 @@ def tick(args):
                 work = SHARE / "work/tick"
                 release, helpers = build(tag, commit, work, timings)
                 with phase("record evidence", timings):
-                    shutil.copyfile(helpers / "release", verifier)
+                    shutil.copyfile(helpers / "hirsel-release", verifier)
                     verifier.chmod(0o755)
                     source = evidence(tag, commit, now, release)
                 with phase("sign" if not publishing else "publish", timings):

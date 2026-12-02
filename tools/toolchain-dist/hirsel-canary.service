@@ -5,8 +5,7 @@ Description=Build, qualify and publish a Hirsel canary of main
 
 [Service]
 Type=oneshot
-# These reach the host-side checks only. The build runs in the builder container,
-# outside this cgroup, under the CPU policy `canary` gives that container.
+# These limit host-side checks and cross-architecture assembly. Kiln runs the links.
 Nice=19
 CPUWeight=20
 IOWeight=20

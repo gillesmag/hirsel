@@ -202,7 +202,15 @@ pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<B
     let mut selected = resolve(catalog::Selection::Inspect(channel), state.as_ref())?;
     ownership::asset(&selected)?;
     let status = match prior {
-        Some(record) if record == selected.record => crate::Status::Current,
+        Some(record)
+            if catalog::same_release(
+                state.as_ref().expect("default has state"),
+                &selected,
+                record,
+            )? =>
+        {
+            crate::Status::Current
+        }
         Some(_) => {
             let public = crate::display_path(&home.join("bin/hirsel"));
             return Err(Failure {

@@ -118,6 +118,12 @@ constraint_value(name = "profile_dist", constraint_setting = ":profile", visibil
 constraint_setting(name = "dist_libc")
 constraint_value(name = "dist_glibc_floor", constraint_setting = ":dist_libc", visibility = ["PUBLIC"])
 
+config_setting(
+    name = "dist_floor_arm",
+    constraint_values = [":dist_glibc_floor", "prelude//cpu/constraints:arm64"],
+    visibility = ["PUBLIC"],
+)
+
 [
     platform(
         name = "dist-floor-" + arch,
