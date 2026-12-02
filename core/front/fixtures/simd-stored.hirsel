@@ -6,6 +6,7 @@
 // expect: run stored_int_256() = true
 // expect: run stored_float_all() = true
 // expect: run stored_inline_f32x4() = true
+// expect: run call_vector_descriptor() = 32768
 
 // Align-sorted fields place `vec` at offset 8 (align 8), 12 (align 4), 14 (align 2),
 // or 15 (align 1) — never 16-aligned for any of the 20 vector shapes.
@@ -207,4 +208,16 @@ fn stored_inline_f32x4() -> bool {
         && simd.bitmask(simd.eq(simd.to_bits(g0), w0)) == 15
         && simd.bitmask(simd.eq(simd.to_bits(g1), w1)) == 15
         && simd.bitmask(simd.eq(simd.to_bits(g2), w2)) == 15
+}
+
+fn vector_item(x: Simd[u8, 16]) -> u64 { simd.bitmask(x) }
+
+fn vector_descriptor() -> StaticFn[fn(Simd[u8, 16]) -> u64] {
+    code.describe(vector_item)
+}
+
+// PROG-9 admits the SIMD signature. Only lane 15 has its top bit set.
+fn call_vector_descriptor() -> u64 {
+    let lanes: Simd[u8, 16] = simd.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 173])
+    (code.callable(vector_descriptor()))(lanes)
 }

@@ -99,7 +99,4 @@ fn generic_body_descriptors() -> u64 {
     }
 }
 
-fn vector_item(x: Simd[u8, 16]) -> u64 { 0 }
-// expect: refuse SEM-11 at 104:40
-fn vector_descriptor() { code.describe(vector_item) }
 pub fn main()->Result[(),Exit] {Ok(())}
