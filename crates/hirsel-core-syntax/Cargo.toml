@@ -9,6 +9,7 @@ rust-version.workspace = true
 [[bin]]
 name = "hirsel-core-syntax"
 path = "src/main.rs"
+test = false
 required-features = ["formatter"]
 
 [features]

@@ -83,10 +83,6 @@ READS = generated.Reads(ROOT)
 # What each build script reads besides its own file, as repository paths.
 BUILD_SCRIPT_SOURCES = {"hirsel-config-schema": ["crates/hirsel-config-schema/build.rs", "crates/hirsel-config-schema/src/rules.rs"], "hirsel-bundled": ["crates/hirsel-bundled/build.rs", "crates/hirsel-bundled/src/vendor.rs"], "hirsel-core-diag": ["crates/hirsel-core-diag/build.rs", "crates/hirsel-core-diag/src/catalogue_source.rs", "core/front/support/cases.rs"]}
 
-
-# Their tests live in integration/proof targets, not these empty entry points.
-EMPTY_UNIT_HARNESSES = {'hirsel-core-syntax-bin-hirsel-core-syntax-unittest'}
-
 INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\s*\]')
 IGNORED = ("target", ".git", "buck-out", ".buck2")
@@ -537,7 +533,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                                     **attrs))
             if "staticlib" in lib["crate_types"]:
                 out.append("\n" + static_archive_rule(package, packages, attrs, fixture_deps, slots))
-            if lib.get("test", True) and f"{name}-unittest" not in EMPTY_UNIT_HARNESSES:
+            if lib.get("test", True):
                 binary = "hirsel-intern-id-salt" if name == "hirsel-intern" else f"{name}-unittest"
                 test_attrs_for_lib = attrs | {"features": sorted(set(features) | {"id-salt"})} if name == "hirsel-intern" else attrs
                 out.append("\n" + call("hirsel_test", name=binary, deps=test_deps,
@@ -562,7 +558,7 @@ def first_party(meta: dict, fixture_deps) -> str:
             )
             if kind == "bin":
                 out.append("\n" + call("hirsel_binary", name=f"{target_prefix}-bin-{target['name']}", bin_name=target["name"], deps=own + normal, **attrs))
-                if target.get("test", True) and f"{target_prefix}-bin-{target['name']}-unittest" not in EMPTY_UNIT_HARNESSES:
+                if target.get("test", True):
                     out.append("\n" + call("hirsel_test", name=f"{target_prefix}-bin-{target['name']}-unittest", deps=own + test_deps,
                                              **test_attrs(f"{target_prefix}-bin-{target['name']}-unittest", src), **attrs))
             elif kind in ("example", "bench"):

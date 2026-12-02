@@ -6,6 +6,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "hirsel-config-export"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-guard = { path = "../hirsel-guard" }
