@@ -154,10 +154,13 @@ verify dNSName and iPAddress SANs exclusively, including when the common name ma
 One acceptor per listener stops accepting while the supervisor inbox is full. The kernel
 backlog holds later connections. The accept queue order applies among accepted sockets. It
 refuses a socket if admission would exceed any socket, HTTP, first-phase or per-source cap,
-or if spawning its connection returns `Capacity`. Initially the source is the TCP peer. For
-a trusted peer use the first head's single normalized forwarded address, check the per-IP
-cap again and move the count. The source rules cover absent, repeated and malformed
-`X-Forwarded-For` and ignore untrusted forwarding.
+or if spawning its connection returns `Capacity`. Initially the source is the TCP peer. Every
+request from a trusted peer must carry one valid `X-Forwarded-For` field. When its normalized
+address differs from the currently charged source, check the per-IP cap and move the count
+before starting the handler. Absent, repeated or malformed fields receive 400. A move above
+the cap receives 503. Untrusted peers' forwarding fields are ignored. A configured IPv4-mapped
+IPv6 prefix (RFC 4291 §2.5.5.2) of length 96 through 128 becomes an IPv4 prefix with 96
+subtracted from the length. Shorter mapped prefixes are invalid.
 [Ingress policy](../../core/std/api/ingress_policy.md)
 
 A refusal slot buys a static 503 with `Connection: close` and the transport refusal retry delay,
@@ -364,7 +367,8 @@ room before the handler's 503 deadline.
 status outside 200–599 with `InvalidStream`. Handle an upstream 204 or 304 as a `Response`.
 Fields undergo HTTP-4(11). `relay_fields` preserves their order, excluding hop-by-hop and
 `Connection`-nominated fields (RFC 9110 §7.6.1), `Content-Length`, `Date` and fields the
-downstream writer would refuse.
+downstream writer would refuse. Proxy authentication fields apply to the immediate hop
+(RFC 9110 §11.7) and are excluded.
 
 Refused promotion, pre-head failure or a suppressed HEAD body drops the upstream connection.
 Otherwise the stream hands it to the producer after staging the head. Ending downstream
@@ -561,14 +565,14 @@ caller's existing `Bytes` capacity. A full buffer returns `NoSpace` before consu
 the response. The caller can resume with spare capacity. A zero-byte result marks the end of
 the response.
 
-The connection copies any payload that arrived during its head read once. After that it
-receives payload directly into the caller's allocation. Each receive is bounded by the
-available capacity and the current Content-Length or chunk remainder. Close-delimited bodies
-use the remaining decoded-body limit and require transport EOF. Chunk framing stays in the
-connection's wire buffer. Data staged beyond the body remains available for the next
-response on this low-level connection. Reads neither grow the caller's buffer nor require
-admission. Its payer keeps the charge. The wire buffer starts at I and may grow to
-`http1.HEAD_MAX`. The connection reserves that ceiling for final-head storage.
+The connection reads chunk framing in batches into its wire buffer. It copies payload
+that arrived during a head or framing receive once. With a known payload window and no
+staged bytes left, it receives directly into the caller's allocation, bounded by the spare
+capacity and the remaining payload in that window. Close-delimited bodies use the remaining
+decoded-body limit and require transport EOF. Data staged beyond the body remains available
+for the next response on this low-level connection. Reads neither grow the caller's buffer
+nor require admission. Its payer keeps the charge. The wire buffer starts at I and may
+grow to `http1.HEAD_MAX`. The connection reserves that ceiling for final-head storage.
 
 ### HTTP-17: Client request bodies
 
@@ -672,7 +676,8 @@ slot from dial start to close.
 Serve the oldest waiter first. Prefer the most recently parked connection of its origin.
 Otherwise dial in a free slot, or close the least recently parked connection of any origin
 and dial there. With no slot, wait. Close connections idle at least
-[`host.http_client.idle_ns`](../operator-settings.md#host-http-client-idle-ns) before choosing.
+[`host.http_client.idle_ns`](../operator-settings.md#host-http-client-idle-ns), including when
+the pool receives no new requests.
 A full [`host.http_client.waiters_max`](../operator-settings.md#host-http-client-waiters-max)
 queue gives `Busy` immediately. Expiry while waiting gives
 `Http(Deadline)` at the deadline, without waiting for pool traffic. A pending dial never
