@@ -649,6 +649,11 @@ fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
 /// The pack host's process: one pool, and the launcher's orders until its
 /// stream ends. The process's exit ends every Place it still serves.
 pub(crate) fn run_worker() -> i32 {
+    // SAFETY: the worker has started no thread yet.
+    if let Err(error) = unsafe { hirsel_rt_kernel::telemetry::bootstrap() } {
+        eprintln!("hirsel pack host: {error}");
+        return 1;
+    }
     // SAFETY: the launcher starts this process with its order stream at this slot.
     let orders = UnixStream::from(unsafe { OwnedFd::from_raw_fd(ORDER_FD) });
     let workers = std::thread::available_parallelism().map_or(1, usize::from);

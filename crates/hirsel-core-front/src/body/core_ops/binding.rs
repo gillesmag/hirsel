@@ -327,7 +327,6 @@ operations! {
     ("telemetry", "add", Lane::Value, "A", "telemetry-t1-sink-9026", false),
     ("telemetry", "dims", Lane::Value, "A", "telemetry-t2-types-6298", false),
     ("telemetry", "dim", Lane::Value, "A", "telemetry-t2-types-6298", false),
-    ("telemetry", "attach", Lane::Value, "A", "telemetry-t5-unit-9045", false),
     ("telemetry", "drain", Lane::Value, "A", "telemetry-t5-unit-9045", false),
     ("telemetry", "cell", Lane::Value, "A", "telemetry-t5-unit-9045", false),
     ("sha1", "blocks", Lane::Value, "A", "sha1-hardware", false),

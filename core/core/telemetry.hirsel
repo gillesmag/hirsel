@@ -48,14 +48,8 @@ pub fn dims[D: key](c: Counter[D]) -> u64 noalloc
 pub fn dim[D: key](d: D) -> u64 noalloc
 
 // The read side (CAP-11). A sink is numbered: the units of the process from 0, then its
-// tied threads. Only the Telemetry Unit holds a TelemetrySource.
-// Give every unit of this process a sink with these bounds: units and tied sinks, a
-// ring of ring_bytes, open_spans table slots, and counters and histograms cells.
-// Returns 0 when the sinks now exist, 1 when the process already has sinks and 2 when
-// the host refuses their memory. Until a 0, every write is one load and a return.
-pub fn attach(s: TelemetrySource, units: u32, tied: u32, ring_bytes: u32, open_spans: u32,
-    counters: u32, histograms: u32) -> u64 noalloc
-
+// tied threads. Only the Telemetry Unit holds a TelemetrySource. The sinks are the
+// process's sink region, which the launcher makes; no program attaches one.
 // Move whole records from sink into `into` and free their ring space. A record is its
 // two header words, then its body, each word little-endian. Returns the bytes written,
 // 0 for an empty or absent sink; a record that does not fit stays in the ring.

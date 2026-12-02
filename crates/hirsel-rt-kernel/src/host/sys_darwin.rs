@@ -742,3 +742,50 @@ pub unsafe fn writev_pipe_nosigpipe(fd: i32, parts: &[libc::iovec; 2]) -> Result
         }
     }
 }
+
+/// An unlinked POSIX shared memory object of `bytes`: a telemetry sink region
+/// (launch.md "The Telemetry Unit").
+pub fn shared_memory(bytes: u64) -> io::Result<OwnedFd> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = std::ffi::CString::new(format!(
+        "/hirsel-telemetry-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+    .expect("no NUL");
+    // SAFETY: shm_open reads one NUL-terminated name.
+    let raw = unsafe {
+        libc::shm_open(
+            name.as_ptr(),
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+            0o600 as libc::c_uint,
+        )
+    };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is fresh and owned; the name is ours.
+    let fd = unsafe {
+        libc::shm_unlink(name.as_ptr());
+        OwnedFd::from_raw_fd(raw)
+    };
+    // SAFETY: fcntl on an owned descriptor.
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    std::fs::File::from(fd.try_clone()?).set_len(bytes)?;
+    Ok(fd)
+}
+
+/// The size a shared memory object of `bytes` has: Darwin rounds it up to whole pages.
+pub fn shared_memory_size(bytes: u64) -> u64 {
+    // SAFETY: sysconf has no failure mode for this name.
+    bytes.next_multiple_of(unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64)
+}
+
+/// Whether the shared memory object `fd` can neither grow nor shrink: Darwin cannot
+/// resize a POSIX shared memory object once it has a size.
+pub fn shared_memory_fixed(_fd: RawFd) -> bool {
+    true
+}

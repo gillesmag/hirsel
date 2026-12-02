@@ -1,14 +1,34 @@
 use super::*;
+use std::os::fd::AsFd;
 
 fn config(ring_bytes: u32) -> Config {
     Config {
-        units: 0,
-        tied: 0,
+        units: 2,
+        tied: 1,
         ring_bytes,
         open_spans: 8,
         counters: 4,
         histograms: 4,
     }
+}
+
+/// An unnamed shared memory object of `bytes`, as the launcher makes a region.
+fn shared(bytes: u64) -> OwnedFd {
+    crate::host::sys::shared_memory(bytes).unwrap()
+}
+
+/// A region of `config` mapped twice, as a process and the Telemetry Unit map it: the
+/// writer's view, whose geometry the header gives, and the reader's, whose geometry is
+/// the launcher's.
+fn mapped(config: Config) -> (Mapping, Mapping) {
+    let fd = shared(config.region_bytes().unwrap());
+    let reader = Mapping::open(fd.as_fd(), Some(config)).unwrap();
+    for (word, value) in reader.region().words.iter().zip(config.words()) {
+        word.store(value, RELAXED);
+    }
+    let writer = Mapping::open(fd.as_fd(), None).unwrap();
+    assert_eq!(writer.region().config(), config);
+    (writer, reader)
 }
 
 struct Emitted {
@@ -59,7 +79,9 @@ fn drain(sink: &Sink, emitted: &[Emitted], next: &mut usize) {
 }
 
 /// L7: for any sequence and ring size, admitted records and `Loss` counts sum to
-/// the records emitted, and every counter is the sum of its adds.
+/// the records emitted, and every counter is the sum of its adds. The sinks are a
+/// region's, written through one mapping and drained through another, and each sink
+/// accounts for its own records alone.
 #[test]
 fn ring_accounts_for_every_record_and_cell_add() {
     for seed in 1..=96u64 {
@@ -70,13 +92,17 @@ fn ring_accounts_for_every_record_and_cell_add() {
             state ^= state << 17;
             state
         };
-        let sink = Sink::new(config(8 << (seed % 10))).unwrap();
-        let mut emitted = Vec::new();
-        let mut next = 0;
-        let mut sums = [0u64; 4];
-        let mut past = 0;
+        let (writer, reader) = mapped(config(8 << (seed % 10)));
+        let (writer, reader) = (writer.region(), reader.region());
+        let sinks = writer.sinks();
+        let mut emitted: Vec<Vec<Emitted>> = (0..sinks).map(|_| Vec::new()).collect();
+        let mut next = vec![0; sinks];
+        let mut sums = vec![[0u64; 4]; sinks];
+        let mut past = vec![0; sinks];
         for step in 0..3000 {
             let r = random();
+            let at = (r >> 60) as usize % sinks;
+            let sink = writer.sink(at).unwrap();
             match r % 16 {
                 0..=11 => {
                     let name = (r >> 8) as u32 & (FAILED | 0xff);
@@ -85,7 +111,7 @@ fn ring_accounts_for_every_record_and_cell_add() {
                         .map(|i| (r >> (i % 56)) as u8)
                         .collect();
                     sink.emit(name, &body, step);
-                    emitted.push(Emitted {
+                    emitted[at].push(Emitted {
                         name,
                         stamp: step,
                         body,
@@ -94,24 +120,27 @@ fn ring_accounts_for_every_record_and_cell_add() {
                 12..=13 => {
                     let (cell, n) = ((r >> 8) % 6, r >> 16);
                     sink.add(cell as u32, n);
-                    match sums.get_mut(cell as usize) {
+                    match sums[at].get_mut(cell as usize) {
                         Some(sum) => *sum = sum.wrapping_add(n),
-                        None => past += 1,
+                        None => past[at] += 1,
                     }
                 }
-                _ => drain(&sink, &emitted, &mut next),
+                _ => drain(&reader.sink(at).unwrap(), &emitted[at], &mut next[at]),
             }
         }
-        drain(&sink, &emitted, &mut next);
-        let mut dropped = [0; 2];
-        for record in &emitted[next..] {
-            dropped[failed(record.name)] += 1;
+        for at in 0..sinks {
+            let sink = reader.sink(at).unwrap();
+            drain(&sink, &emitted[at], &mut next[at]);
+            let mut dropped = [0; 2];
+            for record in &emitted[at][next[at]..] {
+                dropped[failed(record.name)] += 1;
+            }
+            assert_eq!(sink.unreported().dropped, dropped, "seed {seed}");
+            for (cell, sum) in sums[at].into_iter().enumerate() {
+                assert_eq!(sink.counter(cell as u32), Some(sum), "seed {seed}");
+            }
+            assert_eq!(sink.cell_lost(), past[at], "seed {seed}");
         }
-        assert_eq!(sink.unreported().dropped, dropped, "seed {seed}");
-        for (cell, sum) in sums.into_iter().enumerate() {
-            assert_eq!(sink.counter(cell as u32), Some(sum), "seed {seed}");
-        }
-        assert_eq!(sink.cell_lost(), past, "seed {seed}");
     }
 }
 
@@ -120,7 +149,8 @@ fn ring_accounts_for_every_record_and_cell_add() {
 fn failed_record_survives_a_flood_of_ordinary_ones() {
     // 64 words. Each record takes three, so the lower 56 words hold 18 of them
     // and the Loss (6 words) with the failed record (3) fits the 10 left.
-    let sink = Sink::new(config(512)).unwrap();
+    let (region, _) = mapped(config(512));
+    let sink = region.region().sink(0).unwrap();
     for stamp in 0..100 {
         sink.emit(1, &[0; 8], stamp);
     }
@@ -142,7 +172,8 @@ fn failed_record_survives_a_flood_of_ordinary_ones() {
 /// the table had no room for closes without a start and feeds nothing.
 #[test]
 fn close_measures_a_span_from_its_open_stamp() {
-    let sink = Sink::new(config(4096)).unwrap();
+    let (region, _) = mapped(config(4096));
+    let sink = region.region().sink(0).unwrap();
     for span in 1..=9 {
         sink.open(span, 100 * span);
     }

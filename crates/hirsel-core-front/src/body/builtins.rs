@@ -91,7 +91,6 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("telemetry", "add") => (0, 3),
         ("telemetry", "dims") => (1, 1),
         ("telemetry", "dim") => (1, 1),
-        ("telemetry", "attach") => (0, 7),
         ("telemetry", "drain") => (1, 3),
         ("telemetry", "cell") => (0, 3),
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),

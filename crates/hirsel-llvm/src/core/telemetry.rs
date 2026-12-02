@@ -28,11 +28,6 @@ impl FunctionEmitter<'_> {
                 &[],
                 &[name(&args[0]), u(&args[1])],
             ),
-            RtOp::TelemetryAttach => self.native_call(
-                hirsel_core_telemetry_attach,
-                &[Ty::Scalar(Scalar::U64)],
-                &args.iter().map(name).collect::<Vec<_>>(),
-            ),
             RtOp::TelemetryDrain => self.native_call(
                 hirsel_core_telemetry_drain,
                 &[Ty::Scalar(Scalar::U64)],

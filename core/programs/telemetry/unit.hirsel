@@ -511,7 +511,7 @@ fn narrow_arg(argv: Args, i: u64) -> Result[u32, Exit] {
 /// The host starts the unit with: the service name, the endpoint, the header name, the
 /// unit and tied sink counts, the telemetry allowance in bytes, then ring_bytes,
 /// open_spans, cells, batch_bytes and interval_ms. It exits 64 for refused settings and
-/// 75 when the host refuses the sinks' memory.
+/// 75 when it cannot make its HTTP client.
 pub fn main(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, key: Secret, argv: Args) ->
     Result[(), Exit] waits {
     let Some(service) = args.get(argv, 0u64) else {
@@ -533,10 +533,6 @@ pub fn main(source: TelemetrySource, n: Net, c: Clock, tasks: Tasks, key: Secret
         cells: Some(narrow_arg(argv, 8)?), batch_bytes: Some(number_arg(argv, 9)?),
         interval_ms: Some(number_arg(argv, 10)?))
     let policy = resolve(settings, sinks, number_arg(argv, 5)?) ?=> |_| Exit(status: 64u8)
-    if telemetry.attach(source, units, tied, policy.ring_bytes, policy.open_spans, policy.cells,
-        policy.cells) == 2 {
-        return Error(Exit(status: 75u8))
-    }
     let mut limits = std.http_client.limits(4096)
     limits.redirects = Return
     let Ok(pool) = std.http_client.pool(n, c, tasks, System, limits) else {

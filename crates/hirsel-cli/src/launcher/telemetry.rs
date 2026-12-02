@@ -273,7 +273,7 @@ impl Regions {
 
 /// A region of `bytes` whose header holds `words`.
 fn region(bytes: u64, words: &[u64; 6]) -> io::Result<OwnedFd> {
-    let fd = crate::host::shm::shared_memory(bytes)?;
+    let fd = hirsel_rt_kernel::host::sys::shared_memory(bytes)?;
     let header = std::mem::size_of_val(words);
     // SAFETY: a fresh shared mapping of the object's first bytes, unmapped below.
     let map = unsafe {

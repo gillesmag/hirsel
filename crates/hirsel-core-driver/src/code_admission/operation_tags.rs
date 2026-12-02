@@ -152,7 +152,6 @@ fn runtime_probes() -> Module {
         RtOp::TelemetryOpen,
         RtOp::TelemetryClose,
         RtOp::TelemetryAdd,
-        RtOp::TelemetryAttach,
         RtOp::TelemetryDrain,
         RtOp::TelemetryCell,
         RtOp::Transfer { x: ITEM, r: ITEM },

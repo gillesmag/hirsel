@@ -68,9 +68,7 @@ impl Node {
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose
             | RtOp::TelemetryAdd => &[GrantKind::Telemetry],
-            RtOp::TelemetryAttach | RtOp::TelemetryDrain | RtOp::TelemetryCell => {
-                &[GrantKind::TelemetrySource]
-            }
+            RtOp::TelemetryDrain | RtOp::TelemetryCell => &[GrantKind::TelemetrySource],
             RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {
                 self.unresolved = Some(format!(
                     "runtime function {i} is absent from the closed function table"

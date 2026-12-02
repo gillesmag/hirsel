@@ -31,7 +31,6 @@ pub(super) fn neutral_runtime(op: RtOp) -> bool {
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose
             | RtOp::TelemetryAdd
-            | RtOp::TelemetryAttach
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
             | RtOp::Ed25519Verify

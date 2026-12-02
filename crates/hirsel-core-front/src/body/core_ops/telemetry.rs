@@ -38,13 +38,6 @@ impl Cx<'_, '_, '_> {
                 (RtOp::TelemetryClose, vec![span, name, data, len])
             }
             "add" => (RtOp::TelemetryAdd, vec![word(self, 1)?, vals[2]?]),
-            "attach" => {
-                let mut bounds = Vec::with_capacity(6);
-                for value in &vals[1..7] {
-                    bounds.push((*value)?);
-                }
-                (RtOp::TelemetryAttach, bounds)
-            }
             // The reader's buffer is a `mut` plain value: its address and held size.
             "drain" => {
                 let len = self.layout_size(types[0], false, n)?;
@@ -55,7 +48,7 @@ impl Cx<'_, '_, '_> {
         };
         let args: Vec<_> = args.into_iter().map(Arg::Value).collect();
         let results = self.runtime_row(op, &args, n)?;
-        Some(matches!(name, "attach" | "drain" | "cell").then(|| results[0]))
+        Some(matches!(name, "drain" | "cell").then(|| results[0]))
     }
 
     /// CAP-11: a record's type is closed and holds at most [`RECORD_BYTES`].

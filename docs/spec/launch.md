@@ -3259,11 +3259,10 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 ### The Telemetry Unit
 
 **Status.** Ruled on 2026-12-01. The launcher's part is built: it derives the grants,
-builds and starts the Unit, makes every region and transfers it. The kernel does not yet
-write into a region and the Unit does not yet read one; until they do, the read side is as
-[CAP-11](capabilities.md#cap-11-the-telemetry-sink) states it: the Unit allocates the
-sinks of its own process and reads no other. This section is the end state, and the build
-deletes what it replaces.
+builds and starts the Unit, makes every region and transfers it, and the runtime writes
+every sink into its process's region. The Unit does not yet read a transferred region:
+until it does, it reads the sinks of its own process, which has none. This section is the
+end state, and the build deletes what it replaces.
 
 A host whose `host.telemetry.endpoint` is assigned runs one Telemetry Unit: the
 toolchain's `telemetry` package, run by the launcher as a dedicated process and
@@ -3277,7 +3276,8 @@ makes no sink, and every sink operation there is one load and a return.
 **Sinks are launcher memory.** A process cannot make its own sinks and no program
 attaches them. The launcher makes a **sink region** for a process before it starts it: an
 unnamed shared memory object (a memfd sealed against resizing on Linux, an unlinked POSIX
-shared memory object on macOS) holding a header with the region's geometry and then every
+shared memory object on macOS) holding a header with the region's geometry, two process
+words (the operations that had no sink and the tied sinks handed out) and then every
 sink of that process, the unit sinks by directory slot and then the tied ones. The geometry
 is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells` of
 `host.telemetry`. The same geometry serves every process of the host.
@@ -3286,8 +3286,9 @@ The process inherits the region on one descriptor, named in
 `HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 7 for the ingress, whose 5 and 6 hold
 the edge listeners. Before any guest code runs, the runtime checks the
 variable against its parent with its other rights, checks that the descriptor is a
-shared memory object of exactly the size its header states, maps it, marks it
-close-on-exec and removes the variable. A failed check ends the process. A process
+shared memory object of exactly the size its header states (sealed against resizing on
+Linux), maps it, closes the descriptor and removes the variable. A failed check ends the
+process. A process
 started without the variable has no sink. A unit whose directory slot is past
 `unit_sinks`, and a tied thread past `tied_sinks`, has no sink either, and the region
 counts each of its operations.

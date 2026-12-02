@@ -348,7 +348,6 @@ macro_rules! native_imports {
             hirsel_core_task_drop Task,
             hirsel_core_task_release Task,
             hirsel_core_telemetry_add Pure,
-            hirsel_core_telemetry_attach Pure,
             hirsel_core_telemetry_cell Pure,
             hirsel_core_telemetry_close Pure,
             hirsel_core_telemetry_drain Pure,

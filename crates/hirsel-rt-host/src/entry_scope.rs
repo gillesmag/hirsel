@@ -70,6 +70,8 @@ impl OsProcess {
                 ops.enter_supervisor(argv.clone());
             }
             startup::prepare_host()?;
+            // The sink region, before any descriptor is opened or guest code runs.
+            hirsel_rt_kernel::telemetry::bootstrap()?;
             for (index, value) in argv.clone().enumerate() {
                 std::str::from_utf8(value).map_err(|_| StartupError::NonUtf8Arg(index + 1))?;
             }

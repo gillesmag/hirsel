@@ -556,3 +556,40 @@ pub unsafe fn writev_pipe_nosigpipe(fd: i32, parts: &[libc::iovec; 2]) -> Result
         result
     }
 }
+
+/// An unnamed shared memory object of `bytes`, sealed against growing and shrinking: a
+/// telemetry sink region (launch.md "The Telemetry Unit").
+pub fn shared_memory(bytes: u64) -> io::Result<OwnedFd> {
+    // SAFETY: memfd_create reads one NUL-terminated name.
+    let raw = unsafe {
+        libc::memfd_create(
+            c"hirsel-telemetry".as_ptr(),
+            libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+        )
+    };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is fresh and owned.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    std::fs::File::from(fd.try_clone()?).set_len(bytes)?;
+    let seals = libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    // SAFETY: fcntl on an owned descriptor.
+    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
+/// The size a shared memory object of `bytes` has: exactly `bytes`.
+pub fn shared_memory_size(bytes: u64) -> u64 {
+    bytes
+}
+
+/// Whether the shared memory object `fd` can neither grow nor shrink.
+pub fn shared_memory_fixed(fd: RawFd) -> bool {
+    // SAFETY: F_GET_SEALS only reads the object's seals.
+    let seals = unsafe { libc::fcntl(fd, libc::F_GET_SEALS) };
+    let fixed = libc::F_SEAL_GROW | libc::F_SEAL_SHRINK;
+    seals >= 0 && seals & fixed == fixed
+}

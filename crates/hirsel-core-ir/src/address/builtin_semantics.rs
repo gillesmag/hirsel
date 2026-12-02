@@ -415,7 +415,6 @@ const BUILTIN_SEMANTICS: &[(&str, &str, u32)] = &[
     ("task", "try_join", 1),
     ("task", "try_spawn", 1),
     ("telemetry", "add", 1),
-    ("telemetry", "attach", 1),
     ("telemetry", "cell", 1),
     ("telemetry", "close", 1),
     ("telemetry", "dim", 1),

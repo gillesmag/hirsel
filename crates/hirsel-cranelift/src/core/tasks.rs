@@ -651,11 +651,6 @@ impl Function<'_, '_, '_> {
                 self.c_call(hirsel_core_telemetry_add, &[W, U], &[], &args[..2])?;
                 0
             }
-            RtOp::TelemetryAttach => {
-                outputs[0] =
-                    self.c_call(hirsel_core_telemetry_attach, &[W; 6], &[U], &args[..6])?[0];
-                1
-            }
             RtOp::TelemetryDrain => {
                 outputs[0] =
                     self.c_call(hirsel_core_telemetry_drain, &[U, P, U], &[U], &args[..3])?[0];

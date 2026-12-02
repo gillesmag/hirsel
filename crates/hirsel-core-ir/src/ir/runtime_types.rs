@@ -259,8 +259,6 @@ pub enum RtOp {
     TelemetryClose,
     /// Add to one of the executing unit's telemetry counters.
     TelemetryAdd,
-    /// Allocate the process's telemetry sinks (the read side, CAP-11).
-    TelemetryAttach,
     /// Move whole records out of one sink's ring.
     TelemetryDrain,
     /// Read one word of a sink's cells.
@@ -505,7 +503,6 @@ impl RtOp {
     /// | `telemetry_open` | `span: u64` | |
     /// | `telemetry_close` | `span: u64`, `name: u32`, `data: ptr`, `len: u64` | |
     /// | `telemetry_add` | `cell: u32`, `n: u64` | |
-    /// | `telemetry_attach` | `units`, `tied`, `ring_bytes`, `open_spans`, `counters`, `histograms`: `u32` | `u64`: 0 attached, 1 already attached, 2 refused memory |
     /// | `telemetry_drain` | `sink: u64`, `data: ptr`, `cap: u64` | `u64`: bytes written |
     /// | `telemetry_cell` | `sink: u64`, `cell: u64` | `u64`: the word, 0 when absent |
     /// | `ed25519_verify`, `p256_verify`, `p256_verify_der`, `p384_verify`, `p384_verify_der`, `mldsa65_verify` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
@@ -642,7 +639,6 @@ impl RtOp {
                 vec![],
             ),
             RtOp::TelemetryAdd => (vec![V(Ty::Scalar(Scalar::U32)), V(u64_)], vec![]),
-            RtOp::TelemetryAttach => (vec![V(Ty::Scalar(Scalar::U32)); 6], vec![u64_]),
             RtOp::TelemetryDrain => (vec![V(u64_), V(p), V(u64_)], vec![u64_]),
             RtOp::TelemetryCell => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::Ed25519Verify
@@ -931,7 +927,6 @@ impl RtOp {
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose
             | RtOp::TelemetryAdd
-            | RtOp::TelemetryAttach
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
             | RtOp::Ed25519Verify

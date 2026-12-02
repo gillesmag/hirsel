@@ -1,17 +1,20 @@
 //! The telemetry sink (TEL-1..9). Each unit owns three fixed structures in host
 //! memory outside every program budget: a ring of whole records, a table of open
-//! spans, and cells. Nothing exists until a reader attaches; until then each of
-//! the four rows is one load and a return. A row reveals nothing to its caller,
-//! takes no step, starts no provider operation and persists nothing.
+//! spans, and cells. The memory is the process's sink region, which the launcher makes
+//! and the bootstrap maps (launch.md "The Telemetry Unit"); a process started without
+//! one has no sink, and each of the four rows is one load and a return. A row reveals
+//! nothing to its caller, takes no step, starts no provider operation and persists
+//! nothing.
 //!
-//! A sink has one writer, the executing unit, and one reader. Every word is an
-//! atomic, so a reader on another thread sees whole values; only the ring's
-//! head and tail order the two sides.
+//! A sink has one writer, the executing unit, and one reader, the Telemetry Unit,
+//! which maps the same region in its own process. Every word is an atomic, so the
+//! reader sees whole values; only the ring's head and tail order the two sides.
 
 use crate::unit;
 use std::cell::Cell;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::io;
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const RELAXED: Ordering = Ordering::Relaxed;
 
@@ -43,8 +46,18 @@ const HISTOGRAM: usize = BUCKETS + 2;
 /// ring bytes, counters, histograms.
 pub const STATS: usize = 8;
 
-/// The per-unit bounds a reader fixes when it attaches.
-#[derive(Clone, Copy, Debug)]
+/// The bytes of a sink region's header: [`Config::words`] as little-endian words.
+pub const REGION_HEADER: u64 = 6 * 8;
+/// The region's words after its header: the operations that had no sink, then the
+/// tied sinks handed out.
+const PROCESS_WORDS: usize = 2;
+/// A sink's words before its ring: head and tail (words ever written and drained),
+/// unreported drops by class, the stamps of the first and last drop, spans lost at
+/// `open` and updates past the cell bounds.
+const CONTROL: usize = 8;
+
+/// The geometry of a sink region: every sink of a process has these bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Config {
     /// Sinks for units, indexed by directory slot.
     pub units: u32,
@@ -60,22 +73,26 @@ pub struct Config {
 }
 
 impl Config {
-    /// The host memory an attach takes: every sink's ring, span table and cells.
-    /// `None` when the sum does not fit.
-    pub fn bytes(&self) -> Option<u64> {
-        let ring = u64::from(self.ring_bytes)
+    fn ring_words(&self) -> Option<usize> {
+        (self.ring_bytes as usize)
             .div_ceil(8)
-            .checked_next_power_of_two()?;
-        let spans = match u64::from(self.open_spans) {
-            0 => 0,
-            n => n.checked_next_power_of_two()?,
-        };
-        let cells = u64::from(self.counters) + u64::from(self.histograms) * HISTOGRAM as u64;
-        let sink = ring
-            .checked_add(spans.checked_mul(2)?)?
-            .checked_add(cells)?;
-        sink.checked_mul(8)?
-            .checked_mul(u64::from(self.units) + u64::from(self.tied))
+            .checked_next_power_of_two()
+    }
+
+    fn span_slots(&self) -> Option<usize> {
+        match self.open_spans as usize {
+            0 => Some(0),
+            n => n.checked_next_power_of_two(),
+        }
+    }
+
+    /// One sink's words: its control words, ring, span table and cells.
+    fn sink_words(&self) -> Option<usize> {
+        CONTROL
+            .checked_add(self.ring_words()?)?
+            .checked_add(self.span_slots()?.checked_mul(2)?)?
+            .checked_add(self.counters as usize)?
+            .checked_add((self.histograms as usize).checked_mul(HISTOGRAM)?)
     }
 
     /// The six geometry words a sink region's header and the launcher's `Attach` carry
@@ -92,14 +109,30 @@ impl Config {
         .map(u64::from)
     }
 
-    /// A sink region's size: its header of geometry words, then every sink.
+    /// The geometry six words name, or none when one does not fit its field.
+    pub fn from_words(words: [u64; 6]) -> Option<Self> {
+        let [units, tied, ring_bytes, open_spans, counters, histograms] =
+            words.map(|w| u32::try_from(w).ok());
+        Some(Self {
+            units: units?,
+            tied: tied?,
+            ring_bytes: ring_bytes?,
+            open_spans: open_spans?,
+            counters: counters?,
+            histograms: histograms?,
+        })
+    }
+
+    /// A sink region's size: its header of geometry words, the process words, then
+    /// every sink. `None` when the sum does not fit.
     pub fn region_bytes(&self) -> Option<u64> {
-        self.bytes()?.checked_add(REGION_HEADER)
+        let sinks = (self.units as usize).checked_add(self.tied as usize)?;
+        let words = (REGION_HEADER as usize / 8)
+            .checked_add(PROCESS_WORDS)?
+            .checked_add(self.sink_words()?.checked_mul(sinks)?)?;
+        u64::try_from(words).ok()?.checked_mul(8)
     }
 }
-
-/// The bytes of a sink region's header: [`Config::words`] as little-endian words.
-pub const REGION_HEADER: u64 = 6 * 8;
 
 /// One drained record. A name keeps its [`FAILED`] bit.
 #[derive(Debug, Eq, PartialEq)]
@@ -138,59 +171,115 @@ pub struct Histogram {
     pub buckets: [u64; BUCKETS],
 }
 
-pub struct Sink {
-    ring: Box<[AtomicU64]>,
-    /// Words ever written and words ever drained.
-    head: AtomicU64,
-    tail: AtomicU64,
-    dropped: [AtomicU64; 2],
-    first_drop: AtomicU64,
-    last_drop: AtomicU64,
-    span_ids: Box<[AtomicU64]>,
-    span_starts: Box<[AtomicU64]>,
-    open_lost: AtomicU64,
-    counters: Box<[AtomicU64]>,
-    histograms: Box<[AtomicU64]>,
-    cell_lost: AtomicU64,
+/// One sink: views of its words in a region.
+#[derive(Clone, Copy)]
+pub struct Sink<'a> {
+    control: &'a [AtomicU64; CONTROL],
+    ring: &'a [AtomicU64],
+    span_ids: &'a [AtomicU64],
+    span_starts: &'a [AtomicU64],
+    counters: &'a [AtomicU64],
+    histograms: &'a [AtomicU64],
 }
 
-fn words(count: usize) -> Option<Box<[AtomicU64]>> {
-    let mut cells = Vec::new();
-    cells.try_reserve_exact(count).ok()?;
-    cells.resize_with(count, AtomicU64::default);
-    Some(cells.into_boxed_slice())
-}
+const HEAD: usize = 0;
+const TAIL: usize = 1;
+const DROPPED: usize = 2;
+const FIRST_DROP: usize = 4;
+const LAST_DROP: usize = 5;
+const OPEN_LOST: usize = 6;
+const CELL_LOST: usize = 7;
 
 fn bump(cell: &AtomicU64, by: u64) {
     cell.store(cell.load(RELAXED).wrapping_add(by), RELAXED);
 }
 
-impl Sink {
-    /// `None` when the host refuses the memory.
-    pub fn new(config: Config) -> Option<Self> {
-        let ring = (config.ring_bytes as usize)
-            .div_ceil(8)
-            .checked_next_power_of_two()?;
-        let spans = match config.open_spans as usize {
-            0 => 0,
-            n => n.checked_next_power_of_two()?,
-        };
+/// A sink region: its header, the process words, then the unit sinks by directory
+/// slot and the tied ones, each laid out as [`Config::sink_words`] says.
+#[derive(Clone, Copy)]
+pub struct Region<'a> {
+    words: &'a [AtomicU64],
+    config: Config,
+    ring: usize,
+    spans: usize,
+    sink: usize,
+}
+
+impl<'a> Region<'a> {
+    /// The region of `config` over `words`, the whole mapping from its header on.
+    /// `None` when `words` is not exactly that region's size. The header is not read.
+    pub fn new(words: &'a [AtomicU64], config: Config) -> Option<Self> {
+        let bytes = config.region_bytes()?;
+        (words.len() as u64)
+            .checked_mul(8)
+            .filter(|&b| b == bytes)?;
         Some(Self {
-            ring: words(ring)?,
-            head: AtomicU64::new(0),
-            tail: AtomicU64::new(0),
-            dropped: [AtomicU64::new(0), AtomicU64::new(0)],
-            first_drop: AtomicU64::new(0),
-            last_drop: AtomicU64::new(0),
-            span_ids: words(spans)?,
-            span_starts: words(spans)?,
-            open_lost: AtomicU64::new(0),
-            counters: words(config.counters as usize)?,
-            histograms: words((config.histograms as usize).checked_mul(HISTOGRAM)?)?,
-            cell_lost: AtomicU64::new(0),
+            words,
+            config,
+            ring: config.ring_words()?,
+            spans: config.span_slots()?,
+            sink: config.sink_words()?,
         })
     }
 
+    pub fn config(&self) -> Config {
+        self.config
+    }
+
+    fn process(&self, word: usize) -> &'a AtomicU64 {
+        &self.words[REGION_HEADER as usize / 8 + word]
+    }
+
+    /// The operations that found no sink.
+    pub fn unit_lost(&self) -> u64 {
+        self.process(0).load(RELAXED)
+    }
+
+    /// The sinks: the units by directory slot from 0, then the tied ones.
+    pub fn sinks(&self) -> usize {
+        self.config.units as usize + self.config.tied as usize
+    }
+
+    /// Sink `at` of [`Self::sinks`].
+    pub fn sink(&self, at: usize) -> Option<Sink<'a>> {
+        if at >= self.sinks() {
+            return None;
+        }
+        let from = REGION_HEADER as usize / 8 + PROCESS_WORDS + at * self.sink;
+        let words = &self.words[from..from + self.sink];
+        let (control, rest) = words.split_at(CONTROL);
+        let (ring, rest) = rest.split_at(self.ring);
+        let (span_ids, rest) = rest.split_at(self.spans);
+        let (span_starts, rest) = rest.split_at(self.spans);
+        let (counters, histograms) = rest.split_at(self.config.counters as usize);
+        Some(Sink {
+            control: control.try_into().expect("CONTROL words"),
+            ring,
+            span_ids,
+            span_starts,
+            counters,
+            histograms,
+        })
+    }
+
+    /// The sink of the unit in directory slot `slot`.
+    pub fn unit(&self, slot: u32) -> Option<Sink<'a>> {
+        (slot < self.config.units)
+            .then(|| self.sink(slot as usize))
+            .flatten()
+    }
+
+    /// Hand out the next tied sink, or none when every one is taken.
+    fn next_tied(&self) -> Option<u32> {
+        let tied = u64::from(self.config.tied);
+        self.process(1)
+            .fetch_update(RELAXED, RELAXED, |next| (next < tied).then_some(next + 1))
+            .ok()
+            .map(|at| at as u32)
+    }
+}
+
+impl Sink<'_> {
     /// Append one record, or count it dropped.
     pub fn emit(&self, name: u32, body: &[u8], stamp: u64) {
         self.append(EVENT, name, stamp, None, body);
@@ -209,7 +298,7 @@ impl Sink {
                 self.span_ids[at].store(span, RELAXED);
                 self.span_starts[at].store(stamp, RELAXED);
             }
-            None => bump(&self.open_lost, 1),
+            None => bump(&self.control[OPEN_LOST], 1),
         }
     }
 
@@ -233,7 +322,7 @@ impl Sink {
                     };
                     bump(&cells[bucket], 1);
                 }
-                None => bump(&self.cell_lost, 1),
+                None => bump(&self.control[CELL_LOST], 1),
             }
         }
         self.append(SPAN, name, stamp, Some(start), body);
@@ -243,7 +332,7 @@ impl Sink {
     pub fn add(&self, cell: u32, n: u64) {
         match self.counters.get(cell as usize) {
             Some(counter) => bump(counter, n),
-            None => bump(&self.cell_lost, 1),
+            None => bump(&self.control[CELL_LOST], 1),
         }
     }
 
@@ -262,20 +351,23 @@ impl Sink {
         let failed = usize::from(name & FAILED != 0);
         let size = self.ring.len() as u64;
         let limit = if failed == 1 { size } else { size - size / 8 };
-        let lost = [self.dropped[0].load(RELAXED), self.dropped[1].load(RELAXED)];
+        let lost = [
+            self.control[DROPPED + 0].load(RELAXED),
+            self.control[DROPPED + 1].load(RELAXED),
+        ];
         let pending = lost != [0, 0];
         let prefix = u64::from(start.is_some()) * 8;
         let need = HEADER
             + (prefix + body.len() as u64).div_ceil(8)
             + if pending { LOSS_WORDS } else { 0 };
-        let head = self.head.load(RELAXED);
-        let used = head - self.tail.load(Ordering::Acquire);
+        let head = self.control[HEAD].load(RELAXED);
+        let used = head - self.control[TAIL].load(Ordering::Acquire);
         if body.len() > MAX_BODY || used + need > limit {
             if !pending {
-                self.first_drop.store(stamp, RELAXED);
+                self.control[FIRST_DROP].store(stamp, RELAXED);
             }
-            self.last_drop.store(stamp, RELAXED);
-            self.dropped[failed].store(lost[failed] + 1, RELAXED);
+            self.control[LAST_DROP].store(stamp, RELAXED);
+            self.control[DROPPED + failed].store(lost[failed] + 1, RELAXED);
             return;
         }
         let mut at = head;
@@ -288,10 +380,10 @@ impl Sink {
             put(stamp);
             put(lost[0]);
             put(lost[1]);
-            put(self.first_drop.load(RELAXED));
-            put(self.last_drop.load(RELAXED));
-            self.dropped[0].store(0, RELAXED);
-            self.dropped[1].store(0, RELAXED);
+            put(self.control[FIRST_DROP].load(RELAXED));
+            put(self.control[LAST_DROP].load(RELAXED));
+            self.control[DROPPED + 0].store(0, RELAXED);
+            self.control[DROPPED + 1].store(0, RELAXED);
         }
         let flags = u64::from(start == Some(None)) * START_LOST;
         put(kind | flags << 8 | (prefix + body.len() as u64) << 16 | u64::from(name) << 32);
@@ -304,7 +396,7 @@ impl Sink {
             word[..chunk.len()].copy_from_slice(chunk);
             put(u64::from_le_bytes(word));
         }
-        self.head.store(at, Ordering::Release);
+        self.control[HEAD].store(at, Ordering::Release);
     }
 
     fn word(&self, at: u64) -> u64 {
@@ -314,8 +406,8 @@ impl Sink {
     /// Hand every record written so far to `each`, oldest first, and free its
     /// ring space.
     pub fn drain(&self, mut each: impl FnMut(Record<'_>)) {
-        let head = self.head.load(Ordering::Acquire);
-        let mut at = self.tail.load(RELAXED);
+        let head = self.control[HEAD].load(Ordering::Acquire);
+        let mut at = self.control[TAIL].load(RELAXED);
         let mut bytes = [0; MAX_BODY + 8];
         while at != head {
             let header = self.word(at);
@@ -343,7 +435,7 @@ impl Sink {
                     last: word(3),
                 }),
             });
-            self.tail.store(at, Ordering::Release);
+            self.control[TAIL].store(at, Ordering::Release);
         }
     }
 
@@ -351,8 +443,8 @@ impl Sink {
     /// little-endian order, free their ring space, and return the bytes
     /// written. A record that does not fit whole stays in the ring.
     pub fn drain_into(&self, out: &mut [u8]) -> usize {
-        let head = self.head.load(Ordering::Acquire);
-        let mut at = self.tail.load(RELAXED);
+        let head = self.control[HEAD].load(Ordering::Acquire);
+        let mut at = self.control[TAIL].load(RELAXED);
         let mut wrote = 0;
         while at != head {
             let len = u64::from((self.word(at) >> 16) as u16);
@@ -365,7 +457,7 @@ impl Sink {
             }
             wrote += into.len();
             at += words;
-            self.tail.store(at, Ordering::Release);
+            self.control[TAIL].store(at, Ordering::Release);
         }
         wrote
     }
@@ -378,9 +470,9 @@ impl Sink {
         let stats = [
             self.open_lost(),
             self.cell_lost(),
-            self.dropped[0].load(RELAXED),
-            self.dropped[1].load(RELAXED),
-            (self.head.load(RELAXED) - self.tail.load(RELAXED)) * 8,
+            self.control[DROPPED + 0].load(RELAXED),
+            self.control[DROPPED + 1].load(RELAXED),
+            (self.control[HEAD].load(RELAXED) - self.control[TAIL].load(RELAXED)) * 8,
             self.ring.len() as u64 * 8,
             self.counters.len() as u64,
             (self.histograms.len() / HISTOGRAM) as u64,
@@ -399,9 +491,12 @@ impl Sink {
     /// The drops no `Loss` record reports yet. Exact once the writer is quiet.
     pub fn unreported(&self) -> Loss {
         Loss {
-            dropped: [self.dropped[0].load(RELAXED), self.dropped[1].load(RELAXED)],
-            first: self.first_drop.load(RELAXED),
-            last: self.last_drop.load(RELAXED),
+            dropped: [
+                self.control[DROPPED + 0].load(RELAXED),
+                self.control[DROPPED + 1].load(RELAXED),
+            ],
+            first: self.control[FIRST_DROP].load(RELAXED),
+            last: self.control[LAST_DROP].load(RELAXED),
         }
     }
 
@@ -425,47 +520,116 @@ impl Sink {
 
     /// Spans whose start found no table slot.
     pub fn open_lost(&self) -> u64 {
-        self.open_lost.load(RELAXED)
+        self.control[OPEN_LOST].load(RELAXED)
     }
 
     /// Updates aimed past the counter or histogram bound.
     pub fn cell_lost(&self) -> u64 {
-        self.cell_lost.load(RELAXED)
+        self.control[CELL_LOST].load(RELAXED)
     }
 }
 
-/// Every sink of the process.
-pub struct Sinks {
-    units: Box<[Sink]>,
-    tied: Box<[Sink]>,
-    next_tied: AtomicU32,
-    unit_lost: AtomicU64,
+/// A mapped sink region, unmapped when dropped.
+pub struct Mapping {
+    base: *mut AtomicU64,
+    len: usize,
+    config: Config,
 }
 
-impl Sinks {
-    /// Unit sinks by directory slot. A slot's sink outlives its incarnations.
-    pub fn units(&self) -> &[Sink] {
-        &self.units
+// SAFETY: the mapping is shared memory of atomics; every access is atomic.
+unsafe impl Send for Mapping {}
+// SAFETY: as above.
+unsafe impl Sync for Mapping {}
+
+fn refused(detail: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("the telemetry sink region is refused: {detail}"),
+    )
+}
+
+impl Mapping {
+    /// Map the region `fd` holds. Its geometry is `config` when given, else its
+    /// header's, and the object must be a shared memory object of exactly that
+    /// region's size (sealed against resizing on Linux).
+    pub fn open(fd: BorrowedFd<'_>, config: Option<Config>) -> io::Result<Self> {
+        let raw = fd.as_raw_fd();
+        // SAFETY: a stat record is plain data, valid when zeroed.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: fstat writes one stat record.
+        if unsafe { libc::fstat(raw, &mut stat) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Err(refused("not a shared memory object"));
+        }
+        if !crate::host::sys::shared_memory_fixed(raw) {
+            return Err(refused("not sealed against resizing"));
+        }
+        let size = u64::try_from(stat.st_size).map_err(|_| refused("a negative size"))?;
+        let len = usize::try_from(size).map_err(|_| refused("too large"))?;
+        if size < REGION_HEADER {
+            return Err(refused("smaller than its header"));
+        }
+        // SAFETY: a fresh shared mapping of the whole object, owned by the result.
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                raw,
+                0,
+            )
+        };
+        if base == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
+        let mut mapping = Self {
+            base: base.cast(),
+            len,
+            config: Config::from_words([0; 6]).expect("zero fits"),
+        };
+        let config = match config {
+            Some(config) => config,
+            None => {
+                let header = std::array::from_fn(|i| mapping.words()[i].load(RELAXED));
+                Config::from_words(header).ok_or_else(|| refused("a header out of range"))?
+            }
+        };
+        let bytes = config
+            .region_bytes()
+            .ok_or_else(|| refused("a size past the address space"))?;
+        if size != crate::host::sys::shared_memory_size(bytes) {
+            return Err(refused("not the size its geometry states"));
+        }
+        mapping.config = config;
+        Ok(mapping)
     }
 
-    pub fn tied(&self) -> &[Sink] {
-        &self.tied
+    fn words(&self) -> &[AtomicU64] {
+        // SAFETY: the mapping holds `len` bytes of page-aligned shared memory until drop.
+        unsafe { std::slice::from_raw_parts(self.base, self.len / 8) }
     }
 
-    /// Operations whose execution had no sink.
-    pub fn unit_lost(&self) -> u64 {
-        self.unit_lost.load(RELAXED)
+    pub fn region(&self) -> Region<'_> {
+        let bytes = self.config.region_bytes().expect("checked at open") as usize;
+        Region::new(&self.words()[..bytes / 8], self.config).expect("checked at open")
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub enum AttachError {
-    /// The process already has its sinks.
-    Attached,
-    Memory,
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping is this value's and no view outlives it.
+        unsafe { libc::munmap(self.base.cast(), self.len) };
+    }
 }
 
-static SINKS: OnceLock<Sinks> = OnceLock::new();
+/// The process's region, mapped for the process by [`bootstrap`]: its first word and
+/// geometry. A null base is a process with no sink.
+static BASE: AtomicPtr<AtomicU64> = AtomicPtr::new(std::ptr::null_mut());
+static WORDS: AtomicUsize = AtomicUsize::new(0);
+static GEOMETRY: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 
 thread_local! {
     /// This thread's tied sink: unassigned, an index, or `NO_SINK`.
@@ -474,48 +638,78 @@ thread_local! {
 const UNASSIGNED: u32 = u32::MAX;
 const NO_SINK: u32 = u32::MAX - 1;
 
-/// Allocate every sink and start recording. The sinks last for the process.
-pub fn attach(config: Config) -> Result<&'static Sinks, AttachError> {
-    let sinks = |count: u32| {
-        let mut sinks = Vec::new();
-        sinks.try_reserve_exact(count as usize).ok()?;
-        for _ in 0..count {
-            sinks.push(Sink::new(config)?);
-        }
-        Some(sinks.into_boxed_slice())
-    };
-    let all = (|| {
-        Some(Sinks {
-            units: sinks(config.units)?,
-            tied: sinks(config.tied)?,
-            next_tied: AtomicU32::new(0),
-            unit_lost: AtomicU64::new(0),
-        })
-    })()
-    .ok_or(AttachError::Memory)?;
-    SINKS.set(all).map_err(|_| AttachError::Attached)?;
-    Ok(SINKS.get().expect("the sinks were just set"))
+fn region() -> Option<Region<'static>> {
+    let base = BASE.load(Ordering::Acquire);
+    if base.is_null() {
+        return None;
+    }
+    let config = Config::from_words(GEOMETRY.each_ref().map(|w| u64::from(w.load(RELAXED))))?;
+    // SAFETY: `bootstrap` mapped these words for the rest of the process.
+    let words = unsafe { std::slice::from_raw_parts(base, WORDS.load(RELAXED)) };
+    Region::new(words, config)
 }
 
-fn sink() -> Option<&'static Sink> {
-    let sinks = SINKS.get()?;
+/// Map the region the launcher gave this process, named in
+/// [`hirsel_core_ids::launch::TELEMETRY_SINK_ENV`] as `PPID:FD`, and remove the
+/// variable. Without the variable the process has no sink. A variable that does not
+/// name the parent and a sink descriptor, or a descriptor that is not a region of the
+/// size its header states, is an error that ends the start.
+///
+/// # Safety
+/// No other thread exists.
+pub unsafe fn bootstrap() -> io::Result<()> {
+    use hirsel_core_ids::launch::{
+        INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD,
+    };
+    let Some(value) = std::env::var_os(TELEMETRY_SINK_ENV) else {
+        return Ok(());
+    };
+    // SAFETY: the environment is read before any other thread starts.
+    unsafe { std::env::remove_var(TELEMETRY_SINK_ENV) };
+    // SAFETY: getppid has no failure.
+    let parent = unsafe { libc::getppid() };
+    let fd = value
+        .to_str()
+        .and_then(|value| value.split_once(':'))
+        .filter(|(pid, _)| pid.parse::<i32>().ok() == Some(parent))
+        .and_then(|(_, fd)| fd.parse::<i32>().ok())
+        .filter(|fd| [TELEMETRY_SINK_FD, INGRESS_TELEMETRY_SINK_FD].contains(fd))
+        .ok_or_else(|| refused("HIRSEL_TELEMETRY_SINK does not name the parent's descriptor"))?;
+    // SAFETY: F_GETFD only reads the descriptor's flags.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(refused("its descriptor is not open"));
+    }
+    // SAFETY: the launcher transferred this descriptor to the process alone.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mapping = Mapping::open(std::os::fd::AsFd::as_fd(&fd), None)?;
+    let region = mapping.region();
+    for (word, value) in GEOMETRY.iter().zip(region.config.words()) {
+        word.store(value as u32, RELAXED);
+    }
+    WORDS.store(region.words.len(), RELAXED);
+    BASE.store(region.words.as_ptr().cast_mut(), Ordering::Release);
+    // The process keeps the mapping and lets the descriptor go.
+    std::mem::forget(mapping);
+    Ok(())
+}
+
+fn sink() -> Option<Sink<'static>> {
+    let region = region()?;
     let key = unit::current_key();
     let sink = if key == unit::UnitKey::NONE {
         let mut at = TIED.get();
         if at == UNASSIGNED {
-            let free = |next: u32| ((next as usize) < sinks.tied.len()).then_some(next + 1);
-            at = sinks
-                .next_tied
-                .fetch_update(RELAXED, RELAXED, free)
-                .unwrap_or(NO_SINK);
+            at = region.next_tied().unwrap_or(NO_SINK);
             TIED.set(at);
         }
-        sinks.tied.get(at as usize)
+        (at < region.config.tied)
+            .then(|| region.sink(region.config.units as usize + at as usize))
+            .flatten()
     } else {
-        sinks.units.get(key.slot() as usize)
+        region.unit(key.slot())
     };
     if sink.is_none() {
-        sinks.unit_lost.fetch_add(1, RELAXED);
+        region.process(0).fetch_add(1, RELAXED);
     }
     sink
 }
@@ -574,38 +768,8 @@ pub extern "C" fn hirsel_core_telemetry_add(cell: u32, n: u64) {
 }
 
 /// The reader's sink `at`: the unit sinks by directory slot, then the tied ones.
-fn source(at: u64) -> Option<&'static Sink> {
-    let sinks = SINKS.get()?;
-    let at = usize::try_from(at).ok()?;
-    match at.checked_sub(sinks.units.len()) {
-        None => sinks.units.get(at),
-        Some(at) => sinks.tied.get(at),
-    }
-}
-
-/// Allocate the process's sinks: 0 done, 1 already attached, 2 refused memory.
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_telemetry_attach(
-    units: u32,
-    tied: u32,
-    ring_bytes: u32,
-    open_spans: u32,
-    counters: u32,
-    histograms: u32,
-) -> u64 {
-    let config = Config {
-        units,
-        tied,
-        ring_bytes,
-        open_spans,
-        counters,
-        histograms,
-    };
-    match attach(config) {
-        Ok(_) => 0,
-        Err(AttachError::Attached) => 1,
-        Err(AttachError::Memory) => 2,
-    }
+fn source(at: u64) -> Option<Sink<'static>> {
+    region()?.sink(usize::try_from(at).ok()?)
 }
 
 /// Drain sink `at` into `data` ([`Sink::drain_into`]). No sink drains nothing.
@@ -632,11 +796,11 @@ pub extern "C" fn hirsel_core_telemetry_cell(at: u64, cell: u64) -> u64 {
         if cell == 3 {
             return now();
         }
-        let Some(sinks) = SINKS.get() else { return 0 };
+        let Some(region) = region() else { return 0 };
         return match cell {
-            0 => sinks.units.len() as u64,
-            1 => sinks.tied.len() as u64,
-            2 => sinks.unit_lost(),
+            0 => u64::from(region.config.units),
+            1 => u64::from(region.config.tied),
+            2 => region.unit_lost(),
             _ => 0,
         };
     }

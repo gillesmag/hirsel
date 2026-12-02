@@ -509,15 +509,10 @@ toolchain's Telemetry Unit, the `telemetry` package the toolchain ships; any oth
 that declares one is refused (PROG-3), and so is a test (PROG-4). No run started from a
 person's configuration holds it.
 
-The rest of this section is the read side as built. It reads only the sinks of the
-Unit's own process. The ruled end state replaces it: the launcher makes each process's
-sinks as shared memory and transfers them to one Telemetry Unit per host, and `attach` is
-deleted ([launch](launch.md#the-telemetry-unit)).
-
-A process has no sink until the Telemetry Unit attaches. `attach` gives every unit of the
-process, and every tied thread, a sink with the stated bounds, and returns 0. It returns
-1 when the process already has sinks and 2 when the host refuses their memory; either
-way nothing changed. A sink is numbered: the units from 0, then the tied threads.
+A process's sinks are its sink region, which the launcher makes and the runtime maps
+before any guest code runs; no program makes or attaches a sink
+([launch](launch.md#the-telemetry-unit)). A process started without a region has no sink.
+A sink is numbered: the units from 0, then the tied threads.
 
 `drain` moves whole records out of one sink, oldest first, into the bytes of `into`, and
 frees their ring space. A record is its two header words and then its body, each word
@@ -534,8 +529,6 @@ the present reading of the clock every record's stamp comes from, so a reader ca
 a stamp in wall time.
 
 ```hirsel signatures core/telemetry
-pub fn attach(s: TelemetrySource, units: u32, tied: u32, ring_bytes: u32, open_spans: u32,
-    counters: u32, histograms: u32) -> u64 noalloc
 pub fn drain[B: plain](s: TelemetrySource, sink: u64, mut into: B) -> u64 noalloc
 pub fn cell(s: TelemetrySource, sink: u64, at: u64) -> u64 noalloc
 ```
