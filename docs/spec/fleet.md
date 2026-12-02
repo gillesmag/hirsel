@@ -1115,6 +1115,17 @@ credentials and endpoint access, clock and randomness. The helper owns the
 The stream root must be disjoint from the Place prefixes (STORE-SPEC §12.11.1).
 `Standalone` seats use the ordinary Bucket journal and receive no slot.
 
+The operator supplies `host.journal.op_ms` (a positive operation deadline in
+milliseconds) and `host.journal.lanes` (the object client's requested lane count
+and bytes per lane) at helper start. Both are required for a streamed Fleet host.
+The helper uses these lanes and deadline for its service client and passes the
+same deadline to `store.stream_service_bytes(plan, op_ms)` and the service's
+`store.object_authority`. Its service authority uses the level name `"bucket"`.
+Before any seat opens, the host funds the client and the service reservation and
+Store validates the plan, including `hold_ms / 4 >= op_ms`. Missing settings,
+an invalid plan or insufficient room refuse startup. A serving child's deadline
+still applies to its own Bucket client.
+
 For each streamed serving launch, the catalog host names the child's identity
 (group, incarnation, generation and role) and the Place's exact enrolled prefix.
 The helper takes one ordinary `store.journal_slot` for that launch. The child receives
@@ -1136,18 +1147,41 @@ its connection and frees the ordinary slot. A batch that the Place head still na
 remains pinned. The helper drains `journal_janitor_asks` at the stream's idle poll
 and presents the ask's prefix, StoreId and observed head pair to the catalog host on
 their private control connection. A lease timer alone cannot authorize an open.
-The host resolves the exact prefix against its enrolled coordinates and assignment.
-It admits cleanup only after confirming that the group has no live or starting child
-and that `platform.janitor_attempt` returns the row's attempt for that pair. It
-serializes the janitor open with starts of that group until the helper finishes or
-ends. The host's answer on that connection names the group, the ask and the
-attempt. A child slot has no operation to request cleanup. After a catalog restart
-the host reconciles the launcher's child inventory and any outstanding helper
-operation before admitting either. Other groups can still start.
+The host derives the prefix from the enrolled bucket and the signed assignment's
+Place number. It requires exact equality with the ask's prefix and checks the ask's
+StoreId against the group's recorded StoreId. It admits cleanup only after confirming
+that the group has no live or starting child and that `platform.janitor_attempt`
+returns the row's attempt for that pair. The host serializes the janitor open
+with starts of that group until the helper finishes or ends. Its answer on that
+connection binds the group incarnation and Place
+to this ask and attempt for one close. A child slot has no operation to request
+cleanup. After a catalog restart the host reconciles the launcher's child inventory
+and any outstanding helper operation before admitting either. Other groups can
+still start.
 
-The helper calls `store.janitor_close` on its **reserved** slot with the Place's Bucket
-authority, the same opening settings as its serving launch, and the admitted attempt.
-The open charges the host's Place budget. Store rechecks the cause, expects the ask's
+**The janitor opening.** The helper builds a fresh object client at that Place
+prefix from the enrolled endpoint, region and bucket, its launcher-granted endpoint
+`Net` and the host's configured credential (including refresh for a `Cred`).
+It uses `host.journal.lanes`, `host.journal.op_ms` and no object cache. For the
+Place authority it uses the single objects@1 level name in the head's `AUTHORITY`
+frame. Store makes that name available with either kind of janitor ask from the
+same head read that supplied the StoreId and pair. It checks the objects@1
+declaration, bucket and prefix before using the name. This preserves a group's
+chosen durability level across helper restarts and leaves its cache directory in
+the serving child.
+
+The helper calls `store.janitor_close` with that authority, the admitted attempt
+and a Bucket writer opening. Its kind uses the same host lanes as the client.
+`host.journal.janitor_share` is the required Store opening share in bytes for a
+streamed Fleet host. The host charges each close to its Place budget, including
+the object-client lanes under Store's ordinary Bucket accounting. The reserved
+slot and pin are already charged to the service. The opening uses
+`store.default_settings()` with `create = Some(false)`. Leaving the genesis
+limits and stream quota unset adopts the Store's recorded values. Activation and
+release binding are unset for a close, which runs no release and installs none.
+An unfunded open leaves the pin for a later poll.
+
+Store rechecks the cause, uses its **reserved** slot, expects the ask's
 StoreId and claims with `Continue(expect = observed pair, attempt = row attempt)`.
 A cause already gone gives `JanitorCleaned` with zero writes. A moved head gives
 `Superseded` with zero writes, and another Store at the prefix gives `Foreign`.
@@ -1159,7 +1193,15 @@ cause lasts.
 If the helper dies, its connections close. Outstanding tickets follow Store's
 undecided-outcome rules. The catalog host restarts the helper on the same stream ID
 and root. Store elects a new incarnation and rebuilds pins from the durable index and
-batches before advancing collection (§12.11.7–8). A new launch needs a fresh slot.
+batches before advancing collection (§12.11.7–8). A batch after the last index
+can identify a pinned Store without its prefix. For such a pin the helper requests
+the prefix by StoreId from the catalog host, which derives it from the recorded
+StoreId and assignment. An unresolved pin stays pinned. Once the old incarnation
+is fenced, a straggler whose head still names that incarnation of the same stream
+is eligible under §12.11.8. Its claim follows the no-hold rule of §12.11.7. A
+different live stream remains that stream's responsibility. The new helper polls
+the head again and obtains fresh catalog admission before opening. A new launch
+needs a fresh slot.
 
 A journal per child would lose cross-Place batching. Putting it under the Place prefix
 also violates Store's disjoint-root rule. A bucket claim fences a head write but
@@ -1167,9 +1209,11 @@ cannot attest that a shared batch is safe to retire. Placing the service in the 
 launcher would give the launcher Store's batching, recovery and collection duties.
 
 **Fleet law.** With room for one ordinary pin and the reserved janitor pin, start a
-seated child through the launcher, record its `PlaceOpened`, and acknowledge a write.
-Force-end the child before close. Observe its batch still pinned and another ordinary
-admission refused for pins.
+seated child through the launcher with a non-default durability level, its own
+operation deadline and a directory-backed cache. Record its `PlaceOpened` and
+acknowledge a write. Force-end the child and restart the helper before its first
+cross-index write or janitor close. Observe the rebuilt pin and another ordinary
+admission refused for pins. The restarted helper has only its host grants.
 Let the helper carry out the ask. Observe the pin clear, a new ordinary admission
 succeed, and the restarted group serve the acknowledged value after own-claim recovery.
 

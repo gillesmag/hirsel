@@ -3855,6 +3855,14 @@ polls, settle requests and terminal outcomes back to the child. The helper owns 
 ordinary slot's data, doorbell and report clients and rings the local doorbell. The
 wire carries Store records and frame bytes. Process-local clients stay in the helper.
 
+On each helper start the catalog host supplies the enrolled bucket coordinates,
+stream plan, `host.journal.op_ms`, `host.journal.lanes` and
+`host.journal.janitor_share`. The launcher grants the configured host bucket
+credential and endpoint access as it does for a seat. A child attachment carries
+neither a Store opening nor an object cache descriptor. The helper reconstructs
+the [janitor opening](fleet.md#the-seats-journal-slot) from its host inputs, the
+Place head and fresh catalog admission.
+
 The launcher creates fresh unnamed socket pairs. Using the receiver- and
 transfer-number checks of "Ingress rights", it passes the helper ends on a private
 descriptor-transfer channel with the catalog-authorized child identity and Place
@@ -3880,6 +3888,14 @@ and apply Store's chunk, queue and acknowledgement rules (§12.11.12 of STORE-SP
 Transfer buffers are bounded per admitted slot and charged at admission. A stalled
 child can block only its own frames. Loss of either stream ends that slot. Socket
 writes and EOF never acknowledge a Store ticket or release a durable pin.
+
+The private catalog control connection also handles prefix lookup for a rebuilt
+pin and admission for a janitor ask. A lookup returns only the assigned Place
+prefix. An admission reply applies once, to the outstanding ask on that connection
+for the named group incarnation, Place, prefix, StoreId and observed head pair.
+It carries the row's matching `Continue` attempt. Losing the connection discards
+unused replies. The catalog reconciles any close already in progress before it
+admits a competing start.
 
 The transport adapts Goose's separation of framed process traffic from its worker
 queue. PostgreSQL's single-reader, single-writer shared-memory queue would require
