@@ -14,9 +14,23 @@ impl Code<'_> {
         writeln!(self.out, "if (!fits({ptr},{bytes})) {{ invocation.status=2; return; }} __builtin_memcpy({}.u8, (void*)(uintptr_t){ptr}, {bytes});", self.register(result)).unwrap();
     }
 
-    pub(super) fn vector_store(&mut self, to: AddressId, vector: ValueId, bytes: &str) {
+    pub(super) fn vector_store(&mut self, to: AddressId, vector: ValueId) {
+        let shape = self.packet(vector);
+        let bytes = shape.size();
         let ptr = self.registers.address(to);
         let src = self.register(vector);
+        writeln!(
+            self.out,
+            "if (!fits({ptr}, {bytes})) {{ invocation.status = 2; return; }}\n\
+             __builtin_memcpy((void *)(uintptr_t){ptr}, {src}.u8, {bytes});"
+        )
+        .unwrap();
+    }
+
+    pub(super) fn put_lanes(&mut self, to: AddressId, vector: ValueId, count: ValueId) {
+        let ptr = self.registers.address(to);
+        let src = self.register(vector);
+        let bytes = self.register(count);
         writeln!(
             self.out,
             "if ({bytes} && !copy_bytes({ptr}, (addr)(uintptr_t){src}.u8, {bytes})) return;"

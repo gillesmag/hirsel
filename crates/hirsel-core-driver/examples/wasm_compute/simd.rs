@@ -2,6 +2,7 @@
 use super::{
     CheckRequest, ComputeKit, ComputeProfile, DefPath, Driver, Error, Meter, PROFILE, Path, Raw,
 };
+use hirsel_core_ir::{text, wf};
 use std::{collections::BTreeSet, fmt::Write, fs};
 
 #[path = "../../../hirsel-core-program-tests/src/float_simd/replay/corpus.rs"]
@@ -157,6 +158,40 @@ fn floats(libraries: &Path, kit: &ComputeKit, words: &str) -> Result<usize> {
     Ok(calls)
 }
 
+fn native_offsets(kit: &ComputeKit) -> Result<()> {
+    // The native layout puts b at 0, v at 8, and a at 40. Read bytes laid
+    // out by hand so a matching shift in both wasm32 stores and reads fails.
+    let source = r#"core v1
+type t0 = own "Holder" { a: u8, v: v8xf32, b: u64 }
+static d0 = align 8 hex 88776655443322110000803f00000040000000800000c07f000080bf000080ff0000807fdb0f49c05a00000000000000
+sig g0 = () -> (u32, u32)
+inst n0 = fixture@1/simd/native_offsets [] []
+fn f0 = n0 g0 {
+ addr a0 = v0 : t0
+ addr a1 = a0 field 1 : v8xf32
+b0():
+ v0: ptr = static d0
+ address a0
+ address a1
+ v1: v8xf32 = read a1
+ v2: f32 = simd_extract v1, 0
+ v3: f32 = simd_extract v1, 7
+ v4: u32 = reinterpret v2
+ v5: u32 = reinterpret v3
+ return v4, v5
+}
+"#;
+    let module = text::parse(source).map_err(|e| format!("{e:?}"))?;
+    wf::module(&module).map_err(|e| format!("{e:?}"))?;
+    let roots = [module.identity(module.functions[0].instance)];
+    let bytes = hirsel_core_driver::compute::link_module(&module, &roots, kit, PROFILE)?;
+    let mut raw = Raw::new(&bytes)?;
+    assert_eq!(raw.invoke(0, &[], 0, 0)?, (0, 0x3f800000));
+    assert_eq!(raw.word(1)?, 0xc0490fdb);
+    println!("simd native offsets: first and last f32 lanes matched the native record");
+    Ok(())
+}
+
 pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<()> {
     let libraries = checkout.join("core");
     let fixtures = libraries.join("front/fixtures");
@@ -167,7 +202,7 @@ pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<()> {
         "base64",
         &["rfc4648", "vector_blocks_match_rfc4648"],
     )?;
-    for name in ["simd-operations", "simd-differential"] {
+    for name in ["simd-stored", "simd-operations", "simd-differential"] {
         let calls = integers(
             &libraries,
             kit,
@@ -175,6 +210,7 @@ pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<()> {
         )?;
         println!("{name}: {calls} Wasmtime calls agreed with the corpus");
     }
+    native_offsets(kit)?;
     let calls = floats(
         &libraries,
         kit,

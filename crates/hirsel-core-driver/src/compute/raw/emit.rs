@@ -79,8 +79,7 @@ impl Code<'_> {
 
     fn place(&self, ty: PlaceTy) -> Result<(u64, u64)> {
         Ok(match ty {
-            // Guest activation bases and strides are 16-byte aligned at both packet widths.
-            PlaceTy::Value(Ty::Vector(shape)) => (shape.size(), 16),
+            PlaceTy::Value(Ty::Vector(shape)) => (shape.size(), shape.lane().size()),
             PlaceTy::Value(t) => (size(t)?, size(t)?),
             PlaceTy::Declared(t) => match self.module.types[t.index()].repr {
                 Repr::Region | Repr::Resource => (4, 4),
@@ -338,11 +337,6 @@ pub(super) fn program(
     boundary: Boundary<'_>,
     revisions: &Revisions,
 ) -> Result<String> {
-    if module.has_stored_vectors() {
-        return Err(io::Error::other(
-            "unsupported: stored vectors are not yet implemented in wasm32",
-        ));
-    }
     let recipes = PHYSICAL
         .recipes(&module.types)
         .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;

@@ -94,7 +94,7 @@ impl Code<'_> {
                 self.simd_shuffle(result, left, right, lanes);
             }
             Inst::PutLanes { to, vector, count } => {
-                self.vector_store(to, vector, &self.register(count));
+                self.put_lanes(to, vector, count);
             }
             Inst::Read {
                 result, address, ..
@@ -102,9 +102,9 @@ impl Code<'_> {
                 self.vector_load(result, &self.registers.address(address), shape.size());
             }
             Inst::Store { address, value }
-                if let Ty::Vector(shape) = self.body.values[value.index()] =>
+                if matches!(self.body.values[value.index()], Ty::Vector(_)) =>
             {
-                self.vector_store(address, value, &shape.size().to_string());
+                self.vector_store(address, value);
             }
             Inst::Read {
                 result, address, ..
