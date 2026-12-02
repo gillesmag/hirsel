@@ -42,14 +42,26 @@ pub fn event_payload[K, R, P](entry: EventEntry[K, R, P], payload: Bytes) -> Res
     Ok(take decoded)
 }
 
-fn event_gap(mut c: Client, visit: EventVisitor) {
-    let subs = replace(mut c.subs, map.new())
-    c.handles = map.new()
-    for (id, sub) in subs {
-        if sub.event && sub.value != None {
-            (visit)(c, Gap(id, c.version))
+fn reset_subs(mut c: Client, visit: EventVisitor) -> Result[(), CallError] waits {
+    let ids = subscription_ids(c)
+    let mut gaps: List[u32] = list.new()
+    for id in ids {
+        let had_image = option.unwrap(map.update(mut c.subs, id, scoped fn(mut sub: Sub) -> bool {
+            let ready = sub.value != None
+            sub.value = None
+            sub.rows = map.new()
+            sub.changed_at = 0u64
+            ready
+        }))
+        if had_image {
+            list.push(mut gaps, id)
         }
     }
+    c.handles = map.new()
+    for id in gaps {
+        (visit)(c, Gap(id, c.version))
+    }
+    resubscribe(mut c, ids)
 }
 
 fn stage_events(c: Client, groups: List[runner.Group]) -> Result[List[EventOccurrence], CallError] {

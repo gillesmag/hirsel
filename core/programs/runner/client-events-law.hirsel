@@ -431,6 +431,32 @@ fn changed_peer(take seed: ChangedPeer) waits {
     }
     event_client_send(mut outgoing, mut output, seed.clock,
         Ended(over, Refused(Budget(runner.Room(requested: 1048600u64, available: 1048576u64)))))
+    let Subscribe(third, 0u32, _, None, _, _) = result.unwrap(
+        wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected the third live query")
+    }
+    let mut before: List[runner.Group] = list.new()
+    list.push(mut before, Complete(third, b"\x03", changed_rows(b"old", b"three")))
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Batch(3u64, Holder, 0u64, take before, list.new(), list.new()))
+    result.unwrap(channel.receive(seed.go))
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Reset(5u64, Reader, 0u64, list.new(), list.new()))
+    let mut repair: List[runner.Group] = list.new()
+    let mut previous = third
+    for argument in [1u8, 2u8, 4u8] {
+        let Subscribe(id, 0u32, raw, None, None, None) = result.unwrap(
+            wire_client.receive(mut incoming, mut outgoing, mut output, seed.clock, Never)) else {
+            fail("expected a fresh Subscribe")
+        }
+        if raw != [argument] || id <= previous {
+            fail("Reset changed the subscription order, argument or instance")
+        }
+        previous = id
+        list.push(mut repair, Complete(id, [argument], changed_rows(b"new", [argument])))
+    }
+    event_client_send(mut outgoing, mut output, seed.clock,
+        Batch(6u64, Reader, 0u64, take repair, list.new(), list.new()))
 }
 
 // A wait on A sleeps through a Batch that changes only B and returns A's rows from the next one.
@@ -463,6 +489,39 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
         Error(SubscriptionEnded(Refused(Budget(room)))) if room.requested == 1048600u64 &&
             room.available == 1048576u64 => (),
         _ => fail("a view over the session ledger did not end with its Budget refusal"),
+    }
+    let third = result.unwrap(subscribe(mut connected, query, 4u8, 2000u64))
+    let handles: List[Subscription[u8]] = [clone(a), clone(b), clone(third)]
+    let (observed, gaps): (Sender[u32], Receiver[u32]) = channel.new(3u64)
+    let visit: EventVisitor = fn(applied: Client, notice: EventNotice) {
+        let Gap(id, 3u64) = view notice else {
+            fail("expected a Gap at the pre-Reset version")
+        }
+        for handle in handles {
+            if let Ok(None) = current(applied, handle, 0u64) {} else {
+                fail("Reset must hide every image before the first Gap")
+            }
+        }
+        result.unwrap(channel.try_send(observed, id))
+    }
+    result.unwrap(channel.send(go, ()))
+    let _ = result.unwrap(wait_visiting(mut connected, tasks,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64), visit))
+    for handle in handles {
+        if let Ok(None) = current(connected, handle, 0u64) {} else {
+            fail("Reset lost the query handle or retained its old image")
+        }
+        if result.unwrap(channel.try_receive(gaps)) != handle.id {
+            fail("Reset failed to visit an established query in logical order")
+        }
+    }
+    let _ = result.unwrap(changed(mut connected, a, 5u64, 2000u64))
+    for (handle, value) in [(a, 1u8), (b, 2u8), (third, 4u8)] {
+        let image = option.unwrap(result.unwrap(current(connected, handle, 6u64)))
+        if image.version != 6u64 || image.value != value || list.len(image.rows) != 1u64 ||
+            image.rows[0u64].key != b"new" || image.rows[0u64].value != Some([value]) {
+            fail("the original handle did not repair from empty")
+        }
     }
     close(take connected)
     result.unwrap(task.join(take peer))

@@ -659,13 +659,26 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     c.window = cell.get(conn.window)
     c.next_local = 0u64
     c.conn = Some(take conn)
-    let Some(live) = view c.conn else {
-        return Error(Closed)
+    let ids = subscription_ids(c)
+    resubscribe(mut c, ids)?
+    if moved {
+        return Error(CallerChanged)
     }
+    Ok(())
+}
+
+fn subscription_ids(c: Client) -> List[u32] {
     let mut ids: List[u32] = list.with_capacity(map.len(c.subs))
     for (id, _) in c.subs {
         list.push(mut ids, id)
     }
+    list.sort(mut ids, fn(a: u32, b: u32) -> Order {
+        order.compare(a, b)
+    })
+    take ids
+}
+
+fn resubscribe(mut c: Client, ids: List[u32]) -> Result[(), CallError] waits {
     for id in ids {
         let wire_id = c.next_sub
         c.next_sub += 1u32
@@ -675,12 +688,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
             Subscribe(wire_id, sub.slot, clone(sub.argument), None, None, None)
         }))
         map.insert(mut c.handles, wire_id, id)
-        if let Error(_) = channel.send(live.to, Send(take frame)) {
-            return Error(Closed)
-        }
-    }
-    if moved {
-        return Error(CallerChanged)
+        write(mut c, take frame)?
     }
     Ok(())
 }
@@ -706,7 +714,7 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
         },
         Reset(version, _, _, take done, take local) => {
             remember(mut c, version)
-            event_gap(mut c, visit)
+            reset_subs(mut c, visit)?
             c.version = version
             return Ok(awaited_reply(mut c, want, take done, take local))
         },
@@ -1121,8 +1129,14 @@ fn tend(mut c: Client, visit: EventVisitor) waits {
 fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Result[(),
     CallError] waits {
     let Some(take flight) = replace(mut c.head, None) else {
-        let _ = step(mut c, take frame, Nothing, visit)?
-        return Ok(())
+        return match step(mut c, take frame, Nothing, visit) {
+            Error(Closed) => {
+                disconnect(mut c, visit)
+                Ok(())
+            },
+            Error(take why) => Error(take why),
+            Ok(_) => Ok(()),
+        }
     }
     let f = take flight
     let heard: Result[Option[runner.Outcome], CallError] = match f.phase {
