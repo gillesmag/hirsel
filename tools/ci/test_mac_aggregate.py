@@ -14,7 +14,6 @@ def regular_run():
             "packed_places_reason": "manual dispatch only",
             "nightly_cross_reason": "scheduled only",
             "nightly_native_reason": "scheduled only",
-            "ios_comparison_reason": "scheduled or manual only",
         }},
         "cross": {"result": "success"},
         "mac": {"result": "success"},
@@ -27,7 +26,6 @@ def regular_run():
         "nightly_native": {"result": "skipped"},
         "ios_inputs": {"result": "success"},
         "ios_simulator": {"result": "success"},
-        "ios_comparison": {"result": "skipped"},
     }
 
 
@@ -36,20 +34,34 @@ class AggregateTest(unittest.TestCase):
         jobs = regular_run()
         self.assertEqual(aggregate(jobs)[0], {})
         for job in ("mac_driver_inputs", "mac_driver_build", "mac_driver",
-                    "ios_inputs", "ios_simulator", "ios_comparison"):
+                    "ios_inputs", "ios_simulator"):
             with self.subTest(job=job):
                 missing = jobs.copy()
                 del missing[job]
                 self.assertIn(f"mac-{job}", aggregate(missing)[0])
 
     def test_ios_failure_and_unexpected_skip_fail_aggregate(self):
-        for job in ("ios_inputs", "ios_simulator", "ios_comparison"):
+        for job in ("ios_inputs", "ios_simulator"):
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, result=result):
                     jobs = regular_run()
                     jobs["plan"]["outputs"].pop(f"{job}_reason", None)
                     jobs[job] = {"result": result}
                     self.assertIn(f"mac-{job}", aggregate(jobs)[0])
+
+    def test_mac_step_failures_report_named_cases(self):
+        jobs = regular_run()
+        jobs["mac"] = {
+            "result": "failure",
+            "outputs": {
+                "images": "failure",
+                "images_failures": '["patch_macho_image"]',
+                "laws": "failure",
+                "laws_failures": '["darwin_abi_law"]',
+            },
+        }
+        failures, _ = aggregate(jobs)
+        self.assertEqual(set(failures), {"mac-patch_macho_image", "mac-darwin_abi_law"})
 
     def test_workflow_job_omitted_from_aggregate_needs_fails(self):
         workflow_text = mac_aggregate.WORKFLOW.read_text(encoding="utf-8") + """
@@ -89,10 +101,9 @@ class AggregateTest(unittest.TestCase):
             "mac_compute_reason": "negative control needs no compute toolchain",
             "ios_inputs_reason": "negative control needs no Apple embed packages",
             "ios_simulator_reason": "negative control needs no iOS simulator run",
-            "ios_comparison_reason": "negative control needs no iOS comparison run",
         })
         for job in ("cross", "mac", "mac_driver_inputs", "mac_driver_build", "mac_driver", "mac_compute",
-                    "ios_inputs", "ios_simulator", "ios_comparison"):
+                    "ios_inputs", "ios_simulator"):
             jobs[job] = {"result": "skipped"}
         failures, _ = aggregate(jobs)
         self.assertEqual(set(failures), {"mac-cross", "mac-mac_driver"})

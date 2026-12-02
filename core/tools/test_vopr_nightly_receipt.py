@@ -238,6 +238,178 @@ class NightlyReceipt(unittest.TestCase):
             self.assertEqual(failure["code_revision"], {})
             self.assertIsNone(failure["canary_red"])
 
+    def test_runner_events_witness_replays_both_tapes_and_catches_damaged_repeat(self):
+        witness_tool = Path(__file__).with_name("vopr_second_witness.py")
+        law_source = Path(__file__).resolve().parents[2] / "core/programs/runner/runner-event-publication-law.hirsel"
+        original = law_source.read_text()
+        hook_write = "stdout.write_bytes(out, encoded_u64(int.widen(timed_row)))"
+        hook_line = original[:original.index(hook_write)].count("\n") + 1
+        fake_compiler_body = f'''#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+mode = args[0]
+if mode == "run":
+    tape = Path(args[args.index("--record") + 1])
+    damage = os.environ.get("FAKE_DAMAGE_TAPE")
+    tape.write_bytes(b"damaged" if tape.name == damage else b"clean")
+    sys.stdout.buffer.write((651).to_bytes(8, "little") + b"runner-transcript")
+    sys.exit(0)
+if mode == "tape" and args[1] == "replay":
+    assert "--backend" in args and args[args.index("--backend") + 1] == "llvm"
+    tape = Path(args[args.index("--tape") + 1])
+    inputs = json.loads(Path(args[args.index("--inputs") + 1]).read_text())
+    candidate = next(
+        Path(entry["file"])
+        for pkg in inputs["packages"]
+        for entry in pkg["sources"]
+        if Path(entry["file"]).name == "runner-event-publication-law.hirsel"
+    )
+    if "--diagnose" in args:
+        text = candidate.read_text()
+        if "WITNESS_PAYLOAD: u8 = 66u8" in text or "WITNESS_TIMEOUT: CloseCause = PeerLost" in text:
+            sys.stderr.write("replay: Diverged(Arg) at runner-event-publication-law.hirsel:{hook_line}:1\\n")
+            sys.exit(1)
+        sys.exit(0)
+    if tape.read_bytes() != b"clean":
+        sys.stderr.write("replay: Diverged(Outcome) at runner-event-publication-law.hirsel:{hook_line}:1\\n")
+        sys.exit(1)
+    sys.exit(0)
+sys.exit(2)
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compiler = root / "fake-hirsel"
+            compiler.write_text(fake_compiler_body)
+            compiler.chmod(0o755)
+            runtime = root / "libfake.a"
+            runtime.write_bytes(b"")
+
+            clean_receipt = root / "clean.jsonl"
+            clean_run = subprocess.run([
+                sys.executable, witness_tool, compiler, runtime, root / "work-clean",
+                clean_receipt, "--runner-events",
+            ], capture_output=True, text=True)
+            self.assertEqual(clean_run.returncode, 0, clean_run.stderr)
+            clean_row = json.loads(clean_receipt.read_text())
+            self.assertEqual(clean_row["status"], "clean")
+            self.assertEqual(
+                {name: row["status"] for name, row in clean_row["replays"].items()},
+                {"events.tape": "clean", "repeat.tape": "clean"},
+            )
+            self.assertEqual(clean_row["payload"]["status"], "different")
+            self.assertEqual(clean_row["close_reason"]["status"], "different")
+
+            # Negative control: stdout matches and events.tape replays cleanly,
+            # while only repeat.tape is damaged after recording.
+            damaged_receipt = root / "damaged.jsonl"
+            damaged_run = subprocess.run([
+                sys.executable, witness_tool, compiler, runtime, root / "work-damaged",
+                damaged_receipt, "--runner-events",
+            ], capture_output=True, text=True, env={**subprocess.os.environ, "FAKE_DAMAGE_TAPE": "repeat.tape"})
+            self.assertEqual(damaged_run.returncode, 1)
+            damaged_row = json.loads(damaged_receipt.read_text())
+            self.assertEqual(damaged_row["status"], "failed")
+            self.assertEqual(damaged_row["replays"]["events.tape"]["status"], "clean")
+            self.assertEqual(damaged_row["replays"]["repeat.tape"]["status"], "different")
+
+    def test_nightly_receipt_ingests_runner_events_witness_and_gates_full_runs(self):
+        from vopr_nightly_negative import CONTROL_NAMES
+        from vopr_nightly_receipt import finish
+
+        def prepare_night(root, name, *, focused=False, second=None, runner_events=None):
+            run = root / name
+            run.mkdir()
+            if focused:
+                (run / "focused").touch()
+            (run / "inventory").write_text(f"{CANARY}\n")
+            manifest = run / "manifest.json"
+            manifest.write_text(json.dumps([
+                {"build": "commit", "law": CANARY, "executable": str(binary), "recording": str(binary)}
+            ]))
+            with gzip.open(run / "batch.jsonl.gz", "wt") as stream:
+                for seed, status in ((2, 0), (3, 1)):
+                    print(json.dumps({
+                        "build": "commit", "law": CANARY, "seed": seed, "status": status,
+                        "stdout": "", "stderr": "error: ()\n" if status else "",
+                        "tape_replay": {"status": 0},
+                    }), file=stream)
+            if not focused:
+                (run / "negative.jsonl").write_text("".join(
+                    json.dumps({"oracle": oracle, "rejected": True, "exit_status": 1}) + "\n"
+                    for oracle in CONTROL_NAMES
+                ))
+            if second is not None:
+                (run / "second-witness.jsonl").write_text(json.dumps(second) + "\n")
+            if runner_events is not None:
+                (run / "runner-events-witness.jsonl").write_text(json.dumps(runner_events) + "\n")
+            return run, manifest
+
+        clean_runner_events = {
+            "status": "clean",
+            "replays": {
+                "events.tape": {"status": "clean", "exit": 0, "verdicts": []},
+                "repeat.tape": {"status": "clean", "exit": 0, "verdicts": []},
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "revision.c"
+            source.write_text("const unsigned char hirsel_code_revision[32] = {7};\nint main(void) { return 0; }\n")
+            binary = root / "law"
+            subprocess.run(["cc", "-o", binary, source], check=True)
+
+            # Full run with both clean witnesses passes.
+            run, manifest = prepare_night(root, "full-clean", second={"status": "clean"},
+                                          runner_events=clean_runner_events)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
+
+            # Full run with inconclusive second_witness and clean runner_events_witness passes.
+            run, manifest = prepare_night(root, "full-inconclusive", second={"status": "inconclusive"},
+                                          runner_events=clean_runner_events)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
+
+            # Full run with damaged repeat.tape in runner_events_witness fails even if shell status is 0.
+            bad_runner_events = {
+                "status": "failed",
+                "replays": {
+                    "events.tape": {"status": "clean", "exit": 0, "verdicts": []},
+                    "repeat.tape": {"status": "different", "exit": 1, "verdicts": []},
+                },
+            }
+            run, manifest = prepare_night(root, "full-bad-runner-events", second={"status": "clean"},
+                                          runner_events=bad_runner_events)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
+
+            # Full run missing runner-events-witness.jsonl at finished phase fails even if shell status is 0.
+            run, manifest = prepare_night(root, "full-missing-runner-events", second={"status": "clean"},
+                                          runner_events=None)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
+
+            # Full run with failed second_witness fails even if shell status is 0.
+            run, manifest = prepare_night(root, "full-bad-second", second={"status": "failed"},
+                                          runner_events=clean_runner_events)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 1)
+
+            # Focused run explicitly represents omitted witnesses and passes.
+            run, manifest = prepare_night(root, "focused-omitted", focused=True)
+            self.assertEqual(finish(run, manifest, "commit", "finished", 0), 0)
+
+            receipts = {
+                row["night"]: row
+                for row in map(json.loads, (root / "receipts.ndjson").read_text().splitlines())
+            }
+            self.assertEqual(receipts["full-clean"]["runner_events_witness"]["status"], "clean")
+            self.assertEqual(receipts["full-bad-runner-events"]["status"], 1)
+            self.assertEqual(receipts["full-bad-runner-events"]["runner_events_witness"]["replays"]["repeat.tape"]["status"], "different")
+            self.assertEqual(receipts["full-missing-runner-events"]["status"], 1)
+            self.assertIsNone(receipts["full-missing-runner-events"]["runner_events_witness"])
+            self.assertEqual(receipts["full-bad-second"]["status"], 1)
+            self.assertEqual(receipts["focused-omitted"]["second_witness"], {"status": "omitted", "reason": "focused"})
+            self.assertEqual(receipts["focused-omitted"]["runner_events_witness"], {"status": "omitted", "reason": "focused"})
+            self.assertEqual(receipts["focused-omitted"]["status"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

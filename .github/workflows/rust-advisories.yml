@@ -13,6 +13,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust
-        run: rustup toolchain install 1.99.0 --profile minimal
+        run: rustup toolchain install --no-self-update
       - name: Report RustSec findings
         run: python3 tools/buck2/supply_chain.py

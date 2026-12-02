@@ -4,4 +4,12 @@ No workflow, nightly script or tool creates or comments on GitHub issues; failur
 
 Linux CI and Mac CI do not run on pushes to `main`. Both run on pull requests and manual dispatch; Linux CI runs every six hours at minute 0, and Mac CI runs every six hours at minute 30 plus its nightly 03:30Z cron. Scheduled and manual runs do not cancel a scheduled run. A lane's own build and lint are the landing gate; do not wait for a push CI run.
 
-Nightly runs at 01:40Z and on manual dispatch, on main only. It builds and qualifies a rolling `nightly` tag without profiles and holds no key or catalog credential; the signing host checks its artifacts with `tools/toolchain-dist/sign-release nightly --run <id>`.
+Nightly (`nightly.yml`) runs at 01:40Z and on manual dispatch, on `main` only. It builds and qualifies a rolling `nightly` tag without profiles and holds no key or catalog credential; the signing host checks its artifacts with `tools/toolchain-dist/sign-release nightly --run <id>`.
+
+Additional scheduled workflows on `main` (each also supports `workflow_dispatch`):
+
+- `core-twins.yml`: daily at 04:00Z (and on `core/**` pull requests).
+- `tree-sitter.yml`: daily at 04:05Z (and on grammar, spec, or README SVG pull requests).
+- `darwin-antirot.yml`: daily at 04:15Z.
+- `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
+- `rust-advisories.yml`: weekly on Mondays at 05:17Z.

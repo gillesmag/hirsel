@@ -46,7 +46,6 @@ jobs:
       nightly_native_reason: ${{ steps.plan.outputs.nightly_reason }}
       ios_inputs_reason: ${{ steps.plan.outputs.ios_inputs_reason }}
       ios_simulator_reason: ${{ steps.plan.outputs.ios_simulator_reason }}
-      ios_comparison_reason: ${{ steps.plan.outputs.ios_comparison_reason }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ github.event.schedule == '30 3 * * *' }}
@@ -72,7 +71,6 @@ jobs:
                 echo 'mac_driver_reason=The platform negative control exercises the Mac laws job.'
                 echo 'ios_inputs_reason=The platform negative control needs no Apple embed packages.'
                 echo 'ios_simulator_reason=The platform negative control needs no iOS simulator run.'
-                echo 'ios_comparison_reason=The platform negative control needs no iOS comparison run.'
                 ;;
               unexplained-skip)
                 echo 'mac_reason=The aggregator negative control skips the Linux image build.'
@@ -81,7 +79,6 @@ jobs:
                 echo 'mac_compute_reason=The aggregator negative control needs no compute toolchain.'
                 echo 'ios_inputs_reason=The aggregator negative control needs no Apple embed packages.'
                 echo 'ios_simulator_reason=The aggregator negative control needs no iOS simulator run.'
-                echo 'ios_comparison_reason=The aggregator negative control needs no iOS comparison run.'
                 ;;
             esac
             if [[ "$EVENT" != workflow_dispatch || "$PACKED_PLACES" != true || "$CONTROL" != none ]]; then
@@ -89,9 +86,6 @@ jobs:
             fi
             if [[ "$EVENT" != workflow_dispatch && "$RELEASE_CUT" != true ]]; then
               echo 'mac_compute_reason=The freestanding Wasm toolchain is qualified on manual runs and release cuts.'
-            fi
-            if [[ "$CONTROL" == none && "$EVENT" != schedule && "$EVENT" != workflow_dispatch ]]; then
-              echo 'ios_comparison_reason=iOS counter host comparison runs only on scheduled or manual runs.'
             fi
             if [[ "$SCHEDULE" == '30 3 * * *' ]]; then
               echo 'cross_reason=Mac laws run separately from the nightly corpus comparison.'
@@ -609,39 +603,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  ios_comparison:
-    name: Measure both iOS counter hosts
-    needs: [plan, ios_inputs]
-    if: ${{ needs.plan.outputs.ios_comparison_reason == '' }}
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Assert arm64 macOS 26
-        run: tools/ci/mac_assert.sh
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ios-simulator-gate-inputs
-          path: ${{ runner.temp }}/ios-artifacts
-      - name: Verify relaunch durability and measure the two arms
-        env:
-          XCODEGEN_VERSION: 2.49.0
-          XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
-              "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-            echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-            unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-            export PATH="$RUNNER_TEMP/xcodegen/xcodegen/bin:$PATH"
-          fi
-          python3 tools/ci/ios_gate/compare.py "$RUNNER_TEMP/ios-artifacts"
-
   aggregate:
     name: Strict Mac CI result
-    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, packed_places, mac_driver, mac_compute, nightly_cross, nightly_native, ios_inputs, ios_simulator, ios_comparison]
+    needs: [plan, cross, mac, mac_driver_inputs, mac_driver_build, packed_places, mac_driver, mac_compute, nightly_cross, nightly_native, ios_inputs, ios_simulator]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2

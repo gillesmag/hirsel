@@ -6,6 +6,9 @@ on:
       - core/**
       - docs/spec/**
       - docs/PRIMER.md
+      - docs/assets/readme-hero-*.svg
+      - README.md
+      - tools/render_code_svg.py
       - .github/workflows/tree-sitter.yml
   schedule:
     - cron: '5 4 * * *'
@@ -57,7 +60,7 @@ jobs:
             --hash=sha256:fe43c158555da46723b28b52e058ad444195afd1db3ca7720c59a254544e9c20
           REQ
           python3 -m pip install --require-hashes --no-deps -r "$RUNNER_TEMP/tree-sitter/requirements.txt"
-          rustup toolchain install 1.99.0 --profile minimal
+          rustup toolchain install --no-self-update
       - name: Check the generated parser
         run: |
           tree-sitter generate
@@ -69,10 +72,13 @@ jobs:
         run: ./check-corpus --parser "$RUNNER_TEMP/tree-sitter/hirsel.so"
       - name: Check editor queries
         run: ts_query_ls check -f queries/ data/queries/ --config "{\"parser_install_directories\":[\"$RUNNER_TEMP/tree-sitter\"]}"
+      - name: Check README hero SVGs
+        working-directory: .
+        run: python3 tools/render_code_svg.py --check
       - name: Test the scanner and newline rules
         run: tree-sitter test
       - name: Test the Rust binding
-        run: cargo +1.99.0 test --locked -j4
+        run: cargo test --locked -j4
       - name: Build the Node binding
         run: |
           npm ci

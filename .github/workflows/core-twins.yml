@@ -21,18 +21,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust
-        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --target x86_64-unknown-linux-gnu
+        run: rustup toolchain install --no-self-update
       - name: Check independent derivations
         run: python3 core/tools/reference.py
       - name: Build and compare dev
         run: |
-          cargo +1.99.0 build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
+          cargo build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
           python3 core/tools/verify.py --target-dir "${{ runner.temp }}/core-twins"
       - name: Check exact JSON reservation
-        run: cargo +1.99.0 test --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins" tests::sized_blob_does_not_grow_during_publication -- --exact
+        run: cargo test --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins" tests::sized_blob_does_not_grow_during_publication -- --exact
       - name: Build and compare release
         run: |
-          cargo +1.99.0 build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --release --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
+          cargo build --manifest-path core/twins/Cargo.toml --locked --offline --workspace --all-targets --release --target x86_64-unknown-linux-gnu --target-dir "${{ runner.temp }}/core-twins"
           python3 core/tools/verify.py --target-dir "${{ runner.temp }}/core-twins" --profile release
       - name: Check format
-        run: cargo +1.99.0 fmt --manifest-path core/twins/Cargo.toml --all --check
+        run: cargo fmt --manifest-path core/twins/Cargo.toml --all --check

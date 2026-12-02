@@ -99,6 +99,7 @@ def runner_events(compiler, runtime, work):
     command = [compiler, "run", *inputs, "--backend", "cranelift", "--grant", "Stdout",
                "--grant", "Tasks"]
     tape = work / "events.tape"
+    repeat_tape = work / "repeat.tape"
 
     def record(path):
         run = subprocess.run([*command, "--record", path], cwd=work, capture_output=True)
@@ -109,10 +110,15 @@ def runner_events(compiler, runtime, work):
         return run.stdout
 
     transcript = record(tape)
-    if record(work / "repeat.tape") != transcript:
+    if record(repeat_tape) != transcript:
         raise ValueError("fixed-seed Runner transcripts differ")
-    result = replay(compiler, None, inputs, tape, work)
-    if result["status"] != "clean":
+    replays = {
+        recording.name: replay(compiler, None, inputs, recording, work)
+        for recording in (tape, repeat_tape)
+    }
+    result = dict(replays[tape.name])
+    result["replays"] = replays
+    if any(outcome["status"] != "clean" for outcome in replays.values()):
         result["status"] = "failed"
         return result
     result["transcript_bytes"] = len(transcript)

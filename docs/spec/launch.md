@@ -1672,6 +1672,9 @@ socket names, protocol, listening state and bound addresses before passing the s
 ingress. Startup exercises managed child creation in the delegated cgroup under the
 service account's security profile. A failed probe identifies the operation that failed.
 Systemd completes startup after the catalog and the local Fleet controller answer.
+Run [`bare_box_up.py`](../../tools/tests/bare_box_up.py) as root on a fresh Linux systemd VM
+with an installed `hirsel` binary as its argument to verify occupied-port refusal, socket
+activation, single-node startup, repeated install, and service restart recovery.
 
 The launcher reads optional overrides from `/etc/hirsel/host.hcfg` (type `host_v1.Host`).
 The [launch settings](../launch-settings.md) specify bounds including `host.max_places`

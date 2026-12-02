@@ -20,6 +20,7 @@ NOT_COVERED = (
     "laws, fault classes, and schedules outside this run's recorded evidence",
 )
 PROBE_DIVISOR = 20_000
+WITNESS_PHASES = ("second-witness", "sweep", "sweep-failed", "sweep-deferred", "sweep-not-run", "finished")
 STORE_CRASH_PROBES = {
     "crash before the rename": "power-cut-before-rename",
     "crash after the rename": "power-cut-after-rename",
@@ -200,6 +201,14 @@ def summarize(run, manifest, commit):
             }
         except (OSError, ValueError) as error:
             errors.append(f"{ace_path.name}: {error}")
+    focused = (run / "focused").exists()
+    second_witness = next(read_evidence(run / "second-witness.jsonl", errors), None)
+    runner_events_witness = next(read_evidence(run / "runner-events-witness.jsonl", errors), None)
+    if focused:
+        if second_witness is None:
+            second_witness = {"status": "omitted", "reason": "focused"}
+        if runner_events_witness is None:
+            runner_events_witness = {"status": "omitted", "reason": "focused"}
     return {
         "laws_prepared": sorted(prepared),
         "laws_unprepared": unprepared,
@@ -221,9 +230,22 @@ def summarize(run, manifest, commit):
         ],
         "cross_build_reopen": cross_build,
         "ace_enumeration": ace,
-        "second_witness": next(read_evidence(run / "second-witness.jsonl", errors), None),
+        "second_witness": second_witness,
+        "runner_events_witness": runner_events_witness,
         "evidence_errors": errors,
     }
+
+
+def _runner_events_clean(witness):
+    if not isinstance(witness, dict) or witness.get("status") != "clean":
+        return False
+    replays = witness.get("replays")
+    if replays is not None:
+        if not isinstance(replays, dict) or not replays:
+            return False
+        if not all(isinstance(row, dict) and row.get("status") == "clean" for row in replays.values()):
+            return False
+    return True
 
 
 def append_once(path, receipt):
@@ -270,6 +292,19 @@ def finish(run, manifest, commit, phase, status, scratch=None):
         status = status or 1
     if evidence.get("ace_enumeration") and evidence["ace_enumeration"].get("failed", 0) > 0:
         status = status or 1
+    if not focused:
+        second_witness = evidence.get("second_witness")
+        runner_events_witness = evidence.get("runner_events_witness")
+        if second_witness is None:
+            if phase in WITNESS_PHASES:
+                status = status or 1
+        elif not isinstance(second_witness, dict) or second_witness.get("status") not in ("clean", "inconclusive"):
+            status = status or 1
+        if runner_events_witness is None:
+            if phase in WITNESS_PHASES:
+                status = status or 1
+        elif not _runner_events_clean(runner_events_witness):
+            status = status or 1
     receipt = {
         "night": run.name,
         "commit": commit,

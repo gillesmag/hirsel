@@ -1,6 +1,9 @@
 # Containment program generator (internal)
 
-**Status: design only. Nothing here is built yet.** This document covers
+**Status: implemented.** The generator, campaign driver, shrinker, and gap checker are landed
+(`core/tools/containment_gen.py`, `core/tools/containment_fuzz.py`, `core/tools/containment_shrink.py`,
+`core/tools/containment_gaps.py`) and wired into the nightly correctness runner
+(`tools/perf_board/check_jobs.py` / `tools/perf-check-worker`). This document covers
 implementation and test tooling. It is not part of the language specification. It describes a
 seeded generator of well-typed Hirsel programs that use `bound steps`, `bound bytes` and
 `isolate`, the oracles that judge each generated program, and the nightly campaign that runs
