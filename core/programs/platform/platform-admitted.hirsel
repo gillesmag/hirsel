@@ -155,7 +155,7 @@ fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_
         return
     }
     match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
-        summary.grants, fetch_ns, assemble_ns) {
+        summary.grants, Some(fetch_ns), Some(assemble_ns)) {
         Ok(more) => {
             for q in more {
                 list.push(mut out, clone(q))

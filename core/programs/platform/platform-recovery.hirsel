@@ -415,6 +415,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                     }
                     if let Some(new) = picked {
                         select_release(mut tx, call_env.6, mut g, d, call_env.4, new, installed)?
+                        select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
                         g.recovery = None
                     } else {
                         retain_release(mut g, d.assembly)
@@ -462,6 +463,7 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
                             })
                         }
                         select_release(mut tx, call_env.6, mut g, d, call_env.4, new, installed)?
+                        select_upgrade(mut tx, call_env.6, call_env.1, mut g, d.request, new)?
                         g.recovery = Some(Adopted(d.attempt, call_env.4, clone(g.assembly)))
                         st(store.put(mut tx, call_env.6 .groups, call_env.1, g))?
                         Ok(true)
@@ -662,9 +664,11 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
                 return
             }
         }
-        list.push(mut out, Command(clone(c), HostStoreAccepted))
-        if is_current {
-            list.push(mut out, SelectServing(clone(c), gen))
+        if is_current || is_none(active_upgrade(h, name)) {
+            list.push(mut out, Command(clone(c), HostStoreAccepted))
+            if is_current {
+                list.push(mut out, SelectServing(clone(c), gen))
+            }
         }
     }
     if backup_placed(mut h, name, c.group.incarnation, gen, reply) {
@@ -788,6 +792,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     }
     sync_edge_routes(mut h, true, mut out)
     h.collecting = Unfenced
+    h.upgrades = map.new()
     while list.len(h.publishes) != 0u64 {
         publish_finish(mut h, 0u64, place_unavailable(), mut out)
     }
@@ -915,6 +920,7 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         }
     }
     resume_cuts(mut h, held, mut out)
+    interrupt_unstarted_upgrades(mut h)
     for name in dirty_names(h) {
         let Ok(Some(g)) = group_row(h, name) else {
             continue

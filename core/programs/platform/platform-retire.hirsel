@@ -47,10 +47,11 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
             return
         },
     }
-    let row = RequestRow(begin: take canonical, group: group_of(subject.name, subject.generation),
-        input: take input, attempt: launcher.Attempt(hi: 0, lo: 0), deadline_ms: 0, status: Held(
-        take facts), approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
-        entries: None, approved_entries: None, fates: None, shown: list.new(), gate: None)
+    let row = RequestRow(principal: OperatorPrincipal, begin: take canonical, group: group_of(
+        subject.name, subject.generation), input: take input, attempt: launcher.Attempt(hi: 0,
+        lo: 0), deadline_ms: 0, status: Held(take facts), approved: launcher.no_grants(),
+        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
+        fates: None, shown: list.new(), gate: None)
     let written = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(row)), fn(
@@ -97,8 +98,8 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
         })
     }
     let sent: Result[(), Refused] = match decided(mut h, take marked) {
-        Ok(0u64) => match remove_turn(mut h, subject.name, disposition, held, fn(mut tx, env) -> Result[(),
-            store.Error] {
+        Ok(0u64) => match remove_turn(mut h, subject.name, disposition, held, fn(mut tx, env) ->
+            Result[(), store.Error] {
             store.put(mut tx, env.0 .requests, env.1, env.2)
         }) {
             Ok(take requests) => {
@@ -163,8 +164,7 @@ type Deletion: send {
 // deletion leaves the entry for the next start, and deleting again is harmless.
 fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
     let reader = result.unwrap(store.reader(h.db, 0u64))
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded,
-        Unbounded))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded, Unbounded))?
     let mut out: List[Deletion] = list.new()
     while let Some((name, dir)) = st(store.next(reader, mut rows))? {
         list.push(mut out, Deletion(name: string.from(name), store: string.from(dir)))
@@ -194,8 +194,8 @@ fn ask_deletions(h: Host, mut out: List[launcher.Request]) waits {
 fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     let done = {
         let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(t), string.from(name)), fn(mut tx, env) ->
-            Result[(), Refused] {
+        store.run(mut h.db, None, (store.copy_env(t), string.from(name)), fn(mut tx, env) -> Result[
+            (), Refused] {
             let _ = st(store.delete(mut tx, env.0 .deleting, env.1))?
             Ok(())
         })

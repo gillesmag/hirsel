@@ -1,0 +1,391 @@
+pub type RequestPrincipal: codec + send = OperatorPrincipal | Hub(ClassId, Bytes)
+
+type UpgradeStart: send = MoveCurrent | MoveJoin(Bytes) | MoveBegin(Bytes, launcher.Group)
+
+type UpgradeStop: send = MoveGone | MoveUnpublished | MoveBusy | MoveDenied | MoveStore
+
+fn upgrade_fates(raw: Bytes) -> Option[places.Fates] {
+    if list.len(raw) < 9u64 {
+        return None
+    }
+    let all: Option[places.HeldFate] = match raw[0u64] {
+        0u8 => None,
+        1u8 => Some(Release),
+        2u8 => Some(Cancel),
+        _ => return None,
+    }
+    let mut at = PlaceCursor(at: 1u64, ok: true)
+    let count = place_word(raw, mut at)
+    if count > (list.len(raw) - at.at) / 9u64 {
+        return None
+    }
+    let mut entries: List[places.EntryFate] = list.with_capacity(count)
+    for _ in 0u64 .. count {
+        let path = place_field(raw, mut at)
+        if !at.ok || at.at >= list.len(raw) {
+            return None
+        }
+        let fate: places.HeldFate = match raw[at.at] {
+            1u8 => Release,
+            2u8 => Cancel,
+            _ => return None,
+        }
+        at.at += 1u64
+        list.push(mut entries, places.EntryFate(path: take path, fate: fate))
+    }
+    let f = places.Fates(all: all, entries: take entries)
+    if at.at != list.len(raw) || !runner.fate.well_formed(f) {
+        return None
+    }
+    Some(take f)
+}
+
+fn upgrade_id(group: launcher.Group, recipe: Bytes) -> Bytes {
+    let subject: (String, launcher.Group, Bytes) = ("hirsel.host.places.upgrade.v1", clone(group),
+        clone(recipe))
+    let identity = plan_bytes(subject)
+    clone(list.slice(digest_of(identity), 0u64, 16u64))
+}
+
+fn upgrade_target(row: RequestRow) -> Option[(ClassId, Bytes)] {
+    match (view row.principal, view row.input) {
+        (Hub(class, _), PublicationInput(recipe)) => Some((clone(class), clone(recipe))),
+        _ => None,
+    }
+}
+
+fn upgrade_check(tx: store.Tx, t: Tables, row: RequestRow) -> Result[(), Refused] {
+    let Hub(class, previous) = view row.principal else {
+        return Ok(())
+    }
+    let PublicationInput(recipe) = view row.input else {
+        return Error(Denied("the upgrade has no target template"))
+    }
+    if let Some(line) = st(store.fetch(tx, t.classes, class))? {
+        if let OpenTemplate(allowed) = view line.template {
+            if is_none(line.ending) && !is_none(held_template(line, previous)) {
+                if let Some(i) = held_template(line, recipe) {
+                    if template_allowed(line.published[i], line.grants, allowed.package_roots) {
+                        return Ok(())
+                    }
+                }
+            }
+        }
+    }
+    Error(Denied("the class no longer approves both templates"))
+}
+
+// Preparing can be denied on its clearing transaction. A cleared cutover still needs
+// the two templates for its install and recovery, so narrowing waits for its outcome.
+fn check_narrowing_cutovers(tx: store.Tx, t: Tables, class: ClassId, dropped: List[HeldTemplate]) ->
+    Result[(), Refused] {
+    if list.len(dropped) == 0u64 {
+        return Ok(())
+    }
+    let mut recipes: Map[Bytes, ()] = map.new()
+    for template in dropped {
+        map.insert(mut recipes, clone(template.recipe), ())
+    }
+    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")),
+        Unbounded) ?=> |e| Store(take e)
+    while let Some((key, _)) = st(store.next_in(tx, mut children))? {
+        if key.hub != class.hub || key.param != class.param {
+            break
+        }
+        let Some(deploy) = st(store.fetch(tx, t.deploys, key.place))? else {
+            continue
+        }
+        match deploy.outcome {
+            Pending => (),
+            Undecided(_) => (),
+            _ => continue,
+        }
+        let Some(request) = st(store.fetch(tx, t.requests, deploy.request))? else {
+            continue
+        }
+        if let Hub(_, previous) = view request.principal {
+            if let PublicationInput(target) = view request.input {
+                if map.contains(recipes, previous) || map.contains(recipes, target) {
+                    return Error(Busy(deploy.candidate))
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn upgrade_begin(mut tx: store.Tx, t: Tables, class: ClassId, key: Bytes, recipe: Bytes,
+    fates: places.Fates) -> Result[UpgradeStart, UpgradeStop] {
+    let Some(row) = st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore else {
+        return Error(MoveDenied)
+    }
+    let OpenTemplate(_) = view row.template else {
+        return Error(MoveDenied)
+    }
+    let name = place_key(row.secret, key)
+    let Some(child) = st(store.fetch(tx, t.class_children, child_at(class,
+        name))) ?=> |_| MoveStore else {
+        return Error(MoveGone)
+    }
+    let Some(g) = st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore else {
+        return Error(MoveGone)
+    }
+    let Some(owner) = view g.class else {
+        return Error(MoveGone)
+    }
+    let Some(previous) = view child.template else {
+        return Error(MoveGone)
+    }
+    if !is_none(g.retiring) || !is_none(row.ending) || !same_class(owner, class) || child.key !=
+        key {
+        return Error(MoveGone)
+    }
+    let Some(i) = held_template(row, recipe) else {
+        return Error(MoveUnpublished)
+    }
+    if previous == recipe {
+        return Ok(MoveCurrent)
+    }
+    let group = group_of(name, g.incarnation)
+    let d = upgrade_id(group, recipe)
+    if let Some(active) = st(store.fetch(tx, t.active, name)) ?=> |_| MoveStore {
+        if active == d {
+            return Ok(MoveJoin(take d))
+        }
+        return Error(MoveBusy)
+    }
+    if let Some(prior) = st(store.fetch(tx, t.requests, d)) ?=> |_| MoveStore {
+        let Hub(prior_class, _) = view prior.principal else {
+            return Error(MoveBusy)
+        }
+        if !same_class(prior_class, class) || prior.group.incarnation != g.incarnation ||
+            prior.group.name != name {
+            return Error(MoveBusy)
+        }
+    }
+    let held = view row.published[i]
+    let mut grants = launcher.no_grants()
+    grants.added = clone(held.grants)
+    let wanted = RequestRow(principal: Hub(clone(class), clone(previous)), begin: list.new(),
+        group: clone(group), input: PublicationInput(clone(recipe)), attempt: fresh_attempt(mut tx,
+        t) ?=> |_| MoveStore, deadline_ms: 0u64, status: Open, approved: take grants,
+        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
+        fates: Some(clone(fates)), shown: list.new(), gate: Some(clone(held.gate)))
+    st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore
+    st(store.put(mut tx, t.active, name, clone(d))) ?=> |_| MoveStore
+    Ok(MoveBegin(take d, take group))
+}
+
+fn upgrade_reply(p: operator.Phase) -> Bytes {
+    match p {
+        InstalledPhase(_, _, _) => bytes_with_move(0u8),
+        FailedPhase(DeniedClass, _, _) => place_tag(PLACE_DENIED),
+        FailedPhase(UnknownGroupClass, _, _) => place_tag(PLACE_GONE),
+        FailedPhase(BusyClass, _, _) => place_tag(10u8),
+        FailedPhase(_, why, report) => if runner.trigger_report_unsettled(report.preview.triggers) {
+            let mut body = place_tag(11u8)
+            put_place_bytes(mut body, plan_bytes(report.preview.triggers))
+            take body
+        } else {
+            publish_text(12u8, why)
+        },
+        _ => place_unavailable(),
+    }
+}
+
+fn bytes_with_move(moved: u8) -> Bytes {
+    let mut reply = place_tag(PLACE_OK)
+    list.push(mut reply, moved)
+    take reply
+}
+
+fn upgrade_asked(mut h: Host, class: ClassId, hub: GroupRow, c: launcher.Child, n: u64, key: Bytes,
+    raw: Bytes, f: PlaceFrame, mut out: List[launcher.Request]) -> Option[Bytes] waits {
+    let Some(recipe) = view f.template else {
+        return Some(place_tag(PLACE_DENIED))
+    }
+    if !in_scope(key, f.scope) || !is_none(hub.retiring) {
+        return Some(place_tag(PLACE_DENIED))
+    }
+    let Some(fates) = upgrade_fates(raw) else {
+        return Some(publish_text(12u8, "invalid trigger fates"))
+    }
+    let Ok(Some(line)) = class_catalog_row(h, class) else {
+        return Some(place_tag(PLACE_DENIED))
+    }
+    if !is_open(line.template) {
+        return Some(place_tag(PLACE_DENIED))
+    }
+    if let Error(why) = charge_deploy(mut h, hub.tenant) {
+        return Some(publish_stop(why))
+    }
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), store.copy_env(class), store.copy_env(key),
+            store.copy_env(recipe), store.copy_env(fates)), fn(mut tx, env) -> Result[UpgradeStart,
+            UpgradeStop] {
+            upgrade_begin(mut tx, env.0, env.1, env.2, env.3, env.4)
+        })
+    }
+    let plan = match take made {
+        Ok(Committed(store.Done(value: take intent, ticket: ticket, ..))) => {
+            h.unsynced = Some(ticket)
+            take intent
+        },
+        Ok(Aborted(store.Undone(value: why, ..))) => return Some(match why {
+            MoveGone => place_tag(PLACE_GONE),
+            MoveUnpublished => place_tag(6u8),
+            MoveBusy => place_tag(10u8),
+            MoveDenied => place_tag(PLACE_DENIED),
+            MoveStore => place_unavailable(),
+        }),
+        _ => return Some(place_unavailable()),
+    }
+    let (d, group): (Bytes, Option[launcher.Group]) = match take plan {
+        MoveCurrent => return Some(bytes_with_move(1u8)),
+        MoveJoin(take d) => (take d, None),
+        MoveBegin(take d, take g) => (take d, Some(take g)),
+    }
+    let call = PlaceCaller(child: clone(c), number: n)
+    if let Some(take joining) = map.remove(mut h.upgrades, d) {
+        let mut calls = take joining
+        list.push(mut calls, take call)
+        map.insert(mut h.upgrades, clone(d), take calls)
+    } else {
+        let mut calls: List[PlaceCaller] = list.new()
+        list.push(mut calls, take call)
+        map.insert(mut h.upgrades, clone(d), take calls)
+    }
+    if let Some(g) = group {
+        continue_upgrade(mut h, g.name, d, mut out)
+    }
+    None
+}
+
+fn notify_upgrades(mut h: Host, mut out: List[launcher.Request]) waits {
+    let mut done: List[(Bytes, Bytes)] = list.new()
+    for (d, _) in h.upgrades {
+        if let Ok(Some(row)) = request_row(h, d) {
+            if let Done(p) = view row.status {
+                list.push(mut done, (clone(d), upgrade_reply(p)))
+            }
+        }
+    }
+    for (d, reply) in done {
+        if let Some(take calls) = map.remove(mut h.upgrades, d) {
+            for call in calls {
+                list.push(mut out, PlacesAnswered(clone(call.child), call.number, clone(reply)))
+            }
+        }
+    }
+}
+
+fn active_upgrade(h: Host, name: String) -> Option[(Bytes, RequestRow)] waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let Ok(Some(d)) = store.get(reader, store.snapshot(h.db), h.t.active, name) else {
+        return None
+    }
+    let Ok(Some(r)) = request_row(h, d) else {
+        return None
+    }
+    if let Hub(_, _) = r.principal {
+        if let Open = r.status {
+            return Some((clone(d), clone(r)))
+        }
+    }
+    None
+}
+
+fn continue_upgrade(mut h: Host, name: String, d: Bytes, mut out: List[launcher.Request]) waits {
+    let Ok(Some(row)) = request_row(h, d) else {
+        return
+    }
+    let Some((class, recipe)) = upgrade_target(row) else {
+        fail_request(mut h, d, StoreClass, "the upgrade has no target")
+        return
+    }
+    let Ok(Some(line)) = class_catalog_row(h, class) else {
+        fail_request(mut h, d, DeniedClass, "the class no longer holds the target template")
+        return
+    }
+    let Some(i) = held_template(line, recipe) else {
+        fail_request(mut h, d, DeniedClass, "the class no longer holds the target template")
+        return
+    }
+    if !due_template_held(h, name) {
+        fail_request(mut h, d, DeniedClass, "the running template was revoked");
+        return
+    }
+    let child_state = vol_read(h, name)
+    let Some(run) = view child_state.run else {
+        fail_request(mut h, d, BusyClass, "the child needs a serving head to deploy");
+        return
+    }
+    let Ready(_) = run.phase else {
+        fail_request(mut h, d, BusyClass, "the child needs a serving head to deploy");
+        return
+    }
+    if let Error(why) = start_upgrade(mut h, name, d, row, line.published[i], mut out) {
+        fail_request(mut h, d, class_of(why), refused_text(why))
+    }
+}
+
+fn start_upgrade(mut h: Host, name: String, d: Bytes, row: RequestRow, goal: HeldTemplate,
+    mut out: List[launcher.Request]) -> Result[(), Refused] waits {
+    let Ok(description) = runner.decode_description(goal.describe) else {
+        return Error(Missing("the held template has no description"))
+    }
+    let asks = prepare(mut h, name, d, row.attempt, goal.assembly, description.digest,
+        description.target, description.n_place, row.approved, None, None)?
+    for take ask in take asks {
+        list.push(mut out, take ask)
+    }
+    Ok(())
+}
+
+fn select_upgrade(mut tx: store.Tx, t: Tables, name: String, mut g: GroupRow, d: Bytes,
+    new: bool) -> Result[(), Refused] {
+    let Some(row) = st(store.fetch(tx, t.requests, d))? else {
+        return Ok(())
+    }
+    let Hub(class, previous) = view row.principal else {
+        return Ok(())
+    }
+    let PublicationInput(target) = view row.input else {
+        return Error(Missing("upgrade target"))
+    }
+    let recipe: Bytes = if new {
+        clone(target)
+    } else {
+        clone(previous)
+    }
+    let key = child_at(class, name)
+    if let Some(found) = st(store.fetch(tx, t.class_children, key))? {
+        let mut child = found
+        child.template = Some(clone(recipe))
+        st(store.put(mut tx, t.class_children, key, take child))?
+    }
+    g.class_template = Some(take recipe)
+    Ok(())
+}
+
+// A crash can split recording the request from recording its Preparing deploy.
+fn interrupt_unstarted_upgrades(mut h: Host) waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let Ok(take scanned) = store.scan(reader, store.snapshot(h.db), h.t.active, Unbounded,
+        Unbounded) else {
+        return
+    }
+    let mut interrupted_ids: List[Bytes] = list.new()
+    let mut active = take scanned
+    while let Ok(Some((name, d))) = store.next(reader, mut active) {
+        if let Ok(Some(RequestRow(principal: Hub(_, _), status: Open, ..))) = request_row(h, d) {
+            if is_none(deploy_of(h, name, d)) {
+                list.push(mut interrupted_ids, clone(d))
+            }
+        }
+    }
+    for d in interrupted_ids {
+        fail_request(mut h, d, BusyClass, "interrupted before preparing")
+    }
+}

@@ -898,9 +898,16 @@ fn open_place_answer(r: Rig, hub: launcher.Child, n: u64) -> Option[Bytes] {
 }
 
 fn open_publish_request(source: String) -> Bytes {
+    open_publish_tree(source, list.new())
+}
+
+fn open_publish_tree(source: String, grants: List[String]) -> Bytes {
     let mut tree: Bytes = list.new()
     frame_field(mut tree, ".")
-    list.put_word_le(mut tree, 0u64)
+    list.put_word_le(mut tree, list.len(grants))
+    for grant in grants {
+        frame_field(mut tree, grant)
+    }
     list.put_word_le(mut tree, 2u64)
     frame_field(mut tree, "hirsel.hcfg")
     frame_field(mut tree, source)
@@ -961,15 +968,20 @@ fn are_publish_bytes(reply: Option[Bytes], recipe: u8) -> bool {
 }
 
 fn finish_open_publish(mut r: Rig, recipe: u8, image_bytes: u64) waits {
+    finish_open_publish_with(mut r, recipe, image_bytes, launcher.no_grants(), list.new())
+}
+
+fn finish_open_publish_with(mut r: Rig, recipe: u8, image_bytes: u64, take grants: launcher.Grants,
+    take roots: List[Bytes]) waits {
     let Some((a, HubSource(_, _))) = last_admit(r) else {
         fail("the launcher must receive the Hub's source")
     }
     let root = bytes_of(32u64, recipe)
-    let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
+    let mut summary = summary_of(1u64, 0u64, take grants)
     summary.gate = Some(launcher.Green(tree: bytes_of(32u64, recipe), root: clone(root),
         toolchain: list.new()))
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, PublishAdmitted(a, clone(root), take summary, list.new()))
+    list.push(mut events, PublishAdmitted(a, clone(root), take summary, take roots))
     feed(mut r, take events)
     expect(asked_assemble(r, a), "a green packed template must proceed to assembly")
     let mut built: List[launcher.Event] = list.new()
@@ -1071,7 +1083,7 @@ fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
 // A deploy that changes a line between a recipe and Open, either way, is refused Invalid and
 // admits nothing.
 @test
-fn open_class_line(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     // The allow list (red when an open line's grants are not checked, or when the list
     // admits Net).
@@ -1148,5 +1160,273 @@ fn open_class_line(c: Clock, rnd: Random) -> Result[(), ()] waits {
         reshape_before && is_none(status_of(mut r, request_id(55u64))),
         "L2: a deploy that changes a line between a recipe and Open was not refused")
     unplug(mut r)
+    open_narrowing_law(c, rnd)
     Ok(())
+}
+
+fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
+    let mut body: Bytes = list.new()
+    list.push(mut body, 6u8)
+    frame_field(mut body, key)
+    list.put_word_le(mut body, 9u64)
+    list.push(mut body, all)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 1u64)
+    list.put_word_le(mut body, 32u64)
+    list.append(mut body, bytes_of(32u64, recipe))
+    body
+}
+
+@test
+fn open_upgrade_settles_or_refuses(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let hub = open_publish_hub(mut r, 3u32)
+    open_place_ask(mut r, hub, 1u64, open_upgrade_request("missing", 81u8, 0u8))
+    expect(open_place_answer(r, hub, 1u64) == Some(bytes_of(1u64, 3u8)),
+        "upgrading an unregistered key must answer Gone before checking the template")
+    open_place_ask(mut r, hub, 2u64, open_publish_request("old"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
+    expect(open_place_answer(r, hub, 4u64) == Some(bytes_of(1u64, 6u8)),
+        "an unheld target must answer Unpublished")
+    open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 81u8, 0u8))
+    let mut current_reply: Bytes = list.new()
+    list.push(mut current_reply, 0u8)
+    list.push(mut current_reply, 1u8)
+    expect(open_place_answer(r, hub, 5u64) == Some(take current_reply),
+        "the child's own held template must answer Current")
+    let child = open_child_key(r, hub, 3u64)
+    open_upgrade_move_law(mut r, hub, child)
+    unplug(mut r)
+    Ok(())
+}
+
+fn open_child_key(r: Rig, hub: launcher.Child, reply: u64) -> String {
+    let Some(body) = open_place_answer(r, hub, reply) else {
+        fail("missing ensure reply")
+    }
+    expect(list.len(body) >= 2u64 && body[0u64] == 0u8 && body[1u64] == 1u8,
+        "ensure must create the child")
+    let mut at = PlaceCursor(at: 2u64, ok: true)
+    result.unwrap(string.from_utf8(place_field(body, mut at)))
+}
+
+fn open_prep_attempt(r: Rig, old: launcher.Child) -> launcher.Attempt {
+    let mut described: Option[launcher.Attempt] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if l.group.name == old.group.name {
+                if let DescribeMode(a) = l.mode {
+                    described = Some(a)
+                }
+            }
+        }
+    }
+    option.unwrap(described)
+}
+
+fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launcher.Attempt waits {
+    let a = open_prep_attempt(r, old)
+    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image(),
+        release_two()))
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), take report)
+    a
+}
+
+fn open_install(mut r: Rig, old: launcher.Child, a: launcher.Attempt) waits {
+    let mut changes: List[Bytes] = list.new()
+    list.push(mut changes, clone(string.as_bytes("a new table")))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: take changes)))
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, CutoverResult(clone(old), a, PlaceInstalled(2u64, false)))
+    feed(mut r, take events)
+}
+
+fn open_trigger_choice(r: Rig) -> bool {
+    for q in r.asked {
+        if let Command(_, HostImport(_, _, _, raw)) = q {
+            let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
+            if let Ok(chosen) = std.codec.decode(codec, raw) {
+                if chosen.choices.all == Some(Release) && list.len(chosen.rows) == 1u64 &&
+                    chosen.rows[0u64].fate == Some(Release) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
+    open_place_ask(mut r, hub, 6u64, open_publish_request("target"))
+    finish_open_publish(mut r, 82u8, 20u64)
+    open_place_ask(mut r, hub, 7u64, open_publish_request("other"))
+    finish_open_publish(mut r, 83u8, 20u64)
+    op_wake(mut r, child)
+    answer_opened(mut r, child, 1u64)
+    let old = last(r, child)
+    let admits_before = admits(r)
+    open_place_ask(mut r, hub, 8u64, open_upgrade_request("child", 82u8, 0u8))
+    open_place_ask(mut r, hub, 9u64, open_upgrade_request("child", 83u8, 0u8))
+    expect(open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 10u8)),
+        "a different target must answer Busy while a move is preparing")
+    let report = trigger_report_of(None)
+    let _ = open_to_import(mut r, old, clone(report))
+    expect(imports_of(r) == 0u64 && asked_of(r, 2u64) == 0u64 && is_none(open_place_answer(r, hub,
+        8u64)), "a held run reached import without a fate")
+    old_says(mut r, old, PlaceAborted)
+    let mut unsettled = bytes_of(1u64, 11u8)
+    list.put_word_le(mut unsettled, list.len(report))
+    list.append(mut unsettled, report)
+    let old_row = option.unwrap(must(group_row(r.h, child), "OLD remains registered"))
+    expect(open_place_answer(r, hub, 8u64) == Some(take unsettled) && old_row.activation == 1u64 &&
+        old_row.class_template == Some(bytes_of(32u64, 81u8)),
+        "an unclear fate held, changed activation, or lost its trigger report")
+    open_place_ask(mut r, hub, 10u64, open_upgrade_request("child", 82u8, 1u8))
+    let preparing = open_prep_attempt(r, old)
+    open_place_ask(mut r, hub, 11u64, open_upgrade_request("child", 82u8, 1u8))
+    expect(same_attempt(preparing, open_prep_attempt(r, old)) && is_none(open_place_answer(r, hub,
+        11u64)), "a retry started a second attempt")
+    let release = open_to_import(mut r, old, trigger_report_of(Some(Release)))
+    expect(imports_of(r) == 1u64 && open_trigger_choice(r),
+        "the Hub's fate did not reach OLD's exact settlement check")
+    open_install(mut r, old, release)
+    expect(open_place_answer(r, hub, 10u64) == Some(bytes_of(2u64, 0u8)) && open_place_answer(r,
+        hub, 11u64) == Some(bytes_of(2u64, 0u8)) && asked_of(r, 2u64) == 1u64 && admits(r) ==
+        admits_before,
+        "migration must install once without an operator decision or a new admission")
+    open_place_ask(mut r, hub, 12u64, open_upgrade_request("child", 82u8, 1u8))
+    let mut current_reply = bytes_of(2u64, 0u8)
+    current_reply[1u64] = 1u8
+    expect(open_place_answer(r, hub, 12u64) == Some(take current_reply),
+        "a lost installed answer must become Current")
+    open_place_ask(mut r, hub, 13u64, open_on_request("cold", 81u8))
+    let cold = open_child_key(r, hub, 13u64)
+    open_place_ask(mut r, hub, 14u64, open_upgrade_request("cold", 82u8, 0u8))
+    expect(open_place_answer(r, hub, 14u64) == Some(bytes_of(1u64, 10u8)) && list.len(gens(r,
+        cold)) == 0u64, "an upgrade without an OLD control head must refuse before booting OLD")
+    let _ = must(set_quota(mut r.h, "t", Quota(groups: 10u64, live: 4u64, template_bytes: None,
+        deploy_rate: Some(DeployRate(calls: 1u64, window_ms: 1000u64))), r.now), "rate quota")
+    open_place_ask(mut r, hub, 15u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 16u64, open_upgrade_request("child", 82u8, 1u8))
+    let mut full = bytes_of(1u64, 1u8)
+    list.push(mut full, 12u8)
+    list.put_word_le(mut full, 0u64)
+    expect(open_place_answer(r, hub, 16u64) == Some(take full),
+        "every upgrade, including Current, must count toward Full(Rate)")
+}
+
+fn open_narrowed_route(mut r: Rig, name: String) waits {
+    let n = list.len(gens(r, name))
+    let asks = apply(mut r, Got(PlaceSought(string.from(name))))
+    expect(list.any(asks, fn(q: launcher.Request) -> bool {
+        match q {
+            PlaceFound(place, Unwakeable) => place == name,
+            _ => false,
+        }
+    }) && list.len(gens(r, name)) == n, "a revoked template started on a Place route")
+    expect(match wake(mut r.h, name, r.now) {
+        Error(Denied(_)) => true,
+        _ => false,
+    }, "a revoked template started on an operator wake")
+}
+
+fn open_narrowing_law(c: Clock, rnd: Random) waits {
+    let mut r = rig(c, rnd, 5u64)
+    let hub = open_publish_hub(mut r, 2000u32)
+    answer_opened(mut r, "hub", 1u64)
+    open_place_ask(mut r, hub, 1u64, open_publish_request("kept"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    let mut grants = launcher.no_grants()
+    list.push(mut grants.added, "Random")
+    open_place_ask(mut r, hub, 2u64, open_publish_tree("removed grant", grants.added))
+    finish_open_publish_with(mut r, 82u8, 20u64, take grants, list.new())
+    open_place_ask(mut r, hub, 3u64, open_publish_request("removed root"))
+    let mut roots: List[Bytes] = list.new()
+    list.push(mut roots, bytes_of(32u64, 14u8))
+    finish_open_publish_with(mut r, 83u8, 20u64, launcher.no_grants(), take roots)
+    open_place_ask(mut r, hub, 4u64, open_on_request("kept", 81u8))
+    open_place_ask(mut r, hub, 5u64, open_on_request("grant", 82u8))
+    open_place_ask(mut r, hub, 6u64, open_on_request("root", 83u8))
+    let old_name = open_child_key(r, hub, 4u64)
+    let grant_name = open_child_key(r, hub, 5u64)
+    let root_name = open_child_key(r, hub, 6u64)
+    open_place_ask(mut r, hub, 10u64, open_on_request("cleared", 81u8))
+    let cleared_name = open_child_key(r, hub, 10u64)
+    op_wake(mut r, cleared_name)
+    answer_opened(mut r, cleared_name, 1u64)
+    let cleared = last(r, cleared_name)
+    open_place_ask(mut r, hub, 11u64, open_upgrade_request("cleared", 83u8, 0u8))
+    let cut = open_to_import(mut r, cleared, plan_bytes(operator.no_triggers()))
+    old_says(mut r, cleared, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: image_two(), changes: list.new())))
+    op_wake(mut r, old_name)
+    answer_opened(mut r, old_name, 1u64)
+    let old = last(r, old_name)
+    open_place_ask(mut r, hub, 7u64, open_upgrade_request("kept", 82u8, 0u8))
+    expect(is_none(open_place_answer(r, hub, 7u64)),
+        "the held destination must start Preparing before narrowing")
+    let _ = open_to_import(mut r, old, plan_bytes(operator.no_triggers()))
+    let mut narrow = open_class(2000u32)
+    let _ = list.pop(mut narrow.grants)
+    let _ = list.pop(mut narrow.grants)
+    narrow.template = OpenTemplate(operator.OpenLine(package_roots: list.new(), templates: 2000u32))
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, take narrow)
+    let d = request_id(57u64)
+    let _ = redeploy(mut r, d, hub_with_class("hub", take lines))
+    let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+        fail("the narrowed line must require approval")
+    }
+    expect(list.any(shown.grants.added, fn(line: String) -> bool {
+        string.contains(line, "narrowing refuses 2 templates and 2 children")
+    }), "the decision omitted the exact number of revoked templates or children")
+    let early = decide_with(mut r, d, clone(shown), Approve(runner.fate.none()))
+    expect(errored(r, early, BusyClass), "narrowing revoked a candidate after its cutover cleared")
+    let mut replies: List[launcher.Event] = list.new()
+    list.push(mut replies, CutoverResult(clone(cleared), cut, PlaceRefused("install refused")))
+    feed(mut r, take replies)
+    let failed = open_place_answer(r, hub, 11u64)
+    let stored = option.unwrap(must(group_row(r.h, cleared_name), "refused child is registered"))
+    expect(failed == Some(publish_text(12u8, "install refused")) && stored.class_template == Some(
+        bytes_of(32u64, 81u8)) && stored.activation == 1u64,
+        "an install refusal changed OLD or lost the failure detail")
+    open_place_ask(mut r, hub, 12u64, open_on_request("late child", 83u8))
+    let late = open_child_key(r, hub, 12u64)
+    let stale = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+    expect(list.any(got_on(r, stale), fn(reply: operator.Answer) -> bool {
+        if let PlanAnswer(_, _) = reply {
+            return true
+        }
+        false
+    }), "approval used refusal counts from before another child registered")
+    let Some(AwaitDecision(updated)) = status_of(mut r, d) else {
+        fail("changed refusal counts must ask for the new plan's approval")
+    }
+    expect(list.any(updated.grants.added, fn(line: String) -> bool {
+        string.contains(line, "narrowing refuses 2 templates and 3 children")
+    }), "the refreshed plan omitted the child registered after the first plan")
+    let _ = decide_with(mut r, d, take updated, Approve(runner.fate.none()))
+    open_narrowed_route(mut r, late)
+    open_narrowed_route(mut r, grant_name)
+    open_narrowed_route(mut r, root_name)
+    open_place_ask(mut r, hub, 9u64, open_upgrade_request("grant", 81u8, 0u8))
+    expect(open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 4u8)) && list.len(gens(r,
+        grant_name)) == 0u64, "upgrade booted a revoked OLD template")
+    open_place_ask(mut r, hub, 8u64, open_upgrade_request("kept", 82u8, 0u8))
+    expect(open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
+        "new moves must refuse an unpublished target after approval")
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: list.new())))
+    old_says(mut r, old, PlaceAborted)
+    let old_row = option.unwrap(must(group_row(r.h, old_name), "OLD remains registered"))
+    expect(open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8)) && asked_of(r, 2u64) ==
+        1u64 && old_row.activation == 1u64 && old_row.class_template == Some(bytes_of(32u64, 81u8)),
+        "a formerly allowed target cleared after its template and grant were revoked")
 }

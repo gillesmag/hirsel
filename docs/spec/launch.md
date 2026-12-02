@@ -2255,12 +2255,11 @@ dedicated or packed Hub and for each install and prepare child (RUNNER-SPEC §14
 places relay"), the class line of a deploy, and its template's admission at
 approval with the executor note, the nesting refusal and the describe check, the seed a
 class child is granted at each start, the Front's Place route of a class child, and the
-open line of a deploy (its
-allow list, its preview line, its hold on change and the refusal of a change between a recipe
-and `Open`). Of "Open classes", the program side is also built: `places.publish`, `on` and
-`upgrade` and their types over the `places` stream, with the host and the harness answering
-them as for a fixed class, and `tenants@1`'s part (TEN-2's template on each directory row and
-TEN-8's rollout). The host part of "Open classes" remains unbuilt.*
+open line of a deploy (its allow list, its preview line, its hold on change and the refusal
+of a change between a recipe and `Open`). Open classes support `publish`, `on` and live-child
+`upgrade` over the `places` stream. The harness answers as for a fixed class.
+`tenants@1` records each directory row's template (TEN-2) and rolls out template changes
+(TEN-8). See "Open classes" for the cold-child wake still to build.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2500,7 +2499,10 @@ and the template can change in one submission under one decision.
 
 *Built: the open line of a deploy and `publish`, including bounded source admission, the
 per-class template cache, tenant byte charges and collection roots. `on` selects a held
-template for `ensure` and `list`. `upgrade` and its settler and cold-child wake are planned.*
+template for `ensure` and `list`. Live-child upgrades use the deploy settler below.
+A child without a ready serving head currently answers `Busy`. An upgrade whose OLD
+template was revoked answers `Denied` and does not start OLD. The cold wake below
+requires a Store owner that can run the cutover without running OLD's application.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any
@@ -2693,7 +2695,11 @@ another with that package's rollout steps
 or `package_roots`, the host drops every template that binds a grant or links a root the
 new line does not state. A child on a dropped template does not start, and a request on
 its Place route answers 503, until the Hub moves it. The decision states how many
-templates and children the new line refuses.
+templates and children the new line refuses. If those counts change before approval,
+the operator sees the updated decision. If a cleared cutover still needs a
+template the new line would drop, approval answers `Busy`. The operator can retry
+the approval once the cutover settles. A line approved before clearing takes effect
+in the clearing check.
 
 **Bounds.** Each bound has one place where it is charged:
 

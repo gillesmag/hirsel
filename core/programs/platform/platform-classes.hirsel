@@ -409,6 +409,43 @@ fn class_changes(h: Host, hub: String, live: List[(String, ClassRow)], tenant: S
     Ok((take g, take dropped))
 }
 
+// A published template or a child move can change the refusal counts after the plan.
+fn refresh_class_approval(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, g: GroupRow,
+    lines: List[operator.ClassLine]) -> bool waits {
+    let Held(shown) = view proposal.status else {
+        return false
+    }
+    let name = view proposal.group.name
+    let refreshed = class_approval_grants(h, name, g, lines)
+    let (diff, dropped) = match take refreshed {
+        Ok(take facts) => take facts,
+        Error(why) => {
+            fail_request(mut h, d, class_of(why), refused_text(why))
+            return false
+        },
+    }
+    let mut latest: operator.Decision = clone(shown)
+    latest.grants = take diff
+    latest.classes = take dropped
+    if plan_bytes(latest) == plan_bytes(shown) {
+        return true
+    }
+    let reply = plan_answer(h, d, proposal, latest)
+    let _ = map.remove(mut h.owners, d)
+    hold(mut h, d, latest)
+    say(mut h, conn, take reply, true)
+    false
+}
+
+fn class_approval_grants(h: Host, name: String, g: GroupRow, lines: List[operator.ClassLine]) ->
+    Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
+    let live = live_classes(h, name)?
+    if let Some(why) = class_reshaped(live, lines) {
+        return Error(Denied(why))
+    }
+    class_changes(h, name, live, g.tenant, g.store, lines)
+}
+
 fn narrowed_class(h: Host, class: ClassId, before: ClassRow, after: operator.ClassLine) -> Result[
     String, Refused] waits {
     let OpenTemplate(line) = view after.template else {
@@ -501,10 +538,11 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
     }
     let mut facts = decision_of(requested, None, ClassStage, grants, operator.no_triggers())
     facts.classes = take dropped
-    let proposal = RequestRow(begin: clone(canonical), group: clone(g), input: clone(requested),
-        attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(take facts),
-        approved: launcher.no_grants(), admission_plan: None, prepared_plan: None, entries: None,
-        approved_entries: None, fates: None, shown: list.new(), gate: None)
+    let proposal = RequestRow(principal: OperatorPrincipal, begin: clone(canonical), group: clone(
+        g), input: clone(requested), attempt: launcher.Attempt(hi: 0u64, lo: 0u64),
+        deadline_ms: 0u64, status: Held(take facts), approved: launcher.no_grants(),
+        admission_plan: None, prepared_plan: None, entries: None, approved_entries: None,
+        fates: None, shown: list.new(), gate: None)
     let saved = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),

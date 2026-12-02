@@ -367,6 +367,12 @@ fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, take fram
                     return
                 }
                 take reply
+            } else if let AskKeyed(key, KeyUpgrade(raw)) = f.ask {
+                let Some(take reply) = upgrade_asked(mut h, class, row, c, n, key, raw, f,
+                    mut out) else {
+                    return
+                }
+                take reply
             } else {
                 place_serve(mut h, class, front_origin(row), f, mut out)
             }
@@ -425,7 +431,7 @@ type HeldTemplate: codec + send {
     used: u64
 }
 
-type PublishCaller {
+type PlaceCaller {
     child: launcher.Child,
     number: u64
 }
@@ -440,7 +446,7 @@ type OpenPublish {
     secret: Bytes,
     tree: Bytes,
     stage: PublishStage,
-    calls: List[PublishCaller],
+    calls: List[PlaceCaller],
     deadline: u64
 }
 
@@ -638,7 +644,7 @@ fn publish_stop(why: Refused) -> Bytes {
     }
 }
 
-fn charge_publish(mut h: Host, tenant: String) -> Result[(), Refused] waits {
+fn charge_deploy(mut h: Host, tenant: String) -> Result[(), Refused] waits {
     let now = h.observed_ms
     let made = {
         let t = view h.t
@@ -651,14 +657,14 @@ fn charge_publish(mut h: Host, tenant: String) -> Result[(), Refused] waits {
                 return Ok(())
             }
             let mut u = usage_of(tx, env.0, env.1)?
-            if env.2 >= u.publish_until_ms {
-                u.publish_until_ms = int.saturating_add(env.2, rate.window_ms)
-                u.publish_calls = 0u64
+            if env.2 >= u.deploy_until_ms {
+                u.deploy_until_ms = int.saturating_add(env.2, rate.window_ms)
+                u.deploy_calls = 0u64
             }
-            if u.publish_calls >= rate.calls {
+            if u.deploy_calls >= rate.calls {
                 return Error(Full(DeployRate))
             }
-            u.publish_calls += 1u64
+            u.deploy_calls += 1u64
             st(store.put(mut tx, env.0 .usage, env.1, u))
         })
     }
@@ -716,7 +722,7 @@ fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child
                 return Some(place_tag(10u8))
             }
         }
-        list.push(mut h.publishes[i].calls, PublishCaller(child: clone(child), number: n))
+        list.push(mut h.publishes[i].calls, PlaceCaller(child: clone(child), number: n))
         return None
     }
     if line.templates == 0u32 {
@@ -733,13 +739,13 @@ fn publish_ask(mut h: Host, class: ClassId, hub: GroupRow, child: launcher.Child
     let Some(deadline) = int.checked_add(h.observed_ms, h.policy.admission_ms) else {
         return Some(place_unavailable())
     }
-    if let Error(why) = charge_publish(mut h, hub.tenant) {
+    if let Error(why) = charge_deploy(mut h, hub.tenant) {
         return Some(publish_stop(why))
     }
     let attempt = launcher.Attempt(hi: h.node.incarnation, lo: h.next_publish)
     h.next_publish += 1u64
-    let mut calls: List[PublishCaller] = list.new()
-    list.push(mut calls, PublishCaller(child: clone(child), number: n))
+    let mut calls: List[PlaceCaller] = list.new()
+    list.push(mut calls, PlaceCaller(child: clone(child), number: n))
     list.push(mut h.publishes, OpenPublish(class: clone(class), attempt: attempt,
         incarnation: hub.incarnation, line: open_line_bytes(class, row), secret: clone(row.secret),
         tree: hash, stage: Checking, calls: take calls, deadline: deadline))
@@ -816,13 +822,20 @@ fn template_evictable(tx: store.Tx, t: Tables, class: ClassId, row: ClassRow) ->
     Refused] {
     let mut claimed: Map[Bytes, ()] = map.new()
     let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
-    while let Some((_, g)) = st(store.next_in(tx, mut groups))? {
+    while let Some((name, g)) = st(store.next_in(tx, mut groups))? {
         if let Some(owner) = view g.class {
             let Some(recipe) = view g.class_template else {
                 continue
             }
             if same_class(owner, class) {
                 map.insert(mut claimed, clone(recipe), ())
+                if let Some(d) = st(store.fetch(tx, t.active, name))? {
+                    if let Some(request) = st(store.fetch(tx, t.requests, d))? {
+                        if let Some((_, target)) = upgrade_target(request) {
+                            map.insert(mut claimed, take target, ())
+                        }
+                    }
+                }
             }
         }
     }
@@ -981,6 +994,7 @@ fn class_keep_templates(mut tx: store.Tx, t: Tables, class: ClassId, tenant: Str
             list.push(mut removed, take tail)
         }
     }
+    check_narrowing_cutovers(tx, t, class, removed)?
     template_release_bytes(mut tx, t, tenant, removed)
 }
 
@@ -995,10 +1009,14 @@ fn open_child_runnable(h: Host, child: GroupRow) -> Result[bool, Refused] waits 
     let Some(class) = view child.class else {
         return Ok(false)
     }
-    let Some(row) = class_catalog_row(h, class)? else {
-        return Ok(false)
+    Ok(class_holds(class_catalog_row(h, class)?, recipe))
+}
+
+fn class_holds(line: Option[ClassRow], recipe: Bytes) -> bool {
+    if let Some(row) = line {
+        return is_none(row.ending) && !is_none(held_template(row, recipe))
     }
-    Ok(is_none(row.ending) && !is_none(held_template(row, recipe)))
+    false
 }
 
 fn stop_revoked_open_children(h: Host, hub: Option[String], mut out: List[launcher.Request]) waits {

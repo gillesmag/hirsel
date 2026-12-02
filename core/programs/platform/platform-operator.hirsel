@@ -200,6 +200,7 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             mut out),
     }
     notify(mut h)
+    notify_upgrades(mut h, mut out)
     drain_later(mut h, mut out)
     turned(mut h, take out)
 }

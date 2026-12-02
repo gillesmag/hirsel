@@ -582,6 +582,14 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             if !clean {
                 return Ok(None)
             }
+            if let Some(recipe) = view found.class_template {
+                let Some(class) = view found.class else {
+                    return Error(Denied("the child has no class"))
+                }
+                if !class_holds(st(store.fetch(tx, call_env.3 .classes, class))?, recipe) {
+                    return Error(Denied("the class no longer holds the child's template"))
+                }
+            }
             let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
             let mut g = marked
             if list.compare_bytes(g.moved, call_env.4) != Equal {
