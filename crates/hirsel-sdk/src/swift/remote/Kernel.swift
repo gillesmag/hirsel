@@ -84,7 +84,6 @@ public struct ClientState: Sendable {
     private var attempt: UInt64?
     private var nextOperation: UInt64 = 1
     private var inFlight: [UInt64: DriverRequest] = [:]
-    private var credential: Data?
     private var caller: Caller?
     private var sample: UInt64 = 0
     private var clockSample: UInt64?
@@ -322,15 +321,14 @@ public struct ClientState: Sendable {
     private mutating func complete(_ id: UInt64, _ completion: Completion, _ effects: inout [StepEffect]) throws {
         guard let request = inFlight.removeValue(forKey: id) else { return }
         switch (request, completion) {
-        case let (.credential, .credential(value)):
-            credential = value
+        case (.credential, .credential):
             attempt = effect(.connect, &effects)
         case (.connect, .done):
             guard attempt == id, phase == .dialing else { return }
             phase = .welcome
             let want = WindowWant(calls: 1, byte_count: UInt64(frameLimit), head_bytes: 0)
             window = want
-            send(.hello(credential, place.entries.map(\.want), want, bookmark), &effects)
+            send(.hello(place.entries.map(\.want), want, bookmark), &effects)
         case (.send, .done), (.hangup, .done):
             break
         case let (.clock, .time(ms)):

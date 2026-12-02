@@ -29,7 +29,7 @@ pub(super) fn render(projection: &[u8], slices: &[Slice]) -> Result<String, Erro
         // Entries.swift also imports the module that supplies this slice's header.
         writeln!(
             swift,
-            "    hirsel_embed_v2_require_anchor_{}()",
+            "    hirsel_embed_v3_require_anchor_{}()",
             slice.anchor
         )?;
         let manifest: serde_json::Value = serde_json::from_slice(&slice.manifest)?;

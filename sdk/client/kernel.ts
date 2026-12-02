@@ -5,7 +5,7 @@ import type {
   Budget, Capability, Completion, DriverRequest, EndReason, IntentPhase, Open, PendingIntent, Publication,
   PullResult, RecoveryIdentity, Scope, StepEffect, StepInput, StepOutput, StreamState,
 } from './protocol/step.js';
-import {credential, initialPhase, transition, type Action, type Event, type Phase, type StepContext} from './state.js';
+import {initialPhase, transition, type Action, type Event, type Phase, type StepContext} from './state.js';
 
 export {Frame} from './protocol/frame.js';
 export {Fate, HostCommand, Publication, PullResult, StepEffect, StepInput, StepOutput, clientContractDigest}
@@ -131,9 +131,8 @@ function advance(state: KernelState, event: Event): Transition {
         break;
       }
       case 'SendHello': {
-        const bytes = credential(phase);
-        request = {tag: 'Send', value: {tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants,
-          state.demand, state.bookmark ? some(state.bookmark) : none]}};
+        request = {tag: 'Send', value: {tag: 'Hello', values: [state.wants, state.demand,
+          state.bookmark ? some(state.bookmark) : none]}};
         break;
       }
     }

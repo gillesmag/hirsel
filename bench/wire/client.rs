@@ -77,7 +77,13 @@ impl Client {
         let mut request = url.into_client_request()?;
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "hirsel.10".parse()?);
+            .insert("Sec-WebSocket-Protocol", "hirsel.11".parse()?);
+        // The credential rides the upgrade, never a frame (RUNNER-SPEC "Upgrade credential").
+        let credential = credential.unwrap_or_else(|| rand::random::<[u8; 16]>().to_vec());
+        request.headers_mut().insert(
+            "Authorization",
+            format!("Bearer {}", codec::bearer_token(&credential)).parse()?,
+        );
         let (mut socket, _) = tokio_tungstenite::connect_async_with_config(
             request,
             Some(crate::websocket_config()),
@@ -87,12 +93,10 @@ impl Client {
         if let MaybeTlsStream::Plain(tcp) = socket.get_ref() {
             tcp.set_nodelay(true)?;
         }
-        let credential = credential.unwrap_or_else(|| rand::random::<[u8; 16]>().to_vec());
         socket
             .send(Message::Binary(
                 // The Runner's wire client asks for its whole call window up front.
                 codec::encode(&Frame::Hello(
-                    Some(credential.clone()),
                     wants.to_vec(),
                     WindowWant {
                         calls: codec::CALLS_MAX,

@@ -12,9 +12,13 @@ final class LocalTransport: FrameTransport {
     private let failed: @Sendable (UInt32) -> Void
     private let readers = OSAllocatedUnfairLock(initialState: Readers())
 
-    init(_ runtime: hirsel_runtime, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) throws {
+    init(_ runtime: hirsel_runtime, token: Data?, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) throws {
         var session = hirsel_session(), maximum: UInt64 = 0
-        let status = hirsel_embed_v2_dial(runtime, &maximum, &session)
+        let presented = token ?? Data()
+        let status = presented.withUnsafeBytes { raw in
+            hirsel_embed_v3_dial(runtime, hirsel_bytes(ptr: raw.bindMemory(to: UInt8.self).baseAddress, len: raw.count),
+                                 &maximum, &session)
+        }
         guard status == HIRSEL_OK else { throw EmbedError.status(status.rawValue, "dial") }
         self.handle = session
         self.opened = opened
@@ -34,7 +38,7 @@ final class LocalTransport: FrameTransport {
             failed(1006)
         }
     }
-    func close() { _ = hirsel_embed_v2_hangup(handle) }
+    func close() { _ = hirsel_embed_v3_hangup(handle) }
     deinit { close() }
 
     @discardableResult private func wait(_ interest: UInt32, _ seq: inout UInt64) throws -> UInt32 {
@@ -43,7 +47,7 @@ final class LocalTransport: FrameTransport {
 
     @discardableResult private static func wait(_ handle: hirsel_session, _ interest: UInt32, _ seq: inout UInt64) throws -> UInt32 {
         var next: UInt64 = 0, flags: UInt32 = 0
-        let status = hirsel_embed_v2_wait(handle, interest, seq, UInt32.max, &next, &flags)
+        let status = hirsel_embed_v3_wait(handle, interest, seq, UInt32.max, &next, &flags)
         seq = next
         guard status == HIRSEL_OK || status == HIRSEL_TIMEOUT || status == HIRSEL_ENDED
         else { throw TransportFailure.closed(1006, fromPeer: false) }
@@ -57,7 +61,7 @@ final class LocalTransport: FrameTransport {
                     var seq: UInt64 = 0
                     while true {
                         let status = data.withUnsafeBytes {
-                            hirsel_embed_v2_send(handle, hirsel_bytes(ptr: $0.bindMemory(to: UInt8.self).baseAddress, len: $0.count))
+                            hirsel_embed_v3_send(handle, hirsel_bytes(ptr: $0.bindMemory(to: UInt8.self).baseAddress, len: $0.count))
                         }
                         if status == HIRSEL_OK { return }
                         if status == HIRSEL_ENDED { throw TransportFailure.terminalPending }
@@ -123,7 +127,7 @@ final class LocalTransport: FrameTransport {
                 var count = 0
                 let status = data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
                     var out = hirsel_buffer(ptr: bytes.bindMemory(to: UInt8.self).baseAddress, cap: bytes.count, len: 0)
-                    let status = hirsel_embed_v2_recv(handle, &out)
+                    let status = hirsel_embed_v3_recv(handle, &out)
                     count = out.len
                     return status
                 }

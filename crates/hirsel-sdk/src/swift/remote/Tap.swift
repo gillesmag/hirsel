@@ -92,7 +92,7 @@ public struct TapRange: Codable, Equatable, Sendable {
 
 public struct TapRedaction: Codable, Equatable, Sendable {
     public var sequence: Int
-    /// `Hello.credential` or `Completed.Credential`.
+    /// `Completed.Credential`.
     public var field: String
 }
 
@@ -308,13 +308,7 @@ public final class TapRecorder: @unchecked Sendable {
     }
 
     private func encode(_ sequence: Int, _ input: StepInput, _ output: StepOutput) throws -> (String, String) {
-        var effects = output.effects
-        for index in effects.indices {
-            if case let .send(.hello(credential, wants, window, bookmark)) = effects[index].request, credential != nil {
-                redactions.append(TapRedaction(sequence: sequence, field: "Hello.credential"))
-                effects[index] = StepEffect(operation: effects[index].operation, request: .send(.hello(nil, wants, window, bookmark)))
-            }
-        }
+        let effects = output.effects
         var typed = input
         if case let .completed(operation, .credential(value)) = input, value != nil {
             redactions.append(TapRedaction(sequence: sequence, field: "Completed.Credential"))

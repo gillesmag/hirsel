@@ -1,5 +1,5 @@
 // The Hirsel-side room client (docs/spec/webrtc.md RTC-8, follow-up F1): one runner.room
-// membership on a hirsel.10 session (wire_client), the roster as the relay tells it, and the
+// membership on a hirsel.11 session (wire_client), the roster as the relay tells it, and the
 // RoomIn and RoomOut the signaling adapter reads and writes. The roster follows the SDK's
 // (sdk/client/room.ts, docs/spec/sdk.md#rooms), so both clients agree on every Part.
 // One life of a room's roster: the 16 bytes the relay drew, in order.
@@ -34,6 +34,7 @@ pub type RoomError: send =
     | BookmarkReset
     | Underfunded(client.WorkerShortage)
     | BindingRevoked
+    | SealedOffTls
 
 pub type Peer[S]: send {
     id: u32,
@@ -131,7 +132,7 @@ pub fn new_member[S]() -> Member[S] {
 
 pub fn incarnation_of(words: (u64, u64)) -> Incarnation {
     let (low, high) = words
-    let mut raw: Inline[u8, 16] =[0u8; 16]
+    let mut raw: Inline[u8, 16] = [0u8; 16]
     for i in 0u64 .. 8u64 {
         raw[i] = int.truncate(low >> (8u64 * i))
         raw[8u64 + i] = int.truncate(high >> (8u64 * i))
@@ -283,8 +284,8 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
     if part.lost != 0u32 {
         list.push(mut into, Dropped(part.lost))
     }
-    list.push(mut into, Part(incarnation_of(part.incarnation), part.revision, part.kind,
-        part.snapshot))
+    list.push(mut into,
+        Part(incarnation_of(part.incarnation), part.revision, part.kind, part.snapshot))
     for (peer, caller) in part.joined {
         list.push(mut into, Joined(peer, clone(caller)))
     }
@@ -305,15 +306,16 @@ fn timed_part[S: codec, M: codec](mut m: Member[S], state: std.codec.Codec[S],
 fn connect(d: Dial, mut auth: credential.Session, expired: bool, bookmark: Option[store.Position],
     mut close_code: Option[u16], take notes: Receiver[wire_client.Note]) -> Result[wire_client.Conn,
     RoomError] waits {
-    let destination = wire_client.Destination(route: Tcp(d.net, d.address, b"127.0.0.1",
-        string.from("/hirsel")), clock: d.clock, random: d.random, socket: clone(d.socket),
-        within_ms: d.within_ms, idle_ms: d.idle_ms)
+    let destination = wire_client.Destination(
+        route: Tcp(d.net, d.address, b"127.0.0.1", string.from("/hirsel")), clock: d.clock,
+        random: d.random, socket: clone(d.socket), within_ms: d.within_ms, idle_ms: d.idle_ms)
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let conn = match wire_client.establish(d.tasks, destination, d.keys, mut auth, expired,
         d.within_ms, bookmark, mut inbox, mut close_code, Some(take notes)) {
         Ok(take c) => take c,
         Error(Unbound(_)) => return Error(Unbound),
         Error(Fenced) => return Error(CallerChanged),
+        Error(SealedOffTls) => return Error(SealedOffTls),
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
         Error(Behind(applied)) => return Error(Behind(applied)),
@@ -321,8 +323,8 @@ fn connect(d: Dial, mut auth: credential.Session, expired: bool, bookmark: Optio
         Error(Transport(_)) if close_code == Some(4402u16) => return Error(BindingRevoked),
         Error(Transport(e)) => return Error(Connect(e)),
     }
-    if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None,
-        None, None))) {
+    if let Error(_) = channel.send(conn.to,
+        Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg), None, None, None))) {
         let _ = wire_client.close(take conn)
         return Error(Closed)
     }
@@ -369,8 +371,8 @@ fn reopen[S: codec, M: codec](mut room: Membership[S, M], expired: bool) -> Resu
     // Each session's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = room.note {
-        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(note.to),
-            value: note.value))
+        let _ = channel.try_send(noting,
+            wire_client.Note(to: channel.sender(note.to), value: note.value))
     }
     room.noting = Some(take noting)
     let conn = connect(room.dial, mut room.auth, expired, room.bookmark, mut room.last_close_code,
@@ -515,8 +517,8 @@ pub fn wait_tick[S, M](mut room: Membership[S, M]) -> u64 waits {
         return 0u64
     }
     let n = tick_after(declared.origin_ns, declared.period_ns, host.mono_ns(c), declared.waited)
-    room.tick = Some(Tick(origin_ns: declared.origin_ns, period_ns: declared.period_ns,
-        waited: Some(n)))
+    room.tick = Some(
+        Tick(origin_ns: declared.origin_ns, period_ns: declared.period_ns, waited: Some(n)))
     host.sleep_until(c, declared.origin_ns + n * declared.period_ns)
     n
 }

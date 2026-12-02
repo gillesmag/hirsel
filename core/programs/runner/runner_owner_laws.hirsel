@@ -1110,7 +1110,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(tasks: Tasks) -> Re
     for id in 1u64 .. 3u64 {
         send_law_front_frame(mut control_input, Open(session: id, peer: host_front_peer(peer),
             method: b"GET", uri: b"/", route_key: None, accepted_ns: 0u64, trace: None,
-            caller: None))
+            caller: None, credential: list.new()))
         let stream = result.unwrap(front_virtual_socket(network))
         list.push(mut callers, task.spawn(tasks, bytes 65536u64, take stream, echo_front_exchange))
         let Credit(charged, allowance) = option.unwrap(
@@ -1183,7 +1183,7 @@ fn front_read_after_a_probe_grants_the_rest_of_its_room(tasks: Tasks) -> Result[
     let mut control_input = result.unwrap(front_service_input(network))
     send_law_front_frame(mut control_input, Open(session: 1u64,
         peer: host_front_peer(std.net.localhost(8000u16)), method: b"GET", uri: b"/",
-        route_key: None, accepted_ns: 0u64, trace: None, caller: None))
+        route_key: None, accepted_ns: 0u64, trace: None, caller: None, credential: list.new()))
     let stream = result.unwrap(front_virtual_socket(network))
     let reader = task.spawn(tasks, bytes 65536u64, take stream, probe_then_read_front_twice)
     let Some(Credit(1u64, 1u64)) = decode_front_output(result.unwrap(channel.receive(
@@ -1374,7 +1374,8 @@ fn local_front_dial_streams_after_place_admission(c: Clock, tasks: Tasks) -> Res
     let made: Result[(core.Client[std.wsock.Accepted], Inbox[std.wsock.Accepted]), Capacity] =
         conn.new(1u64, bytes 0u64)
     let (answer, feedback) = result.unwrap(take made)
-    result.unwrap(conn.send(dialer.to, std.wsock.Dial(back: take back, accept: take answer)))
+    result.unwrap(conn.send(dialer.to,
+        std.wsock.Dial(back: take back, accept: take answer, credential: list.new())))
     let Ok(LocalOpen(FrontLocalExchange(stream: take stream, target: take target, ..))) =
         channel.receive(places.incoming) else {
         return Error(7u64)

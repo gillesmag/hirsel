@@ -581,6 +581,8 @@ pub fn finish_read(mut r: Reader) noalloc {
 }
 
 pub type Upgraded: send {
+    /// The request's credential (`websocket.upgrade_credential`), or a dial's.
+    credential: Option[Bytes],
     read_ahead: u64,
     reader: Reader,
     writer: Writer,
@@ -813,12 +815,20 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress:
             deadline)
         return Error(Protocol(4405))
     }
+    let credential = match websocket.upgrade_credential(input, head) {
+        Ok(take found) => take found,
+        Error(code) => {
+            let _ = refuse(mut writer, code, deadline)
+            return Error(Http(code))
+        },
+    }
     wsock_site.send_response(mut writer, response, string.as_bytes(""), deadline)?
     let kept = unread(input, end)?
-    Ok(Upgraded(read_ahead: list.len(kept), reader: Reader(half: Stream(take reader),
-        input: take kept, cursor: 0, decoder: websocket.decoder(Server, config.max_frame), clock,
-        message_end: None), writer: Writer(half: Stream(take writer), buffer: write_buffer()),
-        source: ip, timers: timers(config, host.mono_ns(clock)), pending: take slot))
+    Ok(Upgraded(credential: take credential, read_ahead: list.len(kept), reader: Reader(
+        half: Stream(take reader), input: take kept, cursor: 0,
+        decoder: websocket.decoder(Server, config.max_frame), clock, message_end: None),
+        writer: Writer(half: Stream(take writer), buffer: write_buffer()), source: ip,
+        timers: timers(config, host.mono_ns(clock)), pending: take slot))
 }
 
 pub type Connected: send {
@@ -830,14 +840,40 @@ pub type Connected: send {
 
 /// Client handshake on a connected stream's halves through `websocket.open`: GET
 /// `target` (a Place's `/hirsel`, or `/place/<key>/hirsel` through a Front) offering
-/// hirsel.10 and the revision-neutral hirsel, with a host.random challenge. The server
-/// must select one of them; a server on another revision selects hirsel and closes 4405,
-/// which the first read reports. Plain TCP passes `net.split` of its socket; `wss://` passes the
-/// halves `tls.connect` returns. A bounded response's tail becomes the first frame input.
+/// hirsel.11 and the revision-neutral hirsel, with a host.random challenge. The server
+/// must select one of them; a server on another revision selects
+/// hirsel and closes 4405, which the first read reports. Plain TCP passes `net.split` of
+/// its socket; `wss://` passes the halves `tls.connect` returns. `bearer` is a token the
+/// program holds, sent as the request's `Authorization: Bearer`; `client_sealed` sends one
+/// it does not hold. A bounded response's tail becomes the first frame input.
 /// A 4xx or 5xx answer is `Http` with its status, other failed openings `Http(400)`,
 /// or `Http(431)` for a response head over http1.HEAD_MAX.
 pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes, target: String,
-    config: Config, clock: Clock, random: Random) -> Result[Connected, Error] waits {
+    config: Config, clock: Clock, random: Random, take bearer: Option[Bytes]) -> Result[Connected,
+    Error] waits {
+    let (take opening, deadline) = client_offer(host_name, target, config, clock, random, bearer,
+        false)?
+    let opened = websocket.open(take incoming, take outgoing, take opening, clock,
+        deadline) ?=> opening_error
+    client_opened(take opened, config, clock, random)
+}
+
+/// `client` with a bearer token the program cannot read: `tls.send_secret` places it
+/// in the request, which gives `Network(Denied)` before any byte on a half that is not
+/// TLS under a name the secret covers.
+pub fn client_sealed(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes,
+    target: String, config: Config, clock: Clock, random: Random, take token: Secret) -> Result[
+    Connected, Error] waits {
+    let (take opening, deadline) = client_offer(host_name, target, config, clock, random, None,
+        true)?
+    let opened = websocket.open_sealed(take incoming, take outgoing, take opening, take token,
+        clock, deadline) ?=> opening_error
+    client_opened(take opened, config, clock, random)
+}
+
+// `sealed` reserves the Authorization field `websocket.open_sealed` fills.
+fn client_offer(host_name: Bytes, target: String, config: Config, clock: Clock, random: Random,
+    bearer: Option[Bytes], sealed: bool) -> Result[(websocket.Offer, u64), Error] {
     if !valid(config) {
         return Error(Configuration)
     }
@@ -848,12 +884,20 @@ pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Byte
         return Error(Http(400))
     }
     let mut protocols: List[String] = list.with_capacity(2)
-    list.push(mut protocols, "hirsel.10")
+    list.push(mut protocols, "hirsel.11")
     list.push(mut protocols, "hirsel")
-    let opening = websocket.offer(authority, target, take protocols, list.new(),
-        nonce) ?=> opening_error
-    let opened = websocket.open(take incoming, take outgoing, take opening, clock,
-        deadline) ?=> opening_error
+    let opening = match bearer {
+        Some(token) => websocket.offer_bearer(authority, target, take protocols, list.new(), nonce,
+            token),
+        None if sealed => websocket.offer_sealed(authority, target, take protocols, list.new(),
+            nonce),
+        None => websocket.offer(authority, target, take protocols, list.new(), nonce),
+    } ?=> opening_error
+    Ok((take opening, deadline))
+}
+
+fn client_opened(take opened: websocket.Opened, config: Config, clock: Clock, random: Random) ->
+    Result[Connected, Error] {
     let websocket.Opened(input: take input_half, output: take output_half, read_ahead: take input,
         cursor: end, protocol: take protocol) = take opened
     if protocol == None {
@@ -975,10 +1019,16 @@ pub fn flush_bytes(mut w: Writer, payload: Bytes, mut cursor: u64, deadline: Unt
 
 /// A dial on an in-process place (RUNNER-SPEC §14.11): `back` carries the place's
 /// bytes to the dialer, and the place answers on `accept`.
+/// `credential` is what an upgrade's `Authorization` field would carry, empty for none.
 pub type Dial: cross {
     back: Client[Bytes],
-    accept: Client[Accepted]
+    accept: Client[Accepted],
+    credential: Bytes
 }
+
+/// The most credential bytes one dial carries: a dial connection's room holds this
+/// much for each dial it can queue.
+pub const DIAL_CREDENTIAL_MAX: u64 = 4096u64
 
 /// 101 with the place's own client, or a refusal code with the dialer's `back`
 /// returned unused. A refusal is the code a TCP upgrade refusal answers (503).
@@ -1010,26 +1060,36 @@ pub fn local_session_bytes() -> u64 noalloc {
 pub fn local_server(take dial: Dial, take slot: Pending, config: Config, clock: Clock) -> Result[
     Upgraded, Error] waits {
     let (to, inbox) = local_conn(config)?
-    let Dial(back: take back, accept: take accept) = take dial
+    let Dial(back: take back, accept: take accept, credential: take credential) = take dial
     if let Error(_) = conn.send(accept, Accepted(code: 101, to: take to)) {
         return Error(Eof)
     }
-    Ok(local_upgrade(Local(take inbox), Local(take back), take slot, config, clock))
+    Ok(local_upgrade(Local(take inbox), Local(take back), take slot, config, clock,
+        dial_credential(take credential)))
+}
+
+/// A dial's credential as an upgrade's: none when empty.
+pub fn dial_credential(take credential: Bytes) -> Option[Bytes] {
+    if list.len(credential) == 0 {
+        None
+    } else {
+        Some(take credential)
+    }
 }
 
 // A local Dial has the same loopback authentication policy whether its bytes
 // arrive on the bounded connection or across the Place's virtual Front stream.
 pub fn local_upgrade(take input: In, take output: Out, take slot: Pending, config: Config,
-    clock: Clock) -> Upgraded {
-    Upgraded(read_ahead: 0, reader: Reader(half: take input, input: list.new(), cursor: 0,
-        decoder: websocket.decoder(Server, config.max_frame), clock, message_end: None),
-        writer: Writer(half: take output, buffer: write_buffer()), source: net.LOCALHOST_V4,
-        timers: timers(config, host.mono_ns(clock)), pending: take slot)
+    clock: Clock, take credential: Option[Bytes]) -> Upgraded {
+    Upgraded(credential: take credential, read_ahead: 0, reader: Reader(half: take input,
+        input: list.new(), cursor: 0, decoder: websocket.decoder(Server, config.max_frame), clock,
+        message_end: None), writer: Writer(half: take output, buffer: write_buffer()),
+        source: net.LOCALHOST_V4, timers: timers(config, host.mono_ns(clock)), pending: take slot)
 }
 
 /// Refuses a dial with `code`, as a TCP upgrade refusal does.
 pub fn local_refuse(take dial: Dial, code: u16) -> () waits {
-    let Dial(back: take back, accept: take accept) = take dial
+    let Dial(back: take back, accept: take accept, ..) = take dial
     let _ = conn.send(accept, Accepted(code: code, to: take back))
 }
 
@@ -1037,7 +1097,7 @@ pub fn local_refuse(take dial: Dial, code: u16) -> () waits {
 /// receives only this answer, so it never refuses for room; a dropped answer reads as
 /// Closed, which a dialer treats as a refusal too.
 pub fn try_refuse(take dial: Dial, code: u16) -> bool {
-    let Dial(back: take back, accept: take accept) = take dial
+    let Dial(back: take back, accept: take accept, ..) = take dial
     match conn.try_send(accept, Accepted(code: code, to: take back)) {
         Ok(()) => true,
         Error(_) => false,
@@ -1051,11 +1111,16 @@ pub type Dialer: cross {
 }
 
 /// A place's dial connection: the dialer its host hands out and the inbox its serve loop
-/// takes dials from. A Dial holds only clients, so the connection has no room.
+/// takes dials from. Its room holds each queued dial's credential.
 pub fn dials(cap: u64) -> Result[(Dialer, Inbox[Dial]), Capacity] {
-    let made: Result[(Client[Dial], Inbox[Dial]), Capacity] = conn.new(cap, bytes 0u64)
+    let made: Result[(Client[Dial], Inbox[Dial]), Capacity] = conn.new(cap, bytes dial_room(cap))
     let (to, inbox) = made?
     Ok((Dialer(to: take to), take inbox))
+}
+
+/// The content room of a dial connection for `cap` dials.
+pub fn dial_room(cap: u64) -> u64 {
+    cap * DIAL_CREDENTIAL_MAX
 }
 
 /// Another dialer of the same place.
@@ -1068,13 +1133,28 @@ pub fn copy_dialer(d: Dialer) -> Dialer noalloc {
 /// wait has no deadline (CONC-17 has no timed receive); the place answers or drops
 /// every dial it takes, and a caller that wants a bound cancels the waiting task.
 /// The dialer pays `local_session_bytes()` for its receive connection.
-pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random) -> Result[
-    Connected, Error] waits {
+/// `credential` is checked as `client` checks a `Clear` bearer's field, so a dial and
+/// a TCP upgrade refuse the same bytes: `Http(400)` for bytes no field value may
+/// hold, `Http(431)` over `DIAL_CREDENTIAL_MAX`.
+pub fn local_client(dialer: Dialer, config: Config, clock: Clock, random: Random,
+    take credential: Option[Bytes]) -> Result[Connected, Error] waits {
+    let offered = match take credential {
+        Some(take value) => {
+            if list.len(value) == 0 || !http1.valid_field(b"authorization", value) {
+                return Error(Http(400))
+            }
+            if list.len(value) > DIAL_CREDENTIAL_MAX {
+                return Error(Http(431))
+            }
+            take value
+        },
+        None => list.new(),
+    }
     let (back, inbox) = local_conn(config)?
     let opened: Result[(Client[Accepted], Inbox[Accepted]), Capacity] = conn.new(1u64, bytes 0u64)
     let (answer, answers) = opened ?=> Allocation
     let sent: Result[(), Closed[Dial]] = conn.send(dialer.to,
-        Dial(back: take back, accept: take answer))
+        Dial(back: take back, accept: take answer, credential: take offered))
     if let Error(_) = sent {
         return Error(Eof)
     }

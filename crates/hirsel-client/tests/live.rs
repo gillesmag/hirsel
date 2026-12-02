@@ -168,8 +168,13 @@ fn partial_write_timeout_resumes_exact_rfc6455_frame_bytes() {
         wire
     });
 
-    let mut ws = WebSocket::connect(&addr, Instant::now() + Duration::from_secs(5), 64 * 1024)
-        .expect("connect");
+    let mut ws = WebSocket::connect(
+        &addr,
+        None,
+        Instant::now() + Duration::from_secs(5),
+        64 * 1024,
+    )
+    .expect("connect");
 
     ws.send(&expected);
     drain_partial_tx.send(()).unwrap();
@@ -250,8 +255,13 @@ fn split_tcp_frame_blocks_without_busy_spin() {
         stream.flush().unwrap();
     });
 
-    let mut ws = WebSocket::connect(&addr, Instant::now() + Duration::from_secs(5), 64 * 1024)
-        .expect("connect");
+    let mut ws = WebSocket::connect(
+        &addr,
+        None,
+        Instant::now() + Duration::from_secs(5),
+        64 * 1024,
+    )
+    .expect("connect");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut reads = 0usize;
@@ -311,8 +321,13 @@ fn wait_bounds_write_and_read_under_single_deadline() {
         let _ = done_rx.recv();
     });
 
-    let mut ws = WebSocket::connect(&addr, Instant::now() + Duration::from_secs(5), 64 * 1024)
-        .expect("connect");
+    let mut ws = WebSocket::connect(
+        &addr,
+        None,
+        Instant::now() + Duration::from_secs(5),
+        64 * 1024,
+    )
+    .expect("connect");
 
     ws.send(&payload);
     go_tx.send(()).unwrap();

@@ -46,6 +46,7 @@ type PlaceJob[G: send, H: shareable + inert + send, S: send, A: send]: send {
     need: u64,
     settings: Option[runner.operator.BoundPlace],
     probe: Option[Sender[runner.PlaceChargeProbe]],
+    errors: Option[Stderr],
 }
 
 type Operated[G: send, H: shareable + inert + send, S: send, A: send]: send {
@@ -55,6 +56,7 @@ type Operated[G: send, H: shareable + inert + send, S: send, A: send]: send {
     watch: Sender[Receiver[runner.Phase]],
     settings: Option[runner.operator.BoundPlace],
     probe: Option[Sender[runner.PlaceChargeProbe]],
+    errors: Option[Stderr],
 }
 
 pub opaque type Fixture {
@@ -230,12 +232,12 @@ fn loopback_any(a: Addr) -> bool {
 fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: PlaceJob[G, H, S,
     A]) -> () waits {
     let PlaceJob(config: take config, stop: take halt, status: take root, to: take to, need: need,
-        settings: take settings, probe: take probe) = take job
+        settings: take settings, probe: take probe, errors) = take job
     let tasks = config.tasks
     let (handoff, phases_from): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
     let request = Operated(config: take config, stop: take halt, status: take root,
-        watch: take handoff, settings: take settings, probe: take probe)
+        watch: take handoff, settings: take settings, probe: take probe, errors)
     let run: fn(take Operated[G, H, S, A]) -> Result[runner.Ended, runner.StartError] waits =
         run_operate
     let running = task.spawn(tasks, bytes need, take request, run)
@@ -256,11 +258,14 @@ fn run_place[G: send, H: shareable + inert + send, S: send, A: send](take job: P
 fn run_operate[G: send, H: shareable + inert + send, S: send, A: send](take request: Operated[G, H,
     S, A]) -> Result[runner.Ended, runner.StartError] waits {
     let Operated(config: take config, stop: take halt, status: take root, watch: take phases,
-        settings: take settings, probe: take probe) = take request
-    match take settings {
-        Some(resolved) => runner.operate_settled(take config, take halt, root, Some(take phases),
-            resolved),
-        None => runner.operate_probed(take config, take halt, root, Some(take phases), take probe),
+        settings: take settings, probe: take probe, errors) = take request
+    match (take settings, errors) {
+        (Some(resolved), _) => runner.operate_settled(take config, take halt, root,
+            Some(take phases), resolved),
+        (None, Some(report)) => runner.operate_report(take config, take halt, root,
+            Some(take phases), report),
+        (None, None) => runner.operate_probed(take config, take halt, root, Some(take phases),
+            take probe),
     }
 }
 
@@ -272,13 +277,26 @@ pub fn start[G: send, H: shareable + inert + send, S: send, A: send](take p: run
         },
         Local(_) => return Error(Start(Missing("listen"))),
     }
-    started(take p, None, None, None, within_ms)
+    started(take p, None, None, None, None, within_ms)
 }
 
 pub fn start_probed[G: send, H: shareable + inert + send, S: send, A: send](
     take p: runner.PlaceConfig[G, H, S, A], within_ms: u64, take probe: Option[Sender[
     runner.PlaceChargeProbe]]) -> Result[Fixture, FixtureError] waits {
-    started(take p, None, None, take probe, within_ms)
+    started(take p, None, None, take probe, None, within_ms)
+}
+
+// `start` for a Place that reports on `errors`, as a launched Place does on its stderr.
+pub fn start_reported[G: send, H: shareable + inert + send, S: send, A: send](
+    take p: runner.PlaceConfig[G, H, S, A], errors: Stderr, within_ms: u64) -> Result[Fixture,
+    FixtureError] waits {
+    match p.listen {
+        Network(at) => if !loopback_any(at) {
+            return Error(Start(Missing("listen")))
+        },
+        Local(_) => return Error(Start(Missing("listen"))),
+    }
+    started(take p, None, None, None, Some(errors), within_ms)
 }
 
 // `start` with the operator settings resolved for this Place.
@@ -291,7 +309,7 @@ pub fn start_settled[G: send, H: shareable + inert + send, S: send, A: send](
         },
         Local(_) => return Error(Start(Missing("listen"))),
     }
-    started(take p, None, Some(clone(settings)), None, within_ms)
+    started(take p, None, Some(clone(settings)), None, None, within_ms)
 }
 
 // `start` for a place reached in process (RUNNER-SPEC §14.11): the fixture makes the
@@ -304,13 +322,13 @@ pub fn start_dialed[G: send, H: shareable + inert + send, S: send, A: send](
     }
     let mut placed = take p
     placed.listen = take listen
-    started(take placed, Some(take dialing), None, None, within_ms)
+    started(take placed, Some(take dialing), None, None, None, within_ms)
 }
 
 fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runner.PlaceConfig[G, H,
     S, A], take dialing: Option[Inbox[std.wsock.Dialer]], take settings: Option[
     runner.operator.BoundPlace], take probe: Option[Sender[runner.PlaceChargeProbe]],
-    within_ms: u64) -> Result[Fixture, FixtureError] waits {
+    errors: Option[Stderr], within_ms: u64) -> Result[Fixture, FixtureError] waits {
     if runner.persistent_backing(p.backing) {
         return Error(Start(Missing("backing")))
     }
@@ -335,7 +353,7 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](take p: runne
     let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (me, events): (Sender[PlaceEvent], Receiver[PlaceEvent]) = channel.new(16u64)
     let job = PlaceJob(config: take p, stop: take stop_from, status: latest.handle(root),
-        to: channel.sender(me), need: need, settings: take settings, probe: take probe)
+        to: channel.sender(me), need: need, settings: take settings, probe: take probe, errors)
     let run: fn(take PlaceJob[G, H, S, A]) -> () waits = run_place
     let place = match task.try_spawn(tasks, bytes int.saturating_add(need, OWN_BYTES), take job,
         run) {
@@ -426,10 +444,10 @@ pub fn end(take f: Fixture, within_ms: u64) -> Result[runner.Ended, FixtureError
 // No read waits for longer than this; the fixture's own bounds and V1 end every wait first.
 const IDLE_MS: u64 = 0xffffffffffffffffu64
 
-pub fn client(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes], within_ms: u64) ->
-    Result[Client, CallError] waits {
+pub fn client(f: Fixture, budget: client.WorkerBudget, take offered: Option[Bytes],
+    within_ms: u64) -> Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(f.clock), within_ms)
-    match connect(f, budget, take token, within_ms) {
+    match connect(f, budget, take offered, within_ms) {
         Ok(take c) => Ok(Client(conn: take c, keys: clone(f.keys), next_p: 0u64, next_local: 0u64,
             next_sub: 0u32, subs: list.new(), version: 0u64, lost: false, generation: 0u64,
             tasks: f.tasks, clock: f.clock)),
@@ -445,17 +463,47 @@ pub fn client(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes]
 // One connection to this fixture's place over the transport it was started with, and the
 // transport's own error when it is refused. `within_ms` bounds a TCP open; a dial has no
 // deadline (RUNNER-SPEC §14.11), and the place's Hello alarm ends a session it never binds.
-pub fn connect(f: Fixture, budget: client.WorkerBudget, take token: Option[Bytes],
+pub fn connect(f: Fixture, budget: client.WorkerBudget, take offered: Option[Bytes],
     within_ms: u64) -> Result[wire_client.Conn, wire_client.ConnectError] waits {
     match f.dialer {
         Some(d) => wire_client.connect_dial(f.tasks, budget, std.wsock.copy_dialer(d), f.clock,
-            f.random, f.keys, take token, f.socket),
+            f.random, f.keys, take offered, f.socket),
         None => match latest.read(f.status).addr {
             Some(a) => wire_client.connect_for(f.tasks, budget, f.net, a, f.clock, f.random, f.keys,
-                take token, f.socket, within_ms, IDLE_MS),
+                take offered, f.socket, within_ms, IDLE_MS),
             None => Error(Transport(Eof)),
         },
     }
+}
+
+// A law credential is any bytes. An upgrade carries a credential as a header value, so a
+// law presents its bytes as the hex Bearer token `token` gives, and its binding reads
+// them back with `presented`.
+pub fn token(raw: Bytes) -> Bytes {
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    string.into_bytes(take text)
+}
+
+// The credential value a wire session presenting `raw` offers its binding: what a raw
+// upgrade or dial sends where a client's `token` would ride.
+pub fn bearer(raw: Bytes) -> Bytes {
+    let mut value: Bytes = clone(b"Bearer ")
+    list.append(mut value, token(raw))
+    take value
+}
+
+// The law bytes of a credential a binding received: those `token` encoded when a wire
+// session presented them, else the value as an HTTP request sent it.
+pub fn presented(credential: Bytes) -> Bytes {
+    let n = list.len(credential)
+    if n >= 7u64 && list.slice(credential, 0u64, 7u64) == b"Bearer " {
+        let mut raw: Bytes = list.with_capacity((n - 7u64) / 2u64)
+        if std.hex.decode(mut raw, list.slice(credential, 7u64, n)) {
+            return take raw
+        }
+    }
+    clone(credential)
 }
 
 // The entry keys a client of a place registered by `place` may call.
@@ -468,11 +516,11 @@ pub fn entry_keys[G: send, H: shareable + inert + send](place: StaticFn[fn(mut r
 // It calls on a fresh stream, or with `resume` (from `resume_at`) continues the stream an
 // earlier connection of the same Caller called on, at that stream's next position.
 pub fn client_at(tasks: Tasks, budget: client.WorkerBudget, net: Net, clock: Clock, random: Random,
-    keys: List[Bytes], socket: std.wsock.Config, address: Addr, take token: Option[Bytes],
+    keys: List[Bytes], socket: std.wsock.Config, address: Addr, take offered: Option[Bytes],
     resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), within_ms)
     let conn = match wire_client.connect_for(tasks, budget, net, address, clock, random, keys,
-        take token, socket, within_ms, IDLE_MS) {
+        take offered, socket, within_ms, IDLE_MS) {
         Ok(take c) => take c,
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return if host.mono_ns(clock) >= deadline {
@@ -488,10 +536,10 @@ pub fn client_at(tasks: Tasks, budget: client.WorkerBudget, net: Net, clock: Clo
 // (`platform.local.dialer`). It takes no deadline: an in-process read has none (CONC-17),
 // and the place's Hello alarm answers or closes the session.
 pub fn client_dial(tasks: Tasks, budget: client.WorkerBudget, dialer: std.wsock.Dialer,
-    clock: Clock, random: Random, keys: List[Bytes], socket: std.wsock.Config, take token: Option[
+    clock: Clock, random: Random, keys: List[Bytes], socket: std.wsock.Config, take offered: Option[
     Bytes], resume: Option[wire_client.Resume]) -> Result[Client, CallError] waits {
     let conn = match wire_client.connect_dial(tasks, budget, dialer, clock, random, keys,
-        take token, socket) {
+        take offered, socket) {
         Ok(take c) => take c,
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(_) => return Error(Closed),
@@ -870,14 +918,20 @@ fn relay_run(take job: RelayJob) waits {
     let pool = result.unwrap(std.wsock.pending(config))
     let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
     let (take near, addr) = result.unwrap(host.accept(mut j.listener, Never))
-    let std.wsock.Upgraded(reader: take near_in, writer: take near_out, pending: take lease, ..) =
-        result.unwrap(std.wsock.server(take near, take pending, addr.ip, list.new(), config,
-        j.clock, host.mono_ns(j.clock)))
+    let std.wsock.Upgraded(reader: take near_in, writer: take near_out, pending: take lease,
+        credential: take offered, ..) = result.unwrap(std.wsock.server(take near, take pending,
+        addr.ip, list.new(), config, j.clock, host.mono_ns(j.clock)))
+    // The relay ends the client's upgrade, so it carries that upgrade's token to the place.
+    let carried: Option[Bytes] = match take offered {
+        Some(value) if list.len(value) >= 7u64 && list.slice(value, 0u64, 7u64) == b"Bearer " =>
+            Some(clone(list.slice(value, 7u64, list.len(value)))),
+        _ => None,
+    }
     let far = result.unwrap(host.connect(j.network, j.upstream, Never))
     let (take far_read, take far_write) = std.net.split(take far)
     let std.wsock.Connected(reader: take far_in, writer: take far_out, outgoing: take far_frames,
         ..) = result.unwrap(std.wsock.client(take far_read, take far_write, b"127.0.0.1", "/hirsel",
-        config, j.clock, j.random))
+        config, j.clock, j.random, take carried))
     std.wsock.hello_accepted(take lease)
     let near_frames = result.unwrap(std.wsock.outbound(Server, config, None))
     let RelayJob(cut: take cut, clock: clock, tasks: tasks, ..) = take j

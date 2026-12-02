@@ -1,6 +1,6 @@
 //! Place-side dialer for the native embed ABI fixtures.
 use super::{BYTES_ROWS, push_released, round8, wait_on_thread};
-use hirsel_core_layout::cross::CLIENT;
+use hirsel_core_layout::cross::{CLIENT, SEQ};
 use hirsel_rt_kernel::unit::ledger::{
     Took, UnitCtx,
     conn::{Client, Inbox, Sent},
@@ -18,7 +18,9 @@ fn begin_seal(unit: &mut UnitCtx, inbox: Inbox, sealing: &mut HashMap<usize, Inb
     sealing.insert(key, inbox);
 }
 
-pub(in crate::embed) const DIAL_ROWS: [[u64; 4]; 2] = [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0]];
+/// `std.wsock.Dial` crossing rows: `back`, `accept`, then `credential: Bytes` at offset 16.
+pub(in crate::embed) const DIAL_ROWS: [[u64; 4]; 3] =
+    [[0, CLIENT, 0, 0], [8, CLIENT, 0, 0], [16, SEQ, 1, 1]];
 
 /// Events produced by [`DialServer::poll_event`].
 pub enum DialServerEvent {
@@ -54,7 +56,7 @@ impl DialServer {
             hirsel_rt_kernel::unit::UnitKey::NONE,
             None,
         );
-        let (dial_inbox, dial_client) = unit.conn_open(16, 16, 0, 16, &DIAL_ROWS);
+        let (dial_inbox, dial_client) = unit.conn_open(16, 40, 16 * 4096, 40, &DIAL_ROWS);
         crate::embed::launch::maybe_capture_dialer(&dial_client);
         let mut pending = VecDeque::new();
         push_released(&mut pending, unit.drop_client(dial_client));
@@ -93,7 +95,8 @@ impl DialServer {
                 Took::Item if ident == self.dial_key => {
                     let mut pair: Option<(Client, Client)> = None;
                     let _ = self.dial_inbox.receive_cross(|_, flat, _, _| {
-                        // SAFETY: `Dial` holds `[back: *mut ClientH, accept: *mut ClientH]`.
+                        // SAFETY: `Dial` begins `[back: *mut ClientH, accept: *mut ClientH]`; this
+                        // fixture binds nobody and leaves the credential unread.
                         unsafe {
                             let back = ClientH::take(flat.cast::<*mut ClientH>().read_unaligned());
                             let acc =

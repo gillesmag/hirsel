@@ -52,7 +52,7 @@ database of an earlier client version and opens empty, and
 `client.discardedStorage` names the version it deleted.
 
 Use a stable credential to recover work after a disconnect. The driver
-supplies the credential before Hello and refreshes it once after a credential
+supplies the credential for the WebSocket upgrade and refreshes it once after a credential
 refusal. A principal change clears the previous principal's images. Pending
 work can recover only under its original principal.
 

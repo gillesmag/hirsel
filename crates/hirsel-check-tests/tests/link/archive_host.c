@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
     REQUIRE_ANCHOR();
     assert(adjacent_value() == 71);
     if (argc == 1) {
-        hirsel_bytes manifest = hirsel_embed_v2_manifest();
+        hirsel_bytes manifest = hirsel_embed_v3_manifest();
         assert(manifest.len > 0);
         assert(fwrite(manifest.ptr, 1, manifest.len, stdout) == manifest.len);
         return 0;
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         .store_dir = text(argv[2]),
     };
     hirsel_runtime rt;
-    hirsel_status status = hirsel_embed_v2_start(&config, &rt, &report);
+    hirsel_status status = hirsel_embed_v3_start(&config, &rt, &report);
     if (!strcmp(argv[4], "refused")) {
         assert(status == HIRSEL_REFUSED && rt.generation == 0);
         if (!strstr(end_reason, argv[5])) {
@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     const uint8_t put[] = {7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     peer_call(&peer,0,1,(hirsel_bytes){put,sizeof put},5000);
     hirsel_bytes answer=peer_outcome(&peer);
-    assert(hirsel_embed_v2_stop(rt,&report)==HIRSEL_OK);
+    assert(hirsel_embed_v3_stop(rt,&report)==HIRSEL_OK);
     assert(report.len==8 && word32(report.ptr)==HIRSEL_END_STOPPED);
     struct sigaction action;
     assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == SIG_DFL);

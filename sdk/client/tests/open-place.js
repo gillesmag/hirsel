@@ -23,8 +23,8 @@ const place = await openPlace('/hirsel', {
   credential: async () => bytes,
   storage: new MemoryStorage(),
   crashDurable: false,
-  socket(url, protocol) {
-    opened.push([url, protocol]);
+  socket(url, protocols) {
+    opened.push([url, protocols]);
     const socket = {binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
       send() {}, close() {}};
     sockets.push(socket);
@@ -33,7 +33,9 @@ const place = await openPlace('/hirsel', {
 });
 try {
   await setImmediate();
-  assert.deepEqual(opened, [['wss://client.test/hirsel', ['hirsel.10', 'hirsel']]]);
+  // The credential rides the upgrade as one subprotocol entry after the wire revisions
+  // (RUNNER-SPEC "Upgrade credential"): unpadded base64url of the source's bytes.
+  assert.deepEqual(opened, [['wss://client.test/hirsel', ['hirsel.11', 'hirsel', 'hirsel.bearer.' + encoded]]]);
   // Close 4402 ends the binding (sdk.md "BindingRevoked"): the page hears the state with its code.
   const states = [];
   place.observeState((state, code) => states.push([state, code]));

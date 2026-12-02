@@ -172,7 +172,7 @@ unsafe fn read_sized_struct<T: Copy>(ptr: *const T) -> Result<T, HirselStatus> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v2_manifest() -> HirselBytes {
+pub extern "C" fn hirsel_embed_v3_manifest() -> HirselBytes {
     match current_program() {
         Some(prog) => HirselBytes::from_slice(prog.manifest),
         None => HirselBytes::default(),
@@ -180,9 +180,9 @@ pub extern "C" fn hirsel_embed_v2_manifest() -> HirselBytes {
 }
 
 /// # Safety
-/// `config` and `out` follow the `hirsel_embed.h` ABI v2 contract.
+/// `config` and `out` follow the `hirsel_embed.h` ABI v3 contract.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_start(
+pub unsafe extern "C" fn hirsel_embed_v3_start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,
     reason: *mut HirselBuffer,
@@ -257,7 +257,7 @@ unsafe fn start(
         *out = HirselRuntime { generation: 0 };
     }
 
-    // Phase 2: ABI v2 validation BEFORE touching the registry.
+    // Phase 2: ABI v3 validation BEFORE touching the registry.
     let Some(program) = program else {
         return HIRSEL_ABI_MISMATCH;
     };
@@ -395,11 +395,21 @@ unsafe fn start(
     }
 }
 
+/// The most bearer token bytes one dial carries: `std.wsock.DIAL_CREDENTIAL_MAX` less
+/// the `Bearer ` scheme the Place's binding reads before it.
+pub const HIRSEL_DIAL_TOKEN_MAX: usize = 4096 - BEARER.len();
+const BEARER: &[u8] = b"Bearer ";
+
+/// `token` is the session's bearer token, empty for none. The Place's binding reads it
+/// as an upgrade's `Authorization: Bearer <token>` (RUNNER-SPEC "Upgrade credential").
+///
 /// # Safety
-/// Output arguments must point to disjoint writable storage.
+/// The token must be readable for the duration of this call. Output arguments must point
+/// to disjoint writable storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_dial(
+pub unsafe extern "C" fn hirsel_embed_v3_dial(
     runtime: HirselRuntime,
+    token: HirselBytes,
     max: *mut u64,
     out: *mut HirselSession,
 ) -> HirselStatus {
@@ -410,10 +420,21 @@ pub unsafe extern "C" fn hirsel_embed_v2_dial(
         *out = HirselSession::default();
         *max = 0;
     }
+    let Ok(token) = (unsafe { token.as_slice() }) else {
+        return HIRSEL_ABI_MISMATCH;
+    };
+    if token.len() > HIRSEL_DIAL_TOKEN_MAX {
+        return HIRSEL_TOO_LARGE;
+    }
+    let credential = if token.is_empty() {
+        Vec::new()
+    } else {
+        [BEARER, token].concat()
+    };
     let Some((g, _guard)) = registry::admit(runtime.generation) else {
         return HIRSEL_STOPPED;
     };
-    match g.dial() {
+    match g.dial(credential) {
         Ok(id) => {
             unsafe {
                 *out = HirselSession {
@@ -429,7 +450,7 @@ pub unsafe extern "C" fn hirsel_embed_v2_dial(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hirsel_embed_v2_hangup(session: HirselSession) -> HirselStatus {
+pub extern "C" fn hirsel_embed_v3_hangup(session: HirselSession) -> HirselStatus {
     let Some((g, _guard)) = registry::admit(session.generation) else {
         return HIRSEL_STOPPED;
     };
@@ -439,7 +460,7 @@ pub extern "C" fn hirsel_embed_v2_hangup(session: HirselSession) -> HirselStatus
 /// # Safety
 /// The frame must be readable for the duration of this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_send(
+pub unsafe extern "C" fn hirsel_embed_v3_send(
     session: HirselSession,
     frame: HirselBytes,
 ) -> HirselStatus {
@@ -458,7 +479,7 @@ pub unsafe extern "C" fn hirsel_embed_v2_send(
 /// # Safety
 /// The buffer must name writable caller-owned storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_recv(
+pub unsafe extern "C" fn hirsel_embed_v3_recv(
     session: HirselSession,
     frame: *mut HirselBuffer,
 ) -> HirselStatus {
@@ -477,7 +498,7 @@ pub unsafe extern "C" fn hirsel_embed_v2_recv(
 /// # Safety
 /// The output sequence and readiness flags must be disjoint and writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_wait(
+pub unsafe extern "C" fn hirsel_embed_v3_wait(
     session: HirselSession,
     interests: u32,
     after: u64,
@@ -517,7 +538,7 @@ pub unsafe extern "C" fn hirsel_embed_v2_wait(
 /// # Safety
 /// The buffer must name writable caller-owned storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_embed_v2_stop(
+pub unsafe extern "C" fn hirsel_embed_v3_stop(
     runtime: HirselRuntime,
     end: *mut HirselBuffer,
 ) -> HirselStatus {

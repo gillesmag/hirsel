@@ -11,7 +11,7 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
   const secret = Uint8Array.from([0xc7, 0x5e, 0xc2, 0xe7, 0x9a, 0x3d, 0x41, 0xb6, 0x08, 0xf1, 0x6c, 0xd3, 0x27, 0x8e, 0x55, 0xa9]);
   const answerAll = server => { server.onCall = (item, socket) => server.answer(socket, item.stream, item.p, returned(item.arg[0])); };
 
-  // Bugs: a payload recording carries the Hello credential; a capture with a missing entry, start or
+  // Bugs: a payload recording carries the credential the host supplied; a capture with a missing entry, start or
   // capture level still claims Grade 1; a client capture claims Grade 2 or 3 by itself.
   // Oracle: the credential the host supplied, and the grade table of DESIGN step 4.
   tests.tap_recording_redacts_and_grades = async () => {
@@ -21,7 +21,7 @@ export function tapLaws({runtime, setup, ready, settle, want, bytes, returned}) 
     assert.deepEqual(await h.client.call(want, bytes(7), x => x), returned(7));
     const recording = h.tap.recording(), text = JSON.stringify(recording);
     assert(!text.includes(hex(secret)), 'the recording holds no credential bytes');
-    assert(recording.redactions.some(({field}) => field === 'Hello.credential'), 'the withheld credential is listed');
+    assert(recording.redactions.some(({field}) => field === 'Completed.Credential'), 'the withheld credential is listed');
     assert.equal(recording.scope.place, 'ws://scripted');
 
     const whole = tap.exportRepro(recording);

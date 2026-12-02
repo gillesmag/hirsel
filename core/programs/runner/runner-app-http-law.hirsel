@@ -285,7 +285,8 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     Ok(())
 }
 
-fn app_http_law_busy(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+fn app_http_law_busy(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    let credential = fixture.presented(offered)
     if credential == b"busy" || credential == b"Bearer busy" {
         return Error(Unavailable)
     }

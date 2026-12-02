@@ -5,6 +5,7 @@ public enum SessionError: Error, Sendable {
     case refused(EndReason)
     case pullInProgress
     case unsupportedURL
+    case credentialNotHeaderText
 }
 
 private final class SocketEvents: NSObject, URLSessionWebSocketDelegate, Sendable {
@@ -68,10 +69,21 @@ private final class WebSocketTransport: FrameTransport {
     private let socket: URLSessionWebSocketTask
     private let events: SocketEvents
 
-    init(url: URL, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) {
+    init(url: URL, token: Data?, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) throws {
+        var request = URLRequest(url: url)
+        request.setValue(subprotocolName + ", " + neutralSubprotocolName, forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        // The credential rides the upgrade (RUNNER-SPEC "Upgrade credential"). A token that
+        // is not header text has no spelling there, so the dial fails before any byte.
+        if let token {
+            guard let text = String(data: token, encoding: .utf8), !text.isEmpty,
+                  text.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f }) else {
+                throw SessionError.credentialNotHeaderText
+            }
+            request.setValue("Bearer " + text, forHTTPHeaderField: "Authorization")
+        }
         events = SocketEvents(opened: opened, completed: failed)
         session = URLSession(configuration: .ephemeral, delegate: events, delegateQueue: nil)
-        socket = session.webSocketTask(with: url, protocols: [subprotocolName, neutralSubprotocolName])
+        socket = session.webSocketTask(with: request)
     }
 
     func start() {
@@ -99,9 +111,11 @@ private final class WebSocketTransport: FrameTransport {
 }
 
 public actor RemoteSession {
-    public typealias Dial = @Sendable (@escaping @Sendable (String?) -> Void, @escaping @Sendable (UInt32) -> Void) throws -> any FrameTransport
+    /// The first argument is the bearer token this connection presents, nil for none.
+    public typealias Dial = @Sendable (Data?, @escaping @Sendable (String?) -> Void, @escaping @Sendable (UInt32) -> Void) throws -> any FrameTransport
     private let connect: Dial
     private let credential: @Sendable () async throws -> Data?
+    private var token: Data?
     private var state: ClientState
     private var attempt: UInt64?
     private var connected = false
@@ -121,8 +135,8 @@ public actor RemoteSession {
     public init(url: URL, place: PlaceConfiguration,
                 credential: @escaping @Sendable () async throws -> Data? = { nil }) throws {
         guard url.scheme == "ws" || url.scheme == "wss" else { throw SessionError.unsupportedURL }
-        self.init(place: place, credential: credential) { opened, failed in
-            WebSocketTransport(url: url, opened: opened, failed: failed)
+        self.init(place: place, credential: credential) { token, opened, failed in
+            try WebSocketTransport(url: url, token: token, opened: opened, failed: failed)
         }
     }
 
@@ -230,10 +244,8 @@ public actor RemoteSession {
         switch effect.request {
         case .credential:
             Task { [weak self, credential] in
-                let done: Completion
-                do { done = .credential(try await credential()) }
-                catch { done = .failed("CredentialUnavailable") }
-                await self?.apply(.completed(effect.operation, done))
+                do { await self?.fetched(effect.operation, try await credential()) }
+                catch { await self?.apply(.completed(effect.operation, .failed("CredentialUnavailable"))) }
             }
         case .connect:
             dial(effect.operation)
@@ -251,10 +263,16 @@ public actor RemoteSession {
         }
     }
 
+    // The next connection presents `value`; the kernel learns only that a source answered.
+    private func fetched(_ id: UInt64, _ value: Data?) {
+        token = value
+        _ = apply(.completed(id, .credential(value)))
+    }
+
     private func dial(_ id: UInt64) {
         attempt = id
         do {
-            let channel = try connect(
+            let channel = try connect(token,
                 { [weak self] name in Task { await self?.opened(id, name) } },
                 { [weak self] code in Task { await self?.failedHandshake(id, code) } })
             transport = channel

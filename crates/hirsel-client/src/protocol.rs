@@ -2,7 +2,7 @@
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
     Some("ba8010ef18e58af7b99154f843a3bc7c81b148df82e26e42c9e441c6c3cff0aa");
-pub const SUBPROTOCOL: &str = "hirsel.10";
+pub const SUBPROTOCOL: &str = "hirsel.11";
 
 crate::wire! {
     type RowKeyTable = u32;
@@ -10,7 +10,7 @@ crate::wire! {
 
 crate::wire! {
     enum Frame {
-        0 => Hello(f0: Option<Vec<u8>>, f1: Vec<Want>, f2: WindowWant, f3: Option<StorePosition>),
+        0 => Hello(f0: Vec<Want>, f1: WindowWant, f2: Option<StorePosition>),
         1 => Call(f0: Vec<CallItem>, f1: Vec<LocalItem>),
         2 => Subscribe(f0: u32, f1: u32, f2: Vec<u8>, f3: Option<Vec<u8>>, f4: Option<Freshness>, f5: Option<Context>),
         3 => Unsubscribe(f0: u32),

@@ -535,10 +535,10 @@ fn anchor(archive: &Path) -> String {
 fn exports_and_index(fixture: &Fixture, path: &Path) {
     let anchor = anchor(path);
     let build = anchor
-        .strip_prefix("hirsel_embed_v2_require_anchor_")
+        .strip_prefix("hirsel_embed_v3_require_anchor_")
         .unwrap();
     let prefix = format!("hirsel_{build}_");
-    let symbol = format!("hirsel_embed_v2_anchor_{build}");
+    let symbol = format!("hirsel_embed_v3_anchor_{build}");
     let spec = include_str!("../../../../docs/spec/embed.md");
     let fence = spec
         .split("## EMB-4:")
@@ -553,9 +553,9 @@ fn exports_and_index(fixture: &Fixture, path: &Path) {
     let exports: BTreeSet<_> = fence
         .lines()
         .filter_map(|line| {
-            let (_, name) = line.split_once(" hirsel_embed_v2_")?;
+            let (_, name) = line.split_once(" hirsel_embed_v3_")?;
             name.split_once('(')
-                .map(|(name, _)| format!("hirsel_embed_v2_{name}"))
+                .map(|(name, _)| format!("hirsel_embed_v3_{name}"))
         })
         .collect();
     assert_eq!(exports.len(), 8);
@@ -611,7 +611,7 @@ fn exports_and_index(fixture: &Fixture, path: &Path) {
 fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
     let source = fixture.work.join("two.c");
     fs::write(&source, format!(
-        "#include \"{}\"\n#include \"{}\"\nint main(void) {{ {}(); {}(); return hirsel_embed_v2_manifest().len == 0; }}",
+        "#include \"{}\"\n#include \"{}\"\nint main(void) {{ {}(); {}(); return hirsel_embed_v3_manifest().len == 0; }}",
         a.with_file_name("hirsel_product.h").display(), b.with_file_name("hirsel_product.h").display(),
         anchor(a), anchor(b),
     )).unwrap();
@@ -629,7 +629,7 @@ fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
         assert!(!status.success());
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(
-            stderr.contains("duplicate symbol: hirsel_embed_v2_"),
+            stderr.contains("duplicate symbol: hirsel_embed_v3_"),
             "{stderr}"
         );
     }

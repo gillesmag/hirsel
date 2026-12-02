@@ -64,7 +64,7 @@ pub(super) struct Generation {
 }
 
 impl Generation {
-    pub fn dial(&self) -> Result<u64, HirselStatus> {
+    pub fn dial(&self, credential: Vec<u8>) -> Result<u64, HirselStatus> {
         let mut table = self.sessions.lock().unwrap();
         if table.end.is_some() {
             return Err(HIRSEL_ENDED);
@@ -76,6 +76,7 @@ impl Generation {
         if !self.transport.send_cmd(TransportCmd::Dial {
             session: sid,
             pipe: pipe.clone(),
+            credential,
         }) {
             return Err(HIRSEL_STOPPED);
         }

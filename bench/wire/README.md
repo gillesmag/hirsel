@@ -29,7 +29,7 @@ cargo run --locked --release --manifest-path bench/wire/Cargo.toml --bin wire-lo
   converge --url ws://127.0.0.1:7700/hirsel --clients 8 --toggles 1000 --pace 10
 ```
 
-`--wants PATH` on both binaries accepts a binary `Hello(None, [toggle, board])`
+`--wants PATH` on both binaries accepts a binary `Hello([toggle, board])`
 with the generated checkbox identities and fingerprints. The benchmark's default
 identities are for its own reference. In particular, its default erased Cover
 fingerprint is zero. Supply the real generated Hello to exercise Hirsel with
@@ -38,7 +38,7 @@ canonical `core/programs/runner/frame-vectors.json`. The Rust convergence driver
 is a smoke test until the W4c/W6 SDK harness is available. A local Rust smoke
 pass does not qualify the Node/browser `converge` acceptance.
 
-The hand codec speaks `hirsel.10` (RUNNER-SPEC §3). The Welcome carries the
+The hand codec speaks `hirsel.11` (RUNNER-SPEC §3). The Welcome carries the
 Caller, launch target, `n_place`, the server's keyed time and its stream
 retention. A Call names a client-minted stream `(t, n)`: each client mints one
 at the Welcome's keyed time and keeps it across a reconnect that resends a

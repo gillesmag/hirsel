@@ -35,10 +35,10 @@ pub fn law_release_digest() -> bool {
         "eab2586620e88429ab011d50b6feaa03da24133743c844bbb7f35208df7c5c35") {
         return false
     }
-    let left = runner.Exported(described: runner.Described(kind: Compute, identity: digest_bytes(
-        "a"), args: digest_bytes("ab"), result: digest_bytes("c"), recovery: None,
-        reply_max: runner.DEFAULT_REPLY_MAX, reads: None), args_fp: 4u64, result_fp: 5u64,
-        revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+    let left = runner.Exported(described: runner.Described(kind: Compute,
+        identity: digest_bytes("a"), args: digest_bytes("ab"), result: digest_bytes("c"),
+        recovery: None, reply_max: runner.DEFAULT_REPLY_MAX, reads: None), args_fp: 4u64,
+        result_fp: 5u64, revision: digest_bytes("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
     let right = runner.Exported(described: runner.Described(kind: Query, identity: digest_bytes(
         "b"), args: list.new(), result: digest_bytes("d"), recovery: None,
         reply_max: runner.DEFAULT_REPLY_MAX, reads: Some(Primary)), args_fp: 7u64, result_fp: 8u64,
@@ -191,8 +191,9 @@ fn place_with_hung_steps(mut r: Calls, steps: u64) -> Result[(), runner.Register
     runner.compute(mut r, code.describe(answer), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
     runner.query_as(mut r, code.describe(mine), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
-    runner.query_as_via(mut r, code.describe(mine_low), MineVia(body: code.describe(mine_low),
-        shift: MINE_VIA_SHIFT), mine_via, query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+    runner.query_as_via(mut r, code.describe(mine_low),
+        MineVia(body: code.describe(mine_low), shift: MINE_VIA_SHIFT), mine_via, query_slots()?,
+        65536u64, runner.DEFAULT_STEPS)
 }
 
 // subs_wired's query: keys 0 to 1,000 of "data".
@@ -231,8 +232,8 @@ fn mine_low(tx: store.Tx, h: Hd, low: u64, take _arg: u32) -> Result[runner.Answ
 }
 
 fn query_key(id: View[Bytes]) -> Bytes {
-    let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
-        query_slots())))
+    let result_schema = result.unwrap(
+        runner.query_result_schema(std.codec.of_unit(), result.unwrap(query_slots())))
     runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(std.codec.of_u32())),
         std.codec.fingerprint_of(result_schema), None)
 }
@@ -255,8 +256,8 @@ const N_PLACE: u64 = 1048576u64
 // reply is what Returned carries: Result[R, E] for transact, R for compute (v2.11.2).
 fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R], recovery: Option[
     runner.Recovery]) -> Bytes {
-    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)), result.unwrap(
-        std.codec.schema_fingerprint(cr)), recovery)
+    runner.entry_key(id, result.unwrap(std.codec.schema_fingerprint(ca)),
+        result.unwrap(std.codec.schema_fingerprint(cr)), recovery)
 }
 
 // The reply of every transact here: Result[u64, u32].
@@ -397,9 +398,9 @@ type Drive: send {
 
 fn client_keys() -> List[Bytes] {
     let mut requested_keys: List[Bytes] = list.new()
-    for key in[k_write(), k_refuse(), k_crash(), k_tally(), k_named(), k_flood(), k_everything(),
-        k_mine(), key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(), Some(
-        Recovered)), key_of(code.identity(code.describe(answer)), std.codec.of_u64(),
+    for key in [k_write(), k_refuse(), k_crash(), k_tally(), k_named(), k_flood(), k_everything(),
+        k_mine(), key_of(code.identity(code.describe(hung)), std.codec.of_u64(), reply(),
+        Some(Recovered)), key_of(code.identity(code.describe(answer)), std.codec.of_u64(),
         std.codec.of_u64(), None), key_of(code.identity(code.describe(write)), std.codec.of_u32(),
         reply(), Some(Recovered))] {
         list.push(mut requested_keys, clone(key))
@@ -436,6 +437,7 @@ fn paired(take r: Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
         Error(Underfunded(_)) => fail("calls: fixture client underfunded"),
         Error(Behind(_)) => fail("calls: fixture server is behind"),
         Error(BookmarkReset) => fail("calls: fixture refused the bookmark"),
+        Error(SealedOffTls) => fail("calls: a Clear fixture token was refused as Sealed"),
     }
 }
 
@@ -467,8 +469,9 @@ fn ask(cn: Conn, clock: Clock, s: u64, p: u64, take key: Bytes, take arg: Bytes,
     let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn {
-        Socket(wire, _, birth) => wire_client.send_call(wire, store.StreamId(t: birth, n: int.widen(
-            stream)), p, wire_client.slot(client_keys(), key), ms, take arg),
+        Socket(wire, _, birth) => wire_client.send_call(wire,
+            store.StreamId(t: birth, n: int.widen(stream)), p, wire_client.slot(client_keys(), key),
+            ms, take arg),
         _ => fail("calls: synthetic owner cannot call")
     }
 }
@@ -593,8 +596,8 @@ fn group(take g: Group) -> () waits {
     // answered at once and is not one of the requests the group holds.
     while list.len(initial) < g.initial {
         match result.unwrap(channel.receive(g.from)) {
-            ReadStreamTime(take to, bookmark) => result.unwrap(channel.try_send(g.head,
-                ReadStreamTime(take to, bookmark))),
+            ReadStreamTime(take to, bookmark) => result.unwrap(
+                channel.try_send(g.head, ReadStreamTime(take to, bookmark))),
             take request => {
                 list.push(mut initial, take request);
                 let _ = channel.send(g.accepted, ())
@@ -758,13 +761,13 @@ pub fn law_calls_session_charge(c: Clock, r: Random, tasks: Tasks, n: Net, trace
 pub fn law_calls_group_version(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     bool waits {
     let mut plain_token: Bytes = list.new()
-    let plain = served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory,
-        1074790400u64, store.default_settings()))), c, tasks, n, r, mut plain_token, 2u64,
-        drive_group, trace_sink)
+    let plain = served_on(result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        c, tasks, n, r, mut plain_token, 2u64, drive_group, trace_sink)
     let mut subscribed_token: Bytes = list.new()
-    let subscribed = served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory,
-        1074790400u64, store.default_settings()))), c, tasks, n, r, mut subscribed_token, 2u64,
-        drive_group_subscribed, trace_sink)
+    let subscribed = served_on(result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        c, tasks, n, r, mut subscribed_token, 2u64, drive_group_subscribed, trace_sink)
     plain && subscribed
 }
 
@@ -799,8 +802,9 @@ fn drive_joiners(take d: Drive) -> () waits {
 pub fn law_calls_joiners(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) ->
     bool waits {
     let mut token: Bytes = list.new()
-    served_on(result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
-        store.default_settings()))), c, tasks, n, r, mut token, 3u64, drive_joiners, trace_sink)
+    served_on(result.unwrap(
+        store.memory(c, r, store.writer_opening(Memory, 1074790400u64, store.default_settings()))),
+        c, tasks, n, r, mut token, 3u64, drive_joiners, trace_sink)
 }
 
 pub fn law_calls_session_mismatch(c: Clock, r: Random, tasks: Tasks, n: Net,
@@ -864,12 +868,12 @@ fn anonymous_reply(d: Drive, birth: u64, guest: bool) -> (Option[u64], runner.Ca
         None
     }
     let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take binding, d.head, d.post, code.describe(place), requested, Some(clone(
-        d.token)), 0u64, 2097152u64))
+        d.random, take binding, d.head, d.post, code.describe(place), requested,
+        Some(fixture.token(d.token)), 0u64, 2097152u64))
     runner.stop_grants(Some(take binds))
     let caller: runner.Caller = clone(wire.caller)
-    wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested,
-        k_write()), 10000u32, u64_arg(5u64))
+    wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64,
+        wire_client.slot(requested, k_write()), 10000u32, u64_arg(5u64))
     let observed = match wire_client.next(wire) {
         Ok(Batch(_, _, _, _, done, _)) if list.len(done) == 1u64 => if done[0u64].stream ==
             store.StreamId(t: birth, n: 7u64) && done[0u64].p == 0u64 {
@@ -1088,8 +1092,9 @@ fn drive_refusals(take d: Drive) -> () waits {
         want(is(f.outcome, Refused(Malformed(runner.Bad(kind: 0u32, at: 0u64)))) && f.version ==
             0u64, "refusals: malformed")
     }
-    ask(s0, d.clock, 1u64, 0u64, key_of(code.identity(code.describe(write)), std.codec.of_u32(),
-        reply(), Some(Recovered)), u64_arg(3u64), LATER)
+    ask(s0, d.clock, 1u64, 0u64,
+        key_of(code.identity(code.describe(write)), std.codec.of_u32(), reply(), Some(Recovered)),
+        u64_arg(3u64), LATER)
     want(is(frame(s0).outcome, Refused(NoEntry)), "refusals: NoEntry")
     ask(s0, d.clock, 1u64, 0u64, k_write(), u64_arg(3u64), 0u64)
     want(is(frame(s0).outcome, Refused(Deadline)), "refusals: Deadline")

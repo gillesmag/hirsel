@@ -523,14 +523,17 @@ struct ClientCorpus {
         let losses = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("client-close-loss.json")
         for test in try JSONDecoder().decode([CloseLossCase].self, from: Data(contentsOf: losses)) {
             var peer = Peer()
-            let credential = Data([17, 21])
-            peer.credential = credential
-            try require(try peer.hello() == credential, "\(test.name): wrong initial credential")
+            // The driver sends the credential with each upgrade, so the kernel asks for it once
+            // per attempt and no frame carries it (RUNNER-SPEC "Upgrade credential").
+            peer.credential = Data([17, 21])
+            try peer.hello()
+            try require(peer.asked == 1, "\(test.name): the open did not ask for one credential")
             _ = try peer.input(.lost(peer.attempt, test.transportCode))
             try require(peer.state.isOffline && peer.state.lastCloseCode == test.peerCode,
                         "\(test.name): wrong offline state or peer close code")
             _ = try peer.page()
-            try require(try peer.hello(reconnecting: true) == credential, "\(test.name): wrong retry credential")
+            try peer.hello(reconnecting: true)
+            try require(peer.asked == 2, "\(test.name): the retry did not ask for a fresh credential")
             print("PASS \(test.name)")
         }
         try malformedAndBudget()

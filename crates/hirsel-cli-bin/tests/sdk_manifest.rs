@@ -515,7 +515,7 @@ fn swift_sdk_writes_one_projection_and_refuses_target_dependent_entries() {
             .0;
         assert!(generated_entries.contains(&format!("{helper}()")));
         let prefix = helper
-            .strip_prefix("hirsel_embed_v2_require_anchor_")
+            .strip_prefix("hirsel_embed_v3_require_anchor_")
             .unwrap();
         check_archive_exports(&archive, prefix);
         let module = fs::read_to_string(slice.join("Headers/module.modulemap")).unwrap();
@@ -556,7 +556,7 @@ fn check_archive_exports(archive: &[u8], prefix: &str) {
             member.name(),
         );
     }
-    let anchor = format!("_hirsel_embed_v2_anchor_{prefix}");
+    let anchor = format!("_hirsel_embed_v3_anchor_{prefix}");
     let member = file
         .members()
         .map(Result::unwrap)

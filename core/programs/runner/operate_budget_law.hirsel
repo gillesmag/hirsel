@@ -151,7 +151,8 @@ fn budget_task(n: u64) -> u64 {
 // the corresponding sender. The group holds 256 KiB, six frames, its link tasks,
 // its end of the link (a 64-byte
 // record, a Bytes and one frame with a 16-byte length prefix), a 64-byte start answer
-// and one Dial per connection. The served Net holds 128 KiB, one frame and a row with its
+// and one Dial per connection. The dial queue and opening dials each hold one
+// 4 KiB credential per connection. The served Net holds 128 KiB, one frame and a row with its
 // 1,052-byte record per connection, charged once as its task and once as its Unit,
 // beside a 64 KiB link, one admission, Bytes and Exchange per connection, the Place's
 // end of the link and its 256 bytes of start answers.
@@ -165,7 +166,7 @@ fn budget_front_bytes() -> u64 {
     let group = 262144u64 + 6u64 * frame + budget_task(reader + 2u64 * frame) + budget_task(
         reader) + budget_task(writer + 2u64 * frame) + 2u64 * (budget_task(reader) + budget_task(
         writer) + 8192u64 + 2076u64 + bytes[Option[Sender[Option[bool]]]]) + link + 64u64 + 2u64 *
-        bytes[std.wsock.Dial]
+        bytes[std.wsock.Dial] + 4u64 * 4096u64
     budget_task(group) + budget_task(reader + 2u64 * frame) + budget_task(writer + 2u64 * frame) +
         budget_task(service) + service + 65536u64 + 2u64 * (bytes[FrontAdmission] + bytes[Bytes] +
         bytes[std.http_front.Exchange]) + link + 256u64

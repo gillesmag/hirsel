@@ -84,6 +84,7 @@ struct Peer {
     var now: UInt64 = 1_369_353_600_000
 
     var credential: Data?
+    var asked = 0
 
     init(place: PlaceConfiguration = memoryPlace) {
         self.place = place
@@ -97,6 +98,7 @@ struct Peer {
         for effect in output.effects {
             switch effect.request {
             case .credential:
+                asked += 1
                 _ = try input(.completed(effect.operation, .credential(credential)))
             case .connect:
                 attempt = effect.operation
@@ -114,16 +116,15 @@ struct Peer {
         return output.pull
     }
 
-    mutating func hello(reconnecting: Bool = false, configuration: Open = config) throws -> Data? {
+    mutating func hello(reconnecting: Bool = false, configuration: Open = config) throws {
         _ = try input(.host(reconnecting ? .reconnect : .open(configuration)))
-        guard case let .hello(bytes, wants, _, _)? = sends.first else { throw LawFailure("Hello missing") }
+        guard case let .hello(wants, _, _)? = sends.first else { throw LawFailure("Hello missing") }
         try require(wants == place.entries.map(\.want), "Hello changed Want.recovery")
         sends.removeAll()
-        return bytes
     }
 
     mutating func open(reconnecting: Bool = false, configuration: Open = config) throws {
-        _ = try hello(reconnecting: reconnecting, configuration: configuration)
+        try hello(reconnecting: reconnecting, configuration: configuration)
         let grant = CallCredit(calls: 100_000, byte_count: 10_000_000, share_calls: 256, share_bytes: 1_000_000)
         _ = try input(.received(attempt, .welcome(Caller(issuer: 2, subject: Data([1])), attempt,
             grant, 262_144, 0, digest, "corpus", 1_048_576, 1_369_353_600_000, 100_000, StoreId(hi: 0, lo: 0), 0)))

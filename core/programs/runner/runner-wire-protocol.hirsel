@@ -41,7 +41,7 @@ pub type Refusal: codec + send =
     | Behind(store.Position)
 
 pub type Frame: codec + send =
-    Hello(Option[Bytes], List[Want], WindowWant, Option[store.Position])
+    Hello(List[Want], WindowWant, Option[store.Position])
     | Call(List[CallItem], List[LocalItem])
     | Subscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness], Option[std.telemetry.Context])
     | Unsubscribe(u32)
@@ -96,8 +96,8 @@ const RESET_HEADER_BYTES: u64 = 32u64
 pub fn single_call(stream: StreamId, p: u64, wire_slot: u32, deadline_ms: u32, take arg: Bytes) ->
     Frame {
     let mut items: List[CallItem] = list.with_capacity(1u64)
-    list.push(mut items, CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg,
-        trace: None))
+    list.push(mut items,
+        CallItem(stream, p, slot: wire_slot, deadline_ms, arg: take arg, trace: None))
     Call(take items, list.new())
 }
 
@@ -195,8 +195,8 @@ fn wire_part_size(p: Part) -> u64 noalloc {
 
 fn wire_output_size(f: Frame) -> u64 noalloc {
     match f {
-        Hello(token, wanted, _, bookmark) => {
-            let mut size = 32u64 + wire_optional_bytes(token)
+        Hello(wanted, _, bookmark) => {
+            let mut size = 28u64
             if let Some(_) = bookmark {
                 size += POSITION_BYTES
             }
@@ -301,8 +301,8 @@ fn unpack_group(packed: OwedGroup) -> Group {
     }
     let payload_codec: std.codec.Codec[(Option[Bytes], List[Row], List[GroupEvent])] =
         std.codec.of()
-    let (take value, take rows, take events) = result.unwrap(std.codec.decode(payload_codec,
-        packed.payload))
+    let (take value, take rows, take events) = result.unwrap(
+        std.codec.decode(payload_codec, packed.payload))
     Delta(packed.sub, take value, take rows, take events)
 }
 
@@ -350,8 +350,8 @@ fn retained_groups_charge(groups: List[Group]) -> u64 noalloc {
                 if let Some(changed) = value {
                     room_needed += wire_round(list.capacity(changed))
                 }
-                room_needed += retained_rows_charge(rows) + wire_round(32u64 * list.capacity(
-                    events))
+                room_needed += retained_rows_charge(rows) + wire_round(
+                    32u64 * list.capacity(events))
                 for occurrence in events {
                     room_needed += wire_round(list.capacity(occurrence.payload))
                 }
@@ -492,16 +492,16 @@ fn place_wire_window(c: WireConfig, max_sessions: u64, target_size: u64,
         return Error(Missing("max_sessions"))
     }
     if max_sessions > WIRE_OWNER_LIMIT {
-        return Error(Exceeds(Bound(name: "max_sessions", value: max_sessions,
-            limit: WIRE_OWNER_LIMIT)))
+        return Error(
+            Exceeds(Bound(name: "max_sessions", value: max_sessions, limit: WIRE_OWNER_LIMIT)))
     }
     if let Some(take problem) = wire_problem(c, target_size) {
         return Error(take problem)
     }
     let window = operator.call_window(settings)
     if let Some(shortage) = wire_credit_budget(c, c.n_pool, max_sessions, window) {
-        return Error(Open(Operator(UnderfundedWindow(shortage, operator.call_window_origin(
-            settings)))))
+        return Error(
+            Open(Operator(UnderfundedWindow(shortage, operator.call_window_origin(settings)))))
     }
     Ok(window)
 }

@@ -49,6 +49,20 @@ import { LinkProbe } from './round-trip.js';
 import { subprotocol } from './protocol/frame.js';
 // Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
 const neutralSubprotocol = 'hirsel';
+// The fixed prefix of the subprotocol entry that carries a page's credential; the rest of the
+// entry is the token in unpadded base64url.
+const bearerEntry = 'hirsel.bearer.';
+/**
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
+function base64url(bytes) {
+    let binary = '';
+    for (let at = 0; at < bytes.length; at += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
+    }
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
 /**
  * @import {CallItem, Done, Frame, LocalItem, Refusal, Want} from './protocol/frame.js'
  */
@@ -245,7 +259,7 @@ export class Client extends Session {
                     (action.effect));
                     if (request.tag !== 'Send' || request.value.tag !== 'Hello')
                         break;
-                    this.helloWant = request.value.values[2];
+                    this.helloWant = request.value.values[1];
                     await this.installation(async () => this.writeFrame(request.value, epoch, operation));
                     break;
                 }
@@ -358,8 +372,13 @@ export class Client extends Session {
          */
         let socket;
         // The neutral entry lets a Place on another wire revision answer Close 4405 instead of HTTP 400.
+        // A page cannot set a header on its WebSocket upgrade, so the credential is one more
+        // offered subprotocol entry (RUNNER-SPEC "Upgrade credential"). The Place selects only
+        // the wire revision.
+        const token = credential(this.phase);
+        const offered = token ? [subprotocol, neutralSubprotocol, bearerEntry + base64url(token)] : [subprotocol, neutralSubprotocol];
         try {
-            socket = (this.options.socket ?? openBrowserSocket)(this.options.url, [subprotocol, neutralSubprotocol]);
+            socket = (this.options.socket ?? openBrowserSocket)(this.options.url, offered);
         }
         catch {
             void this.apply({ tag: 'Lost', values: [attempt, 1006] });

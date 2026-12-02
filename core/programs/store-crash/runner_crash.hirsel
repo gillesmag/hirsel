@@ -133,8 +133,8 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: N_PLACE, schema: declared, session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
-            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+            proxies: list.new(), publisher_bytes: Some(3145728u64),
+            listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
             telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
             triggers: None, idle: None, http: None, members: None)
         Ok(take config)
@@ -169,8 +169,8 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
             n_place: n_place, schema: code.describe(schema), session: wire, max_sessions: 4u64,
-            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Network(
-            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+            proxies: list.new(), publisher_bytes: Some(3145728u64),
+            listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
             telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
             triggers: None, idle: None, http: None, members: None)
         Ok(take config)
@@ -299,8 +299,8 @@ fn secret_client(take d: SecretClient) -> String waits {
         token: take token) = take d
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
-    let pair = runner_fixtures.ingress.pair(tasks, n, HostSockets, c, r, head, post, code.describe(
-        place), keys, Some(take token), 1u64, 2097152u64)
+    let pair = runner_fixtures.ingress.pair(tasks, n, HostSockets, c, r, head, post,
+        code.describe(place), keys, Some(take token), 1u64, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Transport(Allocation(_))) => return "L31: client allocation refused",
@@ -355,8 +355,8 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     o.settings.create = Some(false)
     let mut again = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(again))
-    let total = result.unwrap(store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(
-        again), h.t, 0u64))
+    let total = result.unwrap(
+        store.get(result.unwrap(store.reader(again, 0u64)), store.snapshot(again), h.t, 0u64))
     want(total == Some(2u64), "L31: two effects must be durable")
     let ticket = result.unwrap(store.checkpoint(mut again))
     result.unwrap(store.durable(mut again, ticket))
@@ -436,13 +436,13 @@ fn runner_crash_answer_oracle() {
     list.push(mut pending, clone(calls[0u64]))
     list.push(mut pending, clone(calls[1u64]))
     list.push(mut pending, clone(calls[3u64]))
-    let both = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 0u64, outcome: returned(Ok(
-        1u64)))
+    let both = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 0u64,
+        outcome: returned(Ok(1u64)))
     want(accept_answer(mut pending, calls, 0u64, both), "oracle: first session's p0 was rejected")
     want(accept_answer(mut pending, calls, 1u64, both), "oracle: second session's p0 was rejected")
     want(!accept_answer(mut pending, calls, 0u64, both), "oracle: a repeated p0 answered p1")
-    let next = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 1u64, outcome: returned(Ok(
-        3u64)))
+    let next = runner.Done(stream: store.StreamId(t: 0u64, n: 0u64), p: 1u64,
+        outcome: returned(Ok(3u64)))
     want(accept_answer(mut pending, calls, 0u64, next) && list.len(pending) == 0u64,
         "oracle: p1 did not clear the remaining send")
 }
@@ -582,8 +582,8 @@ fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, t
         post: runner.post(mail), sessions: sessions)
     let mut driving = task.spawn(tasks, bytes 33554432u64, take seed, accept)
     let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE,
-        code.describe(schema), take inbox, take mail, tasks, 1048576u64, runner.head_telemetry(
-        trace_sink, r, 1000000))
+        code.describe(schema), take inbox, take mail, tasks, 1048576u64,
+        runner.head_telemetry(trace_sink, r, 1000000))
     if let Error(_) = opened {
         task.cancel(mut driving)
     }
@@ -629,9 +629,10 @@ fn drive(c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdout, port: u16, sess
         }
         let until: Until = At(c, int.saturating_add(host.mono_ns(c), 5000000000u64))
         let socket = result.unwrap(host.connect(n, std.net.localhost(port), until))
-        let cn = result.unwrap(runner.wire_client.connect_socket(tasks, runner.client.worker_cost(
-            SocketWorkers), take socket, c, r, keys, Some(clone(credential)), std.wsock.defaults(
-            std.http_origin.native_origin()), until, 5000u64))
+        let cn = result.unwrap(runner.wire_client.connect_socket(tasks,
+            runner.client.worker_cost(SocketWorkers), take socket, c, r, keys,
+            Some(runner_fixtures.ingress.presented_token(credential)),
+            std.wsock.defaults(std.http_origin.native_origin()), until, 5000u64))
         remember(out, credential)
         list.push(mut connections, take cn)
     }
@@ -652,8 +653,8 @@ fn count(d: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
     let mut db = result.unwrap(store.open(tasks, d, c, r, o))
     let h = result.unwrap(open_data(db))
     let v = store.version(store.snapshot(db))
-    let n = match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
-        h.t, 0u64)) {
+    let n = match result.unwrap(
+        store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.t, 0u64)) {
         Some(n) => n,
         None => 0u64,
     }
@@ -729,24 +730,24 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
             1u32
         })), "activation and fence disagree")
         if activated || !genesis {
-            let table = result.unwrap(store.system_table(db, "hirsel.runner.activation",
-                std.codec.key_u8(), codec))
-            let current = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
-                0u64)), snap, table, 0u8)))
-            let previous = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap,
-                table, 1u8))
+            let table = result.unwrap(
+                store.system_table(db, "hirsel.runner.activation", std.codec.key_u8(), codec))
+            let current = option.unwrap(
+                result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 0u8)))
+            let previous = result.unwrap(
+                store.get(result.unwrap(store.reader(db, 0u64)), snap, table, 1u8))
             let releases: store.Table[u64, runner.ReleaseRecord] = result.unwrap(store.system_table(
                 db, "hirsel.runner.releases", std.codec.key_u64(), std.codec.of()))
-            let history = result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), snap,
-                releases, base + 1u64))
+            let history = result.unwrap(
+                store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base + 1u64))
             if activated {
                 if genesis {
                     if let Some(_) = previous {
                         fail("genesis: unexpected previous release")
                     }
                 } else {
-                    let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
-                        0u64)), snap, releases, base)))
+                    let prior = option.unwrap(result.unwrap(
+                        store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
                     check_prior_activation(option.unwrap(take previous), prior)
                 }
                 let decoded = result.unwrap(runner.decode_description(current))
@@ -762,8 +763,8 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
                 let _ = result.unwrap(store.checkpoint(mut db))
                 chosen = Current(version)
             } else {
-                let prior = option.unwrap(result.unwrap(store.get(result.unwrap(store.reader(db,
-                    0u64)), snap, releases, base)))
+                let prior = option.unwrap(result.unwrap(
+                    store.get(result.unwrap(store.reader(db, 0u64)), snap, releases, base)))
                 check_prior_activation(current, prior)
                 want(previous == None, "activation: previous changed without a new activation")
                 if let Some(_) = history {
@@ -800,18 +801,19 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     let settings: runner.PlaceConfig[(), Hd, (), ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(d), sizes: clone(existing.settings), selection: take chosen,
         place: placing, n_place: N_PLACE, schema: code.describe(schema), session: wire,
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
-        std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-        runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-        triggers: None, idle: None, http: None, members: None)
+        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner_fixtures.ingress.binding()),
+        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
+        members: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
     }
     let allowance = deadline_disk_bytes(settings)
-    let seed = DeadlinePlace(config: take settings, stop: take stopping, status: result.unwrap(
-        runner.status_root()), watch: take watch)
+    let seed = DeadlinePlace(config: take settings, stop: take stopping,
+        status: result.unwrap(runner.status_root()), watch: take watch)
     let running = task.spawn(tasks, bytes allowance, take seed, deadline_place)
     // A standalone install completes durably without publishing a serving phase.
     if installing {
@@ -886,8 +888,9 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
         let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
             1u64)
         let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE,
-            code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(1u64,
-            RowsOnly)), tasks, 1048576u64, runner.head_telemetry(trace_sink, r, 1000000))
+            code.describe(unreachable_schema), take inbox,
+            result.unwrap(runner.mailbox(1u64, RowsOnly)), tasks, 1048576u64,
+            runner.head_telemetry(trace_sink, r, 1000000))
         match take attempted {
             Error(IdentityUnknown) => result.unwrap(stdout.write(out, "DONE")),
             _ => fail("disk install accepted an unavailable identity"),
@@ -926,8 +929,9 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(
-        lag_ms: 10000u64, grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()),
+        tasks: tasks, clock: c, random: r, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 10000u64, grace_ms: 100u64),
+        wire: Some(runner_fixtures.ingress.binding()),
         grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
         members: None)
     let allowance = deadline_disk_bytes(config)
@@ -945,9 +949,9 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let credential = runner_fixtures.ingress.credential(r)
-    let connection = result.unwrap(runner.wire_client.connect(tasks, runner.client.worker_cost(
-        SocketWorkers), n, status_address(latest.read(status)), c, r, keys, Some(clone(credential)),
-        client_config))
+    let connection = result.unwrap(runner.wire_client.connect(tasks,
+        runner.client.worker_cost(SocketWorkers), n, status_address(latest.read(status)), c, r,
+        keys, Some(runner_fixtures.ingress.presented_token(credential)), client_config))
     remember(out, credential)
     result.unwrap(stdout.write(out, "FREEZE WRITE"))
     runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,
@@ -996,10 +1000,10 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
     let data = result.unwrap(open_data(db))
     let named = option.unwrap(decode_fixture_token(option.unwrap(args.get(argv, 4u64))))
     let given = result.unwrap(runner_fixtures.ingress.named_caller(named))
-    let stream = store.StreamKey(caller: clone(given.caller), id: store.StreamId(
-        t: store.keyed_time(db), n: 0u64))
-    want(match result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db),
-        data.t, 0u64)) {
+    let stream = store.StreamKey(caller: clone(given.caller),
+        id: store.StreamId(t: store.keyed_time(db), n: 0u64))
+    want(match result.unwrap(
+        store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), data.t, 0u64)) {
         None => true,
         _ => false
     }, "runner-deadline: frozen effect reached disk")
@@ -1016,8 +1020,9 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Stdout, 
     let phase = option.unwrap(args.get(argv, 0u64))
     let scenario = option.unwrap(args.get(argv, 1u64))
     if scenario == "runner-activation" || scenario == "runner-activation-genesis" {
-        activation_pairs(d, c, r, tasks, n, out, string.from(phase), option.unwrap(args.get(argv,
-            2u64)) == "new", scenario == "runner-activation-genesis", trace_sink)
+        activation_pairs(d, c, r, tasks, n, out, string.from(phase),
+            option.unwrap(args.get(argv, 2u64)) == "new", scenario == "runner-activation-genesis",
+            trace_sink)
         return Ok(())
     }
     if scenario == "runner-unavailable-genesis" || scenario == "runner-unavailable-install" {

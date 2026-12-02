@@ -13,37 +13,36 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
         Listen(take listener) => {
             let mut l = take listener
             let (take socket, remote) = result.unwrap(host.accept(mut l, Never))
-            std.wsock.server(take socket, take pending, remote.ip, list.new(), cfg, c, host.mono_ns(
-                c))
+            std.wsock.server(take socket, take pending, remote.ip, list.new(), cfg, c,
+                host.mono_ns(c))
         },
     }
-    let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
-        result.unwrap(take upgraded)
+    let std.wsock.Upgraded(credential: token, reader: take input, writer: take writer,
+        pending: take opening, ..) = result.unwrap(take upgraded)
     let mut r = take input
     let mut w = take writer
     let mut out = result.unwrap(std.wsock.outbound(Server, cfg, None))
-    let Hello(token, _, _, _) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c,
-        Never)) else {
+    let Hello(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c, Never)) else {
         fail("missing client Hello")
     }
-    if authenticated != (token == Some(b"owner")) {
+    if authenticated != (token == Some(b"Bearer owner")) {
         fail("wrong client credential")
     }
     std.wsock.hello_accepted(take opening)
     let grant = runner.CallCredit(calls: 1u64, byte_count: 4096u64, share_calls: 1u32,
         share_bytes: 4096u64)
     event_client_send(mut w, mut out, c, Welcome(store.Caller(issuer: 2u8, subject: b"owner"), 1u64,
-        grant, 65536u32, 65536u64, b"", "budget", 1048576u64, 1u64, 10000u64, store.StoreId(
-        hi: 0u64, lo: 0u64), 0u32))
+        grant, 65536u32, 65536u64, b"", "budget", 1048576u64, 1u64, 10000u64,
+        store.StoreId(hi: 0u64, lo: 0u64), 0u32))
     event_client_send(mut w, mut out, c, Placed(Ready(0u32)))
     if room {
-        let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(wire_client.receive(mut r, mut w,
-            mut out, c, Never)) else {
+        let Subscribe(0u32, 0u32, _, _, _, _) = result.unwrap(
+            wire_client.receive(mut r, mut w, mut out, c, Never)) else {
             fail("missing room subscription")
         }
         event_client_send(mut w, mut out, c, SendCredit(1u64))
-        let Send(0u32, None, payload) = result.unwrap(wire_client.receive(mut r, mut w, mut out, c,
-            Never)) else {
+        let Send(0u32, None, payload) = result.unwrap(
+            wire_client.receive(mut r, mut w, mut out, c, Never)) else {
             fail("missing room message")
         }
         if payload != b"\x09" {
@@ -59,15 +58,15 @@ fn budget_peer(take job: (BudgetEndpoint, Clock, bool, bool)) waits {
         }
         let item = view items[0u64]
         let mut replies: List[runner.Done] = list.new()
-        list.push(mut replies, runner.Done(stream: item.stream, p: item.p, outcome: Returned(
-            b"\x09")))
-        event_client_send(mut w, mut out, c, Batch(1u64, Holder, 0u64, list.new(), take replies,
-            list.new()))
+        list.push(mut replies,
+            runner.Done(stream: item.stream, p: item.p, outcome: Returned(b"\x09")))
+        event_client_send(mut w, mut out, c,
+            Batch(1u64, Holder, 0u64, list.new(), take replies, list.new()))
     }
 }
 
-fn budget_token(_seed: ()) -> Option[Bytes] {
-    Some(b"owner")
+fn budget_token(_seed: ()) -> Option[credential.Issued] {
+    Some(credential.Issued(token: Clear(b"owner"), serial: 0u64))
 }
 
 fn budget_case(tasks: Tasks, c: Clock, net: Net, random: Random, route: BudgetRoute, address: Addr,
@@ -167,8 +166,8 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
     let (net, take port) = provide.net(bytes 65536u64)
     let server = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, net), budget_network)
     let source_cost = worker_cost(CredentialSource)
-    if source_cost != WorkerBudget(tasks: 1u64, byte_count: option.unwrap(charge.task(bytes[()],
-        CREDENTIAL_BYTES))) {
+    if source_cost != WorkerBudget(tasks: 1u64,
+        byte_count: option.unwrap(charge.task(bytes[()], CREDENTIAL_BYTES))) {
         fail("credential worker grant disagrees with its price")
     }
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
@@ -181,14 +180,14 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
             Anonymous, None, 5000u64)
     }
     if let Ok(Error(Underfunded(shortage))) = take probe {
-        if shortage != WorkerShortage(needed: socket_cost, available: WorkerBudget(
-            tasks: socket_cost.tasks, byte_count: 0u64)) {
+        if shortage != WorkerShortage(needed: socket_cost,
+            available: WorkerBudget(tasks: socket_cost.tasks, byte_count: 0u64)) {
             fail("client misreported its current memory limit")
         }
     } else {
         fail("client allocated before checking the current memory limit")
     }
-    for short in[WorkerBudget(tasks: source_cost.tasks - 1u64, byte_count: source_cost.byte_count),
+    for short in [WorkerBudget(tasks: source_cost.tasks - 1u64, byte_count: source_cost.byte_count),
         WorkerBudget(tasks: source_cost.tasks, byte_count: source_cost.byte_count - 1u64)] {
         let before = budget_free()
         if let Error(refusal) = credential.source(tasks, short, (), budget_token) {
@@ -200,16 +199,16 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
             fail("short credential source started")
         }
     }
-    let (take shared, take owner) = result.unwrap(credential.source(tasks, source_cost, (),
-        budget_token))
-    for route in[TcpClient, DialClient, RoomClient, TcpFixture, DialFixture] {
-        for auth in[0u8, 1u8, 2u8] {
+    let (take shared, take owner) = result.unwrap(
+        credential.source(tasks, source_cost, (), budget_token))
+    for route in [TcpClient, DialClient, RoomClient, TcpFixture, DialFixture] {
+        for auth in [0u8, 1u8, 2u8] {
             if (route == TcpFixture || route == DialFixture) && auth != 0u8 {
                 continue
             }
             let (dialer, take inbox) = result.unwrap(std.wsock.dials(1u64))
-            let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16),
-                2u16))
+            let (take listener, address) = result.unwrap(
+                host.listen(net, std.net.localhost(0u16), 2u16))
             let endpoint = if route == DialClient || route == DialFixture {
                 Dialed(take inbox)
             } else {
@@ -226,21 +225,19 @@ pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
             let socket_bytes = option.unwrap(charge.task(bytes[()], READER_BYTES)) + option.unwrap(
                 charge.task(bytes[()], WRITER_BYTES))
             let expected = if with_provider {
-                WorkerBudget(tasks: 3u64, byte_count: socket_bytes + option.unwrap(charge.task(
-                    bytes[()], CREDENTIAL_BYTES)))
+                WorkerBudget(tasks: 3u64, byte_count: socket_bytes + option.unwrap(
+                    charge.task(bytes[()], CREDENTIAL_BYTES)))
             } else {
                 WorkerBudget(tasks: 2u64, byte_count: socket_bytes)
             }
             if needed != expected {
                 fail("worker grants disagree with client price")
             }
-            for short in[1u8, 2u8, 0u8] {
+            for short in [1u8, 2u8, 0u8] {
                 let before = budget_free()
                 let source: credential.Credential = match auth {
                     0u8 => Anonymous,
-                    1u8 => Provider(fn() -> Option[Bytes] {
-                        Some(b"owner")
-                    }),
+                    1u8 => credential.fixed(b"owner"),
                     _ => credential.shared(shared),
                 }
                 budget_case(tasks, c, net, random, route, address, dialer, take source, needed,

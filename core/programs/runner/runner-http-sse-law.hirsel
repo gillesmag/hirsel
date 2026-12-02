@@ -104,7 +104,8 @@ fn sse_law_override(req: std.http.Request, _scratch: Region, mut _out: std.http.
     Ok(Stream(take spec))
 }
 
-fn sse_law_bind(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+fn sse_law_bind(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    let credential = fixture.presented(offered)
     if credential == b"short" || credential == b"fresh" {
         let expiry = if credential == b"short" {
             1050u64

@@ -95,7 +95,7 @@ pub fn reply_room(tx: store.Tx) -> u64 noalloc {
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
 pub type ServiceInput: send =
-    WAttach(Ip, WirePort, PublisherPost)
+    WAttach(Ip, WirePort, PublisherPost, Option[Bytes])
     | WClient(Frame, u64)
     | WRunner(Notice)
     | WGrantedDone(Tick, Outcome)

@@ -78,6 +78,7 @@ pub type CallError: send =
     | Tls(TlsFailure)
     | Behind(store.Position)
     | BookmarkReset
+    | SealedOffTls
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -393,6 +394,7 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
     match e {
         Unbound(code) => Unbound(code),
         Fenced => CallerChanged,
+        SealedOffTls => SealedOffTls,
         Underfunded(shortage) => Underfunded(shortage),
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
         Behind(applied) => Behind(applied),

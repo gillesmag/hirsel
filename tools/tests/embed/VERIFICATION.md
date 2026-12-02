@@ -22,7 +22,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
    fixture against the iOS SDK for the device and the simulator. Also compile two generated
    Swift packages with equal binding projections in release mode (`-O`) and link both
    against both lazy archives in both link orders (`A, B` and `B, A`), asserting a
-   duplicate `hirsel_embed_v2_*` link error in both orders (EMB-1, EMB-5).
+   duplicate `hirsel_embed_v3_*` link error in both orders (EMB-1, EMB-5).
 3. **Prepare a simulator.** Run `xcrun simctl list runtimes`, pin the simulator runtime it
    found (never a version written blind), and create a disposable simulator. Add the TLS
    test CA to that simulator's trust store (`xcrun simctl keychain <udid> add-root-cert`).
@@ -31,7 +31,7 @@ archives, headers and the symbol reference fixture. These are the qualification 
    simulator and on macOS with ASan and TSan in separate builds. The test checks:
    - the start path, including the anchor and the projection fingerprint: the SHA-256 of
      the shipped `projection.json` equals the generated `manifest_fp` and the projection
-     the linked library's `hirsel_embed_v2_manifest` gives;
+     the linked library's `hirsel_embed_v3_manifest` gives;
    - a Hirsel call's decoded result, a call of each entry kind, and a subscription with
      two changes;
    - a room with a state, a mixed-Part message-then-leave, a first-`Full` Part, and a

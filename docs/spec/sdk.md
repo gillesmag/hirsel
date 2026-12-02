@@ -127,7 +127,7 @@ another length with `InvalidBindings`. A client opened without `stubs` decodes n
 stored intent, so each of its intents shows only as pending.
 
 The production profile is the default. It requires an HTTPS page and endpoint
-with the same origin and a `credential` source for Hello bytes.
+with the same origin and a `credential` source for the token each WebSocket upgrade presents.
 Subscriptions and calls use the same credential. HTTP bindings send it only
 to that origin and refuse redirects.
 
@@ -619,16 +619,16 @@ The launch identity contains digest bytes, target and `n_place`. Fingerprints
 come from the described program; the generator does not implement fingerprinting.
 
 `@hirsel/client/frame` exports the Frame, Outcome, Fault and Refusal codecs, the fixed Raised
-and BadKind number tables, and `subprotocol = "hirsel.10"`. CallItem, LocalItem and Subscribe carry an optional trace context. A client with no context sends None. Frame is a protocol
+and BadKind number tables, and `subprotocol = "hirsel.11"`. CallItem, LocalItem and Subscribe carry an optional trace context. A client with no context sends None. Frame is a protocol
 type shared by every executable. The schema that `std.codec.schema(of[runner.Frame](), mut out)` appends
 is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
-change. The client offers `hirsel.10` and then the revision-neutral `hirsel`, and
+change. The client offers `hirsel.11` and then the revision-neutral `hirsel`, and
 checks the negotiated subprotocol. The server answers HTTP 400 if the offer names
 neither, and a 101 selecting `hirsel` followed by Close 4405 if it names `hirsel`
-without `hirsel.10` ([wire revision](#wire-revision)). The SDK reports Close 1009 as `ReplyTooLarge`.
+without `hirsel.11` ([wire revision](#wire-revision)). The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7, StreamFuture at tag 8 and Behind at tag 9. StreamFuture carries the store's keyed time as a u64 in milliseconds. Behind carries the reader's applied Store position (RUNNER-SPEC §16.3).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -647,7 +647,8 @@ registration errors retain their typed payloads; an expired child reports
 
 In this example, a same-origin `/read-token` endpoint authenticates the browser and
 returns the compact token from `auth.mint_scoped` as its response body. The
-generated client sends that token as UTF-8 Hello credential bytes.
+generated client sends that token's UTF-8 bytes on each WebSocket upgrade, as the
+`hirsel.bearer.` subprotocol entry (RUNNER-SPEC §3 "Upgrade credential").
 
 ```ts
 import {openPlace} from './generated/place.js';
@@ -901,13 +902,19 @@ same Close 4402, whichever check sees it first. The one exception is a
 revocation found after part of a frame has been written: no Close can follow a
 partial frame, so the place ends the transport there and the client sees an
 abnormal closure (1006), which it handles as any lost connection. Its next
-Hello is then refused by the bind itself. HTTP 401 and the SSE `expired` event do not tell a revocation from an
+upgrade's Hello is then refused by the bind itself. HTTP 401 and the SSE `expired` event do not tell a revocation from an
 expiry.
 
 The native call client and Room membership use the same refusal-driven renewal.
-Treat the credential as opaque. The application supplies bytes for each Hello,
-and the Place binds them on the new connection. In Hirsel, pass `Anonymous`,
-a `Provider`, or `runner.credential.shared(handle)`. To share one refresh
+Treat the credential as opaque. The application supplies a token for each upgrade,
+and the Place binds it on the new connection. A client sends it as the upgrade's
+`Authorization: Bearer`, so it is a nonempty HTTP field value; the browser SDK sends
+the same bytes as a `hirsel.bearer.` subprotocol entry. In Hirsel, pass `Anonymous`,
+a `Provider`, or `runner.credential.shared(handle)`. A source issues
+`Issued(token, serial)`: `Clear(Bytes)` goes on any route, `Sealed(Secret)` only on a
+`Tls` route, and a new token has a new `serial`. A `Provider` closure cannot capture a
+`Secret` (LANG-14), so a `Sealed` token comes from `runner.credential.source`, whose
+seed holds it. To share one refresh
 across sockets, create the handle with `runner.credential.source` and keep its
 worker task alive for those sockets.
 
@@ -1094,11 +1101,12 @@ rules, including `DuplicateStubName`, apply as they do in `hirsel sdk ts`.
 Rust client kernel and its frame driver run the session, the same kernel
 `hirsel sdk rust-remote` publishes. `hirsel mcp` uses the same session.
 `--credential-env VAR` reads the hex-encoded application credential from
-VAR. If omitted, Hello carries no credential.
+VAR and sends it as the upgrade's `Authorization: Bearer`, so the decoded bytes must
+be a nonempty HTTP field value. If omitted, the upgrade carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero (with `--each`, one at each line's position), and
 reads Batch and Reset frames until the matching Done arrives. The Place applies its normal credential binding.
-The upgrade offers `hirsel.10` and `hirsel`
+The upgrade offers `hirsel.11` and `hirsel`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol; a selected `hirsel`
 is followed by Close 4405, which ends the command as a malformed close does. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the

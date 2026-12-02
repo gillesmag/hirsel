@@ -1,7 +1,7 @@
 // The fixtures' binding: every accepted credential names its Caller.
 pub fn caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    Ok(Named(named_caller(supplied)?))
+    Ok(Named(named_caller(runner.fixture.presented(supplied))?))
 }
 
 // Fixed credential policy used by the Runner and wire test fixtures.
@@ -68,12 +68,15 @@ pub fn credential(random: Random) -> Bytes {
     bytes_out
 }
 
+// The token a wire session presents for a credential's bytes, which `caller` reads back.
+pub fn presented_token(raw: Bytes) -> Bytes {
+    runner.fixture.token(raw)
+}
+
 // Source for the wire fixture's non-expiring credential.
 pub fn source(random: Random) -> runner.credential.Credential {
     let supplied = credential(random)
-    Provider(fn() -> Option[Bytes] {
-        Some(clone(supplied))
-    })
+    runner.credential.fixed(runner.fixture.token(supplied))
 }
 
 // `pair` bound by ingress's binding. Its unit bind mint serves only this
@@ -81,11 +84,16 @@ pub fn source(random: Random) -> runner.credential.Credential {
 pub fn pair[H: shareable + inert + send](tasks: Tasks, n: Net, sockets: runner.WireSockets,
     c: Clock, random: Random, head: Sender[runner.HeadInput], post: runner.PublisherPost,
     place: StaticFn[fn(mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]], keys: List[
-    Bytes], take token: Option[Bytes], q: u64, n_session: u64) -> Result[(runner.wire_client.Conn,
-    Task[Result[(), std.wsock.Error]]), runner.wire_client.ConnectError] waits {
+    Bytes], token: Option[Bytes], q: u64, n_session: u64) -> Result[(runner.wire_client.Conn, Task[
+    Result[(), std.wsock.Error]]), runner.wire_client.ConnectError] waits {
     let binds = bind_task(tasks)
+    // `token` is the law's credential bytes: the upgrade carries their hex token.
+    let offered = match token {
+        Some(raw) => Some(runner.fixture.token(raw)),
+        None => None,
+    }
     let paired = runner.wire_client.pair(tasks, n, sockets, c, random, bound_wire(binds), head,
-        post, place, keys, take token, q, n_session)
+        post, place, keys, take offered, q, n_session)
     runner.stop_grants(Some(take binds))
     paired
 }

@@ -5,7 +5,7 @@
 pub type Role: key + send = Server | Client
 
 /// `Revision(end, response)` answers an offer that names the revision-neutral `hirsel` but not
-/// the current `hirsel.10`: the 101 selects `hirsel`, and its owner must follow it with
+/// the current `hirsel.11`: the 101 selects `hirsel`, and its owner must follow it with
 /// Close 4405 `WireRevision` and no other frame (RUNNER-SPEC §3 "Frames").
 pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Revision(u64, Bytes) | Refused(u16)
 
@@ -170,7 +170,7 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if part(b, h.target) != b"/hirsel" {
         return Refused(404)
     }
-    let current = match require_protocol(b, h, "hirsel.10") {
+    let current = match require_protocol(b, h, "hirsel.11") {
         Ok(()) => true,
         Error(code) => match require_protocol(b, h, "hirsel") {
             Ok(()) => false,
@@ -180,16 +180,80 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if let Error(code) = route_checks(b, h) {
         return Refused(code)
     }
+    if let Error(code) = upgrade_credential(b, h) {
+        return Refused(code)
+    }
     let mut out: Bytes = list.new()
     list.append(mut out, string.as_bytes(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
     accept(mut out, part(b, key))
     if current {
-        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n")
+        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n")
         Upgraded(h.end, take out)
     } else {
         list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n")
         Revision(h.end, take out)
+    }
+}
+
+/// The `Sec-WebSocket-Protocol` entry that spells a bearer credential for a client
+/// that cannot set request headers: this prefix, then the token in unpadded base64url
+/// (RFC 4648 section 5). The server never selects it.
+pub const BEARER_ENTRY: String = "hirsel.bearer."
+
+// The one bearer entry of an offer list: Ok(None) without one, Error for a second
+// or for text that is not canonical unpadded base64url.
+fn bearer_entry(b: Bytes) -> Result[Option[Bytes], u16] {
+    let prefix = string.as_bytes(BEARER_ENTRY)
+    let k = list.len(prefix)
+    let n = list.len(b)
+    let mut found: Option[Bytes] = None
+    let mut at = 0u64
+    while at < n {
+        while at < n && (b[at] == b' ' || b[at] == b'\t' || b[at] == b',') {
+            at += 1
+        }
+        let start = at
+        while at < n && b[at] != b' ' && b[at] != b'\t' && b[at] != b',' {
+            at += 1
+        }
+        if at - start >= k && list.slice(b, start, start + k) == prefix {
+            if found != None {
+                return Error(400)
+            }
+            let mut token: Bytes = list.new()
+            if !base64.decode_url(mut token, list.slice(b, start + k, at), false) || list.len(
+                token) == 0u64 {
+                return Error(400)
+            }
+            found = Some(take token)
+        }
+    }
+    Ok(found)
+}
+
+/// The credential an upgrade request carries (RUNNER-SPEC section 3 "Binding"): its
+/// `Authorization` value as sent, or `Bearer ` and the decoded token of its one
+/// `hirsel.bearer.` subprotocol entry, so either spelling of one token gives the same
+/// bytes. None when the request has neither. A request with both spellings, a repeated
+/// field or entry, or a malformed entry is Error(400).
+/// Ex: `websocket.upgrade_credential(input, head)?`.
+pub fn upgrade_credential(b: Bytes, h: http1.Head) -> Result[Option[Bytes], u16] {
+    let header = field(b, h, "authorization")?
+    let entry = match field(b, h, "sec-websocket-protocol")? {
+        Some(span) => bearer_entry(part(b, span))?,
+        None => None,
+    }
+    match (header, take entry) {
+        (Some(_), Some(_)) => Error(400),
+        (Some(span), None) => Ok(Some(clone(part(b, span)))),
+        (None, Some(take token)) => {
+            let mut out: Bytes = list.with_capacity(7 + list.len(token))
+            list.append(mut out, b"Bearer ")
+            list.append(mut out, token)
+            Ok(Some(take out))
+        },
+        (None, None) => Ok(None),
     }
 }
 
@@ -861,6 +925,8 @@ pub type Error: send =
 
 pub opaque type Offer {
     request: Bytes,
+    // Where `open_sealed` has `tls.send_secret` place the bearer token.
+    sealed_at: Option[u64],
     key: Bytes,
     protocols: List[String],
     head: http1.Head,
@@ -989,6 +1055,31 @@ fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error
 /// Offer while receiving the response. Ex: `websocket.offer(e.authority, e.target, protocols, headers, nonce)?`.
 pub fn offer(host: String, target: String, take protocols: List[String], headers: List[Header],
     nonce: Bytes) -> Result[Offer, Error] {
+    build_offer(host, target, take protocols, headers, nonce, None)
+}
+
+/// As `offer`, with `Authorization: Bearer <token>` for a token the program holds.
+/// `headers` may not name `Authorization`, and `token` must be a nonempty field value.
+/// Ex: `websocket.offer_bearer(e.authority, e.target, protocols, headers, nonce, token)?`.
+pub fn offer_bearer(host: String, target: String, take protocols: List[String], headers: List[
+    Header], nonce: Bytes, token: Bytes) -> Result[Offer, Error] {
+    if list.len(token) == 0 || !http1.valid_field(b"authorization", token) {
+        return Error(InvalidRequest)
+    }
+    build_offer(host, target, take protocols, headers, nonce, Some(clone(token)))
+}
+
+/// As `offer`, with an `Authorization: Bearer` field whose token only `open_sealed`
+/// supplies, as a `Secret` this program never reads. `open` refuses this offer.
+/// Ex: `websocket.offer_sealed(e.authority, e.target, protocols, headers, nonce)?`.
+pub fn offer_sealed(host: String, target: String, take protocols: List[String], headers: List[
+    Header], nonce: Bytes) -> Result[Offer, Error] {
+    build_offer(host, target, take protocols, headers, nonce, Some(b""))
+}
+
+// `bearer` is the Authorization token to write, empty where `open_sealed` places it.
+fn build_offer(host: String, target: String, take protocols: List[String], headers: List[Header],
+    nonce: Bytes, bearer: Option[Bytes]) -> Result[Offer, Error] {
     let authority = string.as_bytes(host)
     if list.len(nonce) != 16 || list.len(authority) == 0 {
         return Error(InvalidRequest)
@@ -1005,6 +1096,10 @@ pub fn offer(host: String, target: String, take protocols: List[String], headers
         5u64
     } else {
         6u64
+    } + if let None = bearer {
+        0u64
+    } else {
+        1u64
     }
     if list.len(headers) > 64 - mandatory {
         return Error(HeadTooLarge)
@@ -1031,9 +1126,23 @@ pub fn offer(host: String, target: String, take protocols: List[String], headers
         append_head(mut out, extra.value)?
         append_head(mut out, b"\r\n")?
     }
+    let mut sealed_at: Option[u64] = None
+    if let Some(token) = bearer {
+        for extra in headers {
+            if http1.equal_ascii(string.as_bytes(extra.name), b"authorization") {
+                return Error(InvalidRequest)
+            }
+        }
+        append_head(mut out, b"Authorization: Bearer ")?
+        if list.len(token) == 0 {
+            sealed_at = Some(list.len(out))
+        }
+        append_head(mut out, token)?
+        append_head(mut out, b"\r\n")?
+    }
     append_head(mut out, b"\r\n")?
-    Ok(Offer(request: take out, key: take key, protocols: take protocols, head: http1.head(),
-        cursor: http1.response_cursor(), finished: false))
+    Ok(Offer(request: take out, sealed_at, key: take key, protocols: take protocols,
+        head: http1.head(), cursor: http1.response_cursor(), finished: false))
 }
 
 pub fn request(o: Offer) -> View[Bytes] in o noalloc {
@@ -1200,17 +1309,53 @@ fn check_deadline(c: Clock, deadline: u64) -> Result[(), Error] noalloc {
 
 /// Writes the offer's request and reads the 101 under one absolute deadline. A
 /// refused or failed opening releases both halves. Read-ahead past the response
-/// stays in `read_ahead` from `cursor`. Alloc: http1.HEAD_MAX + 8192 bytes.
+/// stays in `read_ahead` from `cursor`. An `offer_sealed` offer is `InvalidRequest`
+/// before any byte. Alloc: http1.HEAD_MAX + 8192 bytes.
 /// Ex: `websocket.open(take r, take w, take offer, clock, deadline)?`.
 pub fn open(take input: ReadHalf, take output: WriteHalf, take opening: Offer, clock: Clock,
+    deadline: u64) -> Result[Opened, Error] waits {
+    let mut writer = take output
+    if opening.sealed_at != None {
+        return Error(InvalidRequest)
+    }
+    check_deadline(clock, deadline)?
+    if let Error(e) = http.write_wire(mut writer, request(opening), b"", clock, deadline) {
+        return Error(Network(e))
+    }
+    answered(take input, take writer, take opening, clock, deadline)
+}
+
+/// As `open` for an `offer_sealed` offer: `tls.send_secret` writes the request as one
+/// message with `token` in its `Authorization` field, built outside program memory
+/// (TLS-5). A half that is not TLS, or whose verified name the secret's `tls_send`
+/// patterns do not cover, is `Network(Denied)` before any byte.
+/// Ex: `websocket.open_sealed(take r, take w, take offer, take token, clock, deadline)?`.
+pub fn open_sealed(take input: ReadHalf, take output: WriteHalf, take opening: Offer,
+    take token: Secret, clock: Clock, deadline: u64) -> Result[Opened, Error] waits {
+    let mut writer = take output
+    let Some(at) = opening.sealed_at else {
+        return Error(InvalidRequest)
+    }
+    check_deadline(clock, deadline)?
+    let mut secrets: List[Secret] = list.with_capacity(1)
+    list.push(mut secrets, take token)
+    let mut marks: List[u64] = list.with_capacity(4)
+    list.push(mut marks, at)
+    list.push(mut marks, 0)
+    list.push(mut marks, 0)
+    list.push(mut marks, 0)
+    if let Error(e) = tls.send_secret(mut writer, opening.request, secrets, marks,
+        At(clock, deadline)) {
+        return Error(Network(e))
+    }
+    answered(take input, take writer, take opening, clock, deadline)
+}
+
+fn answered(take input: ReadHalf, take output: WriteHalf, take opening: Offer, clock: Clock,
     deadline: u64) -> Result[Opened, Error] waits {
     let mut reader = take input
     let mut writer = take output
     let mut o = take opening
-    check_deadline(clock, deadline)?
-    if let Error(e) = http.write_wire(mut writer, request(o), b"", clock, deadline) {
-        return Error(Network(e))
-    }
     let mut buffer: Bytes = list.with_capacity(http1.HEAD_MAX + READ_BYTES)
     loop {
         check_deadline(clock, deadline)?

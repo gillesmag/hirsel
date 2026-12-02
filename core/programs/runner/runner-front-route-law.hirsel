@@ -620,7 +620,7 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
         }
         caller.subject == b"owner" && domain == (store.StoreId(hi: 2u64, lo: 7u64), 1u32)
     })
-    let Open(session: id, peer: Local, uri: target, route_key: Some(0u64), caller, ..) =
+    let Open(session: id, peer: Local, uri: target, route_key: Some(0u64), caller, credential, ..) =
         swap_law_receive(mut holder.input) else {
         return Error(1u64)
     }
@@ -630,7 +630,7 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
         (RemoteRoute(_), None) => true,
         _ => false,
     }
-    if !stamped || target != b"/hirsel" {
+    if !stamped || target != b"/hirsel" || credential != b"Bearer client-credential" {
         return Error(2u64)
     }
     swap_law_send(mut holder.output, Framed(id, 1024u64, 1000u64))
@@ -639,11 +639,10 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
         return Error(3u64)
     }
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    let Ok(Hello(Some(token), _, _, _)) = std.codec.decode(codec, data) else {
+    let Ok(Hello(..)) = std.codec.decode(codec, data) else {
         return Error(4u64)
     }
-    if token != b"client-credential" || list.len(spans) != 1u64 || spans[0u64] != (id, list.len(
-        data)) {
+    if list.len(spans) != 1u64 || spans[0u64] != (id, list.len(data)) {
         return Error(5u64)
     }
     let welcome: Frame = Welcome(store.Caller(issuer: 2u8, subject: b"owner"), 1u64,
@@ -726,6 +725,15 @@ fn next_front_input_until(mut source: FrontInput, maximum: u64, until: Until) ->
     decode_front_input(list.slice(raw, 4u64, list.len(raw)))
 }
 
+@test
+fn front_reader_write_leg_preserves_credential(n: Net, c: Clock, tasks: Tasks) -> Result[(),
+    u64] waits {
+    for role in [HolderRoute, RemoteRoute(9u64)] {
+        route_law_write_leg(n, c, tasks, role)?
+    }
+    Ok(())
+}
+
 // Challenge events: 4 a challenge is registered under the token, 5 it is registered and
 // then cleared. Points: 0 before the request, 1 after the head began and before it is
 // complete. The token resolves when the head is complete, so a client gets the key
@@ -778,9 +786,6 @@ fn front_route_events_serve_refuse_or_close_by_name(n: Net, c: Clock, tasks: Tas
                 return Error(change * 100u64 + point * 10u64 + code)
             }
         }
-    }
-    for role in [HolderRoute, RemoteRoute(9u64)] {
-        route_law_write_leg(n, c, tasks, role)?
     }
     for change in 4u64 .. 6u64 {
         for point in 0u64 .. 2u64 {

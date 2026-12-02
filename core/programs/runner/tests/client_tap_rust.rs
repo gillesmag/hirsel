@@ -50,27 +50,19 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     };
     let serving = |verdict: &str| TapServingEvidence { tape: "tape:1".into(), verdict: verdict.into() };
 
-    // Bug: a payload capture exports the Hello credential, or claims a grade its evidence does
+    // Bug: a payload capture exports the supplied credential, or claims a grade its evidence does
     // not establish. Oracle: the credential literal; the image `View` folded from the same
     // pulls; the grade table of DESIGN.md Step 4.
     let whole = TapRecorder::new("law", TapCapture::Payload, 4096);
     let (mut first, first_view) = traffic(live, event, write, &whole, &[9])?;
     let recording = whole.recording();
     // This Place binds the credential bytes as the caller's subject, so the Welcome and the
-    // principal legitimately carry them. Decode every exported step instead: no Hello and no
-    // completed credential request may still hold a credential.
+    // principal legitimately carry them. Decode every exported step instead: no completed
+    // credential request may still hold a credential. No frame carries one.
     for entry in &recording.entries {
         if let Some(text) = &entry.payload_input {
             if let StepInput::Completed(_, Completion::Credential(value)) = codec(decode(&unhex(text)))? {
                 require(value.is_none(), "the recording exported a completed credential")?;
-            }
-        }
-        if let Some(text) = &entry.payload_output {
-            let output: StepOutput = codec(decode(&unhex(text)))?;
-            for effect in output.effects {
-                if let DriverRequest::Send(Frame::Hello(credential, ..)) = effect.request {
-                    require(credential.is_none(), "the recording exported the Hello credential")?;
-                }
             }
         }
     }
@@ -78,8 +70,8 @@ pub fn tap_laws(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit) -> 
     redacted.sort_unstable();
     redacted.dedup();
     require(
-        redacted == ["Completed.Credential", "Hello.credential"],
-        "the recording did not name both credential redactions",
+        redacted == ["Completed.Credential"],
+        "the recording did not name the credential redaction",
     )?;
     let TapProjectionVerdict::Complete(projection) = tap_replay(&recording) else {
         return Err("a whole capture did not replay".into());

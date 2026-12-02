@@ -294,7 +294,7 @@ impl Names<'_> {
     }
 
     fn anchor(&self) -> String {
-        format!("hirsel_embed_v2_anchor_{}", self.build)
+        format!("hirsel_embed_v3_anchor_{}", self.build)
     }
 }
 
@@ -334,8 +334,8 @@ fn export_member(names: &Names<'_>) -> Result<Vec<u8>, NativeStop> {
     let text = object.section_id(StandardSection::Text);
     for &name in EXPORTS_V2 {
         let entry = match name {
-            "hirsel_embed_v2_start" => "hirsel_archive_start",
-            "hirsel_embed_v2_manifest" => "hirsel_archive_manifest",
+            "hirsel_embed_v3_start" => "hirsel_archive_start",
+            "hirsel_embed_v3_manifest" => "hirsel_archive_manifest",
             _ => name,
         };
         let destination = object.add_symbol(Symbol {
@@ -485,14 +485,14 @@ pub(super) fn archive(
 pub(super) fn deliver(path: &Path, build: &str, archive: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new(""));
     fs::create_dir_all(parent)?;
-    let anchor = format!("hirsel_embed_v2_anchor_{build}");
+    let anchor = format!("hirsel_embed_v3_anchor_{build}");
     let header = format!(
         "#ifndef HIRSEL_PRODUCT_{build}_H\n#define HIRSEL_PRODUCT_{build}_H\n\n\
          #include \"hirsel_embed.h\"\n\n\
          #ifdef __cplusplus\nextern \"C\" {{\n#endif\n\
          extern const uint8_t {anchor};\n\
          #ifdef __cplusplus\n}}\n#endif\n\n\
-         static inline void hirsel_embed_v2_require_anchor_{build}(void) {{\n    \
+         static inline void hirsel_embed_v3_require_anchor_{build}(void) {{\n    \
          (void)*(const volatile uint8_t *)&{anchor};\n}}\n\n#endif\n"
     );
     crate::executable::write_from(

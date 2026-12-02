@@ -13,14 +13,14 @@ from tools.tests._support.harness import extract_header_v2
 ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_EXPORTS_V2 = [
-    "hirsel_embed_v2_start",
-    "hirsel_embed_v2_stop",
-    "hirsel_embed_v2_dial",
-    "hirsel_embed_v2_hangup",
-    "hirsel_embed_v2_send",
-    "hirsel_embed_v2_recv",
-    "hirsel_embed_v2_wait",
-    "hirsel_embed_v2_manifest",
+    "hirsel_embed_v3_start",
+    "hirsel_embed_v3_stop",
+    "hirsel_embed_v3_dial",
+    "hirsel_embed_v3_hangup",
+    "hirsel_embed_v3_send",
+    "hirsel_embed_v3_recv",
+    "hirsel_embed_v3_wait",
+    "hirsel_embed_v3_manifest",
 ]
 
 
@@ -112,9 +112,9 @@ class EmbedAbiLaws(unittest.TestCase):
         self.assertCountEqual(c_names, rust_names, "C and Rust code inventories")
         self.assertDictEqual(dict(rows["C"]), dict(rows["Rust"]), "C and Rust discriminants")
 
-    def test_header_v2_strict_c11_and_exact_eight_exports(self):
+    def test_header_v3_strict_c11_and_exact_eight_exports(self):
         header_text = self.header_path.read_text()
-        found = re.findall(r"\b(hirsel_embed_v2_[a-z_]+)\s*\(", header_text)
+        found = re.findall(r"\b(hirsel_embed_v3_[a-z_]+)\s*\(", header_text)
         self.assertEqual(found, EXPECTED_EXPORTS_V2)
 
         # Strict C11 compile check exercising every struct and all eight symbols.
@@ -126,14 +126,14 @@ class EmbedAbiLaws(unittest.TestCase):
             "int main(void) {\n"
             "  volatile uint32_t v = HIRSEL_EMBED_ABI;\n"
             "  (void)v;\n"
-            "  (void)&hirsel_embed_v2_start;\n"
-            "  (void)&hirsel_embed_v2_stop;\n"
-            "  (void)&hirsel_embed_v2_dial;\n"
-            "  (void)&hirsel_embed_v2_hangup;\n"
-            "  (void)&hirsel_embed_v2_send;\n"
-            "  (void)&hirsel_embed_v2_recv;\n"
-            "  (void)&hirsel_embed_v2_wait;\n"
-            "  (void)&hirsel_embed_v2_manifest;\n"
+            "  (void)&hirsel_embed_v3_start;\n"
+            "  (void)&hirsel_embed_v3_stop;\n"
+            "  (void)&hirsel_embed_v3_dial;\n"
+            "  (void)&hirsel_embed_v3_hangup;\n"
+            "  (void)&hirsel_embed_v3_send;\n"
+            "  (void)&hirsel_embed_v3_recv;\n"
+            "  (void)&hirsel_embed_v3_wait;\n"
+            "  (void)&hirsel_embed_v3_manifest;\n"
             "  hirsel_bytes header = embed_abi_fixture_header();\n"
             "  return fwrite(header.ptr, 1, header.len, stdout) != header.len;\n"
             "}\n"

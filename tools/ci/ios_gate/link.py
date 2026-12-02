@@ -15,7 +15,7 @@ FIELDS = (
     "SupportedPlatform", "SupportedPlatformVariant",
 )
 PIPE_EXPORTS = {
-    f"_hirsel_embed_v2_{operation}"
+    f"_hirsel_embed_v3_{operation}"
     for operation in ("start", "stop", "dial", "hangup", "send", "recv", "wait", "manifest")
 }
 APPLE_SLICES = {
@@ -58,9 +58,9 @@ def check_archive(bundle, scratch):
         headers = slice_dir / headers_path
         abi_headers.append(headers / "hirsel_embed.h")
         product = (headers / "hirsel_product.h").read_text()
-        build, = re.findall(r"extern const uint8_t hirsel_embed_v2_anchor_([0-9a-f]{16});", product)
+        build, = re.findall(r"extern const uint8_t hirsel_embed_v3_anchor_([0-9a-f]{16});", product)
         private_prefix = f"_hirsel_{build}_"
-        anchor = f"_hirsel_embed_v2_anchor_{build}"
+        anchor = f"_hirsel_embed_v3_anchor_{build}"
 
         run("xcrun", "lipo", "-info", archive)
         archs = run("xcrun", "lipo", "-archs", archive, capture_output=True, text=True)
@@ -155,7 +155,7 @@ def check_duplicate(artifacts, scratch):
         )
         print(result.stderr, end="", flush=True)
         assert result.returncode != 0, f"both archives linked successfully: {order}"
-        assert re.search(r"duplicate symbol[^\n]*_hirsel_embed_v2_", result.stderr), order
+        assert re.search(r"duplicate symbol[^\n]*_hirsel_embed_v3_", result.stderr), order
 
 
 def main():

@@ -84,19 +84,21 @@ const samePrincipal = (a, b) => a === b ||
 class Server {
   sockets=[];calls=[];sent=[];errors=[];onCall;onHello;placed=true;anonymous=1;windowCalls=5;pauseCredit=false;onLocal;
   constructor(codec,storage){this.codec=codec;this.storage=storage;}
-  socket=()=>{
-    const s={epoch:BigInt(this.sockets.length+1),credit:this.emptyCredit(),spentCalls:0n,spentBytes:0n,
+  // The credential rides the upgrade: the one `hirsel.bearer.<base64url>` entry offered beside the wire revision.
+  socket=(_url,protocols=[])=>{
+    const entry=protocols.find(p=>p.startsWith('hirsel.bearer.'));
+    const s={token:entry===undefined?undefined:new Uint8Array(Buffer.from(entry.slice(14),'base64url')),epoch:BigInt(this.sockets.length+1),credit:this.emptyCredit(),spentCalls:0n,spentBytes:0n,
       active:new Map(),demand:{calls:0,byte_count:0n,head_bytes:0},onopen:null,onmessage:null,onclose:null,onerror:null,binaryType:'',closed:false,
       send:data=>{
         const f=this.codec.decode(data);this.sent.push(f);
         if(f.tag==='Hello') {
           if(this.welcome===false)return;
-          const identity=f.values[0].tag==='Some'?(this.caller ?? caller):{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
-          s.demand=f.values[2];this.allocate(s,false);
+          const identity=s.token?(this.caller ?? caller):{issuer:1,subject:bytes(...Array(16).fill(++this.anonymous))};
+          s.demand=f.values[1];this.allocate(s,false);
           this.emit(s,{tag:'Welcome',values:[identity,s.epoch,s.credit,262144,262144n,
             this.revision ?? bytes(3),'test',1024n,birth,retention, {hi:0n, lo:0n}, 0]});
           s.principal=identity.subject;this.onHello?.(s,f);
-          if(this.placed)for(const _ of f.values[1])this.emit(s,{tag:'Placed',value:{tag:'Ready',value:0}});
+          if(this.placed)for(const _ of f.values[0])this.emit(s,{tag:'Placed',value:{tag:'Ready',value:0}});
         } else if(f.tag==='Window') {
           const [epoch,demand,calls,bytes]=f.values;
           assert.equal(epoch,s.epoch);
@@ -1095,8 +1097,6 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const asks=[];const fn=()=>new Promise((resolve,reject)=>asks.push({resolve,reject}));
     return {fn,asks,give:async(i,b)=>{asks[i].resolve(b);await settle();},fail:async i=>{asks[i].reject(new Error('down'));await settle();}};
   };
-  const hello=f=>f.tag==='Hello';
-  const helloCredential=(h,i)=>h.server.sent.filter(hello)[i]?.values[0];
   // 4401 ends a Welcomed session: images clear at once, the expired bytes are never sent
   // again, one refresh reconnects, and the pending call replays only after the same Caller's Welcome.
   tests.auth_expired_refreshes_once_and_recovers=async()=>{
@@ -1111,10 +1111,10 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert(changes.length>seen,'the public image clears when the expiry is observed');
     await settle();assert.equal(h.client.state,'CredentialNeeded');
     await h.time.advance(120000);
-    assert.equal(h.server.sockets.length,1,'no Hello may carry the expired credential');assert.equal(c.asks.length,2);
+    assert.equal(h.server.sockets.length,1,'no upgrade may carry the expired credential');assert.equal(c.asks.length,2);
     await c.give(1,fresh);await settle();
-    assert.deepEqual(helloCredential(h,1),{tag:'Some',value:fresh});
-    assert.deepEqual(h.server.sent.filter(hello)[1].values[3],
+    assert.deepEqual(h.server.sockets[1].token,fresh);
+    assert.deepEqual(h.server.sent.filter(hello)[1].values[2],
       {tag:'Some',value:{store:{hi:0n,lo:0n},branch:0,version:1n}});
     assert.deepEqual(h.server.calls[1].frame,call(savedStream(h.storage.raw).id,0n,7));
     h.server.answer(h.server.sockets[1],savedStream(h.storage.raw).id,0n,returned(7));await settle();
@@ -1126,7 +1126,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     const h=await setup(new Memory(),{credential:c.fn});await c.give(0,credential);await ready(h);
     const answer=h.client.call(want,bytes(7),x=>x);await settle();
     h.server.close(h.server.sockets[0],1001);await settle();
-    h.server.onHello=(s,f)=>{if(equalBytes(f.values[0].value,credential))h.server.close(s,1008);};
+    h.server.onHello=s=>{if(equalBytes(s.token,credential))h.server.close(s,1008);};
     await h.time.advance(50);await c.give(1,credential);
     assert.equal(h.client.state,'CredentialNeeded');assert.equal(h.server.calls.length,1);
     await c.give(2,fresh);await settle();

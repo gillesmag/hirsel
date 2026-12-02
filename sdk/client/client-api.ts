@@ -78,10 +78,11 @@ export interface Options {
   // The generated bindings' `stub`, one per `want`: the entry's stub path and argument codec. A
   // preview registry resolves stored intents through it (sdk.md "L3 reconciliation").
   stubs?: readonly Stub[];
-  // Called for the first Hello and once per credential recovery, outside the client's
+  // Called for the first upgrade and once per credential recovery, outside the client's
   // serialized work and storage lock. Undefined bytes mean none can be had.
   credential?: () => Promise<Uint8Array | undefined>;
   http?: HttpOptions;
+  // `protocols` lists the wire revision, the neutral protocol, and any credential entry.
   socket?: (url: string, protocols: string[]) => Socket; clock?: Clock;
   // Receives every unit, including one published while `Client.open` is still running.
   onPublication?: (unit: Publication) => void;

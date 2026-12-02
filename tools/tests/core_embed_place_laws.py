@@ -57,7 +57,8 @@ def ws_connect(port: int, timeout: float = 10.0) -> socket.socket:
         f"Connection: Upgrade\r\n"
         f"Sec-WebSocket-Key: {key}\r\n"
         f"Sec-WebSocket-Version: 13\r\n"
-        f"Sec-WebSocket-Protocol: hirsel.10\r\n\r\n"
+        f"Sec-WebSocket-Protocol: hirsel.11\r\n"
+        f"Authorization: Bearer {bytes(range(1, 17)).hex()}\r\n\r\n"
     )
     sock.sendall(req.encode("ascii"))
     buf = b""
@@ -117,10 +118,7 @@ def ws_recv_binary(sock: socket.socket) -> bytes:
 
 def enc_hello(manifest: dict, item_sizes: list[int]) -> bytes:
     # Frame::Hello includes the entry's recovery mode and the initial call demand.
-    cred = bytes(range(1, 17))
-    out = bytearray(struct.pack("<III", 0, 1, len(cred)))
-    out.extend(cred)
-    out.extend(struct.pack("<I", len(manifest["entries"])))
+    out = bytearray(struct.pack("<II", 0, len(manifest["entries"])))
     for e in manifest["entries"]:
         ident = bytes(e["identity"])
         out.extend(struct.pack("<I", len(ident)))

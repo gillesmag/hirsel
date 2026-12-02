@@ -15,7 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Dialed = Result<Box<dyn Transport>, DialError>;
 /// Opens one connection. It runs on its own thread and may block.
-pub type Dial = Arc<dyn Fn() -> Dialed + Send + Sync>;
+/// Opens one transport, presenting the credential it is given in the upgrade request.
+pub type Dial = Arc<dyn Fn(Option<&[u8]>) -> Dialed + Send + Sync>;
 
 enum Link {
     Down,
@@ -68,14 +69,15 @@ impl Driver {
         Ok(Self::new(
             place,
             nonce,
-            Arc::new(move || {
-                let socket = WebSocket::connect(&address, Instant::now() + patience, 262_144)?;
+            Arc::new(move |credential| {
+                let socket =
+                    WebSocket::connect(&address, credential, Instant::now() + patience, 262_144)?;
                 Ok(Box::new(socket) as Box<dyn Transport>)
             }),
         ))
     }
 
-    /// The credential every Hello carries.
+    /// The credential every upgrade request carries, as `Authorization: Bearer`.
     pub fn credential(mut self, credential: Option<Vec<u8>>) -> Self {
         self.credential = credential;
         self
@@ -270,9 +272,10 @@ impl Driver {
                 self.hangup();
                 let (arrived, arriving) = sync_channel(1);
                 let dial = self.dial.clone();
+                let credential = self.credential.clone();
                 let spawned = std::thread::Builder::new()
                     .name("hirsel-dial".into())
-                    .spawn(move || drop(arrived.send(dial())));
+                    .spawn(move || drop(arrived.send(dial(credential.as_deref()))));
                 self.link = Link::Dialing(effect.operation, arriving);
                 if let Err(error) = spawned {
                     self.dialed(Err(error.into()));

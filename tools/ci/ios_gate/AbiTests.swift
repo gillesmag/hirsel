@@ -7,8 +7,8 @@ import SimGateCore
 import XCTest
 
 private func pipeHello() throws -> Data {
-    try FrameCodec.encode(.hello(fixtureCredential, [],
-        WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0)))
+    try FrameCodec.encode(.hello([],
+        WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0), nil))
 }
 
 private struct PipeHandle: @unchecked Sendable {
@@ -18,7 +18,7 @@ private struct PipeHandle: @unchecked Sendable {
         -> (status: hirsel_status, sequence: UInt64, ready: UInt32) {
         var sequence: UInt64 = 0
         var ready: UInt32 = 0
-        let status = hirsel_embed_v2_wait(raw, interest, after, milliseconds, &sequence, &ready)
+        let status = hirsel_embed_v3_wait(raw, interest, after, milliseconds, &sequence, &ready)
         return (status, sequence, ready)
     }
 
@@ -38,14 +38,14 @@ private struct PipeHandle: @unchecked Sendable {
         data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
             var buffer = hirsel_buffer(ptr: bytes.bindMemory(to: UInt8.self).baseAddress,
                                        cap: bytes.count, len: 0)
-            let status = hirsel_embed_v2_recv(raw, &buffer)
+            let status = hirsel_embed_v3_recv(raw, &buffer)
             return (status, buffer.len)
         }
     }
 
     func send(_ data: Data) throws {
         let status = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            hirsel_embed_v2_send(raw, hirsel_bytes(ptr: bytes.bindMemory(to: UInt8.self).baseAddress,
+            hirsel_embed_v3_send(raw, hirsel_bytes(ptr: bytes.bindMemory(to: UInt8.self).baseAddress,
                                                   len: bytes.count))
         }
         guard status == HIRSEL_OK else { throw GateFailure("send returned \(status)") }
@@ -58,10 +58,14 @@ private struct PipeHandle: @unchecked Sendable {
 }
 
 final class AbiTests: XCTestCase {
-    private func dial(_ runtime: EmbeddedPlace) throws -> PipeHandle {
+    private func dial(_ runtime: EmbeddedPlace, token: Data = fixtureCredential) throws -> PipeHandle {
         var session = hirsel_session()
         var maximum: UInt64 = 0
-        let status = hirsel_embed_v2_dial(runtime.handle, &maximum, &session)
+        let status = token.withUnsafeBytes { raw in
+            hirsel_embed_v3_dial(runtime.handle,
+                                 hirsel_bytes(ptr: raw.bindMemory(to: UInt8.self).baseAddress, len: raw.count),
+                                 &maximum, &session)
+        }
         guard status == HIRSEL_OK else { throw GateFailure("dial returned \(status)") }
         let pipe = PipeHandle(raw: session)
         _ = try pipe.ready(UInt32(HIRSEL_READY_OPEN))
@@ -97,10 +101,10 @@ final class AbiTests: XCTestCase {
     func testHostClose() async throws {
         try await withRuntime { runtime in
             var session = hirsel_session(), maximum: UInt64 = 0
-            XCTAssertEqual(hirsel_embed_v2_dial(runtime.handle, &maximum, &session), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_dial(runtime.handle, hirsel_bytes(), &maximum, &session), HIRSEL_OK)
             XCTAssertGreaterThan(maximum, 0)
-            XCTAssertEqual(hirsel_embed_v2_hangup(session), HIRSEL_OK)
-            XCTAssertEqual(hirsel_embed_v2_hangup(session), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_hangup(session), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_hangup(session), HIRSEL_STOPPED)
         }
     }
 
@@ -140,7 +144,7 @@ final class AbiTests: XCTestCase {
                   woke.sequence > before, elapsed < .seconds(1) else {
                 return XCTFail("iteration \(iteration): wait after staging returned \(woke) in \(elapsed)")
             }
-            XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
         }
     }
 
@@ -191,7 +195,7 @@ final class AbiTests: XCTestCase {
             }
             XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
             race.signal()
-            XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
             XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
             let (status, count, data) = try XCTUnwrap(copied.withLock { $0 })
             if status == HIRSEL_OK {
@@ -250,10 +254,10 @@ final class AbiTests: XCTestCase {
             var maximum: UInt64 = 0
             var stop = hirsel_buffer()
             var data = Data()
-            XCTAssertEqual(hirsel_embed_v2_dial(oldRuntime, &maximum, &new), HIRSEL_STOPPED)
-            XCTAssertEqual(hirsel_embed_v2_stop(oldRuntime, &stop), HIRSEL_STOPPED)
-            XCTAssertEqual(hirsel_embed_v2_hangup(oldPipe.raw), HIRSEL_STOPPED)
-            XCTAssertEqual(hirsel_embed_v2_send(oldPipe.raw, hirsel_bytes()), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_dial(oldRuntime, hirsel_bytes(), &maximum, &new), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_stop(oldRuntime, &stop), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_hangup(oldPipe.raw), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_send(oldPipe.raw, hirsel_bytes()), HIRSEL_STOPPED)
             XCTAssertEqual(oldPipe.receive(&data).0, HIRSEL_STOPPED)
             XCTAssertEqual(oldPipe.wait(UInt32(HIRSEL_READY_RECV), after: 0, milliseconds: 0).status,
                            HIRSEL_STOPPED)
@@ -268,14 +272,12 @@ final class AbiTests: XCTestCase {
     func testPipe08CloseCausesKeepPeerCode() throws {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)
         defer { _ = try? runtime.stop() }
-        let denied = try FrameCodec.encode(.hello(Data("deny".utf8), [],
-            WindowWant(calls: 1, byte_count: 131_072, head_bytes: 0)))
-        let cases: [(String, Data, Set<UInt32>)] = [
-            ("connect refusal", denied, [4403]),
-            ("malformed Hello", Data([0xff, 0xff, 0xff, 0xff]), [1002, 1007, 1008]),
+        let cases: [(String, Data, Data, Set<UInt32>)] = [
+            ("connect refusal", Data("deny".utf8), try pipeHello(), [4403]),
+            ("malformed Hello", fixtureCredential, Data([0xff, 0xff, 0xff, 0xff]), [1002, 1007, 1008]),
         ]
-        for (name, frame, codes) in cases {
-            let pipe = try dial(runtime)
+        for (name, token, frame, codes) in cases {
+            let pipe = try dial(runtime, token: token)
             try pipe.send(frame)
             var after: UInt64 = 0
             while true {
@@ -295,7 +297,7 @@ final class AbiTests: XCTestCase {
             }
             XCTAssertEqual(cause, HIRSEL_END_PEER.rawValue, name)
             XCTAssertTrue(codes.contains(code), "\(name): Close code \(code), expected \(codes)")
-            XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
         }
     }
 
@@ -318,7 +320,7 @@ final class AbiTests: XCTestCase {
             XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
             XCTAssertEqual(done.wait(timeout: .now() + .milliseconds(50)), .timedOut)
             if hangup {
-                XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+                XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
             } else {
                 try runtime.stop()
             }
@@ -365,7 +367,7 @@ final class AbiTests: XCTestCase {
         XCTAssertEqual(status, HIRSEL_TIMEOUT)
         XCTAssertEqual(ready & UInt32(HIRSEL_READY_RECV | HIRSEL_READY_END), UInt32(HIRSEL_READY_RECV))
         _ = try takeWelcome(pipe, count: 131_072)
-        XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+        XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
     }
 
     // 2.7.11: the caller's saved frame must survive both handle and runtime reclamation.
@@ -376,7 +378,7 @@ final class AbiTests: XCTestCase {
         try pipe.stageWelcome()
         let frame = try takeWelcome(pipe, count: 131_072)
         let expected = Array(frame)
-        XCTAssertEqual(hirsel_embed_v2_hangup(pipe.raw), HIRSEL_OK)
+        XCTAssertEqual(hirsel_embed_v3_hangup(pipe.raw), HIRSEL_OK)
         XCTAssertEqual(Array(frame), expected)
         try runtime.stop()
         XCTAssertEqual(Array(frame), expected)

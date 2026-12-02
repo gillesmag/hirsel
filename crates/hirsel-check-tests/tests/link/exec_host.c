@@ -99,7 +99,7 @@ static int dead(pid_t pid) {
 int main(int argc, char **argv) {
     REQUIRE_ANCHOR();
     if (argc == 1) {
-        hirsel_bytes manifest = hirsel_embed_v2_manifest();
+        hirsel_bytes manifest = hirsel_embed_v3_manifest();
         assert(fwrite(manifest.ptr, 1, manifest.len, stdout) == manifest.len);
         return 0;
     }
@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
         .exec_helper = text(argv[4]),
     };
     hirsel_runtime rt;
-    hirsel_status status = hirsel_embed_v2_start(&config, &rt, &report);
+    hirsel_status status = hirsel_embed_v3_start(&config, &rt, &report);
     if (!strcmp(mode, "refused")) {
         if (status != HIRSEL_REFUSED) {
             fprintf(stderr, "start returned %d\n", status);
@@ -199,7 +199,7 @@ int main(int argc, char **argv) {
             return 6;
         }
         while (peer_read(&peer)==HIRSEL_OK) {}
-        assert(hirsel_embed_v2_stop(rt,&report)==HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt,&report)==HIRSEL_OK);
         assert(report.len>=8 && word32(report.ptr)==HIRSEL_END_RUN_STOP);
         assert(report.len==8+strlen("ExecSupervisor") && memcmp(report.ptr+8,"ExecSupervisor",report.len-8)==0);
         int left = children_of(getpid(), kids, 8);
@@ -212,7 +212,7 @@ int main(int argc, char **argv) {
     }
 
     hirsel_bytes answer=peer_outcome(&peer);
-    assert(hirsel_embed_v2_stop(rt,&report)==HIRSEL_OK);
+    assert(hirsel_embed_v3_stop(rt,&report)==HIRSEL_OK);
     assert(report.len==8 && word32(report.ptr)==HIRSEL_END_STOPPED);
     struct sigaction action;
     assert(sigaction(SIGPIPE, NULL, &action) == 0 && action.sa_handler == SIG_DFL);

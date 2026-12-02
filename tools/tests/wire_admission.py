@@ -18,7 +18,7 @@ import traceback
 
 from wire_migration import dry_run_conflict
 from wire_process import accept_from, start_listening, stop_process
-from wire_wsock import REQUEST, connect, frame, head, read_frame, upgrade_response, wait_ready
+from wire_wsock import REQUEST, connect, frame, head, read_frame, upgrade_request, upgrade_response, wait_ready
 
 
 def u32(n):
@@ -118,9 +118,8 @@ def want(name):
 HELLO_DEMAND = u32(256) + u64(262144 - 12) + u32(0)
 
 
-def hello(names=(), credential=CREDENTIAL):
-    option = u32(0) if credential is None else u32(1) + blob(credential)
-    return u32(0) + option + u32(len(names)) + b''.join(map(want, names)) + HELLO_DEMAND + u32(0)
+def hello(names=()):
+    return u32(0) + u32(len(names)) + b''.join(map(want, names)) + HELLO_DEMAND + u32(0)
 
 
 def stand_in_welcome(caller, now):
@@ -254,9 +253,9 @@ def receive_any(s):
     return value
 
 
-def upgraded(tail=b''):
+def upgraded(tail=b'', credential=CREDENTIAL):
     s = connect(PORT)
-    s.sendall(REQUEST + tail)
+    s.sendall(upgrade_request(credential) + tail)
     response = head(s)
     assert response.startswith(b'HTTP/1.1 101 '), response
     return s
@@ -266,7 +265,7 @@ def welcomed(names=(), credential=CREDENTIAL, calls=True):
     # Call credit is bounded across a Caller's connections by its stream quota (RUNNER-SPEC
     # §3.1 bound 3), so a second session of a Caller that holds it may get none; a session
     # that only subscribes does not ask for it.
-    s = upgraded(frame(2, hello(names, credential)))
+    s = upgraded(frame(2, hello(names)), credential)
     welcome = receive(s)
     assert welcome[:1] == ('welcome',) and welcome[5] == 1048576 and (welcome[3][0] >= 1 or not calls), welcome
     assert welcome[1][0] == 2 and len(welcome[1][1]) == 16
@@ -326,7 +325,7 @@ def gone_slot_v5():
 def second_hello_closes():
     s, _ = welcomed(('put',))
     with s:
-        s.sendall(frame(2, hello(('big',), None)))
+        s.sendall(frame(2, hello(('big',))))
         assert receive(s)[:2] == ('close', 1008)
 
 
@@ -826,9 +825,9 @@ def cli_call_fingerprint_mismatch():
                 s.settimeout(30)
                 s.sendall(upgrade_response(head(s)))
                 op, hello_bytes = read_frame(s, masked=True)
-                # Hello with no credential, exactly one want.
+                # Hello with exactly one want.
                 assert op == 2 and Decode(hello_bytes).word() == 0, hello_bytes
-                assert hello_bytes[4:12] == u32(0) + u32(1), hello_bytes
+                assert hello_bytes[4:8] == u32(1), hello_bytes
                 welcome = stand_in_welcome(bytes([1]) + blob(bytes(16)), TEST_BIRTH)
                 s.sendall(frame(2, welcome, masked=False) + frame(2, u32(5) + u32(2), masked=False))
                 after = []
@@ -911,7 +910,7 @@ def cli_dev_restores_subscription():
                         blob(b'\x02board@1/main/current(store@1/store/Tx,(),take())->core@1/core/Result[runner@1/runner/Answer[u64],core@1/core/Capacity]')
                         + u64(fingerprint(0)) + u64(crc64(blob(b'\x03\0\0\0\0\x06') + u32(0)))
                     )
-                    client.sendall(REQUEST + frame(2, u32(0) + u32(1) + blob(CREDENTIAL) + u32(1) + wants))
+                    client.sendall(upgrade_request(CREDENTIAL) + frame(2, u32(0) + u32(1) + wants))
                     assert head(client).startswith(b'HTTP/1.1 101 ')
                     assert receive(client)[0] == 'welcome'
                     placed = receive(client)

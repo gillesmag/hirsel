@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.10 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.11 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -98,11 +98,11 @@ def vectors():
                ('gone', 'Gone', u32(2))]
     for name, value, payload in entries:
         add('entry_' + name, 'Entry', value, payload, 'Entry tag u32, then declared payload')
-    frame('hello_empty', f'Hello(None, list.new(), {empty}, None)', bytes(32),
-          'Hello with empty credential, entries, demand and bookmark')
-    frame('hello_credential', f'Hello(Some(b("aabb")), one({want_expr}), {demand}, Some({HPOSITION}))',
-          pack('<II', 0, 1) + blob(identity) + seq([want]) + demand_bytes + optional(APPLIED),
-          'Hello with credential, entry key, demand and bookmark')
+    frame('hello_empty', f'Hello(list.new(), {empty}, None)', bytes(28),
+          'Hello with empty entries, demand and bookmark')
+    frame('hello_entry', f'Hello(one({want_expr}), {demand}, Some({HPOSITION}))',
+          u32(0) + seq([want]) + demand_bytes + optional(APPLIED),
+          'Hello with entry key, demand and bookmark')
     stream = pack('<QQ', V, NONCE)
     frame('call_streamid', f'runner.single_call({HS}, 0x{POSITION:016x}u64, 0x11121314u32, 0x21222324u32, b("aabb"))',
           u32(1) + seq([stream + pack('<QII', POSITION, 0x11121314, 0x21222324) + blob(identity) + optional(None)]) + seq([]),
@@ -257,7 +257,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.10',
+    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.11',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')

@@ -1,9 +1,10 @@
 /// How a wire client reaches a Place: plain TCP to an address with the Host authority and
 /// the upgrade's request target, TLS to an address (`TlsRoute`), or an in-process dialer.
+/// `Tls` is the one route a `Sealed` credential is sent on.
 pub type Route = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
 
 /// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
-/// (TLS-9), then the hirsel.10 upgrade of `target` with `authority` as Host. The `Net` needs
+/// (TLS-9), then the hirsel.11 upgrade of `target` with `authority` as Host. The `Net` needs
 /// Connect and a Tls rule for the name.
 pub type TlsRoute {
     net: Net,
@@ -80,6 +81,8 @@ pub type Destination {
 
 pub type Mailbox = (Sender[Incoming], Receiver[Incoming])
 
+// `SealedOffTls` refuses a `Sealed` credential on a `Tcp` or `InProcess` route before
+// any connect, dial or byte.
 pub type OpenError =
     Transport(std.wsock.Error)
     | Unbound(Option[u16])
@@ -88,6 +91,7 @@ pub type OpenError =
     | Underfunded(client.WorkerShortage)
     | Behind(store.Position)
     | BookmarkReset
+    | SealedOffTls
 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
@@ -114,6 +118,7 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
         }
         match take made {
             Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
+            Error(SealedOffTls) => return Error(SealedOffTls),
             Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
             Error(Behind(applied)) => return Error(Behind(applied)),
             Error(BookmarkReset) => return Error(BookmarkReset),
@@ -132,7 +137,8 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
                 }
                 let interval = match d.route {
                     InProcess(_) => NO_IDLE_MS,
-                    _ => d.idle_ms,
+                    Tcp(..) => d.idle_ms,
+                    Tls(..) => d.idle_ms,
                 }
                 return Ok(conn_over(tasks, take opened, d.clock, interval, true, mut mailbox,
                     take notes) ?=> Transport)

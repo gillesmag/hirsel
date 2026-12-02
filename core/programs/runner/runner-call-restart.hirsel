@@ -172,7 +172,7 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net,
     let with_wire = result.unwrap(
         fixture.start(fixture_settings(clock, random, tasks, net, true, true, trace_sink), 5000u64))
     let mut c = result.unwrap(fixture.client(with_wire, client.worker_cost(SocketWorkers),
-        Some(ingress_fixture.credential(random)), 5000u64))
+        Some(fixture.token(ingress_fixture.credential(random))), 5000u64))
     let put_reply = result.unwrap(fixture.call(mut c, put_entry, 5u64, 2000u32))
     let put_durable = match put_reply.answer {
         Returned(Ok(at)) => at >= 1u64 && put_reply.version >= at,
@@ -455,7 +455,7 @@ pub fn law_client_positions_stored(clock: Clock, random: Random, tasks: Tasks, n
     let f = result.unwrap(
         fixture.start(fixture_settings(clock, random, tasks, net, true, true, trace_sink), 5000u64))
     let mut c = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers),
-        Some(ingress_fixture.credential(random)), 5000u64))
+        Some(fixture.token(ingress_fixture.credential(random))), 5000u64))
     let put = fixture.transact_entry(code.describe(write))
     let first = committed_fixture(result.unwrap(fixture.call(mut c, put, 5u64, 2000u32)).answer)
     let computed = match result.unwrap(
@@ -768,7 +768,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: readiness not withdrawn")
     }
     let connection = match wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
-        address, clock, random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
+        address, clock, random, client_keys(),
+        Some(fixture.token(ingress_fixture.credential(random))), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("lag: connection refused inside the lag window"),
     }
@@ -790,7 +791,8 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
         fail("lag: idle place did not stop")
     }
     if let Ok(_) = wire_client.connect(tasks, client.worker_cost(SocketWorkers), net, address,
-        clock, random, client_keys(), Some(ingress_fixture.credential(random)), socket) {
+        clock, random, client_keys(), Some(fixture.token(ingress_fixture.credential(random))),
+        socket) {
         fail("lag: accepted a connection after the drain")
     }
     let clipped = runner.Stop(lag_ms: 10000u64, grace_ms: 100u64)
@@ -814,7 +816,7 @@ fn test_lag_window(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net:
     host.sleep_until(clock, host.mono_ns(clock) + 100000000u64)
     if let Ok(_) = wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
         managed_address(latest.read(cut_status)), clock, random, client_keys(),
-        Some(ingress_fixture.credential(random)), socket) {
+        Some(fixture.token(ingress_fixture.credential(random))), socket) {
         fail("lag: served a connection past the grace cut")
     }
     if let Ok(Ok(Forced(0u64))) = task.join(take cutting) {} else {
@@ -952,7 +954,7 @@ pub fn law_stop_after_trigger_run(parent: Dir, clock: Clock, random: Random, tas
     list.push(mut ping_keys, clone(k_outcome))
     let client = match wire_client.connect(tasks, client.worker_cost(SocketWorkers), net,
         managed_address(latest.read(status)), clock, random, ping_keys,
-        Some(ingress_fixture.credential(random)), socket) {
+        Some(fixture.token(ingress_fixture.credential(random))), socket) {
         Ok(take connected) => take connected,
         Error(_) => fail("stop: connection refused"),
     }
@@ -1027,9 +1029,7 @@ fn settle_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
 fn settle_client(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net,
     take supplied: Bytes) -> client.Client waits {
     let wanted = result.unwrap(client.entry_keys(code.describe(settle_place)))
-    let source: runner.credential.Credential = Provider(fn() -> Option[Bytes] {
-        Some(clone(supplied))
-    })
+    let source: runner.credential.Credential = runner.credential.fixed(fixture.token(supplied))
     result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net, clock,
         random, wanted, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
         take source, None, 5000u64))
@@ -1133,9 +1133,7 @@ fn presence_start(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net
 fn presence_client(tasks: Tasks, address: Addr, clock: Clock, random: Random, net: Net,
     take supplied: Bytes) -> client.Client waits {
     let wanted = result.unwrap(client.entry_keys(code.describe(presence_place)))
-    let source: runner.credential.Credential = Provider(fn() -> Option[Bytes] {
-        Some(clone(supplied))
-    })
+    let source: runner.credential.Credential = runner.credential.fixed(fixture.token(supplied))
     result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net, clock,
         random, wanted, std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
         take source, None, 5000u64))

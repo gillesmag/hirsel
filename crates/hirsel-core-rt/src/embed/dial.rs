@@ -71,6 +71,8 @@ pub(crate) enum TransportCmd {
     Dial {
         session: u64,
         pipe: Arc<Pipe>,
+        /// The dial's `Authorization` value, empty for none.
+        credential: Vec<u8>,
     },
     SendBytes {
         session: u64,
@@ -259,20 +261,32 @@ fn run_io_loop(
                     shutting_down = true;
                     break;
                 }
-                TransportCmd::Dial { session, pipe } => {
+                TransportCmd::Dial {
+                    session,
+                    pipe,
+                    credential,
+                } => {
                     let (back_inbox, back_client) =
                         unit.conn_open(LOCAL_ITEMS, 24, LOCAL_ROOM, 24, &BYTES_ROWS);
                     let (accept_inbox, accept_client) =
                         unit.conn_open(1, 16, 0, 16, &ACCEPTED_ROWS);
                     let back_ptr = ClientH::publish(back_client);
                     let accept_ptr = ClientH::publish(accept_client);
-                    let dial_flat: [usize; 2] = [back_ptr as usize, accept_ptr as usize];
-                    // SAFETY: `dial_flat` holds two initialized `ClientH*` pointers matching `std.wsock.Dial`.
+                    let dial_flat: [u64; 5] = [
+                        back_ptr as u64,
+                        accept_ptr as u64,
+                        credential.as_ptr() as u64,
+                        credential.len() as u64,
+                        credential.len() as u64,
+                    ];
+                    // SAFETY: `dial_flat` matches `std.wsock.Dial`: two initialized `ClientH*`
+                    // pointers, then `credential: Bytes` as `[ptr, len, cap]` over bytes this
+                    // arm owns until the send returns.
                     let sent = unsafe {
                         UnitCtx::send_cross(
                             &dialer.client().0,
                             CrossSend::new(dial_flat.as_ptr().cast()),
-                            0,
+                            round8(credential.len() as u64),
                             false,
                             || &mut unit,
                         )

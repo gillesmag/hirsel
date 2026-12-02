@@ -45,8 +45,9 @@ fn held_row(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Resu
     }
 }
 
-fn one_byte_caller(_seed: (), credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+fn one_byte_caller(_seed: (), offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
+    let credential = fixture.presented(offered)
     if list.len(credential) != 1u64 {
         return Error(Rejected)
     }
@@ -98,12 +99,12 @@ fn held_of(mut c: fixture.Client, k: u64) -> u64 waits {
 fn fixture_via_unrecovered(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> Result[(), ()] waits {
     let claim_entry = fixture.unrecovered_via_entry(code.describe(claim), claim_run())
-    let f = result.unwrap(fixture.start(claim_settings(clock, random, tasks, net, trace_sink),
-        5000u64))
-    let mut owner = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
-    let mut other = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), Some(
-        b"\x03"), 5000u64))
+    let f = result.unwrap(
+        fixture.start(claim_settings(clock, random, tasks, net, trace_sink), 5000u64))
+    let mut owner = result.unwrap(
+        fixture.client(f, client.worker_cost(SocketWorkers), Some(fixture.token(b"\x02")), 5000u64))
+    let mut other = result.unwrap(
+        fixture.client(f, client.worker_cost(SocketWorkers), Some(fixture.token(b"\x03")), 5000u64))
     match claim_answer(result.unwrap(fixture.call(mut owner, claim_entry, 5u64, 2000u32)).answer) {
         Ok(c) => want(c.value == 2u64 && c.scope == subject_caller(2u8),
             "fixture_via: the claim's value or scope is not the owner's"),
@@ -174,8 +175,8 @@ fn queue_run() -> fn(mut store.Tx, Hd, runner.Caller, take QueueOp, QueueBody) -
 fn queue_place(mut r: Calls) -> Result[(), runner.RegisterError] {
     runner.with_reply_max(mut r, 40960u64, scoped fn(mut reg: Calls) -> Result[(),
         runner.RegisterError] {
-        runner.transact_via_unrecovered(mut reg, code.describe(queue_call), code.describe(
-            queue_call), scope_adapter, 4194304u64, runner.DEFAULT_STEPS)
+        runner.transact_via_unrecovered(mut reg, code.describe(queue_call),
+            code.describe(queue_call), scope_adapter, 4194304u64, runner.DEFAULT_STEPS)
     })
 }
 
@@ -223,10 +224,9 @@ fn directory_claim_complete_rounds(parent: Dir, clock: Clock, random: Random, ta
     }
     let wanted = result.unwrap(client.entry_keys(code.describe(queue_place)))
     let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net,
-        clock, random, wanted, std.wsock.defaults(std.http_origin.native_origin()), managed_address(
-        latest.read(status)), b"127.0.0.1", Provider(fn() -> Option[Bytes] {
-        Some(b"\x02")
-    }), None, 5000u64))
+        clock, random, wanted, std.wsock.defaults(std.http_origin.native_origin()),
+        managed_address(latest.read(status)), b"127.0.0.1",
+        runner.credential.fixed(fixture.token(b"\x02")), None, 5000u64))
     let e = client.unrecovered_via_entry(code.describe(queue_call), queue_run())
     for batch in 0u64 .. 3u64 {
         let count = match batch {

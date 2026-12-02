@@ -12,10 +12,15 @@ It is the one WebSocket client in `std`.
 
 `accept_head` checks a parsed opening head and returns the key span. A route
 can pass a required subprotocol. `server` parses a bounded upgrade and returns
-the response and consumed byte offset. It selects `hirsel.10` wherever it appears in the offer.
-An offer that names the revision-neutral `hirsel` without `hirsel.10` is `Revision(end,
+the response and consumed byte offset. It selects `hirsel.11` wherever it appears in the offer.
+An offer that names the revision-neutral `hirsel` without `hirsel.11` is `Revision(end,
 response)`: the response selects `hirsel`, and its owner follows it with Close 4405
-`WireRevision` and no other frame. A missing header or an offer with neither gives HTTP 400. Preserve `input[end..]` as the
+`WireRevision` and no other frame. A missing header or an offer with neither gives HTTP 400.
+`upgrade_credential` reads an
+upgrade's credential: its `Authorization` value as sent, or `Bearer ` and the decoded
+token of its one `hirsel.bearer.<unpadded base64url>` subprotocol entry, the spelling a
+browser uses. Both spellings at once, a second entry, or an entry that does not
+decode to a nonempty token are refused with 400. Preserve `input[end..]` as the
 initial frame input. `accept(mut out, key)` appends the 28-byte
 `Sec-WebSocket-Accept` value. Refused 426 requires a
 `Sec-WebSocket-Version: 13` response header. Allocation refusal raises Capacity.
@@ -86,6 +91,8 @@ pub opaque type Offer
 pub type Progress = Pending | Accepted(u64, Option[String]) | Refused(Error)
 pub fn endpoint(url: String) -> Result[Endpoint, Error]
 pub fn offer(host: String, target: String, take protocols: List[String], headers: List[Header], nonce: Bytes) -> Result[Offer, Error]
+pub fn offer_bearer(host: String, target: String, take protocols: List[String], headers: List[Header], nonce: Bytes, token: Bytes) -> Result[Offer, Error]
+pub fn offer_sealed(host: String, target: String, take protocols: List[String], headers: List[Header], nonce: Bytes) -> Result[Offer, Error]
 pub fn request(o: Offer) -> View[Bytes] in o
 pub fn response(mut o: Offer, input: Bytes) -> Progress
 ```
@@ -138,6 +145,7 @@ pub type Kind: key = TextFrame | BinaryFrame | PingFrame | PongFrame | CloseFram
 pub type Opened: send { input: ReadHalf, output: WriteHalf, read_ahead: Bytes, cursor: u64, protocol: Option[String] }
 pub opaque type Session: send
 pub fn open(take input: ReadHalf, take output: WriteHalf, take opening: Offer, clock: Clock, deadline: u64) -> Result[Opened, Error] waits
+pub fn open_sealed(take input: ReadHalf, take output: WriteHalf, take opening: Offer, take token: Secret, clock: Clock, deadline: u64) -> Result[Opened, Error] waits
 pub fn connect(n: Net, trust: Option[Trust], clock: Clock, random: Random, url: String, take config: Config, deadline: u64) -> Result[(Session, Option[String]), Error] waits
 pub fn send(mut session: Session, kind: Kind, payload: Bytes, clock: Clock, random: Random, deadline: u64) -> Result[(), Error] waits
 pub fn receive(mut session: Session, clock: Clock, random: Random, deadline: u64) -> Result[Received, Error] waits
@@ -151,7 +159,14 @@ End of stream before the head completes is `UnexpectedEof`.
 On success, `read_ahead[cursor..]` holds frame bytes that arrived with the response.
 A TCP caller passes `net.split` of its socket.
 A `wss://` caller passes the halves `tls.connect` returns.
-[`wsock.client`](wsock.md), the Runner's `hirsel.10` client, is built on `open`.
+[`wsock.client`](wsock.md), the Runner's `hirsel.11` client, is built on `open`.
+
+`offer_bearer` builds an offer with `Authorization: Bearer <token>` for a token the
+program holds. `offer_sealed` reserves that field for a `Secret`, and only
+`open_sealed` sends such an offer: `tls.send_secret` writes the request as one message
+with the token placed outside program memory (TLS-5), and a half that is not TLS under
+a name the secret covers is `Network(Denied)` before any byte. `open` refuses an
+`offer_sealed` offer with `InvalidRequest`.
 
 `connect` reads the URI with `endpoint`.
 It draws a 16-byte nonce from `random`.

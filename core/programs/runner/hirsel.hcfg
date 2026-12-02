@@ -387,6 +387,7 @@ pkg_v1.Package(
                 1342177280))),
             ("runner@1/runner_calls/lifecycle_force_and_reopen", TestRun(root_limit: Some(
                 1342177280))),
+            ("runner@1/runner_calls/credential_canary_stays_out", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_close_causes", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/watched_wire_closes_on_revocation", TestRun(root_limit: Some(
                 1342177280))),

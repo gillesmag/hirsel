@@ -132,14 +132,15 @@ impl<'a> EntryRequest<'a> {
         let deadline = Instant::now() + self.timeout;
         let (address, cancel) = (self.url.address(), self.cancel.clone());
         let secure = self.url.secure();
-        let dial: Dial = Arc::new(move || {
+        let dial: Dial = Arc::new(move |credential| {
             if secure {
-                let socket = WebSocket::connect_with(&address, deadline, 262_144, |tcp| {
-                    TlsSocket::new(&address, tcp)
-                })?;
+                let socket =
+                    WebSocket::connect_with(&address, credential, deadline, 262_144, |tcp| {
+                        TlsSocket::new(&address, tcp)
+                    })?;
                 register_socket(socket, cancel.as_ref())
             } else {
-                let socket = WebSocket::connect(&address, deadline, 262_144)?;
+                let socket = WebSocket::connect(&address, credential, deadline, 262_144)?;
                 register_socket(socket, cancel.as_ref())
             }
         });

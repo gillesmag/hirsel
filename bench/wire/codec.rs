@@ -239,7 +239,7 @@ pub struct Part {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame {
-    Hello(Option<Vec<u8>>, Vec<Want>, WindowWant, Option<Position>),
+    Hello(Vec<Want>, WindowWant, Option<Position>),
     Call(Vec<CallItem>, Vec<LocalItem>),
     Subscribe(
         u32,
@@ -512,7 +512,7 @@ sum!(Server { 0 => Holder, 1 => Reader });
 sum!(Fault { 0 => Raised(kind), 1 => OutOfBytes(room), 2 => OutOfTime(ticks), 3 => Gone, 4 => Conflict(index), 5 => ReplyMax(over) });
 sum!(Outcome { 0 => Returned(bytes), 1 => Failed(fault), 2 => Refused(refusal), 3 => Abandoned, 4 => InDoubt });
 sum!(Frame {
-    0 => Hello(credential, wants, demand, bookmark), 1 => Call(calls, local),
+    0 => Hello(wants, demand, bookmark), 1 => Call(calls, local),
     2 => Subscribe(sub, slot, arg, resume, freshness, trace), 3 => Unsubscribe(sub),
     4 => Welcome(caller, epoch, credit, frame_max, budget, executable, target, n_place, keyed_at, retention, store, branch),
     5 => Placed(entry),
@@ -544,11 +544,29 @@ pub fn decode(bytes: &[u8]) -> Result<Frame> {
     Ok(f)
 }
 
+/// The upgrade's bearer token for `credential`: lowercase hex, which is header text for
+/// any bytes. The Runner fixtures' binding and the reference server both decode it.
+pub fn bearer_token(credential: &[u8]) -> String {
+    credential.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The credential bytes of an upgrade's `Authorization` value, as `bearer_token` wrote them.
+pub fn bearer_credential(authorization: &str) -> Option<Vec<u8>> {
+    let hex = authorization.strip_prefix("Bearer ")?;
+    if hex.len() % 2 != 0 || !hex.is_ascii() {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
+        .collect()
+}
+
 /// A Hello file lets W4/W6 supply the real generated identities and fingerprints.
 pub fn wants_file(path: &std::path::Path) -> Result<Vec<Want>> {
     match decode(&std::fs::read(path)?)? {
-        Frame::Hello(None, wants, _, None) if wants.len() == 2 => Ok(wants),
-        _ => Err("wants file must be Hello with no credential and [toggle, board]".into()),
+        Frame::Hello(wants, _, None) if wants.len() == 2 => Ok(wants),
+        _ => Err("wants file must be Hello with no bookmark and [toggle, board]".into()),
     }
 }
 pub fn checkbox_wants() -> Vec<Want> {

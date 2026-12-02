@@ -2,17 +2,17 @@
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 pub const EXPORTS_V2: &[&str] = &[
-    "hirsel_embed_v2_start",
-    "hirsel_embed_v2_stop",
-    "hirsel_embed_v2_dial",
-    "hirsel_embed_v2_hangup",
-    "hirsel_embed_v2_send",
-    "hirsel_embed_v2_recv",
-    "hirsel_embed_v2_wait",
-    "hirsel_embed_v2_manifest",
+    "hirsel_embed_v3_start",
+    "hirsel_embed_v3_stop",
+    "hirsel_embed_v3_dial",
+    "hirsel_embed_v3_hangup",
+    "hirsel_embed_v3_send",
+    "hirsel_embed_v3_recv",
+    "hirsel_embed_v3_wait",
+    "hirsel_embed_v3_manifest",
 ];
 
 pub const HEADER_V2: &str = r#"#ifndef HIRSEL_EMBED_H
@@ -23,7 +23,7 @@ pub const HEADER_V2: &str = r#"#ifndef HIRSEL_EMBED_H
 extern "C" {
 #endif
 
-#define HIRSEL_EMBED_ABI 2
+#define HIRSEL_EMBED_ABI 3
 typedef struct { uint64_t generation; } hirsel_runtime;
 typedef struct { uint64_t generation, session; } hirsel_session;
 typedef struct { const uint8_t *ptr; size_t len; } hirsel_bytes;
@@ -46,6 +46,7 @@ typedef enum {
 #define HIRSEL_READY_SEND 2u
 #define HIRSEL_READY_END 4u
 #define HIRSEL_READY_OPEN 8u
+#define HIRSEL_DIAL_TOKEN_MAX 4089u
 
 typedef struct {
     uint32_t size, abi;
@@ -55,18 +56,21 @@ typedef struct {
     hirsel_bytes grants, dir_bases, store_dir, exec_helper;
 } hirsel_embed_config;
 
-hirsel_status hirsel_embed_v2_start(const hirsel_embed_config *, hirsel_runtime *, hirsel_buffer *reason);
-hirsel_status hirsel_embed_v2_stop(hirsel_runtime, hirsel_buffer *end);
-hirsel_status hirsel_embed_v2_dial(hirsel_runtime, uint64_t *max_frame, hirsel_session *out);
+hirsel_status hirsel_embed_v3_start(const hirsel_embed_config *, hirsel_runtime *, hirsel_buffer *reason);
+hirsel_status hirsel_embed_v3_stop(hirsel_runtime, hirsel_buffer *end);
+/* token is the session's bearer token, empty for none, at most HIRSEL_DIAL_TOKEN_MAX
+ * bytes (TOO_LARGE above it). The Place's binding reads it as Authorization: Bearer. */
+hirsel_status hirsel_embed_v3_dial(hirsel_runtime, hirsel_bytes token, uint64_t *max_frame,
+                                   hirsel_session *out);
 /* Release each dialed handle with hangup, including after ENDED. Its capacity is
  * reusable when all connection releases settle. stop releases every handle. */
-hirsel_status hirsel_embed_v2_hangup(hirsel_session);
-hirsel_status hirsel_embed_v2_send(hirsel_session, hirsel_bytes frame);
+hirsel_status hirsel_embed_v3_hangup(hirsel_session);
+hirsel_status hirsel_embed_v3_send(hirsel_session, hirsel_bytes frame);
 /* ENDED leaves the record readable until hangup or stop. */
-hirsel_status hirsel_embed_v2_recv(hirsel_session, hirsel_buffer *frame);
-hirsel_status hirsel_embed_v2_wait(hirsel_session, uint32_t interests, uint64_t after_seq,
+hirsel_status hirsel_embed_v3_recv(hirsel_session, hirsel_buffer *frame);
+hirsel_status hirsel_embed_v3_wait(hirsel_session, uint32_t interests, uint64_t after_seq,
                                    uint32_t timeout_ms, uint64_t *seq, uint32_t *ready);
-hirsel_bytes hirsel_embed_v2_manifest(void);
+hirsel_bytes hirsel_embed_v3_manifest(void);
 
 #ifdef __cplusplus
 }
@@ -473,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn header_lists_every_v2_export() {
+    fn header_lists_every_v3_export() {
         for sym in EXPORTS_V2 {
             assert!(HEADER_V2.contains(sym), "header missing {sym}");
         }

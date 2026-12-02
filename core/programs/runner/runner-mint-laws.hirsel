@@ -61,8 +61,8 @@ fn mn_make(s: MnSeed) -> Result[Mn, Capacity] {
         Ok(3u64) => return Error(Capacity(requested: 1u64, available: 0u64)),
         _ => (),
     }
-    Ok(Mn(kind: s.kind, serial: serial, report: channel.sender(s.report), arrive: channel.sender(
-        s.arrive)))
+    Ok(Mn(kind: s.kind, serial: serial, report: channel.sender(s.report),
+        arrive: channel.sender(s.arrive)))
 }
 
 fn mn_unit(s: MnSeed, unused_handles: Hd, _use: ()) -> Result[Mn, Capacity] {
@@ -143,8 +143,9 @@ fn mn_place(mut r: runner.Registry[Mn, Hd]) -> Result[(), runner.RegisterError] 
 
 // Credential [2] binds at once and [3] is held on the test's gate first; both are
 // Caller(2, [c]). The binding sees only the bind mint's G.
-fn mn_binding(g: Mn, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+fn mn_binding(g: Mn, offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] waits {
+    let credential = fixture.presented(offered)
     if list.len(credential) != 1u64 || g.kind != 3u64 {
         return Error(Rejected)
     }
@@ -199,18 +200,19 @@ fn mn_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, take backin
     }
     let configured = if triggered {
         let (entries, _) = mn_run_entries()
-        Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
-            subject: list.new())))
+        Some(runner.TriggerConfig(entries: take entries,
+            author: store.Caller(issuer: 0u8, subject: list.new())))
     } else {
         None
     }
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(mn_place), n_place: N_PLACE,
         schema: code.describe(ping_schema), session: session, max_sessions: 3u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
-        0u16)), net: net, tasks: tasks, clock: clock, random: random, telemetry: trace_sink,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take binding, grants: take grants,
-        triggers: take configured, idle: None, http: None, members: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: take binding, grants: take grants, triggers: take configured, idle: None, http: None,
+        members: None)
 }
 
 fn next_arrival(clock: Clock, arrivals: Receiver[Sender[()]]) -> Option[Sender[()]] waits {
@@ -288,15 +290,14 @@ type CallJob: send {
 fn mn_call_job(take j: CallJob) -> () waits {
     let CallJob(tasks, net: net, clock: clock, random: random, keys: take mn_keys, address: address,
         out: take out) = take j
-    let got_code = match runner.client.client_at(tasks, runner.client.worker_cost(
-        SocketWithProvider), net, clock, random, mn_keys, std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", Provider(fn() -> Option[Bytes] {
-        Some(b"\x03")
-    }), None, 5000u64) {
+    let got_code = match runner.client.client_at(tasks,
+        runner.client.worker_cost(SocketWithProvider), net, clock, random, mn_keys,
+        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1",
+        runner.credential.fixed(fixture.token(b"\x03")), None, 5000u64) {
         Ok(take c) => {
             let mut held = take c
-            let got = match runner.client.call(mut held, runner.client.granted_entry(code.describe(
-                mn_called)), 1u64, 5000u32) {
+            let got = match runner.client.call(mut held,
+                runner.client.granted_entry(code.describe(mn_called)), 1u64, 5000u32) {
                 Ok(runner.client.Replied(answer: Returned(record), ..)) => record,
                 _ => 9998u64,
             }
@@ -431,7 +432,7 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
     // A served held call answers its own G's record, which names its mint.
     let answer_first = next_report(clock, outs)
     let answer_second = next_report(clock, outs)
-    for held_answer in[answer_first, answer_second] {
+    for held_answer in [answer_first, answer_second] {
         if held_answer == call_first || held_answer == call_second {
             list.push(mut log, MintAnswer(held_answer, SawG))
         }
@@ -440,15 +441,16 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
     let _ = task.join(take first)
     let _ = task.join(take second)
     // A third session after both ended: bind serial 3; a transact call mints nothing.
-    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")), 5000u64))
     let third_bound = logged_bind(mut log, clock, reports) == 303u64
-    let pure = mn_ok(fixture.call(mut c, fixture.transact_entry(code.describe(write)), 5u64,
-        2000u32)) && quiet(reports)
+    let pure = mn_ok(
+        fixture.call(mut c, fixture.transact_entry(code.describe(write)), 5u64, 2000u32)) && quiet(
+        reports)
     // The stored calls come before the granted ones: a granted call records no stream
     // position, and the store admits only latest + 1 (open red, RUNNER-SPEC v2.71).
-    let armed = mn_ok(fixture.call(mut c, fixture.transact_entry(code.describe(mn_arm)), 3u64,
-        2000u32))
+    let armed = mn_ok(
+        fixture.call(mut c, fixture.transact_entry(code.describe(mn_arm)), 3u64, 2000u32))
     let attempted = both_are(logged_attempt(mut log, clock, reports), 201u64, 1201u64)
     let third_call = both_are(logged_ask(mut log, mut c, clock, reports), 103u64, 103u64)
     // A looping mint fails only its call, with the mint's own step bound.
@@ -463,11 +465,11 @@ pub fn law_mint_per_use(mut log: MintLog, clock: Clock, random: Random, tasks: T
         quiet(reports)
     fixture.close(take c)
     // The attempt mint still serves after the call mint's failures.
-    let mut d = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    let mut d = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")), 5000u64))
     let fourth_bound = logged_bind(mut log, clock, reports) == 304u64
-    let rearmed = mn_ok(fixture.call(mut d, fixture.transact_entry(code.describe(mn_arm)), 4u64,
-        2000u32))
+    let rearmed = mn_ok(
+        fixture.call(mut d, fixture.transact_entry(code.describe(mn_arm)), 4u64, 2000u32))
     let reattempted = both_are(logged_attempt(mut log, clock, reports), 202u64, 1202u64) && quiet(
         reports)
     fixture.close(take d)
@@ -491,13 +493,11 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
     let mn_keys = result.unwrap(fixture.entry_keys(code.describe(mn_place)))
     let mut refused = true
     let mut serial = 1u64
-    for mode in[3u64, 1u64, 2u64] {
+    for mode in [3u64, 1u64, 2u64] {
         send_mode(mut log, modes.binds, 3u64, mode)
         let closed = match client.client_at(tasks, client.worker_cost(SocketWithProvider), net,
             clock, random, clone(mn_keys), std.wsock.defaults(std.http_origin.native_origin()),
-            address, b"127.0.0.1", Provider(fn() -> Option[Bytes] {
-            Some(b"\x02")
-        }), None, 5000u64) {
+            address, b"127.0.0.1", runner.credential.fixed(fixture.token(b"\x02")), None, 5000u64) {
             Error(ConnectUnavailable(Some(1013u16))) => {
                 let record = next_report(clock, reports)
                 list.push(mut log, MintStart(record))
@@ -509,8 +509,8 @@ pub fn law_bind_mint_refused(mut log: MintLog, clock: Clock, random: Random, tas
         refused = refused && closed
         serial += 1u64
     }
-    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")), 5000u64))
     let session_bound = fixture.bound_caller(c).issuer == 2u8 && logged_bind(mut log, clock,
         reports) == 304u64
     fixture.close(take c)
@@ -545,8 +545,8 @@ pub fn law_mint_scope(mut log: MintLog, clock: Clock, random: Random, tasks: Tas
     let (anonymous, _) = mn_grants(report, arrive, Some(called_list()), true, false)
     let open = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
         runner.memory_backing(), Some(take anonymous), false, true, trace_sink), 5000u64))
-    let mut c = result.unwrap(fixture.client(open, client.worker_cost(SocketWorkers), None,
-        5000u64))
+    let mut c = result.unwrap(
+        fixture.client(open, client.worker_cost(SocketWorkers), None, 5000u64))
     let anonymous_bound = fixture.bound_caller(c).issuer == 1u8 && quiet(reports)
     let unlisted = match fixture.call(mut c, fixture.granted_entry(code.describe(mn_unlisted)),
         0u64, 2000u32) {
@@ -570,8 +570,8 @@ pub fn law_grants_without_triggers(mut log: MintLog, clock: Clock, random: Rando
     let (grants, _) = mn_grants(report, arrive, Some(called_list()), false, true)
     let wired = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
         runner.memory_backing(), Some(take grants), true, false, trace_sink), 5000u64))
-    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")), 5000u64))
     let session_bound = logged_bind(mut log, clock, reports) == 301u64
     let called = both_are(logged_ask(mut log, mut c, clock, reports), 101u64, 101u64) && quiet(
         reports)
@@ -592,10 +592,10 @@ pub fn law_stop_in_flight_attempt(clock: Clock, random: Random, tasks: Tasks, ne
     let (grants, modes) = mn_grants(report, arrive, None, true, false)
     let serving = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
         runner.memory_backing(), Some(take grants), false, true, trace_sink), 5000u64))
-    let mut c = result.unwrap(fixture.client(serving, client.worker_cost(SocketWorkers), None,
-        5000u64))
-    let armed = mn_ok(fixture.call(mut c, fixture.transact_entry(code.describe(mn_arm)),
-        MN_HELD_RUN, 2000u32))
+    let mut c = result.unwrap(
+        fixture.client(serving, client.worker_cost(SocketWorkers), None, 5000u64))
+    let armed = mn_ok(
+        fixture.call(mut c, fixture.transact_entry(code.describe(mn_arm)), MN_HELD_RUN, 2000u32))
     fixture.close(take c)
     let minted = next_report(clock, reports) == 201u64
     let started = next_report(clock, reports) == 1201u64
@@ -647,8 +647,8 @@ fn mn_row(dir: Dir, clock: Clock, random: Random, tasks: Tasks, id: triggers.Id)
 fn mn_disk(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
     take grants: runner.Grants[Mn, Hd, MnSeed], trace_sink: Telemetry) -> runner.PlaceConfig[Mn, Hd,
     MnSeed, ()] {
-    let mut config = mn_settings(clock, random, tasks, net, runner.disk_backing(dir), Some(
-        take grants), false, true, trace_sink)
+    let mut config = mn_settings(clock, random, tasks, net, runner.disk_backing(dir),
+        Some(take grants), false, true, trace_sink)
     config.sizes = {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
@@ -673,8 +673,8 @@ fn trigger_no_grant_case(mut log: MintLog, parent: Dir, clock: Clock, random: Ra
     let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
     let (bare, _) = mn_grants(report, arrive, None, false, false)
     let expected: Bytes = b"runner@1/runner_calls/mn_run"
-    let refused = match try_start_managed(tasks, mn_disk(dir, clock, random, tasks, net, take bare,
-        trace_sink), false, 1073741824u64) {
+    let refused = match try_start_managed(tasks,
+        mn_disk(dir, clock, random, tasks, net, take bare, trace_sink), false, 1073741824u64) {
         Error(Open(TriggerNoGrant(path))) => path == expected,
         Ok((take running, _, _, _)) => match task.join(take running) {
             Ok(Error(Open(TriggerNoGrant(path)))) => path == expected,
@@ -688,8 +688,8 @@ fn trigger_no_grant_case(mut log: MintLog, parent: Dir, clock: Clock, random: Ra
         _ => false,
     }
     let (granting, _) = mn_grants(report, arrive, None, true, false)
-    let (running, stop_to, _, _) = start_managed(tasks, mn_disk(dir, clock, random, tasks, net,
-        take granting, trace_sink), false)
+    let (running, stop_to, _, _) = start_managed(tasks,
+        mn_disk(dir, clock, random, tasks, net, take granting, trace_sink), false)
     let ran = both_are(logged_attempt(mut log, clock, reports), 201u64, 1201u64)
     result.unwrap(channel.send(stop_to, ()))
     let stopped = match task.join(take running) {

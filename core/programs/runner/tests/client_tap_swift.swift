@@ -54,28 +54,23 @@ func tapLaws(event: EventBinding<UInt8, HirselUnit, UInt8>,
         return (remote, adapter)
     }
 
-    // Bug: a payload capture exports the Hello credential, or claims a grade its evidence does not establish.
+    // Bug: a payload capture exports the supplied credential, or claims a grade its evidence does not establish.
     // Oracle: the credential literal; the image Observable.swift folded from the same pulls; the grade table of
     // DESIGN.md Step 4.
     let whole = TapRecorder(scope: "law", capture: .payload)
     let (first, firstAdapter) = try await traffic(whole, writes: [9])
     let recording = whole.recording()
     // This Place binds the credential bytes as the caller's subject, so the Welcome and the principal
-    // legitimately carry them. Decode every exported step instead: no Hello and no completed credential
-    // request may still hold a credential.
+    // legitimately carry them. Decode every exported step instead: no completed credential request may
+    // still hold a credential. No frame carries one.
     let exported = try JSONDecoder().decode(TapRecording.self, from: JSONEncoder().encode(recording))
     for entry in exported.entries {
         if let text = entry.payloadInput, case let .completed(_, .credential(value)) = try StepInputCodec.decode(unhex(text)) {
             try require(value == nil, "the recording exported a completed credential")
         }
-        for effect in try entry.payloadOutput.map({ try StepOutputCodec.decode(unhex($0)).effects }) ?? [] {
-            if case let .send(.hello(credential, _, _, _)) = effect.request {
-                try require(credential == nil, "the recording exported the Hello credential")
-            }
-        }
     }
-    try require(Set(recording.redactions.map(\.field)) == ["Hello.credential", "Completed.Credential"],
-                "the recording did not name both credential redactions")
+    try require(Set(recording.redactions.map(\.field)) == ["Completed.Credential"],
+                "the recording did not name the credential redaction")
     guard case let .complete(projection) = tapReplay(recording) else { throw LawFailure("a whole capture did not replay") }
     try require(projection.images[90] == adapterImage(firstAdapter, 90) && projection.images[90] != nil,
                 "the replayed projection differs from the published image")

@@ -41,7 +41,7 @@ unsafe impl Sync for EmbedProgram {}
 
 static PROGRAM: RwLock<Option<&'static EmbedProgram>> = RwLock::new(None);
 
-/// Register the compiled program served by `hirsel_embed_v2_*`.
+/// Register the compiled program served by `hirsel_embed_v3_*`.
 pub fn register_program(program: &'static EmbedProgram) {
     *PROGRAM.write().unwrap() = Some(program);
 }

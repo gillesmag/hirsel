@@ -56,7 +56,8 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
     let WireOwner(upgraded: take up, service: take initial_service, publisher: take pub_to,
         config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed, front: take port,
         to: take to, read_window) = take x
-    let std.wsock.Upgraded(source, timers, pending: take pending, ..) = take up
+    let std.wsock.Upgraded(credential: take offered, source, timers, pending: take pending, ..) =
+        take up
     let lease = Some(take pending)
     let encoder = std.wsock.outbound(Server, c.socket, None)?
     let window = new_credit_update()
@@ -73,7 +74,7 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool, mut share
     }
     let hello_at = std.wsock.hello_deadline(timers)
     let heard_by = std.clock.deadline_after_ms(host.mono_ns(clock), c.socket.idle_ms)
-    let attach = WAttach(source, copy_port(to), share_post(pub_to))
+    let attach = WAttach(source, copy_port(to), share_post(pub_to), take offered)
     let transport = WireTransport(id, hooked, end_reported: false, session_work: None, ready: true,
         window_lease: None, credit_sent: None, credit_end: None, mail: deque.new(), idle: false,
         read_have: read_window, read_lent: 0u64, probing: false, heard_by, read_over: false,

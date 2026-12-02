@@ -167,8 +167,9 @@ pub fn local_edge_front_routed(tasks: Tasks, clock: Clock, config: std.http.Conf
         cap, _)| hosting_shortage(cap)
     let (to, exchanges): (Sender[std.http_front.Exchange], Receiver[std.http_front.Exchange]) =
         channel.new(config.sockets_max)
-    let (take routes, _, take sessions) = start_front_transport(LocalLink(take from_front,
-        take to_front), tasks, 1u64, config.sockets_max, funding, Router(take to))?
+    let (take routes, _, take sessions) = start_front_transport(
+        LocalLink(take from_front, take to_front), tasks, 1u64, config.sockets_max, funding,
+        Router(take to))?
     let http = std.http_front.Front(routes: take routes, exchanges: take exchanges)
     Ok((take control, take http, LocalHttpFront(group: take group, sessions: take sessions)))
 }
@@ -214,8 +215,9 @@ fn local_front_group(take source: FrontSource, tasks: Tasks, clock: Clock, confi
         ProvidedBound(take listener) => {
             let (take to_front, take from_place) = front_link_inbox(
                 funding.frame_limit) ?=> hosting_shortage
-            let job = ProvidedFrontStart(listener: take listener, link: LocalLink(take from_place,
-                take to_place), tasks, clock, config: clone(config), limits)
+            let job = ProvidedFrontStart(listener: take listener,
+                link: LocalLink(take from_place, take to_place), tasks, clock, config: clone(
+                config), limits)
             let group = task.try_spawn(tasks, bytes funding.group_bytes, take job,
                 run_provided_front) ?=> |(cap, _)| hosting_shortage(cap)
             return Ok((LocalLink(take from_front, take to_front), take group))
@@ -245,8 +247,8 @@ pub fn serve_front_group(take listener: Option[Listener], take place: Socket, ta
     }
     run_front_group(take intake, Connected(take place), tasks, clock, take config, GroupLimits(
         generation, frame: funding.frame_limit, reader_bytes: funding.reader_bytes,
-        writer_bytes: funding.writer_bytes, scratch: 4u64 * funding.frame_limit), Some(
-        take commands), take routing)
+        writer_bytes: funding.writer_bytes, scratch: 4u64 * funding.frame_limit),
+        Some(take commands), take routing)
 }
 
 // A supervised group may receive h2 sockets from the host edge.
@@ -291,11 +293,13 @@ fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> Front
     let writer = 65536u64 + probe
     let service = 131072u64 + frame + connections * (row + 1052u64)
     // The link's reader and writer each hold a frame in hand and one in transit.
-    // The Unit also holds its link inbox and, for local opens, the dial connection.
+    // The Unit also holds its link inbox and, for local opens, the dial connection with
+    // its credential room and the credential each opening dial holds.
     let group = 262144u64 + 6u64 * frame + charged_task(reader + 2u64 * frame) + charged_task(
-        reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(charged_task(
-        reader) + charged_task(writer), h2_task) + row + 2076u64 + bytes[Option[Sender[Option[
-        bool]]]]) + front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial]
+        reader) + charged_task(writer + 2u64 * frame) + connections * (order.max(
+        charged_task(reader) + charged_task(writer), h2_task) + row + 2076u64 + bytes[Option[Sender[
+        Option[bool]]]]) + front_link_bytes(frame) + 64u64 + connections * bytes[std.wsock.Dial] +
+        2u64 * std.wsock.dial_room(connections)
     FrontFunding(frame_limit: frame, row_bytes: row, group_bytes: group, reader_bytes: reader,
         writer_bytes: writer, service_bytes: service)
 }

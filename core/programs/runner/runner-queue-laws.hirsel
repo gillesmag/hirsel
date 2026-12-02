@@ -41,8 +41,9 @@ fn q_attempt(s: QLink, unused: Hd, _context: runner.TriggerContext) -> Result[QL
     Ok(q_copy(s))
 }
 
-fn q_binding(g: QLink, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+fn q_binding(g: QLink, offered: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
+    let credential = fixture.presented(offered)
     if list.len(credential) != 1u64 {
         return Error(Rejected)
     }
@@ -67,14 +68,14 @@ fn q_released(mut tx: store.Tx, h: Hd, author: runner.Caller, take item: trigger
 }
 
 fn q_family() -> triggers.Family[u64] {
-    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(triggers.transact(
-        code.describe(q_released)))
+    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(
+        triggers.transact(code.describe(q_released)))
     result.unwrap(triggers.family(b"jobs", Q_LEASE_MS, 2u64, take release))
 }
 
 fn q_entries() -> triggers.Entries {
-    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(triggers.transact(
-        code.describe(q_released)))
+    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(
+        triggers.transact(code.describe(q_released)))
     let remote: triggers.Entry[Bytes] = result.unwrap(triggers.granted(code.describe(q_remote)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, release))
@@ -167,22 +168,15 @@ fn q_take_entry() -> client.Callee[Bytes, Result[Option[triggers.Claimed[u64]], 
 fn q_client(tasks: Tasks, net: Net, clock: Clock, random: Random, address: Addr, who: u8) ->
     client.Client waits {
     let source: credential.Credential = match who {
-        2u8 => Provider(fn() -> Option[Bytes] {
-            Some(b"\x02")
-        }),
-        3u8 => Provider(fn() -> Option[Bytes] {
-            Some(b"\x03")
-        }),
-        4u8 => Provider(fn() -> Option[Bytes] {
-            Some(b"\x04")
-        }),
-        _ => Provider(fn() -> Option[Bytes] {
-            Some(b"\x05")
-        }),
+        2u8 => runner.credential.fixed(fixture.token(b"\x02")),
+        3u8 => runner.credential.fixed(fixture.token(b"\x03")),
+        4u8 => runner.credential.fixed(fixture.token(b"\x04")),
+        _ => runner.credential.fixed(fixture.token(b"\x05")),
     }
     result.unwrap(client.client_at(tasks, client.worker_cost(SocketWithProvider), net, clock,
-        random, result.unwrap(fixture.entry_keys(code.describe(q_place))), std.wsock.defaults(
-        std.http_origin.native_origin()), address, b"127.0.0.1", take source, None, 5000u64))
+        random, result.unwrap(fixture.entry_keys(code.describe(q_place))),
+        std.wsock.defaults(std.http_origin.native_origin()), address, b"127.0.0.1", take source,
+        None, 5000u64))
 }
 
 fn q_call[A: codec, R: codec](mut c: client.Client, e: client.Callee[A, Result[R, u32]],
@@ -264,8 +258,8 @@ fn q_place(mut r: runner.Registry[QLink, Hd]) -> Result[(), runner.RegisterError
 
 // The release entry alone, which is a transact entry: such a list needs no attempt mint.
 fn q_release_only() -> triggers.Entries {
-    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(triggers.transact(
-        code.describe(q_released)))
+    let release: triggers.Entry[triggers.Released[u64]] = result.unwrap(
+        triggers.transact(code.describe(q_released)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, release))
     take entries
@@ -301,18 +295,19 @@ fn q_settings_with(clock: Clock, random: Random, tasks: Tasks, net: Net, peer: O
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(q_place),
         n_place: 16777216u64, schema: code.describe(ping_schema), session: session,
-        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(
-        std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock, random: random,
-        telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-        runner.wire(code.describe(q_binding), 4096u64, 65536u64)), grants: Some(take grants),
-        triggers: Some(runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0u8,
-        subject: list.new()))), idle: None, http: None, members: None)
+        max_sessions: 8u64, proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(q_binding), 4096u64, 65536u64)),
+        grants: Some(take grants), triggers: Some(runner.TriggerConfig(entries: take entries,
+        author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None, http: None,
+        members: None)
 }
 
 fn q_start(clock: Clock, random: Random, tasks: Tasks, net: Net, peer: Option[Addr], report: Sender[
     u64], trace_sink: Telemetry) -> (fixture.Fixture, Addr) waits {
-    let running = result.unwrap(fixture.start(q_settings(clock, random, tasks, net, peer, report,
-        trace_sink), 5000u64))
+    let running = result.unwrap(
+        fixture.start(q_settings(clock, random, tasks, net, peer, report, trace_sink), 5000u64))
     let address = option.unwrap(fixture.status(running).addr)
     (take running, address)
 }
@@ -325,8 +320,8 @@ fn q_stopped(take f: fixture.Fixture) -> bool waits {
 }
 
 fn q_put(mut c: client.Client, key: Bytes, n: u64, delay_ms: u64) -> triggers.Id waits {
-    result.unwrap(q_call(mut c, client.transact_entry(code.describe(q_offer)), QOffer(key: clone(
-        key), n: n, delay_ms: delay_ms)))
+    result.unwrap(q_call(mut c, client.transact_entry(code.describe(q_offer)),
+        QOffer(key: clone(key), n: n, delay_ms: delay_ms)))
 }
 
 fn q_counted(mut c: client.Client, k: u64) -> u64 waits {
@@ -334,13 +329,13 @@ fn q_counted(mut c: client.Client, k: u64) -> u64 waits {
 }
 
 fn q_finish(mut c: client.Client, held: QHeld) -> Result[u64, u32] waits {
-    q_call(mut c, client.transact_entry(code.describe(q_done)), QHeld(id: held.id,
-        fence: held.fence, n: held.n))
+    q_call(mut c, client.transact_entry(code.describe(q_done)),
+        QHeld(id: held.id, fence: held.fence, n: held.n))
 }
 
 fn q_extend(mut c: client.Client, held: QHeld) -> Result[triggers.Renewed, u32] waits {
-    q_call(mut c, client.transact_entry(code.describe(q_renew)), QHeld(id: held.id,
-        fence: held.fence, n: held.n))
+    q_call(mut c, client.transact_entry(code.describe(q_renew)),
+        QHeld(id: held.id, fence: held.fence, n: held.n))
 }
 
 // Bug law, exactly once across a lost claimant. Client 1 (Caller [2]) claims item 7 and
@@ -516,7 +511,7 @@ fn q_sweep(clock: Clock, random: Random, tasks: Tasks, net: Net, address: Addr, 
     }
     let run: fn(take QWorker) -> () waits = q_work
     let mut workers: List[Task[()]] = list.new()
-    for who in[2u8, 3u8, 4u8] {
+    for who in [2u8, 3u8, 4u8] {
         list.push(mut workers, task.spawn(tasks, bytes 33554432u64, QWorker(tasks: tasks, net: net,
             clock: clock, random: random, address: address, who: who, key: clone(key), seed: seed,
             out: channel.sender(out)), run))
@@ -567,7 +562,7 @@ pub fn law_queue_no_double_hand_out(clock: Clock, random: Random, tasks: Tasks, 
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(8u64)
     let (running, address) = q_start(clock, random, tasks, net, None, report, trace_sink)
     let mut held = true
-    for seed in[1u64, 2u64] {
+    for seed in [1u64, 2u64] {
         held = held && q_sweep(clock, random, tasks, net, address, seed)
     }
     let _ = take reports
@@ -618,8 +613,8 @@ pub fn law_queue_place_claims(clock: Clock, random: Random, tasks: Tasks, net: N
 pub fn law_queue_without_attempt_mint(clock: Clock, random: Random, tasks: Tasks, net: Net,
     trace_sink: Telemetry) -> bool waits {
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(8u64)
-    let running = match fixture.start(q_settings_with(clock, random, tasks, net, None, report,
-        false, trace_sink), 5000u64) {
+    let running = match fixture.start(
+        q_settings_with(clock, random, tasks, net, None, report, false, trace_sink), 5000u64) {
         Ok(take started) => take started,
         Error(_) => return false,
     }

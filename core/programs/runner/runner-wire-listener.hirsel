@@ -62,7 +62,8 @@ fn accept_session(take x: WireAccept) -> () waits {
             take result
         },
         FrontDial(take exchange) => if admission(std.net.LOCALHOST_V4) {
-            let FrontLocalExchange(stream: take stream, target: take target, ..) = take exchange
+            let FrontLocalExchange(stream: take stream, target: take target,
+                credential: take offered, ..) = take exchange
             link = Some((target.notice.session, channel.sender(target.notice.responses)))
             if !queue_front_output(target.notice.responses,
                 Framed(target.notice.session, c.socket.max_frame, c.socket.close_ms)) {
@@ -70,7 +71,7 @@ fn accept_session(take x: WireAccept) -> () waits {
             } else {
                 let (take input, take output) = net.split(take stream)
                 Ok(Some(std.wsock.local_upgrade(Stream(take input), Stream(take output),
-                    take wire_slot, c.socket, clock)))
+                    take wire_slot, c.socket, clock, std.wsock.dial_credential(take offered))))
             }
         } else {
             Error(Http(503u16))

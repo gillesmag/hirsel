@@ -327,8 +327,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
         h.client.observeState((state,code)=>states.push([state,code]));
         clock=h.time;
         clock.random=()=>draw;
-        const first=h.server.sent.find(frame=>frame.tag==='Hello');
-        assert.deepEqual(first.values[0],{tag:'Some',value:credential},name);
+        assert.deepEqual(h.server.sockets[0].token,credential,name);
         h.server.close(h.server.sockets[0],transportCode);
         await clock.advance(0);
         assert.deepEqual(states.at(-1),['Backoff',peerCode ?? undefined],name);
@@ -339,8 +338,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
         await clock.advance(120000);
         await ready(h);
         assert.equal(requests.length,2,name);
-        const next=h.server.sent.filter(frame=>frame.tag==='Hello').at(-1);
-        assert.deepEqual(next.values[0],first.values[0],name);
+        assert.deepEqual(h.server.sockets.at(-1).token,credential,name);
         delays.push(requests[1]);
       }
       assert(delays[0]>0 && delays[1]>delays[0],`${name}: the retry delay varies with jitter`);
@@ -358,7 +356,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     }));
     const h = await setup(undefined, {wants, kinds: routes.map(row => row.kind), prepare(server) {
       server.placed = false;
-      server.onHello = (socket, hello) => hello.values[1].forEach((_, slot) =>
+      server.onHello = (socket, hello) => hello.values[0].forEach((_, slot) =>
         server.emit(socket, {tag: 'Placed', value: {tag: 'Ready', value: slot}}));
     }});
     await ready(h);
@@ -458,7 +456,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     const h=await setup(undefined,{wants:[],kinds:[],prepare(server){server.welcome=false;}});
     const domain={store:{hi:44n,lo:23n},branch:7};
     const socket=()=>h.server.sockets.at(-1);
-    const hello=()=>h.server.sent.findLast(frame=>frame.tag==='Hello').values[3];
+    const hello=()=>h.server.sent.findLast(frame=>frame.tag==='Hello').values[2];
     const emit=frame=>h.server.emit(socket(),frame);
     const bookmark=version=>({tag:'Some',value:{...domain,version}});
     const welcome=async()=>{

@@ -18,15 +18,17 @@ const {values, keys, Payload1} = await imported('codec.js');
 const {want, kind, identity, bind} = await imported('entries.js');
 const sockets = new Set();
 
-const some = value => ({tag: 'Some', value});
 const none = {tag: 'None'};
 const oneCall = {calls: 1, byte_count: 64n, head_bytes: 64};
 // The Hello of a client with nothing queued. It is granted no credit, so it never holds
 // excess to forfeit (RUNNER-SPEC §3.1 "Abuse and forfeit").
 const noCalls = {calls: 0, byte_count: 0n, head_bytes: 0};
 
-async function openSocket() {
-  const socket = new WebSocket(url, subprotocol);
+// A credential rides the upgrade as one `hirsel.bearer.` subprotocol entry in unpadded
+// base64url (RUNNER-SPEC "Upgrade credential").
+async function openSocket(credential) {
+  const socket = new WebSocket(url, credential
+    ? [subprotocol, 'hirsel.bearer.' + Buffer.from(credential).toString('base64url')] : subprotocol);
   sockets.add(socket);
   socket.binaryType = 'arraybuffer';
   await new Promise((ready, reject) => {
@@ -36,8 +38,8 @@ async function openSocket() {
   return socket;
 }
 
-async function raw(credential = some(randomBytes(16)), entries = want, demand = oneCall) {
-  const socket = await openSocket();
+async function raw(credential = randomBytes(16), entries = want, demand = oneCall) {
+  const socket = await openSocket(credential);
   const queue = [];
   let wake;
   let creditWake;
@@ -79,7 +81,7 @@ async function raw(credential = some(randomBytes(16)), entries = want, demand = 
     sentCalls++;
     sentBytes += need;
   };
-  send({tag: 'Hello', values: [credential, entries, demand, none]});
+  send({tag: 'Hello', values: [entries, demand, none]});
   return {socket, send, next, spendCall};
 }
 
@@ -195,7 +197,7 @@ async function bit_pixels() {
 }
 
 async function toggle_no_rerun() {
-  const credential = some(randomBytes(16));
+  const credential = randomBytes(16);
   const subscribers = await Promise.all(Array.from({length: 8}, () => welcome(credential)));
   const callPeer = await welcome();
   const sub = 1;

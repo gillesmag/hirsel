@@ -19,7 +19,7 @@ or output creation (EMB-8).
 
 - the program's objects;
 - the runtime archive of the target's **embed slot** (EMB-3);
-- its manifest (EMB-5) as read-only data behind `hirsel_embed_v2_manifest`;
+- its manifest (EMB-5) as read-only data behind `hirsel_embed_v3_manifest`;
 - the members of the foreign archives the program reaches.
 
 They are packed into one archive, with one member per object, in the order the link would
@@ -35,19 +35,19 @@ that defines or references it. The new name is `_hirsel_<b>_<name>` (Mach-O) or
 A symbol that no member defines keeps its name: it is an import from the C library or a
 framework. References and definitions use the same renamed symbol.
 
-**The anchor.** Each library defines one product symbol, `hirsel_embed_v2_anchor_<b>`, a
-one-byte constant. It is defined in the same archive member as every `hirsel_embed_v2_*`
+**The anchor.** Each library defines one product symbol, `hirsel_embed_v3_anchor_<b>`, a
+one-byte constant. It is defined in the same archive member as every `hirsel_embed_v3_*`
 export, and nothing else is defined in that member. `hirsel_product.h`
-<!-- doc-ref: planned --> declares `extern const uint8_t hirsel_embed_v2_anchor_<b>;` and
-an inline helper `hirsel_embed_v2_require_anchor_<b>()` that reads it through a `volatile`
-pointer (`*(const volatile uint8_t *)&hirsel_embed_v2_anchor_<b>`). Every generated
+<!-- doc-ref: planned --> declares `extern const uint8_t hirsel_embed_v3_anchor_<b>;` and
+an inline helper `hirsel_embed_v3_require_anchor_<b>()` that reads it through a `volatile`
+pointer (`*(const volatile uint8_t *)&hirsel_embed_v3_anchor_<b>`). Every generated
 consumer calls that helper on its start path: the Swift `EmbeddedPlace` in EMB-5, or a C host
 using `hirsel_product.h` <!-- doc-ref: planned -->. Because the read is `volatile`,
 compiler optimization (`-O`, whole-module optimization and LTO) cannot dead-strip the
 reference.
 
 The reference forces a lazy archive link to extract that member. Two Hirsel libraries
-linked into one host therefore both extract a member defining the same `hirsel_embed_v2_*`
+linked into one host therefore both extract a member defining the same `hirsel_embed_v3_*`
 names. The host's link then fails with a duplicate symbol, in either archive order, even
 under optimization and even when the two programs have equal binding projections. Without
 the observable anchor reference, the linker could resolve the common names from the first
@@ -430,14 +430,14 @@ same protocol and capability checks as a remote client. The runtime owns grants,
 the Place and RFC 6455 framing. The wire protocol is specified in CLIENT-SPEC.
 `HIRSEL_EMBED_ABI` versions the host calling convention independently.
 
-**The eight operations.** The following names have the prefix `hirsel_embed_v2_`.
+**The eight operations.** The following names have the prefix `hirsel_embed_v3_`.
 The generated `hirsel_embed.h` declares their C types.
 
 | Operation | Result and ownership |
 |---|---|
 | `manifest()` | Returns immutable bytes valid until the linked image unloads, including before startup and after stop. |
 | `start(config, runtime, reason)` | Validates the sized config, ABI, fingerprint and input views. Starts the Place and waits for Ready. On success it returns a new runtime generation. On refusal it releases startup resources, zeros the handle and copies a UTF-8 diagnostic to the caller's buffer. |
-| `dial(runtime, max_frame, session)` | Reserves pipe capacity and creates a generation-scoped session. It returns the Place's configured frame payload limit. Admission to the server is asynchronous. A peer refusal has a terminal record containing the actual HTTP status. |
+| `dial(runtime, token, max_frame, session)` | Reserves pipe capacity and creates a generation-scoped session. `token` is the session's bearer token, empty for none: the Place's binding reads it as an upgrade's `Authorization: Bearer <token>` (RUNNER-SPEC "Upgrade credential"), and a session presents no credential any other way. A token over `HIRSEL_DIAL_TOKEN_MAX` (4089) bytes is TOO_LARGE and dials nothing. It returns the Place's configured frame payload limit. Admission to the server is asynchronous. A peer refusal has a terminal record containing the actual HTTP status. |
 | `send(session, frame)` | Copies and masks one complete message before returning OK. AGAIN means the outbound slot is occupied. TOO_LARGE means the payload exceeded the limit. Neither consumes input. The caller may immediately reuse its input after OK. |
 | `recv(session, buffer)` | Copies the entire head to caller-owned storage and consumes it. AGAIN means the pipe is empty. TOO_SMALL returns the required length and retains the head. ENDED copies a stable terminal record which remains readable until hangup or stop. |
 | `wait(session, interests, after_seq, timeout_ms, seq, ready)` | Checks the sequence and level under the pipe lock, then parks. A sequence change, requested ready level, terminal state or timeout returns the current observation. |
@@ -445,16 +445,17 @@ The generated `hirsel_embed.h` declares their C types.
 | `stop(runtime, end)` | Returns the generation's terminal record, revokes admission, wakes waiters, joins runtime-owned work and releases the Place. A short output buffer reports its required size before stop commits. |
 
 ```c
-#define HIRSEL_EMBED_ABI 2
-hirsel_status hirsel_embed_v2_start(const hirsel_embed_config *, hirsel_runtime *, hirsel_buffer *reason);
-hirsel_status hirsel_embed_v2_stop(hirsel_runtime, hirsel_buffer *end);
-hirsel_status hirsel_embed_v2_dial(hirsel_runtime, uint64_t *max_frame, hirsel_session *out);
-hirsel_status hirsel_embed_v2_hangup(hirsel_session);
-hirsel_status hirsel_embed_v2_send(hirsel_session, hirsel_bytes frame);
-hirsel_status hirsel_embed_v2_recv(hirsel_session, hirsel_buffer *frame);
-hirsel_status hirsel_embed_v2_wait(hirsel_session, uint32_t interests, uint64_t after_seq,
+#define HIRSEL_EMBED_ABI 3
+hirsel_status hirsel_embed_v3_start(const hirsel_embed_config *, hirsel_runtime *, hirsel_buffer *reason);
+hirsel_status hirsel_embed_v3_stop(hirsel_runtime, hirsel_buffer *end);
+hirsel_status hirsel_embed_v3_dial(hirsel_runtime, hirsel_bytes token, uint64_t *max_frame,
+                                   hirsel_session *out);
+hirsel_status hirsel_embed_v3_hangup(hirsel_session);
+hirsel_status hirsel_embed_v3_send(hirsel_session, hirsel_bytes frame);
+hirsel_status hirsel_embed_v3_recv(hirsel_session, hirsel_buffer *frame);
+hirsel_status hirsel_embed_v3_wait(hirsel_session, uint32_t interests, uint64_t after_seq,
                                    uint32_t timeout_ms, uint64_t *seq, uint32_t *ready);
-hirsel_bytes hirsel_embed_v2_manifest(void);
+hirsel_bytes hirsel_embed_v3_manifest(void);
 ```
 
 A handle consists of a generation number and, for a session, a session number.
@@ -540,7 +541,7 @@ static library for every Apple target in the records (EMB-2). It generates Swift
 and assembles a Swift package. It takes the build options `hirsel sdk ts` takes.
 
 **The manifest.** Every static-library build computes its program's manifest and embeds it
-(returned by `hirsel_embed_v2_manifest`); `sdk swift` reads it from the libraries it built.
+(returned by `hirsel_embed_v3_manifest`); `sdk swift` reads it from the libraries it built.
 A static library cannot run a Describe launch on the build host, and an iOS one cannot run
 there at all. So the build runs the Describe launch on the evaluator, with the library's
 target's toolchain constants (PROG-6).
@@ -593,7 +594,7 @@ DIR/
 
 `<slice>` is the record's `xcframework_slice`. `<Name>` is the program's package name in
 UpperCamelCase. `hirsel_product.h` declares the library's anchor and its inline
-`volatile`-read helper `hirsel_embed_v2_require_anchor_<b>()` (EMB-1), which `EmbeddedPlace`
+`volatile`-read helper `hirsel_embed_v3_require_anchor_<b>()` (EMB-1), which `EmbeddedPlace`
 calls on start.
 
 The driver assembles the XCFramework, not `xcodebuild`. It is a directory of the three
@@ -795,7 +796,7 @@ waste:
 | foreign archive member for the wrong platform or a later floor | FFI-3 admission, before the link or archive | the FFI-3 member diagnostic (EMB-2's `macho_platform` and `floor`) |
 | import that no link-kit stub exports | the import audit (EMB-1), before the archive is written | `UnlistedImport(name, member)` |
 | bindings whose manifests differ between Apple targets | `hirsel sdk swift`, before output | `TargetDependentEntries(a, b)` |
-| arguments that break ABI v2 (EMB-4 "Validating arguments", including `start_timeout_ms == 0`) | the embed ABI, before any read past `size` or registry reservation | `HIRSEL_ABI_MISMATCH` |
+| arguments that break ABI v3 (EMB-4 "Validating arguments", including `start_timeout_ms == 0`) | the embed ABI, before any read past `size` or registry reservation | `HIRSEL_ABI_MISMATCH` |
 | `UnsupportedCpu`, grant outside the program's wants, a grant for a capability EMB-7 refuses on the target, a `Net` `Resolve` rule on Linux (whose embedded runtime has no resolver: `TargetCapabilityUnsupported(linux, Net=RULE: ...)`), `DirBase`, `DirSource`, `DirUnavailable`, `SecretSource`, `StoreOverlapsDir`, an unopenable or unrecoverable store, `ClientBytesTooSmall`, `PlaceCapacity(Room)`, `PlaceTimedOut`, `FaultHandlerReplaced`, `ExecHelper(..)` | the embedded launch's `start` | `HIRSEL_REFUSED`, with the reason in the startup diagnostic buffer |
 | refused stack-growth `mprotect` (in `fiber::room` pre-commit or the fault handler) or refused stack/payload mapping (EMB-3) | the embedded runtime | `HIRSEL_END_RUN_STOP` (`"HostMemory"`); the unit and generation abort fail-closed, the host survives, and any failed-growth stack is retired and unmapped whole (`munmap`) |
 

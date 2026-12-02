@@ -107,7 +107,8 @@ fn http_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
         body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
 }
 
-fn http_law_binding(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+fn http_law_binding(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    let credential = fixture.presented(offered)
     if credential == b"underfunded" {
         return runner_calls.short_worker_binding((), credential)
     }
@@ -642,8 +643,8 @@ fn http_law_pair(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes, pla
     wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
     let paired = wire_client.pair(d.tasks, d.net, HostSockets, d.clock, d.random,
-        http_law_bind(binds), d.head, d.publisher_out, place, keys, Some(take credential), 2u64,
-        session_bytes)
+        http_law_bind(binds), d.head, d.publisher_out, place, keys, Some(fixture.token(credential)),
+        2u64, session_bytes)
     stop_grants(Some(take binds))
     paired
 }
@@ -1140,8 +1141,9 @@ fn watch_law_mint(_seed: (), h: WatchLawTables, _bind: ()) -> Result[WatchLawTab
     Ok(clone(h))
 }
 
-fn watch_law_bind(_g: WatchLawTables, credential: Bytes) -> Result[BindAnswer[WatchedCaller],
+fn watch_law_bind(_g: WatchLawTables, offered: Bytes) -> Result[BindAnswer[WatchedCaller],
     BindRefusal] {
+    let credential = fixture.presented(offered)
     Ok(Named(WatchedCaller(binding: BoundCaller(
         caller: store.Caller(issuer: 2u8, subject: clone(credential)), expires_at_ms: None),
         key: clone(credential))))
@@ -1162,7 +1164,7 @@ fn watch_law_set(mut db: store.Db, h: WatchLawTables, value: u64) waits {
     let env: (WatchLawTables, u64) = (clone(h), value)
     let wrote = result.unwrap(store.run(mut db, None, env, fn(mut tx, given) -> Result[(),
         store.Error] {
-        store.put(mut tx, given.0 .live, 7u64, given.1)
+        store.put(mut tx, given.0.live, 7u64, given.1)
     }))
     if let Committed(_) = wrote {} else {
         fail("watched bind law: the row did not commit")

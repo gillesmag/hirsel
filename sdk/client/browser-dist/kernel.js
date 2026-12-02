@@ -15,7 +15,7 @@ import { Frame } from './protocol/frame.js';
 /**
  * @import {Action, Event, Phase, StepContext} from './state.js'
  */
-import { credential, initialPhase, transition } from './state.js';
+import { initialPhase, transition } from './state.js';
 export { Frame } from './protocol/frame.js';
 export { Fate, HostCommand, Publication, PullResult, StepEffect, StepInput, StepOutput, clientContractDigest } from './protocol/step.js';
 const none = (/**
@@ -154,9 +154,8 @@ function advance(state, event) {
                 break;
             }
             case 'SendHello': {
-                const bytes = credential(phase);
-                request = { tag: 'Send', value: { tag: 'Hello', values: [bytes ? some(bytes) : none, state.wants,
-                            state.demand, state.bookmark ? some(state.bookmark) : none] } };
+                request = { tag: 'Send', value: { tag: 'Hello', values: [state.wants, state.demand,
+                            state.bookmark ? some(state.bookmark) : none] } };
                 break;
             }
         }

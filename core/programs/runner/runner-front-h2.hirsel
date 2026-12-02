@@ -765,7 +765,8 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
         OwnTarget => {
             let leg_id: LegId = (0u64, conn.connection_id, serial)
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
-                uri: take path, route_key: None, accepted, trace, caller: None)
+                uri: take path, route_key: None, accepted, trace, caller: None,
+                credential: list.new())
             let s = h2_new_stream(take policy, stream_id, StreamActive, is_head, chunked_req,
                 end_stream, take http1_head, leg_id, Some(channel.sender(group_events)), 0u64, None,
                 gzip, false)
@@ -790,7 +791,8 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
                 stripped_head = take rewritten
             }
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
-                uri: take stripped_uri, route_key: None, accepted, trace, caller: None)
+                uri: take stripped_uri, route_key: None, accepted, trace, caller: None,
+                credential: list.new())
             let leg_id: LegId = (0u64, conn.connection_id, serial)
             let mut s = h2_new_stream(take policy, stream_id, StreamResolving, is_head, chunked_req,
                 end_stream, take stripped_head, leg_id, None, prefix, Some(take opening), gzip,

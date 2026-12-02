@@ -64,13 +64,14 @@ fn http_op_bad_status(mut r: Registry[(), HttpLawHandles]) -> Result[(), Registe
     bind(mut r, take wrong)
 }
 
-fn http_op_bind_original(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller],
+fn http_op_bind_original(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller],
     BindRefusal] {
+    let credential = fixture.presented(offered)
     http_op_bind_value(credential, b"A")
 }
 
-fn http_op_bind_changed(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller],
-    BindRefusal] {
+fn http_op_bind_changed(_seed: (), offered: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    let credential = fixture.presented(offered)
     if credential == b"original-token" {
         return Ok(Named(
             BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"), expires_at_ms: None)))

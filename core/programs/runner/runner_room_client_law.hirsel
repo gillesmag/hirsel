@@ -1004,9 +1004,7 @@ fn saw_lost(into: List[room_client.RoomIn[List[Bytes], Bytes]]) -> bool {
 }
 
 fn subject_law_source(size: u64) -> credential.Credential {
-    Provider(fn() -> Option[Bytes] {
-        Some(subject_law_token(size))
-    })
+    credential.fixed(fixture.token(subject_law_token(size)))
 }
 
 fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: Telemetry) waits {

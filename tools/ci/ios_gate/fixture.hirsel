@@ -125,14 +125,20 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
     Ok(seed)
 }
 
+// The binding reads the upgrade's whole `Authorization` value; the host's token follows
+// the scheme.
 fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    if credential == b"allow" || credential == b"deny" || list.len(credential) >
-        runner.SUBJECT_MAX {
-        return Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
-            credential)), expires_at_ms: None)))
+    let n = list.len(credential)
+    if n < 7u64 || list.slice(credential, 0u64, 7u64) != b"Bearer " {
+        return Error(Rejected)
     }
-    ingress_fixture.caller((), credential)
+    let offered = list.slice(credential, 7u64, n)
+    if offered == b"allow" || offered == b"deny" || list.len(offered) > runner.SUBJECT_MAX {
+        return Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
+            offered)), expires_at_ms: None)))
+    }
+    Ok(Named(ingress_fixture.named_caller(offered)?))
 }
 
 pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock: Clock,

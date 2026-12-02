@@ -129,6 +129,7 @@ struct Peer {
     next_call: u64,
     now: u64,
     credential: Option<Vec<u8>>,
+    asked: u32,
 }
 
 impl Peer {
@@ -146,6 +147,7 @@ impl Peer {
             next_call: 1,
             now: NOW,
             credential: None,
+            asked: 0,
         }
     }
 
@@ -164,7 +166,10 @@ impl Peer {
         }
         for effect in output.effects {
             let done = match effect.request {
-                DriverRequest::Credential => Completion::Credential(self.credential.clone()),
+                DriverRequest::Credential => {
+                    self.asked += 1;
+                    Completion::Credential(self.credential.clone())
+                }
                 DriverRequest::Connect => {
                     self.attempt = effect.operation;
                     Completion::Done
@@ -190,15 +195,15 @@ impl Peer {
         self.input(StepInput::Received(self.attempt, frame)).map(drop)
     }
 
-    fn hello(&mut self, reconnecting: bool, configuration: Open) -> Law<Option<Vec<u8>>> {
+    fn hello(&mut self, reconnecting: bool, configuration: Open) -> Law {
         self.host(if reconnecting { HostCommand::Reconnect } else { HostCommand::Open(configuration) })?;
-        let Some(Frame::Hello(bytes, wants, _, _)) = self.sends.first().cloned() else {
+        let Some(Frame::Hello(wants, _, _)) = self.sends.first().cloned() else {
             return Err("Hello missing".into());
         };
         let expected: Vec<Want> = self.place.entries.iter().map(|e| e.want.clone()).collect();
         require(wants == expected, "Hello changed Want.recovery")?;
         self.sends.clear();
-        Ok(bytes)
+        Ok(())
     }
 
     fn open(&mut self) -> Law {
@@ -769,9 +774,11 @@ fn close_loss(file: &Path) -> Law {
     for test in Json::read(file).list() {
         let name = test.get("name").text().unwrap_or("");
         let mut peer = Peer::new(memory_place());
-        let credential = Some(vec![17, 21]);
-        peer.credential = credential.clone();
-        require(peer.hello(false, config())? == credential, &format!("{name}: wrong initial credential"))?;
+        // The driver sends the credential with each upgrade, so the kernel asks for it once per
+        // attempt and no frame carries it (RUNNER-SPEC "Upgrade credential").
+        peer.credential = Some(vec![17, 21]);
+        peer.hello(false, config())?;
+        require(peer.asked == 1, &format!("{name}: the open did not ask for one credential"))?;
         let code = test.get("transportCode").u32().ok_or("close case without a code")?;
         peer.input(StepInput::Lost(peer.attempt, code))?;
         require(
@@ -779,7 +786,8 @@ fn close_loss(file: &Path) -> Law {
             &format!("{name}: wrong offline state or peer close code"),
         )?;
         peer.page()?;
-        require(peer.hello(true, config())? == credential, &format!("{name}: wrong retry credential"))?;
+        peer.hello(true, config())?;
+        require(peer.asked == 2, &format!("{name}: the retry did not ask for a fresh credential"))?;
         println!("PASS {name}");
     }
     Ok(())

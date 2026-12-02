@@ -92,7 +92,7 @@ function openSocket(captured?: SentCall[], onSend?: () => void): Socket {
     send(data) {
       const frame = Frame.decode(data);
       if (frame.tag === 'Hello') {
-        assert.deepEqual(frame.values[1], want);
+        assert.deepEqual(frame.values[0], want);
         emit(welcome);
         want.forEach((_, i) => emit({tag: 'Placed', value: {tag: 'Ready', value: i}}));
       } else if (frame.tag === 'Window') {

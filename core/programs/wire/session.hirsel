@@ -13,8 +13,9 @@ fn step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceIn
             list.push(mut done, runner.Done(stream: stream, p: 2u64, outcome: Returned(take arg)))
             Ok(Some(Batch(0u64, Holder, 0u64, list.new(), take done, list.new())))
         },
-        WClient(Hello(Some(token), _, _, _), _) => {
-            if token == string.as_bytes("deadline") {
+        // The deadline laws ask for a one-call window; every other Hello is refused.
+        WClient(Hello(_, want, _), _) => {
+            if want.calls == 1u32 {
                 Ok(Some(Reset(0u64, Holder, 0u64, list.new(), list.new())))
             } else {
                 Error(1013u16)

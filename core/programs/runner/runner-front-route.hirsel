@@ -801,7 +801,7 @@ type RelayJob {
 fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: u64) -> (FrontHead,
     FrontClient) {
     let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace,
-        ..) = take opening
+        credential: take credential, ..) = take opening
     let rest: Bytes = clone(list.slice(uri, prefix, list.len(uri)))
     let mut client = take owned
     let from = client.target_at
@@ -812,7 +812,7 @@ fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: 
     client.buffered = take data
     client.head_left -= prefix
     (FrontHead(peer: take peer, method: take method, uri: take rest, route_key, accepted, trace,
-        caller: None), take client)
+        caller: None, credential: take credential), take client)
 }
 
 // A Place the host is waking that has not registered by `until` is answered as one that
@@ -844,6 +844,7 @@ fn forward_reader_hold(routing: Option[FrontRouting], take request: store.Reader
 }
 
 type WriteLegJob: send {
+    session: u64,
     routing: FrontRouting,
     back: core.Client[Bytes],
     orders: Receiver[ClientWriteOrder],
@@ -856,8 +857,12 @@ type WriteLegJob: send {
 // Only this worker can send a dial to the selected holder. The socket on the
 // reader stream speaks the same masked WebSocket frames as a local Wire dial.
 fn write_reader_leg(take work: WriteLegJob) waits {
-    let WriteLegJob(routing: take routing, back: take back, orders: take orders,
+    let WriteLegJob(session, routing: take routing, back: take back, orders: take orders,
         events: take events, clock, until, write_ms) = take work
+    let Ok(DialHolder(take credential)) = channel.receive_until(orders, until) else {
+        return
+    }
+    let received = 1u64 + list.len(credential)
     let named: Bytes = match routing.key {
         Some(key) => clone(key),
         None => return
@@ -872,7 +877,7 @@ fn write_reader_leg(take work: WriteLegJob) waits {
     let Ok((take accept, take answers)) = take made else {
         return
     }
-    let dial = std.wsock.Dial(back: take back, accept: take accept)
+    let dial = std.wsock.Dial(back: take back, accept: take accept, credential: take credential)
     let cfg = std.wsock.defaults(std.http_origin.native_origin())
     if let Error(_) = channel.try_send(port,
         HandedClient(LocalClient(take dial, take cfg, Local, take caller), host.mono_ns(clock))) {
@@ -882,8 +887,27 @@ fn write_reader_leg(take work: WriteLegJob) waits {
         until) else {
         return
     }
+    if let Error(_) = channel.send(events, ToPlace(Written(session, received))) {
+        return
+    }
     write_front_client(FrontWriteJob(sink: Local(take to), clock, write_ms, refuse_ms: write_ms,
         orders: take orders, events: take events, stop: None, alt_svc: None))
+}
+
+fn send_write_leg_credential(mut group: FrontGroup, session: u64, take credential: Bytes,
+    out: Sender[FrontIn]) -> bool waits {
+    if let Some(id) = front_connection_of(group, session) {
+        let sent = {
+            let Some(client) = map.get(group.connections, id) else {
+                return false
+            }
+            send_write_order(client.writes, DialHolder(take credential))
+        }
+        if let Error(_) = sent {
+            return finish_front_client(mut group, id, out)
+        }
+    }
+    true
 }
 
 fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn]) -> bool waits {
@@ -913,7 +937,7 @@ fn open_front_write_leg(mut group: FrontGroup, request: u64, out: Sender[FrontIn
     }) else {
         return front_send(mut group, out, WriteLegOpened(request, None))
     }
-    let job = WriteLegJob(routing: take routing, back: take back, orders: take frames,
+    let job = WriteLegJob(session, routing: take routing, back: take back, orders: take frames,
         events: channel.sender(group.events), clock: group.clock, until: At(group.clock,
         std.clock.deadline_after_ms(host.mono_ns(group.clock), group.cfg.handler_ms)),
         write_ms: group.cfg.write_ms)
@@ -1045,8 +1069,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         let _ = channel.try_send(writes, RefuseLeg(Full))
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace, ..) =
-        take opening
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
+        credential: take credential, ..) = take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
@@ -1061,7 +1085,8 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace, caller: None), session))
+        uri: take uri, route_key, accepted, trace, caller: None, credential: take credential),
+        session))
 }
 
 // Admit one HTTP/2 stream leg into this group's Front loop. Refusal reports H2LegClosed
@@ -1079,8 +1104,8 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
         let _ = channel.try_send(owner, H2Cmd(conn, H2LegClosed(stream)))
         return true
     }
-    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace, ..) =
-        take opening
+    let FrontHead(peer: take peer, method: take method, uri: take uri, accepted, trace,
+        credential: take credential, ..) = take opening
     group.last_connection += 1u64
     let connection = group.last_connection
     group.last_session += 1u64
@@ -1096,7 +1121,8 @@ fn admit_front_h2_leg(mut group: FrontGroup, take leg: H2RouteLeg, out: Sender[F
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace, caller: None), session))
+        uri: take uri, route_key, accepted, trace, caller: None, credential: take credential),
+        session))
 }
 
 // Abort an active HTTP/2 stream leg (client RST_STREAM or server StreamError): tell the
@@ -1153,7 +1179,8 @@ fn admit_front_h3_leg(mut group: FrontGroup, take leg: H3RouteLeg, out: Sender[F
         return finish_front_client(mut group, connection, out)
     }
     send_front_input(out, announce_front(FrontHead(peer: take peer, method: take method,
-        uri: take uri, route_key, accepted, trace, caller: take caller), session))
+        uri: take uri, route_key, accepted, trace, caller: take caller, credential: list.new()),
+        session))
 }
 
 // Abort an active HTTP/3 stream leg (client RESET_STREAM / STOP_SENDING or server reset):

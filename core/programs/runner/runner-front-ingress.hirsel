@@ -33,6 +33,8 @@ type FrontHead: send {
     accepted: u64,
     trace: Option[std.telemetry.Context],
     caller: Option[PlaceCaller],
+    // A local dial's `Authorization` value. Empty for a network head, which carries its own.
+    credential: Bytes,
 }
 
 // A traceparent is usable only when the request contains exactly one such field.
@@ -56,9 +58,9 @@ fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.C
 
 fn announce_front(take opening: FrontHead, session: u64) -> FrontIn noalloc {
     let FrontHead(peer: take peer, method: take method, uri: take uri, route_key, accepted, trace,
-        caller: take caller) = take opening
+        caller: take caller, credential: take credential) = take opening
     Open(session, peer: take peer, method: take method, uri: take uri, route_key,
-        accepted_ns: accepted, trace, caller: take caller)
+        accepted_ns: accepted, trace, caller: take caller, credential: take credential)
 }
 
 fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
@@ -120,7 +122,8 @@ fn open_front_client(take reader: ReadHalf, take remainder: Bytes, peer: Addr,
         _ => false
     }
     let envelope = FrontHead(peer: host_front_peer(source_peer), method: take method, uri: take uri,
-        route_key, accepted, trace: front_traceparent(data, head), caller: None)
+        route_key, accepted, trace: front_traceparent(data, head), caller: None,
+        credential: list.new())
     let gzip = head.version == 1u8 && front_accepts_gzip(data, head)
     Ok((take envelope, FrontClient(policy: take policy, reader: take input, buffered: take data,
         head_left: head.end, target_at: head.target.start, body: take decoder, body_done,
@@ -224,14 +227,14 @@ fn take_front_reuse(take client: FrontClient) -> Option[(ReadHalf, Bytes)] noall
 
 // The same route table that selects network upgrades selects bounded local dials.
 fn dial_front_head(index: std.router.RouteIndex, accepted: u64, take peer: FrontPeer,
-    take caller: Option[PlaceCaller]) -> Option[FrontHead] {
+    take caller: Option[PlaceCaller], take credential: Bytes) -> Option[FrontHead] {
     let mut path: List[String] = list.new()
     let Ok(()) = std.router.request_segments(mut path, b"/hirsel") else {
         return None
     }
     let key = std.router.route_key(index, b"GET", path)?
     Some(FrontHead(peer: take peer, method: b"GET", uri: b"/hirsel", route_key: Some(key), accepted,
-        trace: None, caller: take caller))
+        trace: None, caller: take caller, credential: take credential))
 }
 
 resource type PendingFrontDial: send {
@@ -257,6 +260,7 @@ type ClientReadOrder: send =
 // Drain ends the connection once the orders ahead of it are written.
 type ClientWriteOrder: send =
     WriteFrame(u64, Bytes)
+    | DialHolder(Bytes)
     | RefuseHead(u16, bool, Sender[()])
     | RefuseLeg(FrontLegRefusal)
     | CloseFrame(Bytes, bool)
@@ -828,6 +832,7 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 }
                 encoding = FrontHttp1Pass
             },
+            DialHolder(_) => return,
             LegSwitched => return,
             LegDone => return,
             Drain => return,
@@ -1212,9 +1217,11 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
             }
             (Stream(take writer), take reader_task, take write_stop, take alt_svc, take lease)
         },
-        LocalClient(take dial, take socket_cfg, take peer, take caller) => {
-            let Some(take opening) = dial_front_head(group.index, accepted, take peer,
-                take caller) else {
+        LocalClient(take incoming_dial, take socket_cfg, take peer, take caller) => {
+            let mut dial = take incoming_dial
+            let credential = replace(mut dial.credential, list.new())
+            let Some(take opening) = dial_front_head(group.index, accepted, take peer, take caller,
+                take credential) else {
                 let _ = std.wsock.try_refuse(take dial, 503u16)
                 return true
             }
@@ -1553,6 +1560,8 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             forward_reader_hold(group.routing, take request)
             true
         },
+        WriteLegCredential(session, take credential) => send_write_leg_credential(mut group,
+            session, take credential, out),
         Advanced(at) => {
             hint_front_reader(group.routing, at)
             true

@@ -70,8 +70,8 @@ fn echo(take upgraded: std.wsock.Upgraded, clock: Clock, tasks: Tasks, config: s
     let mut writer = take initial_writer
     let mut output = std.wsock.outbound(Server, config, None)?
     let (tx, rx): (Sender[Notice], Receiver[Notice]) = channel.new(1)
-    let reading = Reading(reader: take input, tx: channel.sender(tx), clock: clock, config: clone(
-        config))
+    let reading = Reading(reader: take input, tx: channel.sender(tx), clock: clock,
+        config: clone(config))
     let mut child = task.spawn(tasks, bytes 100663296, take reading, reader)
     let mut alarm: Option[Task[()]] = None
     let mut closing = false
@@ -339,7 +339,8 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
     string.push(mut authority, arg)
     let (take socket_read, take socket_write) = net.split(take socket)
     let connected = std.wsock.client(take socket_read, take socket_write, string.as_bytes(
-        authority), "/hirsel", std.wsock.defaults(std.http_origin.native_origin()), clock, random)?
+        authority), "/hirsel", std.wsock.defaults(std.http_origin.native_origin()), clock, random,
+        None)?
     let std.wsock.Connected(reader: input, writer: output, outgoing: encoding, timers: time) =
         take connected
     let mut receiving = take input

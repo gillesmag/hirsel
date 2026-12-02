@@ -112,7 +112,7 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
         take allocate)
 }
 
-// What an offer earns: hirsel.10 selected, the neutral hirsel selected and Close 4405, or 400.
+// What an offer earns: hirsel.11 selected, the neutral hirsel selected and Close 4405, or 400.
 type ProtocolAnswer: key = Current | Revision | BadRequest | FutureBookmark
 
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
@@ -147,8 +147,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.client_encoder(config.socket.max_frame)
-    let mut hello: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    let mut hello: Bytes = list.with_capacity(28u64)
+    for _ in 0u64 .. 28u64 {
         list.push(mut hello, 0u8)
     }
     if answer == FutureBookmark {
@@ -179,7 +179,7 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.10\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n"
     } else if answer == Revision {
         // RFC 6455 §5.5.1: an unmasked Close, payload 4405 then the reason; the stream then ends.
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
@@ -267,11 +267,11 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 }
 
 @test
-fn test_refuse_hirsel_9(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) -> Result[
-    (), ()] waits {
-    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.9, hirsel", Revision,
-        false) && protocol_exchange(d, tasks, clock, random, network, true, b"hirsel.9", BadRequest,
-        false) {
+fn test_refuse_hirsel_10(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
+    Result[(), ()] waits {
+    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.10, hirsel", Revision,
+        false) && protocol_exchange(d, tasks, clock, random, network, true, b"hirsel.10",
+        BadRequest, false) {
         Ok(())
     } else {
         Error(())
@@ -283,7 +283,7 @@ fn test_refuse_hirsel_9(d: Dir, tasks: Tasks, clock: Clock, random: Random, netw
 @test
 fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), ()] waits {
-    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.10", FutureBookmark,
+    if protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", FutureBookmark,
         false) {
         Ok(())
     } else {
@@ -294,21 +294,21 @@ fn test_refuse_future_bookmark(d: Dir, tasks: Tasks, clock: Clock, random: Rando
 @test
 fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), (bool, u64)] waits {
-    let cases = [(b"hirsel.1, hirsel.10, hirsel.2", Current), (b"hirsel.10, hirsel.2", Current), (
-        b"hirsel.2, hirsel.10", Current), (b"hirsel.10, hirsel", Current), (b"hirsel, hirsel.10",
-        Current), (b"hirsel.9, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
+    let cases = [(b"hirsel.1, hirsel.11, hirsel.2", Current), (b"hirsel.11, hirsel.2", Current), (
+        b"hirsel.2, hirsel.11", Current), (b"hirsel.11, hirsel", Current), (b"hirsel, hirsel.11",
+        Current), (b"hirsel.10, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
         b"unrelated", BadRequest), (b"hirsel.3", BadRequest), (b"hirsel.1", BadRequest), (
         b"hirsel.5", BadRequest), (b"hirsel.6", BadRequest), (b"hirsel.7", BadRequest), (
-        b"Hirsel, hirsel.11", BadRequest)]
+        b"hirsel.10", BadRequest), (b"Hirsel, hirsel.12", BadRequest)]
     for routed in [false, true] {
-        for i in 0u64 .. 15 {
+        for i in 0u64 .. 16u64 {
             if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
                 false) {
                 return Error((routed, i))
             }
         }
     }
-    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.10", Current, true) {
+    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", Current, true) {
         return Error((false, 15u64))
     }
     Ok(())

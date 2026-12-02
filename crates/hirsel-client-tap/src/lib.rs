@@ -133,7 +133,7 @@ pub struct TapRange {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TapRedaction {
     pub sequence: u64,
-    /// `Hello.credential` or `Completed.Credential`.
+    /// `Completed.Credential`.
     pub field: &'static str,
 }
 
@@ -603,17 +603,6 @@ impl Recorder {
         input: &StepInput,
         output: &StepOutput,
     ) -> Option<(String, String)> {
-        let mut shown = output.clone();
-        for effect in &mut shown.effects {
-            if let DriverRequest::Send(Frame::Hello(credential @ Some(_), ..)) = &mut effect.request
-            {
-                *credential = None;
-                self.redactions.push(TapRedaction {
-                    sequence,
-                    field: "Hello.credential",
-                });
-            }
-        }
         let redacted;
         let mut typed = input;
         if let StepInput::Completed(operation, Completion::Credential(Some(_))) = input {
@@ -624,7 +613,7 @@ impl Recorder {
             redacted = StepInput::Completed(*operation, Completion::Credential(None));
             typed = &redacted;
         }
-        Some((hex(&encode(typed).ok()?), hex(&encode(&shown).ok()?)))
+        Some((hex(&encode(typed).ok()?), hex(&encode(output).ok()?)))
     }
 
     fn lose(&mut self, sequence: u64, reason: &'static str) {

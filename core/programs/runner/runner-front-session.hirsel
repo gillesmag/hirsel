@@ -98,7 +98,8 @@ type FrontCause: codec + send =
 // outstanding release check per writer outside the session's Call credit.
 type FrontIn: codec + send =
     Open(session: u64, peer: FrontPeer, method: Bytes, uri: Bytes, route_key: Option[u64],
-        accepted_ns: u64, trace: Option[std.telemetry.Context], caller: Option[PlaceCaller])
+        accepted_ns: u64, trace: Option[std.telemetry.Context], caller: Option[PlaceCaller],
+        credential: Bytes)
     | Chunk(List[(u64, u64)], Bytes)
     | Messages(List[(u64, u64)], Bytes)
     | Control(u64, u8, Bytes)
@@ -144,6 +145,7 @@ type FrontOut: codec + send =
     | GuardReply(u64, Option[bool])
     | OpenWriteLeg(u64)
     | ReaderHold(store.ReaderHoldRequest)
+    | WriteLegCredential(u64, Bytes)
 
 fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
     match p {
@@ -223,6 +225,8 @@ pub type FrontLocalExchange: send {
     accepted_ns: u64,
     caller: Option[PlaceCaller],
     ingress: bool,
+    // The dial's `Authorization` value, empty for none. A network upgrade's is in its head.
+    credential: Bytes,
 }
 
 fn deliver_front_frame(mut input: WriteHalf, data: Bytes) -> bool waits {
@@ -242,6 +246,7 @@ pub opaque type FrontFence: send {
     network: Net,
     generation: u64,
     responses: Sender[Bytes],
+    frame_limit: u64,
 }
 
 // A Place with app routes publishes its Wire routes first. A key below their count is
@@ -285,7 +290,7 @@ fn receive_front(take job: FrontReceiver) waits {
         }
         match take message {
             Open(session: id, peer: remote, method: take method, uri: take uri, route_key,
-                accepted_ns: at, caller: take caller, ..) => {
+                accepted_ns: at, caller: take caller, credential: take offered, ..) => {
                 if !deliver_front_frame(mut service_input, raw_frame) {
                     break
                 }
@@ -340,7 +345,7 @@ fn receive_front(take job: FrontReceiver) waits {
                             accepted_ns: at, caller: take caller, ingress: match remote {
                             Ingress => true,
                             _ => false,
-                        }))) {
+                        }, credential: take offered))) {
                             break
                         }
                     },
@@ -472,17 +477,40 @@ type FrontExchange {
     read_closed: bool,
     write_closed: bool,
     disconnected: bool,
+    write_leg_opening: bool,
 }
 
-fn new_front_exchange(take peer: FrontPeer) -> FrontExchange {
+fn new_front_exchange(take peer: FrontPeer, write_leg_opening: bool) -> FrontExchange {
     FrontExchange(peer: take peer, queued: list.new(), credit: 0u64, reading: None, writing: None,
-        read_closed: false, write_closed: false, disconnected: false)
+        read_closed: false, write_closed: false, disconnected: false, write_leg_opening)
 }
 
-/// The reader session's end of one write leg. The provided socket carries Wire
-/// WebSocket frames after the Front selects the registered holder.
-pub fn reader_write_leg(front: FrontFence, until: Until) -> Result[Socket, NetError] waits {
-    host.connect(front.network, std.net.localhost(2u16), until)
+// A WriteLegCredential body has a tag, a session id and a list length.
+const WRITE_LEG_CREDENTIAL_OVERHEAD: u64 = 16u64
+
+/// Open a holder dial carrying the supplied Authorization field value. An empty value is
+/// anonymous. The provided socket carries Wire frames once the holder admits the dial.
+pub fn reader_write_leg(front: FrontFence, credential: Bytes, until: Until) -> Result[Socket,
+    NetError] waits {
+    let maximum = order.min(std.wsock.DIAL_CREDENTIAL_MAX, front.frame_limit -
+        WRITE_LEG_CREDENTIAL_OVERHEAD)
+    let size = list.len(credential)
+    if size > maximum {
+        return Error(Oversize(max: int.narrow(maximum)))
+    }
+    if size != 0u64 && !std.http1.valid_field(b"authorization", credential) {
+        return Error(Denied)
+    }
+    let socket = host.connect(front.network, std.net.localhost(2u16), until)?
+    let (take input, take output) = net.split(take socket)
+    let mut writer = take output
+    // A nonempty Send also opens an anonymous leg. The provider sends the tail
+    // as a typed control message, before any Wire frames can use the socket.
+    if host.send_pair(mut writer, b"\x00", credential, until)? != 1u64 + size {
+        return Error(Reset)
+    }
+    let joined = net.join(take input, take writer) ?=> |_| Reset
+    Ok(take joined)
 }
 
 fn front_net_reply(mut port: Served[NetOp], take request: Call[NetOp], result: NetReply) -> bool {
@@ -554,6 +582,20 @@ fn front_write(id: u64, prefix: u64, tail: u64, maximum: u64, output: Sender[Byt
             front_disconnected(mut port, mut row)
             return front_close(output, id)
         }
+        return true
+    }
+    if row.write_leg_opening {
+        if prefix != 1u64 || tail > std.wsock.DIAL_CREDENTIAL_MAX {
+            let _ = front_net_reply(mut port, take request, Failed(Denied))
+            return true
+        }
+        let mut credential: Bytes = list.with_capacity(tail)
+        provide.payload(request, 2u64, mut credential)
+        if !queue_front_output(output, WriteLegCredential(id, take credential)) {
+            return false
+        }
+        row.write_leg_opening = false
+        row.writing = Some((1u64 + tail, take request))
         return true
     }
     let wanted = order.min(maximum, int.saturating_add(prefix, tail))
@@ -795,7 +837,7 @@ fn serve_front(take job: FrontService) waits {
                         return
                     }
                 } else if front_net_reply(mut port, take request, Socket(id, addr)) {
-                    map.insert(mut sessions.rows, id, new_front_exchange(take peer))
+                    map.insert(mut sessions.rows, id, new_front_exchange(take peer, false))
                 } else if !front_close(output, id) {
                     return
                 }
@@ -824,7 +866,7 @@ fn serve_front(take job: FrontService) waits {
                             sessions.last = id
                             if front_net_reply(mut port, take dial,
                                 Socket(id, std.net.localhost(2u16))) {
-                                map.insert(mut sessions.rows, id, new_front_exchange(Local))
+                                map.insert(mut sessions.rows, id, new_front_exchange(Local, true))
                             } else if !front_close(output, id) {
                                 return
                             }
@@ -949,8 +991,8 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
     let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(
         generation, input: take input, network, incoming: take recipient,
         responses: channel.sender(responses), maximum: frame_limit), receive_front)
-    Ok((take routes, FrontFence(network, generation, responses: take responses), FrontTasks(
-        reading: take reading, writing: take writing, service: take service)))
+    Ok((take routes, FrontFence(network, generation, responses: take responses, frame_limit),
+        FrontTasks(reading: take reading, writing: take writing, service: take service)))
 }
 
 pub fn finish_front_sessions(take handles: FrontTasks) waits {

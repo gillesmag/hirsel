@@ -93,14 +93,12 @@ fn row(chunk: u32) -> Row {
 
 fn frame(name: &str) -> Frame {
     match name {
-        "want" => Frame::Hello(None, vec![want()], WindowWant::default(), None),
+        "want" => Frame::Hello(vec![want()], WindowWant::default(), None),
         "entry_ready" | "placed_ready" => Frame::Placed(Entry::Ready(N)),
         "entry_resolve" | "placed_resolve" => Frame::Placed(Entry::Resolve(7, bytes("cafe"))),
         "entry_gone" | "placed_gone" => Frame::Placed(Entry::Gone),
-        "hello_empty" => Frame::Hello(None, vec![], WindowWant::default(), None),
-        "hello_credential" => {
-            Frame::Hello(Some(bytes("aabb")), vec![want()], DEMAND, Some(APPLIED))
-        }
+        "hello_empty" => Frame::Hello(vec![], WindowWant::default(), None),
+        "hello_entry" => Frame::Hello(vec![want()], DEMAND, Some(APPLIED)),
         "call_streamid" => Frame::call(STREAM, P, 0x11121314, 0x21222324, bytes("aabb")),
         "call_trace" => {
             let trace = Some(
@@ -492,7 +490,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.10 vectors", vectors.len());
+    println!("matched {} canonical hirsel.11 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

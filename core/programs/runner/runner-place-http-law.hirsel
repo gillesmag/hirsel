@@ -79,8 +79,8 @@ fn one_origin_serves_app_route_and_wire(clock: Clock, random: Random, tasks: Tas
         5000u64))
     let address = option.unwrap(fixture.status(wired).addr)
     // The Wire upgrade binds a session on the listener.
-    let mut c = result.unwrap(
-        fixture.client(wired, client.worker_cost(SocketWorkers), Some(b"\x02"), 5000u64))
+    let mut c = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers),
+        Some(fixture.token(b"\x02")), 5000u64))
     if fixture.bound_caller(c).subject != b"\x02" {
         fail("the Wire upgrade did not bind the session")
     }

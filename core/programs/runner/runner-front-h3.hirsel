@@ -949,7 +949,8 @@ fn h3_open_stream(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId,
         OwnTarget => {
             let leg_id: LegId = (0u64, conn_id64, serial)
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
-                uri: take path, route_key: None, accepted, trace, caller: None)
+                uri: take path, route_key: None, accepted, trace, caller: None,
+                credential: list.new())
             let s = h3_new_stream(id, H3StreamResolving, take policy, is_head, chunked_req,
                 end_stream, take http1_head, leg_id, Some(take opening), gzip)
             map.insert(mut conn.streams, sid, take s)
@@ -981,7 +982,8 @@ fn h3_open_stream(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId,
             }
             let stripped_uri: Bytes = clone(list.slice(path, prefix, list.len(path)))
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
-                uri: take stripped_uri, route_key: None, accepted, trace, caller: None)
+                uri: take stripped_uri, route_key: None, accepted, trace, caller: None,
+                credential: list.new())
             let leg_id: LegId = (0u64, conn_id64, serial)
             let s = h3_new_stream(id, H3StreamResolving, take policy, is_head, chunked_req,
                 end_stream, take stripped_head, leg_id, Some(take opening), gzip)

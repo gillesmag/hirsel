@@ -128,7 +128,7 @@ fn read_slice(apple: &'static AppleRecord, archive: PathBuf) -> Result<Slice, Er
     let anchor = exports
         .symbols()
         .filter_map(|symbol| symbol.name().ok())
-        .find_map(|symbol| symbol.strip_prefix("_hirsel_embed_v2_anchor_"))
+        .find_map(|symbol| symbol.strip_prefix("_hirsel_embed_v3_anchor_"))
         .ok_or("missing archive anchor")?;
     if anchor.len() != 16 || !anchor.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid archive anchor".into());

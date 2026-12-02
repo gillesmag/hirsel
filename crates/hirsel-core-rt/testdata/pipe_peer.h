@@ -35,8 +35,8 @@ static inline void peer_send(pipe_peer *p, const uint8_t *bytes, size_t len) {
     uint64_t seq = 0;
     uint32_t ready;
     hirsel_status status;
-    while ((status = hirsel_embed_v2_send(p->session,(hirsel_bytes){bytes,len})) == HIRSEL_AGAIN)
-        assert(hirsel_embed_v2_wait(p->session,HIRSEL_READY_SEND,seq,10000,&seq,&ready) == HIRSEL_OK);
+    while ((status = hirsel_embed_v3_send(p->session,(hirsel_bytes){bytes,len})) == HIRSEL_AGAIN)
+        assert(hirsel_embed_v3_wait(p->session,HIRSEL_READY_SEND,seq,10000,&seq,&ready) == HIRSEL_OK);
     assert(status == HIRSEL_OK);
 }
 
@@ -45,8 +45,8 @@ static inline hirsel_status peer_read(pipe_peer *p) {
     uint64_t seq = 0;
     uint32_t ready;
     hirsel_status status;
-    while ((status = hirsel_embed_v2_recv(p->session,&out)) == HIRSEL_AGAIN) {
-        status = hirsel_embed_v2_wait(p->session,HIRSEL_READY_RECV,seq,10000,&seq,&ready);
+    while ((status = hirsel_embed_v3_recv(p->session,&out)) == HIRSEL_AGAIN) {
+        status = hirsel_embed_v3_wait(p->session,HIRSEL_READY_RECV,seq,10000,&seq,&ready);
         assert(status == HIRSEL_OK || status == HIRSEL_ENDED);
     }
     p->size = out.len;
@@ -57,11 +57,13 @@ static inline void peer_open(pipe_peer *p, hirsel_runtime rt, FILE *hello_file) 
     memset(p,0,sizeof *p);
     uint8_t hello[16384];
     size_t size = fread(hello,1,sizeof hello,hello_file);
-    assert(feof(hello_file) && size >= 32);
-    uint32_t wants = word32(hello+28); /* credentials in these fixtures are 16 bytes */
+    assert(feof(hello_file) && size >= 8 && word32(hello) == 0);
+    uint32_t wants = word32(hello+4);
     assert(wants && wants <= 16);
+    const uint8_t token[] = "0102030405060708090a0b0c0d0e0f10";
     uint64_t maximum;
-    assert(hirsel_embed_v2_dial(rt,&maximum,&p->session) == HIRSEL_OK);
+    assert(hirsel_embed_v3_dial(rt, (hirsel_bytes){token, sizeof token - 1},
+                               &maximum,&p->session) == HIRSEL_OK);
     assert(size <= maximum);
     peer_send(p,hello,size);
     assert(peer_read(p) == HIRSEL_OK && word32(p->data)==4);
@@ -74,7 +76,7 @@ static inline void peer_open(pipe_peer *p, hirsel_runtime rt, FILE *hello_file) 
     offset += 4 + word32(p->data+offset);
     assert(offset+4 <= p->size);
     size_t n=word32(p->data+offset);
-    assert(n < sizeof p->target && offset+4+n+24 == p->size);
+    assert(n < sizeof p->target && offset+4+n+44 == p->size);
     memcpy(p->target,p->data+offset+4,n);
     p->now=word64(p->data+offset+4+n+8);
     p->stream=rt.generation;
@@ -91,7 +93,7 @@ static inline void peer_credit(pipe_peer *p) {
 }
 
 static inline void peer_call(pipe_peer *p, uint32_t entry, int stored, hirsel_bytes args, uint32_t deadline) {
-    size_t cost = (stored ? 36 : 20) + args.len;
+    size_t cost = (stored ? 40 : 24) + args.len;
     assert(cost + 12 <= sizeof p->data);
     if (p->spent_calls >= p->calls || cost > p->bytes - p->spent_bytes) {
         uint8_t window[44], *at=window;
@@ -112,7 +114,8 @@ static inline void peer_call(pipe_peer *p, uint32_t entry, int stored, hirsel_by
     }
     put32(&at,p->slots[entry]); put32(&at,deadline); put32(&at,(uint32_t)args.len);
     if (args.len) { memcpy(at,args.ptr,args.len); at+=args.len; }
-    if (stored) put32(&at,0);
+    put32(&at,0); /* no trace context */
+    if (stored) put32(&at,0); /* empty local items */
     peer_send(p,p->data,(size_t)(at-p->data));
     ++p->spent_calls;
     p->spent_bytes+=cost;
@@ -122,12 +125,13 @@ static inline hirsel_bytes peer_outcome(pipe_peer *p) {
     for (;;) {
         assert(peer_read(p)==HIRSEL_OK);
         if (word32(p->data)==13) { peer_credit(p); continue; }
-        assert(p->size>=24 && word32(p->data)==6 && word32(p->data+12)==0);
-        if (word32(p->data+16)==1) {
-            assert(p->size>=48 && word32(p->data+p->size-4)==0);
-            return (hirsel_bytes){p->data+44,p->size-48};
+        assert(p->size>=36 && word32(p->data)==6 && word32(p->data+12)==0
+               && word64(p->data+16)==0 && word32(p->data+24)==0);
+        if (word32(p->data+28)==1) {
+            assert(p->size>=60 && word32(p->data+p->size-4)==0);
+            return (hirsel_bytes){p->data+56,p->size-60};
         }
-        assert(word32(p->data+16)==0 && word32(p->data+20)==1 && p->size>=36);
-        return (hirsel_bytes){p->data+32,p->size-32};
+        assert(word32(p->data+28)==0 && word32(p->data+32)==1 && p->size>=48);
+        return (hirsel_bytes){p->data+44,p->size-44};
     }
 }

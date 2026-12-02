@@ -9,7 +9,7 @@ fn event_law_dial(clock: Clock, config: WireConfig, item_room: u64, fill: bool) 
         result.unwrap(conn.new(1u64, bytes 4096u64))
     let pending_slots = result.unwrap(std.wsock.pending(config.socket))
     let upgraded = result.unwrap(std.wsock.local_server(
-        std.wsock.Dial(back: take back, accept: take accept),
+        std.wsock.Dial(back: take back, accept: take accept, credential: list.new()),
         option.unwrap(result.unwrap(std.wsock.acquire(pending_slots))), config.socket, clock))
     (take upgraded, take peer, result.unwrap(conn.receive(answer)))
 }
@@ -382,7 +382,7 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
     let (to_pub, _inbox) = publisher_channel(1u64, RowsOnly)
     let mut work = wire_work()
     let _ = result.unwrap(wire_step(mut service.context, mut work,
-        WAttach(std.net.LOCALHOST_V4, wire_port(take owner), take to_pub)))
+        WAttach(std.net.LOCALHOST_V4, wire_port(take owner), take to_pub, None)))
     wire_law_open(mut service.context, law_caller(1u64))
     wire_know(mut service.context, reg, query_key(code.describe(q1)))
     let mut reply_max = REPLY_CEILING

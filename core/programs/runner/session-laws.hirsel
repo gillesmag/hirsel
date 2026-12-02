@@ -118,7 +118,7 @@ fn call_window_codec_range() -> Result[(), String] {
     match window_range(input, 0u64) {
         Some(operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..)) if key ==
             "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.10 field must refuse"),
+        _ => Error("a share count wider than the hirsel.11 field must refuse"),
     }
 }
 
@@ -999,12 +999,12 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let (take client_read, take client_write) = std.net.split(take client)
     let std.wsock.Connected(reader: take reader, writer: take writer, outgoing: take out, ..) =
         result.unwrap(std.wsock.client(take client_read, take client_write, b"127.0.0.1", "/hirsel",
-        law.config.socket, law.clock, provide.random(seed + 10u64)))
+        law.config.socket, law.clock, provide.random(seed + 10u64), None))
     let mut output = take writer
     let mut outgoing = take out
     let mut input = take reader
     let want = WindowWant(calls: 1u32, byte_count: item, head_bytes: int.narrow(item))
-    let hello: Frame = Hello(None, wire_client.wants(keys), want, None)
+    let hello: Frame = Hello(wire_client.wants(keys), want, None)
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[Frame] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut payload, hello))

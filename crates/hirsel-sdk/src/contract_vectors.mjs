@@ -18,8 +18,8 @@ function vector(codec, value, hex) {
 // Hello's one Want must carry the exact identity and u64 fingerprints of the
 // event in the v2 manifest. Session hooks add no callable Want.
 const identity = Buffer.from('\x02app@1/main/board(take u64)->u64').toString('hex');
-vector(Frame, {tag:'Hello',values:[{tag:'None'},want,{calls:0,byte_count:0n,head_bytes:0},{tag:'None'}]},
-  '00000000 00000000 01000000 20000000 ' + identity
+vector(Frame, {tag:'Hello',values:[want,{calls:0,byte_count:0n,head_bytes:0},{tag:'None'}]},
+  '00000000 01000000 20000000 ' + identity
   + ' 3094f3da2a0e9b67 86d4db36fb9f16cb 00000000 00000000 0000000000000000 00000000 00000000');
 
 // runner.Frame.Reset(version, Holder, age_ms, [], [LocalDone(id, Returned(Bytes))]).

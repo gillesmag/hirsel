@@ -184,10 +184,11 @@ impl WebSocket {
     /// Dials and upgrades a plaintext WebSocket by the deadline.
     pub fn connect(
         address: &Address,
+        credential: Option<&[u8]>,
         deadline: Instant,
         capacity: usize,
     ) -> Result<Self, DialError> {
-        Self::connect_with(address, deadline, capacity, Ok)
+        Self::connect_with(address, credential, deadline, capacity, Ok)
     }
 }
 
@@ -198,13 +199,31 @@ impl<S: Socket> WebSocket<S> {
     }
 
     /// Dials, wraps the TCP stream, then upgrades by the deadline.
+    /// An optional credential must be a nonempty HTTP field value.
     pub fn connect_with(
         address: &Address,
+        credential: Option<&[u8]>,
         deadline: Instant,
         capacity: usize,
         wrap: impl FnOnce(TcpSocket) -> Result<S, DialError>,
     ) -> Result<Self, DialError> {
         let Address { host, port, path } = address;
+        let mut bearer = Vec::new();
+        if let Some(token) = credential {
+            let field = |b: &u8| *b == b'\t' || (0x20..0x7f).contains(b) || *b >= 0x80;
+            let edge = |b: &u8| *b != b' ' && *b != b'\t';
+            if !token.iter().all(field)
+                || !token.first().is_some_and(edge)
+                || !token.last().is_some_and(edge)
+            {
+                return Err(DialError::new(
+                    "the credential is not an HTTP field value, so no upgrade can carry it",
+                ));
+            }
+            bearer.extend_from_slice(b"Authorization: Bearer ");
+            bearer.extend_from_slice(token);
+            bearer.extend_from_slice(b"\r\n");
+        }
         let targets =
             (host.trim_start_matches('[').trim_end_matches(']'), *port).to_socket_addrs()?;
         let mut last = None;
@@ -234,9 +253,12 @@ impl<S: Socket> WebSocket<S> {
         let nonce = random::<24>()?;
         let key = base64(&nonce[..16]);
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}, {NEUTRAL_SUBPROTOCOL}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}, {NEUTRAL_SUBPROTOCOL}\r\n"
         );
-        stream.write_all(request.as_bytes())?;
+        let mut request = request.into_bytes();
+        request.extend_from_slice(&bearer);
+        request.extend_from_slice(b"\r\n");
+        stream.write_all(&request)?;
         stream.flush()?;
         let mut input = Vec::with_capacity(capacity.max(CHUNK) + CHUNK + HEADER);
         let end = loop {

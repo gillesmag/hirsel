@@ -723,6 +723,7 @@ struct Ingress {
     reason = "Tungstenite's Callback API requires an HTTP response by value."
 )]
 fn handshake(
+    presented: &mut Option<Vec<u8>>,
     request: &tokio_tungstenite::tungstenite::handshake::server::Request,
     mut response: tokio_tungstenite::tungstenite::handshake::server::Response,
 ) -> std::result::Result<
@@ -739,13 +740,18 @@ fn handshake(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .split(',')
-        .any(|token| token.trim() == "hirsel.10");
+        .any(|token| token.trim() == "hirsel.11");
     if !current {
         return Err(Response::builder().status(400).body(None).unwrap());
     }
+    *presented = request
+        .headers()
+        .get("Authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(crate::codec::bearer_credential);
     response
         .headers_mut()
-        .insert("Sec-WebSocket-Protocol", "hirsel.10".parse().unwrap());
+        .insert("Sec-WebSocket-Protocol", "hirsel.11".parse().unwrap());
     Ok(response)
 }
 
@@ -759,11 +765,14 @@ async fn session(
     launch: Arc<Launch>,
 ) -> Result<()> {
     socket.set_nodelay(true)?;
+    let mut credential = None;
     let mut ws = tokio::time::timeout(
         Duration::from_millis(5000),
         tokio_tungstenite::accept_hdr_async_with_config(
             socket,
-            handshake,
+            |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
+                handshake(&mut credential, request, response)
+            },
             Some(crate::websocket_config()),
         ),
     )
@@ -778,7 +787,7 @@ async fn session(
         }
     })
     .await??;
-    let Frame::Hello(credential, requested, demand, bookmark) = first else {
+    let Frame::Hello(requested, demand, bookmark) = first else {
         return Err("expected Hello first".into());
     };
     let principal: Principal = match credential {

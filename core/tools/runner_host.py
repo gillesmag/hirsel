@@ -733,15 +733,18 @@ def welcome_n_place(address):
         with peer.makefile('rb') as stream:
             peer.sendall((f'GET /hirsel HTTP/1.1\r\nHost: {address}\r\n'
                           'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.10\r\n'
+                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.11\r\n'
+                          # The credential rides the upgrade and binds the fixture's application
+                          # Caller; the fixtures read a wire token as hex of the law bytes.
+                          f'Authorization: Bearer {os.urandom(16).hex()}\r\n'
                           'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n').encode())
             assert stream.readline().startswith(b'HTTP/1.1 101 '), 'place refused the test session'
             for line in stream:
                 if line == b'\r\n':
                     break
-            # Hello(Some(credential), [], empty WindowWant, None) binds the fixture's Caller.
-            # The session queues no calls, so its demand is zero calls, bytes and head bytes.
-            hello = b'\0' * 4 + b'\x01\0\0\0\x10\0\0\0' + os.urandom(16) + b'\0' * 4 + b'\0' * 20
+            # Hello([], empty WindowWant, None): the session queues no calls, so its demand is
+            # zero calls, bytes and head bytes, and it presents no bookmark.
+            hello = b'\0' * 4 + b'\0' * 4 + b'\0' * 16 + b'\0' * 4
             mask = os.urandom(4)
             masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(hello))
             peer.sendall(bytes([0x82, 0x80 | len(hello)]) + mask + masked)

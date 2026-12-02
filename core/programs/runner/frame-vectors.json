@@ -1,5 +1,5 @@
 {
-  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.10",
+  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.11",
   "oracle": "Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.",
   "vectors": [
     {
@@ -33,16 +33,16 @@
     {
       "name": "hello_empty",
       "type": "Frame",
-      "value": "Hello(None, list.new(), runner.WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None)",
-      "hex": "0000000000000000000000000000000000000000000000000000000000000000",
-      "derivation": "Hello with empty credential, entries, demand and bookmark"
+      "value": "Hello(list.new(), runner.WindowWant(calls: 0u32, byte_count: 0u64, head_bytes: 0u32), None)",
+      "hex": "00000000000000000000000000000000000000000000000000000000",
+      "derivation": "Hello with empty entries, demand and bookmark"
     },
     {
-      "name": "hello_credential",
+      "name": "hello_entry",
       "type": "Frame",
-      "value": "Hello(Some(b(\"aabb\")), one(runner.Want(identity: b(\"aabb\"), args_fp: 0x0102030405060708u64, result_fp: 0x1112131415161718u64, recovery: Some(Recovered))), runner.WindowWant(calls: 2u32, byte_count: 90u64, head_bytes: 38u32), Some(store.Position(store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64)))",
-      "hex": "000000000100000002000000aabb0100000002000000aabb080706050403020118171615141312110100000000000000020000005a00000000000000260000000100000008070605040302011817161514131211070000002827262524232221",
-      "derivation": "Hello with credential, entry key, demand and bookmark"
+      "value": "Hello(one(runner.Want(identity: b(\"aabb\"), args_fp: 0x0102030405060708u64, result_fp: 0x1112131415161718u64, recovery: Some(Recovered))), runner.WindowWant(calls: 2u32, byte_count: 90u64, head_bytes: 38u32), Some(store.Position(store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64), branch: 7u32, version: 0x2122232425262728u64)))",
+      "hex": "000000000100000002000000aabb080706050403020118171615141312110100000000000000020000005a00000000000000260000000100000008070605040302011817161514131211070000002827262524232221",
+      "derivation": "Hello with entry key, demand and bookmark"
     },
     {
       "name": "call_streamid",

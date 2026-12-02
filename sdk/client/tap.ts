@@ -6,7 +6,7 @@ import {key as hex} from './image.js';
 import type {KernelEvent, KernelState, Transition} from './kernel.js';
 import {Client} from './live.js';
 import {subprotocol, type Frame, type Want} from './protocol/frame.js';
-import {StepInput, StepOutput, clientContractDigest, type Publication, type StepEffect} from './protocol/step.js';
+import {StepInput, StepOutput, clientContractDigest, type Publication} from './protocol/step.js';
 
 export const recordingFormat = 'hirsel.tap.v1';
 export const reproFormat = 'hirsel.repro.v1';
@@ -44,7 +44,7 @@ export interface Entry {
   payload?: {input?: string; output: string};
 }
 export interface LostRange { from: number; to: number; reason: 'Evicted' | 'Unencodable' }
-export interface Redaction { sequence: number; field: 'Hello.credential' | 'Completed.Credential' }
+export interface Redaction { sequence: number; field: 'Completed.Credential' }
 export interface Recording {
   format: typeof recordingFormat;
   build: {package: '@hirsel/client'; contract: string | null; subprotocol: string};
@@ -279,13 +279,7 @@ export class Tap {
   }
 
   private encode(sequence: number, input: KernelEvent, result: Transition): NonNullable<Entry['payload']> {
-    const effects = result.effects.map((effect): StepEffect => {
-      const request = effect.request;
-      if (request.tag !== 'Send' || request.value.tag !== 'Hello' || request.value.values[0].tag === 'None') return effect;
-      this.redactions.push({sequence, field: 'Hello.credential'});
-      const [, wants, window, bookmark] = request.value.values;
-      return {operation: effect.operation, request: {tag: 'Send', value: {tag: 'Hello', values: [{tag: 'None'}, wants, window, bookmark]}}};
-    });
+    const effects = result.effects;
     const output = hex(StepOutput.encode({effects, pull: result.pull, refusal: result.refusal}));
     if (!isStepInput(input)) return {output};
     let typed: StepInput = input;

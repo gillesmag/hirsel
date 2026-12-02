@@ -402,7 +402,7 @@ fn try_head(head: WireHead, take batch: Requests) -> HeadOffer {
 type Known: send = Neither | Registered | Gone
 
 type Handshake: send =
-    AwaitHello
+    AwaitHello(Option[Bytes])
     | Binding(List[Want])
     | Placing(caller: Arc[Caller], entries: List[(Arc[Bytes], Known)], next: u64)
     | Flushing(caller: Arc[Caller], entries: List[(Arc[Bytes], Known)])
@@ -594,7 +594,7 @@ fn wire_service_in_generation[G: send](random: Random, take session_wire: Option
     let anonymous = arc.new(option.unwrap(anonymous_caller(random)))
     let retirement = wire_retirement(head, anonymous)
     let wire_seat: WireServiceSeat = WireServiceSeat(ingress: false, anonymous: take anonymous,
-        n_place: 0u64, place_generation: 0u64, handshake: AwaitHello,
+        n_place: 0u64, place_generation: 0u64, handshake: AwaitHello(None),
         session_reply_max: DEFAULT_REPLY_MAX, last: 0u64, generation: 0u64, joined: None,
         joining: None, join_lease: None, marked: false, mark: None, subscription_room: NoQuota,
         sub_generation: 0u64, subs: list.new(), pub_subs: list.new(), reset_seen: false,
@@ -663,7 +663,7 @@ fn wire_park_service[G: send](mut row: WireRow[WireSession[G]]) -> Option[Parked
 
 fn wire_can_read[G: send](s: WireSession[G]) -> bool noalloc {
     (match s.seat.handshake {
-        AwaitHello => true,
+        AwaitHello(_) => true,
         Open(..) => true,
         _ => false
     }) && list.len(s.calls.pending) == 0u64 && match s.seat.joining {
@@ -1151,7 +1151,7 @@ fn wire_known_entry[G: send, H: shareable + inert + send](r: Registry[G, H], tak
 
 fn wire_accept_hello[G: send, H: shareable + inert + send](mut s: WireSession[G], r: Registry[G, H],
     take caller: Caller) -> Result[List[u64], u16] {
-    let prior = replace(mut s.seat.handshake, AwaitHello)
+    let prior = replace(mut s.seat.handshake, AwaitHello(None))
     let wanted = match take prior {
         Binding(take wanted) => take wanted,
         take other => {
@@ -1258,7 +1258,7 @@ fn wire_carries_complete(f: Frame, tapes: List[OwedGroup]) -> bool noalloc {
 
 fn wire_open_after_flush[G: send](mut s: WireSession[G]) noalloc {
     if let Flushing(..) = s.seat.handshake {
-        let prior = replace(mut s.seat.handshake, AwaitHello)
+        let prior = replace(mut s.seat.handshake, AwaitHello(None))
         s.seat.handshake = match take prior {
             Flushing(caller: take caller, entries: take entries) => Open(caller: take caller,
                 entries: take entries),
@@ -1269,7 +1269,7 @@ fn wire_open_after_flush[G: send](mut s: WireSession[G]) noalloc {
 
 fn wire_place_frame[G: send](mut s: WireSession[G], mut work: WireWork) -> Result[Option[Frame],
     u16] {
-    let prior = replace(mut s.seat.handshake, AwaitHello)
+    let prior = replace(mut s.seat.handshake, AwaitHello(None))
     match take prior {
         Placing(caller: take caller, entries: take entries, next: next) => {
             if next == 0u64 {
@@ -1413,7 +1413,7 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
         // A generation switch: a session bound by another generation answers 1012,
         // which its owner sends once the session's work has ended.
         WRenew(generation) => {
-            if let AwaitHello = s.seat.handshake {
+            if let AwaitHello(_) = s.seat.handshake {
                 return Ok(())
             }
             if s.seat.place_generation != generation {
@@ -1470,9 +1470,12 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
 fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take input: ServiceInput) ->
     Result[(), u16] {
     match take input {
-        WAttach(_, take me, take pub_to) => {
+        WAttach(_, take me, take pub_to, take offered) => {
             s.me = Some(take me);
-            s.publisher = Some(take pub_to)
+            s.publisher = Some(take pub_to);
+            if let AwaitHello(_) = s.seat.handshake {
+                s.seat.handshake = AwaitHello(take offered)
+            }
         },
         WClient(take frame, at) => match take frame {
             // Answered from this step with no head or Store work. Only the newest is owed. A
@@ -1485,12 +1488,17 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 }
                 work.state.writes.pong = Some(nonce)
             },
-            Hello(take token, take wanted, want, bookmark) => {
+            Hello(take wanted, want, bookmark) => {
                 if !valid_window_want(want) {
                     return Error(1008u16)
                 }
-                if let AwaitHello = s.seat.handshake {} else {
-                    return Error(1008u16)
+                let prior = replace(mut s.seat.handshake, AwaitHello(None))
+                let token = match take prior {
+                    AwaitHello(take offered) => take offered,
+                    take other => {
+                        s.seat.handshake = take other
+                        return Error(1008u16)
+                    },
                 }
                 s.seat.handshake = Binding(take wanted)
                 work.state.opening.hello_want = Some(want)

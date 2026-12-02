@@ -165,7 +165,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         /* 1. Start, commit two rows, check Welcome.target (m2), immediate stop -> immediate start -> query! */
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 0 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg, &rt, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg, &rt, &report);
         if (st != HIRSEL_OK) {
             fprintf(stderr, "start1 failed st=%d reason=%s\n", st, reason);
             return 1;
@@ -183,13 +183,13 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         peer_call(&s1, ENTRY_PUT, 1, (hirsel_bytes){ req, n }, 5000);
         print_hex("put2", peer_outcome(&s1));
 
-        assert(hirsel_embed_v2_hangup(s1.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s1.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
 
         /* Immediate restart on same store_dir: zero writer-lock wait! */
         hirsel_embed_config cfg2 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt2 = { 0 };
-        st = hirsel_embed_v2_start(&cfg2, &rt2, &report);
+        st = hirsel_embed_v3_start(&cfg2, &rt2, &report);
         if (st != HIRSEL_OK) {
             fprintf(stderr, "immediate restart failed st=%d reason=%s\n", st, reason);
             return 2;
@@ -206,8 +206,8 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         peer_call(&s2, ENTRY_GET, 1, (hirsel_bytes){ (const uint8_t *)&k999, 8 }, 5000);
         print_hex("get999", peer_outcome(&s2));
 
-        assert(hirsel_embed_v2_hangup(s2.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt2, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s2.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt2, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -222,7 +222,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
             close(pipefd[0]);
             hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
             hirsel_runtime rt = { 0 };
-            assert(hirsel_embed_v2_start(&cfg, &rt, &report) == HIRSEL_OK);
+            assert(hirsel_embed_v3_start(&cfg, &rt, &report) == HIRSEL_OK);
             pipe_peer sc = open_peer(rt);
 
             uint8_t req[64];
@@ -249,7 +249,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         /* Reopen store after SIGKILL: key 10 MUST survive, key 11 must be absent or wholly "maybe-after". */
         hirsel_embed_config cfg2 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt2 = { 0 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg2, &rt2, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg2, &rt2, &report);
         if (st != HIRSEL_OK) {
             fprintf(stderr, "reopen after SIGKILL failed st=%d reason=%s\n", st, reason);
             return 3;
@@ -260,8 +260,8 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         print_hex("crash_get10", peer_outcome(&s2));
         peer_call(&s2, ENTRY_GET, 1, (hirsel_bytes){ (const uint8_t *)&k11, 8 }, 5000);
         print_hex("crash_get11", peer_outcome(&s2));
-        assert(hirsel_embed_v2_hangup(s2.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt2, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s2.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt2, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -269,7 +269,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     if (strcmp(mode, "m2-corrupt-refused") == 0) {
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 77 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg, &rt, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg, &rt, &report);
         printf("corrupt_status=%d gen=%llu reason=%s\n", st, (unsigned long long)rt.generation, reason);
         assert(st == HIRSEL_REFUSED);
         assert(rt.generation == 0);
@@ -281,7 +281,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         /* 1. Too small n_place -> HIRSEL_REFUSED + sync ended with PlaceCapacity(Room), *out == 0 */
         hirsel_embed_config cfg_small = make_cfg(fp, store_dir, grants, dir_bases, 1024ULL, 2ULL << 20);
         hirsel_runtime rt1 = { 55 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg_small, &rt1, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg_small, &rt1, &report);
         fprintf(stderr, "small_status=%d gen=%llu reason=%s\n", st, (unsigned long long)rt1.generation, reason);
         fflush(stderr);
         assert(st == HIRSEL_REFUSED);
@@ -291,9 +291,9 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         /* 2. Subsequent start at fitting n_place succeeds cleanly! */
         hirsel_embed_config cfg_ok = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt2 = { 0 };
-        assert(hirsel_embed_v2_start(&cfg_ok, &rt2, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_start(&cfg_ok, &rt2, &report) == HIRSEL_OK);
         assert(rt2.generation > 0);
-        assert(hirsel_embed_v2_stop(rt2, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt2, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -301,7 +301,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     if (strcmp(mode, "m4-dirs-write") == 0) {
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 0 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg, &rt, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg, &rt, &report);
         if (st != HIRSEL_OK) {
             fprintf(stderr, "m4-dirs-write start failed st=%d reason=%s\n", st, reason);
             return 4;
@@ -311,8 +311,8 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         size_t n = enc_bytes(req, (const uint8_t *)"persisted-v1", 12);
         peer_call(&s, ENTRY_WRITE_DIRS, 0, (hirsel_bytes){ req, n }, 5000);
         print_hex("write_dirs", peer_outcome(&s));
-        assert(hirsel_embed_v2_hangup(s.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -320,12 +320,12 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     if (strcmp(mode, "m4-dirs-read") == 0) {
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 0 };
-        assert(hirsel_embed_v2_start(&cfg, &rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_start(&cfg, &rt, &report) == HIRSEL_OK);
         pipe_peer s = open_peer(rt);
         peer_call(&s, ENTRY_READ_DATA, 0, (hirsel_bytes){ NULL, 0 }, 5000);
         print_hex("read_data", peer_outcome(&s));
-        assert(hirsel_embed_v2_hangup(s.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -333,7 +333,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     if (strcmp(mode, "m4-refused") == 0) {
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 99 };
-        hirsel_status st = hirsel_embed_v2_start(&cfg, &rt, &report);
+        hirsel_status st = hirsel_embed_v3_start(&cfg, &rt, &report);
         printf("refused_status=%d gen=%llu reason=%s\n", st, (unsigned long long)rt.generation, reason);
         assert(st == HIRSEL_REFUSED && rt.generation == 0);
         printf("OK\n");
@@ -344,7 +344,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         /* A failed journal write poisons the open store. Restart must recover key 20. */
         hirsel_embed_config cfg1 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt1 = { 0 };
-        assert(hirsel_embed_v2_start(&cfg1, &rt1, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_start(&cfg1, &rt1, &report) == HIRSEL_OK);
         pipe_peer s1 = open_peer(rt1);
 
         uint8_t req[64];
@@ -358,13 +358,13 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         peer_call(&s1, ENTRY_PUT, 1, (hirsel_bytes){ req, n }, 5000);
         while (peer_read(&s1) == HIRSEL_OK) {}
         assert(!atomic_load(&fail_next_write_at));
-        assert(hirsel_embed_v2_stop(rt1, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt1, &report) == HIRSEL_OK);
         assert(report.len >= 8 && word32(report.ptr)==HIRSEL_END_PLACE_FAILED);
 
         /* Reopen cleanly on same store_dir: transient poison MUST NOT persist, key 20 intact! */
         hirsel_embed_config cfg2 = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt2 = { 0 };
-        hirsel_status st2 = hirsel_embed_v2_start(&cfg2, &rt2, &report);
+        hirsel_status st2 = hirsel_embed_v3_start(&cfg2, &rt2, &report);
         if (st2 != HIRSEL_OK) {
             fprintf(stderr, "restart after transient poison failed st=%d reason=%s\n", st2, reason);
             return 5;
@@ -373,8 +373,8 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         uint64_t k20 = 20;
         peer_call(&s2, ENTRY_GET, 1, (hirsel_bytes){ (const uint8_t *)&k20, 8 }, 5000);
         print_hex("poison_get20", peer_outcome(&s2));
-        assert(hirsel_embed_v2_hangup(s2.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt2, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s2.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt2, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }
@@ -382,7 +382,7 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
     if (strcmp(mode, "diff-embed") == 0) {
         hirsel_embed_config cfg = make_cfg(fp, store_dir, grants, dir_bases, 16ULL << 20, 2ULL << 20);
         hirsel_runtime rt = { 0 };
-        assert(hirsel_embed_v2_start(&cfg, &rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_start(&cfg, &rt, &report) == HIRSEL_OK);
         pipe_peer s = open_peer(rt);
 
         uint8_t req[64];
@@ -397,8 +397,8 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(
         peer_call(&s, ENTRY_GET, 1, (hirsel_bytes){ (const uint8_t *)&k999, 8 }, 5000);
         print_hex("diff_get999", peer_outcome(&s));
 
-        assert(hirsel_embed_v2_hangup(s.session) == HIRSEL_OK);
-        assert(hirsel_embed_v2_stop(rt, &report) == HIRSEL_OK);
+        assert(hirsel_embed_v3_hangup(s.session) == HIRSEL_OK);
+        assert(hirsel_embed_v3_stop(rt, &report) == HIRSEL_OK);
         printf("OK\n");
         return 0;
     }

@@ -23,10 +23,14 @@ write halves. A plain TCP client passes `net.split` of its socket. A `wss://`
 client ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)) passes
 the halves that `tls.connect` returns. `client` runs
 [`websocket.open`](websocket.md#client) for `GET` of its `target` (a Place's
-`/hirsel`, or `/place/<key>/hirsel` through a Front) offering hirsel.10 and
+`/hirsel`, or `/place/<key>/hirsel` through a Front) offering hirsel.11 and
 the revision-neutral hirsel, with sixteen bytes from host.random for its challenge,
 and requires the server to select one of them. A server on another wire revision
-selects hirsel and closes 4405, which the session's first read reports. A 4xx or 5xx answer is `Http(status)`, a head over
+selects hirsel and closes 4405, which the session's first read reports. Its `bearer` is a
+token the program holds, sent as the
+request's `Authorization: Bearer`. `client_sealed` takes a `Secret` instead and has
+`tls.send_secret` place it, which is `Network(Denied)` before any byte on halves that
+are not TLS under a name the secret covers. A 4xx or 5xx answer is `Http(status)`, a head over
 `http1.HEAD_MAX` is `Http(431)`, and any other refused opening is `Http(400)`.
 It keeps response read-ahead the same way. It returns `Connected` and a client encoder.
 
@@ -132,7 +136,9 @@ fragment activity against real sockets.
 
 The in-process Dialer carries WebSocket bytes on two bounded connections
 (RUNNER-SPEC §14.11). `local_client` sends a Dial with a receive client and an
-answer client. It returns Connected on 101, Http(code) on refusal, or Eof if
+answer client. The Dial carries the session's `credential`, the value an upgrade's
+`Authorization` would hold: at most `DIAL_CREDENTIAL_MAX` bytes of a valid field value,
+and `local_upgrade` returns it in `Upgraded.credential` as a network upgrade does. It returns Connected on 101, Http(code) on refusal, or Eof if
 the inbox closes before an answer. Each put sends at most RECEIVE_LOAN_BYTES.
 The receiver applies the configured maximum to the complete WebSocket frame.
 

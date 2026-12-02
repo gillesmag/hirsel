@@ -174,7 +174,6 @@ pub struct ClientState {
     attempt: Option<u64>,
     next_operation: u64,
     in_flight: Vec<(u64, Owed)>,
-    credential: Option<Vec<u8>>,
     caller: Option<Caller>,
     sample: u64,
     clock_sample: Option<u64>,
@@ -221,7 +220,6 @@ impl ClientState {
             attempt: None,
             next_operation: 1,
             in_flight: Vec::new(),
-            credential: None,
             caller: None,
             sample: 0,
             clock_sample: None,
@@ -726,8 +724,8 @@ impl ClientState {
             return Ok(());
         };
         match (self.in_flight.swap_remove(at).1, completion) {
-            (Owed::Credential, Completion::Credential(value)) => {
-                self.credential = value;
+            // The transport driver sends the credential with the upgrade it opens next.
+            (Owed::Credential, Completion::Credential(_)) => {
                 self.attempt = Some(self.effect(DriverRequest::Connect, effects));
             }
             (Owed::Connect, Completion::Done) => {
@@ -742,10 +740,7 @@ impl ClientState {
                 };
                 self.window = Some(want.clone());
                 let wants = self.place.entries.iter().map(|e| e.want.clone()).collect();
-                self.send(
-                    Frame::Hello(self.credential.clone(), wants, want, self.bookmark.clone()),
-                    effects,
-                );
+                self.send(Frame::Hello(wants, want, self.bookmark.clone()), effects);
             }
             (Owed::Send | Owed::Hangup, Completion::Done) => {}
             (Owed::Clock, Completion::Time(ms)) => {

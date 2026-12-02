@@ -76,7 +76,7 @@ public final class EmbeddedPlace: Sendable {
                                     n_place: nPlace, client_bytes: settings.client_bytes,
                                     start_timeout_ms: settings.start_timeout_ms, grants: grants, dir_bases: bases,
                                     store_dir: store, exec_helper: hirsel_bytes())
-                                return hirsel_embed_v2_start(&config, &handle, &reason)
+                                return hirsel_embed_v3_start(&config, &handle, &reason)
                             }
                         }
                     }
@@ -92,8 +92,8 @@ public final class EmbeddedPlace: Sendable {
     }
 
     public func session(credential: @escaping @Sendable () async throws -> Data? = { nil }) -> RemoteSession {
-        RemoteSession(place: configuration, credential: credential) { [self] opened, failed in
-            try LocalTransport(handle, opened: opened, failed: failed)
+        RemoteSession(place: configuration, credential: credential) { [self] token, opened, failed in
+            try LocalTransport(handle, token: token, opened: opened, failed: failed)
         }
     }
 
@@ -103,7 +103,7 @@ public final class EmbeddedPlace: Sendable {
             var used = 0
             let status = data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
                 var end = hirsel_buffer(ptr: bytes.bindMemory(to: UInt8.self).baseAddress, cap: bytes.count, len: 0)
-                let status = hirsel_embed_v2_stop(handle, &end)
+                let status = hirsel_embed_v3_stop(handle, &end)
                 used = end.len
                 return status
             }

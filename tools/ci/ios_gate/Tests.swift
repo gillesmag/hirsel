@@ -69,7 +69,7 @@ final class RuntimeTests: XCTestCase {
         let resource = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "projection", withExtension: "json"))
         let shipped = try Data(contentsOf: resource)
         XCTAssertEqual(Data(SHA256.hash(data: shipped)), manifest_fp)
-        let bytes = hirsel_embed_v2_manifest()
+        let bytes = hirsel_embed_v3_manifest()
         let rawManifest = try XCTUnwrap(bytes.ptr)
         var linkedFingerprint = [UInt8](repeating: 0, count: 32)
         XCTAssertEqual(hirsel_embed_harness_manifest_fp(rawManifest, bytes.len, &linkedFingerprint), 0)
@@ -147,11 +147,11 @@ final class RuntimeTests: XCTestCase {
     func testStopThenStart() async throws {
         let old = try await withRuntime { runtime in
             var handle = hirsel_session(), maximum: UInt64 = 0
-            XCTAssertEqual(hirsel_embed_v2_dial(runtime.handle, &maximum, &handle), HIRSEL_OK)
+            XCTAssertEqual(hirsel_embed_v3_dial(runtime.handle, hirsel_bytes(), &maximum, &handle), HIRSEL_OK)
             return handle
         }
         try await withRuntime { runtime in
-            XCTAssertEqual(hirsel_embed_v2_send(old, hirsel_bytes()), HIRSEL_STOPPED)
+            XCTAssertEqual(hirsel_embed_v3_send(old, hirsel_bytes()), HIRSEL_STOPPED)
             let fresh = try await open(runtime)
             let result = try await call(fresh, Place.main.answer, 1)
             XCTAssertEqual(result, 8)

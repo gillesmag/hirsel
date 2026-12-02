@@ -96,7 +96,7 @@ of one program are different executables, so their digests differ
 `Welcome.executable` carries this digest, including an empty digest for
 unavailable identity. Generated bindings record digest, target and `n_place`.
 `Welcome` carries `(caller, epoch, grant, frame_max, budget, executable, target, n_place, now_ms, retention_ms)`
-under tag 4 of `hirsel.10`. Target and allowance are independent of the executable digest.
+under tag 4 of `hirsel.11`. Target and allowance are independent of the executable digest.
 When either identity is unavailable the diagnostic is "identity unknown", with
 no mismatch report. A differing available digest, target or `n_place` produces
 a developer diagnostic only. Compatibility is decided by entry identity and
@@ -3377,7 +3377,8 @@ reader while one is registered, and otherwise to the holder; a key whose holder 
 and that has no reader answers as stopped. A reader registers once its first catch-up has
 returned, withdraws while its follower restarts, and is never started by a request: a
 request for a cold Place wakes or reaches the holder. The reader's session task sends `OpenWriteLeg` on its launcher Front
-stream to reach the holder under its own registered key. For an exchange opened on a registered
+stream to reach the holder under its own registered key. The reader sends the client's clear
+Authorization value on that stream before the holder's dial. For an exchange opened on a registered
 group's own launcher stream, the Front sets `caller = Some(PlaceCaller(key, role,
 registration))` from its live table.
 Opens on unauthenticated peer links and all listener opens carry `None`. Dialing the
