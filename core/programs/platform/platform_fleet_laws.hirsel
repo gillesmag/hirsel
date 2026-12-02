@@ -660,7 +660,7 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     list.append(mut frame, sig)
     let _ = link_asked(mut h, 30u64, frame, now)
     let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
+        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
         activation: 1u64, args: list.new(), record: None)
     let _ = must(add_group(mut h, group), "register")
     let ask: operator.Ask = AssignAsk("a", 1u64, 7u64, 1u64, 1u64, signed_a_7_1_1())
@@ -725,7 +725,7 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     must(enroll(mut h, 7u64, join_seed()), "enroll")
     let public = must(catalog_public_key(h), "attestation")
     let group = NewGroup(name: "a", tenant: "t", workdir: "a", author: Trusted,
-        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
+        listen: "127.0.0.1:0", fronts: [], store: string.new(), memory: None, assembly: image(),
         activation: 1u64, args: list.new(), record: None)
     let _ = must(add_group(mut h, group), "register")
     let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
