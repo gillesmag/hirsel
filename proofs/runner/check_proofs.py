@@ -54,7 +54,7 @@ CREDIT = {"Caller": "<- TwoCallers", "Queue": "<- Items", "Stalled": "{}", "Rogu
 BOUNDS = {"gate": {"NStreams": "2", "MaxPos": "2", "MaxSend": "6", "MaxCrash": "1"},
           "credit": CREDIT, "credit-live": {**CREDIT, "Queue": "<- OneItem"},
           "credit-adverse": {**CREDIT, "Stalled": "{1}", "Rogue": "{2}"}}
-INVARIANTS = {"RunnerGate": ["NoByteBeforeDurable", "CommitlessAfterSeen", "ReleaseInCommitOrder",
+INVARIANTS = {"RunnerGate": ["NoByteBeforeDurable", "FrontWatermarkGate", "CommitlessAfterSeen", "ReleaseInCommitOrder",
                              "AtMostOnceEffect", "DuplicateEqualsStored"],
               "RunnerCredit": ["Accounting", "Bounds", "NoBypass", "ShareRestored", "Settled"]}
 PROPERTIES = {"RunnerGate": [], "RunnerCredit": ["OldestServed"]}

@@ -22,7 +22,7 @@
  *               [s, p, v] in order;
  *   crash       Crash;
  *   reopen      Reopen with `kept` recovered records.
- * WriteDone and Cap are the writer's and the journal's own steps, which the
+ * FrontObserve, WriteDone and Cap are steps outside the head, which the
  * head does not observe. They run between rows, and the next write_done,
  * release or reopen row pins them. A reply is a version: `tok[r]` is the
  * version execution r returned, 0 for a refusal.
@@ -109,7 +109,7 @@ MatchReopen ==
     /\ Len(disk) = Obs.kept
 
 Silent ==
-    /\ WriteDone \/ \E k \in 1..Len(mem) : Cap(k)
+    /\ FrontObserve \/ WriteDone \/ \E k \in 1..Len(mem) : Cap(k)
     /\ UNCHANGED <<tok, l>>
 
 TraceNext ==

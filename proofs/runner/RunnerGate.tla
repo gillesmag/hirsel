@@ -45,6 +45,7 @@ VARIABLES
     flight,   \* the write in flight ends at this record (0: the writer is idle)
     acks,     \* acknowledgements the writer sent that the head has not taken, oldest first
     acked,    \* the cumulative acknowledgement the head has taken
+    front,    \* the cumulative watermark received by this generation's Front
     closed,   \* the open group holds the rows decided after record `closed`
     open,     \* the open group's outcome rows, in decision order
     held,     \* closed groups not yet released, oldest first: [from, upto, rows]
@@ -55,7 +56,7 @@ VARIABLES
     nextr,    \* the next execution's reply
     crashes
 
-vars == <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, cur, inbox, sends,
+vars == <<up, mem, disk, sealed, flight, acks, acked, front, closed, open, held, out, cur, inbox, sends,
           nextr, crashes>>
 
 Max(a, b) == IF a >= b THEN a ELSE b
@@ -71,8 +72,9 @@ Stored(m, s, p) == LET k == CHOOSE k \in Of(m, s) : m[k].p = p IN m[k].r
 \* for a commit's reply (c), `seen` for a commitless answer. `safe` is set as
 \* the row leaves: the device held `dep` at that moment.
 Row(s, p, r, dep, c) ==
-    [s |-> s, p |-> p, r |-> r, dep |-> dep, c |-> c, ep |-> crashes, safe |-> FALSE]
-Leave(rows) == [i \in DOMAIN rows |-> [rows[i] EXCEPT !.safe = rows[i].dep <= Len(disk)]]
+    [s |-> s, p |-> p, r |-> r, dep |-> dep, c |-> c, ep |-> crashes, safe |-> FALSE, covered |-> FALSE]
+Leave(rows) == [i \in DOMAIN rows |-> [rows[i] EXCEPT !.safe = rows[i].dep <= Len(disk),
+                                        !.covered = rows[i].dep <= front]]
 
 \* The worker of a stream: the position whose commit row is not yet released.
 Workers(rows, s) == {i \in DOMAIN rows : rows[i].s = s /\ rows[i].c}
@@ -91,7 +93,7 @@ After(rows, s) ==
 
 Init ==
     /\ up = TRUE /\ mem = <<>> /\ disk = <<>>
-    /\ sealed = 0 /\ flight = 0 /\ acks = <<>> /\ acked = 0 /\ closed = 0
+    /\ sealed = 0 /\ flight = 0 /\ acks = <<>> /\ acked = 0 /\ front = 0 /\ closed = 0
     /\ open = <<>> /\ held = <<>> /\ out = <<>>
     /\ cur = [s \in Streams |-> 1]
     /\ inbox = [s \in Streams |-> [p \in Positions |-> 0]]
@@ -103,14 +105,14 @@ Resend(s) ==
     /\ up /\ sends < MaxSend /\ inbox[s][cur[s]] < 2
     /\ inbox' = [inbox EXCEPT ![s][cur[s]] = @ + 1]
     /\ sends' = sends + 1
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, cur, nextr,
+    /\ UNCHANGED <<front, up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, cur, nextr,
                    crashes>>
 
 Advance(s) ==
     /\ cur[s] < MaxPos
     /\ \E i \in DOMAIN out : out[i].s = s /\ out[i].p = cur[s] /\ out[i].r # 0
     /\ cur' = [cur EXCEPT ![s] = @ + 1]
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, inbox, sends,
+    /\ UNCHANGED <<front, up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, inbox, sends,
                    nextr, crashes>>
 
 Take(s, p) == inbox' = [inbox EXCEPT ![s][p] = @ - 1]
@@ -139,7 +141,7 @@ Commitless(s, p) ==
     /\ Busy(s) = 0 /\ p <= Latest(mem, s)
     /\ LET r == IF p = Latest(mem, s) THEN Stored(mem, s, p) ELSE 0
            row == Row(s, p, r, Len(mem), FALSE)
-       IN IF Mutant = "commitless_at_once" \/ (open = <<>> /\ held = <<>>)
+       IN IF Mutant = "commitless_at_once" \/ (open = <<>> /\ held = <<>> /\ front >= Len(mem))
           THEN out' = out \o Leave(<<row>>) /\ UNCHANGED open
           ELSE open' = Append(open, row) /\ UNCHANGED out
     /\ UNCHANGED <<mem, held, nextr>>
@@ -148,7 +150,7 @@ Execute(s, p) ==
     /\ up /\ inbox[s][p] > 0
     /\ Take(s, p)
     /\ Fresh(s, p) \/ Join(s, p) \/ Commitless(s, p)
-    /\ UNCHANGED <<up, disk, sealed, flight, acks, acked, closed, cur, sends, crashes>>
+    /\ UNCHANGED <<front, up, disk, sealed, flight, acks, acked, closed, cur, sends, crashes>>
 
 \* The open group closes with the rows decided since the last close.
 CloseOpen ==
@@ -165,20 +167,20 @@ Seal ==
     /\ up /\ flight = 0 /\ sealed < Len(mem)
     /\ flight' = Len(mem) /\ sealed' = Len(mem)
     /\ CloseOpen
-    /\ UNCHANGED <<up, mem, disk, acks, acked, cur, inbox, sends, nextr, crashes>>
+    /\ UNCHANGED <<front, up, mem, disk, acks, acked, cur, inbox, sends, nextr, crashes>>
 
 \* The byte cap: an idle writer takes a proper prefix and the group stays open.
 Cap(k) ==
     /\ up /\ flight = 0 /\ sealed < k /\ k < Len(mem)
     /\ flight' = k /\ sealed' = k
-    /\ UNCHANGED <<up, mem, disk, acks, acked, closed, open, held, out, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<front, up, mem, disk, acks, acked, closed, open, held, out, cur, inbox, sends, nextr,
                    crashes>>
 
 \* The group closes while a write is in flight, or with commitless rows alone.
 Close ==
     /\ up /\ open # <<>> /\ (flight # 0 \/ sealed = Len(mem))
     /\ CloseOpen
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, cur, inbox, sends, nextr, crashes>>
+    /\ UNCHANGED <<front, up, mem, disk, sealed, flight, acks, acked, cur, inbox, sends, nextr, crashes>>
 
 \* The write completes: its records are on the device, the writer is idle
 \* again and its cumulative acknowledgement is on the way to the head.
@@ -186,25 +188,33 @@ WriteDone ==
     /\ up /\ flight # 0
     /\ disk' = SubSeq(mem, 1, flight)
     /\ acks' = Append(acks, flight) /\ flight' = 0
-    /\ UNCHANGED <<up, mem, sealed, acked, closed, open, held, out, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<front, up, mem, sealed, acked, closed, open, held, out, cur, inbox, sends, nextr,
                    crashes>>
 
 \* The head takes the acknowledgements that have arrived, up to any one of them.
 Ack ==
     /\ up /\ \E i \in 1..Len(acks) : acked' = acks[i] /\ acks' = SubSeq(acks, i + 1, Len(acks))
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, closed, open, held, out, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<front, up, mem, disk, sealed, flight, closed, open, held, out, cur, inbox, sends, nextr,
                    crashes>>
 
-\* H3, V4: the oldest held group is released once the acknowledgement covers
+\* The Front may receive the cumulative watermark after the head takes an
+\* acknowledgement. A reopened route initializes it from the recovered prefix.
+FrontObserve ==
+    /\ up /\ front < acked
+    /\ front' = acked
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out,
+                   cur, inbox, sends, nextr, crashes>>
+
+\* H3, V4: the oldest held group is released once the Front watermark covers
 \* its newest commit.
 Covered(g) ==
-    IF Mutant = "ack_covers_group" THEN acked >= Min(g.from, g.upto) ELSE acked >= g.upto
+    IF Mutant = "ack_covers_group" THEN front >= Min(g.from, g.upto) ELSE front >= g.upto
 
 Release ==
     /\ up /\ held # <<>> /\ Covered(Head(held))
     /\ out' = out \o Leave(Head(held).rows)
     /\ held' = Tail(held)
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<front, up, mem, disk, sealed, flight, acks, acked, closed, open, cur, inbox, sends, nextr,
                    crashes>>
 
 \* The process ends. The device keeps what it held and any prefix of the write
@@ -213,7 +223,7 @@ Crash ==
     /\ up /\ crashes < MaxCrash
     /\ \E k \in Len(disk)..Max(Len(disk), flight) : disk' = SubSeq(mem, 1, k)
     /\ up' = FALSE /\ crashes' = crashes + 1
-    /\ mem' = <<>> /\ sealed' = 0 /\ flight' = 0 /\ acks' = <<>> /\ acked' = 0 /\ closed' = 0
+    /\ mem' = <<>> /\ sealed' = 0 /\ flight' = 0 /\ acks' = <<>> /\ acked' = 0 /\ front' = 0 /\ closed' = 0
     /\ open' = <<>> /\ held' = <<>>
     /\ inbox' = [s \in Streams |-> [p \in Positions |-> 0]]
     /\ UNCHANGED <<out, cur, sends, nextr>>
@@ -222,19 +232,22 @@ Crash ==
 Reopen ==
     /\ ~up
     /\ up' = TRUE /\ mem' = disk
-    /\ sealed' = Len(disk) /\ acked' = Len(disk) /\ closed' = Len(disk)
+    /\ sealed' = Len(disk) /\ acked' = Len(disk) /\ front' = Len(disk) /\ closed' = Len(disk)
     /\ UNCHANGED <<disk, flight, acks, open, held, out, cur, inbox, sends, nextr, crashes>>
 
 Next ==
     \/ \E s \in Streams : Resend(s) \/ Advance(s)
     \/ \E s \in Streams, p \in Positions : Execute(s, p)
-    \/ Seal \/ Close \/ WriteDone \/ Ack \/ Release \/ Crash \/ Reopen
+    \/ Seal \/ Close \/ WriteDone \/ Ack \/ FrontObserve \/ Release \/ Crash \/ Reopen
     \/ \E k \in 1..(NStreams * MaxPos) : Cap(k)
 
 Spec == Init /\ [][Next]_vars
 
 ----------------------------------------------------------------------------
 \* G1: no reply to a commit leaves before the device holds that commit.
+FrontWatermarkGate == front <= acked /\ acked <= Len(disk)
+                      /\ \A i \in DOMAIN out : out[i].covered
+
 NoByteBeforeDurable == \A i \in DOMAIN out : out[i].c => out[i].safe
 
 \* V3: no commitless answer leaves before the device holds its `seen`.

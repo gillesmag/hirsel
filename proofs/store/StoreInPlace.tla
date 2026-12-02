@@ -60,7 +60,7 @@ NoKids == [i \in Slots |-> 0]
 Free == [stamp |-> 0, leaf |-> TRUE, val |-> 0, kids |-> NoKids]
 Leaf(s, v) == [stamp |-> s, leaf |-> TRUE, val |-> v, kids |-> NoKids]
 Root(s, k) == [stamp |-> s, leaf |-> FALSE, val |-> 0, kids |-> k]
-NoCut == [root |-> 0, at |-> 0]
+NoCut == [root |-> 0, at |-> 0, stamp |-> 0]
 NoBind == [page |-> 0, stamp |-> 0]
 
 Min(S) == CHOOSE n \in S : \A m \in S : n <= m
@@ -195,7 +195,7 @@ DropSnapshot(s) ==
 \* writer continues.
 CutBegin ==
     /\ up /\ cut.root = 0 /\ Applied > cutAt
-    /\ cut' = [root |-> head, at |-> Applied]
+    /\ cut' = [root |-> head, at |-> Applied, stamp |-> pages[head].stamp]
     /\ UNCHANGED <<pages, head, snaps, bind, pend, owed, due, up, next, recs, cutRoot, cutAt, log,
                    low, crashes>>
 
@@ -276,6 +276,11 @@ StampFunctional ==
     LET live == Reach(pages, Roots(head, snaps, cut))
     IN /\ \A p, q \in live : pages[p].stamp = pages[q].stamp => Deep(p) = Deep(q)
        /\ \A p \in live : pages[p].stamp \in DOMAIN recs => Deep(p) = DeepRec(pages[p].stamp)
+
+\* U1: the background writer keeps the restamped root and reads exactly the
+\* contents at the captured watermark, even while the head applies more edits.
+CutSnapshotStable ==
+    cut.root = 0 \/ (pages[cut.root].stamp = cut.stamp /\ Deep(cut.root).vals = State(cut.at))
 
 \* The installed cut and the retained journal recover every journaled operation.
 CutComplete == low <= cutAt /\ Durable = State(Len(log))

@@ -120,7 +120,7 @@ INVARIANTS = {
     "StoreCatchUp": ["NoFalseCorrupt", "InstallExact", "BackfillNoneEmpty", "HolderNoCorrupt",
                      "RecoveredPrefix", "SupersedePremise"],
     "StoreJanitor": ["HeadBatchesKept"],
-    "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete"],
+    "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable"],
     "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
 }
 # Action properties a baseline also checks.
