@@ -20,16 +20,16 @@ fn front_dismiss(mut group: FrontGroup, session: u64, mut row: FrontRow, take ca
         return Some(false)
     }
     let queued = match map.get(group.connections, row.connection) {
-        Some(client) => match send_write_order(client.writes, CloseFrame(front_close_frame(sent),
-            last)) {
+        Some(client) => match send_write_order(client.writes,
+            CloseFrame(front_close_frame(sent), last)) {
             Ok(()) => true,
             Error(_) => false,
         },
         None => false,
     }
     if queued && !last {
-        deque.push_back(mut group.closing, (std.clock.deadline_after_ms(host.mono_ns(group.clock),
-            row.close_ms), session))
+        deque.push_back(mut group.closing,
+            (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session))
     }
     Some(queued)
 }
@@ -63,8 +63,8 @@ fn front_echoing(mut group: FrontGroup, session: u64, mut row: FrontRow, code: u
     if !front_send(mut group, out, Closed(session, PeerClose(code))) {
         return None
     }
-    deque.push_back(mut group.closing, (std.clock.deadline_after_ms(host.mono_ns(group.clock),
-        row.close_ms), session))
+    deque.push_back(mut group.closing,
+        (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session))
     Some(true)
 }
 
@@ -130,8 +130,8 @@ fn front_forfeit(mut row: FrontRow, window: Bytes) -> bool noalloc {
     if list.len(window) != 44u64 {
         return false
     }
-    let spent = CreditAmount(calls: list.word_le(window, 28u64), byte_count: list.word_le(window,
-        36u64))
+    let spent = CreditAmount(calls: list.word_le(window, 28u64),
+        byte_count: list.word_le(window, 36u64))
     if !credit_within(row.spent, spent) || !credit_within(spent, row.granted) {
         return false
     }
@@ -173,8 +173,8 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
             CreditAmount(calls: int.saturating_sub(row.granted.calls, row.spent.calls),
                 byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count))
         } else {
-            CreditAmount(calls: int.widen(CALLS_MAX), byte_count: int.saturating_sub(fixed,
-                CALL_FRAME_HEADER_BYTES))
+            CreditAmount(calls: int.widen(CALLS_MAX),
+                byte_count: int.saturating_sub(fixed, CALL_FRAME_HEADER_BYTES))
         }
         let held = row.scratch
         let spare = group.scratch_left
@@ -206,8 +206,8 @@ fn front_row_decode(mut group: FrontGroup, session: u64, mut row: FrontRow, data
             Ended => break,
             Text(_) => 1003u16,
             Reject(code) => code,
-            Closed(control) => return front_echoing(mut group, session, mut row, front_close_code(
-                control), out),
+            Closed(control) => return front_echoing(mut group, session, mut row,
+                front_close_code(control), out),
             Ping(control) => {
                 let mut payload: Bytes = list.with_capacity(control.len)
                 std.websocket.control(control, mut payload)
@@ -333,7 +333,7 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
 
 // Take every piece the shared receive has. The note is not sent again until a
 // take finds nothing, so a round that stops early asks itself to continue.
-fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits {
+fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bool waits {
     loop {
         match host.shared_writable(mut group.shared) {
             Ok((key, committed)) if h2_is_shared_key(key) => {
@@ -357,8 +357,8 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
         } else {
             host.shared_writable(mut group.shared)
         }
-        if let Ok((session, _)) = local {
-            if !front_local_ready(mut group, session, out) {
+        if let (Ok((session, _)), Some(place)) = (local, view out) {
+            if !front_local_ready(mut group, session, place) {
                 return false
             }
         }
@@ -370,8 +370,11 @@ fn front_shared_ready(mut group: FrontGroup, out: Sender[FrontIn]) -> bool waits
                 h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
                 true
             },
-            Ok((session, 0u64)) => front_row_end(mut group, session, out),
-            Ok((session, _)) => front_row_bytes(mut group, session, piece, out),
+            Ok((session, n)) => match out {
+                Some(place) if n == 0u64 => front_row_end(mut group, session, place),
+                Some(place) => front_row_bytes(mut group, session, piece, place),
+                None => false,
+            },
             Error(_) => {
                 group.piece = take piece
                 if let Ok(_) = local {
@@ -463,11 +466,11 @@ fn front_framed(mut group: FrontGroup, session: u64, maximum: u64, close_ms: u64
     if let Some(_) = map.get(group.rows, session) {
         return false
     }
-    map.insert(mut group.rows, session, FrontRow(connection: id, decoder: std.websocket.decoder(
-        Server, maximum), maximum, close_ms, granted: NO_CREDIT, spent: NO_CREDIT, credit: 0u64,
-        backlog: deque.new(), uncovered: 0u64, scratch: false, shared: false, assembling: false,
-        serial: 0u64, state: Live, told: false, cause: None, probe: None, stated: false,
-        hello: false))
+    map.insert(mut group.rows, session, FrontRow(connection: id,
+        decoder: std.websocket.decoder(Server, maximum), maximum, close_ms, granted: NO_CREDIT,
+        spent: NO_CREDIT, credit: 0u64, backlog: deque.new(), uncovered: 0u64, scratch: false,
+        shared: false, assembling: false, serial: 0u64, state: Live, told: false, cause: None,
+        probe: None, stated: false, hello: false))
     front_read_order(mut group, session, FrameClient, out)
 }
 
@@ -482,8 +485,8 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
         return none(front_connection_of(group, session))
     }
     let mut row = take held
-    row.granted = CreditAmount(calls: order.max(row.granted.calls, calls), byte_count: order.max(
-        row.granted.byte_count, byte_count))
+    row.granted = CreditAmount(calls: order.max(row.granted.calls, calls),
+        byte_count: order.max(row.granted.byte_count, byte_count))
     let first = !row.stated
     row.stated = true
     let id = row.connection
@@ -495,9 +498,9 @@ fn front_bound(mut group: FrontGroup, session: u64, calls: u64, byte_count: u64,
                 deque.push_back(mut row.backlog, (kind, take payload))
                 continue
             }
-            let remaining = CreditAmount(calls: int.saturating_sub(row.granted.calls,
-                row.spent.calls), byte_count: int.saturating_sub(row.granted.byte_count,
-                row.spent.byte_count))
+            let remaining = CreditAmount(
+                calls: int.saturating_sub(row.granted.calls, row.spent.calls),
+                byte_count: int.saturating_sub(row.granted.byte_count, row.spent.byte_count))
             match wire_call_cost(payload, remaining) {
                 Ok(cost) => {
                     row.spent = CreditAmount(calls: row.spent.calls + cost.calls,

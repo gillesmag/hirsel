@@ -461,6 +461,7 @@ type H2Stream {
     // Prefix stripped for `/place/<key>/...` routes; saved while StreamResolving.
     place_prefix: u64,
     opening: Option[FrontHead],
+    resolver: Option[Task[()]],
     // HTTP/1.1 response parser from Place; boxed head/cursor freed as soon as resp_head_done.
     resp_head_done: bool,
     resp_headers_sent: bool,
@@ -514,7 +515,7 @@ type H2FrontPool {
     next_deadline: u64,
 }
 
-const H2_STOP_PING_BYTES: Inline[u8, 8] =[0x68u8, 0x32u8, 0x73u8, 0x74u8, 0x6fu8, 0x70u8, 0x00u8,
+const H2_STOP_PING_BYTES: Inline[u8, 8] = [0x68u8, 0x32u8, 0x73u8, 0x74u8, 0x6fu8, 0x70u8, 0x00u8,
     0x01u8]
 
 fn h2_front_pool_new(sockets_max: u64) -> Result[H2FrontPool, NetError] {
@@ -690,7 +691,7 @@ fn h2_new_stream(take policy: Option[EdgeRequestPolicy], id: u32, state: H2Strea
     let empty_head = std.http1.head()
     H2Stream(policy: take policy, received: 0u64, id, state, is_head, chunked_req, req_ended,
         req_head: take req_head, req_body: list.new(), req_unconsumed: 0u64, leg_id, session: None,
-        read_credit: 0u64, port: take port, place_prefix, opening: take opening,
+        read_credit: 0u64, port: take port, place_prefix, opening: take opening, resolver: None,
         resp_head_done: false, resp_headers_sent: false, resp_buf: list.new(), resp_head: None,
         resp_decoder: std.http.decoder(Empty, empty_head, 0u64, std.http1.HEAD_MAX),
         resp_body_done: false, gzip_wanted, gzip: None, send_buf: list.new(), body_queued: 0u64,
@@ -737,8 +738,8 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
         None => h2.absprio.default(),
     }
     if h2.engine.stream_priority(conn.c, pool, stream_id) == from_header {
-        h2.engine.set_priority(mut conn.c, mut pool, stream_id, front_route_priority(method, path,
-            accept_events, priority_header))
+        h2.engine.set_priority(mut conn.c, mut pool, stream_id,
+            front_route_priority(method, path, accept_events, priority_header))
     }
     let is_head = method == b"HEAD"
     let chunked_req = !end_stream && !has_content_length
@@ -765,8 +766,8 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
                 true)
             map.insert(mut conn.streams, stream_id, take dummy)
             list.push(mut conn.stream_order, stream_id)
-            h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 404u16, Some(
-                b"application/json"), b"{\"refused\":\"place_unknown\"}", None)
+            h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 404u16,
+                Some(b"application/json"), b"{\"refused\":\"place_unknown\"}", None)
         },
         OwnTarget => {
             let leg_id: LegId = (0u64, conn.connection_id, serial)
@@ -791,25 +792,31 @@ fn h2_open_stream(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool,
                 let at = list.len(method) + 1u64
                 let mut rewritten: Bytes = list.with_capacity(list.len(stripped_head) - prefix)
                 list.append(mut rewritten, list.slice(stripped_head, 0u64, at))
-                list.append(mut rewritten, list.slice(stripped_head, at + prefix, list.len(
-                    stripped_head)))
+                list.append(mut rewritten,
+                    list.slice(stripped_head, at + prefix, list.len(stripped_head)))
                 stripped_head = take rewritten
             }
             let opening = FrontHead(peer: host_front_peer(source_peer), method: take method,
                 uri: take stripped_uri, route_key: None, accepted, trace, caller: None)
             let leg_id: LegId = (0u64, conn.connection_id, serial)
-            let s = h2_new_stream(take policy, stream_id, StreamResolving, is_head, chunked_req,
+            let mut s = h2_new_stream(take policy, stream_id, StreamResolving, is_head, chunked_req,
                 end_stream, take stripped_head, leg_id, None, prefix, Some(take opening), gzip,
                 false)
-            map.insert(mut conn.streams, stream_id, take s)
-            list.push(mut conn.stream_order, stream_id)
             let job = H2ResolveJob(conn_id: conn.connection_id, stream_id, key: take key,
                 routing: share_front_routing(routing), clock, timeout_ms: 5000u64,
                 owner: channel.sender(group_events))
-            if let Error(_) = task.try_spawn(tasks, bytes 65536u64, take job,
-                h2_resolve_place_task) {
-                h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 503u16, None, b"",
-                    Some(b"1"))
+            match task.try_spawn(tasks, bytes 65536u64, take job, h2_resolve_place_task) {
+                Ok(take resolver) => {
+                    s.resolver = Some(take resolver)
+                    map.insert(mut conn.streams, stream_id, take s)
+                    list.push(mut conn.stream_order, stream_id)
+                },
+                Error(_) => {
+                    map.insert(mut conn.streams, stream_id, take s)
+                    list.push(mut conn.stream_order, stream_id)
+                    h2_send_direct_reply(mut conn, mut pool, mut scratch, stream_id, 503u16, None,
+                        b"", Some(b"1"))
+                },
             }
         },
     }
@@ -850,8 +857,8 @@ fn h2_on_wire_reset(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, group
     if was_active {
         if let Some(take port) = take target_port {
             map.insert(mut conn.streams, stream_id, take s)
-            if let Error(_) = channel.try_send(port, H2LegAbort(leg_id, conn.connection_id,
-                stream_id, channel.sender(group_events))) {
+            if let Error(_) = channel.try_send(port,
+                H2LegAbort(leg_id, conn.connection_id, stream_id, channel.sender(group_events))) {
                 h2_retire_stream(mut conn, mut pool, stream_id)
             }
             return
@@ -1001,8 +1008,8 @@ fn h2_consume_place_response(mut conn: H2FrontConn, mut pool: h2.engine.StreamPo
         let parsed = std.http1.resume(s.resp_buf, mut resp_head, mut resp_cursor)
         match parsed {
             Partial => {
-                s.resp_head = Some(box.new(H2RespHead(head: take resp_head,
-                    cursor: take resp_cursor)))
+                s.resp_head = Some(
+                    box.new(H2RespHead(head: take resp_head, cursor: take resp_cursor)))
                 return true
             },
             Bad => return false,
@@ -1152,8 +1159,8 @@ fn h2_transfer_stream_receipts(mut conn: H2FrontConn, mut s: H2Stream) {
         }
         if let Some(take r) = deque.pop_front(mut s.receipts) {
             let H2StreamReceipt(body_end: _, session, count, port: take port) = take r
-            deque.push_back(mut conn.receipts, H2WriteReceipt(out_end, session, count,
-                port: take port))
+            deque.push_back(mut conn.receipts,
+                H2WriteReceipt(out_end, session, count, port: take port))
         }
     }
 }
@@ -1534,8 +1541,8 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) waits {
                                 s.port = Some(channel.sender(port))
                                 map.insert(mut conn.streams, sid, take s)
                                 let leg = H2RouteLeg(id: leg_id, conn: conn.connection_id,
-                                    stream: sid, opening: take opening, owner: channel.sender(
-                                    events))
+                                    stream: sid, opening: take opening,
+                                    owner: channel.sender(events))
                                 if let Error(_) = channel.try_send(port, H2LegOpen(take leg)) {
                                     h2_send_direct_reply(mut conn, mut group.h2.pool,
                                         mut group.h2.scratch, sid, 503u16, None, b"", Some(b"1"))
@@ -1617,8 +1624,8 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) waits {
                                 s.body_queued += added
                                 if let Some(port) = view s.port {
                                     if added == 0u64 {
-                                        let out_end = int.saturating_add(conn.out_written, list.len(
-                                            conn.out))
+                                        let out_end = int.saturating_add(conn.out_written,
+                                            list.len(conn.out))
                                         deque.push_back(mut conn.receipts, H2WriteReceipt(out_end,
                                             session, count, port: channel.sender(port)))
                                     } else {

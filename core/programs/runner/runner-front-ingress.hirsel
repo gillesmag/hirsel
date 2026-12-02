@@ -1117,12 +1117,12 @@ fn front_sockets_full(group: FrontGroup) -> bool {
 }
 
 fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writer: WriteHalf,
-    peer: Addr, accepted: u64, take stop: Option[Receiver[u64]], take alt_svc: Option[EdgeAltSvc],
-    take lease: Option[EdgeLease]) -> bool {
+    peer: Addr, take stop: Option[Receiver[u64]], take alt_svc: Option[EdgeAltSvc],
+    take lease: Option[EdgeLease], attached: bool) -> bool {
     if front_sockets_full(group) {
         return true
     }
-    if group.last_connection == 18446744073709551615u64 {
+    if group.last_connection >= H2_SHARED_KEY_BIT - 1u64 {
         return false
     }
     group.last_connection += 1u64
@@ -1140,7 +1140,7 @@ fn start_front_h2_client(mut group: FrontGroup, take reader: ReadHalf, take writ
         return true
     }
     let start_ns = host.mono_ns(group.clock)
-    let mut conn = H2FrontConn(binding: lease_binding(lease, true), lease: take lease,
+    let mut conn = H2FrontConn(binding: lease_binding(lease, attached), lease: take lease,
         cfg: group.h2.cfg, c: take conn_engine, out: list.new(), out_written: 0u64,
         plain_writer: false, write_blocked: false, queued: false, receipts: deque.new(),
         streams: map.new(), stream_order: list.new(), next_serial: 0u64, connection_id: id, peer,
@@ -1703,6 +1703,28 @@ fn write_place_stream(take job: HostStreamWriter) waits {
     let _ = channel.send(events, PlaceDisconnected)
 }
 
+fn new_front_group(tasks: Tasks, clock: Clock, take cfg: std.http.Config, limits: GroupLimits,
+    take index: std.router.RouteIndex, take routing: Option[FrontRouting],
+    take shared: SharedReceive, take events: Sender[FrontEvent]) -> Result[FrontGroup, NetError] {
+    let h2_pool = h2_front_pool_new(cfg.sockets_max)?
+    Ok(FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
+        local_inputs: map.new(), shared: take shared,
+        piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
+        spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
+        last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
+        take index), clock, tasks, events: take events, legs: map.new(), routing: take routing,
+        h2: take h2_pool, draining_work: map.new()))
+}
+
+fn relay_front_readiness(take job: (Receiver[u64], Sender[FrontEvent])) waits {
+    let (take wakes, take events) = take job
+    while let Ok(_) = channel.receive(wakes) {
+        if let Error(_) = channel.send(events, SharedReady) {
+            return
+        }
+    }
+}
+
 // The owner admits this generation before transferring its listener. Read the
 // Place's routes before starting the acceptor, leaving the kernel backlog intact.
 fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Tasks, clock: Clock,
@@ -1747,24 +1769,11 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
         permits: take accept_next, interrupt, clock, events: channel.sender(to)), front_accept)
     let (notes, noted): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let shared = host.shared_receive(notes, 0u64)?
-    let relaying = task.spawn(tasks, bytes 65536u64, (take noted, channel.sender(to)), fn(
-        take job: (Receiver[u64], Sender[FrontEvent])) waits {
-        let (take wakes, take events) = take job
-        while let Ok(_) = channel.receive(wakes) {
-            if let Error(_) = channel.send(events, SharedReady) {
-                return
-            }
-        }
-    })
+    let relaying = task.spawn(tasks, bytes 65536u64, (take noted, channel.sender(to)),
+        relay_front_readiness)
     register_front_place(routing, to)
-    let h2_pool = h2_front_pool_new(cfg.sockets_max)?
-    let mut group = FrontGroup(connections: map.new(), sessions: map.new(), rows: map.new(),
-        local_inputs: map.new(), shared: take shared,
-        piece: list.with_capacity(std.wsock.RECEIVE_LOAN_BYTES), scratch_left: limits.scratch,
-        spans: list.new(), batch: list.new(), closing: deque.new(), slow: deque.new(),
-        last_connection: 0u64, last_session: 0u64, cfg: take cfg, limits, index: arc.new(
-        take index), clock, tasks, events: take to, legs: map.new(), routing: take routing,
-        h2: take h2_pool, draining_work: map.new())
+    let mut group = new_front_group(tasks, clock, take cfg, limits, take index, take routing,
+        take shared, take to)?
     let mut pending = false
     let mut parked = false
     let mut withdrawn = false
@@ -1820,7 +1829,7 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             continue
         }
         let healthy = match take item {
-            SharedReady => front_shared_ready(mut group, out),
+            SharedReady => front_shared_ready(mut group, Some(channel.sender(out))),
             Handed(s, take half, take tail) => front_handed(mut group, s, take half, take tail,
                 out),
             HandedLocal(s, take input) => front_local_handed(mut group, s, take input, out),
@@ -1835,8 +1844,8 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             },
             HandedClient(take arrival, accepted) => match take arrival {
                 EdgeH2Client(take reader, take writer, peer, take stop, take alt_svc, take lease) =>
-                    start_front_h2_client(mut group, take reader, take writer, peer, accepted,
-                    take stop, take alt_svc, take lease),
+                    start_front_h2_client(mut group, take reader, take writer, peer, take stop,
+                    take alt_svc, take lease, true),
                 take other => start_front_client(mut group, take other, accepted),
             },
             BeginExchange(id, take head) => begin_front_exchange(mut group, id, take head, out),

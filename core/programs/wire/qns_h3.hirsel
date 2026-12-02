@@ -87,8 +87,8 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     list.push(mut candidates, string.from("localhost"))
     let mut installed: List[String] = list.new()
     for host_name in candidates {
-        let row = std.https.Row(name: string.from(host_name), chain: clone(chain), key_wrap: clone(
-            wrapped), kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
+        let row = std.https.Row(name: string.from(host_name), chain: clone(chain),
+            key_wrap: clone(wrapped), kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
         if let Ok(()) = std.https.install(runner.edge_certificates(e), take row, r, now_ns) {
             list.push(mut installed, string.from(host_name))
         }
@@ -96,10 +96,12 @@ fn edge_from_der(r: Random, clock: Clock, hq: Dir, count: u64) -> Option[runner.
     if list.len(installed) == 0u64 {
         return None
     }
-    let mut routes: List[runner.EdgeRoute] = list.new()
-    list.push(mut routes, runner.EdgeRoute(names: take installed, forward: EdgeHttp(clone(b"qns"),
-        runner.edge_default_routes())))
-    runner.publish_edge_routes(e, take routes)
+    let mut routes: List[runner.EdgeFeedRow] = list.new()
+    list.push(mut routes, runner.EdgeFeedRow(names: take installed,
+        forward: EdgeFeedHttp("qns", runner.edge_default_routes())))
+    if !runner.publish_edge_routes(e, take routes) {
+        return None
+    }
     Some(take e)
 }
 
@@ -164,8 +166,8 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     } else {
         std.net.unspecified(443u16)
     }
-    let Ok((take sock, local_addr)) = host.udp_bind(n, addr, UdpOptions(slots: 64u32,
-        slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32)) else {
+    let Ok((take sock, local_addr)) = host.udp_bind(n, addr,
+        UdpOptions(slots: 64u32, slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32)) else {
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
@@ -178,8 +180,8 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     let Some(h3_bytes) = runner.edge_h3_task_bytes(h3_limits) else {
         return Error(())
     }
-    let serving = task.spawn(tasks, bytes h3_bytes, (take sock, take e, runner.share_directory(
-        directory), h3_limits, r, clock, tasks), run_h3)
+    let serving = task.spawn(tasks, bytes h3_bytes,
+        (take sock, take e, runner.share_directory(directory), h3_limits, r, clock, tasks), run_h3)
     // Allow serve_edge_h3 to sync certs & routes before advertising readiness.
     host.sleep_until(clock, int.saturating_add(host.mono_ns(clock), 20000000u64))
     let mut ready = string.from("listening ")

@@ -50,8 +50,8 @@ fn edge_for_localhost(r: Random, clock: Clock, meta_dir: Dir) -> Option[runner.E
     let start = std.time.from_unix_ms(0)?
     let end = std.time.from_unix_ms(4102444800000)?
     let mut leaf: Bytes = list.new()
-    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2, string.from(
-        "localhost"), sans, start, end) {
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, v, leaf_public, 2,
+        string.from("localhost"), sans, start, end) {
         return None
     }
     if let Error(_) = std.file.write(meta_dir, "leaf.der", leaf) {
@@ -70,16 +70,18 @@ fn edge_for_localhost(r: Random, clock: Clock, meta_dir: Dir) -> Option[runner.E
     let e = runner.front_edge(std.https.edge(take keks))
     let row = std.https.Row(name: string.from("localhost"), chain: take chain,
         key_wrap: take wrapped, kek_gen: 1u32, not_after_ns: 4102444800000000000u64)
-    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r, host.wall_ms(
-        clock) * 1000000u64) {
+    if let Error(_) = std.https.install(runner.edge_certificates(e), take row, r,
+        host.wall_ms(clock) * 1000000u64) {
         return None
     }
-    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut routes: List[runner.EdgeFeedRow] = list.new()
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("localhost"))
-    list.push(mut routes, runner.EdgeRoute(names: take names, forward: EdgeHttp(clone(
-        b"edge_latency"), runner.edge_default_routes())))
-    runner.publish_edge_routes(e, take routes)
+    list.push(mut routes, runner.EdgeFeedRow(names: take names,
+        forward: EdgeFeedHttp("edge_latency", runner.edge_default_routes())))
+    if !runner.publish_edge_routes(e, take routes) {
+        return None
+    }
     Some(take e)
 }
 
@@ -91,15 +93,7 @@ type Dispatch: send {
 fn dispatch(take job: Dispatch) waits {
     let Dispatch(arrivals: take arrivals, control: take control) = take job
     while let Ok(take arrival) = channel.receive(arrivals) {
-        let runner.EdgeArrival(protocol, reader: take r, writer: take w, peer, accepted,
-            stop: take stop, h2_stop: take h2_stop, alt_svc: take alt_svc, lease: take lease,
-            prior: take prior, ..) = take arrival
-        let _ = match protocol {
-            EdgeHttp1 => runner.hand_front_client(control, take r, take w, peer, accepted,
-                take stop, take alt_svc, take lease, take prior),
-            EdgeHttp2 => runner.hand_front_h2_client(control, take r, take w, peer, accepted,
-                take h2_stop, take alt_svc, take lease),
-        }
+        let _ = runner.hand_front_edge_client(control, take arrival)
     }
 }
 
@@ -189,8 +183,9 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     }
     let mut h3_task: Option[Task[()]] = None
     if enable_h3 {
-        let Ok((take udp_sock, _)) = host.udp_bind(n, address, UdpOptions(slots: 64u32,
-            slot_bytes: 2048u32, recv_bytes: 0u32, send_bytes: 0u32)) else {
+        let Ok((take udp_sock, _)) = host.udp_bind(n, address,
+            UdpOptions(slots: 64u32, slot_bytes: 2048u32, recv_bytes: 0u32,
+            send_bytes: 0u32)) else {
             let _ = log(out, string.from("udp_bind failed"))
             return Error(())
         }
@@ -208,13 +203,14 @@ pub fn serve(a: Args, n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout
     }
     let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
         channel.new(64u64)
-    let dispatching = task.spawn(tasks, bytes 262144u64, Dispatch(arrivals: take arrivals,
-        control: take control), dispatch)
+    let dispatching = task.spawn(tasks, bytes 262144u64,
+        Dispatch(arrivals: take arrivals, control: take control), dispatch)
     let Some(https_bytes) = runner.edge_https_task_bytes(runner.edge_limits()) else {
         return Error(())
     }
-    let serving = task.spawn(tasks, bytes https_bytes, (take https, take e, runner.share_directory(
-        directory), take handoff, n, r, clock, tasks), run_https)
+    let serving = task.spawn(tasks, bytes https_bytes,
+        (take https, take e, runner.share_directory(directory), take handoff, n, r, clock, tasks),
+        run_https)
     let mut ready = string.from("listening ")
     string.push_u64(mut ready, int.widen(address.port))
     log(out, take ready)?

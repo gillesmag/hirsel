@@ -20,6 +20,7 @@ import select
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -226,8 +227,8 @@ def http_default_routes_table(rows):
     return bytes(out)
 
 
-def wildcard_default_group(host_bin, work):
-    """Exercise the production ingress on plain HTTP, with separate Place streams."""
+def wildcard_default_group(host_bin, work, tls=False):
+    """Exercise the production ingress and its separate Place streams."""
     def frame(sock, body):
         sock.sendall(struct.pack('<I', len(body)) + body)
 
@@ -259,8 +260,9 @@ def wildcard_default_group(host_bin, work):
         client.sendall(f'GET {target} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n'.encode())
         return client
 
-    def respond(client, place, path, body):
-        ready, _, _ = select.select([client, control, place], [], [], 5)
+    def open_session(client, place, path):
+        wait_for = [control, place] if tls else [client, control, place]
+        ready, _, _ = select.select(wait_for, [], [], 5)
         assert ready == [place], f'{path} did not reach its Place stream'
         opening = receive(place)
         tag, session, peer = struct.unpack_from('<IQI', opening)
@@ -269,15 +271,64 @@ def wildcard_default_group(host_bin, work):
         target_len, = struct.unpack_from('<I', opening, 26 + method_len)
         assert opening[26:26 + method_len] == b'GET', opening
         assert opening[30 + method_len:30 + method_len + target_len] == path, opening
+        return session
+
+    def reply_to_place(place, session, body, close=False):
+        connection = b'Connection: close\r\n' if close else b''
         reply = (
-            b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n' % len(body)
+            b'HTTP/1.1 200 OK\r\n' + connection + b'Content-Length: %d\r\n\r\n' % len(body)
             + body
         )
         frame(place, struct.pack('<IIQQI', 3, 1, session, len(reply), len(reply)) + reply)
         assert receive(place) == struct.pack('<IQQ', 5, session, len(reply))
         frame(place, struct.pack('<IQH', 4, session, 0))
+        return reply
+
+    def respond(client, place, path, body):
+        reply = reply_to_place(place, open_session(client, place, path), body, close=True)
         with client.makefile('rb') as source:
             assert source.read() == reply
+
+    def h2_frame(kind, flags, stream, payload=b''):
+        return len(payload).to_bytes(3, 'big') + struct.pack('!BBI', kind, flags, stream) + payload
+
+    def read_h2(source):
+        head = source.read(9)
+        assert len(head) == 9, 'TLS H2 handoff closed before a complete frame'
+        size = int.from_bytes(head[:3], 'big')
+        kind, flags, stream = struct.unpack('!BBI', head[3:])
+        payload = source.read(size)
+        assert len(payload) == size, (head, payload)
+        return kind, flags, stream, payload
+
+    def request_h2(sockets, path):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE  # The fixture creates its own certificate.
+        context.set_alpn_protocols(['h2'])
+        raw = sockets.enter_context(socket.create_connection(https.getsockname(), timeout=5))
+        client = sockets.enter_context(context.wrap_socket(raw, server_hostname='web.test'))
+        assert client.selected_alpn_protocol() == 'h2'
+        source = sockets.enter_context(client.makefile('rb'))
+        client.sendall(b'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n' + h2_frame(4, 0, 0))
+        assert read_h2(source)[:3] == (4, 0, 0)
+        # HPACK dynamic table size update (0), static GET + https, then literal :authority and :path.
+        head = b'\x20\x82\x87\x01\x08web.test\x04' + bytes([len(path)]) + path
+        client.sendall(h2_frame(4, 1, 0) + h2_frame(1, 5, 1, head))
+        return client, source
+
+    def expect_h2(source, body):
+        received = bytearray()
+        while True:
+            kind, flags, stream, payload = read_h2(source)
+            if stream == 0:
+                continue
+            assert stream == 1 and kind in (0, 1), (kind, flags, stream, payload)
+            if kind == 0:
+                received.extend(payload)
+            if flags & 1:
+                assert received == body, (received, body)
+                return
 
     with contextlib.ExitStack() as sockets:
         rights, child_rights = map(sockets.enter_context, socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
@@ -287,16 +338,24 @@ def wildcard_default_group(host_bin, work):
         http = sockets.enter_context(socket.socket())
         http.bind(('127.0.0.1', 0))
         http.listen(8)
-        state = work / 'wildcard-ingress'
+        state = work / ('wildcard-ingress-h2' if tls else 'wildcard-ingress')
         (state / 'catalog').mkdir(parents=True)
         fds = (child_rights.fileno(), child_control.fileno(), http.fileno())
+        if tls:
+            https = sockets.enter_context(socket.socket())
+            https.bind(('127.0.0.1', 0))
+            https.listen(8)
+            quic = sockets.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            quic.bind(('127.0.0.1', 0))
+            fds = (*fds[:2], https.fileno(), fds[2], quic.fileno())
         # Exec the ingress with the launcher's fixed descriptor slots and the same PID.
         exec_ingress = """
 import fcntl, os, sys
 fds = [fcntl.fcntl(int(fd), fcntl.F_DUPFD_CLOEXEC, 10) for fd in sys.argv[2:]]
-for source, target in zip(fds, (3, 4, 6)):
+slots = (3, 4, 5, 6, 7) if len(fds) == 5 else (3, 4, 6)
+for source, target in zip(fds, slots):
     os.dup2(source, target)
-os.environ['HIRSEL_INGRESS'] = f'{os.getppid()}:3:4:6'
+os.environ['HIRSEL_INGRESS'] = ':'.join(map(str, (os.getppid(), *slots)))
 os.execv(sys.argv[1], [sys.argv[1], 'ingress'])
 """
         proc = subprocess.Popen(
@@ -310,6 +369,22 @@ os.execv(sys.argv[1], [sys.argv[1], 'ingress'])
         rights.send(b'\x01\x02' + challenge)
         assert rights.recv(64) == b'\x01\x03' + challenge
         proc.args[0] = str(host_bin)  # The bootstrap has exec'd the ingress.
+        if tls:
+            send_routes_order(control, 1, http_default_routes_table([('*.test', 'default')]))
+            first, first_source = request_h2(sockets, b'/first')
+            assert receive(control) == struct.pack('<BQ', 5, 0) + b'default'
+            frame(control, struct.pack('<BQ', 3, 3) + b'default')
+            default = attach(b'default', 1, sockets)
+            first_session = open_session(first, default, b'/first')
+            second, second_source = request_h2(sockets, b'/second')
+            second_session = open_session(second, default, b'/second')
+            reply_to_place(default, second_session, b'second')
+            reply_to_place(default, first_session, b'first')
+            expect_h2(first_source, b'first')
+            expect_h2(second_source, b'second')
+            assert not select.select([control, default], [], [], 0)[0]
+            print('PASS wildcard_default_group (TLS H2)', flush=True)
+            return
         room = attach(b'room', 1, sockets)
         send_routes_order(control, 1, http_default_routes_table([
             ('*.w.test', 'default'),
@@ -684,6 +759,7 @@ def main():
             work = Path(scratch)
             host = build(args.compiler.resolve(), args.runtime.resolve(), work, only='host')['host']
             wildcard_default_group(host, work)
+            wildcard_default_group(host, work, tls=True)
         return 0
     if os.environ.get('HIRSEL_WIRE_DOCKER_NETWORK') is None:
         return in_docker_loopback(ANCHOR)
@@ -710,6 +786,7 @@ def main():
         finally:
             stop_process(listener)
         wildcard_default_group(built['host'], work)
+        wildcard_default_group(built['host'], work, tls=True)
         hirsel = (args.toolchain.resolve() if args.toolchain else compiler)
         if (hirsel.parent / 'hirsel-core-toolchain.json').is_file():
             edge_feed_follows_catalog(hirsel, built['host'], work)
