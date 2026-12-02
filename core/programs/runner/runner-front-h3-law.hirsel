@@ -79,8 +79,8 @@ fn h3_law_client_ep(r: Random, max_streams: u64) -> quic.Endpoint {
     let ep_cfg = quic.EndpointConfig(member: 0u16, members: 1u16, cid: quic.cid_defaults(),
         max_mtu: 1200u16, retry: quic.retry_defaults(Never), ack: quic.ack_defaults(),
         path: quic.path_defaults(), reset_key: result.unwrap(secret.seal(b"h3c-reset-key", "mac")),
-        token_key: result.unwrap(secret.seal(b"h3c-token-key", "kdf")), limits: quic.EndpointLimits(
-        connections: 4u32, unvalidated: 4u32, datagram_bytes: 0u32))
+        token_key: result.unwrap(secret.seal(b"h3c-token-key", "kdf")),
+        limits: quic.EndpointLimits(connections: 4u32, unvalidated: 4u32, datagram_bytes: 0u32))
     let _ = max_streams
     result.unwrap(quic.endpoint(r, take ep_cfg, list.new()))
 }
@@ -291,8 +291,9 @@ fn h3_law_multi_sni_setup(r: Random, names: List[String], routes: List[EdgeFeedR
     let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
         common_name: string.from("h3 edge law CA"))
     let mut ca_der: Bytes = list.new()
-    result.unwrap(std.x509_build.ca_p256(mut ca_der, issuer, v, 1u64, option.unwrap(
-        std.time.from_unix_ms(0u64)), option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+    result.unwrap(std.x509_build.ca_p256(mut ca_der, issuer, v, 1u64,
+        option.unwrap(std.time.from_unix_ms(0u64)),
+        option.unwrap(std.time.from_unix_ms(4102444800000u64))))
     let mut roots: Bytes = list.new()
     result.unwrap(std.pem.write(mut roots, Certificate, ca_der, 65536u64))
     let mut keks: List[std.https.Kek] = list.new()
@@ -306,9 +307,9 @@ fn h3_law_multi_sni_setup(r: Random, names: List[String], routes: List[EdgeFeedR
         let mut sans: List[std.x509_build.San] = list.new()
         list.push(mut sans, Dns(string.from(name)))
         let mut leaf: Bytes = list.new()
-        result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, serial, string.from(
-            name), sans, option.unwrap(std.time.from_unix_ms(0u64)), option.unwrap(
-            std.time.from_unix_ms(4102444800000u64))))
+        result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, serial,
+            string.from(name), sans, option.unwrap(std.time.from_unix_ms(0u64)),
+            option.unwrap(std.time.from_unix_ms(4102444800000u64))))
         map.insert(mut pins, string.from(name), std.sha256.hash(leaf))
         let mut chain: Bytes = list.new()
         result.unwrap(std.pem.write(mut chain, Certificate, leaf, 65536u64))
@@ -393,8 +394,8 @@ fn h3_law_start_place(tasks: Tasks, clock: Clock, directory: FrontDirectory, ori
             frame: f.frame_limit, reader_bytes: f.reader_bytes, writer_bytes: f.writer_bytes,
             scratch: 4u64 * f.frame_limit), None, take rt)
     })
-    let (take place_front, take front_tasks, take app_front) = result.unwrap(start_place_front(
-        take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
+    let (take place_front, take front_tasks, take app_front) = result.unwrap(
+        start_place_front(take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
     let mut built: std.router.Builder[()] = std.router.builder()
     if web {
         result.unwrap(std.router.add(mut built, "GET", "/hello", std.router.raw(h3_law_hello_web)))
@@ -467,21 +468,21 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
     list.push(mut n1, string.from("web.test"))
     let mut web_policy = edge_default_policy()
     web_policy.trusted_peer = Some(EdgePeer(cidrs: ["127.0.0.0/8"], header: "x-real-ip"))
-    list.push(mut routes, EdgeFeedRow(names: take n1, forward: EdgeFeedHttp("web",[
+    list.push(mut routes, EdgeFeedRow(names: take n1, forward: EdgeFeedHttp("web", [
         take web_policy])))
     let mut n2: List[String] = list.new()
     list.push(mut n2, string.from("api.test"))
     let mut api_policy = edge_default_policy()
     api_policy.trusted_peer = Some(EdgePeer(cidrs: ["192.0.2.0/24"], header: "x-real-ip"))
-    list.push(mut routes, EdgeFeedRow(names: take n2, forward: EdgeFeedHttp("api",[
+    list.push(mut routes, EdgeFeedRow(names: take n2, forward: EdgeFeedHttp("api", [
         take api_policy])))
     let mut n3: List[String] = list.new()
     list.push(mut n3, string.from("stream.test"))
-    list.push(mut routes, EdgeFeedRow(names: take n3, forward: EdgeFeedStream("127.0.0.1:9999",
-        60000000000u64)))
+    list.push(mut routes,
+        EdgeFeedRow(names: take n3, forward: EdgeFeedStream("127.0.0.1:9999", 60000000000u64)))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, cert_names, routes)
-    let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
-        h3_law_udp_opts()))
+    let (take udp_sock, server_addr) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
     limits.connections_max = 16u32
     limits.unvalidated_max = 8u32
@@ -498,29 +499,30 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
         return Error("web.test H3 handshake failed")
     }
     let mut web_c = take web_c0
-    let (st1, _, body1) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"GET", b"web.test",
-        b"/hello", list.new()), b"", deadline)?
+    let (st1, _, body1) = h3_law_exchange(mut web_c, clock,
+        h3_law_req_fields(b"GET", b"web.test", b"/hello", list.new()), b"", deadline)?
     if st1 != 200u16 || body1 != b"web-hello" {
         return Error("web.test GET /hello returned wrong status or body")
     }
-    let (st2, _, body2) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"POST", b"web.test",
-        b"/echo", list.new()), b"h3-request-body", deadline)?
+    let (st2, _, body2) = h3_law_exchange(mut web_c, clock,
+        h3_law_req_fields(b"POST", b"web.test", b"/echo", list.new()), b"h3-request-body",
+        deadline)?
     if st2 != 200u16 || body2 != b"web:h3-request-body" {
         return Error("web.test POST /echo returned wrong status or body")
     }
-    let (st3, _, body3) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"GET", b"web.test",
-        b"/place/api/hello", list.new()), b"", deadline)?
+    let (st3, _, body3) = h3_law_exchange(mut web_c, clock,
+        h3_law_req_fields(b"GET", b"web.test", b"/place/api/hello", list.new()), b"", deadline)?
     if st3 != 200u16 || body3 != b"api-hello" {
         return Error("web.test /place/api/hello relay failed")
     }
-    let (st4, _, _) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"GET", b"web.test",
-        b"/missing", list.new()), b"", deadline)?
+    let (st4, _, _) = h3_law_exchange(mut web_c, clock,
+        h3_law_req_fields(b"GET", b"web.test", b"/missing", list.new()), b"", deadline)?
     if st4 != 404u16 {
         return Error("web.test GET /missing did not return 404")
     }
-    let claim: List[(Bytes, Bytes)] =[(clone(b"x-real-ip"), clone(b"invalid"))]
-    let (trusted_status, _, _) = h3_law_exchange(mut web_c, clock, h3_law_req_fields(b"GET",
-        b"web.test", b"/hello", claim), b"", deadline)?
+    let claim: List[(Bytes, Bytes)] = [(clone(b"x-real-ip"), clone(b"invalid"))]
+    let (trusted_status, _, _) = h3_law_exchange(mut web_c, clock,
+        h3_law_req_fields(b"GET", b"web.test", b"/hello", claim), b"", deadline)?
     if trusted_status != 400u16 {
         return Error("trusted H3 peer's malformed address claim did not return 400")
     }
@@ -564,20 +566,22 @@ fn front_h3_edge_routes_sni_and_rejects_connect(r: Random, tasks: Tasks) -> Resu
         return Error("api.test H3 handshake failed")
     }
     let mut api_c = take api_c0
-    let (st_api, _, body_api) = h3_law_exchange(mut api_c, clock, h3_law_req_fields(b"GET",
-        b"api.test", b"/hello", claim), b"", deadline)?
+    let (st_api, _, body_api) = h3_law_exchange(mut api_c, clock,
+        h3_law_req_fields(b"GET", b"api.test", b"/hello", claim), b"", deadline)?
     if st_api != 200u16 || body_api != b"api-hello" {
         return Error("untrusted H3 peer changed GET /hello with a forged address claim")
     }
     // 3. Unknown SNI and Stream-only SNI must be declined with TLS unrecognized_name (0x170).
-    match h3_law_connect(n, clock, provide.random(301405u64), server_addr, string.from(
-        "unknown.test"), web_pin, 4u64, int.saturating_add(host.mono_ns(clock), 500000000u64)) {
+    match h3_law_connect(n, clock, provide.random(301405u64), server_addr,
+        string.from("unknown.test"), web_pin, 4u64,
+        int.saturating_add(host.mono_ns(clock), 500000000u64)) {
         Error(Some(Transport(code: 0x0170u64, ..))) => {},
         _ => return Error("unknown SNI was not declined with unrecognized_name"),
     }
     let stream_pin = option.unwrap(map.get(pins, string.from("stream.test")))
-    match h3_law_connect(n, clock, provide.random(301406u64), server_addr, string.from(
-        "stream.test"), stream_pin, 4u64, int.saturating_add(host.mono_ns(clock), 500000000u64)) {
+    match h3_law_connect(n, clock, provide.random(301406u64), server_addr,
+        string.from("stream.test"), stream_pin, 4u64,
+        int.saturating_add(host.mono_ns(clock), 500000000u64)) {
         Error(Some(Transport(code: 0x0170u64, ..))) => {},
         _ => return Error("Stream-only SNI was not declined on H3 with unrecognized_name"),
     }
@@ -600,8 +604,8 @@ fn h3_law_h1_get(n: Net, addr: Addr, roots: Bytes, clock: Clock) -> Result[Bytes
     let sock = host.connect(n, addr, until) ?=> |_| "h1 tcp connect failed"
     let mut alpn: List[String] = list.with_capacity(1u64)
     list.push(mut alpn, string.from("http/1.1"))
-    let (take r0, take w0, _) = tls.connect(n, take sock, string.from("wire.test"), Roots(clone(
-        roots)), alpn, until) ?=> |_| "h1 tls connect failed"
+    let (take r0, take w0, _) = tls.connect(n, take sock, string.from("wire.test"),
+        Roots(clone(roots)), alpn, until) ?=> |_| "h1 tls connect failed"
     let mut r = take r0
     let mut w = take w0
     if !edge_law_send_all(mut w,
@@ -617,8 +621,8 @@ fn h3_law_h2_get_alt_svc(n: Net, addr: Addr, roots: Bytes, clock: Clock) -> Resu
     let sock = host.connect(n, addr, until) ?=> |_| "h2 tcp connect failed"
     let mut alpn: List[String] = list.with_capacity(1u64)
     list.push(mut alpn, string.from("h2"))
-    let (take r0, take w0, _) = tls.connect(n, take sock, string.from("wire.test"), Roots(clone(
-        roots)), alpn, until) ?=> |_| "h2 tls connect failed"
+    let (take r0, take w0, _) = tls.connect(n, take sock, string.from("wire.test"),
+        Roots(clone(roots)), alpn, until) ?=> |_| "h2 tls connect failed"
     let mut r = take r0
     let mut w = take w0
     let mut preface: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -626,8 +630,11 @@ fn h3_law_h2_get_alt_svc(n: Net, addr: Addr, roots: Bytes, clock: Clock) -> Resu
     if !edge_law_h2_settings(mut r, mut w, preface) {
         return Error("h2 settings failed")
     }
+    // After acknowledging SETTINGS, advertise this stateless encoder's zero HPACK table.
+    let mut block: Bytes = clone(b"\x20")
+    list.append(mut block, h2_law_block(b"/hello", b"wire.test"))
     let mut req: Bytes = list.new()
-    h2_law_headers(mut req, 1u32, true, h2_law_block(b"/hello", b"wire.test"))
+    h2_law_headers(mut req, 1u32, true, block)
     if !h2_law_send(mut w, req) {
         return Error("h2 request write failed")
     }
@@ -640,8 +647,8 @@ fn h3_law_h2_get_alt_svc(n: Net, addr: Addr, roots: Bytes, clock: Clock) -> Resu
         }
         if f.kind == 1u8 {
             let mut fields = result.unwrap(h2.hpack.fields(4096u64, 32u64))
-            result.unwrap(h2.hpack.decode(mut dec, f.payload, 0u64, list.len(f.payload), 4096u64,
-                mut fields))
+            result.unwrap(
+                h2.hpack.decode(mut dec, f.payload, 0u64, list.len(f.payload), 4096u64, mut fields))
             for i in 0u64 .. h2.hpack.count(fields) {
                 if h2.hpack.name(fields, i) == b"alt-svc" {
                     found = Some(clone(h2.hpack.value(fields, i)))
@@ -678,8 +685,8 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
             frame: f.frame_limit, reader_bytes: f.reader_bytes, writer_bytes: f.writer_bytes,
             scratch: 4u64 * f.frame_limit), Some(take cmds), take rt)
     })
-    let (take place_front, take front_tasks, take app_front) = result.unwrap(start_place_front(
-        take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
+    let (take place_front, take front_tasks, take app_front) = result.unwrap(
+        start_place_front(take place_link, tasks, 1u64, 12u64, funding, Some((3u64, 8u64))))
     let mut built: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut built, "GET", "/hello", std.router.raw(h3_law_hello_web)))
     let routes = result.unwrap(std.router.build(take built))
@@ -720,15 +727,15 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
             take rts, 1024u64, plan, done, needs, retire, sess, Some(take stop))
     })
     let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(16u64)
-    let dispatch_task = task.spawn(tasks, bytes 131072u64, H2EdgeDispatchJob(
-        arrivals: take arrivals, control: take control), h2_edge_dispatch_loop)
+    let dispatch_task = task.spawn(tasks, bytes 131072u64,
+        H2EdgeDispatchJob(arrivals: take arrivals, control: take control), h2_edge_dispatch_loop)
     let limits = EdgeLimits(connections_max: 16u64, handshakes_max: 8u64)
-    let (take listener, addr443) = result.unwrap(host.listen(tcp_net, std.net.localhost(0u16),
-        16u16))
+    let (take listener, addr443) = result.unwrap(
+        host.listen(tcp_net, std.net.localhost(0u16), 16u16))
     let https_task = task.spawn(tasks, bytes option.unwrap(edge_https_task_bytes(limits)),
-        EdgeLawHttpsJob(listener: take listener, edge: share_edge(e), directory: share_directory(
-        directory), handoff: take handoff, limits, stop: None, n: tcp_net, r, clock, tasks),
-        run_edge_law_https)
+        EdgeLawHttpsJob(listener: take listener, edge: share_edge(e),
+        directory: share_directory(directory), handoff: take handoff, limits, stop: None,
+        n: tcp_net, r, clock, tasks), run_edge_law_https)
     // Phase 1: H3 inactive -> neither HTTP/1.1 nor HTTP/2 may emit Alt-Svc.
     let h1_before = h3_law_h1_get(tcp_net, addr443, roots, clock)?
     if !edge_law_has(h1_before, b"web-hello") || edge_law_has(h1_before, b"Alt-Svc:") {
@@ -747,16 +754,16 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
     // Phase 2: start serve_edge_h3 on UDP 443 -> both HTTP/1.1 and HTTP/2 emit Alt-Svc: h3.
     let udp_env = h3_sim_env(tasks, 301411u64, 1000000u64)
     let udp_net = udp_env.udp_net
-    let (take udp_sock, _) = result.unwrap(host.udp_bind(udp_net, std.net.localhost(443u16),
-        h3_law_udp_opts()))
+    let (take udp_sock, _) = result.unwrap(
+        host.udp_bind(udp_net, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut h3_lim = edge_h3_limits()
     h3_lim.connections_max = 8u32
     h3_lim.unvalidated_max = 4u32
     let (h3_stop_tx, h3_stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let h3_task = task.spawn(tasks, bytes option.unwrap(edge_h3_task_bytes(h3_lim)),
-        H3EdgeServerJob(socket: take udp_sock, edge: share_edge(e), directory: share_directory(
-        directory), limits: h3_lim, stop: Some(take h3_stop_rx), r: provide.random(301411u64),
-        clock, tasks), run_h3_law_server)
+        H3EdgeServerJob(socket: take udp_sock, edge: share_edge(e),
+        directory: share_directory(directory), limits: h3_lim, stop: Some(take h3_stop_rx),
+        r: provide.random(301411u64), clock, tasks), run_h3_law_server)
     let alt_handle = Some(edge_alt_svc_handle(e))
     let wait_by = std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64)
     while none(edge_alt_svc_value(alt_handle)) && host.mono_ns(clock) < wait_by {
@@ -771,8 +778,8 @@ fn front_h3_alt_svc_iff_active(clock: Clock, r: Random, tasks: Tasks, tcp_net: N
         return Error("HTTP/2 missing alt-svc: h3 while H3 was active")
     }
     // Phase 3: stop serve_edge_h3 -> Alt-Svc disappears on both HTTP/1.1 and HTTP/2.
-    result.unwrap(channel.send(h3_stop_tx, std.clock.deadline_after_ms(host.mono_ns(clock),
-        100u64)))
+    result.unwrap(
+        channel.send(h3_stop_tx, std.clock.deadline_after_ms(host.mono_ns(clock), 100u64)))
     let _ = task.join(take h3_task)
     let h1_after = h3_law_h1_get(tcp_net, addr443, roots, clock)?
     if edge_law_has(h1_after, b"Alt-Svc:") {
@@ -846,11 +853,11 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
-        edge_default_routes())))
+    list.push(mut routes,
+        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
-    let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
-        h3_law_udp_opts()))
+    let (take udp_sock, server_addr) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
     limits.connections_max = 8u32
     limits.unvalidated_max = 4u32
@@ -879,8 +886,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
         let action = h2_lcg_next(mut rng) % 6u64
         if action == 0u64 {
             // Honest request interleaved into the storm.
-            match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-                b"/honest", list.new()), true) {
+            match h3.request(mut client.h, mut client.ep,
+                h3_law_req_fields(b"GET", b"web.test", b"/honest", list.new()), true) {
                 Ok(id) => {
                     map.insert(mut honest_live, h3_stream_key(id), ())
                 },
@@ -891,8 +898,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
             }
         } else if action == 1u64 {
             // Rapid Reset: send HEADERS then immediate RESET_STREAM + STOP_SENDING.
-            match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-                b"/work", list.new()), true) {
+            match h3.request(mut client.h, mut client.ep,
+                h3_law_req_fields(b"GET", b"web.test", b"/work", list.new()), true) {
                 Ok(id) => {
                     let _ = quic.reset(mut client.ep, client.handle, id,
                         h3.wire.H3_REQUEST_CANCELLED, 0u64)
@@ -906,8 +913,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
             }
         } else if action == 2u64 {
             // Work stream left running, or late-cancelled via RESET_STREAM or STOP_SENDING.
-            match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-                b"/work", list.new()), true) {
+            match h3.request(mut client.h, mut client.ep,
+                h3_law_req_fields(b"GET", b"web.test", b"/work", list.new()), true) {
                 Ok(id) => list.push(mut live_work, id),
                 Error(Transport(Limit)) => {
                     hit_limit = true
@@ -942,8 +949,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
         } else {
             // Fill to cap and assert immediate extra open hits QUIC Limit while work is held.
             for _ in 0u64 .. cap {
-                match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-                    b"/work", list.new()), true) {
+                match h3.request(mut client.h, mut client.ep,
+                    h3_law_req_fields(b"GET", b"web.test", b"/work", list.new()), true) {
                     Ok(id) => list.push(mut live_work, id),
                     Error(Transport(Limit)) => {
                         hit_limit = true
@@ -976,8 +983,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                     if let Some(_) = map.remove(mut honest_live, k) {
                         match map.get(honest_bodies, k) {
                             Some(got) if got == b"ok" => {},
-                            _ => return Error(h2_law_why(
-                                "interleaved honest H3 stream got wrong body", seed, k)),
+                            _ => return Error(
+                                h2_law_why("interleaved honest H3 stream got wrong body", seed, k)),
                         }
                     }
                 },
@@ -1018,8 +1025,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
                     if let Some(_) = map.remove(mut honest_live, k) {
                         match map.get(honest_bodies, k) {
                             Some(got) if got == b"ok" => {},
-                            _ => return Error(h2_law_why("storm honest H3 stream got wrong body",
-                                seed, k)),
+                            _ => return Error(
+                                h2_law_why("storm honest H3 stream got wrong body", seed, k)),
                         }
                     }
                 },
@@ -1039,8 +1046,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
         }
     }
     if map.len(honest_live) != 0u64 {
-        return Error(h2_law_why("interleaved honest H3 streams did not finish", seed, map.len(
-            honest_live)))
+        return Error(
+            h2_law_why("interleaved honest H3 streams did not finish", seed, map.len(honest_live)))
     }
     // Zero-credit-leak proof: open `cap` concurrent honest streams simultaneously after the
     // storm; even 1 leaked credit causes the cap-th stream to block on Limit.
@@ -1053,8 +1060,8 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
             return Error(h2_law_why("A4 credit leaked: could not open cap honest H3 streams", seed,
                 list.len(post_ids)))
         }
-        match h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET", b"web.test",
-            b"/honest", list.new()), true) {
+        match h3.request(mut client.h, mut client.ep,
+            h3_law_req_fields(b"GET", b"web.test", b"/honest", list.new()), true) {
             Ok(id) => list.push(mut post_ids, h3_stream_key(id)),
             Error(Transport(Limit)) => {
                 h3_law_drive_step(mut client, clock, 5000000u64)?
@@ -1183,8 +1190,8 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
     list.push(mut table, (string.from("GET"), string.from("/hero.webp")))
     list.push(mut table, (string.from("GET"), string.from("/index.html")))
     list.push(mut table, (string.from("GET"), string.from("/photo.png")))
-    let _ = write_front_frame(mut place.output, option.unwrap(encode_front_output(Routes(
-        take table))), 16384u64)
+    let _ = write_front_frame(mut place.output,
+        option.unwrap(encode_front_output(Routes(take table))), 16384u64)
     let (ev_tx, events): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(128u64)
     let reader = task.spawn(tasks, bytes 131072u64, (take place_in, channel.sender(ev_tx)),
         a4_front_reader)
@@ -1203,11 +1210,11 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
-        edge_default_routes())))
+    list.push(mut routes,
+        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
-    let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
-        h3_law_udp_opts()))
+    let (take udp_sock, server_addr) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
     limits.connections_max = 8u32
     limits.unvalidated_max = 4u32
@@ -1217,24 +1224,24 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
         stop: Some(take stop_rx), r: provide.random(301451u64), clock, tasks), run_h3_law_server)
     let deadline = int.saturating_add(host.mono_ns(clock), 5000000000u64)
     let web_pin = option.unwrap(map.get(pins, string.from("web.test")))
-    let Ok(take c0) = h3_law_connect(n, clock, provide.random(301452u64), server_addr, string.from(
-        "web.test"), web_pin, 8u64, deadline) else {
+    let Ok(take c0) = h3_law_connect(n, clock, provide.random(301452u64), server_addr,
+        string.from("web.test"), web_pin, 8u64, deadline) else {
         return Error("priority law H3 connect failed")
     }
     let mut client = take c0
     // Send early PRIORITY_UPDATE for stream 0 (u=0, non-incremental) BEFORE opening stream 0!
-    result.unwrap(h3.update(mut client.h, mut client.ep, StreamId(0u64), h3.absprio.priority(0u8,
-        false)))
+    result.unwrap(
+        h3.update(mut client.h, mut client.ep, StreamId(0u64), h3.absprio.priority(0u8, false)))
     // Let the control-stream PRIORITY_UPDATE arrive ahead of HEADERS.
     for _ in 0u64 .. 4u64 {
         h3_law_drive_step(mut client, clock, 2000000u64)?
     }
-    let s0 = result.unwrap(h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET",
-        b"web.test", b"/hero.webp", list.new()), true))
-    let s4 = result.unwrap(h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET",
-        b"web.test", b"/index.html", list.new()), true))
-    let s8 = result.unwrap(h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET",
-        b"web.test", b"/photo.png", list.new()), true))
+    let s0 = result.unwrap(h3.request(mut client.h, mut client.ep,
+        h3_law_req_fields(b"GET", b"web.test", b"/hero.webp", list.new()), true))
+    let s4 = result.unwrap(h3.request(mut client.h, mut client.ep,
+        h3_law_req_fields(b"GET", b"web.test", b"/index.html", list.new()), true))
+    let s8 = result.unwrap(h3.request(mut client.h, mut client.ep,
+        h3_law_req_fields(b"GET", b"web.test", b"/photo.png", list.new()), true))
     assert(s0 == StreamId(0u64) && s4 == StreamId(4u64) && s8 == StreamId(8u64))
     // Wait until the Place receives all 3 Open messages.
     let mut sess_by_uri: Map[Bytes, u64] = map.new()
@@ -1271,8 +1278,8 @@ fn front_h3_priority_update_and_early_preservation(r: Random, tasks: Tasks) -> R
                 let mut spans: List[(u64, u64)] = list.new()
                 list.push(mut spans, (session, end - at))
                 let piece: Bytes = clone(list.slice(reply, at, end))
-                let _ = write_front_frame(mut out, option.unwrap(encode_front_output(Frames(
-                    take spans, take piece))), 16384u64)
+                let _ = write_front_frame(mut out,
+                    option.unwrap(encode_front_output(Frames(take spans, take piece))), 16384u64)
                 at = end
             }
             let _ = write_front_frame(mut out, option.unwrap(encode_front_output(Reusable(
@@ -1395,8 +1402,8 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         string.push_u64(mut path, 4u64 * k)
         list.push(mut table, (string.from("GET"), take path))
     }
-    let _ = write_front_frame(mut place.output, option.unwrap(encode_front_output(Routes(
-        take table))), 16384u64)
+    let _ = write_front_frame(mut place.output,
+        option.unwrap(encode_front_output(Routes(take table))), 16384u64)
     let (ev_tx, events): (Sender[A4PlaceEvent], Receiver[A4PlaceEvent]) = channel.new(128u64)
     let reader = task.spawn(tasks, bytes 131072u64, (take place_in, channel.sender(ev_tx)),
         a4_front_reader)
@@ -1415,11 +1422,11 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     let mut names: List[String] = list.new()
     list.push(mut names, string.from("web.test"))
     let mut routes: List[EdgeFeedRow] = list.new()
-    list.push(mut routes, EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web",
-        edge_default_routes())))
+    list.push(mut routes,
+        EdgeFeedRow(names: clone(names), forward: EdgeFeedHttp("web", edge_default_routes())))
     let (take e, _roots, pins) = h3_law_multi_sni_setup(r, names, routes)
-    let (take udp_sock, server_addr) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16),
-        h3_law_udp_opts()))
+    let (take udp_sock, server_addr) = result.unwrap(
+        host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
     limits.connections_max = 8u32
     limits.unvalidated_max = 4u32
@@ -1437,10 +1444,10 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     }
     let mut client = take c0
     // Open two streams before Stop(D): streams 0 and 4.
-    let s0 = result.unwrap(h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET",
-        b"web.test", drain_uri(0u32), list.new()), true))
-    let s4 = result.unwrap(h3.request(mut client.h, mut client.ep, h3_law_req_fields(b"GET",
-        b"web.test", drain_uri(4u32), list.new()), true))
+    let s0 = result.unwrap(h3.request(mut client.h, mut client.ep,
+        h3_law_req_fields(b"GET", b"web.test", drain_uri(0u32), list.new()), true))
+    let s4 = result.unwrap(h3.request(mut client.h, mut client.ep,
+        h3_law_req_fields(b"GET", b"web.test", drain_uri(4u32), list.new()), true))
     assert(s0 == StreamId(0u64) && s4 == StreamId(4u64))
     while !map.contains(place.sessions, 0u32) || !map.contains(place.sessions, 4u32) {
         if host.mono_ns(clock) >= setup_by {
@@ -1479,8 +1486,9 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     }
     // Open stream 8 between Phase 1 and Phase 2 (in-flight grace window).
     let s8 = result.unwrap(quic.open(mut client.ep, client.handle, true))
-    let _ = result.unwrap(quic.write(mut client.ep, client.handle, s8, h3.stream.headers(
-        h3_law_req_fields(b"GET", b"web.test", drain_uri(8u32), list.new())), true))
+    let _ = result.unwrap(quic.write(mut client.ep, client.handle, s8,
+        h3.stream.headers(h3_law_req_fields(b"GET", b"web.test", drain_uri(8u32), list.new())),
+        true))
     assert(s8 == StreamId(8u64))
     // Wait for Phase 2 GOAWAY(cutoff).
     while list.len(goaways) < 2u64 {
@@ -1499,8 +1507,8 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     }
     let cutoff = goaways[1u64]
     if cutoff < 8u64 || cutoff > 12u64 {
-        return Error(h2_law_why("Phase 2 H3 GOAWAY cutoff out of expected range [8, 12]", seed,
-            cutoff))
+        return Error(
+            h2_law_why("Phase 2 H3 GOAWAY cutoff out of expected range [8, 12]", seed, cutoff))
     }
     // Send two raw streams at id >= cutoff (stream 12 and stream 16): BOTH MUST be rejected
     // with H3_REQUEST_REJECTED (0x010b) and MUST NEVER reach the Place!
@@ -1638,8 +1646,8 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
             }
         }
         if close_code != Some(h3.wire.H3_NO_ERROR) {
-            return Error(h2_law_why("drained H3 connection did not close with H3_NO_ERROR", seed,
-                0u64))
+            return Error(
+                h2_law_why("drained H3 connection did not close with H3_NO_ERROR", seed, 0u64))
         }
     }
     let _ = task.join(take server)
@@ -1658,8 +1666,8 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
     for opened in place.opens {
         let opened64: u64 = int.widen(opened)
         if opened64 >= cutoff {
-            return Error(h2_law_why("stream >= H3 GOAWAY cutoff reached Place handler", seed,
-                opened64))
+            return Error(
+                h2_law_why("stream >= H3 GOAWAY cutoff reached Place handler", seed, opened64))
         }
         let prev = match h3_map_u64(seen_opens, opened64) {
             Some(v) => v,
