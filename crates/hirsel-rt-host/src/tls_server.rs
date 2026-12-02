@@ -26,7 +26,9 @@ pub struct Hello {
     _wire: Vec<u8>,
     names: Vec<Buffer>,
     offers: Buffer,
-    accepted: Option<Box<rustls::server::Accepted>>,
+    /// The records the provider read through the ClientHello, which
+    /// `accept` replays into the server connection.
+    client_hello: Option<Box<[u8]>>,
 }
 
 /// The view of a missing record: a `server_name` or `alpn_offers` result is
@@ -69,7 +71,9 @@ impl HelloRequest {
 #[derive(Default)]
 pub struct HelloState {
     pub acceptor: Option<rustls::server::Acceptor>,
-    pub accepted: Option<Box<rustls::server::Accepted>>,
+    /// Every byte read from the socket while the ClientHello was incomplete.
+    pub read: Vec<u8>,
+    pub client_hello: Option<Box<[u8]>>,
     /// The ALPN offers in wire form, which the provider or the tape writes.
     pub offers: Vec<u8>,
     pub consumed: bool,
@@ -144,7 +148,8 @@ impl TlsAcceptRequest {
 }
 
 pub struct AcceptState {
-    pub accepted: Option<Box<rustls::server::Accepted>>,
+    /// The Hello's ClientHello records, replayed into the connection.
+    pub client_hello: Option<Box<[u8]>>,
     /// The key's designation: its bytes (none on replay), origin and policy.
     pub key: crate::secret::Secret,
     /// Unique monotonic id of `key`'s designation for host identity caching.
@@ -313,7 +318,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
                     capacity: 0,
                 },
                 names,
-                accepted: state.accepted.take(),
+                client_hello: state.client_hello.take(),
             });
             record.view = Buffer {
                 data: record.name.as_mut_ptr(),
@@ -588,7 +593,7 @@ unsafe fn accept(
             .net_tape
             .filter(|_| !hirsel_rt_kernel::cell::owns(&provider));
         let mut state = AcceptState {
-            accepted: record.and_then(|record| record.accepted),
+            client_hello: record.and_then(|record| record.client_hello),
             key: key_secret,
             key_designation,
             run,

@@ -1,18 +1,21 @@
-//! TLS-9 server handshakes in the OS provider: rustls's `Acceptor`, a
-//! TLS 1.3-only configuration with no session state, and the private key
-//! parsed in place by ring behind the provider's own `SigningKey`.
+//! TLS-9 server handshakes in the OS provider: rustls's `Acceptor` reads the
+//! ClientHello, which rustls's unbuffered server connection replays under a
+//! TLS 1.3-only configuration with no session state; the private key is
+//! parsed in place by ring behind the provider's own `SigningKey`, and
+//! application records are the provider's (`records::Records`).
 use super::*;
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, Error, RootCertStore, ServerConfig,
-    ServerConnection, SignatureAlgorithm, SignatureScheme,
+    SignatureAlgorithm, SignatureScheme,
     client::danger::HandshakeSignatureValid,
     pki_types::{CertificateDer, SubjectPublicKeyInfoDer, UnixTime, alg_id},
     server::{
         Accepted, AcceptedAlert, ClientHello, NoServerSessionStorage, ResolvesServerCert,
-        WebPkiClientVerifier,
+        ServerConnectionData, UnbufferedServerConnection, WebPkiClientVerifier,
         danger::{ClientCertVerified, ClientCertVerifier},
     },
     sign::{CertifiedKey, Signer, SigningKey, public_key_to_spki},
+    unbuffered::{ConnectionState, EncodeError, InsufficientSizeError},
 };
 use std::fmt;
 
@@ -57,25 +60,37 @@ pub(crate) fn alpn_offers(accepted: &Accepted, out: &mut Vec<u8>) {
 }
 
 /// Read until the ClientHello is complete: `Ok(None)` waits for more bytes.
+/// Every byte read stays in `read`, which `start` replays into the server
+/// connection; rustls bounds the ClientHello, and so `read`.
 pub(crate) fn read_hello(
     acceptor: &mut rustls::server::Acceptor,
+    read: &mut Vec<u8>,
     fd: i32,
 ) -> Result<Option<Accepted>, Outcome> {
     let socket = &mut SocketIo(fd);
+    let mut chunk = [0; 4096];
     loop {
-        match acceptor.accept() {
-            Ok(Some(accepted)) => return Ok(Some(accepted)),
-            Ok(None) => {}
-            Err((error, alert)) => {
-                write_alert(fd, alert);
-                return Err(server_error(error));
-            }
-        }
-        match acceptor.read_tls(socket) {
+        let n = match socket.read(&mut chunk) {
             Ok(0) => return Err(tls_failure(5, 0)),
-            Ok(_) => {}
+            Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(error) => return Err(io_failure(error)),
+        };
+        read.extend_from_slice(&chunk[..n]);
+        let mut fresh = &chunk[..n];
+        while !fresh.is_empty() {
+            // rustls's own read refusals: an oversized or malformed record.
+            if acceptor.read_tls(&mut fresh).is_err() {
+                return Err(tls_failure(4, 0));
+            }
+            match acceptor.accept() {
+                Ok(Some(accepted)) => return Ok(Some(accepted)),
+                Ok(None) => {}
+                Err((error, alert)) => {
+                    write_alert(fd, alert);
+                    return Err(server_error(error));
+                }
+            }
         }
     }
 }
@@ -516,9 +531,10 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// TLS 1.3 only, no session cache, no tickets, no early data, no key log
-/// and no secret extraction (TLS-9). A client certificate is requested only
-/// with `client`, and then required.
+/// TLS 1.3 only, no session cache, no tickets, no early data and no key log
+/// (TLS-9). The traffic secrets leave rustls only for the provider's own
+/// records once the handshake is done. A client certificate is requested
+/// only with `client`, and then required.
 pub(crate) fn config(
     resolver: Arc<dyn ResolvesServerCert>,
     alpn: Vec<Vec<u8>>,
@@ -548,97 +564,9 @@ pub(crate) fn config(
         .with_cert_resolver(resolver);
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
+    config.enable_secret_extraction = true;
     config.alpn_protocols = alpn;
     Ok(Arc::new(config))
-}
-
-/// A server half's session over rustls's buffered connection.
-pub(crate) struct ServerStream {
-    pub(crate) connection: ServerConnection,
-    read_end: Option<Outcome>,
-    write_error: Option<Outcome>,
-}
-
-impl ServerStream {
-    pub(crate) fn new(connection: ServerConnection) -> Self {
-        Self {
-            connection,
-            read_end: None,
-            write_error: None,
-        }
-    }
-
-    /// Pending carries the desired direction, false for read or true for write.
-    pub(crate) fn handshake(&mut self, fd: i32) -> Result<Result<(), bool>, Outcome> {
-        let socket = &mut SocketIo(fd);
-        loop {
-            while self.connection.wants_write() {
-                match self.connection.write_tls(socket) {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        return Ok(Err(true));
-                    }
-                    Err(error) => return Err(transport(error)),
-                }
-            }
-            if !self.connection.is_handshaking() {
-                return Ok(Ok(()));
-            }
-            match self.connection.read_tls(socket) {
-                Ok(0) => return Err(tls_failure(5, 0)),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(Err(false)),
-                Err(error) => return Err(io_failure(error)),
-            }
-            if let Err(error) = self.connection.process_new_packets() {
-                let _ = self.connection.write_tls(socket);
-                return Err(server_error(error));
-            }
-        }
-    }
-
-    fn flush(&mut self, socket: &mut SocketIo) -> Result<bool, Outcome> {
-        while self.connection.wants_write() {
-            match self.connection.write_tls(socket) {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-                Err(error) => return Err(transport(error)),
-            }
-        }
-        Ok(true)
-    }
-
-    /// True once a receive has plaintext, end of stream or an error.
-    fn read_ready(&mut self, socket: &mut SocketIo) -> bool {
-        if let Err(error) = self.flush(socket) {
-            self.write_error.get_or_insert(error);
-        }
-        loop {
-            if self.read_end.is_some() {
-                return true;
-            }
-            match self.connection.process_new_packets() {
-                Ok(state) if state.plaintext_bytes_to_read() != 0 => return true,
-                Ok(state) if state.peer_has_closed() => {
-                    self.read_end = Some(count(0));
-                    return true;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    let _ = self.connection.write_tls(socket);
-                    self.read_end = Some(server_error(error));
-                    return true;
-                }
-            }
-            match self.connection.read_tls(socket) {
-                // The transport ended without close_notify.
-                Ok(0) => self.read_end = Some(tls_failure(6, 0)),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return false,
-                Err(error) => self.read_end = Some(io_failure(error)),
-            }
-        }
-    }
 }
 
 fn io_failure(error: io::Error) -> Outcome {
@@ -650,90 +578,201 @@ fn io_failure(error: io::Error) -> Outcome {
     }
 }
 
-impl SecureStream for ServerStream {
-    fn receive(&mut self, fd: i32, plaintext: &mut [u8]) -> Option<Outcome> {
-        if plaintext.is_empty() {
-            return Some(self.read_end.unwrap_or_else(|| count(0)));
-        }
-        if !self.read_ready(&mut SocketIo(fd)) {
-            return None;
-        }
-        match self.connection.reader().read(plaintext) {
-            Ok(n) if n != 0 => Some(count(n)),
-            _ => Some(self.read_end.unwrap_or_else(|| count(0))),
-        }
-    }
-
-    fn ready(&mut self, fd: i32) -> Option<Outcome> {
-        self.read_ready(&mut SocketIo(fd)).then(|| count(0))
-    }
-
-    fn send(&mut self, fd: i32, _: ZeroCopy, prefix: &[u8], tail: &[u8]) -> Option<Outcome> {
-        let mut socket = SocketIo(fd);
-        let mut committed = 0;
-        let result = (|| {
-            if let Some(error) = self.write_error {
-                return Err(error);
-            }
-            for record in [prefix, tail]
-                .into_iter()
-                .flat_map(|part| part.chunks(RECORD))
-            {
-                if !self.flush(&mut socket)? {
-                    return Ok(false);
-                }
-                let n = self
-                    .connection
-                    .writer()
-                    .write(record)
-                    .map_err(|_| tls_failure(4, 0))?;
-                committed += n;
-                if n != record.len() {
-                    return Ok(false);
-                }
-            }
-            self.flush(&mut socket)
-        })();
-        if let Err(error) = result {
-            self.write_error = Some(error);
-            if committed == 0 {
-                return Some(error);
-            }
-        }
-        (committed != 0 || matches!(result, Ok(true))).then(|| count(committed))
-    }
-
-    fn shutdown(&mut self, fd: i32) {
-        if self.write_error.is_none() {
-            self.connection.send_close_notify();
-            let _ = self.flush(&mut SocketIo(fd));
-        }
-    }
-}
-
-/// The server's work between issue and delivery of `TLS_ACCEPT`.
+/// The server's work between issue and delivery of `TLS_ACCEPT`: rustls's
+/// unbuffered handshake over the provider's receive slot. Once both
+/// Finished messages are through, the traffic secrets leave rustls for the
+/// provider's own records (`records::Records`), as the client's do.
 pub(crate) struct Handshake {
-    pub(crate) stream: ServerStream,
+    connection: UnbufferedServerConnection,
+    rx: Slot,
+    /// Bytes of `rx` offered to rustls: whole records only, so the call that
+    /// processes the client's Finished never sees an application record.
+    offered: usize,
+    /// The handshake flights, encoded and not yet written. Only the handshake
+    /// holds it; it may exceed a record when the chain is long.
+    tx: Vec<u8>,
+    sent: usize,
     /// Keeps the cached key alive for an in-flight handshake even if the
     /// designation is released concurrently; dropped when the handshake ends.
     _certified: Arc<CertifiedKey>,
 }
 
+/// A finished handshake: the chosen protocol, the client's leaf (only after
+/// `accept_verified`) and the stream the halves share.
+pub(crate) struct Finished {
+    pub(crate) protocol: Option<Vec<u8>>,
+    pub(crate) client_leaf: Option<CertificateDer<'static>>,
+    pub(crate) stream: Box<dyn SecureStream>,
+}
+
 impl Handshake {
-    /// The finished stream; this handshake's strong reference to the key drops.
-    pub(crate) fn finish(self) -> ServerStream {
-        self.stream
+    /// Advances the handshake: `Ok(Err(write))` waits for the socket in that
+    /// direction.
+    pub(crate) fn advance(&mut self, fd: i32) -> Result<Result<(), bool>, Outcome> {
+        let socket = &mut SocketIo(fd);
+        let result = self.step(socket);
+        if result.is_err() {
+            self.try_alert(socket);
+        }
+        result
+    }
+
+    fn step(&mut self, socket: &mut SocketIo) -> Result<Result<(), bool>, Outcome> {
+        loop {
+            let Self {
+                connection,
+                rx,
+                offered,
+                tx,
+                sent,
+                ..
+            } = self;
+            let status =
+                connection.process_tls_records(&mut rx.bytes[rx.start..rx.start + *offered]);
+            Slot::consume_cursor(&mut rx.start, &mut rx.end, status.discard);
+            *offered -= status.discard;
+            // Whether rustls waits for the client's next record.
+            let wants_read = match status.state.map_err(server_error)? {
+                ConnectionState::EncodeTlsData(mut data) => {
+                    encode(tx, &mut data)?;
+                    false
+                }
+                ConnectionState::TransmitTlsData(data) => {
+                    if !flush(tx, sent, socket)? {
+                        return Ok(Err(true));
+                    }
+                    data.done();
+                    false
+                }
+                ConnectionState::BlockedHandshake | ConnectionState::WriteTraffic(_) => true,
+                ConnectionState::PeerClosed | ConnectionState::Closed => {
+                    return Err(tls_failure(5, 0));
+                }
+                _ => return Err(tls_failure(4, 0)),
+            };
+            if !wants_read {
+                continue;
+            }
+            if !self.connection.is_handshaking() {
+                return Ok(if flush(&mut self.tx, &mut self.sent, socket)? {
+                    Ok(())
+                } else {
+                    Err(true)
+                });
+            }
+            if !offer_record(&mut self.rx, &mut self.offered, socket)? {
+                return Ok(Err(false));
+            }
+        }
+    }
+
+    /// Writes the alert rustls queued with a failure, once, nonblocking.
+    fn try_alert(&mut self, socket: &mut SocketIo) {
+        let status = self
+            .connection
+            .process_tls_records(&mut self.rx.bytes[self.rx.start..self.rx.start + self.offered]);
+        if let Ok(ConnectionState::EncodeTlsData(mut alert)) = status.state
+            && encode(&mut self.tx, &mut alert).is_ok()
+        {
+            let _ = flush(&mut self.tx, &mut self.sent, socket);
+        }
+    }
+
+    /// The finished handshake's stream, sealing and opening in the provider's
+    /// records with zero-copy sends where the socket's ring allows.
+    pub(crate) fn finish(self, capacity: usize) -> Result<Finished, Outcome> {
+        let protocol = self.connection.alpn_protocol().map(<[u8]>::to_vec);
+        let client_leaf = self
+            .connection
+            .peer_certificates()
+            .and_then(|chain| chain.first())
+            .cloned();
+        let (secrets, kernel) = self
+            .connection
+            .dangerous_into_kernel_connection()
+            .map_err(protocol_error)?;
+        Ok(Finished {
+            protocol,
+            client_leaf,
+            stream: Box::new(super::records::Records::new(
+                secrets, kernel, self.rx, capacity,
+            )?),
+        })
     }
 }
 
-/// Resolve or compile the server identity for `(designation, leaf SHA-256)`
-/// and start the handshake: `Err` is the delivered failure, after its alert.
-/// Signing and cache-miss key loading run off the slot.
+fn encode(
+    tx: &mut Vec<u8>,
+    data: &mut rustls::unbuffered::EncodeTlsData<'_, ServerConnectionData>,
+) -> Result<(), Outcome> {
+    let start = tx.len();
+    tx.resize(start + MAX_WIRE, 0);
+    let written = match data.encode(&mut tx[start..]) {
+        Err(EncodeError::InsufficientSize(InsufficientSizeError { required_size })) => {
+            tx.resize(start + required_size, 0);
+            data.encode(&mut tx[start..])
+        }
+        other => other,
+    }
+    .map_err(|_| tls_failure(4, 0))?;
+    tx.truncate(start + written);
+    Ok(())
+}
+
+/// True once every encoded handshake byte reached the socket.
+fn flush(tx: &mut Vec<u8>, sent: &mut usize, socket: &mut SocketIo) -> Result<bool, Outcome> {
+    while *sent < tx.len() {
+        match socket.write(&tx[*sent..]) {
+            Ok(0) => return Err(transport(io::Error::from(io::ErrorKind::WriteZero))),
+            Ok(n) => *sent += n,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(error) => return Err(transport(error)),
+        }
+    }
+    tx.clear();
+    *sent = 0;
+    Ok(true)
+}
+
+/// Extend the slice rustls sees by at most one wire record, keeping the
+/// bytes it holds while it joins a fragmented handshake message.
+fn offer_record(
+    rx: &mut Slot,
+    offered: &mut usize,
+    socket: &mut SocketIo,
+) -> Result<bool, Outcome> {
+    loop {
+        let next = &rx.bytes[rx.start + *offered..rx.end];
+        if next.len() >= HEADER {
+            let payload = payload_len(next);
+            let size = if payload >= MAX_PAYLOAD {
+                HEADER
+            } else {
+                HEADER + payload
+            };
+            if next.len() >= size {
+                *offered += size;
+                return Ok(true);
+            }
+        }
+        match rx.read(socket) {
+            Ok(0) => return Err(tls_failure(5, 0)),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(error) => return Err(io_failure(error)),
+        }
+    }
+}
+
+/// Resolve or compile the server identity for `(designation, leaf SHA-256)`,
+/// replay the ClientHello and send the server's first flight: `Err` is the
+/// delivered failure, after its alert. Signing and cache-miss key loading
+/// run here, off the slot.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
     cache: &super::Cache,
     fd: i32,
-    accepted: Accepted,
+    client_hello: &[u8],
     chain: Vec<CertificateDer<'static>>,
     designation: u64,
     document: &[u8],
@@ -749,63 +788,64 @@ pub(crate) fn start(
     };
     let leaf_sha256: [u8; 32] = sha256(leaf.as_ref()).as_ref().try_into().unwrap();
     let plain_accept = client.is_none();
-    let (certified, server_config) = if let Some((certified, cached_config)) =
-        cache.lookup_server_identity(designation, leaf_sha256, &chain, &alpn, plain_accept)
-    {
-        let server_config = match cached_config {
-            Some(server_config) => server_config,
-            None => {
-                cache.record_server_config_build();
-                let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
-                let server_config = config(resolver, alpn.clone(), client)?;
-                if plain_accept {
-                    cache.remember_server_config(
-                        designation,
-                        leaf_sha256,
-                        &certified,
-                        alpn,
-                        server_config.clone(),
-                    );
-                }
-                server_config
-            }
-        };
-        (certified, server_config)
-    } else {
-        cache.record_server_pkcs8_parse();
-        let key = match ServerKey::load(document) {
-            Ok(key) => key,
-            Err(KeyLoad::Invalid) => return Err(refuse_key()),
-            Err(KeyLoad::Random(reason)) => hirsel_rt_kernel::run_stop::raise(
-                hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
-            ),
-        };
-        let Some(compiled) = certified(chain, key) else {
-            return Err(refuse_key());
-        };
-        let certified = cache.intern_server_cert(designation, leaf_sha256, compiled);
-        cache.record_server_config_build();
-        let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
-        let server_config = config(resolver, alpn.clone(), client)?;
-        if plain_accept {
-            cache.remember_server_config(
-                designation,
-                leaf_sha256,
-                &certified,
-                alpn,
-                server_config.clone(),
-            );
+    let cached =
+        cache.lookup_server_identity(designation, leaf_sha256, &chain, &alpn, plain_accept);
+    let (certified, cached_config) = match cached {
+        Some(hit) => hit,
+        None => {
+            cache.record_server_pkcs8_parse();
+            let key = match ServerKey::load(document) {
+                Ok(key) => key,
+                Err(KeyLoad::Invalid) => return Err(refuse_key()),
+                Err(KeyLoad::Random(reason)) => hirsel_rt_kernel::run_stop::raise(
+                    hirsel_rt_kernel::run_stop::Stop::from_bytes(reason.as_bytes()),
+                ),
+            };
+            let Some(compiled) = certified(chain, key) else {
+                return Err(refuse_key());
+            };
+            (
+                cache.intern_server_cert(designation, leaf_sha256, compiled),
+                None,
+            )
         }
-        (certified, server_config)
     };
-    match accepted.into_connection(server_config) {
-        Ok(connection) => Ok(Handshake {
-            stream: ServerStream::new(connection),
-            _certified: certified,
-        }),
-        Err((error, alert)) => {
-            write_alert(fd, alert);
-            Err(server_error(error))
+    let server_config = match cached_config {
+        Some(server_config) => server_config,
+        None => {
+            cache.record_server_config_build();
+            let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
+            let server_config = config(resolver, alpn.clone(), client)?;
+            if plain_accept {
+                cache.remember_server_config(
+                    designation,
+                    leaf_sha256,
+                    &certified,
+                    alpn,
+                    server_config.clone(),
+                );
+            }
+            server_config
         }
-    }
+    };
+    let connection = UnbufferedServerConnection::new(server_config).map_err(server_error)?;
+    let mut rx = Slot::bulk();
+    rx.acquire();
+    let Some(space) = rx.bytes.get_mut(..client_hello.len()) else {
+        send_alert(fd, &INTERNAL_ERROR);
+        return Err(tls_failure(4, 0));
+    };
+    space.copy_from_slice(client_hello);
+    rx.end = client_hello.len();
+    rx.rx_written = rx.end;
+    let mut handshake = Handshake {
+        connection,
+        rx,
+        offered: 0,
+        tx: Vec::new(),
+        sent: 0,
+        _certified: certified,
+    };
+    handshake.advance(fd)?;
+    Ok(handshake)
 }

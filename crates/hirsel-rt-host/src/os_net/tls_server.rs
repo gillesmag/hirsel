@@ -1,6 +1,7 @@
 //! TLS-9's two server steps on the OS provider: `TLS_HELLO` reads the
-//! ClientHello through rustls's `Acceptor`, and `TLS_ACCEPT` completes the
-//! handshake the program resumed with its chain and key.
+//! ClientHello through rustls's `Acceptor`, keeping the bytes it read, and
+//! `TLS_ACCEPT` replays them into the handshake the program resumed with its
+//! chain and key.
 use super::*;
 use crate::{
     os_tls::server,
@@ -61,9 +62,10 @@ unsafe fn hello_step(request: *mut Request, token: u64, first: bool) -> Step {
             sockets.disarm(key, false);
         }
         let acceptor = state.acceptor.as_mut().unwrap();
-        match server::read_hello(acceptor, sockets.fd(key)) {
+        match server::read_hello(acceptor, &mut state.read, sockets.fd(key)) {
             Ok(Some(accepted)) => {
                 state.acceptor = None;
+                let read = std::mem::take(&mut state.read);
                 let out = &mut *hello.name_out;
                 let mut name = [0; 253];
                 let Some(len) = server::server_name(&accepted, &mut name) else {
@@ -73,7 +75,7 @@ unsafe fn hello_step(request: *mut Request, token: u64, first: bool) -> Step {
                 ptr::copy_nonoverlapping(name.as_ptr(), out.data, len.min(out.capacity));
                 out.len = len.min(out.capacity);
                 server::alpn_offers(&accepted, &mut state.offers);
-                state.accepted = Some(Box::new(accepted));
+                state.client_hello = Some(read.into_boxed_slice());
                 // The Hello keeps the socket's key; no host value is recorded.
                 done(Outcome::default())
             }
@@ -90,6 +92,7 @@ unsafe fn hello_finish(hello: &mut HelloRequest, key: u64, outcome: Outcome) -> 
     unsafe {
         let state = &mut *hello.state.cast::<HelloState>();
         state.acceptor = None;
+        state.read = Vec::new();
         (*hello.network.sockets).release(key);
         state.consumed = true;
     }
@@ -115,7 +118,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
         let fd = sockets.fd(key);
         if first {
             // A Hello this provider did not read has no handshake to resume.
-            let Some(accepted) = state.accepted.take() else {
+            let Some(client_hello) = state.client_hello.take() else {
                 return accept_finish(tls, key, crate::net::tls_failure(4, 0));
             };
             let Some(document) = state.key.bytes.clone() else {
@@ -133,7 +136,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                     server::start(
                         cache,
                         fd,
-                        *accepted,
+                        &client_hello,
                         chain,
                         designation,
                         &document[..],
@@ -149,24 +152,27 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
         } else {
             sockets.disarm(key, state.pending_write);
         }
-        let stream = &mut state.handshake.as_mut().unwrap().stream;
-        match stream.handshake(fd) {
+        let handshake = state.handshake.as_mut().unwrap();
+        match handshake.advance(fd) {
             Ok(Ok(())) => {
-                let stream = state.handshake.take().unwrap().finish();
-                *tls.protocol_out = stream
-                    .connection
-                    .alpn_protocol()
-                    .and_then(|chosen| tls.index_of(chosen))
+                let capacity = match crate::os_tls::Cache::run(&*state.run).settings() {
+                    Ok(settings) => settings.committed_ciphertext,
+                    Err(outcome) => return accept_finish(tls, key, outcome),
+                };
+                let finished = match state.handshake.take().unwrap().finish(capacity) {
+                    Ok(finished) => finished,
+                    Err(outcome) => return accept_finish(tls, key, outcome),
+                };
+                *tls.protocol_out = finished
+                    .protocol
+                    .and_then(|chosen| tls.index_of(&chosen))
                     .unwrap_or(u64::MAX);
                 if state.verified {
                     // The verifier passed this leaf, so it has its one name.
-                    let leaf = stream
-                        .connection
-                        .peer_certificates()
-                        .and_then(|c| c.first());
-                    let Some((leaf, name)) =
-                        leaf.and_then(|leaf| Some((leaf, server::client_name(leaf.as_ref())?)))
-                    else {
+                    let Some((leaf, name)) = finished.client_leaf.and_then(|leaf| {
+                        let name = server::client_name(leaf.as_ref())?;
+                        Some((leaf, name))
+                    }) else {
                         return accept_finish(tls, key, crate::net::tls_failure(0, 1));
                     };
                     tls.deliver_client(
@@ -174,7 +180,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                         crate::os_tls::sha256(leaf.as_ref()).as_ref(),
                     );
                 }
-                (*tls.network.tls).insert(key, Box::new(stream));
+                (*tls.network.tls).insert(key, finished.stream);
                 sockets.split(key);
                 done(Outcome {
                     value: key,
@@ -197,7 +203,7 @@ unsafe fn accept_finish(tls: &mut TlsAcceptRequest, key: u64, outcome: Outcome) 
     unsafe {
         let state = &mut *tls.state.cast::<AcceptState>();
         drop(state.handshake.take());
-        drop(state.accepted.take());
+        drop(state.client_hello.take());
         (*tls.network.sockets).release(key);
         state.consumed = true;
     }

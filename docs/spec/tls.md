@@ -2575,8 +2575,11 @@ name the program chooses whether to decline or to serve a default certificate.
 - **Version and features.** Only TLS 1.3 is offered. A client that offers only TLS 1.2
   passes `hello` and then fails `accept` with `Tls(Protocol(0))`, after the
   `protocol_version` alert. The server issues no session tickets and keeps no session
-  cache. Every handshake is full. Key logging, secret extraction and early data
-  are disabled. `accept` requests no client certificate; `accept_verified` requires one
+  cache. Every handshake is full. Key logging and early data are disabled. Once both
+  Finished messages are through, the traffic secrets pass from the handshake to the
+  provider's own TLS 1.3 records, the same records `tls.connect` uses (TLS-2): they
+  seal into the session's committed-ciphertext slot and send it zero-copy where the
+  socket's ring does, and no secret reaches the program or any other process. `accept` requests no client certificate; `accept_verified` requires one
   (client certificates, below). Neither computes a channel binding value (TLS-6).
 
 Checks before issue. Each sends one nonblocking fatal `internal_error` alert (80), closes

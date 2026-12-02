@@ -659,6 +659,9 @@ fn tls_server_loopback_laws() {
             "--nocapture",
         ])
         .env("TLS_SERVER_LOOPBACK_CHILD", "1")
+        // Loopback skips zero-copy under `auto`; these laws hold the server's
+        // records to the io_uring zero-copy send path, as the client's are.
+        .env(hirsel_core_net::SEND_ZC_ENV, "always")
         .output()
         .unwrap();
     assert!(
@@ -829,6 +832,57 @@ fn identity_cache_laws(run: &mut Run, server: &Server) {
     assert_eq!(stats(run).cached_identities, d0.cached_identities);
 }
 
+/// Server records seal into the session's transmit slot and send it with
+/// SEND_ZC (TLS-9, TLS-2). Bug caught: an accepted stream that still writes
+/// through rustls's buffered connection, which copies every record through
+/// `send(2)` and never posts a zero-copy notification.
+fn zero_copy_sends(run: &mut Run, server: &Server) {
+    let poller = run.files.sockets.poller().unwrap();
+    if poller.tx_slot(1).is_none() {
+        // No io_uring SEND_ZC on this kernel: nothing sends zero-copy.
+        return;
+    }
+    let (notified, _) = poller.tx_notifications();
+    let leaf = fixture("alpha.der");
+    let http = b"http/1.1".as_slice();
+    let body: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
+    let key_secret = run.serving_key("alpha", b"tls_serve");
+    let client = client(server.port, Some("alpha.test"), &[http]);
+    let key = run.take(server, &client);
+    let hello = run.hello(key);
+    assert_eq!(hello.error, IoError::OK);
+    let accepted = run.serve(hello.value, &[&leaf], key_secret, &[http]);
+    assert_eq!(accepted.error, IoError::OK);
+    let sent = unsafe {
+        hirsel_core_host_send_pair(
+            &raw mut *run.context,
+            accepted.value | 2,
+            &input(&body),
+            &input(b""),
+            0,
+            0,
+            0,
+            33,
+        )
+    };
+    assert_eq!((sent.error, sent.value), (IoError::OK, body.len() as u64));
+    run.release_halves(accepted.value);
+    let (_, got, received) = client.peer.join().unwrap().unwrap();
+    assert_eq!(got, leaf);
+    assert_eq!(received, body);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while poller.tx_notifications().0 == notified {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no SEND_ZC notification for the server's records"
+        );
+        run.files.sockets.poll(Some(100), |_| {}).unwrap();
+    }
+    unsafe {
+        hirsel_rt_host::secret::hirsel_core_secret_drop(&raw mut *run.context, key_secret);
+    }
+}
+
 #[test]
 fn tls_server_loopback_child() {
     if std::env::var_os("TLS_SERVER_LOOPBACK_CHILD").is_none() {
@@ -840,6 +894,7 @@ fn tls_server_loopback_child() {
     hello_authority(&mut run);
     handshakes(&mut run, &server);
     identity_cache_laws(&mut run, &server);
+    zero_copy_sends(&mut run, &server);
     tl21(&mut run, &server);
     client_certificates(&mut run, &server);
     presenting_client(&mut run, &server);

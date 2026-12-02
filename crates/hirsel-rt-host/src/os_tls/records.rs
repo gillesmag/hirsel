@@ -8,6 +8,7 @@ use rustls::{
     client::ClientConnectionData,
     crypto::cipher::{Iv, Nonce},
     kernel::KernelConnection,
+    server::ServerConnectionData,
 };
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -222,7 +223,7 @@ pub(crate) enum Opened {
 /// plaintext stays where it was received and the caller zeroes it (TLS-7's
 /// credential exchange). The handshake is rustls'; it holds no key bytes.
 pub(crate) struct OwnedRecords {
-    handshake: PostHandshake,
+    handshake: PostHandshake<ClientConnectionData>,
     tx_key: TrafficKey,
     rx_key: TrafficKey,
     limit: u64,
@@ -456,8 +457,8 @@ impl Drop for ZcTx {
     }
 }
 
-pub(super) struct Records {
-    handshake: PostHandshake,
+pub(super) struct Records<D: Side> {
+    handshake: PostHandshake<D>,
     tx_key: TrafficKey,
     rx_key: TrafficKey,
     tx_limit: u64,
@@ -473,10 +474,10 @@ pub(super) struct Records {
     consecutive_empty: u8,
 }
 
-impl Records {
+impl<D: Side> Records<D> {
     pub(super) fn new(
         secrets: ExtractedSecrets,
-        kernel: KernelConnection<ClientConnectionData>,
+        kernel: KernelConnection<D>,
         rx: Slot,
         capacity: usize,
     ) -> Result<Self, Outcome> {
@@ -729,7 +730,7 @@ enum ReadEnd {
     Transport(Outcome),
 }
 
-impl SecureStream for Records {
+impl<D: Side> SecureStream for Records<D> {
     fn receive(&mut self, fd: i32, destination: &mut [u8]) -> Option<Outcome> {
         if destination.is_empty() {
             return Some(self.read_end.unwrap_or_else(|| count(0)));
@@ -815,12 +816,32 @@ impl SecureStream for Records {
 
 /// Only tickets can require significant reassembly. Keep the common case in
 /// the receive slot and allocate scratch on the first spanning message.
-struct PostHandshake {
-    kernel: KernelConnection<ClientConnectionData>,
+/// What differs between the two ends after the handshake: a client takes
+/// the server's tickets, and a server takes none (RFC 8446 §4.6.1).
+pub(super) trait Side: Send + Sized + 'static {
+    fn ticket(kernel: &mut KernelConnection<Self>, payload: &[u8]) -> Result<(), AlertDescription>;
+}
+
+impl Side for ClientConnectionData {
+    fn ticket(kernel: &mut KernelConnection<Self>, payload: &[u8]) -> Result<(), AlertDescription> {
+        kernel
+            .handle_new_session_ticket(payload)
+            .map_err(|_| AlertDescription::DecodeError)
+    }
+}
+
+impl Side for ServerConnectionData {
+    fn ticket(_: &mut KernelConnection<Self>, _: &[u8]) -> Result<(), AlertDescription> {
+        Err(AlertDescription::UnexpectedMessage)
+    }
+}
+
+struct PostHandshake<D> {
+    kernel: KernelConnection<D>,
     fragment: Vec<u8>,
 }
 
-impl PostHandshake {
+impl<D: Side> PostHandshake<D> {
     fn consume(&mut self, mut input: &[u8]) -> Result<Option<bool>, AlertDescription> {
         let Self { kernel, fragment } = self;
         while !input.is_empty() {
@@ -852,9 +873,7 @@ impl PostHandshake {
             };
             let payload = &message[HANDSHAKE_HEADER..];
             match message[0] {
-                NEW_SESSION_TICKET => kernel
-                    .handle_new_session_ticket(payload)
-                    .map_err(|_| AlertDescription::DecodeError)?,
+                NEW_SESSION_TICKET => D::ticket(kernel, payload)?,
                 KEY_UPDATE => {
                     // A change of keys must align with a record boundary.
                     if !input.is_empty() {
