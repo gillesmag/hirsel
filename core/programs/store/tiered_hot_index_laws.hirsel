@@ -221,9 +221,9 @@ fn l102_bands(db: Db, bands: Aggregate[u64], n: u64) -> Result[(), Error] waits 
         expected[g].count += 1
         expected[g].sum += k
     }
-    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
-        100000000u64), (copy_env(bands), take expected), fn(tx: Tx, input: (Aggregate[u64], List[
-        Totals])) -> Result[bool, Error] {
+    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db),
+        Some(100000000u64), (copy_env(bands), take expected), fn(tx: Tx, input: (Aggregate[u64],
+        List[Totals])) -> Result[bool, Error] {
         for g in 0u64 .. list.len(input.1) + 1u64 {
             let seen = totals(tx, input.0, g)?
             let (members, total) = if g < list.len(input.1) {
@@ -252,8 +252,8 @@ fn l102_by_v(db: Db, ix: Index[u64, u64, u64, ()], n: u64) -> Result[(), Error] 
     for k in 0u64 .. n {
         list.push(mut model, (k % 97, k))
     }
-    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db), Some(
-        100000000u64), (copy_env(ix), take model), fn(tx: Tx, input: (Index[u64, u64, u64, ()],
+    let Seen(Seen(value: Ok(true), ..)) = look(reader(db, READER_PIN_MIN)?, snapshot(db),
+        Some(100000000u64), (copy_env(ix), take model), fn(tx: Tx, input: (Index[u64, u64, u64, ()],
         List[(u64, u64)])) -> Result[bool, Error] {
         exact_index_entries(tx, input.0, clone(input.1))
     })? else {
@@ -432,16 +432,17 @@ fn l102_lease_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration
 fn l102_leased_refusal(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let attempt = install_fixture_bytes(16u64, 7u8)
-    let first = begin_export_copy(mut db, scratch, deploy_result(failure_result_from_rep(
-        types.copied(attempt)))?, 1u64)?
+    let first = begin_export_copy(mut db, scratch,
+        deploy_result(failure_result_from_rep(types.copied(attempt)))?, 1u64)?
     let exported = export_copy(take first)?
-    let mut source = open_export_funded(exported.dir, c, attempt, deploy_result(hot_options(
-        65536))?)?
+    let mut source = open_export_funded(exported.dir, c, attempt,
+        deploy_result(hot_options(65536))?)?
     let staged = deploy_result(l102_lease_stage(source, tasks))?
-    write_prepared(mut source, staged, exported.dir, PreparedTarget(describe: install_fixture_bytes(
-        32u64, 66u8), release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(
-        32u64, 68u8), resident_limit: 268435456u64, pack_bytes: 1048576u64,
-        checkpoint_bytes: 4096u64, journal_limit: 16781392u64, limits: None))?
+    write_prepared(mut source, staged, exported.dir, PreparedTarget(
+        describe: install_fixture_bytes(32u64, 66u8), release: install_fixture_bytes(32u64, 67u8),
+        digest: install_fixture_bytes(32u64, 68u8), resident_limit: 268435456u64,
+        pack_bytes: 1048576u64, checkpoint_bytes: 4096u64, journal_limit: 16781392u64,
+        limits: None), install_fixture_bytes(32, 24))?
     let checked = validate_prepared(exported.dir)?
     let work = reserve_import(mut db, take checked)?
     let assembled = import_trees(take work)?
@@ -623,16 +624,16 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     l70_pack_room()?
     let store_dir = disk_test_directory(d)
     let scratch = disk_test_directory(d)
-    let mut memory_db = memory_funded(c, r, result.unwrap(bind_settings(Memory, 1074790400u64,
-        default_settings())))
+    let mut memory_db = memory_funded(c, r,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     if let Error(Tiered(Memory)) = set_residency(mut memory_db, 1, Tiered) {} else {
         fail("L70(c): expected Tiered(Memory) for memory residency")
     }
     close(take memory_db)?
     {
         let floor = 182375272u64
-        let mut at_floor = open_funded(tasks, disk_test_directory(d), c, r, l70_open_options(
-            floor)?)?
+        let mut at_floor = open_funded(tasks, disk_test_directory(d), c, r,
+            l70_open_options(floor)?)?
         let rows = archive_hold_table(mut at_floor)?
         l96_put_bytes(mut at_floor, rows, 1, b"x")?
         // The 64 MiB floor is the Memory rows' room: one occupied row fits it.
@@ -649,8 +650,8 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     hot_rows(mut db, string.from("renamed"), 300)?
     let export_attempt = b"l70-export-lift!"
     let scratch_before = refusal_directory(scratch)
-    let leased_job = match begin_export_copy(mut db, scratch, failure_result_from_rep(types.copied(
-        export_attempt))?, 0) {
+    let leased_job = match begin_export_copy(mut db, scratch,
+        failure_result_from_rep(types.copied(export_attempt))?, 0) {
         Ok(take job) => take job,
         Error(_) => fail("L70(c): expected log@1 Tiered export lease to succeed"),
     }

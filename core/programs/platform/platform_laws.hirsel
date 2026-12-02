@@ -947,6 +947,7 @@ fn to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
     assembled_new(mut r)
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), take preview)
 }
 
@@ -959,8 +960,8 @@ fn prepared(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
     let a = r.a
     helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
         plan_bytes(operator.no_triggers()))
-    apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+    apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))))
 }
 
 // What the launcher was asked: OLD 1 an export, 2 a cutover, 3 an abort; 4 an Assemble,
@@ -1204,8 +1205,8 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
     old_says(mut r, old, PlaceExported(1u64, "export-2"))
     helper_answers(mut r, helper_child(old, PrepareMode(retry, "export-2", list.new())),
         plan_bytes(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
     expect(still_preparing(r) && gens(r, "g") == two(1u64, 2u64),
         "L52: the retry's candidate started while the discarded one was live")
     finish(mut r, discarded, Code(0i32), Some(None))

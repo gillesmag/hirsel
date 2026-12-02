@@ -574,6 +574,7 @@ fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
     }
     match selection {
         Install(_) => true,
+        PlannedInstall(_, _) => true,
         InstallAt(_, _) => true,
         _ => false,
     }

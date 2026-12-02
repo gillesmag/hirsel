@@ -364,6 +364,11 @@ authority, completion, receipt and output properties. Both work offline.
 ### Submitting a release
 
 `hirsel deploy [DIR [--source ROOT] | --recipe R] --spec SPEC [--create] [--plan] [--wait[=DURATION]] [--request-id D]`
+Before exporting the Store, the running release sends its catalog snapshot to the
+candidate's planner. A refusal ends the deploy while the running release continues
+serving. A prepared deploy plan includes the evolution digest under
+`facts.migration.plan_digest`.
+
 uses the selected host context. Select a group with the context, `--group NAME` or the document's name. For an attested recipe, `--code-store DIR` selects its local object store.
 Begin or Register includes the encoded recipe with its root. The host hashes the
 recipe and answers with the exact missing object keys. The CLI sends those objects,
@@ -1255,6 +1260,7 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added\|removed\|changed] [--explain] [--json]` | prints the rows that differ between two boundaries, in COLLECTION or in every collection, as `added KEY VALUE`, `removed KEY VALUE`, `changed KEY FROM TO` and `schema KEY FROM_NUMBER TO_NUMBER VALUE` lines. `--explain` first prints `plan changes` (one mount, O(k log n)) or `plan merge` (two key-ordered scans). `--kind` keeps one kind; `changed` includes `schema`. A reversed pair prints the reverse diff |
 | `hirsel store export SOURCE [COLLECTION…] [--state DIR \| --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl\|csv\|parquet --out DIR [--since MANIFEST] [--json]` | exports all selected collections at one read-only boundary into the new directory `DIR` with `manifest.json`. Reserved `hirsel.*` collections are exported only when named. JSONL writes lossless `{"key":..,"value":..}` lines where sums are `{"Variant":[fields]}`, `u64` and `i64` are decimal strings, and bytes are base64. CSV and Parquet flatten nested records into dotted columns, optional fields into nullable columns, sums into a `$tag` column plus nullable payload columns, and `List`/`Map` values into JSON text columns. `--since MANIFEST` exports only upserts and deletes from the manifest's boundary to the selected boundary. `--json` prints `manifest.json` on stdout |
 | `hirsel store rehearse DIR --release EXE [--json]` | Runs the candidate migration on a private copy of the offline store and prints its evolution plan: each step, a `refuse` line for each refusal, and the `rollback:` line. |
+| `hirsel store rehearse --hold CHILD --release EXE [--json]` | Rehearses the candidate at the archive boundary held by the Preview child. Uses a private scratch restore of that boundary. |
 | `hirsel store rehearse --snapshot FILE --release EXE [--json]` | Prints the candidate's evolution plan against a catalog snapshot instead of a store, with no `store sizes` line. A Unique conflict and a backfill's counts are decided by rows, so it reports no SE301 and reads and writes 0. |
 | `hirsel store snapshot [DIR] --release EXE -o FILE` | Writes the catalog snapshot (catalog rows and row counts, no row) of a private copy of the offline store at DIR, or with no DIR of the release's own schema on an empty store, to FILE. For a point in a Place's archive, mount it with `hirsel preview create PLACE --at POINT` and snapshot the child's directory. |
 | `hirsel store snapshot --state DIR --group NAME -o FILE` | Writes the catalog snapshot of a served group's store, taken by its running serving place at its Store's head while it serves, to FILE. A cold group is refused with its store directory; a deploy or backup in flight is refused Busy. |
@@ -1288,6 +1294,14 @@ restored store keeps its source's identity: restore replaces a lost store and do
 An interrupted restore leaves a directory that no `open` accepts; remove it and run the restore
 again. The `--release` forms exit as the release does when it refuses to start (nonzero,
 `store verify found N problems` on stderr).
+
+A successful rehearsal against rows prints `plan DIGEST`. To authorize that same
+plan on a stopped Store, start the candidate with `--hirsel-install`<!-- doc-ref: external --> and `--plan DIGEST`.
+The Store compares the candidate image and the recovered catalog version before
+rotation or claim. The report lists any validation scan and the largest fan-in
+observed for each lookup handle. `--snapshot` checks the catalog without reading rows.
+
+`store rehearse` refuses a Store format or Describe layout mismatch before planning and reports the stored and supported numbers.
 
 `store rehearse` prints one line for each step of the plan: `resolve T: value schema N
 appended, R rows keep their stored schemas`, `add table T`, `backfill T.IX (CAUSE): read

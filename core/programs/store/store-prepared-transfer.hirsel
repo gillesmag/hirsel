@@ -1,6 +1,9 @@
 // Ships the whole preparation; later catch-up rounds ship ROUND deltas onto it.
 pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
-    take target: PreparedTarget) -> Result[(), DeployError] waits {
+    take target: PreparedTarget, take plan_digest: Bytes) -> Result[(), DeployError] waits {
+    if list.len(plan_digest) != 32u64 {
+        return Error(ImportMalformed)
+    }
     let mut built_roots = pages.share_roots(staged.plan.schema.roots)
     let mut built_next_node = staged.plan.schema.next_node
     let mut extra_rewrites: List[transfer.ActivationRewrite] = list.new()
@@ -13,8 +16,8 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
         save_child_cut_pack(source, ctx.next_pack)
     }
     if list.len(staged.queued_rewrites) != 0 {
-        let backend: pager.TieredPageBackend = PagerDirect(source.dir, store_key_to_rep(
-            source.db.store))
+        let backend: pager.TieredPageBackend = PagerDirect(source.dir,
+            store_key_to_rep(source.db.store))
         deploy_result(check_queued_rewrites(transfer.clone_pager_backend(backend),
             pager.pin_partition(source.db.pager), source.stamp.opened, source.db.store, staged,
             built_roots.collections, indexes.write_rows(indexes.index_registry(
@@ -28,33 +31,33 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
             save_child_cut_pack(source, ctx.next_pack)
         }
     }
-    let delta = deploy_result(failure_result_from_rep(transfer.catalog_changes(pages.holder_heads(
-        source.db.holders)[0].roots, built_roots)))?
-    let ranges = deploy_result(failure_result_from_rep(transfer.changed_ranges(delta,
-        source.stamp.next_table, staged.plan.schema.next_table)))?
-    let has_tiered = pages.tiered_collections(pages.holder_heads(
-        source.db.holders)[0].roots.collections.root) || pages.tiered_collections(
-        built_roots.collections.root)
-    let snap = snapshot_from(source.db, 0u64, source.stamp.head, built_roots, int.saturating_add(
-        built_next_node, 1), None)
+    let delta = deploy_result(failure_result_from_rep(
+        transfer.catalog_changes(pages.holder_heads(source.db.holders)[0].roots, built_roots)))?
+    let ranges = deploy_result(failure_result_from_rep(
+        transfer.changed_ranges(delta, source.stamp.next_table, staged.plan.schema.next_table)))?
+    let has_tiered = pages.tiered_collections(
+        pages.holder_heads(source.db.holders)[0].roots.collections.root) ||
+        pages.tiered_collections(built_roots.collections.root)
+    let snap = snapshot_from(source.db, 0u64, source.stamp.head, built_roots,
+        int.saturating_add(built_next_node, 1), None)
     let mut inventory: List[transfer.Inventory] = list.with_capacity(list.len(ranges))
     for desc in ranges {
-        if deploy_result(failure_result_from_rep(transfer.table_is_tiered(built_roots.collections,
-            desc.id)))? {
+        if deploy_result(
+            failure_result_from_rep(transfer.table_is_tiered(built_roots.collections, desc.id)))? {
             let (row_total, digest) = deploy_result(tiered_range_inventory_direct(source.dir,
                 source.db.store, pager.pin_partition(source.db.pager), snap, desc.id))?
-            list.push(mut inventory, transfer.Inventory(id: desc.id, count: row_total,
-                digest: digest))
+            list.push(mut inventory,
+                transfer.Inventory(id: desc.id, count: row_total, digest: digest))
         } else {
-            let mut cursor = deploy_result(failure_result_from_rep(transfer.entries_of(
-                built_roots.collections, desc.id)))?
+            let mut cursor = deploy_result(
+                failure_result_from_rep(transfer.entries_of(built_roots.collections, desc.id)))?
             let mut row_total = 0u64
             let mut checksum = std.check.start()
             // Unbounded: walks a cursor until its rows run out.
-            while let Some((key, value)) = deploy_result(failure_result_from_rep(catalog.next_bytes(
-                mut cursor)))? forever {
-                deploy_result(failure_result_from_rep(transfer.checksum_row(mut checksum, key,
-                    value)))?
+            while let Some((key, value)) = deploy_result(
+                failure_result_from_rep(catalog.next_bytes(mut cursor)))? forever {
+                deploy_result(
+                    failure_result_from_rep(transfer.checksum_row(mut checksum, key, value)))?
                 row_total += 1
             }
             list.push(mut inventory, transfer.Inventory(id: desc.id, count: row_total,
@@ -65,8 +68,8 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
     let ctx = format.DiskContext(store: store_key_to_rep(source.db.store), role: 6,
         seq: source.stamp.opened)
     let meta = transfer.PreparedMeta(base: take base, target: prepared_target_to_rep(take target),
-        next_table: staged.plan.schema.next_table, changes: list.len(delta), ranges: list.len(
-        inventory))
+        next_table: staged.plan.schema.next_table, changes: list.len(delta),
+        ranges: list.len(inventory), plan_digest: take plan_digest)
     let metadata_codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
     let mut encoded_meta: Bytes = list.new()
     std.codec.encode(metadata_codec, mut encoded_meta, meta) ?=> |_| Scratch(Limit(Value))
@@ -74,54 +77,55 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
         return Error(Scratch(Limit(Value)))
     }
     let source_map = if has_tiered {
-        deploy_result(failure_result_from_rep(transfer.export_source_map(delta,
-            source.stamp.next_table, staged.plan.migrate_sources)))?
+        deploy_result(failure_result_from_rep(
+            transfer.export_source_map(delta, source.stamp.next_table,
+            staged.plan.migrate_sources)))?
     } else {
         list.new()
     }
     let rewrites = transfer_result(transfer.encode_rewrite_frame(staged.rewrites,
         staged.plan.schema.roots.collections, take extra_rewrites))?
-    let mut file = scratch_result(failure_result_from_rep(transfer.open_frames(d, "PREPARED", ctx,
-        source.frame_batch)))?
+    let mut file = scratch_result(
+        failure_result_from_rep(transfer.open_frames(d, "PREPARED", ctx, source.frame_batch)))?
     let delta_codec: std.codec.Codec[transfer.CatalogChange] = std.codec.of()
     let inventory_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
     let row_codec: std.codec.Codec[transfer.PreparedRow] = std.codec.of()
-    scratch_result(failure_result_from_rep(transfer.write_prepared_payload(mut file, 0x0081,
-        encoded_meta)))?
+    scratch_result(
+        failure_result_from_rep(transfer.write_prepared_payload(mut file, 0x0081, encoded_meta)))?
     for change in delta {
-        scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x0082,
-            delta_codec, change)))?
+        scratch_result(failure_result_from_rep(
+            transfer.write_prepared_frame(mut file, 0x0082, delta_codec, change)))?
     }
     for desc in inventory {
-        scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x0083,
-            inventory_codec, desc)))?
+        scratch_result(failure_result_from_rep(
+            transfer.write_prepared_frame(mut file, 0x0083, inventory_codec, desc)))?
     }
     if list.len(source_map) != 0 {
         let source_map_codec: std.codec.Codec[List[transfer.MigrateSource]] = std.codec.of()
-        scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file, 0x008B,
-            source_map_codec, source_map)))?
+        scratch_result(failure_result_from_rep(
+            transfer.write_prepared_frame(mut file, 0x008B, source_map_codec, source_map)))?
     }
     for desc in inventory {
-        if deploy_result(failure_result_from_rep(transfer.table_is_tiered(built_roots.collections,
-            desc.id)))? {
+        if deploy_result(
+            failure_result_from_rep(transfer.table_is_tiered(built_roots.collections, desc.id)))? {
             write_tiered_prepared_rows_direct(mut file, source.dir, source.db.store,
                 pager.pin_partition(source.db.pager), snap, desc.id, row_codec)?
         } else {
-            let mut rows = deploy_result(failure_result_from_rep(transfer.entries_of(
-                built_roots.collections, desc.id)))?
+            let mut rows = deploy_result(
+                failure_result_from_rep(transfer.entries_of(built_roots.collections, desc.id)))?
             // Unbounded: walks a cursor until its rows run out.
-            while let Some((take key, value)) = deploy_result(failure_result_from_rep(
-                catalog.next_bytes(mut rows)))? forever {
-                let row = transfer.PreparedRow(key: take key, value: deploy_result(
-                    failure_result_from_rep(types.copied(value)))?)
-                scratch_result(failure_result_from_rep(transfer.write_prepared_frame(mut file,
-                    0x0084, row_codec, row)))?
+            while let Some((take key, value)) = deploy_result(
+                failure_result_from_rep(catalog.next_bytes(mut rows)))? forever {
+                let row = transfer.PreparedRow(key: take key,
+                    value: deploy_result(failure_result_from_rep(types.copied(value)))?)
+                scratch_result(failure_result_from_rep(
+                    transfer.write_prepared_frame(mut file, 0x0084, row_codec, row)))?
             }
         }
     }
     if let Some(raw) = rewrites {
-        scratch_result(failure_result_from_rep(transfer.write_prepared_payload(mut file, 0x0085,
-            raw)))?
+        scratch_result(
+            failure_result_from_rep(transfer.write_prepared_payload(mut file, 0x0085, raw)))?
     }
     scratch_result(failure_result_from_rep(transfer.finish_frames(take file)))?
     let carried: Option[(pages.Roots, u64)] = if has_pending_indexes {
@@ -129,9 +133,9 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
     } else {
         None
     }
-    source.shipped = Some(transfer.ShippedImport(ranges: deploy_result(failure_result_from_rep(
-        transfer.shipped_ranges(built_roots.collections, ranges)))?, round: 0,
-        staged_roots: take carried))
+    source.shipped = Some(transfer.ShippedImport(ranges: deploy_result(
+        failure_result_from_rep(transfer.shipped_ranges(built_roots.collections, ranges)))?,
+        round: 0, staged_roots: take carried))
     Ok(())
 }
 
@@ -155,11 +159,11 @@ pub fn validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] waits {
 
 fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedImport,
     DeployError] waits {
-    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",
-        Read))))?
+    let mut file = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read))))?
     let header = scratch_result(failure_result_from_rep(transfer.prepared_read(mut file, 72u64)))?
-    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", header,
-        6, None, optional_store_key_to_rep(None))))?
+    let head = deploy_result(failure_result_from_rep(
+        manifest.disk_read_header("PREPARED", header, 6, None, optional_store_key_to_rep(None))))?
     let mut digest = std.sha256.start()
     std.sha256.add(mut digest, header, 0u64, 72u64)
     let mut input = transfer.PreparedInput(file: take file, ctx: head.context, offset: 72u64,
@@ -173,7 +177,8 @@ fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedI
         meta.base.store_lo != head.context.store.lo || meta.base.opened != head.context.seq ||
         meta.base.branch != 0 || meta.base.next_table == 0 || meta.next_table <
         meta.base.next_table || list.len(meta.target.digest) != 32 || list.len(
-        meta.target.release) != 32 || list.len(meta.target.describe) == 0 {
+        meta.target.release) != 32 || list.len(meta.target.describe) == 0 || list.len(
+        meta.plan_digest) != 32u64 {
         return Error(ImportMalformed)
     }
     let mut delta: List[transfer.CatalogChange] = list.new()
@@ -185,15 +190,15 @@ fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedI
         transfer_result(transfer.validate_delta(changed, meta.base.next_table))?
         list.push(mut delta, take changed)
     }
-    let needed = deploy_result(failure_result_from_rep(transfer.changed_ranges(delta,
-        meta.base.next_table, meta.next_table)))?
+    let needed = deploy_result(failure_result_from_rep(
+        transfer.changed_ranges(delta, meta.base.next_table, meta.next_table)))?
     if list.len(needed) != meta.ranges {
         return Error(ImportMalformed)
     }
     let mut inventory: List[transfer.Inventory] = list.new()
     for _ in 0u64 .. meta.ranges {
-        list.push(mut inventory, transfer_result(transfer.prepared_frame(mut input, 0x0083,
-            inventory_codec))?)
+        list.push(mut inventory,
+            transfer_result(transfer.prepared_frame(mut input, 0x0083, inventory_codec))?)
     }
     let source_map = if meta.changes != 0 {
         transfer_result(transfer.read_optional_source_map(mut input))?
@@ -206,13 +211,14 @@ fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedI
     } else {
         let base_descs = match owner {
             Some(db) => match transfer.active_lease(disk_state(db).transfer) {
-                Some(lease) => deploy_result(failure_result_from_rep(
-                    transfer.base_descriptors_from_tree(lease.collections)))?,
+                Some(lease) => deploy_result(
+                    failure_result_from_rep(transfer.base_descriptors_from_tree(
+                    lease.collections)))?,
                 None => deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
                     pages.holder_heads(db.holders)[0u64].roots.collections)))?,
             },
-            None => deploy_result(failure_result_from_rep(transfer.read_export_base_descriptors(d,
-                head.context.store)))?,
+            None => deploy_result(failure_result_from_rep(
+                transfer.read_export_base_descriptors(d, head.context.store)))?,
         }
         transfer_result(transfer.derive_range_residencies(base_descs, needed, source_map,
             meta.base.next_table, false))?
@@ -281,8 +287,8 @@ pub fn reserve_import(mut db: Db, take validated: ValidatedImport) -> Result[Imp
     // Authoritative residency derivation from OLD's leased base + 0x008B (§13.10a).
     let needed = deploy_result(failure_result_from_rep(transfer.changed_ranges(payload.delta,
         payload.meta.base.next_table, payload.meta.next_table)))?
-    let base_descs = deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
-        lease.collections)))?
+    let base_descs = deploy_result(
+        failure_result_from_rep(transfer.base_descriptors_from_tree(lease.collections)))?
     let residencies = transfer_result(transfer.derive_range_residencies(base_descs, needed,
         payload.source_map, payload.meta.base.next_table, true))?
     let mut has_tiered = false
@@ -406,8 +412,8 @@ pub fn import_trees(take work: ImportWork) -> Result[Imported, DeployError] {
                 digest: checked_range.digest, residency: ResidentTiered))
             continue
         }
-        let built = deploy_result(failure_result_from_rep(pages.page_result(page_layout.bulk(
-            checked_range.rows, Collection, inline, mut ids))))?
+        let built = deploy_result(failure_result_from_rep(
+            pages.page_result(page_layout.bulk(checked_range.rows, Collection, inline, mut ids))))?
         if ids - 1 > high {
             return Error(IdBound)
         }

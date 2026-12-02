@@ -6,7 +6,8 @@
 // holds the catalog key of each 0x0082 change.
 pub type ImportedMigration: codec + send {
     digest: Bytes,
-    changes: List[Bytes]
+    changes: List[Bytes],
+    plan_digest: Bytes
 }
 
 // Rows the operator saw and the choices made for them. OLD checks these keys
@@ -64,9 +65,9 @@ fn checked_host_import(exported: store.Exported, description: Bytes, release: By
         return Error(ImportMalformed)
     }
     let image = import_image(description)?
-    let (take migrated, take changes) = store.import_migration(checked)?
+    let (take migrated, take changes, take plan_digest) = store.import_migration(checked)?
     Ok((take checked, take image, take approved, ImportedMigration(digest: take migrated,
-        changes: take changes)))
+        changes: take changes, plan_digest: take plan_digest)))
 }
 
 fn reserve_host_import(mut db: store.Db, take checked: store.ValidatedImport, image: Bytes,

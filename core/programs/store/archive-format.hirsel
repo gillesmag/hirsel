@@ -238,10 +238,11 @@ fn put_preview_hold(mut out: Bytes, h: PreviewHoldRep) {
 fn read_preview_hold(raw: Bytes, at: u64) -> PreviewHoldRep {
     let child = types.StoreKey(hi: read_le(raw, at, 8), lo: read_le(raw, at + 8, 8))
     let b = RestoreBoundary(source_kind: raw[at + 24], base_ordinal: read_le(raw, at + 25, 8),
-        base_digest: read_le(raw, at + 33, 8), unit: read_le(raw, at + 41, 8), epoch: read_le(raw,
-        at + 49, 8), unit_digest: read_le(raw, at + 57, 8), frame_end: read_le(raw, at + 65, 8))
-    PreviewHoldRep(child, binding_id: read_le(raw, at + 16, 8), boundary: b, until_ms: read_le(raw,
-        at + 73, 8), stamp: read_le(raw, at + 81, 8))
+        base_digest: read_le(raw, at + 33, 8), unit: read_le(raw, at + 41, 8),
+        epoch: read_le(raw, at + 49, 8), unit_digest: read_le(raw, at + 57, 8),
+        frame_end: read_le(raw, at + 65, 8))
+    PreviewHoldRep(child, binding_id: read_le(raw, at + 16, 8), boundary: b,
+        until_ms: read_le(raw, at + 73, 8), stamp: read_le(raw, at + 81, 8))
 }
 
 pub type ArchiveHeadRep: shareable + send {
@@ -310,8 +311,9 @@ fn read_archive_cursor(file: String, raw: Bytes, mut at: u64) -> Result[ArchiveC
         return Error(disk_fault(file, at, Malformed))
     }
     let c = ArchiveCursorRep(source_kind, ordinal: read_le(raw, at + 1, 8), sub: read_le(raw, at +
-        9, 8), gen: read_le(raw, at + 17, 8), digest: read_le(raw, at + 25, 8), len: read_le(raw,
-        at + 33, 8), main_version: read_le(raw, at + 41, 8), main_at: read_le(raw, at + 49, 8))
+        9, 8), gen: read_le(raw, at + 17, 8), digest: read_le(raw, at + 25, 8),
+        len: read_le(raw, at + 33, 8), main_version: read_le(raw, at + 41, 8),
+        main_at: read_le(raw, at + 49, 8))
     at += ARCHIVE_CURSOR_BYTES
     Ok(c)
 }
@@ -472,7 +474,7 @@ fn decode_archive_envelope(file: String, expected_store: types.StoreKey, expecte
     }
     let ver = read_le(raw, 24, 4)
     if ver != DISK_FORMAT {
-        return Error(Unsupported(ver))
+        return Error(NewStore(FormatWord(ver, DISK_FORMAT)))
     }
     let f_kind: u16 = list.word_le(raw, 72)
     let f_flags: u16 = list.word_le(raw, 74)
@@ -640,11 +642,11 @@ pub fn decode_archive_head(key: String, expected_store: types.StoreKey, raw: Byt
     if list.len(p) - at < 16 {
         return Error(disk_fault(key, 72 + at, Malformed))
     }
-    let mut incarnation: Inline[u8, 16] =[0; 16]
+    let mut incarnation: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         incarnation[i] = p[at + i]
     }
-    if incarnation ==[0u8; 16] {
+    if incarnation == [0u8; 16] {
         return Error(disk_fault(key, 72 + at, Malformed))
     }
     at += 16

@@ -166,13 +166,14 @@ fn stack_law_prepare(mut r: Rig, name: String, a: launcher.Attempt) -> launcher.
     let e: List[launcher.Event] = [Assembled(a, image_two(), image_two(), 5u64, 6u64)]
     feed(mut r, take e)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
         preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
         plan_bytes(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
     old
 }
 

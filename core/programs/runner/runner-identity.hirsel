@@ -10,8 +10,8 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
         return Error(Bounds)
     }
     let identity = ReleaseIdentity(revision: clone(description.revision),
-        n_place: description.n_place, exported: clone(description.exported), bindings: clone(
-        description.bindings))
+        n_place: description.n_place, exported: clone(description.exported),
+        bindings: clone(description.bindings))
     let codec: std.codec.Codec[ReleaseIdentity] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, mut payload, identity) ?=> |_| Bounds
@@ -47,6 +47,17 @@ fn store_describe_version(db: store.Db) -> Result[u32, store.Error] waits {
     }
     let mut at = 0u64
     describe_layout_version(raw, mut at)
+}
+
+fn evolution_open_error(take problem: store.Error) -> OpenError {
+    if let NewStore(found) = problem {
+        return NewStore(found)
+    }
+    if let UnsupportedDescribeVersion(found, supported) = problem {
+        let boundary: store.PlatformNumber = DescribeLayout(int.widen(found), int.widen(supported))
+        return NewStore(boundary)
+    }
+    Store(take problem)
 }
 
 fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(), store.Error] {
@@ -96,9 +107,9 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
             let _ = event_schemas(entry) ?=> Decode
         }
     }
-    Ok(Describe(digest: take digest, target: take target, n_place: n_place, revision: clone(
-        revision), exported: take exported, tables: take tables, bindings: take bindings,
-        hooks: take hooks))
+    Ok(Describe(digest: take digest, target: take target, n_place: n_place,
+        revision: clone(revision), exported: take exported, tables: take tables,
+        bindings: take bindings, hooks: take hooks))
 }
 
 pub type ReleaseRecord: codec + send {
@@ -163,8 +174,9 @@ fn capture_release(db: store.Db, version: u64, witness: u64) -> Result[Bytes, st
         Error(take problem) => return Error(take problem),
     }
     let (hi, lo) = store.identity_words(db)
-    let read = PlaceRead(store_hi: hi, store_lo: lo, binding: clone(current.binding), n_place: Some(
-        current.n_place), prepared: take prepared, witness_present: present, claim: take claim)
+    let read = PlaceRead(store_hi: hi, store_lo: lo, binding: clone(current.binding),
+        n_place: Some(current.n_place), prepared: take prepared, witness_present: present,
+        claim: take claim)
     encode_place_read(read)
 }
 
@@ -234,8 +246,8 @@ fn read_follower_release(f: store.Follower, witness: u64) -> Result[(u64, PlaceR
         None => list.new(),
     }
     let read = PlaceRead(store_hi: id.hi, store_lo: id.lo, binding: take binding, n_place,
-        prepared: take prepared, witness_present: present, claim: Some(PlaceClaim(epoch,
-        holder: take holder, attempt: take attempt)))
+        prepared: take prepared, witness_present: present,
+        claim: Some(PlaceClaim(epoch, holder: take holder, attempt: take attempt)))
     Ok((activation, take read, take description))
 }
 
@@ -244,8 +256,8 @@ fn bucket_not_current(take authority: store.Authority, plan: store.FollowerPlan,
     OpenError waits {
     let read = capture_follower(take authority, plan, tasks, clock, expect, witness, op_ms)
     match take read {
-        Ok((version, take description, take report)) => NotCurrent(Active(version, take description,
-            take report)),
+        Ok((version, take description, take report)) => NotCurrent(
+            Active(version, take description, take report)),
         Error(_) => NotCurrent(Active(activation, list.new(), list.new())),
     }
 }
@@ -348,7 +360,7 @@ fn generation_stamp[G: send, H: shareable + inert + send](r: Registry[G, H], n_p
     take revision: Bytes) -> Result[Bytes, store.Error] {
     let hooks = session_contracts(r)
     let identity = Describe(digest: list.new(), target: string.new(), n_place: n_place,
-        revision: take revision, exported: clone(r.t.exported), tables: list.new(), bindings: clone(
-        r.t.bindings), hooks: take hooks)
+        revision: take revision, exported: clone(r.t.exported), tables: list.new(),
+        bindings: clone(r.t.bindings), hooks: take hooks)
     Ok(identity_digest(identity) ?=> |_| Limit(Value))
 }

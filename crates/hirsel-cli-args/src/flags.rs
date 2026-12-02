@@ -228,6 +228,7 @@ flags! {
     RestoreTo ["--to"] "DEST" => "Publish under a fresh identity at this destination.";
     StoreRelease ["--release"] "EXE" => "The release executable that checks or repairs the store.";
     RepairFrom ["--from"] "SRC" => "Repair damaged packs from this stamped backup image of the store.";
+    StoreHold ["--hold"] "CHILD" => "Rehearse at the archive boundary held by this Preview.";
     StoreSnapshot ["--snapshot"] "FILE" => "Plan against this catalog snapshot instead of a store.";
     CheckAgainst ["--against"] "REV|live[:GROUP]" => "Plan the package's schema against a Store written by the package at this Git revision, or against the served group's live Store. Exits nonzero on a refusal.";
     DeskAt ["--at"] "SELECTOR" => "Read the store at latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN. On a directory, a selector other than latest needs --archive.";

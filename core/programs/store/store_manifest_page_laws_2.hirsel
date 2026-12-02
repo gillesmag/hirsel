@@ -1,8 +1,8 @@
 fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
     let (id, take page_record) = disk_read_page_manifest("MANIFEST", page_manifest_vector())?
-    failure_result_from_rep(manifest.disk_write_synced(path, "p-1",
-        manifest.page_data_pack_vector()))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(path, "p-1", manifest.page_data_pack_vector()))?
     failure_result_from_rep(manifest.disk_write_synced(path, "p-2", page_list_pack_vector()))?
     let validated = validate_directory_graph(path, id, take page_record, false)?
     {
@@ -35,8 +35,8 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     let manifest.ValidatedPageManifest(graph: take resolved, ..) = take validated
     let mut graph = take resolved
     let empty_collection = page_layout.empty(0, 0, Collection)
-    let page_nodes = failure_result_from_rep(manifest.attach_page_graph(mut graph,
-        empty_collection))?
+    let page_nodes = failure_result_from_rep(
+        manifest.attach_page_graph(mut graph, empty_collection))?
     let roots = pages.attach_page_roots(page_nodes, root_ptrs, inline, empty_collection)
     let mut key: Bytes = list.with_capacity(1)
     list.push(mut key, 16u8)
@@ -49,10 +49,10 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     // The checked pointer reads the inner PAGE. The file's only frame after
     // HEADER is the extension containing it, so the offset cannot be live.
     failure_result_from_rep(manifest.disk_write_synced(path, "p-2", page_planted_pack_vector()))?
-    failure_result_from_rep(manifest.disk_write_synced(path, "MANIFEST",
-        page_planted_manifest_vector()))?
-    failure_result_from_rep(manifest.disk_write_synced(path, "MANIFEST.tmp", string.as_bytes(
-        "tmp")))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(path, "MANIFEST", page_planted_manifest_vector()))?
+    failure_result_from_rep(
+        manifest.disk_write_synced(path, "MANIFEST.tmp", string.as_bytes("tmp")))?
     failure_result_from_rep(manifest.disk_write_synced(path, "p-3", string.as_bytes("leftover")))?
     match read_selected_page_manifest(path) {
         Error(Corrupt(Fault(why: Malformed, offset: 88, ..))) => (),
@@ -107,18 +107,19 @@ fn refuse_directory_format(d: Dir, c: Clock, r: Random, tasks: Tasks, id: StoreI
     let lock = failure_result_from_rep(journal.disk_lock(directory, c, 0, DEFAULT_LOCK_POLL_NS))?
     let observed: u64 = int.widen(word)
     match open_funded(tasks, directory, c, r, journal_crash_options()) {
-        Error(Unsupported(found)) if found == observed => (),
+        Error(NewStore(FormatWord(found, 21))) if found == observed => (),
         _ => return Error(Missing("directory format refusal")),
     }
     failure_result_from_rep(manifest.disk_io(host.close(take lock)))?
-    if failure_result_from_rep(manifest.disk_read_paged_file(directory, "MANIFEST", list.len(
-        page_record)))? != page_record || failure_result_from_rep(manifest.disk_read_paged_file(
-        directory, "MANIFEST.tmp", list.len(scratch)))? != scratch || failure_result_from_rep(
-        journal.disk_exists(directory, "j-1"))? {
+    if failure_result_from_rep(
+        manifest.disk_read_paged_file(directory, "MANIFEST", list.len(page_record)))? !=
+        page_record || failure_result_from_rep(
+        manifest.disk_read_paged_file(directory, "MANIFEST.tmp", list.len(scratch)))? != scratch ||
+        failure_result_from_rep(journal.disk_exists(directory, "j-1"))? {
         return Error(Missing("directory changed after format refusal"))
     }
-    let retired = failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0030, 1,
-        list.new())))?
+    let retired = failure_result_from_rep(
+        types.capacity(format.disk_seal(ctx, 72, 0x0030, 1, list.new())))?
     let mut unknown = failure_result_from_rep(types.copied(list.slice(current, 0, 72)))?
     list.append(mut unknown, retired)
     match disk_read_page_manifest("MANIFEST", unknown) {
@@ -132,18 +133,18 @@ fn refuse_frozen_bucket(id: StoreId) -> Result[(), Error] {
     let head = format.DiskContext(store: store_key_to_rep(id), role: 7, seq: 1)
     failure_result_from_rep(types.capacity(format.history_append_header(mut raw, head, 2, 1)))?
     match failure_result_from_rep(history.history_head_frame(format_header(head, raw, 9u32)?)) {
-        Error(Unsupported(9)) => (),
+        Error(NewStore(FormatWord(9, 21))) => (),
         _ => return Error(Missing("bucket head format refusal")),
     }
     list.clear(mut raw)
     let manifest = format.DiskContext(store: store_key_to_rep(id), role: 1, seq: 1)
     failure_result_from_rep(types.capacity(format.history_append_header(mut raw, manifest, 2, 1)))?
     let old = format_header(manifest, raw, 9u32)?
-    let reference = pages.HistoryRef(seq: 1, epoch: 2, len: list.len(old), digest: std.check.xxh3(
-        old, 0, list.len(old)))
-    match failure_result_from_rep(history.history_object_context("m-1", store_key_to_rep(id), 1,
-        reference, old)) {
-        Error(Unsupported(9)) => Ok(()),
+    let reference = pages.HistoryRef(seq: 1, epoch: 2, len: list.len(old),
+        digest: std.check.xxh3(old, 0, list.len(old)))
+    match failure_result_from_rep(
+        history.history_object_context("m-1", store_key_to_rep(id), 1, reference, old)) {
+        Error(NewStore(FormatWord(9, 21))) => Ok(()),
         _ => Error(Missing("bucket object format refusal")),
     }
 }
@@ -151,11 +152,11 @@ fn refuse_frozen_bucket(id: StoreId) -> Result[(), Error] {
 fn refuse_stream_format() -> Result[(), Error] {
     let sid = HostStreamId(hi: 3, lo: 4)
     let mut raw: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
-    let ctx = failure_result_from_rep(format.stream_header(mut raw, host_stream_id_to_rep(sid), 11,
-        1, 2, 1))?
+    let ctx = failure_result_from_rep(
+        format.stream_header(mut raw, host_stream_id_to_rep(sid), 11, 1, 2, 1))?
     match failure_result_from_rep(manifest.stream_read_header("reg", format_header(ctx, raw, 9u32)?,
         host_stream_id_to_rep(sid), 11)) {
-        Error(Unsupported(9)) => Ok(()),
+        Error(NewStore(FormatWord(9, 21))) => Ok(()),
         _ => Error(Missing("stream format refusal")),
     }
 }
@@ -164,7 +165,7 @@ fn refuse_stream_format() -> Result[(), Error] {
 fn disk_test_format_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let id = StoreId(hi: 1, lo: 2)
     // Retired formats and the next format word all refuse before modifying files.
-    for word in[9u32, 11u32, 12u32, 13u32, 14u32, 16u32, 19u32, 21u32] {
+    for word in [9u32, 11u32, 12u32, 13u32, 14u32, 16u32, 19u32, 22u32] {
         refuse_directory_format(d, c, r, tasks, id, word)?
     }
     refuse_frozen_bucket(id)?

@@ -140,6 +140,8 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         Attached(item) => Attached(optional_host_stream_id_to_rep(item)),
         Stream(item) => Stream(stream_refusal_to_rep(item)),
         Latched(item) => Latched(item),
+        PlanMismatch(take digest) => PlanMismatch(take digest),
+        ValidationFailed(take line) => ValidationFailed(take line),
         NewStore(item) => NewStore(match item {
             FormatWord(stored, release) => FormatWord(stored, release),
             DescribeLayout(stored, release) => DescribeLayout(stored, release),
@@ -201,6 +203,8 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         Attached(item) => Attached(optional_host_stream_id_from_rep(item)),
         Stream(item) => Stream(stream_refusal_from_rep(item)),
         Latched(item) => Latched(item),
+        PlanMismatch(take digest) => PlanMismatch(take digest),
+        ValidationFailed(take line) => ValidationFailed(take line),
         NewStore(item) => NewStore(match item {
             FormatWord(stored, release) => FormatWord(stored, release),
             DescribeLayout(stored, release) => DescribeLayout(stored, release),

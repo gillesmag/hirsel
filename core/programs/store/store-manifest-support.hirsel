@@ -29,8 +29,9 @@ pub fn stream_read_header(key: String, raw: Bytes, sid: types.HostStreamIdRep, r
     if list.len(raw) < 72 {
         return Error(format.disk_fault(key, 0, Truncated))
     }
-    let ctx = format.DiskContext(store: types.StoreKey(hi: format.read_le(raw, 32, 8),
-        lo: format.read_le(raw, 40, 8)), role: raw[28], seq: format.read_le(raw, 56, 8))
+    let ctx = format.DiskContext(
+        store: types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8)),
+        role: raw[28], seq: format.read_le(raw, 56, 8))
     let header = history_frame(key, ctx, raw, 0, 0x0001)?
     if header.end != 72 || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE") || format.read_le(
         raw, 30, 2) != 0 || format.read_le(raw, 64, 8) != 0 {
@@ -38,7 +39,7 @@ pub fn stream_read_header(key: String, raw: Bytes, sid: types.HostStreamIdRep, r
     }
     let disk_version = format.read_le(raw, 24, 4)
     if disk_version != format.DISK_FORMAT {
-        return Error(Unsupported(disk_version))
+        return Error(NewStore(FormatWord(disk_version, format.DISK_FORMAT)))
     }
     if raw[29] != 1 && raw[29] != 2 {
         return Error(Unsupported(int.widen(raw[29])))
@@ -112,14 +113,15 @@ pub fn stream_register_decode_reuse(raw: Bytes, sid: types.HostStreamIdRep, seen
         }
         list.push(mut rows, format.RegRow(store: types.StoreKey(hi: format.read_le(p, cursor, 8),
             lo: format.read_le(p, cursor + 8, 8)), epoch: format.read_le(p, cursor + 16, 8),
-            token: types.StoreKey(hi: format.read_le(p, cursor + 24, 8), lo: format.read_le(p,
-            cursor + 32, 8)), rev_hold: format.read_le(p, cursor + 40, 8), abandoned: state == 1))
+            token: types.StoreKey(hi: format.read_le(p, cursor + 24, 8),
+            lo: format.read_le(p, cursor + 32, 8)), rev_hold: format.read_le(p, cursor + 40, 8),
+            abandoned: state == 1))
         cursor += format.REG_ROW_BYTES
     }
-    Ok(format.StreamRegister(rev, sid: reg_sid, inc, holder: types.StoreKey(hi: format.read_le(p,
-        32, 8), lo: format.read_le(p, 40, 8)), collecting: p[48] == 1, low_inc: format.read_le(p,
-        49, 8), low_seq: format.read_le(p, 57, 8), index: reg_index, rows: replace(mut rows,
-        list.new())))
+    Ok(format.StreamRegister(rev, sid: reg_sid, inc,
+        holder: types.StoreKey(hi: format.read_le(p, 32, 8), lo: format.read_le(p, 40, 8)),
+        collecting: p[48] == 1, low_inc: format.read_le(p, 49, 8), low_seq: format.read_le(p, 57,
+        8), index: reg_index, rows: replace(mut rows, list.new())))
 }
 
 // Decodes what a batch key holds from its first bytes: INDEX (which needs
@@ -158,8 +160,8 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
         return Error(format.disk_fault(key, 72, Malformed))
     }
     if list.len(raw) < byte_len {
-        return Ok(Rows(format.BatchIndex(byte_len, seen_rev: format.read_le(raw, 92, 8),
-            rows: list.new())))
+        return Ok(Rows(
+            format.BatchIndex(byte_len, seen_rev: format.read_le(raw, 92, 8), rows: list.new())))
     }
     let frame = history_frame(key, head.ctx, list.slice(raw, 0, byte_len), 72, 0x0101)?
     let p = list.slice(raw, frame.payload, frame.end)
@@ -176,7 +178,7 @@ pub fn stream_batch_head(key: String, raw: Bytes, sid: types.HostStreamIdRep, in
         if offset != slice_at || (i > 0 && !format.stream_store_below(rows[i - 1].store, store)) {
             return Error(format.disk_fault(key, 72, Malformed))
         }
-        let mut digest: Inline[u8, 32] =[0; 32]
+        let mut digest: Inline[u8, 32] = [0; 32]
         for j in 0u64 .. 32 {
             digest[j] = p[cursor + 36 + j]
         }
@@ -406,8 +408,9 @@ pub fn disk_read_header(file: String, raw: Bytes, role: u8, seq: Option[u64], ex
     if list.len(raw) < 72 {
         return Error(format.disk_fault(file, 0, Truncated))
     }
-    let ctx = format.DiskContext(store: types.StoreKey(hi: format.read_le(raw, 32, 8),
-        lo: format.read_le(raw, 40, 8)), role: role, seq: format.read_le(raw, 56, 8))
+    let ctx = format.DiskContext(
+        store: types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8)),
+        role: role, seq: format.read_le(raw, 56, 8))
     let frame = disk_read_frame(file, ctx, raw, 0)?
     if frame.kind != 1 || frame.end != 72 {
         return Error(format.disk_fault(file, 0, Header))
@@ -418,7 +421,7 @@ pub fn disk_read_header(file: String, raw: Bytes, role: u8, seq: Option[u64], ex
     }
     let disk_version = format.read_le(raw, 24, 4)
     if disk_version != format.DISK_FORMAT {
-        return Error(Unsupported(disk_version))
+        return Error(NewStore(FormatWord(disk_version, format.DISK_FORMAT)))
     }
     if raw[29] != 0 {
         return Error(Unsupported(int.widen(raw[29])))
@@ -787,8 +790,8 @@ pub fn manifest_state(m: PageManifest, all: List[pages.Roots]) -> Result[pages.S
     for held in m.pins {
         let serial = list.len(pins)
         list.push(mut pins, pages.Pin(owner: held.owner, name: string.from(held.name),
-            branch: held.branch, version: held.version, serial: serial, roots: pages.share_roots(
-            all[k]), watermark: held.watermark))
+            branch: held.branch, version: held.version, serial: serial,
+            roots: pages.share_roots(all[k]), watermark: held.watermark))
         k += 1
     }
     Ok(pages.State(tips: take tips, pins: take pins, next_branch: m.next_branch,
@@ -1053,8 +1056,8 @@ pub fn stream_xindex_decode(key: String, raw: Bytes, sid: types.HostStreamIdRep,
             return Error(format.disk_fault(key, 72, Malformed))
         }
         cursor += plen
-        list.push(mut pins, format.StreamPin(store: store, pin_inc, pin_seq, prefix: take pfx,
-            first_pinned_ns: 0))
+        list.push(mut pins,
+            format.StreamPin(store: store, pin_inc, pin_seq, prefix: take pfx, first_pinned_ns: 0))
     }
     if cursor != size {
         return Error(format.disk_fault(key, 72, Malformed))
@@ -1126,7 +1129,7 @@ pub fn history_object_context(path: String, id: types.StoreKey, role: u8,
     }
     let disk_version = format.read_le(raw, 24, 4)
     if disk_version != format.DISK_FORMAT {
-        return Error(Unsupported(disk_version))
+        return Error(NewStore(FormatWord(disk_version, format.DISK_FORMAT)))
     }
     if raw[29] != 1 && raw[29] != 2 {
         return Error(Unsupported(int.widen(raw[29])))

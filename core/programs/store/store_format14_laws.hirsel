@@ -1,6 +1,6 @@
-// Format 12's independently encoded MANIFEST, refused as Unsupported(12).
+// Format 12's independently encoded MANIFEST, refused as NewStore(FormatWord(12, 21)).
 fn format12_manifest() -> Bytes {
-    let words: Inline[u64, 81] =[
+    let words: Inline[u64, 81] = [
         0x0000003800010001,
         0xefe8d888afc8637d,
         0x45524f5453524948,
@@ -94,7 +94,7 @@ fn format12_manifest() -> Bytes {
 // §13.1 current MANIFEST with the in-prefix fields replaced by a zero
 // binding_id. The frame checks use libxxhash, independent of the encoder.
 fn current_manifest_vector() -> Bytes {
-    let words: Inline[u64, 77] =[
+    let words: Inline[u64, 77] = [
         0x0000003800010001,
         0x74f4d5148eb8c51,
         0x45524f5453524948,
@@ -182,7 +182,7 @@ fn current_manifest_vector() -> Bytes {
 }
 
 fn format14_blob_index() -> Bytes {
-    let wire: Inline[u8, 93] =[
+    let wire: Inline[u8, 93] = [
         35,
         0,
         1,
@@ -285,7 +285,7 @@ fn format14_blob_index() -> Bytes {
 }
 
 fn format14_blob_index_next() -> Bytes {
-    let wire: Inline[u8, 63] =[
+    let wire: Inline[u8, 63] = [
         35,
         0,
         1,
@@ -358,7 +358,7 @@ fn format14_blob_index_next() -> Bytes {
 }
 
 fn format14_page_index() -> Bytes {
-    let wire: Inline[u8, 62] =[
+    let wire: Inline[u8, 62] = [
         35,
         0,
         1,
@@ -432,58 +432,58 @@ fn format14_page_index() -> Bytes {
 fn current_manifest_vector_law() -> Result[(), Error] {
     let path = "MANIFEST"
     let id = StoreId(hi: 1, lo: 2)
-    // A Format 12 MANIFEST is refused with Unsupported(12).
+    // The old MANIFEST formats have no schema evolution plan.
     match disk_read_page_manifest(path, format12_manifest()) {
-        Error(Unsupported(12)) => (),
+        Error(NewStore(FormatWord(12, 21))) => (),
         _ => return Error(Foreign),
     }
     let mut retired = current_manifest_vector()
     list.set_word_le(mut retired, 24, 13u32)
     list.set_word_le(mut retired, 8, 0x385c623e93bae484u64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(13)) => (),
+        Error(NewStore(FormatWord(13, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 14u32)
     list.set_word_le(mut retired, 8, 0x327c4caf22dd8b88u64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(14)) => (),
+        Error(NewStore(FormatWord(14, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 15u32)
     list.set_word_le(mut retired, 8, 0x4033654e2bfb850au64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(15)) => (),
+        Error(NewStore(FormatWord(15, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 16u32)
     list.set_word_le(mut retired, 8, 0x6494fe6de7423d64u64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(16)) => (),
+        Error(NewStore(FormatWord(16, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 17u32)
     list.set_word_le(mut retired, 8, 0x8de7864a8a812072u64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(17)) => (),
+        Error(NewStore(FormatWord(17, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 18u32)
     list.set_word_le(mut retired, 8, 0x1f3ae9832c49d64fu64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(18)) => (),
+        Error(NewStore(FormatWord(18, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 19u32)
     list.set_word_le(mut retired, 8, 0xf1d4548022e0063cu64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(19)) => (),
+        Error(NewStore(FormatWord(19, 21))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 20u32)
     list.set_word_le(mut retired, 8, 0xdbd13ec5f69f2171u64)
     match disk_read_page_manifest(path, retired) {
-        Error(Unsupported(20)) => (),
+        Error(NewStore(FormatWord(20, 21))) => (),
         _ => return Error(Foreign),
     }
     let mut m = manifest.page_manifest_empty(limits_to_rep(default_limits()), 7)
@@ -515,8 +515,8 @@ fn current_manifest_vector_law() -> Result[(), Error] {
         return Error(Foreign)
     }
     let payload = list.slice(raw, 88, list.len(raw))
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(path, list.slice(payload,
-        0, list.len(payload) - 1), 1))) {
+    if !disk_corrupt(failure_result_from_rep(
+        manifest.decode_page_manifest(path, list.slice(payload, 0, list.len(payload) - 1), 1))) {
         return Error(Foreign)
     }
     let mut invalid_owner = failure_result_from_rep(types.copied(payload))?
@@ -527,15 +527,15 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     }
     let mut bound_payload = failure_result_from_rep(types.copied(payload))?
     list.set_word_le(mut bound_payload, 160, 0x0123456789abcdefu64)
-    let bound_parsed = failure_result_from_rep(manifest.decode_page_manifest(path, bound_payload,
-        1))?
+    let bound_parsed = failure_result_from_rep(
+        manifest.decode_page_manifest(path, bound_payload, 1))?
     if bound_parsed.binding_id != 0x0123456789abcdefu64 {
         return Error(Foreign)
     }
     let mut bound_manifest: manifest.PageManifest = clone(m)
     bound_manifest.binding_id = 0x0123456789abcdefu64
-    let bound_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id),
-        bound_manifest))?
+    let bound_raw = failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(store_key_to_rep(id), bound_manifest))?
     let (_, take bound_roundtrip) = disk_read_page_manifest(path, bound_raw)?
     if bound_roundtrip.binding_id != 0x0123456789abcdefu64 {
         return Error(Foreign)
@@ -545,16 +545,16 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     bound_manifest.origin = Some(manifest.RestoreOrigin(parent: types.StoreKey(hi: 3, lo: 4),
         binding_id: 0, branch: 2, version: 9, at: 100, boundary: token, attempt: [7; 16],
         capture_attempt: [19; 16], intent: Successor))
-    let child_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(store_key_to_rep(id),
-        bound_manifest))?
+    let child_raw = failure_result_from_rep(
+        manifest.disk_page_manifest_bytes(store_key_to_rep(id), bound_manifest))?
     let (_, take child) = disk_read_page_manifest(path, child_raw)?
     let Some(origin) = child.origin else {
         fail("a restored MANIFEST lost RESTORE_ORIGIN")
     }
     if list.len(child_raw) != list.len(bound_raw) + 166 || origin.parent != types.StoreKey(hi: 3,
         lo: 4) || origin.binding_id != 0 || origin.branch != 2 || origin.version != 9 ||
-        origin.at != 100 || origin.boundary != token || origin.attempt !=[7u8; 16] ||
-        origin.capture_attempt !=[19u8; 16] {
+        origin.at != 100 || origin.boundary != token || origin.attempt != [7u8; 16] ||
+        origin.capture_attempt != [19u8; 16] {
         fail("RESTORE_ORIGIN changed its parent, selected transition or attempt")
     }
     let mut overflow = failure_result_from_rep(types.copied(payload))?
@@ -566,7 +566,7 @@ fn current_manifest_vector_law() -> Result[(), Error] {
 }
 
 fn format14_pack_row_law() -> Result[(), Error] {
-    let expected: Inline[u8, 30] =[4, 2, 0, 0, 0, 82, 4, 0, 0, 0, 0, 0, 0, 58, 6, 0, 0, 0, 0, 0, 0,
+    let expected: Inline[u8, 30] = [4, 2, 0, 0, 0, 82, 4, 0, 0, 0, 0, 0, 0, 58, 6, 0, 0, 0, 0, 0, 0,
         220, 5, 0, 0, 0, 0, 0, 0, 0]
     let mut raw: Bytes = list.with_capacity(30)
     for byte in expected {
@@ -579,8 +579,8 @@ fn format14_pack_row_law() -> Result[(), Error] {
     }
     let _ = list.set(mut raw, 0, 0u8)
     if !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, raw))) ||
-        !disk_corrupt(failure_result_from_rep(manifest.pack_record("p-6", 72, list.slice(raw, 0,
-        21)))) {
+        !disk_corrupt(
+        failure_result_from_rep(manifest.pack_record("p-6", 72, list.slice(raw, 0, 21)))) {
         return Error(Foreign)
     }
     Ok(())
@@ -601,10 +601,10 @@ fn format14_index_law() -> Result[(), Error] {
     let second = page_layout.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121,
         body: 1)
     let mut rows: List[manifest.PackIndexRow] = list.new()
-    list.push(mut rows, manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(
-        key))?))
-    list.push(mut rows, manifest.blob_index_row(second, 7, failure_result_from_rep(types.copied(
-        other))?))
+    list.push(mut rows,
+        manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(key))?))
+    list.push(mut rows,
+        manifest.blob_index_row(second, 7, failure_result_from_rep(types.copied(other))?))
     let mut out: Bytes = list.new()
     list.fill(mut out, 1500, 0u8)
     let at = failure_result_from_rep(manifest.append_pack_index(mut out, ctx, rows))?
@@ -614,8 +614,8 @@ fn format14_index_law() -> Result[(), Error] {
     let second_at = list.len(out)
     let mut remaining: List[manifest.PackIndexRow] = list.new()
     let third = page_layout.BlobRef(stamp: 21, len: 4, checksum: 0, pack: 6, offset: 1210, body: 2)
-    list.push(mut remaining, manifest.blob_index_row(third, 7, failure_result_from_rep(types.copied(
-        key))?))
+    list.push(mut remaining,
+        manifest.blob_index_row(third, 7, failure_result_from_rep(types.copied(key))?))
     failure_result_from_rep(manifest.append_pack_index_frame(mut out, ctx, at, remaining, 0, 1,
         47))?
     if list.slice(out, second_at, list.len(out)) != following_wire {
@@ -624,10 +624,10 @@ fn format14_index_law() -> Result[(), Error] {
     let frame = failure_result_from_rep(manifest.disk_read_frame(path, ctx, out, at))?
     let payload = list.slice(out, frame.payload, frame.end)
     let mut final_item = 0u64
-    let parsed = failure_result_from_rep(manifest.decode_pack_index(path, at, payload,
-        mut final_item))?
-    let tail = failure_result_from_rep(manifest.decode_pack_index(path, second_at, list.slice(
-        following_wire, 16, list.len(following_wire)), mut final_item))?
+    let parsed = failure_result_from_rep(
+        manifest.decode_pack_index(path, at, payload, mut final_item))?
+    let tail = failure_result_from_rep(manifest.decode_pack_index(path, second_at,
+        list.slice(following_wire, 16, list.len(following_wire)), mut final_item))?
     if frame.kind != 0x0023 || frame.flags != 1 || parsed.prev != 0 || list.len(parsed.rows) != 2 ||
         parsed.rows[0].offset != 72 || parsed.rows[0].len != 1033 || parsed.rows[0].kind != 0x22 ||
         parsed.rows[0].collection != 7 || parsed.rows[0].stamp != 17 || parsed.rows[0].key != key ||
@@ -638,14 +638,15 @@ fn format14_index_law() -> Result[(), Error] {
     let mut corrupt = failure_result_from_rep(types.copied(payload))?
     let _ = list.set(mut corrupt, 37, 1u8)
     final_item = 0
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, corrupt,
-        mut final_item))) || !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path,
-        at, list.slice(payload, 0, list.len(payload) - 1), mut final_item))) {
+    if !disk_corrupt(
+        failure_result_from_rep(manifest.decode_pack_index(path, at, corrupt, mut final_item))) ||
+        !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at,
+        list.slice(payload, 0, list.len(payload) - 1), mut final_item))) {
         return Error(Foreign)
     }
     final_item = 72
-    if !disk_corrupt(failure_result_from_rep(manifest.decode_pack_index(path, at, payload,
-        mut final_item))) {
+    if !disk_corrupt(
+        failure_result_from_rep(manifest.decode_pack_index(path, at, payload, mut final_item))) {
         return Error(Foreign)
     }
     let page_ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 7)
@@ -657,8 +658,8 @@ fn format14_index_law() -> Result[(), Error] {
     list.push(mut page_rows, manifest.page_index_row(ptr, 9, take page_key))
     let mut page_out: Bytes = list.new()
     list.fill(mut page_out, 135, 0u8)
-    let page_at = failure_result_from_rep(manifest.append_pack_index(mut page_out, page_ctx,
-        page_rows))?
+    let page_at = failure_result_from_rep(
+        manifest.append_pack_index(mut page_out, page_ctx, page_rows))?
     if page_at != 135 || list.slice(page_out, page_at, list.len(page_out)) !=
         format14_page_index() {
         return Error(Foreign)
@@ -735,7 +736,7 @@ fn reviewed_store_direct(raw: Bytes) -> Result[Bytes, types.Failure] {
     list.put_word_be(mut shown, ops.at)
     list.put_word_be(mut shown, ops.left)
     list.put_word_be(mut shown, prior)
-    for value in[d.stamp, d.len, d.checksum, d.pack, d.offset, d.epoch, d.pack_len, d.digest] {
+    for value in [d.stamp, d.len, d.checksum, d.pack, d.offset, d.epoch, d.pack_len, d.digest] {
         list.put_word_be(mut shown, value)
     }
     list.append(mut shown, list.slice(raw, key_at, key_at + key_len))
@@ -785,7 +786,7 @@ fn reviewed_store_decode(surface: u8, raw: Bytes) -> Result[Bytes, types.Failure
             let (id, take m) = manifest.disk_read_page_manifest("MANIFEST", raw)?
             let mut shown: Bytes = list.new()
             list.push(mut shown, 0u8)
-            for value in[format.DISK_FORMAT, list.len(raw), id.hi, id.lo, m.generation,
+            for value in [format.DISK_FORMAT, list.len(raw), id.hi, id.lo, m.generation,
                 m.next_stamp, m.next_pack, m.first_live] {
                 list.put_word_be(mut shown, value)
             }

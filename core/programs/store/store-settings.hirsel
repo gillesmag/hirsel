@@ -675,11 +675,12 @@ pub type Opening: send {
     activation: Option[u64],
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
+    evolution: Option[EvolutionOpen],
 }
 
 pub fn writer_opening(kind: Kind, share: u64, settings: Settings) -> Opening {
     Opening(kind, share, settings: clone(settings), expect: None, activation: None, binding: None,
-        claim_auth: None)
+        claim_auth: None, evolution: None)
 }
 
 fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error] {
@@ -714,6 +715,7 @@ type BucketChoice: send {
     activation: Option[u64],
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
+    evolution: Option[EvolutionOpen],
     claim_ms: u64,
     limits: Option[StoreLimits],
     streams_max: Option[u64],
@@ -730,11 +732,11 @@ fn bucket_choice(input: Opening) -> BucketChoice {
     let s = view input.settings
     let pack = history.size_or(s.pack_bytes, default_pack_bytes(input.share))
     BucketChoice(create: s.create != Some(false), expect: input.expect,
-        activation: input.activation, binding: clone(input.binding), claim_auth: clone(
-        input.claim_auth), claim_ms: history.size_or(s.claim_ms, DEFAULT_BUCKET_CLAIM_MS),
-        limits: s.limits, streams_max: s.streams_max, checkpoint_bytes: history.size_or(
-        s.checkpoint_bytes, pack), journal_limit: s.journal_limit,
-        group_commits: match s.group_commits {
+        activation: input.activation, binding: clone(input.binding),
+        claim_auth: clone(input.claim_auth), evolution: clone(input.evolution),
+        claim_ms: history.size_or(s.claim_ms, DEFAULT_BUCKET_CLAIM_MS), limits: s.limits,
+        streams_max: s.streams_max, checkpoint_bytes: history.size_or(s.checkpoint_bytes, pack),
+        journal_limit: s.journal_limit, group_commits: match s.group_commits {
         Some(n) => n,
         None => GROUP_COMMITS
     }, group_bytes: int.truncate(history.size_or(s.group_bytes, GROUP_BYTES)),
@@ -747,11 +749,12 @@ fn bucket_choice(input: Opening) -> BucketChoice {
 }
 
 fn funded_bucket_choice(o: OpenPlan) -> BucketChoice {
-    BucketChoice(create: o.create, expect: o.expect, activation: o.activation, binding: clone(
-        o.binding), claim_auth: clone(o.claim_auth), claim_ms: o.claim_ms, limits: o.limits,
-        streams_max: o.streams_max, checkpoint_bytes: o.checkpoint_bytes, journal_limit: Some(
-        o.journal_limit), group_commits: o.group_commits, group_bytes: o.group_bytes,
-        head_poll_ms: o.head_poll_ms, checkpoint_entries: o.checkpoint_entries, retain: o.retain)
+    BucketChoice(create: o.create, expect: o.expect, activation: o.activation,
+        binding: clone(o.binding), claim_auth: clone(o.claim_auth), evolution: None,
+        claim_ms: o.claim_ms, limits: o.limits, streams_max: o.streams_max,
+        checkpoint_bytes: o.checkpoint_bytes, journal_limit: Some(o.journal_limit),
+        group_commits: o.group_commits, group_bytes: o.group_bytes, head_poll_ms: o.head_poll_ms,
+        checkpoint_entries: o.checkpoint_entries, retain: o.retain)
 }
 
 fn check_bucket_choice(o: BucketChoice, limits: types.LimitsRep, quota: u64) -> Result[(), Error] {

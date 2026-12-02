@@ -609,3 +609,40 @@ fn sorted_unique(xs: List[String]) -> bool noalloc {
     }
     true
 }
+
+// Where a deploy's admission stands (launch.md "The launcher", "Publish and assemble"):
+// the verifier's Need parts so far and whether the last came, the approval text the
+// operator must confirm, the image being assembled, the launcher's failure with its
+// payload, or the host's own policy refusal.
+// Uploading counts the keys the verifier has asked for and whether its last Need came:
+// the relay of each chunk reads this stage, so it holds no list that grows with the closure.
+// Receiving is a source's blobs on their way to the host, before the launcher has the input.
+// Describing is a class template's describe check of its assembly.
+pub type AdmitStage: codec + send =
+    Uploading(u64, bool)
+    | Confirming(String)
+    | Assembling
+    | Describing(Bytes)
+    | Unadmitted(launcher.Failure)
+    | Rejected(String)
+    | Receiving
+
+type Admitting {
+    // The operator request this admission runs for.
+    request: Bytes,
+    attempt: launcher.Attempt,
+    incarnation: u64,
+    // The grant diff against OLD's recipe that the operator approved.
+    approved: launcher.Grants,
+    stage: AdmitStage,
+    // The verified recipe's summary, from `Admitted`.
+    summary: Option[launcher.Summary],
+    // The input is complete: a publication from the start, an attested input at EndInput.
+    ended: bool,
+    // The admission is a registering group's first release, with no OLD.
+    genesis: bool,
+    // A source's blobs still being received, while the stage is Receiving.
+    receive: Option[Receive],
+    // The Place class whose template this admission assembles, ahead of the request's own.
+    template: Option[ClassId],
+}

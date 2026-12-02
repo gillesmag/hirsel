@@ -358,8 +358,8 @@ commands! {
         [PreviewChange] Store(StoreOption), One: HELP, Json as Once;
     "preview status", "preview status CHILD [--json]", "Read the child's exact hold from the archive.";
         [PreviewStatus] Store(StoreOption), One: HELP, Json as Once;
-    "store rehearse", "store rehearse DIR|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store or its catalog snapshot.";
-        [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, Json;
+    "store rehearse", "store rehearse DIR|--hold CHILD|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store, an archive hold or a catalog snapshot.";
+        [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, StoreHold as Once, Json;
     "store snapshot", "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE", "Write the catalog snapshot of a copy of the store at DIR, of the release's own schema, or of a served group's store taken by its running host, to FILE.";
         Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
     "store", "store <inspect|stats|rows|diff|export|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, read, compare, export, verify, repair, back up or restore a store.";

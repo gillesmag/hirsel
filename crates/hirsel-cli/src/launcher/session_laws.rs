@@ -400,9 +400,9 @@ fn session_vectors() {
         (
             Event::Placed(
                 serving(),
-                HostReply::Imported(vec![0xaa], vec![0xbb], vec![b"t".to_vec()]),
+                HostReply::Imported(vec![0xaa], vec![0xbb], vec![b"t".to_vec()], vec![0xdd]),
             ),
-            "09000000010000006703000000000000000100000007000000000000000400000001000000aa01000000bb010000000100000074",
+            "09000000010000006703000000000000000100000007000000000000000400000001000000aa01000000bb01000000010000007401000000dd",
         ),
         (
             Event::Placed(serving(), HostReply::StoreMismatch(1, 2, 3, 4)),

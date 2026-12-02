@@ -155,7 +155,8 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             std.codec.put_u32(mut prefix, 2u32)
             send_bytes_all(mut output, prefix) && send_len_bytes(mut output, string.as_bytes(why))
         },
-        PlaceImported(hash, ImportedMigration(digest: digest, changes: changes)) => {
+        PlaceImported(hash, ImportedMigration(digest: digest, changes: changes,
+            plan_digest: plan_digest)) => {
             let mut prefix: Bytes = list.with_capacity(8u64)
             std.codec.put_u32(mut prefix, width)
             std.codec.put_u32(mut prefix, 4u32)
@@ -173,7 +174,7 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
                     return false
                 }
             }
-            true
+            send_len_bytes(mut output, plan_digest)
         },
         PlaceSnapshot(raw) => {
             let mut prefix: Bytes = list.with_capacity(8u64)

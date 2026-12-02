@@ -167,7 +167,17 @@ pub type DiskSession {
 
 pub fn disk_lock(d: Dir, c: Clock, wait_ms: u64, poll_ns: u64) -> Result[HostFile,
     types.Failure] waits {
-    let mut lock = manifest.disk_io(host.open(d, "LOCK", Write))?
+    lock_file(manifest.disk_io(host.open(d, "LOCK", Write))?, c, wait_ms, poll_ns)
+}
+
+pub fn disk_lock_existing(d: Dir, c: Clock, wait_ms: u64, poll_ns: u64) -> Result[HostFile,
+    types.Failure] waits {
+    lock_file(manifest.disk_io(host.open(d, "LOCK", Read))?, c, wait_ms, poll_ns)
+}
+
+fn lock_file(take file: HostFile, c: Clock, wait_ms: u64, poll_ns: u64) -> Result[HostFile,
+    types.Failure] waits {
+    let mut lock = take file
     if manifest.disk_io(host.try_lock(mut lock))? {
         return Ok(take lock)
     }

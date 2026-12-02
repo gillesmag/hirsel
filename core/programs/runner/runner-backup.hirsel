@@ -69,13 +69,19 @@ fn host_snapshot(head: Sender[HeadInput]) -> HostReply waits {
         Ok(SnapshotCommand(take answer))
     })
     match take response {
-        Some(Ok(take taken)) => PlaceSnapshot(take taken),
-        Some(Error(why)) => {
+        Some(take taken) => snapshot_reply(take taken),
+        None => PlaceRefused("Busy"),
+    }
+}
+
+fn snapshot_reply(take response: Result[Bytes, store.Error]) -> HostReply {
+    match take response {
+        Ok(take taken) => PlaceSnapshot(take taken),
+        Error(why) => {
             let mut line = string.new()
             push_store_error(mut line, why)
             PlaceRefused(take line)
         },
-        None => PlaceRefused("Busy"),
     }
 }
 

@@ -355,6 +355,7 @@ pub enum StoreOption {
     StoreRelease(String),
     RepairFrom(String),
     StoreSnapshot(String),
+    StoreHold(String),
     Output(String),
     DeskAt(String),
     DeskKey(String),

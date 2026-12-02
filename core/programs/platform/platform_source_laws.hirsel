@@ -18,8 +18,8 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = begin_with(mut r, request_id(44u64), source_of("Stderr"))
     expect(admits(r) == 1u64, "untrusted: a plain source was not sent to Admit")
     let mut uncompiled: List[launcher.Event] = list.new()
-    list.push(mut uncompiled, AdmissionFailed(r.a, Uncompiled(
-        "main.hirsel:1:37-41: LANG-11 found `u64`")))
+    list.push(mut uncompiled,
+        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")))
     feed(mut r, take uncompiled)
     let compiled: Bytes = request_id(44u64)
     expect(phase_failed(status_of(mut r, compiled), UncompiledClass,
@@ -29,8 +29,8 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut rec = rig(c, rnd, 4u64)
     let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Untrusted,
         listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
-        activation: 1u64, args: list.new(), record: Some(operator.Record(dir: "rec",
-        retention_s: 60u64)))
+        activation: 1u64, args: list.new(),
+        record: Some(operator.Record(dir: "rec", retention_s: 60u64)))
     let reqs = must(add_group(mut rec.h, spec), "add_group")
     pump(mut rec, take reqs)
     op_wake(mut rec, "g")
@@ -138,8 +138,8 @@ fn source_of(grant: String) -> operator.Input {
 fn manifest_input(take grants: List[String], files: List[(String, Bytes)]) -> operator.Input {
     let mut named: List[launcher.ManifestFile] = list.new()
     for (path, content) in files {
-        list.push(mut named, launcher.ManifestFile(path: string.from(path), digest: digest_of(
-            content), len: list.len(content)))
+        list.push(mut named, launcher.ManifestFile(path: string.from(path),
+            digest: digest_of(content), len: list.len(content)))
     }
     let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
         required_entries: list.new(), files: take named)
@@ -201,19 +201,21 @@ fn upload(mut r: Rig, chunk: Bytes, end: bool) waits {
 // The rig's admitted source deploy goes through to Installed, as `prepared` drives NEW.
 fn install_admitted(mut r: Rig, old: launcher.Child) waits {
     let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, Admitted(r.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()),
-        ""))
+    list.push(mut events,
+        Admitted(r.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""))
     feed(mut r, take events)
     assembled_new(mut r)
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), preview_answer(image_two(),
-        release_two()))
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_two(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())), plan_bytes(
-        operator.no_triggers()))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()))
     let go = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
+        plan_digest: image_two())))))
     pump(mut r, take go)
     answer(mut r, old, PlaceInstalled(2u64, true))
 }

@@ -82,10 +82,49 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send, A: send](p: Pl
     let _ = placed(p.place, n_place) ?=> |problem| Open(Place(problem))
     let mut opening = take options
     opening.settings.create = Some(false)
-    let db = store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem))
+    let result_open = store.open(p.tasks, dir, p.clock, p.random, opening)
+    let db = match take result_open {
+        Ok(take opened) => take opened,
+        Error(NewStore(found)) => {
+            let mut text = string.new()
+            return dry_run_report(mut text, Error(NewStore(found)))
+        },
+        Error(take problem) => return Error(Open(Store(take problem))),
+    }
     opening.settings.limits = Some(store.store_limits(db))
-    let mut text = dry_run_sizes(opening)
-    let planned = store.plan_evolution(db, p.schema)
+    let mut text = string.new()
+    let planned = match current_description(db) {
+        Ok(_) => {
+            text = dry_run_sizes(opening)
+            let plan = store.rehearse_evolution(db, p.schema)
+            if let Ok(shown) = plan {
+                if list.len(shown.refusals) == 0u64 && none(shown.failure) && !list.any(
+                    shown.validation, fn(scan: store.ValidationScan) -> bool {
+                    scan.refused != 0u64
+                }) {
+                    let image = launch_digest() ?=> |_| Open(IdentityUnknown)
+                    if list.len(image) != 32u64 {
+                        return Error(Open(IdentityUnknown))
+                    }
+                    let catalog = store.catalog_snapshot(db, describe_version()) ?=> |problem| Open(
+                        Store(problem))
+                    let at = store.version(store.snapshot(db))
+                    let digest = store.evolution_digest(catalog, at, image) ?=> |problem| Open(
+                        Store(problem))
+                    string.push(mut text, "plan ")
+                    std.hex.encode(mut text, digest)
+                    string.push(mut text, "\n")
+                }
+            }
+            take plan
+        },
+        Error(UnsupportedDescribeVersion(found, supported)) => {
+            let boundary: store.PlatformNumber = DescribeLayout(int.widen(found),
+                int.widen(supported))
+            Error(NewStore(boundary))
+        },
+        Error(take problem) => Error(take problem),
+    }
     store.close(take db) ?=> |problem| Open(Store(problem))
     dry_run_report(mut text, take planned)
 }
@@ -156,6 +195,21 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
         string.push(mut text, store.refusal_line(refusal))
         string.push(mut text, "\n")
     }
+    for peak in plan.fan_in {
+        string.push(mut text, "lookup \(peak.lookup)[0x")
+        std.hex.encode(mut text, peak.key)
+        string.push(mut text, "] largest fan-in \(peak.rows) rows\n")
+    }
+    let mut unreadable: Option[String] = None
+    for scan in plan.validation {
+        string.push(mut text, "validate \(scan.table): read \(scan.scanned) rows\n")
+        if let Some(take why) = store.evolution_validation_refusal(scan) {
+            string.push(mut text, "refuse \(why)\n")
+            if let None = unreadable {
+                unreadable = Some(take why)
+            }
+        }
+    }
     if plan.partial {
         string.push(mut text,
             "partial: the refusal above ended the declaration; collections declared after it are not classified\n")
@@ -167,6 +221,9 @@ fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, st
     }
     if list.len(plan.refusals) != 0 {
         return Error(Open(Refused(clone(plan.refusals))))
+    }
+    if let Some(take why) = take unreadable {
+        return Error(Open(Migrate(ValidationFailed(take why))))
     }
     match plan.failure {
         Some(problem) => Error(Open(Migrate(clone(problem)))),
@@ -389,8 +446,14 @@ fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send, A: se
     let mut raw: Bytes = list.new()
     std.file.read_bounded(dir, mut raw, "catalog.snapshot", SNAPSHOT_BYTES) ?=> |_| Missing(
         "catalog snapshot")
-    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
-    let taken = std.codec.decode(snapshot_codec, raw) ?=> |_| Missing("catalog snapshot")
+    let taken = match store.decode_catalog_snapshot(raw, describe_version()) {
+        Ok(take captured) => take captured,
+        Error(NewStore(found)) => {
+            let mut text = string.new()
+            return dry_run_report(mut text, Error(NewStore(found)))
+        },
+        Error(_) => return Error(Missing("catalog snapshot")),
+    }
     let mut scratch = snapshot_store(p, options, n_place)?
     let planned = store.plan_snapshot(mut scratch, taken, describe_version(), p.schema)
     store.close(take scratch) ?=> |problem| Open(Store(problem))

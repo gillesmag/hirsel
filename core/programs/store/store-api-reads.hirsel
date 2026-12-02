@@ -35,7 +35,8 @@ type LookupScope: shareable + send {
     handles: List[ReadHandle],
     staged: pages.Roots,
     base: pages.Roots,
-    per_row: u64
+    per_row: u64,
+    observe: bool
 }
 
 /// The point reads of one run of a hop or seed fold, on the handles its
@@ -43,7 +44,8 @@ type LookupScope: shareable + send {
 pub opaque type Lookup {
     scope: Arc[LookupScope],
     used: u64,
-    over: bool
+    over: bool,
+    observed: Map[(String, Bytes), ()]
 }
 
 /// The table `t`, read by primary key.
@@ -60,10 +62,10 @@ pub fn reads_seq[V](t: SeqTable[V]) -> ReadHandle {
 /// The stored rows of the former table `f`.
 pub fn reads_former[K, V](f: FormerTable[K, V]) -> ReadHandle {
     match f.table {
-        Some(t) => ReadHandle(store: t.store, id: t.id, table: t.id, catalog_key: arc.share(
-            t.catalog_key), kind: FormerRead),
-        None => ReadHandle(store: StoreId(hi: 0, lo: 0), id: 0, table: 0, catalog_key: arc.new(
-            list.new()), kind: FormerRead),
+        Some(t) => ReadHandle(store: t.store, id: t.id, table: t.id,
+            catalog_key: arc.share(t.catalog_key), kind: FormerRead),
+        None => ReadHandle(store: StoreId(hi: 0, lo: 0), id: 0, table: 0,
+            catalog_key: arc.new(list.new()), kind: FormerRead),
     }
 }
 
@@ -98,6 +100,7 @@ pub fn look_table[K, V](mut l: Lookup, t: Table[K, V], key: K) -> Result[Option[
     charge_read(mut l, t.store, t.id, TableRead)?
     let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
     std.codec.encode_key(t.key, mut logical, key)
+    observe_evolution_lookup(mut l, t.id, TableRead, list.slice(logical, 4, list.len(logical)))?
     match pages.get_page_row(l.scope.staged.collections, logical) {
         Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
         None => Ok(None),
@@ -118,6 +121,7 @@ pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[
     charge_read(mut l, t.store, t.id, FormerRead)?
     let mut logical = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
     std.codec.encode_key(t.key, mut logical, key)
+    observe_evolution_lookup(mut l, t.id, FormerRead, list.slice(logical, 4, list.len(logical)))?
     match pages.get_page_row(l.scope.base.collections, logical) {
         Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
         None => Ok(None),
@@ -127,6 +131,7 @@ pub fn look_former[K, V](mut l: Lookup, f: FormerTable[K, V], key: K) -> Result[
 /// The value of the cell `c`.
 pub fn look_cell[V](mut l: Lookup, c: Cell[V]) -> Result[Option[V], Error] {
     charge_read(mut l, c.binding.store, c.binding.id, CellRead)?
+    observe_evolution_lookup(mut l, c.binding.id, CellRead, list.new())?
     match txn.cell_page_row(l.scope.staged.collections, c.key) {
         Some(raw) => Ok(Some(row_value(c.binding.readers, c.binding.id, raw)?)),
         None => Ok(None),
@@ -137,8 +142,9 @@ pub fn look_cell[V](mut l: Lookup, c: Cell[V]) -> Result[Option[V], Error] {
 pub fn look_unique[J, K, V, P](mut l: Lookup, ix: Index[J, K, V, P], j: J) -> Result[Option[(K, V)],
     Error] {
     charge_read(mut l, ix.store, ix.id, UniqueRead)?
-    let entry = failure_result_from_rep(catalog.logical_key(ix.id, failure_result_from_rep(
-        catalog.encode_key(ix.key, j))?))?
+    let entry = failure_result_from_rep(
+        catalog.logical_key(ix.id, failure_result_from_rep(catalog.encode_key(ix.key, j))?))?
+    observe_evolution_lookup(mut l, ix.id, UniqueRead, list.slice(entry, 4, list.len(entry)))?
     let Some(raw) = pages.get_page_row(l.scope.staged.collections, entry) else {
         return Ok(None)
     }
@@ -177,12 +183,12 @@ fn charge_read(mut l: Lookup, store: StoreId, id: u32, kind: ReadKind) -> Result
 fn lookup_scope(d: Declare, reads: ReadList) -> Arc[LookupScope] {
     arc.new(LookupScope(store: d.plan.store, handles: clone(reads.handles),
         staged: pages.share_roots(d.plan.schema.roots), base: pages.share_roots(d.base),
-        per_row: reads.per_row))
+        per_row: reads.per_row, observe: d.plan.evolution.planning && d.plan.evolution.validate))
 }
 
 // A fresh run's lookup on `scope`.
 fn run_lookup(scope: Arc[LookupScope]) -> Lookup {
-    Lookup(scope: arc.share(scope), used: 0, over: false)
+    Lookup(scope: arc.share(scope), used: 0, over: false, observed: map.new())
 }
 
 fn lookup_over(l: Lookup) -> bool {
@@ -253,8 +259,8 @@ fn refused_read(d: Declare, held: ReadHandle) -> Result[Option[String], Error] {
             return Ok(Some(string.from("an index this plan builds")))
         }
     }
-    if failure_result_from_rep(transfer.table_is_tiered(d.plan.schema.roots.collections,
-        held.table))? {
+    if failure_result_from_rep(
+        transfer.table_is_tiered(d.plan.schema.roots.collections, held.table))? {
         return Error(Tiered(Memory))
     }
     Ok(None)
@@ -279,4 +285,74 @@ fn read_name(held: ReadHandle) -> String {
         Ok(take text) => take text,
         Error(_) => string.new(),
     }
+}
+
+type LookupReads = Map[(String, Bytes), ()]
+
+type LookupCounts = Map[(String, Bytes), u64]
+
+pub type LookupFanIn: send {
+    lookup: String,
+    key: Bytes,
+    rows: u64
+}
+
+fn observe_evolution_lookup(mut l: Lookup, id: u32, kind: ReadKind, key: Bytes) -> Result[(),
+    Error] {
+    if !l.scope.observe {
+        return Ok(())
+    }
+    for handle in l.scope.handles {
+        if handle.id == id && handle.kind == kind {
+            let name = read_name(handle)
+            let shown = if handle.id == handle.table {
+                take name
+            } else {
+                let parent = index_parent_name(l.scope.staged.catalog, handle.table)?
+                string.from("\(parent).\(name)")
+            }
+            map.insert(mut l.observed, (take shown, clone(key)), ())
+            break
+        }
+    }
+    Ok(())
+}
+
+fn index_parent_name(tree: pages.PageTree, id: u32) -> Result[String, Error] {
+    let found = catalog_descriptions(tree)?
+    for item in found {
+        if item.id == id {
+            return Ok(clone(item.name))
+        }
+    }
+    Error(Stale(id))
+}
+
+fn count_lookup_row(mut lookup_counts: LookupCounts, reads: LookupReads) {
+    for ((name, key), _) in reads {
+        let n = option.copied(map.get(lookup_counts, (clone(name), clone(key))))
+        map.insert(mut lookup_counts, (clone(name), clone(key)), history.size_or(n, 0) + 1u64)
+    }
+}
+
+fn lookup_fan_in(lookup_counts: LookupCounts) -> List[LookupFanIn] {
+    let mut peaks: Map[String, LookupFanIn] = map.new()
+    for ((name, key), row_count) in lookup_counts {
+        let replace_peak = match map.get(peaks, name) {
+            Some(peak) => peak.rows < row_count || (peak.rows == row_count && key < peak.key),
+            None => true,
+        }
+        if replace_peak {
+            map.insert(mut peaks, clone(name),
+                LookupFanIn(lookup: clone(name), key: clone(key), rows: row_count))
+        }
+    }
+    let mut found: List[LookupFanIn] = list.new()
+    for (_, peak) in peaks {
+        list.push(mut found, clone(peak))
+    }
+    list.sort(mut found, fn(a: LookupFanIn, b: LookupFanIn) -> Order {
+        order.compare(a.lookup, b.lookup)
+    })
+    take found
 }

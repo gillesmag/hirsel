@@ -86,6 +86,8 @@ pub type Failure: shareable + cross =
     | Stream(StreamRefusalRep)
     | Latched(status.StreamLatch)
     | UnsupportedDescribeVersion(u32, u32)
+    | PlanMismatch(Bytes)
+    | ValidationFailed(String)
     | NewStore(PlatformNumberRep)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)

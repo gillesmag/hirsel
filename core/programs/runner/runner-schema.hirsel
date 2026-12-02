@@ -3,6 +3,7 @@ pub type Selection: send =
     Current(u64)
     | Reopen
     | Install(places.Fates)
+    | PlannedInstall(places.Fates, Bytes)
     | InstallAt(u64, places.Fates)
     | InstallFrom(places.Fates)
     | ClassInstall(u64)
@@ -44,6 +45,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let reg = (take registration) ?=> Place
         let installing = match selection {
             Install(_) => true,
+            PlannedInstall(_, _) => true,
             InstallAt(_, _) => true,
             InstallFrom(_) => true,
             _ => store.version(store.snapshot(db)) == 0u64,
@@ -79,9 +81,10 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     if persistent && list.len(fields.revision) == 0u64 {
         return Error(IdentityUnknown)
     }
-    let current = activation_result(current_description(db))?
+    let current = current_description(db) ?=> evolution_open_error
     let selected: Option[u64] = match selection {
         Install(_) => None,
+        PlannedInstall(_, _) => None,
         InstallAt(target, _) => {
             let next = store.version(store.snapshot(db)) + 1u64
             if next != (if target == 0u64 {
@@ -158,12 +161,14 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     }
     migrated = true
     let mut declaration = store.declare(db, Migrate) ?=> Migrate
+    store.enable_evolution_validation(mut declaration)
     let h = match (code.callable(schema))(mut declaration) {
         Ok(take made) => take made,
         Error(take problem) => return Error(migrate_refused(declaration, take problem)),
     }
     complete_migration(mut declaration)?
     let stage = store.finish_migration(db, take declaration) ?=> Migrate
+    store.validate_migration(db, stage) ?=> Migrate
     let _ = commit_registered(mut db, take stage, selection, reg, h, current, description, record,
         expiry)?
     let ReleaseRecord(release: take release, ..) = take record
@@ -346,6 +351,7 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
     }
     let chosen: places.Fates = match selection {
         Install(f) => clone(f),
+        PlannedInstall(f, _) => clone(f),
         InstallAt(_, f) => clone(f),
         InstallFrom(f) => clone(f),
         _ => fate.none(),
@@ -455,11 +461,39 @@ fn selection_of(take s: Selecting) -> Result[Selection, Exit] {
 // Keep these options in Args so they are also present during Run tape replay.
 pub fn launch_selection(a: Args) -> Result[Selection, Exit] {
     let mut s = selecting()
-    for i in 0u64 .. args.len(a) {
+    let mut i = 0u64
+    let mut plan: Option[Bytes] = None
+    let mut standalone_install = false
+    while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
-        select_arg(mut s, name)?
+        i += 1
+        if standalone_install && name == "--plan" {
+            if let Some(_) = plan {
+                return Error(Exit(status: 1u8))
+            }
+            let Some(hex) = args.get(a, i) else {
+                return Error(Exit(status: 1u8))
+            }
+            let Some(take digest) = prepare_hex(hex, Some(32u64)) else {
+                return Error(Exit(status: 1u8))
+            }
+            plan = Some(take digest)
+            i += 1
+        } else {
+            select_arg(mut s, name)?
+            if name == "--hirsel-install" {
+                standalone_install = true
+            }
+        }
     }
-    selection_of(take s)
+    let choice = selection_of(take s)?
+    let Some(take digest) = take plan else {
+        return Ok(take choice)
+    }
+    if let Install(take fates) = take choice {
+        return Ok(PlannedInstall(take fates, take digest))
+    }
+    Error(Exit(status: 1u8))
 }
 
 // Installation shares the serving head's open and activation, then closes the store
@@ -471,6 +505,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
         ..) = take p
     let persistent = persistent_backing(backing)
     let typed = match selection {
+        PlannedInstall(_, _) => true,
         InstallAt(_, _) => true,
         InstallFrom(_) => true,
         ClassInstall(_) => true,
@@ -485,6 +520,20 @@ fn operate_install[G: send, H: shareable + inert + send, S: send, A: send](take 
     if let Some((hi, lo)) = expected {
         opening.expect = Some(store.StoreId(hi, lo))
     }
+    let digest = match selection {
+        PlannedInstall(_, expected_digest) => {
+            let image = launch_digest() ?=> |_| Open(IdentityUnknown)
+            if list.len(image) != 32u64 {
+                return Error(Open(IdentityUnknown))
+            }
+            opening.settings.create = Some(false)
+            let wanted: Bytes = clone(expected_digest)
+            Some((take image, take wanted))
+        },
+        _ => None,
+    }
+    opening.evolution = Some(store.EvolutionOpen(describe_magic: DESCRIBE_MAGIC,
+        describe_layout: describe_version(), plan: take digest))
     let (take db, take temporary) = open_selected(take backing, opening, tasks, clock,
         random) ?=> backing_start_error
     let mut opened = take db

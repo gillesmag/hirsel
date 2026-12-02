@@ -21,8 +21,8 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
     let at = result.unwrap(activation_version(db))
     let copying = result.unwrap(store.begin_export_copy(mut db, scratch, clone(attempt), at))
     let exported = result.unwrap(store.export_copy(take copying))
-    let mut source = result.unwrap(store.open_export(exported.dir, clock, clone(attempt), clone(
-        options)))
+    let mut source = result.unwrap(
+        store.open_export(exported.dir, clock, clone(attempt), clone(options)))
     let mut declaration = result.unwrap(store.declare_export(source))
     result.unwrap(trigger_law_schema(mut declaration))
     let staged = result.unwrap(store.finish_export_declaration(source, take declaration))
@@ -31,11 +31,11 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
         describe: clone(description), release: clone(release), digest: clone(digest),
         resident_limit: sizes.resident_limit, pack_bytes: sizes.pack_bytes,
         checkpoint_bytes: sizes.checkpoint_bytes, journal_limit: sizes.journal_limit,
-        limits: options.settings.limits)))
+        limits: options.settings.limits), trigger_scan_law_bytes(32u64, 24u8)))
     let codec: std.codec.Codec[Settlement] = std.codec.of()
     let mut fates: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut fates, Settlement(choices: fate.none(),
-        rows: list.new())))
+    result.unwrap(
+        std.codec.encode(codec, mut fates, Settlement(choices: fate.none(), rows: list.new())))
     // A closed inbox makes any attempted reservation fail instead of waiting for a reply.
     let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     match host_import(head, exported, description, release, digest, fates) {
@@ -76,12 +76,13 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let copying = result.unwrap(store.begin_export_copy(mut db, d, clone(attempt), at))
     let exported = result.unwrap(store.export_copy(take copying))
     let exported_version = store.version(store.snapshot(db))
-    let mut source = result.unwrap(store.open_export(exported.dir, c, clone(attempt), clone(
-        options)))
-    let setup = PrepareConfig(scratch: exported.dir, options: clone(options), attempt: clone(
-        attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks,
-        n_place: n_place, place: code.describe(fate_law_r2), schema: code.describe(
-        trigger_law_schema), triggers: fate_law_entries(false), fates: fate_crash_flags())
+    let mut source = result.unwrap(
+        store.open_export(exported.dir, c, clone(attempt), clone(options)))
+    let setup = PrepareConfig(scratch: exported.dir, options: clone(options),
+        attempt: clone(attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c,
+        tasks: tasks, n_place: n_place, place: code.describe(fate_law_r2),
+        schema: code.describe(trigger_law_schema), triggers: fate_law_entries(false),
+        fates: fate_crash_flags())
     result.unwrap(prepare_export(setup, mut source))
     let report = trigger_scan_report(exported.dir)
     if trigger_report_unsettled(report) {
@@ -94,8 +95,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
     // F2 (RUNNER-SPEC §14.3 "Preparing"): OLD settles its own rows at the base under the
     // approved fates and accepts only a PREPARED that applies exactly those values.
-    if let Error(_) = settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
-        rows: clone(report.rows))) {
+    if let Error(_) = settlement_check(db, validated, r2,
+        Settlement(choices: fate_crash_flags(), rows: clone(report.rows))) {
         fail("L70 (e): OLD refuses the PREPARED of the approved fates")
     }
     let mut overstated: List[TriggerScanRow] = clone(report.rows)
@@ -104,23 +105,24 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
             overstated[i].count += 1u64
         }
     }
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
-        rows: take overstated))) {
+    if !settle_refused(settlement_check(db, validated, r2,
+        Settlement(choices: fate_crash_flags(), rows: take overstated))) {
         fail("OLD accepted a different held count from the operator's inventory")
     }
     // A wildcard fate covers only the groups that were shown at decision time.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate_crash_flags(),
-        rows: list.new()))) {
+    if !settle_refused(settlement_check(db, validated, r2,
+        Settlement(choices: fate_crash_flags(), rows: list.new()))) {
         fail("OLD applied fates to groups absent from the approved report")
     }
     // The operator approved Release for C; PREPARED cancels it.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: places.Fates(
-        all: Some(Release), entries: list.new()), rows: clone(report.rows)))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(
+        choices: places.Fates(all: Some(Release), entries: list.new()), rows: clone(
+        report.rows)))) {
         fail("L70 (e): OLD accepts Cancel where Release was approved")
     }
     // No fates were approved, yet PREPARED's 0x0085 frame releases held runs.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(),
-        rows: list.new()))) {
+    if !settle_refused(
+        settlement_check(db, validated, r2, Settlement(choices: fate.none(), rows: list.new()))) {
         fail("L70 (e): OLD accepts a release no fate approved")
     }
     // A forged TRIGGERS beside the honest PREPARED shows nothing held, so the host sends no
@@ -133,8 +135,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     if trigger_report_unsettled(trigger_scan_report(exported.dir)) {
         fail("L70 (e): the forged report holds")
     }
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.none(),
-        rows: list.new()))) {
+    if !settle_refused(
+        settlement_check(db, validated, r2, Settlement(choices: fate.none(), rows: list.new()))) {
         fail("L70 (e): OLD accepts a settlement beside a forged report")
     }
     let work = result.unwrap(store.reserve_import(mut db, take validated))
@@ -142,16 +144,16 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let digest = store.imported_digest(imported)
     result.unwrap(store.keep_import(mut db, take imported))
     let reg_old = result.unwrap(placed(code.describe(fate_law_r1), n_place))
-    let installed = result.unwrap(cutover_store(mut db, store.Cutover(attempt: take attempt,
-        digest: digest, deadline: 0xffffffffffffffffu64), reg_old, n_place, standalone_fields(
-        launch_env()), scoped fn() -> bool {
+    let installed = result.unwrap(cutover_store(mut db,
+        store.Cutover(attempt: take attempt, digest: digest, deadline: 0xffffffffffffffffu64),
+        reg_old, n_place, standalone_fields(launch_env()), scoped fn() -> bool {
         true
     }))
     if installed != exported_version + 1u64 || store.version(store.snapshot(db)) != installed ||
         result.unwrap(current_description(db)) == Some(activation) {
         fail("L70 (e): the cutover is not the one commit after the export")
     }
-    for (id, attempt_number) in[(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
+    for (id, attempt_number) in [(rows.a, 1u64), (rows.b, 2u64), (rows.f, 1u64)] {
         let row = fate_law_row(db, t, id)
         if !triggers.waiting(row) || !triggers.stamped(row, r2) || triggers.attempts(row) !=
             attempt_number || triggers.cancelling(row) {
@@ -182,8 +184,8 @@ fn cold_old(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(), R
 
 fn cold_entries(old: bool) -> triggers.Entries {
     let mut entries = fate_law_entries(old)
-    result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.transact(code.describe(
-        trigger_law_body)))))
+    result.unwrap(triggers.allow(mut entries,
+        result.unwrap(triggers.transact(code.describe(trigger_law_body)))))
     take entries
 }
 
@@ -269,7 +271,7 @@ fn cold_store_owner_fences_and_installs(d: Dir, c: Clock, r: Random, tasks: Task
     result.unwrap(store.close(take db))
     let choices = fate_crash_flags()
     let codec: std.codec.Codec[Settlement] = std.codec.of()
-    for refused in[true, false] {
+    for refused in [true, false] {
         let (control, to, from) = control_law_start(tasks, dir, d, c, r, selected, !refused)
         let PlaceOpened(ready) = result.unwrap(channel.receive(from)) else {
             fail("control owner did not open the recorded release")
@@ -290,19 +292,20 @@ fn cold_store_owner_fences_and_installs(d: Dir, c: Clock, r: Random, tasks: Task
             fail("OLD wrote before exporting")
         }
         let scratch = result.unwrap(host.open_dir(d, exported))
-        let mut source = result.unwrap(store.open_export(scratch, c, clone(attempt), clone(
-            options)))
+        let mut source = result.unwrap(
+            store.open_export(scratch, c, clone(attempt), clone(options)))
         let setup = PrepareConfig(scratch: scratch, options: clone(options), attempt: clone(
             attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks,
-            n_place: n_place, place: code.describe(fate_law_r2), schema: code.describe(
-            trigger_law_schema), triggers: cold_entries(false), fates: clone(choices))
+            n_place: n_place, place: code.describe(fate_law_r2),
+            schema: code.describe(trigger_law_schema), triggers: cold_entries(false),
+            fates: clone(choices))
         result.unwrap(prepare_export(setup, mut source))
         let report = trigger_scan_report(scratch)
         let new_registry = result.unwrap(placed(code.describe(fate_law_r2), n_place))
-        let declared = result.unwrap(store.describe_declarations(c, code.describe(
-            trigger_law_schema)))
-        let (description, new_record) = result.unwrap(prepare_activation(new_registry, n_place,
-            take declared))
+        let declared = result.unwrap(
+            store.describe_declarations(c, code.describe(trigger_law_schema)))
+        let (description, new_record) = result.unwrap(
+            prepare_activation(new_registry, n_place, take declared))
         let mut approved: Bytes = list.new()
         result.unwrap(std.codec.encode(codec, mut approved, Settlement(choices: if refused {
             fate.none()
@@ -331,8 +334,8 @@ fn cold_store_owner_fences_and_installs(d: Dir, c: Clock, r: Random, tasks: Task
             let PlaceImported(digest, _) = reply else {
                 fail("control owner refused approved fates")
             }
-            result.unwrap(channel.send(to, HostCutover(clone(attempt), clone(digest), 30000u64,
-                false)))
+            result.unwrap(
+                channel.send(to, HostCutover(clone(attempt), clone(digest), 30000u64, false)))
             if let Error(Closed(..)) = channel.receive(from) {} else {
                 fail("the simulated lost cutover reply reached the host")
             }
@@ -411,21 +414,22 @@ fn hosted_cold_recovery_waits_for_store_acceptance(d: Dir, c: Clock, r: Random, 
     let (take stream, take private) = cold_control_pair(n)
     let (take input, take _output) = net.split(take private)
     let mut lifecycle = take input
-    let startup = ServingStartup(front: take front, lifecycle: LifecycleStartup(stream: take stream,
-        scratch: d), fields: take fields)
+    let startup = ServingStartup(front: take front,
+        lifecycle: LifecycleStartup(stream: take stream, scratch: d), fields: take fields)
     let mut wire_config = wire_defaults(65536u64, std.http_origin.native_origin())
     wire_config.n_pool = 4194304u64
-    let config: PlaceConfig[TriggerContext, TriggerLawTables, (), ()] = PlaceConfig(startup: Some(
-        take startup), backing: disk_backing(dir), sizes: clone(options.settings),
+    let config: PlaceConfig[TriggerContext, TriggerLawTables, (), ()] = PlaceConfig(
+        startup: Some(take startup), backing: disk_backing(dir), sizes: clone(options.settings),
         selection: Current(activation), place: code.describe(cold_old), n_place: n_place,
         schema: code.describe(trigger_law_schema), session: take wire_config, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(
-        0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: tel, stop: Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: Some(trigger_law_mints()), triggers: Some(
-        trigger_law_config(cold_entries(true))), idle: None, http: None, members: None)
+        proxies: list.new(), publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
+        telemetry: tel, stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None,
+        grants: Some(trigger_law_mints()), triggers: Some(trigger_law_config(cold_entries(true))),
+        idle: None, http: None, members: None)
     let (stop, from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let serving = task.spawn(tasks, bytes 134217728u64, ColdServing(config: take config,
-        stop: take from), cold_serving_run)
+    let serving = task.spawn(tasks, bytes 134217728u64,
+        ColdServing(config: take config, stop: take from), cold_serving_run)
     let Some(raw) = read_frame(mut lifecycle, n_place, Never) else {
         match task.join(take serving) {
             Ok(Error(why)) => fail(start_text(why)),

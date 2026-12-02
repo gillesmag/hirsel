@@ -53,8 +53,8 @@ fn orphan_owner3_pins(db: Db) -> List[u64] {
 // then packs them under the import pin: the cut that adds the pin writes every
 // imported page while OLD still serves.
 pub fn keep_import(mut db: Db, take completed: Imported) -> Result[(), DeployError] waits {
-    if !is_disk(db) || !matches_export(db, completed.meta.base) || !transfer.reserved(disk_state(
-        db).transfer, completed.digest) {
+    if !is_disk(db) || !matches_export(db, completed.meta.base) || !transfer.reserved(
+        disk_state(db).transfer, completed.digest) {
         return Error(ExportMismatch)
     }
     let Imported(meta: take meta, delta: take delta, ranges: take built, rewrites: take rewrites,
@@ -79,10 +79,10 @@ pub fn keep_import(mut db: Db, take completed: Imported) -> Result[(), DeployErr
             return Error(take problem)
         }
     }
-    let mut collections = pages.new_page_tree(CollectionMap, pages.holder_heads(
-        db.holders)[0u64].roots.collections.inline)
-    let private_from = deploy_result(failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders))))?
+    let mut collections = pages.new_page_tree(CollectionMap,
+        pages.holder_heads(db.holders)[0u64].roots.collections.inline)
+    let private_from = deploy_result(
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders))))?
     let mut next_stamp = private_from
     let mut ranges: List[transfer.KeptRange] = list.with_capacity(list.len(built))
     for shipped_range in built {
@@ -150,8 +150,8 @@ fn hold_owner3_emitted(mut db: Db, name: String, take collections: pages.PageTre
         return Error(Limit(Ids))
     }
     let held_pin = pages.Pin(owner: ImportPin, name: string.from(name), branch: 0u32,
-        version: pages.holder_heads(db.holders)[0u64].head, serial: pages.holder_next_pin(
-        db.holders), roots: take held, watermark: watermark)
+        version: pages.holder_heads(db.holders)[0u64].head,
+        serial: pages.holder_next_pin(db.holders), roots: take held, watermark: watermark)
     pages.set_next_pin(mut db.holders, following)
     let change = match owner3_pin_slot(db, name) {
         Some(stale) => ReplacePin(stale, take held_pin),
@@ -211,8 +211,8 @@ pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, Depl
     }
     let mut tree = take kept_tree
     let dirty_bytes = disk_state(db).options.dirty_bytes
-    let mut private_from = deploy_result(failure_result_from_rep(catalog.stamp_after(
-        pages.holder_next_node(db.holders))))?
+    let mut private_from = deploy_result(
+        failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders))))?
     let mut next_stamp = private_from
     for take op in take ops {
         let transfer.RoundOp(key: take key, value: take value, prior: prior) = take op
@@ -229,8 +229,8 @@ pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, Depl
                 pages.set_next_node(mut db.holders, next_stamp - 1)
                 let packed_tree = hold_import(mut db, take tree)?
                 tree = take packed_tree
-                private_from = deploy_result(failure_result_from_rep(catalog.stamp_after(
-                    pages.holder_next_node(db.holders))))?
+                private_from = deploy_result(failure_result_from_rep(
+                    catalog.stamp_after(pages.holder_next_node(db.holders))))?
                 next_stamp = private_from
             }
             continue
@@ -241,15 +241,15 @@ pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, Depl
                 if present != prior {
                     return Error(ImportMalformed)
                 }
-                deploy_result(failure_result_from_rep(pages.put_page_row(mut tree, key, take raw,
-                    private_from, mut next_stamp)))?
+                deploy_result(failure_result_from_rep(
+                    pages.put_page_row(mut tree, key, take raw, private_from, mut next_stamp)))?
             },
             None => {
                 if !present {
                     return Error(ImportMalformed)
                 }
-                let _ = deploy_result(failure_result_from_rep(pages.remove_page_row(mut tree, key,
-                    private_from, mut next_stamp)))?
+                let _ = deploy_result(failure_result_from_rep(
+                    pages.remove_page_row(mut tree, key, private_from, mut next_stamp)))?
             },
         }
     }
@@ -266,9 +266,9 @@ pub fn apply_round(mut db: Db, take checked: ValidatedRound) -> Result[u64, Depl
     }
     let transfer.RoundMeta(round: round, to: take to, ..) = take meta
     let transfer.PreparedMeta(target: take target, next_table: next_table, changes: change_count,
-        ranges: range_count, ..) = take kept_meta
+        ranges: range_count, plan_digest: take plan_digest, ..) = take kept_meta
     let advanced = transfer.PreparedMeta(base: take to, target: take target, next_table: next_table,
-        changes: change_count, ranges: range_count)
+        changes: change_count, ranges: range_count, plan_digest: take plan_digest)
     // The round's pages are packed now, while OLD serves, never by the install.
     let packed = hold_import(mut db, take tree)?
     let kept_now = transfer.KeptImportRep(meta: take advanced, delta: take delta,

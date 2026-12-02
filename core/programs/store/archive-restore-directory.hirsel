@@ -46,8 +46,8 @@ fn restore_saved_point(selected: RestorePoint, saved: manifest.RestoreOrigin) ->
 // suffix into a checkpoint. Its new segment and any parent journal frames stay private.
 fn restore_copy_backup(from: Dir, private_dir: Dir, point: RestorePoint) -> Result[ExportStamp,
     DeployError] waits {
-    let raw_manifest = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(
-        from)))?
+    let raw_manifest = deploy_result(
+        failure_result_from_rep(manifest.read_page_manifest_bytes(from)))?
     if std.check.xxh3(raw_manifest, 0, list.len(raw_manifest)) != point.token.boundary.base_digest {
         return Error(ExportMismatch)
     }
@@ -58,8 +58,8 @@ fn restore_copy_backup(from: Dir, private_dir: Dir, point: RestorePoint) -> Resu
     if parent != point.token.parent || m.generation != b.base_ordinal {
         return Error(ExportMismatch)
     }
-    let packs = deploy_result(failure_result_from_rep(manifest.validate_receipt_packs(from, key,
-        "MANIFEST", m)))?
+    let packs = deploy_result(
+        failure_result_from_rep(manifest.validate_receipt_packs(from, key, "MANIFEST", m)))?
     for seq in packs {
         let path = deploy_result(failure_result_from_rep(manifest.paged_pack_path(seq)))?
         transfer_result(transfer.copy_restore_file(from, private_dir, path))?
@@ -75,8 +75,9 @@ fn restore_copy_backup(from: Dir, private_dir: Dir, point: RestorePoint) -> Resu
         transfer_result(transfer.copy_restore_file(from, private_dir, path))?
     }
     let last_path = deploy_result(failure_result_from_rep(manifest.journal_path(terminal, "")))?
-    deploy_result(failure_result_from_rep(transfer.copy_export_file(from, private_dir, last_path,
-        Some(end))))?
+    deploy_result(
+        failure_result_from_rep(transfer.copy_export_file(from, private_dir, last_path, Some(
+        end))))?
     deploy_result(restore_direct_prefix(private_dir, key, m.first_live, terminal, end, false,
         scoped fn(place: format.DirectBlob) -> Result[Bytes, Error] waits {
         let name = failure_result_from_rep(manifest.paged_pack_path(place.pack))?
@@ -151,8 +152,8 @@ fn restore_write_foundation(private_dir: Dir, to: Dir, child: StoreId, point: Re
     }
     let old = store_key_to_rep(parent)
     let new_id = store_key_to_rep(child)
-    let packs = failure_result_from_rep(manifest.validate_receipt_packs(private_dir, old,
-        "MANIFEST", m))?
+    let packs = failure_result_from_rep(
+        manifest.validate_receipt_packs(private_dir, old, "MANIFEST", m))?
     for seq in packs {
         failure_result_from_rep(manifest.reseal_restore_pack(private_dir, to, old, new_id, seq))?
     }
@@ -164,8 +165,8 @@ fn restore_write_foundation(private_dir: Dir, to: Dir, child: StoreId, point: Re
     m.origin = Some(origin)
     m.sweep = manifest.SweepCursor(position: 0, epoch: 0, digest: 0)
     let path = failure_result_from_rep(manifest.journal_path(1, ""))?
-    let header = failure_result_from_rep(types.capacity(format.disk_header_bytes(format.DiskContext(
-        store: new_id, role: 2, seq: 1), 0, 0)))?
+    let header = failure_result_from_rep(types.capacity(
+        format.disk_header_bytes(format.DiskContext(store: new_id, role: 2, seq: 1), 0, 0)))?
     failure_result_from_rep(manifest.disk_write_synced(to, path, header))?
     failure_result_from_rep(manifest.disk_publish_manifest(to, new_id, m))?
     let (observed, take installed) = read_page_manifest_file(to)?
@@ -219,14 +220,15 @@ fn restore_pending_origin(d: Dir) -> Result[Option[manifest.RestoreOrigin], Erro
 }
 
 fn restore_check_initial_files(to: Dir, work: String) -> Result[(), DeployError] waits {
-    let mut listing = scratch_result(failure_result_from_rep(manifest.disk_io(host.entries(to,
-        None))))?
+    let mut listing = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.entries(to, None))))?
     let mut buf: Bytes = list.with_capacity(4096)
     // Unbounded: directory entry batches until the host reports none.
     loop forever {
         list.clear(mut buf)
-        if scratch_result(failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing,
-            mut buf))))? == 0 {
+        if scratch_result(
+            failure_result_from_rep(manifest.disk_io(host.next_entries(mut listing, mut buf))))? ==
+            0 {
             return Ok(())
         }
         let mut pos = 0u64
@@ -250,8 +252,8 @@ fn restore_reserve_directory(to: Dir, work: String, point: RestorePoint,
 fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: manifest.RestoreOrigin,
     r: Random, expected: Option[types.StoreKey]) -> Result[(StoreId, bool), DeployError] waits {
     if deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))? {
-        let bytes_in = scratch_result(failure_result_from_rep(manifest.disk_read_file(to, "EXPORT",
-            4096)))?
+        let bytes_in = scratch_result(
+            failure_result_from_rep(manifest.disk_read_file(to, "EXPORT", 4096)))?
         let (id, take fence) = match manifest.disk_read_page_manifest("EXPORT", bytes_in) {
             Ok(take decoded) => take decoded,
             Error(_) => return Error(Scratch(Exists("restore target"))),
@@ -271,8 +273,8 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
         return Ok((id, true))
     }
     restore_check_initial_files(to, work)?
-    let private_dir = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(to,
-        work))))?
+    let private_dir = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.open_dir(to, work))))?
     let mut contents: List[std.dir.Entry] = list.new()
     match std.dir.list(private_dir, mut contents, None) {
         Ok(()) => {},
@@ -349,8 +351,8 @@ fn restore_directory_locked(tasks: Tasks, mut input: RestoreSource, to: Dir, c: 
         let mut staging = RestoreStaging(dir: to, path: clone(work), armed: true) ?=> |(room,
             _)| Scratch(Full(Allocation(room)))
         scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(to, work))))?
-        let private_dir = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(to,
-            work))))?
+        let private_dir = scratch_result(
+            failure_result_from_rep(manifest.disk_io(host.open_dir(to, work))))?
         let stamp = restore_stage(tasks, mut input, private_dir, point)?
         restore_fold(tasks, private_dir, c, r, staged_restore_plan(options, private_dir)?, point,
             stamp)?
@@ -367,7 +369,7 @@ fn restore_directory_locked(tasks: Tasks, mut input: RestoreSource, to: Dir, c: 
 pub fn restore_attempt(r: Random) -> Inline[u8, 16] {
     let mut bytes_out: Bytes = list.with_capacity(16)
     host.random(r, mut bytes_out)
-    let mut attempt: Inline[u8, 16] =[0; 16]
+    let mut attempt: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         attempt[i] = bytes_out[i]
     }
@@ -390,8 +392,8 @@ fn restore_selected(tasks: Tasks, from: Dir, to: Dir, c: Clock, r: Random, optio
         return Error(ExportMismatch)
     }
     let mut input = StampedBackup(from)
-    restore_directory(tasks, mut input, to, c, r, options, point, attempt, restore_is_pinned(
-        target))
+    restore_directory(tasks, mut input, to, c, r, options, point, attempt,
+        restore_is_pinned(target))
 }
 
 pub type RestoreSource = StampedBackup(Dir) | ArchivedStore(s3.Client, StoreId, u64)
@@ -401,6 +403,41 @@ pub fn restore_from_archive(tasks: Tasks, take sink: s3.Client, parent: StoreId,
     Result[Restored, DeployError] waits {
     restore_from_archive_selected(tasks, take sink, parent, to, c, r, SelectedOpening(clone(input)),
         target, attempt, op_ms)
+}
+
+// Materializes the held boundary as a standalone scratch store. The hold is
+// checked again after the copy, before a candidate release can read it.
+pub fn restore_for_rehearsal(tasks: Tasks, take sink: s3.Client, hold: PreviewHold,
+    target: RestoreTarget, to: Dir, c: Clock, r: Random, input: Opening, attempt: Inline[u8, 16],
+    op_ms: u64) -> Result[Restored, DeployError] waits {
+    let BranchBoundary(_, token) = target else {
+        return Error(ExportMismatch)
+    }
+    if token.parent != hold.parent || token.boundary != hold.record.boundary || token.binding_id !=
+        hold.record.binding_id {
+        return Error(ExportMismatch)
+    }
+    let mut archive = take sink
+    let opener = s3.opener(archive)
+    deploy_result(check_rehearsal_hold(opener, hold, op_ms))?
+    let RestorePresent(point) = deploy_result(
+        plan_archive_restore(mut archive, hold.parent, target, op_ms))? else {
+        return Error(ExportMismatch)
+    }
+    let mut source = ArchivedStore(take archive, hold.parent, op_ms)
+    let restored = restore_directory(tasks, mut source, to, c, r, SelectedOpening(clone(input)),
+        point, attempt, true)?
+    deploy_result(check_rehearsal_hold(opener, hold, op_ms))?
+    Ok(take restored)
+}
+
+fn check_rehearsal_hold(src: s3.Opener, hold: PreviewHold, op_ms: u64) -> Result[(), Error] waits {
+    match preview_check(src, hold, op_ms) {
+        Ok(()) => Ok(()),
+        Error(PreviewExpired) => Error(PreviewExpired),
+        Error(PreviewHoldsFull) => Error(Foreign),
+        Error(Store(take problem)) => Error(take problem),
+    }
 }
 
 fn restore_from_archive_funded(tasks: Tasks, take sink: s3.Client, parent: StoreId, to: Dir,
@@ -419,8 +456,8 @@ fn restore_from_archive_selected(tasks: Tasks, take sink: s3.Client, parent: Sto
         return Error(ExportMismatch)
     }
     let mut input = ArchivedStore(take src, parent, op_ms)
-    restore_directory(tasks, mut input, to, c, r, options, point, attempt, restore_is_pinned(
-        target))
+    restore_directory(tasks, mut input, to, c, r, options, point, attempt,
+        restore_is_pinned(target))
 }
 
 fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, r: Random,
@@ -431,8 +468,8 @@ fn restore_directory(tasks: Tasks, mut input: RestoreSource, to: Dir, c: Clock, 
     let published = deploy_result(failure_result_from_rep(journal.disk_exists(to, "MANIFEST")))?
     let saved = if fenced || published {
         let check = if fenced {
-            let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(to, "EXPORT",
-                4096)))?
+            let raw = scratch_result(
+                failure_result_from_rep(manifest.disk_read_file(to, "EXPORT", 4096)))?
             manifest.disk_read_page_manifest("EXPORT", raw)
         } else {
             manifest.read_page_manifest_file(to)

@@ -5,7 +5,7 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/programs/platform/platform.hirsel": {
-    "lines": 2423,
+    "lines": 2301,
     "raise_revision": 3,
     "reason": "fmt-sum-type-breaks-6355: one variant per line for sum types that do not fit"
   },

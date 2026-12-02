@@ -58,8 +58,8 @@ fn toggle(mut tx: runner.EventTx, h: Handles, _author: runner.Caller, take i: ru
     let checked = runner.with_rows(mut tx, scoped fn(mut rows: store.Tx) -> bool {
         toggle_bit(mut rows, h, i)
     })
-    let _ = runner.emit(mut tx, board_feed(), (), Toggled(index: rules.rules.bit_wire(i),
-        checked: checked))
+    let _ = runner.emit(mut tx, board_feed(), (),
+        Toggled(index: rules.rules.bit_wire(i), checked: checked))
     Ok(checked)
 }
 
@@ -86,8 +86,8 @@ fn parse_decimal(take input: String) -> Result[Result[u64, numbers.numbers.Decim
 }
 
 fn place(mut registry: Registry) -> Result[(), runner.RegisterError] {
-    runner.transact_emitting_recovered(mut registry, code.describe(toggle), runner.EventLimits(
-        count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_emitting_recovered(mut registry, code.describe(toggle),
+        runner.EventLimits(count: 1u32, byte_count: 4096u64), 65536u64, runner.DEFAULT_STEPS)?
     runner.event(mut registry, board_feed(), query_slots()?, 1048576u64, runner.DEFAULT_STEPS)?
     runner.compute(mut registry, code.describe(parse_decimal), 8192u64, 20000u64)
 }
@@ -98,8 +98,8 @@ pub fn replay() -> runner.ReplayEntry[(), Handles] {
 
 fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     if path == b"/" {
-        return Some(std.wsock.Asset(name: string.from("index.html"), content_type: string.from(
-            "text/html; charset=utf-8")))
+        return Some(std.wsock.Asset(name: string.from("index.html"),
+            content_type: string.from("text/html; charset=utf-8")))
     }
     None
 }
@@ -118,6 +118,10 @@ fn settings(a: Args) -> Result[Settings, Exit] {
     let mut i = 0u64
     while i < args.len(a) {
         let name = option.unwrap(args.get(a, i))
+        if name == "--plan" {
+            i += 2u64
+            continue
+        }
         if runner.is_selection_arg(name) {
             i += 1u64
             continue
@@ -191,10 +195,11 @@ fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tas
     runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: session,
-        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), publisher_bytes: Some(
-        67108864u64), listen: Network(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-        random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: STOP_GRACE_MS), triggers: None, idle: None, http: None, members: None)
+        max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(),
+        publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: random, telemetry: trace_sink,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), triggers: None, idle: None,
+        http: None, members: None)
 }
 
 fn serving(take setup: runner.PlaceSetup[(), Handles, ()], a: Args) -> Result[runner.PlaceConfig[(),
@@ -206,8 +211,9 @@ fn serving(take setup: runner.PlaceSetup[(), Handles, ()], a: Args) -> Result[ru
     p.session.socket = std.wsock.defaults(take origin)
     let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    Ok(runner.place_config(take p, Some(runner.wire(code.describe(checkbox_caller), 4096u64,
-        65536u64)), Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind)))))
+    Ok(runner.place_config(take p,
+        Some(runner.wire(code.describe(checkbox_caller), 4096u64, 65536u64)),
+        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind)))))
 }
 
 pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
@@ -229,8 +235,8 @@ pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: T
                     errors) ?=> Start)
             }
             let served = serving(take p, a) ?=> Usage
-            let ended = runner.operate_report(take served, take stop, result.unwrap(
-                runner.status_root()), None, errors) ?=> Start
+            let ended = runner.operate_report(take served, take stop,
+                result.unwrap(runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
         runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
@@ -267,8 +273,8 @@ pub fn shipping_benchmark(n: Net, directory: Dir, web: Dir, c: Clock, random: Ra
         (), Exit] waits {
         let app = BenchmarkBoard(net: n, directory: directory, web: web, clock: c, random: random,
             tasks: tasks, args: a, process: process, errors: errors, telemetry: trace_sink)
-        let h = result.unwrap(task.spawn_unit(tasks, bytes 3221225472 - 1048576, take app,
-            serve_board))
+        let h = result.unwrap(
+            task.spawn_unit(tasks, bytes 3221225472 - 1048576, take app, serve_board))
         result.unwrap(task.join(take h))
     })
 }

@@ -37,8 +37,8 @@ pub fn reader_hold_witness(f: Follower) -> Option[ReaderHoldWitness] {
     if let None = view f.capture.remote {
         return None
     }
-    Some(ReaderHoldWitness(commands: channel.sender(f.slot.commands), retiring: channel.sender(
-        f.slot.retiring), store: f.capture.store))
+    Some(ReaderHoldWitness(commands: channel.sender(f.slot.commands),
+        retiring: channel.sender(f.slot.retiring), store: f.capture.store))
 }
 
 /// Check every dependency against the same HEAD and MARK. The captured branch version
@@ -50,8 +50,8 @@ pub fn observe_reader_holds(w: ReaderHoldWitness, captures: List[CheckpointTuple
     let Witnessed(current) = view response else {
         fail("follower witness returned the wrong response")
     }
-    let scope = reader_hold_scope(store_key_from_rep(w.store), history.HistoryPair(
-        epoch: current.epoch, holder: current.holder), current.checkpoint)
+    let scope = reader_hold_scope(store_key_from_rep(w.store),
+        history.HistoryPair(epoch: current.epoch, holder: current.holder), current.checkpoint)
     let mut omitted: List[CheckpointTuple] = list.new()
     for wanted in captures {
         if wanted == scope.checkpoint || std.list.any(current.older, scoped fn(
@@ -206,14 +206,14 @@ pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Rand
             let (arch_opts, take grant) = match prepare_granted_archive(tasks,
                 input.settings.archive, arch.binding) {
                 Ok(take prepared) => take prepared,
-                Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(take arch)))),
+                Error(take problem) => return Error(
+                    Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
-            let db = match open_directory_settings(tasks, d, c, r, input, ServingBound(
-                arch_opts.binding_id, arch_opts.hold_bytes), list.new()) {
+            let db = match open_directory_settings(tasks, d, c, r, input,
+                ServingBound(arch_opts.binding_id, arch_opts.hold_bytes), list.new()) {
                 Ok(take opened) => take opened,
-                Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(take arch)))),
+                Error(take problem) => return Error(
+                    Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
             let ArchiveAttachConfig(sink: take sink, ..) = take arch
             start_bound_archive(take db, d, take sink, arch_opts, take grant)
@@ -233,14 +233,14 @@ fn open_authority_funded(tasks: Tasks, take authority: Authority, c: Clock, r: R
             let (arch_opts, take grant) = match prepare_granted_archive(tasks, options.archive,
                 arch.binding) {
                 Ok(take prepared) => take prepared,
-                Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(take arch)))),
+                Error(take problem) => return Error(
+                    Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
             let db = match open_directory_bound_funded(tasks, d, c, r, options,
                 arch_opts.binding_id, arch_opts.hold_bytes) {
                 Ok(take opened) => take opened,
-                Error(take problem) => return Error(Refusal(error: take problem,
-                    authority: LogAuthority(d, Some(take arch)))),
+                Error(take problem) => return Error(
+                    Refusal(error: take problem, authority: LogAuthority(d, Some(take arch)))),
             }
             let ArchiveAttachConfig(sink: take sink, ..) = take arch
             start_bound_archive(take db, d, take sink, arch_opts, take grant)
@@ -265,8 +265,8 @@ fn start_bound_archive(take opened: Db, d: Dir, take sink: s3.Client, arch_opts:
         if let Error(take problem) = bind_archive_hold(mut db, arch_opts.binding_id,
             arch_opts.hold_bytes) {
             let _ = close(take db)
-            return Error(Refusal(error: take problem, authority: LogAuthority(d, Some(
-                ArchiveAttachConfig(sink: take sink, binding: arch_opts.binding_id)))))
+            return Error(Refusal(error: take problem, authority: LogAuthority(d,
+                Some(ArchiveAttachConfig(sink: take sink, binding: arch_opts.binding_id)))))
         }
     }
     start_archive_lane(mut db, take sink, arch_opts, take grant, false)
@@ -324,12 +324,12 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         Ok(history.HistoryConfig(place: take place, levels: take names_in_order))
     })?
     let leases = disk_allocation(fn() -> Result[HolderLeases, Error] {
-        Ok(HolderLeases(floor: latest.new(arc.new(pages.LeaseFloor(generation: 0))), live: cell.new(
-            list.new())))
+        Ok(HolderLeases(floor: latest.new(arc.new(pages.LeaseFloor(generation: 0))),
+            live: cell.new(list.new())))
     })?
     let genesis_authority = failure_result_from_rep(history.history_config_bytes(declaration))?
-    let mut workspace = failure_result_from_rep(history.history_buffers(
-        object_writer.object_writer_entry_room(group_room)))?
+    let mut workspace = failure_result_from_rep(
+        history.history_buffers(object_writer.object_writer_entry_room(group_room)))?
     let slot = match stream {
         Some(handle) => Some(view handle.inner),
         None => None,
@@ -358,6 +358,7 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
         authority_kind, take genesis_authority, mut workspace, op_ms, mut link, fund, scoped fn(
         id: StoreId, epoch: u64, deferred: bool, client: s3.Client, replay: pager.JournalReplay) ->
         Result[(Db, pager.DiskPagerState, OpenPlan), Error] {
+        check_evolution_open(options.evolution, id, replay.state)?
         let resolved = fund(replay.limits)?
         let (take state, take disk_pager, plan) = prepare_recovered_object_state(c, id, resolved,
             replay, deferred)?
@@ -380,8 +381,8 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
     })?
     if let Some(mut attaching) = link {
         if let Some(take answers) = host_stream.slot_take_answers(mut attaching) {
-            failure_result_from_rep(object_writer.start_slot_relay(mut journal_worker, tasks,
-                take answers))?
+            failure_result_from_rep(
+                object_writer.start_slot_relay(mut journal_worker, tasks, take answers))?
         }
     }
     // The journaled forks after the checkpoint wait for the next cut's rows.
@@ -410,8 +411,8 @@ fn prepare_object_writer(tasks: Tasks, mut opening: Option[history.ObjectPackRea
 fn prepare_recovered_object_state(c: Clock, id: StoreId, options: OpenPlan,
     replay: pager.JournalReplay, deferred: bool) -> Result[(Db, pager.DiskPagerState, Option[
     pager.TieredPagerFunding]), Error] {
-    failure_result_from_rep(txn.check_stream_quota(replay.state.tips[0u64].roots.streams,
-        options.streams_max))?
+    failure_result_from_rep(
+        txn.check_stream_quota(replay.state.tips[0u64].roots.streams, options.streams_max))?
     let mut state = failure_result_from_rep(host_stream.copy_follow_state(replay.state))?
     let mut tiered = pager.disk_pager_state(None)
     seed_claim_snapshots(replay, mut state, mut tiered)?
@@ -436,8 +437,9 @@ fn prepare_recovered_object_state(c: Clock, id: StoreId, options: OpenPlan,
     }
     db.accounting.tiered_reserve = writer_pager_reserve(plan, options.dirty_bytes)
     db.call_streams.keyed_credit = recovered_keyed_credit(replay.state.tips[0u64].roots,
-        db.accounting.resident, txn.memory_row_allowance(options.resident_limit,
-        db.accounting.tiered_reserve), replay.uncovered, options)?
+        db.accounting.resident,
+        txn.memory_row_allowance(options.resident_limit, db.accounting.tiered_reserve),
+        replay.uncovered, options)?
     Ok((take db, take tiered, plan))
 }
 
@@ -467,17 +469,17 @@ fn bucket_capture_plan(mut client: s3.Client, op_ms: u64, input: Opening) -> Res
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(history.history_check_namespace(capture, client))?
     let head = capture.head
-    failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(input.expect),
-        head.store))?
-    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut client, head,
-        deadline))?
-    let record = failure_result_from_rep(history.history_read_manifest(mut client, head.store, mark,
-        head.checkpoint.seq, deadline))?
+    failure_result_from_rep(
+        manifest.check_expected_store(optional_store_key_to_rep(input.expect), head.store))?
+    let (take mark, _) = failure_result_from_rep(
+        history.history_checkpoint(mut client, head, deadline))?
+    let record = failure_result_from_rep(
+        history.history_read_manifest(mut client, head.store, mark, head.checkpoint.seq, deadline))?
     check_genesis_choice(input.settings.limits, input.settings.streams_max, record.limits,
         record.streams_max)?
     let plan = bind_selected_writer(input, record.limits)?
-    Ok(follower_plan_funded(input.kind, plan) ?=> |short| Full(Allocation(Capacity(
-        requested: short.need, available: short.have))))
+    Ok(follower_plan_funded(input.kind, plan) ?=> |short| Full(
+        Allocation(Capacity(requested: short.need, available: short.have))))
 }
 
 fn open_bucket_request(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock, r: Random,
@@ -485,23 +487,23 @@ fn open_bucket_request(tasks: Tasks, take config: ObjectAuthorityConfig, c: Cloc
     Refusal] waits {
     if let Bucket(lanes) = input.kind {
         if !s3.matches_lanes(config.client, lanes) {
-            return Error(Refusal(error: Missing("client_lanes"), authority: wrap_object_authority(
-                take config, authority_kind)))
+            return Error(Refusal(error: Missing("client_lanes"),
+                authority: wrap_object_authority(take config, authority_kind)))
         }
     } else {
-        return Error(Refusal(error: Unsupported(1), authority: wrap_object_authority(take config,
-            authority_kind)))
+        return Error(Refusal(error: Unsupported(1),
+            authority: wrap_object_authority(take config, authority_kind)))
     }
     if let Some(key) = invalid_store_setting(input.kind, input.settings) {
-        return Error(Refusal(error: Missing(take key), authority: wrap_object_authority(take config,
-            authority_kind)))
+        return Error(Refusal(error: Missing(take key),
+            authority: wrap_object_authority(take config, authority_kind)))
     }
     let choice = match disk_allocation(scoped fn() -> Result[BucketChoice, Error] {
         Ok(bucket_choice(input))
     }) {
         Ok(take selected) => take selected,
-        Error(take e) => return Error(Refusal(error: take e, authority: wrap_object_authority(
-            take config, authority_kind))),
+        Error(take e) => return Error(
+            Refusal(error: take e, authority: wrap_object_authority(take config, authority_kind))),
     }
     open_bucket_writer(tasks, take config, c, r, choice, input.settings.archive, authority_kind,
         take preview, scoped fn(limits: types.LimitsRep) -> Result[OpenPlan, Error] {
@@ -526,12 +528,12 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
     if let Error(take problem) = failure_result_from_rep(object_writer.object_open_checks(
         options.group_commits, options.group_bytes, optional_limits_to_rep(options.limits),
         options.head_poll_ms, options.checkpoint_entries, options.retain)) {
-        return Error(Refusal(error: take problem, authority: wrap_object_authority(take config,
-            authority_kind)))
+        return Error(Refusal(error: take problem,
+            authority: wrap_object_authority(take config, authority_kind)))
     }
     if let Some(_) = config.stream_root {
-        return Error(Refusal(error: Unsupported(0), authority: wrap_object_authority(take config,
-            authority_kind)))
+        return Error(Refusal(error: Unsupported(0),
+            authority: wrap_object_authority(take config, authority_kind)))
     }
     let granted_id = match view config.archive {
         Some(a) => Some(a.binding),
@@ -607,8 +609,9 @@ fn open_bucket_writer(tasks: Tasks, take config: ObjectAuthorityConfig, c: Clock
         op_ms)), preview: take source_preview, random: r, open: head.pair.epoch,
         options: take held_options, transfer: transfer.new_state(),
         retention: journal.record_retention(head.checkpoint.seq), packs: take pages,
-        archive_hold: manifest.recovered_archive_hold(binding_id, archive_fields(
-        archive_settings).hold_bytes, head.checkpoint.seq, list.new()), pending_binding: None,
+        archive_hold: manifest.recovered_archive_hold(binding_id,
+        archive_fields(archive_settings).hold_bytes, head.checkpoint.seq, list.new()),
+        pending_binding: None,
         reader_holds: ReaderHolds(retained: take retained, requested: list.new()), archiver: None,
         backend: ObjectBackend(take object), tasks, tiered: take tiered))
     let prepared_start = if binding_id == 0 {
@@ -732,8 +735,8 @@ fn take_object_journal_with(mut db: Db, allow_attached: bool) -> Result[(
         object_writer.ObjectJournalStart])), Error] {
         Ok((channel.new(1), channel.new(1)))
     })?
-    let closed = match channel.send(object_sender(disk_state(db)), ObjectPause(take handover,
-        take resuming)) {
+    let closed = match channel.send(object_sender(disk_state(db)),
+        ObjectPause(take handover, take resuming)) {
         Ok(()) => false,
         Error(_) => true,
     }
@@ -754,8 +757,8 @@ fn take_object_journal_with(mut db: Db, allow_attached: bool) -> Result[(
 fn object_cut_state(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(mut Bytes,
     format.DiskContext, u32) -> Result[(), Error] waits, target: Option[manifest.TargetLimits],
     pack_bytes: u64, limit: u64) -> Result[Ticket, Error] waits {
-    let latest_receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq,
-        0, 0))
+    let latest_receipt = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, latest_receipt)?
     let (take paused, take resume) = take_object_journal_with(mut db, true)?
     let mut observed: Option[host_stream.DeferredSlotReport] = None
@@ -790,9 +793,9 @@ fn bind_initial_archive(mut db: Db, take initial: object_writer.ObjectJournalSta
     let delta = orphan_owner3_delta(db)
     let mut observed: Option[host_stream.DeferredSlotReport] = None
     let mut completion: Option[host_stream.DeferredSlotReport] = None
-    let (take lane, take outcome) = cut_object_session(mut db, object_writer.object_journal_begin(
-        take initial), take delta, seal_page_manifest_file, None, pack, limit, mut observed,
-        mut completion)
+    let (take lane, take outcome) = cut_object_session(mut db,
+        object_writer.object_journal_begin(take initial), take delta, seal_page_manifest_file, None,
+        pack, limit, mut observed, mut completion)
     let ready = object_writer.object_journal_pause(take lane)
     deliver_cut_reports(take observed, take completion)
     match take outcome {
@@ -817,8 +820,8 @@ fn cut_object_session(mut db: Db, take paused: object_writer.ObjectJournalSessio
     }
     if effective_binding != 0 {
         let (take settled_lane, take settle_res) = object_writer.archive_settle_attached_lane(
-            take lane, int.widen(disk_state(db).options.group_bytes), int.widen(disk_state(
-            db).options.group_commits), Some(db.clock))
+            take lane, int.widen(disk_state(db).options.group_bytes),
+            int.widen(disk_state(db).options.group_commits), Some(db.clock))
         lane = take settled_lane
         if let Error(take problem) = take settle_res {
             return (take lane, Error(failure_from_rep(take problem)))
@@ -862,8 +865,8 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         _ => (None, false),
     }
     let now = object_writer.paused_deadline(lane)
-    let (take previous, _) = failure_result_from_rep(object_writer.read_checkpoint(mut lane, old,
-        now))?
+    let (take previous, _) = failure_result_from_rep(
+        object_writer.read_checkpoint(mut lane, old, now))?
     let cut_binding = match disk_state(db).pending_binding {
         Some(next_b) => next_b,
         None => disk_state(db).archive_hold.binding_id,
@@ -878,8 +881,8 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         pager.prune_leases(mut state.tiered)
     })
     let staging = stage_tiered_cut(db, delta, take roots, branches, heads, promote, pack_bytes,
-        order.max(object_writer.cut_next_pack(lane), manifest.pack_allocation_next(disk_state(
-        db).packs)))
+        order.max(object_writer.cut_next_pack(lane),
+        manifest.pack_allocation_next(disk_state(db).packs)))
     if let Error(Corrupt(fault)) = view staging {
         if let Absent = fault.why {
             if let Some(name) = object_writer.history_parse_name(fault.file) {
@@ -906,8 +909,8 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         failure_result_from_rep(catalog.over_ceiling(base.account, wanted.resident))?
     }
     let manifest_bytes = cut_manifest_size(db, delta)
-    let mut next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        db.holders)))?
+    let mut next_stamp = failure_result_from_rep(
+        catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let cache_dir = object_writer.cache_directory(object_state(db))
     let check_target = match target {
         Some(_) => true,
@@ -935,12 +938,13 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
                 None, staged.next_pack, pack_bytes, marks, relocated, damaged, mut stamp)?
         }
-        let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, order.max(
-            manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?
+        let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
+            order.max(manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?
         let (generation, take layout, take refs) = failure_result_from_rep(
             object_writer.write_cut_packs(mut lane, old, take cut_plan, staged.packs,
-            staged.emitted, object_writer.object_locator(object_state(db)), manifest.direct_packs(
-            disk_state(db).packs), cache_dir, mut buffers, mut workspace, now))?
+            staged.emitted, object_writer.object_locator(object_state(db)),
+            manifest.direct_packs(disk_state(db).packs), cache_dir, mut buffers, mut workspace,
+            now))?
         fill_cut_manifest(mut buffers.out, db, delta, staged.roots, generation, seq, seq, layout,
             stamp, base.account, write_seal)?
         let (take pages, take compaction, _) = disk_allocation(scoped fn() -> Result[(
@@ -959,8 +963,8 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
             object_writer.prepare_page_publication(mut lane, old, seq, take page_record, take refs,
             object_writer.object_locator(object_state(db)), mut locator, check_target,
             mut workspace, now))?
-        let ordinary_keys = failure_result_from_rep(object_writer.ordinary_cut_names(mut lane,
-            locator, read_packs, cut_binding != 0, now))?
+        let ordinary_keys = failure_result_from_rep(
+            object_writer.ordinary_cut_names(mut lane, locator, read_packs, cut_binding != 0, now))?
         let ordinary = failure_result_from_rep(object_writer.archive_retain_for_cut_with_live(
             mut lane, previous, old.checkpoint, seq, disk_state(db).options.retain, cut_binding,
             disk_state(db).archive_hold.hold_bytes, archive_witnessed_through(db), ordinary_keys,
@@ -1043,8 +1047,8 @@ pub fn fresh_snapshot(mut db: Db, deadline_ns: u64) -> Result[Snapshot, Error] w
     if object_writer_open(db) {
         let (destination, pending): (Sender[Result[(), types.Failure]], Receiver[Result[(),
             types.Failure]]) = channel.new(1)
-        let closed = match channel.send(object_sender(disk_state(db)), ObjectFresh(take destination,
-            deadline_ns)) {
+        let closed = match channel.send(object_sender(disk_state(db)),
+            ObjectFresh(take destination, deadline_ns)) {
             Ok(()) => false,
             Error(_) => true,
         }
@@ -1069,8 +1073,8 @@ pub fn fresh_snapshot(mut db: Db, deadline_ns: u64) -> Result[Snapshot, Error] w
 fn object_skip_fence(mut db: Db) -> Result[(), Error] waits {
     let (destination, pending): (Sender[Result[(), types.Failure]], Receiver[Result[(),
         types.Failure]]) = channel.new(1)
-    let closed = match channel.send(object_sender(disk_state(db)), ObjectSkipFence(
-        take destination)) {
+    let closed = match channel.send(object_sender(disk_state(db)),
+        ObjectSkipFence(take destination)) {
         Ok(()) => false,
         Error(_) => true,
     }

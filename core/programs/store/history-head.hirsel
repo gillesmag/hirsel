@@ -144,7 +144,7 @@ pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.Disk
     }
     let disk_version = format.read_le(raw, 24, 4)
     if disk_version != format.DISK_FORMAT {
-        return Error(Unsupported(disk_version))
+        return Error(NewStore(FormatWord(disk_version, format.DISK_FORMAT)))
     }
     if raw[29] != 1 && raw[29] != 2 {
         return Error(Unsupported(int.widen(raw[29])))
@@ -158,8 +158,8 @@ pub fn history_head_frame(raw: Bytes) -> Result[(format.DiskContext, format.Disk
 
 fn history_frame_pair(raw: Bytes, field: format.DiskFrame) -> HistoryPair {
     let at = field.payload
-    HistoryPair(epoch: format.read_le(raw, at, 8), holder: types.StoreKey(hi: format.read_le(raw,
-        at + 8, 8), lo: format.read_le(raw, at + 16, 8)))
+    HistoryPair(epoch: format.read_le(raw, at, 8), holder: types.StoreKey(
+        hi: format.read_le(raw, at + 8, 8), lo: format.read_le(raw, at + 16, 8)))
 }
 
 // A head carrying ATTACH is refused here: only the stream's openers read it
@@ -201,13 +201,13 @@ fn history_origin_decode(raw: Bytes, frame: format.DiskFrame, head_epoch: u64) -
     }
     let p = frame.payload
     let epoch = format.read_le(raw, p, 8)
-    let mut attempt: Inline[u8, 16] =[0; 16]
+    let mut attempt: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         attempt[i] = raw[p + 8 + i]
     }
     let class = raw[p + 24]
     let permit_epoch = format.read_le(raw, p + 25, 8)
-    let mut permit_attempt: Inline[u8, 16] =[0; 16]
+    let mut permit_attempt: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         permit_attempt[i] = raw[p + 33 + i]
     }
@@ -240,8 +240,9 @@ pub fn history_origin_append(mut raw_bytes: Bytes, ctx: format.DiskContext,
     let needed = ORIGIN_FRAME_BYTES + format.BINDING_BYTES
     let room = list.capacity(raw_bytes) - list.len(raw_bytes)
     if room < needed {
-        return Error(Full(Allocation(Capacity(requested: list.len(raw_bytes) + needed,
-            available: list.capacity(raw_bytes)))))
+        return Error(Full(Allocation(
+            Capacity(requested: list.len(raw_bytes) + needed, available: list.capacity(
+            raw_bytes)))))
     }
     let at = list.len(raw_bytes)
     list.fill(mut raw_bytes, 16, 0u8)
@@ -278,8 +279,9 @@ pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[
     let head = list.slice(raw, field.payload, field.end)
     let pair = history_frame_pair(raw, field)
     let epoch = pair.epoch
-    let newest = pages.HistoryRef(seq: format.read_le(head, 32, 8), epoch: format.read_le(head, 40,
-        8), len: format.read_le(head, 48, 8), digest: format.read_le(head, 56, 8))
+    let newest = pages.HistoryRef(seq: format.read_le(head, 32, 8),
+        epoch: format.read_le(head, 40, 8), len: format.read_le(head, 48, 8),
+        digest: format.read_le(head, 56, 8))
     let base = pages.HistoryRef(seq: format.read_le(head, 64, 8), epoch: format.read_le(head, 72,
         8), len: format.read_le(head, 80, 8), digest: format.read_le(head, 88, 8))
     let floor = format.read_le(head, 96, 8)
@@ -291,7 +293,7 @@ pub fn history_decode_head_attach(raw: Bytes) -> Result[(HistoryCapture, Option[
         base.seq && !history_ref_matches(newest, base)) {
         return Error(format.disk_fault("head", 72, Malformed))
     }
-    let mut schema_binding: Inline[u8, 32] =[0; 32]
+    let mut schema_binding: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 32 {
         schema_binding[i] = head[104 + i]
     }
@@ -415,13 +417,13 @@ pub fn history_encode_base_head(mut raw_bytes: Bytes, head: HistoryHead, authori
     Result[(), types.Failure] {
     let needed = 240 + list.len(authority) + format.BINDING_BYTES
     if list.capacity(raw_bytes) < needed {
-        return Error(Full(Allocation(Capacity(requested: needed, available: list.capacity(
-            raw_bytes)))))
+        return Error(
+            Full(Allocation(Capacity(requested: needed, available: list.capacity(raw_bytes)))))
     }
     let ctx = format.DiskContext(store: head.store, role: 7, seq: head.entry.seq)
     list.clear(mut raw_bytes)
-    types.capacity(format.history_append_header(mut raw_bytes, ctx, head.pair.epoch,
-        head.authority_kind))?
+    types.capacity(
+        format.history_append_header(mut raw_bytes, ctx, head.pair.epoch, head.authority_kind))?
     list.fill(mut raw_bytes, 16, 0u8)
     list.put_word_le(mut raw_bytes, head.pair.epoch)
     list.put_word_le(mut raw_bytes, head.pair.holder.hi)
@@ -444,8 +446,8 @@ pub fn history_encode_head(mut raw_bytes: Bytes, head: HistoryHead, authority: B
     types.Failure] {
     history_encode_base_head(mut raw_bytes, head, authority)?
     if let Some(o) = head.origin {
-        history_origin_append(mut raw_bytes, format.DiskContext(store: head.store, role: 7,
-            seq: head.entry.seq), o)?
+        history_origin_append(mut raw_bytes,
+            format.DiskContext(store: head.store, role: 7, seq: head.entry.seq), o)?
     }
     Ok(())
 }

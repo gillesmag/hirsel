@@ -36,7 +36,7 @@ fn hold(mut h: Host, d: Bytes, facts: operator.Decision) waits {
         let shown = view facts
         store.run(mut h.db, None, (store.copy_env(d), store.copy_env(t), store.copy_env(shown)), fn(
             mut tx, call_env) -> Result[(), Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.1 .requests, call_env.0))? else {
+            let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
                 return Ok(())
             }
             let mut row = found
@@ -45,7 +45,7 @@ fn hold(mut h: Host, d: Bytes, facts: operator.Decision) waits {
             }
             row.status = Held(clone(call_env.2))
             row.entries = None
-            st(store.put(mut tx, call_env.1 .requests, call_env.0, row))?
+            st(store.put(mut tx, call_env.1.requests, call_env.0, row))?
             Ok(())
         })
     }
@@ -145,8 +145,11 @@ fn prepared_needs_decision(request: RequestRow, preview: operator.Preview) -> bo
         }
     }
     if let Some(prior) = request.prepared_plan {
-        if !is_none(prior.migration) {
-            return plan_bytes(prior.migration) != plan_bytes(preview.migration)
+        if let Some(before) = prior.migration {
+            if let Some(after) = preview.migration {
+                return before.digest != after.digest || before.changes != after.changes
+            }
+            return true
         }
     }
     stops_at_plan(request) || migration_needs_decision(preview.migration)
@@ -281,10 +284,10 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         store.run(mut h.db, None, (store.copy_env(d), deadline, store.copy_env(t), store.copy_env(
             approved), store.copy_env(gave), store.copy_env(saw), store.copy_env(decision)), fn(
             mut tx, call_env) -> Result[launcher.Attempt, Refused] {
-            let Some(found) = st(store.fetch(tx, call_env.2 .requests, call_env.0))? else {
+            let Some(found) = st(store.fetch(tx, call_env.2.requests, call_env.0))? else {
                 return Error(Missing("request"))
             }
-            if let Some(x) = st(store.fetch(tx, call_env.2 .active, found.group.name))? {
+            if let Some(x) = st(store.fetch(tx, call_env.2.active, found.group.name))? {
                 if x != call_env.0 {
                     return Error(Busy(0u64))
                 }
@@ -295,7 +298,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
             row.deadline_ms = call_env.1
             row.status = Open
             row.approved = clone(call_env.3)
-            if let AdmissionStage = call_env.6 .stage {
+            if let AdmissionStage = call_env.6.stage {
                 row.admission_plan = Some(clone(call_env.6))
                 row.prepared_plan = None
                 row.approved_entries = None
@@ -303,14 +306,14 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
                 row.prepared_plan = Some(clone(call_env.6))
                 row.approved_entries = clone(row.entries)
             }
-            if let PreparedStage = call_env.6 .stage {
+            if let PreparedStage = call_env.6.stage {
                 row.fates = clone(call_env.4)
                 row.shown = clone(call_env.5)
             } else {
                 row.fates = None
                 row.shown = list.new()
             }
-            st(store.put(mut tx, call_env.2 .requests, call_env.0, row))?
+            st(store.put(mut tx, call_env.2.requests, call_env.0, row))?
             Ok(a)
         })
     }
@@ -490,30 +493,36 @@ fn keeps_entries(required: List[launcher.RequiredEntry], exported: List[runner.E
     true
 }
 
-// The new image's preview receives the old image's exported list.
-fn old_entries(b: Bytes) -> Option[(Bytes, List[runner.Exported], Binding)] {
-    let Ok(take describe) = runner.decode_description(b) else {
-        return None
+fn describe_refusal(problem: store.Error, fallback: String) -> String {
+    if let UnsupportedDescribeVersion(found, supported) = problem {
+        return store.new_store_text(DescribeLayout(int.widen(found), int.widen(supported)))
     }
+    clone(fallback)
+}
+
+// The new image's preview receives the old image's exported list.
+fn old_entries(b: Bytes) -> Result[(Bytes, List[runner.Exported], Binding), String] {
+    let bad = "describe: OLD's answer is not a Describe"
+    let describe = runner.decode_description(b) ?=> |problem| describe_refusal(problem, bad)
     let Some(take binding) = binding_of(describe) else {
-        return None
+        return Error(bad)
     }
     let runner.Describe(exported: take exported, ..) = take describe
     let list_codec: std.codec.Codec[List[runner.Exported]] = std.codec.of_list()
     let mut raw: Bytes = list.new()
-    if let Error(_) = std.codec.encode(list_codec, mut raw, exported) {
-        return None
-    }
-    Some((take raw, take exported, take binding))
+    std.codec.encode(list_codec, mut raw, exported) ?=> |_| bad
+    Ok((take raw, take exported, take binding))
 }
 
-// The canonical Describe encoding is also the prefix of the Preview encoding.
+// Preview can answer with a catalog refusal before it describes the candidate.
 fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner.Exported]),
     String] {
-    let Ok(runner.Preview(describe: take description, release: take release,
-        answers: take answers)) = runner.decode_preview(b) else {
-        return Error("preview: a malformed answer")
+    if let Some(take refusal) = runner.decode_preview_refusal(b) {
+        return Error(take refusal)
     }
+    let runner.Preview(describe: take description, release: take release, answers: take answers) =
+        runner.decode_preview(b) ?=> |problem| describe_refusal(problem,
+        "preview: a malformed answer")
     if description.digest != p.image || description.target != p.target || description.n_place !=
         p.n_place {
         return Error("preview does not describe the selected assembly")
@@ -537,8 +546,8 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
 fn settlement_bytes(f: places.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
     let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut raw, runner.Settlement(choices: clone(f), rows: clone(
-        shown))))
+    result.unwrap(
+        std.codec.encode(codec, mut raw, runner.Settlement(choices: clone(f), rows: clone(shown))))
     raw
 }
 
@@ -562,7 +571,8 @@ fn migration_of(m: runner.ImportedMigration) -> operator.Migration {
             },
         }
     }
-    operator.Migration(digest: clone(m.digest), changes: take changes)
+    operator.Migration(digest: clone(m.digest), changes: take changes,
+        plan_digest: clone(m.plan_digest))
 }
 
 fn report_of(row: DeployRow, pause: operator.Pause) -> operator.Report {

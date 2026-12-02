@@ -93,7 +93,8 @@ fn test_l110_leased_old_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
     let mut source = open_export_funded(scratch, c, attempt, options)?
     let staged = deploy_result(leased_stage(source))?
-    write_prepared(mut source, staged, scratch, rewrite_law_target())?
+    write_prepared(mut source, staged, scratch, rewrite_law_target(), install_fixture_bytes(32,
+        24))?
     let validated = validate_prepared(scratch)?
     let settled = import_settlement(db, validated, "leased")?
     let mut base: List[(u64, u64)] = list.new()

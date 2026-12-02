@@ -29,7 +29,9 @@ fn preview_result(out: Stdout, hold: store.PreviewHold, until: u64, state: Strin
 }
 
 fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
-    mut src: s3.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(), Exit] waits {
+    take source: s3.Client, parent: store.StoreId, verb: String, argv: Args) -> Result[(),
+    Exit] waits {
+    let mut src = take source
     if verb == "preview-select" {
         let target = selector(argv)?
         let selection = match target {
@@ -57,6 +59,17 @@ fn preview_command(work: Dir, tasks: Tasks, c: Clock, r: Random, out: Stdout, er
         }
     }
     let hold = store.resume_preview(child, token, attempt_arg(argv, 5)?, count_arg(argv, 6)?)
+    if verb == "preview-rehearse" {
+        let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+        let restored = store.restore_for_rehearsal(tasks, take src, hold,
+            BranchBoundary(branch, token), work, c, r, options, attempt_arg(argv, 7)?,
+            ARCHIVE_OP_MS)
+        return match take restored {
+            Ok(done) => say(out, point_text(done.point, Some(done.child))?),
+            Error(Store(e)) => archive_failure(err, e),
+            Error(e) => refused(err, deploy_refusal(e)),
+        }
+    }
     if verb == "preview-release" {
         return match store.preview_release(mut src, hold, ARCHIVE_OP_MS) {
             Ok(()) => preview_result(out, hold, 0, "released"),

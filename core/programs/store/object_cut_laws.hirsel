@@ -14,10 +14,11 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), 
         fail("checkpoint law's group was refused")
     }
     let old_checkpoint = history.history_key("e-", history.register_head(held).checkpoint)
-    let (take previous, _) = failure_result_from_rep(history.history_checkpoint(mut source.client,
-        history.register_head(held), source.deadline))?
-    let retained = failure_result_from_rep(object_writer.history_retain(previous,
-        history.register_head(held).checkpoint, 4, 1))?
+    let (take previous, _) = failure_result_from_rep(
+        history.history_checkpoint(mut source.client, history.register_head(held),
+        source.deadline))?
+    let retained = failure_result_from_rep(
+        object_writer.history_retain(previous, history.register_head(held).checkpoint, 4, 1))?
     let mut page_manifest = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_manifest.generation = 2
     page_manifest.first_live = 4
@@ -34,8 +35,8 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), 
         fail("checkpoint did not advance the register")
     }
     let mut new_reader = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
-    let _ = failure_result_from_rep(history.history_fetch(mut new_reader, "head",
-        mut workspace.witness, source.deadline))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut new_reader, "head", mut workspace.witness, source.deadline))?
     let capture = failure_result_from_rep(history.history_decode_head(workspace.witness))?
     if capture.head.entry.seq != 4 || capture.head.checkpoint.seq != 4 || capture.head.floor != 4 ||
         capture.head.activation != 1 || capture.head.binding[31] != 42 {
@@ -43,8 +44,8 @@ fn object_cut_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(), 
     }
     let mut mismatched = capture.head
     mismatched.binding[0] = 43
-    match failure_result_from_rep(history.history_checkpoint(mut new_reader, mismatched,
-        source.deadline)) {
+    match failure_result_from_rep(
+        history.history_checkpoint(mut new_reader, mismatched, source.deadline)) {
         Error(Corrupt(Fault(why: Malformed, ..))) => (),
         _ => fail("checkpoint accepted a head with another activation binding"),
     }
@@ -81,17 +82,17 @@ fn object_locator_boundary(mut source: history.ObjectPackRead, head: history.His
     let ctx = format.DiskContext(store: head.store, role: 2, seq: 5)
     let retained = history.HistoryRetention(floor: 5, earlier: list.new())
     let mark_entry = failure_result_from_rep(history.history_checkpoint_packet(mut workspace.packet,
-        ctx, 1, 1, head.entry, manifest, retained, split, history.HistoryActivation(number: 0,
-        binding: [0; 32])))?
-    let mark = failure_result_from_rep(history.history_read_mark("test checkpoint", head.store,
-        mark_entry, workspace.packet))?
+        ctx, 1, 1, head.entry, manifest, retained, split,
+        history.HistoryActivation(number: 0, binding: [0; 32])))?
+    let mark = failure_result_from_rep(
+        history.history_read_mark("test checkpoint", head.store, mark_entry, workspace.packet))?
     let mut observed = head
     observed.checkpoint = mark_entry
     let loaded = failure_result_from_rep(history.history_locator(mut source.client, observed, mark,
         workspace.packet, source.deadline))?
-    if map.len(history.locator_rows(loaded)) != 32769 || option.unwrap(map.get(history.locator_rows(
-        loaded), 32768)).digest != 65536 || option.unwrap(map.get(history.locator_rows(loaded),
-        32769)).digest != 65538 {
+    if map.len(history.locator_rows(loaded)) != 32769 || option.unwrap(
+        map.get(history.locator_rows(loaded), 32768)).digest != 65536 || option.unwrap(
+        map.get(history.locator_rows(loaded), 32769)).digest != 65538 {
         fail("the split locator changed the leaf rows at the boundary")
     }
     Ok(())
@@ -112,7 +113,7 @@ fn bucket_test_m2_checkpoint_advance(c: Clock, tasks: Tasks) -> Result[(), Error
             continue
         }
         chunks += 1
-        for apply in[false, true] {
+        for apply in [false, true] {
             let mut holds: List[s3.sim.Hold] = list.new()
             list.push(mut holds, s3.sim.Hold(method: "PUT", key: clone(request.key), from: 1,
                 count: 1, until: At(0), then: CutWire(apply)))
@@ -173,15 +174,15 @@ fn locator_reuse_law(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] w
     let kept = history.HistoryRetention(floor: 20, earlier: list.new())
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 20)
     let prior_cut = failure_result_from_rep(history.history_checkpoint_packet(mut workspace.packet,
-        ctx, 1, 1, parent, manifest, kept, previous, history.HistoryActivation(number: 0,
-        binding: [0; 32])))?
+        ctx, 1, 1, parent, manifest, kept, previous,
+        history.HistoryActivation(number: 0, binding: [0; 32])))?
     let base = history.HistoryHead(authority_kind: 1, store: store_key_to_rep(id),
         pair: history.HistoryPair(epoch: 1, holder: store_key_to_rep(id)), activation: 0,
         entry: prior_cut, checkpoint: prior_cut, floor: 20, binding: [0; 32], origin: None)
-    let mark = failure_result_from_rep(history.history_read_mark("locator at 20", store_key_to_rep(
-        id), prior_cut, workspace.packet))?
-    let inherited = failure_result_from_rep(history.history_locator(mut client, base, mark,
-        workspace.packet, deadline))?
+    let mark = failure_result_from_rep(history.history_read_mark("locator at 20",
+        store_key_to_rep(id), prior_cut, workspace.packet))?
+    let inherited = failure_result_from_rep(
+        history.history_locator(mut client, base, mark, workspace.packet, deadline))?
     let mut located = history.empty_history_locator()
     let changed: List[pages.HistoryRef] = clone(list.slice(input, 1, 32770))
     let updated = failure_result_from_rep(history.history_make_locator_reusing(mut client,
@@ -202,10 +203,10 @@ fn locator_reuse_law(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] w
     captured.floor = 24
     let current_mark = failure_result_from_rep(history.history_read_mark("locator at 24",
         store_key_to_rep(id), current_cut, workspace.packet))?
-    let recovered = failure_result_from_rep(history.history_locator(mut client, captured,
-        current_mark, workspace.packet, deadline))?
-    if map.len(history.locator_rows(recovered)) != 32769 || map.contains(history.locator_rows(
-        recovered), 1) {
+    let recovered = failure_result_from_rep(
+        history.history_locator(mut client, captured, current_mark, workspace.packet, deadline))?
+    if map.len(history.locator_rows(recovered)) != 32769 || map.contains(
+        history.locator_rows(recovered), 1) {
         fail("the reused locator lost or invented pack rows")
     }
     for pack in 2u64 .. 32771 {
@@ -236,8 +237,8 @@ fn upload_pack_with_expired_completion(tasks: Tasks, sim: s3.bucket.Bucket, name
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut scratch: Bytes = list.new()
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    failure_result_from_rep(history.history_upload_pack(mut client, name, raw, mut scratch,
-        deadline))
+    failure_result_from_rep(
+        history.history_upload_pack(mut client, name, raw, mut scratch, deadline))
 }
 
 // L54m. Connections serve one request each. The third is completion of the
@@ -295,21 +296,21 @@ fn object_cut_upload_budget_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucke
     let mut witness = bucket_law_client_with(sim, tasks, "spare.test", 3, true)?
     let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.witness, deadline))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.witness, deadline))?
     let baseline = failure_result_from_rep(history.history_decode_head(workspace.witness))?
     if let Error(Remote(Uncertain(Status(200, _)))) = checkpoint(mut writer) {} else {
         fail("the cut did not refuse the exhausted multipart upload")
     }
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head", mut workspace.body,
-        deadline))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.body, deadline))?
     if workspace.body != workspace.witness {
         fail("a refused pack upload published a checkpoint")
     }
     healthy(writer)?
     bucket_law_commit(mut writer, 2)?
-    let _ = failure_result_from_rep(history.history_fetch(mut witness, "head", mut workspace.body,
-        deadline))?
+    let _ = failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.body, deadline))?
     let observed = failure_result_from_rep(history.history_decode_head(workspace.body))?
     if observed.head.entry.seq != baseline.head.entry.seq + 1 || !history.history_ref_matches(
         observed.head.checkpoint, baseline.head.checkpoint) {
@@ -424,10 +425,10 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.B
     deploy_result(crash_install_init(original, c, r, tasks))?
     let log_options = disk_crash_options("install")
     let mut writer = deploy_result(open_funded(tasks, original, c, r, log_options))?
-    let source_rows = deploy_result(table(mut writer, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))?
-    let source_other = deploy_result(table(mut writer, "other", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let source_rows = deploy_result(
+        table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64()))?
+    let source_other = deploy_result(
+        table(mut writer, "other", std.codec.key_u64(), std.codec.of_u64()))?
     deploy_result(object_import_seed(mut writer, source_rows, source_other))?
     deploy_result(object_import_edit(mut writer, source_rows, source_other, false))?
     let mut expected_rows: Map[u64, u64] = map.new()
@@ -472,21 +473,21 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.B
     let mut witness = deploy_result(bucket_law_client_with(sim, tasks, "spare.test", 2, true))?
     let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = deploy_result(failure_result_from_rep(history.history_buffers(65536)))?
-    if let Error(Remote(NotFound)) = failure_result_from_rep(history.history_fetch(mut witness,
-        "head", mut workspace.witness, deadline)) {} else {
+    if let Error(Remote(NotFound)) = failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.witness, deadline)) {} else {
         fail("the failed import published an intermediate empty store")
     }
     let debris = history.history_key("p-", pages.HistoryRef(seq: 1, epoch: 1, len: 1, digest: 77))
     let mut orphan = string.into_bytes(string.from("x"))
-    deploy_result(failure_result_from_rep(history.history_create(mut witness, debris, mut orphan,
-        mut workspace.compare, deadline)))?
+    deploy_result(failure_result_from_rep(
+        history.history_create(mut witness, debris, mut orphan, mut workspace.compare, deadline)))?
     let clean = deploy_result(bucket_law_authority(sim, tasks, "spare.test", 3))?
     let admitted = open_export_funded(export_dir, c, attempt, log_options)?
     let id = deploy_result(import_authority_funded(take clean, take admitted, r, options))?
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.witness, deadline)))?
-    let initial = deploy_result(failure_result_from_rep(history.history_decode_head(
-        workspace.witness)))?
+    let _ = deploy_result(failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.witness, deadline)))?
+    let initial = deploy_result(
+        failure_result_from_rep(history.history_decode_head(workspace.witness)))?
     if types.same(id.hi, id.lo, original_id.hi, original_id.lo) || !types.same(id.hi, id.lo,
         initial.head.store.hi, initial.head.store.lo) || initial.head.entry.seq != 1 ||
         initial.head.checkpoint.seq != 1 || initial.head.pair.epoch != 1 {
@@ -498,8 +499,8 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.B
         Error(Exists(namespace)) if namespace == "authority" => (),
         _ => fail("standalone import was allowed to replace an existing store"),
     }
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.body, deadline)))?
+    let _ = deploy_result(failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.body, deadline)))?
     if workspace.witness != workspace.body {
         fail("the duplicate import changed the existing register")
     }
@@ -509,16 +510,16 @@ fn object_import_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.B
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
-    let follower_view = deploy_result(follower(mut process, take slot, take cold, sim.time,
-        options.expect))?
+    let follower_view = deploy_result(
+        follower(mut process, take slot, take cold, sim.time, options.expect))?
     let visible = deploy_result(snapshot_follower(follower_view, Branch(store: id, id: 0)))?
     let view_reader = deploy_result(follower_reader(follower_view, 0))?
     let mut schema = declare_follower(follower_view)
-    let declared_rows = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let declared_rows = deploy_result(
+        declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     let rows = deploy_result(finish(mut schema, take declared_rows))?
-    let declared_other = deploy_result(declare_table(mut schema, "other", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let declared_other = deploy_result(
+        declare_table(mut schema, "other", std.codec.key_u64(), std.codec.of_u64()))?
     let other = deploy_result(finish(mut schema, take declared_other))?
     deploy_result(seal_follower(follower_view, take schema))?
     if version(visible) != frozen_head {
@@ -546,10 +547,10 @@ fn bucket_test_m2_standalone_import(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 fn check_object_export(take job: ExportCopy, c: Clock, expected: Option[u64]) -> Result[(u64, u64),
     DeployError] waits {
     let image = export_copy(take job)?
-    let mut prepared = open_export_funded(image.dir, c, image.stamp.attempt, disk_crash_options(
-        "install"))?
-    let rows = deploy_result(table(mut prepared.db, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let mut prepared = open_export_funded(image.dir, c, image.stamp.attempt,
+        disk_crash_options("install"))?
+    let rows = deploy_result(
+        table(mut prepared.db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     let image_reader = deploy_result(staged_reader(prepared, 0))?
     let visible = snapshot(prepared.db)
     if deploy_result(get(image_reader, visible, rows, 7))? != expected {
@@ -569,8 +570,8 @@ fn object_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.B
         error: take problem, ..)| Store(take problem)
     let mut staged = deploy_result(install_old(writer))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(stage_activation(mut staged, 1, None, description, std.codec.of_bytes(),
-        description))?
+    deploy_result(
+        stage_activation(mut staged, 1, None, description, std.codec.of_bytes(), description))?
     deploy_result(install_bound_activation(mut writer, take staged, 1, description))?
     let attempt_one = install_fixture_bytes(16, 1)
     let empty = begin_export_copy(mut writer, d, clone(attempt_one), 1)?
@@ -640,7 +641,7 @@ fn stage_object_preparation(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, at
         release: install_fixture_bytes(32, 67), digest: install_fixture_bytes(32, 68),
         resident_limit: resident, pack_bytes: 1048576, checkpoint_bytes: 4096,
         journal_limit: 16781392, limits: None)
-    write_prepared(mut source, staged, image.dir, take target)?
+    write_prepared(mut source, staged, image.dir, take target, install_fixture_bytes(32, 24))?
     let checked = validate_prepared(image.dir)?
     let work = reserve_import(mut db, take checked)?
     let assembled = import_trees(take work)?
@@ -659,8 +660,8 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s
         error: take problem, ..)| Store(take problem)
     let mut staged = deploy_result(install_old(writer))?
     let description = install_fixture_bytes(32, 65)
-    deploy_result(stage_activation(mut staged, 1, None, description, std.codec.of_bytes(),
-        description))?
+    deploy_result(
+        stage_activation(mut staged, 1, None, description, std.codec.of_bytes(), description))?
     deploy_result(install_bound_activation(mut writer, take staged, 1, description))?
     let rows = deploy_result(table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     if !typed_put(mut writer, rows, 7, 14) || !typed_put(mut writer, rows, 8, 15) {
@@ -671,18 +672,18 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s
     let mut workspace = deploy_result(failure_result_from_rep(history.history_buffers(65536)))?
     let too_small = install_fixture_bytes(16, 1)
     let refused_digest = stage_object_preparation(mut writer, d, c, tasks, too_small, 1)?
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.witness, deadline)))?
+    let _ = deploy_result(failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.witness, deadline)))?
     let refused = Cutover(attempt: take too_small, digest: refused_digest,
         deadline: 0xffffffffffffffffu64)
     if let Error(FullNew(Resident(_))) = perform_bound_cutover(mut writer, refused, 1, description,
-        std.codec.of_bytes(), prepared_release_witness,[66; 32], fn() -> bool {
+        std.codec.of_bytes(), prepared_release_witness, [66; 32], fn() -> bool {
         true
     }) {} else {
         fail("the new resident ceiling did not refuse the installation")
     }
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(mut witness, "head",
-        mut workspace.body, deadline)))?
+    let _ = deploy_result(failure_result_from_rep(
+        history.history_fetch(mut witness, "head", mut workspace.body, deadline)))?
     if workspace.body != workspace.witness {
         fail("a pre-publication refusal changed HEAD")
     }
@@ -691,7 +692,7 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s
     let digest = stage_object_preparation(mut writer, d, c, tasks, attempt, 2097152)?
     let request = Cutover(attempt: take attempt, digest, deadline: 0xffffffffffffffffu64)
     let installed = perform_bound_cutover(mut writer, request, 1, description, std.codec.of_bytes(),
-        prepared_release_witness,[66; 32], fn() -> bool {
+        prepared_release_witness, [66; 32], fn() -> bool {
         true
     })?
     if installed != 4 {
@@ -704,25 +705,25 @@ fn object_prepared_install_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: s
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
-    let observer = deploy_result(follower(mut process, take slot, take read_grant, sim.time,
-        options.expect))?
+    let observer = deploy_result(
+        follower(mut process, take slot, take read_grant, sim.time, options.expect))?
     let capture = deploy_result(follower_head(observer))?
     let visible = deploy_result(snapshot_follower(observer, Branch(store: capture.store, id: 0)))?
     let view_reader = deploy_result(follower_reader(observer, 0))?
     let mut schema = declare_follower(observer)
     let releases = deploy_result(declare_release_table(mut schema, std.codec.of_bytes()))?
-    let mut declared_rows = deploy_result(declare_table(mut schema, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))?
-    let _ = deploy_result(index(mut schema, mut declared_rows, "by_v", Many, code.describe(
-        crash_value), std.codec.key_u64()))?
+    let mut declared_rows = deploy_result(
+        declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64()))?
+    let _ = deploy_result(index(mut schema, mut declared_rows, "by_v", Many,
+        code.describe(crash_value), std.codec.key_u64()))?
     let migrated = deploy_result(finish(mut schema, take declared_rows))?
-    let mut other = deploy_result(declare_table(mut schema, "other", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let mut other = deploy_result(
+        declare_table(mut schema, "other", std.codec.key_u64(), std.codec.of_u64()))?
     let _ = deploy_result(index(mut schema, mut other, "empty", Many, code.describe(crash_value),
         std.codec.key_u64()))?
     let _ = deploy_result(finish(mut schema, take other))?
-    let added = deploy_result(declare_table(mut schema, "added", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let added = deploy_result(
+        declare_table(mut schema, "added", std.codec.key_u64(), std.codec.of_u64()))?
     let _ = deploy_result(finish(mut schema, take added))?
     deploy_result(seal_follower(observer, take schema))?
     if capture.activation != 4 || capture.binding != install_fixture_bytes(32, 66) || version(
@@ -751,8 +752,8 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(),
         "bucket", mut workspace, BUCKET_LAW_OP_MS)?
     let mut held = take opened
     let id = history.register_head(held).store
-    let mut draft = memory_at(sim.time, store_key_from_rep(id), result.unwrap(bind_settings(Memory,
-        1074790400u64, default_settings())))
+    let mut draft = memory_at(sim.time, store_key_from_rep(id),
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     let _ = law_table(mut draft, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut draft, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let value = bucket_m2_pack_value()
@@ -766,13 +767,13 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(),
     let participants = cut_participants(draft, NoHolderChange)?
     let base = failure_result_from_rep(manifest.page_retry_base(manifest.new_page_locations(),
         map.new(), participants.holders, participants.roots))?
-    let mut next_stamp = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
-        draft.holders)))?
+    let mut next_stamp = failure_result_from_rep(
+        catalog.stamp_after(pages.holder_next_node(draft.holders)))?
     let cut_plan = plan_page_cut(base, participants.holders, manifest.empty_paged_lists(),
         manifest.no_cut_queue(), manifest.empty_lineage(), None, 1, 65536, map.new(), None,
         map.new(), mut next_stamp)?
-    let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan,
-        cut_manifest_size(draft, NoHolderChange), 65536))?
+    let mut buffers = failure_result_from_rep(
+        manifest.cut_output_buffers(cut_plan, cut_manifest_size(draft, NoHolderChange), 65536))?
     let (take layout, take packed) = failure_result_from_rep(object_writer.history_write_page_cut(
         mut source.client, store_key_to_rep(store_key_from_rep(history.register_head(held).store)),
         history.register_head(held).pair.epoch, 1, take cut_plan, source.locator, None, mut buffers,
@@ -787,10 +788,11 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(),
         id, 1, 1, page_manifest, mut workspace, source.deadline))?
     let loc = failure_result_from_rep(history.history_make_locator(mut source.client, id, 3, 1, 1,
         take packed, mut workspace, source.deadline))?
-    let (take mark, _) = failure_result_from_rep(history.history_checkpoint(mut source.client,
-        history.register_head(held), source.deadline))?
-    let kept = failure_result_from_rep(object_writer.history_retain(mark, history.register_head(
-        held).checkpoint, 3, 2))?
+    let (take mark, _) = failure_result_from_rep(
+        history.history_checkpoint(mut source.client, history.register_head(held),
+        source.deadline))?
+    let kept = failure_result_from_rep(
+        object_writer.history_retain(mark, history.register_head(held).checkpoint, 3, 2))?
     let metadata = failure_result_from_rep(history.history_config_bytes(
         history.object_history_config(s3.bucket_config(source.client), "bucket")))?
     let HistoryApplied(_) = failure_result_from_rep(history.history_publish_checkpoint(
@@ -824,8 +826,9 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) 
     let mut options = object_law_options(0)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
-    let mut writer = open_authority_funded(tasks, object_authority(take client, "bucket",
-        BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(error: take problem, ..)| take problem
+    let mut writer = open_authority_funded(tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS), c, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     for k in 0u64 .. 9 {
@@ -895,8 +898,8 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: s3.bucket.Bucket) 
     let bad_client = bucket_law_client_lanes(sim, tasks, "s3.test", 3, true, 1)?
     options.activation = Some(12)
     options.binding = Some(list.new())
-    let wrong = open_authority_funded(tasks, object_authority(take bad_client, "bucket",
-        BUCKET_LAW_OP_MS), c, r, options)
+    let wrong = open_authority_funded(tasks,
+        object_authority(take bad_client, "bucket", BUCKET_LAW_OP_MS), c, r, options)
     if let Error(Refusal(error: NotCurrent(12), ..)) = wrong {} else {
         fail("a wrong binding was admitted")
     }
@@ -945,29 +948,29 @@ fn object_conflict_race(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[Bytes, Er
     let mut a_buf = failure_result_from_rep(history.history_buffers(1024))?
     let mut b_buf = failure_result_from_rep(history.history_buffers(1024))?
     let due = s3.deadline_after_ms(first, BUCKET_LAW_OP_MS)
-    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first, store_key_to_rep(
-        StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1, metadata, mut a_buf,
-        due, limits_to_rep(default_limits()), 0, None))?
-    failure_result_from_rep(history.history_claim_packet(mut a_buf.packet, history.register_head(
-        a)))?
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
-        mut a, metadata, mut a_buf, due))? else {
+    let mut a = failure_result_from_rep(history.history_publish_genesis(mut first,
+        store_key_to_rep(StoreId(hi: 9, lo: 10)), store_key_to_rep(StoreId(hi: 11, lo: 12)), 1,
+        metadata, mut a_buf, due, limits_to_rep(default_limits()), 0, None))?
+    failure_result_from_rep(
+        history.history_claim_packet(mut a_buf.packet, history.register_head(a)))?
+    let HistoryApplied(_) = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buf, due))? else {
         fail("the genesis claim did not advance")
     }
-    let seen = failure_result_from_rep(history.history_fetch(mut second, "head", mut b_buf.witness,
-        due))?
+    let seen = failure_result_from_rep(
+        history.history_fetch(mut second, "head", mut b_buf.witness, due))?
     let captured = failure_result_from_rep(history.history_decode_head(b_buf.witness))?
     let mut b = history.fixture_register(captured.head, seen.etag)
     bucket_m2_law_commit_packet(mut a_buf.packet, history.register_head(a), 1)?
     bucket_m2_law_commit_packet(mut b_buf.packet, history.register_head(b), 2)?
     // Both candidates use generation 2's tag. A sees 409, then loses the
     // reply to the applied resend. B sees 409, then 412 on its stale resend.
-    let HistoryApplied(_) = failure_result_from_rep(history.history_register_advance(mut first,
-        mut a, metadata, mut a_buf, due))? else {
+    let HistoryApplied(_) = failure_result_from_rep(
+        history.history_register_advance(mut first, mut a, metadata, mut a_buf, due))? else {
         fail("L54: the writer whose exact bytes landed did not advance")
     }
-    if let Error(Fenced(1)) = failure_result_from_rep(history.history_register_advance(mut second,
-        mut b, metadata, mut b_buf, due)) {} else {
+    if let Error(Fenced(1)) = failure_result_from_rep(
+        history.history_register_advance(mut second, mut b, metadata, mut b_buf, due)) {} else {
         fail("L53: the losing writer did not fence after its 409 and 412")
     }
     if a_buf.witness != a_buf.body || b_buf.witness != a_buf.body || b_buf.body == a_buf.body ||
@@ -992,14 +995,14 @@ fn object_conflict_budget(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[Bytes, 
         metadata, mut scratch, due, limits_to_rep(default_limits()), 0, None))?
     let original: Bytes = clone(scratch.body)
     let mut candidate = history.register_head(genesis)
-    failure_result_from_rep(history.history_claim_packet(mut scratch.packet, history.register_head(
-        genesis)))?
+    failure_result_from_rep(
+        history.history_claim_packet(mut scratch.packet, history.register_head(genesis)))?
     candidate.entry = history.history_new_ref(2, 1, scratch.packet)
     failure_result_from_rep(history.history_encode_head(mut scratch.body, candidate, metadata))?
     let proposed: Bytes = clone(scratch.body)
     let start = host.mono_ns(sim.time)
-    let issued_head = history.history_write_head_issue(mut client, Match(history.register_tag(
-        genesis)), mut scratch.body, due)
+    let issued_head = history.history_write_head_issue(mut client,
+        Match(history.register_tag(genesis)), mut scratch.body, due)
     let refused = history.history_write_head_finish(mut client, take issued_head, mut scratch.body,
         mut scratch.witness, due)
     if let HistoryRefused(Retriable(Status(409, code))) = refused {
@@ -1013,8 +1016,8 @@ fn object_conflict_budget(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[Bytes, 
         fail("Q5: 409 retries skipped backoff or changed the submitted body")
     }
     // One ambiguous error must share the budget and survive later 409s.
-    let issued_lost = history.history_write_head_issue(mut client, Match(history.register_tag(
-        genesis)), mut scratch.body, due)
+    let issued_lost = history.history_write_head_issue(mut client,
+        Match(history.register_tag(genesis)), mut scratch.body, due)
     if let HistoryUndecided = history.history_write_head_finish(mut client, take issued_lost,
         mut scratch.body, mut scratch.witness, due) {} else {
         fail("Q5: the mixed 503 and 409 budget did not preserve uncertainty")
@@ -1032,7 +1035,7 @@ fn bucket_m2_head_conflict_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
     let conflict: s3.sim.Fault = Conflict
     let lost: s3.sim.Fault = ResetAfterBody
     let slow: s3.sim.Fault = SlowDown
-    let race_tape =[clean, clean, clean, clean, clean, clean, clean, clean, clean, conflict, lost,
+    let race_tape = [clean, clean, clean, clean, clean, clean, clean, clean, clean, conflict, lost,
         clean, clean, clean, conflict, clean, clean, clean]
     let race = object_conflict_sim(tasks, c, seed, race_tape)
     let winner = object_conflict_race(tasks, race)
@@ -1053,7 +1056,7 @@ fn bucket_m2_head_conflict_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
     trust_bucket_report(raced)?
     // Genesis, five conflicts, then another five attempts with a 503 mixed
     // in. A clean sixth attempt in the mixed run would publish the candidate.
-    let budget_tape =[clean, clean, clean, clean, clean, conflict, conflict, conflict, conflict,
+    let budget_tape = [clean, clean, clean, clean, clean, conflict, conflict, conflict, conflict,
         conflict, conflict, slow, conflict, conflict, conflict, clean, clean, clean]
     let budget = object_conflict_sim(tasks, c, seed, budget_tape)
     let unchanged = object_conflict_budget(tasks, budget)
@@ -1071,8 +1074,8 @@ fn bucket_m2_head_conflict_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Resul
 @test
 fn bucket_test_m2_head_conflict(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    trust_seed_gate("bucket_test_m2_head_conflict", bucket_m2_head_conflict_run(c, tasks,
-        seed_grant))
+    trust_seed_gate("bucket_test_m2_head_conflict",
+        bucket_m2_head_conflict_run(c, tasks, seed_grant))
 }
 
 // The head's raw bytes through the uncut address: (pair epoch, entry seq, AUTHORITY
@@ -1087,8 +1090,8 @@ fn bucket_law_head_authority(s: s3.bucket.Bucket, tasks: Tasks) -> Result[(u64, 
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, due))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
     let end = 240 + format.read_le(raw, 228, 4)
-    Ok((captured.head.pair.epoch, captured.head.entry.seq, failure_result_from_rep(types.copied(
-        list.slice(raw, 240, end)))?))
+    Ok((captured.head.pair.epoch, captured.head.entry.seq, failure_result_from_rep(
+        types.copied(list.slice(raw, 240, end)))?))
 }
 
 // STORE §12.3 claim crash cut. A writer acks every round through the uncut
@@ -1116,8 +1119,8 @@ fn bucket_test_claim_cut(c: Clock, r: Random, tasks: Tasks, e: Env, out: Stdout)
     close(take db)?
     let (genesis_epoch, written_seq, genesis) = bucket_law_head_authority(s, tasks)?
     let claimant = bucket_law_authority(s, tasks, "s3.test", 2)?
-    let opened = match open_authority_funded(tasks, take claimant, s.time, r, bucket_law_options(
-        false)) {
+    let opened = match open_authority_funded(tasks, take claimant, s.time, r,
+        bucket_law_options(false)) {
         Ok(take claimed) => {
             let _ = close(take claimed)
             true
@@ -1181,6 +1184,6 @@ fn bucket_ignored_conditions_run(c: Clock, r: Random, tasks: Tasks, seed_grant: 
 @test
 fn bucket_test_ignored_conditions_refuse_genesis(c: Clock, r: Random, tasks: Tasks,
     seed_grant: Env) -> Result[(), Error] waits {
-    trust_seed_gate("bucket_test_ignored_conditions_refuse_genesis", bucket_ignored_conditions_run(
-        c, r, tasks, seed_grant))
+    trust_seed_gate("bucket_test_ignored_conditions_refuse_genesis",
+        bucket_ignored_conditions_run(c, r, tasks, seed_grant))
 }

@@ -1032,6 +1032,7 @@ pub fn serve_store_control(tasks: Tasks, d: Dir, scratch: Dir, clock: Clock, ran
     if send(opened) {
         while let Some(take command) = read() {
             let reply: HostReply = match take command {
+                HostSnapshot => snapshot_reply(head_snapshot(head.db)),
                 HostExport(attempt, retry) => match control_export(mut head, scratch, attempt,
                     retry, host.mono_ns(clock)) {
                     Ok(take found) => {

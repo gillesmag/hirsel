@@ -137,6 +137,11 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Stream(reason) => string.push(mut line, store.stream_refusal_text(reason)),
         Latched(cause) => string.push(mut line, store.stream_latch_text(cause)),
         NewStore(found) => string.push(mut line, store.new_store_text(found)),
+        PlanMismatch(actual) => {
+            string.push(mut line, "evolution plan digest mismatch, computed ")
+            std.hex.encode(mut line, actual)
+        },
+        ValidationFailed(why) => string.push(mut line, why),
     }
 }
 

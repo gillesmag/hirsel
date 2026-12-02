@@ -633,7 +633,8 @@ pub type Approvals: codec + send {
 // the 0x0083 inventory's sorted (id, kind) list; `changes` names each collection it touches.
 pub type Migration: codec + send {
     digest: Bytes,
-    changes: List[String]
+    changes: List[String],
+    plan_digest: Bytes
 }
 
 // A Place class the decision ends, by the Hub's entry parameter, and its registered

@@ -199,6 +199,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     mut source: store.Preparation) -> Result[(), PrepareError] waits {
     // §3.4 Completion witness: remove any stale unwitnessed PREPARED before preparing.
     let _ = host.remove(p.scratch, "PREPARED")
+    let old = prepare_old_entries(source)?
     let registered = match placed(p.place, p.n_place) {
         Ok(take reg) => take reg,
         Error(take error) => return Error(Open(Place(take error))),
@@ -211,6 +212,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         SessionDebt]), (std.codec.of_list() : std.codec.Codec[List[HookContract]])))?
     prepare_open_result(check_session_contract(session_contracts(registered), owed))?
     let mut declaration = store.declare_export(source) ?=> |problem| Open(Migrate(problem))
+    store.enable_evolution_validation(mut declaration)
     let handles = match (code.callable(p.schema))(mut declaration) {
         Ok(take made) => take made,
         Error(take problem) => return Error(Open(migrate_refused(declaration, take problem))),
@@ -218,6 +220,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     complete_migration(mut declaration) ?=> |take problem| Open(take problem)
     let mut staged = store.finish_export_declaration(source, take declaration) ?=> |problem| Open(
         Migrate(problem))
+    store.validate_export_migration(source, staged) ?=> |problem| Open(Migrate(problem))
     let (take description, take record) = prepare_activation(registered, p.n_place,
         prepare_open_result(store.describe_declarations(p.clock, p.schema))?) ?=> |problem| Open(
         Place(problem))
@@ -227,6 +230,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     }
     let ReleaseRecord(release: take release, digest: take image, binding: take binding, ..) =
         take record
+    let plan_digest = prepare_open_result(
+        store.export_evolution_digest(source, describe_version(), image))?
     let mut opening: store.Opening = clone(p.options)
     opening.settings.limits = Some(store.preparation_limits(source))
     let sizes = store.writer_sizes(opening) ?=> |short| Open(
@@ -237,7 +242,6 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         limits: p.options.settings.limits)
     let snapshot = store.staged_snapshot(source, staged)
     let tables = prepare_open_result(declared_triggers(registered, handles, snapshot))?
-    let old = prepare_old_entries(source)?
     let report = prepare_trigger_scan(source, snapshot, tables, registered, p.triggers, old,
         binding, p.fates, mut staged)?
     let unsettled = trigger_report_unsettled(report)
@@ -250,7 +254,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     if unsettled {
         return Ok(())
     }
-    prepare_result(store.write_prepared(mut source, staged, p.scratch, take target))
+    prepare_result(
+        store.write_prepared(mut source, staged, p.scratch, take target, take plan_digest))
 }
 
 // OLD's registered entries, from the activation the export carries.
@@ -265,7 +270,7 @@ fn prepare_old_entries(source: store.Preparation) -> Result[List[Exported], Prep
         return Ok(list.new())
     }
     let Describe(exported: take prior_entries, ..) = decode_description(
-        prior_description) ?=> |take problem| Open(Store(take problem))
+        prior_description) ?=> |take problem| Open(evolution_open_error(take problem))
     Ok(take prior_entries)
 }
 

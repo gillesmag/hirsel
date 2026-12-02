@@ -37,9 +37,9 @@ type DeclaredHop {
     table: String,
     input: Bytes,
     output: Bytes,
-    step: own[send] fn(Bytes) -> Result[Bytes, types.Failure],
-    entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
-        types.Failure]]
+    step: own[send] fn(mut LookupReads, Bytes) -> Result[Bytes, types.Failure],
+    entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(mut LookupReads, Bytes) -> Result[
+        Bytes, types.Failure]]
 }
 
 pub opaque type TableDecl[K, V] {
@@ -91,8 +91,8 @@ fn validate_local_projector[K, V](d: Declare, decl: ProjectionDecl, source: Tabl
         !map.contains(d.tables, source.id) {
         return Error(Foreign)
     }
-    failure_result_from_rep(catalog.readable(d.plan.schema.roots, source.catalog_key,
-        source.catalog_page, source.id))?
+    failure_result_from_rep(
+        catalog.readable(d.plan.schema.roots, source.catalog_key, source.catalog_page, source.id))?
     let Some(raw) = pages.get_page_row(d.plan.schema.roots.catalog, decl.rows.catalog_key) else {
         return Error(Missing("hirsel.projections"))
     }
@@ -131,8 +131,8 @@ pub fn seal_verify(mut db: Db, take d: Declare) -> Result[List[String], Error] {
     if proposal.schema.changed {
         return Error(Changed(string.from("catalog")))
     }
-    indexes.install_declaration(mut db.indexes, replace(mut proposal.bindings,
-        indexes.empty_bindings()), true)
+    indexes.install_declaration(mut db.indexes,
+        replace(mut proposal.bindings, indexes.empty_bindings()), true)
     Ok(take names)
 }
 
@@ -246,8 +246,8 @@ pub type DeclaredCollection: codec + send {
 
 pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -> Result[H,
     Error]]) -> Result[List[DeclaredCollection], Error] {
-    let db = memory_at(clock, StoreId(hi: 0u64, lo: 0u64), result.unwrap(bind_settings(Memory,
-        1074790400u64, default_settings())))
+    let db = memory_at(clock, StoreId(hi: 0u64, lo: 0u64),
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     let mut declared = declare(db, Migrate)?
     let _ = (code.callable(schema))(mut declared)?
     complete_declaration(declared)?
@@ -256,15 +256,19 @@ pub fn describe_declarations[H](clock: Clock, schema: StaticFn[fn(mut Declare) -
 
 pub fn declare_follower(f: Follower) -> Declare {
     let capture = view f.capture
-    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(
-        capture.state.tips[0].roots), capture.watermark, capture.state.next_table, capture.resident,
-        f.slot.plan.options.resident_limit, false, VALUE_LIMIT), store: store_key_from_rep(
-        capture.store), bindings: indexes.empty_bindings(), chunk_freed: None,
-        step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_indexes: list.new(), evolution: no_evolution(), staged_map: pages.share_page_tree(
-        capture.state.tips[0].roots.collections))
+    let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(
+        pages.share_roots(capture.state.tips[0].roots), capture.watermark, capture.state.next_table,
+        capture.resident, f.slot.plan.options.resident_limit, false, VALUE_LIMIT),
+        store: store_key_from_rep(capture.store), bindings: indexes.empty_bindings(),
+        chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
+        pending_indexes: list.new(), evolution: no_evolution(),
+        staged_map: pages.share_page_tree(capture.state.tips[0].roots.collections))
     new_declaration(Follower, catalog.follower_base(f.capture.store.hi, f.capture.store.lo, f.open,
         f.capture.state.tips[0].head, f.capture.watermark, f.capture.resident), take plan, true)
+}
+
+pub fn enable_evolution_validation(mut d: Declare) {
+    d.plan.evolution.validate = true
 }
 
 pub fn finish_migration(db: Db, take d: Declare) -> Result[StagedMigration, Error] {
@@ -411,8 +415,8 @@ fn active_table[K, V](d: Declare, t: TableDecl[K, V]) -> Result[(), Error] {
     if d.failed {
         return Error(MigrationFault)
     }
-    if !catalog.same_declaration_base(d.inner, t.base) || option.copied(map.get(d.tables,
-        t.handle.id)) != Some(false) {
+    if !catalog.same_declaration_base(d.inner, t.base) || option.copied(
+        map.get(d.tables, t.handle.id)) != Some(false) {
         return Error(Foreign)
     }
     let record = catalog_entry_in(d.plan.schema.roots.catalog, t.handle.catalog_key)?
@@ -444,8 +448,8 @@ fn remove_declared_index(mut plan: SchemaPlan, key: Bytes, record: indexes.Catal
         }
         live_bytes = int.saturating_sub(live_bytes, charge + txn.entry(key, raw))
     }
-    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, key,
-        mut plan.schema.next_node))?
+    failure_result_from_rep(
+        catalog.remove_store_row(mut roots.catalog, key, mut plan.schema.next_node))?
     let next_table = plan.schema.next_table
     plan.step_drift = true
     keep_schema(mut plan, take roots, live_bytes, next_table)
@@ -456,14 +460,14 @@ fn index_revision[F, J, K, V, P](versioned: bool, by: StaticFn[F], t: Table[K, V
     let mut out = failure_result_from_rep(catalog.declaration_revision(versioned, by))?
     let mut ends: List[u64] = list.new()
     if versioned {
-        failure_result_from_rep(catalog.append_fingerprint(mut out, std.codec.key_fingerprint(
-            t.key)))?
-        failure_result_from_rep(catalog.append_fingerprint(mut out, std.codec.fingerprint(
-            t.readers.codec)))?
+        failure_result_from_rep(
+            catalog.append_fingerprint(mut out, std.codec.key_fingerprint(t.key)))?
+        failure_result_from_rep(
+            catalog.append_fingerprint(mut out, std.codec.fingerprint(t.readers.codec)))?
         failure_result_from_rep(catalog.append_fingerprint(mut out, std.codec.key_fingerprint(
             key)))?
         failure_result_from_rep(catalog.append_fingerprint(mut out, std.codec.fingerprint(codec)))?
-        let boundaries: Inline[u64, 5] =[32, 64, 96, 128, indexes.INDEX_IDENTITY_BYTES]
+        let boundaries: Inline[u64, 5] = [32, 64, 96, 128, indexes.INDEX_IDENTITY_BYTES]
         for end in boundaries {
             list.push(mut ends, end)
         }
@@ -487,8 +491,8 @@ pub fn covering[J, K, V, P](mut d: Declare, mut t: TableDecl[K, V], name: String
 pub fn covering_row[J, K, V](mut d: Declare, mut t: TableDecl[K, V], name: String, kind: IndexKind,
     by: StaticFn[fn(K, V) -> Result[List[J], Capacity]], take key: std.codec.Key[J]) -> Result[
     Index[J, K, V, V], Error] {
-    define_index(mut d, t, name, kind, by, key, None, t.handle.readers.codec, Some(arc.share(
-        t.handle.readers)), true)
+    define_index(mut d, t, name, kind, by, key, None, t.handle.readers.codec,
+        Some(arc.share(t.handle.readers)), true)
 }
 
 fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, kind: IndexKind,
@@ -512,13 +516,13 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
     if cover_row {
         let source = catalog_entry_in(d.plan.schema.roots.catalog, t.handle.catalog_key)?
         for schema in source.schemas {
-            list.push(mut planned_index.payload_schemas, failure_result_from_rep(types.copied(
-                schema.schema))?)
+            list.push(mut planned_index.payload_schemas,
+                failure_result_from_rep(types.copied(schema.schema))?)
         }
     } else if let Some(projection_record) = project {
-        planned_index.projection = Some((failure_result_from_rep(types.copied(code.identity(
-            projection_record)))?, failure_result_from_rep(catalog.declaration_revision(d.versioned,
-            projection_record))?))
+        planned_index.projection = Some((failure_result_from_rep(
+            types.copied(code.identity(projection_record)))?, failure_result_from_rep(
+            catalog.declaration_revision(d.versioned, projection_record))?))
         let mut description: Bytes = list.new()
         std.codec.schema(codec, mut description) ?=> |_| Schema(0)
         let mut unit: Bytes = list.new()
@@ -532,14 +536,14 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
                     planned_index.payload_schemas = clone(old_index.payload_schemas)
                 }
             }
-            let at = failure_result_from_rep(catalog.index_payload_number(
-                mut planned_index.payload_schemas, description))?
+            let at = failure_result_from_rep(
+                catalog.index_payload_number(mut planned_index.payload_schemas, description))?
             payload_readers = Some(index_payload_readers(codec, key_schema,
                 planned_index.payload_schemas, at, description)?)
             Some(at)
         }
-        extractor_project = Some(catalog.IndexProjection(by: projection_record, codec: codec,
-            number: number))
+        extractor_project = Some(
+            catalog.IndexProjection(by: projection_record, codec: codec, number: number))
     }
     let mut proposed = indexes.Catalog(record: CatalogIndex(take planned_index),
         id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: take key_schema,
@@ -548,8 +552,8 @@ fn define_index[J, K, V, P](mut d: Declare, t: TableDecl[K, V], name: String, ki
         ends)?
     let schema_binding = declare_binding(t.handle, proposed, kind, by, key, take extractor_project,
         cover_row)
-    build_declared_record(mut d, t.handle, lookup_key, name, proposed, indexes.binding_extractor(
-        schema_binding), take rebuilt_for)?
+    build_declared_record(mut d, t.handle, lookup_key, name, proposed,
+        indexes.binding_extractor(schema_binding), take rebuilt_for)?
     let handle = catalog_index_handle(d.plan.schema.roots.catalog, t.handle, proposed,
         take lookup_key, key, take payload_readers, codec)?
     if let Follower = d.mode {} else {
@@ -658,8 +662,9 @@ fn build_declared_record[K, V](mut d: Declare, t: Table[K, V], lookup_key: Bytes
     if unreadable(d.plan, t.id) {
         return Ok(())
     }
-    match stage_index_build(mut d.plan, t, lookup_key, name, failure_result_from_rep(
-        maintenance.copied_record(proposed))?, extractor, needs_rebuild, take cause) {
+    match stage_index_build(mut d.plan, t, lookup_key, name,
+        failure_result_from_rep(maintenance.copied_record(proposed))?, extractor, needs_rebuild,
+        take cause) {
         Error(Conflict(take conflict)) => {
             d.conflict = Some(clone(conflict))
             Error(Conflict(take conflict))
@@ -702,8 +707,8 @@ fn finish_declared_row[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[
     d.failed = true
     let table_id = t.handle.id
     let high = failure_result_from_rep(catalog.index_prefix(table_id + 1))?
-    let mut cursor = byte_cursor(d.plan.schema.roots.catalog, Included(failure_result_from_rep(
-        catalog.index_prefix(table_id))?), high)?
+    let mut cursor = byte_cursor(d.plan.schema.roots.catalog,
+        Included(failure_result_from_rep(catalog.index_prefix(table_id))?), high)?
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
         mut cursor))? forever {
@@ -712,8 +717,8 @@ fn finish_declared_row[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[
             if let Migrate = d.mode {
                 remove_declared_index(mut d.plan, key, record)?
             } else {
-                return Error(Undeclared(failure_result_from_rep(catalog.declaration_index_name(
-                    key))?))
+                return Error(
+                    Undeclared(failure_result_from_rep(catalog.declaration_index_name(key))?))
             }
         }
     }
@@ -726,13 +731,13 @@ fn finish_declared_row[K, V](mut d: Declare, take t: TableDecl[K, V]) -> Result[
 // Each app collection the catalog holds and the declaration does not name.
 fn undeclared_collections(d: Declare) -> Result[List[(String, u32)], Error] {
     let mut found: List[(String, u32)] = list.new()
-    let prefixes: Inline[catalog.CatalogPrefix, 2] =[NamedPrefix, SequencePrefix]
+    let prefixes: Inline[catalog.CatalogPrefix, 2] = [NamedPrefix, SequencePrefix]
     for tag in prefixes {
-        let mut cursor = failure_result_from_rep(catalog.named_catalog(d.plan.schema.roots.catalog,
-            tag))?
+        let mut cursor = failure_result_from_rep(
+            catalog.named_catalog(d.plan.schema.roots.catalog, tag))?
         // Unbounded: walks a cursor until its rows run out.
-        while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
-            mut cursor))? forever {
+        while let Some((take key, take raw)) = failure_result_from_rep(
+            catalog.next_bytes(mut cursor))? forever {
             let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
             if !std.string.starts_with(name, "hirsel.") {
                 let id: u32 = int.truncate(format.read_le(raw, 1, 4))
@@ -835,12 +840,12 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
         db.projectors = take registered
         return Ok(committed)
     }
-    indexes.install_declaration(mut db.indexes, replace(mut proposal.bindings,
-        indexes.empty_bindings()), false)
+    indexes.install_declaration(mut db.indexes,
+        replace(mut proposal.bindings, indexes.empty_bindings()), false)
     bind_retention(mut db, take retained)
     db.projectors = take registered
-    Ok(Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        pages.holder_heads(db.holders)[0].head)))
+    Ok(Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, pages.holder_heads(db.holders)[0].head)))
 }
 
 pub fn seal_follower(f: Follower, take d: Declare) -> Result[(), Error] {
@@ -977,8 +982,8 @@ pub fn renamed(mut d: Declare, from: String, to: String) -> Result[(), Error] {
 // The catalog entry at `old_key` moves to the name `to` under the same
 // prefix. The collection keeps its id, so its rows and indexes are untouched.
 fn stage_rename(mut plan: SchemaPlan, old_key: Bytes, to: String) -> Result[(), Error] {
-    let new_key = failure_result_from_rep(catalog.named_key(failure_result_from_rep(
-        catalog.catalog_prefix(old_key))?, to))?
+    let new_key = failure_result_from_rep(
+        catalog.named_key(failure_result_from_rep(catalog.catalog_prefix(old_key))?, to))?
     let mut live_bytes = plan.schema.live
     let value = {
         let Some(raw) = pages.get_page_row(plan.schema.roots.catalog, old_key) else {
@@ -990,10 +995,10 @@ fn stage_rename(mut plan: SchemaPlan, old_key: Bytes, to: String) -> Result[(), 
         failure_result_from_rep(types.copied(raw))?
     }
     let base = pages.share_roots(plan.schema.roots)
-    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node, base,
-        new_key, value))?
-    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, old_key,
-        mut plan.schema.next_node))?
+    let mut roots = failure_result_from_rep(
+        catalog.catalog_insert(mut plan.schema.next_node, base, new_key, value))?
+    failure_result_from_rep(
+        catalog.remove_store_row(mut roots.catalog, old_key, mut plan.schema.next_node))?
     let next_table = plan.schema.next_table
     keep_schema(mut plan, take roots, live_bytes + txn.entry(new_key, value), next_table)
 }
@@ -1034,17 +1039,17 @@ pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: Stri
     let scope = lookup_scope(d, reads)
     let stepping = arc.share(scope)
     let carried: E = copy_env(env)
-    let step: own[send] fn(Bytes) -> Result[Bytes, types.Failure] = fn(raw: Bytes) -> Result[Bytes,
-        types.Failure] {
+    let step: own[send] fn(mut LookupReads, Bytes) -> Result[Bytes, types.Failure] = fn(
+        mut observed: LookupReads, raw: Bytes) -> Result[Bytes, types.Failure] {
         let old = std.codec.decode(input_codec, raw) ?=> |_| MigrationFault
-        hop_value(hop, stepping, carried, output_codec, take old)
+        hop_value(hop, stepping, carried, output_codec, mut observed, take old)
     }
     let schema: Bytes = clone(input)
     let owner: String = clone(name)
     let entering: E = copy_env(env)
-    let entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
-        types.Failure]] = fn(c: indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
-        types.Failure]] {
+    let entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(mut LookupReads, Bytes) ->
+        Result[Bytes, types.Failure]] = fn(c: indexes.Catalog) -> Option[own[send] fn(
+        mut LookupReads, Bytes) -> Result[Bytes, types.Failure]] {
         let mut quiet = no_evolution()
         let Ok(take resolved) = readers(input_codec, c, c.next, schema, mut quiet, owner, 0) else {
             return None
@@ -1052,9 +1057,9 @@ pub fn evolve[O: codec, N: codec, E: inert + send, A](mut d: Declare, name: Stri
         let id = c.id
         let reading = arc.share(scope)
         let held: E = copy_env(entering)
-        Some(fn(stored: Bytes) -> Result[Bytes, types.Failure] {
+        Some(fn(mut observed: LookupReads, stored: Bytes) -> Result[Bytes, types.Failure] {
             let old = read_row_value(resolved, id, stored)?
-            hop_value(hop, reading, held, output_codec, take old)
+            hop_value(hop, reading, held, output_codec, mut observed, take old)
         })
     }
     list.push(mut d.hops, DeclaredHop(table: clone(name), input: take input, output: take output,
@@ -1099,7 +1104,8 @@ fn stated_early(mut d: Declare, name: String, take reason: RefusalReason) -> Res
 // One run of a hop on `old` with a fresh lookup. A run over its reads per
 // row is `Changed("")`, which the converter names with the row's key.
 fn hop_value[O, N, E, A](hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]], scope: Arc[
-    LookupScope], env: E, output: std.codec.Codec[N], take old: O) -> Result[Bytes, types.Failure] {
+    LookupScope], env: E, output: std.codec.Codec[N], mut observed: LookupReads, take old: O) ->
+    Result[Bytes, types.Failure] {
     let mut l = run_lookup(scope)
     let new = match (code.callable(hop))(mut l, env, take old) {
         Ok(take value) => take value,
@@ -1109,6 +1115,9 @@ fn hop_value[O, N, E, A](hop: StaticFn[fn(mut Lookup, E, take O) -> Result[N, A]
             }
             return Error(MigrationFault)
         },
+    }
+    for ((name, key), _) in l.observed {
+        map.insert(mut observed, (clone(name), clone(key)), ())
     }
     let mut out: Bytes = list.new()
     std.codec.encode(output, mut out, new) ?=> |_| Limit(Value)
@@ -1197,13 +1206,13 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
     let at_declared = list.len(c.schemas) != 0 && c.schemas[newest].schema == declared
     let number = c.next
     let value_limit = d.plan.schema.value_limit
-    let mut convert: Option[own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
-        types.Failure]] = None
+    let mut convert: Option[own[send] fn(mut LookupReads, Bytes, Bytes) -> Result[Option[(Bytes,
+        Bytes)], types.Failure]] = None
     let mut hopped = false
     let mut cause = "evolve"
     if !at_declared {
-        let mut readable: List[(own[send] fn(Bytes) -> Result[Bytes, types.Failure], u64)] =
-            list.new()
+        let mut readable: List[(own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
+            types.Failure], u64)] = list.new()
         for slot in 0u64 .. list.len(line) {
             if let Some(take reads) = (line[slot].entry)(c) {
                 list.push(mut readable, (take reads, slot))
@@ -1227,7 +1236,8 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
                     }
                 }
             }
-            let mut steps: List[own[send] fn(Bytes) -> Result[Bytes, types.Failure]] = list.new()
+            let mut steps: List[own[send] fn(mut LookupReads, Bytes) -> Result[Bytes,
+                types.Failure]] = list.new()
             let mut held: List[Option[DeclaredHop]] = list.new()
             for take hop in take line {
                 list.push(mut held, Some(take hop))
@@ -1238,11 +1248,11 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
                 }
                 list.push(mut steps, take step)
             }
-            convert = Some(fn(key: Bytes, stored: Bytes) -> Result[Option[(Bytes, Bytes)],
-                types.Failure] {
-                let mut carried = keyed_run(key, first(stored))?
+            convert = Some(fn(mut observed: LookupReads, key: Bytes, stored: Bytes) -> Result[
+                Option[(Bytes, Bytes)], types.Failure] {
+                let mut carried = keyed_run(key, first(mut observed, stored))?
                 for step in steps {
-                    carried = keyed_run(key, step(carried))?
+                    carried = keyed_run(key, step(mut observed, carried))?
                 }
                 Ok(Some((types.copied(key)?, tag_value(number, carried, value_limit)?)))
             })
@@ -1259,8 +1269,8 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
         let resolved = readers(value, c, current, declared, mut quiet, name, 0)?
         let id = c.id
         cause = "compact"
-        convert = Some(fn(key: Bytes, stored: Bytes) -> Result[Option[(Bytes, Bytes)],
-            types.Failure] {
+        convert = Some(fn(mut _observed: LookupReads, key: Bytes, stored: Bytes) -> Result[Option[(
+            Bytes, Bytes)], types.Failure] {
             let row = read_row_value(resolved, id, stored)?
             let mut encoded: Bytes = list.new()
             std.codec.encode(value, mut encoded, row) ?=> |_| Limit(Value)
@@ -1271,8 +1281,9 @@ fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.
         return Ok(())
     }
     let staged = stage_incarnation(mut d.plan, Rewrite(from: c.id,
-        from_key: failure_result_from_rep(catalog.catalog_key_handle(failure_result_from_rep(
-        types.copied(lookup_key))?))?, number: number, to_name: clone(name),
+        from_key: failure_result_from_rep(
+        catalog.catalog_key_handle(failure_result_from_rep(types.copied(lookup_key))?))?,
+        number: number, to_name: clone(name),
         target: failure_result_from_rep(types.copied(lookup_key))?,
         key_schema: failure_result_from_rep(types.copied(c.key))?, schema: clone(declared),
         cause: Some(cause)), take rewrite)

@@ -189,8 +189,8 @@ fn largest_resident(room: u64, fixed_phase: u64, cut: Option[u64], bank: Option[
             None => fixed_phase,
         }
         let needed = match directory_envelope(r, bank) {
-            Some(envelope) => int.checked_add(r, int.saturating_add(envelope, pager_queue_for(r,
-                tiered_queue))),
+            Some(envelope) => int.checked_add(r,
+                int.saturating_add(envelope, pager_queue_for(r, tiered_queue))),
             None => None,
         }
         if let Some(amount) = needed {
@@ -362,8 +362,8 @@ pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Er
     // A directory that holds no Store yet has no MANIFEST to read under LOCK, so its quote
     // creates no file: a refused admission leaves the directory as it found it.
     let lock = if failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))? {
-        Some(selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0), lock_poll(
-            o.journal))?)
+        Some(selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0),
+            lock_poll(o.journal), true)?)
     } else if failure_result_from_rep(journal.disk_exists(d, "EXPORT"))? {
         return Error(ExportDirectory)
     } else {
@@ -375,8 +375,8 @@ pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Er
     }
     let mut settings: Settings = clone(o)
     settings.limits = Some(limits_from_rep(limits))
-    Ok(place_need(Directory, settings) ?=> |short| Full(Allocation(Capacity(requested: short.need,
-        available: short.have))))
+    Ok(place_need(Directory, settings) ?=> |short| Full(
+        Allocation(Capacity(requested: short.need, available: short.have))))
 }
 
 pub opaque type PlacePlan: send {
@@ -457,8 +457,8 @@ pub fn planned_bytes(p: PlacePlan) -> u64 {
 pub fn planned_sim_bytes(p: PlacePlan, weak_room: u64) -> Result[u64, Capacity] {
     if let Some(capture) = p.capture {
         let capture_room = plan_bytes(capture)
-        let directory = option.unwrap(directory_envelope(p.options.resident_limit,
-            p.options.head_directory_bytes))
+        let directory = option.unwrap(
+            directory_envelope(p.options.resident_limit, p.options.head_directory_bytes))
         let extra = order.max(p.capture_extra, int.saturating_add(directory, weak_room))
         match int.checked_add(capture_room, extra) {
             Some(total) => Ok(total),
@@ -571,8 +571,9 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
     let tiered = tiered_sizes(kind, resident, o)
     let scrub = scrub_fields(o.scrub)
     let pace: Option[ScrubConfig] = match scrub.target_ms {
-        Some(target_ms) => Some(ScrubConfig(target_ms, max_rate_bps: option.unwrap(
-            scrub.max_rate_bps), slice_bytes: option.unwrap(scrub.slice_bytes),
+        Some(target_ms) => Some(ScrubConfig(target_ms,
+            max_rate_bps: option.unwrap(scrub.max_rate_bps),
+            slice_bytes: option.unwrap(scrub.slice_bytes),
             min_rate_bps: option.unwrap(scrub.min_rate_bps))),
         None => None,
     }
@@ -584,8 +585,9 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         bulk_bytes: history.size_or(policy.bulk_bytes, DEFAULT_BULK_BYTES),
         small_groups: history.size_or(policy.small_groups, DEFAULT_SMALL_GROUPS),
         lock_poll_ns: history.size_or(policy.lock_poll_ns, DEFAULT_LOCK_POLL_NS),
-        archive: o.archive, scrub_pace: pace, round_history: history.size_or(scrub.round_history,
-        MAX_SCRUB_ROUNDS), repair_bytes, repair_ops, repair_ms, repair_sources: list.new(),
+        archive: o.archive, scrub_pace: pace,
+        round_history: history.size_or(scrub.round_history, MAX_SCRUB_ROUNDS), repair_bytes,
+        repair_ops, repair_ms, repair_sources: list.new(),
         head_directory_bytes: o.head_directory_bytes, create: match o.create {
         Some(value) => value,
         None => true
@@ -603,9 +605,9 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         DEFAULT_BUCKET_CHECKPOINT_ENTRIES), retain: match o.retained_checkpoints {
         Some(value) => value,
         None => DEFAULT_BUCKET_RETAIN
-    }, reader_hold_bytes: history.size_or(o.reader_hold_bytes, 0), lease_ms: history.size_or(
-        lifetime.lease_ms, DEFAULT_LEASE_MS), lease_generations: history.size_or(
-        lifetime.lease_generations, DEFAULT_LEASE_GENERATIONS),
+    }, reader_hold_bytes: history.size_or(o.reader_hold_bytes, 0),
+        lease_ms: history.size_or(lifetime.lease_ms, DEFAULT_LEASE_MS),
+        lease_generations: history.size_or(lifetime.lease_generations, DEFAULT_LEASE_GENERATIONS),
         stream_retention_ms: history.size_or(o.stream_retention_ms, STREAM_RETENTION_MS),
         streams_per_caller_max: history.size_or(o.streams_per_caller_max,
         DEFAULT_STREAMS_PER_CALLER), streams_max: o.streams_max, limits: o.limits)
@@ -619,17 +621,17 @@ fn journal_ready_bytes() -> u64 {
 }
 
 fn journal_channel_bytes() -> u64 {
-    option.unwrap(charge.channel(bytes[journal.DirJournalMsg], 1)) + option.unwrap(charge.channel(
-        bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(charge.channel(
-        bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1)) +
-        option.unwrap(charge.channel(bytes[Bytes], 1))
+    option.unwrap(charge.channel(bytes[journal.DirJournalMsg], 1)) + option.unwrap(
+        charge.channel(bytes[journal.DirAck], 4)) + journal_ready_bytes() + option.unwrap(
+        charge.channel(bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()],
+        1)) + option.unwrap(charge.channel(bytes[Bytes], 1))
 }
 
 fn journal_channel_charge(group_count: u64, message_bytes: u64, ack_bytes: u64, ready_bytes: u64) ->
     u64 {
-    option.unwrap(charge.channel(message_bytes, 2 * group_count)) + option.unwrap(charge.channel(
-        ack_bytes, 3 * group_count + 3)) + ready_bytes + option.unwrap(charge.channel(
-        bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1))
+    option.unwrap(charge.channel(message_bytes, 2 * group_count)) + option.unwrap(
+        charge.channel(ack_bytes, 3 * group_count + 3)) + ready_bytes + option.unwrap(
+        charge.channel(bytes[journal.WriteNotice], 2)) + option.unwrap(charge.channel(bytes[()], 1))
 }
 
 fn writer_state_bytes() -> u64 {
@@ -649,8 +651,8 @@ fn cut_output_bytes(pack: u64, l: StoreLimits) -> u64 {
 }
 
 fn history_workspace_bytes(packet: u64, compare: u64) -> Option[u64] {
-    let entry_buffers = int.checked_add(charge.seq(bytes[u8], packet)?, charge.seq(bytes[u8],
-        compare)?)?
+    let entry_buffers = int.checked_add(charge.seq(bytes[u8], packet)?,
+        charge.seq(bytes[u8], compare)?)?
     let head_buffers = 2 * option.unwrap(charge.seq(bytes[u8], history.HISTORY_HEAD_LIMIT))
     let key = option.unwrap(charge.seq(bytes[u8], history.HISTORY_BUFFER_KEY_BYTES))
     int.checked_add(entry_buffers, head_buffers + key)
@@ -677,8 +679,8 @@ fn bucket_cut_parts(pack: u64, l: StoreLimits) -> WriterParts {
     // the output width. The multipart part and the encoded MANIFEST are
     // from separate upload steps.
     writer_add(mut parts, "cut_output", history.size_or(charge.seq(bytes[u8], output), unbounded))
-    writer_add(mut parts, "cut_workspace", history.size_or(history_workspace_bytes(
-        cut_history_packet_room(), output), unbounded))
+    writer_add(mut parts, "cut_workspace",
+        history.size_or(history_workspace_bytes(cut_history_packet_room(), output), unbounded))
     writer_add(mut parts, "put_buffer", order.max(manifest, staging))
     take parts
 }
@@ -712,8 +714,8 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
     let mut parts = writer_parts()
     if let Some(settings) = o.archive {
         let policy = result.unwrap(archive_policy(settings))
-        writer_add(mut parts, "store.archive.task_bytes", history.size_or(charge.task(bytes[()],
-            policy.task_bytes), unbounded))
+        writer_add(mut parts, "store.archive.task_bytes",
+            history.size_or(charge.task(bytes[()], policy.task_bytes), unbounded))
         writer_add(mut parts, "archive_control", archive_control_charge())
         if let Bucket(_) = kind {
             writer_add(mut parts, "archive_source_bridge", archive_bridge_charge())
@@ -727,12 +729,12 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         writer_add(mut parts, "client_lanes", history.size_or(lanes, unbounded))
         let group_room = order.min(group, 4294967295u64)
         let packet = object_writer.object_writer_entry_room(group_room)
-        writer_add(mut parts, "history_workspace", option.unwrap(history_workspace_bytes(packet,
-            packet)))
+        writer_add(mut parts, "history_workspace",
+            option.unwrap(history_workspace_bytes(packet, packet)))
         writer_add(mut parts, "journal_worker", option.unwrap(charge.task(bytes[Result[(),
             types.Failure]], object_writer.object_writer_journal_room(group_room))))
-        writer_add(mut parts, "journal_timer", option.unwrap(charge.task(bytes[()],
-            object_writer.OBJECT_TIMER_GRANT)))
+        writer_add(mut parts, "journal_timer",
+            option.unwrap(charge.task(bytes[()], object_writer.OBJECT_TIMER_GRANT)))
         writer_add(mut parts, "journal_timer_channel", option.unwrap(charge.channel(bytes[()], 1)))
         // Recovery reads one object at a time. Replay can hold the fetched
         // entry beside its decoded frame. The checkpoint can hold its entry
@@ -740,9 +742,9 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         // charged at the call that allocates them.
         let fetched_entry = option.unwrap(charge.seq(bytes[u8],
             object_writer.object_writer_entry_room(order.max(group_room, frame))))
-        let checkpoint_read = int.checked_add(option.unwrap(charge.seq(bytes[u8],
-            cut_history_packet_room())), history.size_or(charge.seq(bytes[u8], cut_output_bytes(
-            pack, l)), unbounded))
+        let checkpoint_read = int.checked_add(
+            option.unwrap(charge.seq(bytes[u8], cut_history_packet_room())),
+            history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded))
         recovery = order.max(fetched_entry + frame, history.size_or(checkpoint_read, unbounded))
         cut_parts = bucket_cut_parts(pack, l)
     } else {
@@ -751,27 +753,27 @@ fn disk_reservation(kind: Kind, share: u64, o: Settings) -> Result[(OpenPlan, Wr
         writer_add(mut parts, "journal_worker", history.size_or(worker, unbounded) + buffers)
         writer_add(mut parts, "journal_creation", option.unwrap(charge.seq(bytes[u8], 4096)))
         // The output buffer is a byte sequence, charged rounded up to 8.
-        writer_add(mut cut_parts, "cut_output", history.size_or(charge.seq(bytes[u8],
-            cut_output_bytes(pack, l)), unbounded))
+        writer_add(mut cut_parts, "cut_output",
+            history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded))
     }
     let channels = if let Bucket(_) = kind {
         journal_channel_charge(int.widen(commits), bytes[object_writer.JournalMsg],
-            bytes[object_writer.ObjectAck], option.unwrap(charge.channel(
-            bytes[object_writer.ObjectJournalStart], 1)))
+            bytes[object_writer.ObjectAck],
+            option.unwrap(charge.channel(bytes[object_writer.ObjectJournalStart], 1)))
     } else {
         journal_channel_bytes()
     }
     writer_add(mut parts, "journal_channels", channels)
-    writer_add(mut parts, "writer_state", writer_state_bytes() - option.unwrap(
-        pages.registry_increment(4)))
+    writer_add(mut parts, "writer_state",
+        writer_state_bytes() - option.unwrap(pages.registry_increment(4)))
     let write = 2 * frame
     writer_add(mut cut_parts, "checkpoint_task_fixed", CUT_FIXED_BYTES)
     writer_add(mut cut_parts, "cut_step", cut_step_bytes(l))
     let cut_fixed = history.size_or(writer_total(cut_parts), unbounded)
     let tiered_floor = tiered_minimum(o)
     let tiered_queue = match tiered_floor {
-        Some(minimum) => Some((minimum, option.unwrap(pager.queue_charge(history.size_or(
-            o.tiered_pager_queue, DEFAULT_PAGER_QUEUE))))),
+        Some(minimum) => Some((minimum, option.unwrap(
+            pager.queue_charge(history.size_or(o.tiered_pager_queue, DEFAULT_PAGER_QUEUE))))),
         None => None,
     }
     let derived = match writer_total(parts) {
@@ -877,8 +879,8 @@ pub fn service_bytes(plans: List[FollowerPlan]) -> Option[u64] {
 }
 
 pub fn follower_starter_bytes() -> u64 {
-    object_writer.follower_task_bytes(0) + order.max(follower_startup_reply_bytes(), order.max(
-        follower_provision_bytes(), follower_request_bytes()))
+    object_writer.follower_task_bytes(0) + order.max(follower_startup_reply_bytes(),
+        order.max(follower_provision_bytes(), follower_request_bytes()))
 }
 
 // Price the fixed roots and the per-level allocations in weak_publisher.

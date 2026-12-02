@@ -6,8 +6,8 @@
 fn typed_error_tail_case(d: Dir, c: Clock, r: Random, tasks: Tasks, bounded: bool) -> (u64, u64,
     u64, u64) waits {
     let dir = disk_test_directory(d)
-    let mut db = result.unwrap(open_funded(tasks, dir, c, r, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings()))))
+    let mut db = result.unwrap(open_funded(tasks, dir, c, r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))))
     result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     let seeded = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
@@ -87,12 +87,12 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
     let frozen = snapshot(db)
     let sh = view t
     let mut d = result.unwrap(declare(db, Migrate))
-    let mut declared = result.unwrap(declare_table(mut d, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))
-    let ix = result.unwrap(index(mut d, mut declared, "bucket", Many, code.describe(bucket),
-        std.codec.key_u64()))
-    let _ = result.unwrap(index(mut d, mut declared, "quotient", Many, code.describe(quotient),
-        std.codec.key_u64()))
+    let mut declared = result.unwrap(
+        declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64()))
+    let ix = result.unwrap(
+        index(mut d, mut declared, "bucket", Many, code.describe(bucket), std.codec.key_u64()))
+    let _ = result.unwrap(
+        index(mut d, mut declared, "quotient", Many, code.describe(quotient), std.codec.key_u64()))
     let _ = result.unwrap(finish(mut d, take declared))
     let _ = result.unwrap(seal(mut db, take d))
     if !typed_put(mut db, t, 1, 99) {
@@ -107,8 +107,8 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
         },
         _ => return false
     }
-    let mut rows = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(
-        2), Included(2)))
+    let mut rows = result.unwrap(
+        find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2), Included(2)))
     let mut sum: u64 = 0
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, v)) = result.unwrap(next(law_reader(rows.capture), mut rows)) forever {
@@ -272,8 +272,8 @@ pub fn law_schema_numbers(c: Clock) -> bool waits {
     let mut writer: Bytes = list.new()
     result.unwrap(std.codec.schema(old_codec(), mut writer))
     let mut schemas: List[catalog.ValueSchema] = list.new()
-    list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: result.unwrap(
-        std.codec.schema_fingerprint(new_codec())), schema: take writer))
+    list.push(mut schemas, catalog.ValueSchema(number: 0,
+        fingerprint: result.unwrap(std.codec.schema_fingerprint(new_codec())), schema: take writer))
     meta.schemas = take schemas
     let raw = result.unwrap(encode_catalog(meta))
     let base = pages.share_roots(pages.holder_heads(db.holders)[0].roots)
@@ -304,9 +304,10 @@ pub fn law_schema_numbers(c: Clock) -> bool waits {
         !result.unwrap(schema_snapshot_bytes(law_reader(head), head, old_shape, expected)) {
         return false
     }
-    for source in[take held, take head] {
-        let read = result.unwrap(look(law_reader(source), source, None, (copy_env(sh), copy_env(
-            expected), copy_env(old_shape)), fn(tx, call_env) -> Result[bool, Error] {
+    for source in [take held, take head] {
+        let read = result.unwrap(look(law_reader(source), source, None,
+            (copy_env(sh), copy_env(expected), copy_env(old_shape)), fn(tx, call_env) -> Result[
+            bool, Error] {
             let new_raw = match fetch_bytes(tx, call_env.0, 1)? {
                 Some(stored) => stored == call_env.1,
                 None => false
@@ -376,8 +377,8 @@ fn with_value(c: Change, number: u8, rest: u64) -> Change {
     for _ in 0u64 .. rest {
         list.push(mut v, 0u8)
     }
-    Change(tree_key: result.unwrap(failure_result_from_rep(types.copied(c.tree_key))), value: Some(
-        arc.new(take v)))
+    Change(tree_key: result.unwrap(failure_result_from_rep(types.copied(c.tree_key))),
+        value: Some(arc.new(take v)))
 }
 
 pub fn law_published_value(c: Clock) -> bool waits {
@@ -405,9 +406,9 @@ pub fn law_published_value(c: Clock) -> bool waits {
     }
     let now = snapshot(db)
     let sh = view current
-    let acc = result.unwrap(span_changes(result.unwrap(reader(db, 0u64)), now, result.unwrap(
-        failure_result_from_rep(catalog.prefix(sh.id))), result.unwrap(failure_result_from_rep(
-        catalog.prefix(sh.id + 1)))))
+    let acc = result.unwrap(span_changes(result.unwrap(reader(db, 0u64)), now,
+        result.unwrap(failure_result_from_rep(catalog.prefix(sh.id))),
+        result.unwrap(failure_result_from_rep(catalog.prefix(sh.id + 1)))))
     if list.len(acc) != 2 || result.unwrap(published_value(sh, acc[0])) != Some(two_words(10, 7)) ||
         result.unwrap(published_value(sh, acc[1])) != Some(two_words(20, 9)) {
         return false
@@ -423,8 +424,8 @@ pub fn law_published_value(c: Clock) -> bool waits {
                 } else {
                     1u64
                 }
-                if ch.tree_key != acc[i].tree_key || Some(v) != result.unwrap(published_value(sh,
-                    acc[i])) {
+                if ch.tree_key != acc[i].tree_key || Some(v) != result.unwrap(
+                    published_value(sh, acc[i])) {
                     return false
                 }
                 ours += 1
@@ -548,8 +549,8 @@ pub fn law_was_paths(c: Clock) -> bool waits {
     }
     let stored = snapshot(db)
     let old_shape = view old
-    if !result.unwrap(schema_snapshot_bytes(law_reader(stored), stored, old_shape,
-        schema_zero_bytes(10))) {
+    if !result.unwrap(
+        schema_snapshot_bytes(law_reader(stored), stored, old_shape, schema_zero_bytes(10))) {
         return false
     }
     let before = version(snapshot(db))
@@ -568,8 +569,8 @@ pub fn law_was_paths(c: Clock) -> bool waits {
     }
     let kept = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_kept_codec()))
     let kept_shape = view kept
-    let account = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), stored,
-        kept_shape, 1)))
+    let account = option.unwrap(
+        result.unwrap(get(result.unwrap(reader(db, 0u64)), stored, kept_shape, 1)))
     if account.balance != 10 {
         return false
     }
@@ -582,8 +583,8 @@ pub fn law_was_paths(c: Clock) -> bool waits {
     }
     let mut moved_db = test_db(c, 1073741824)
     result.unwrap(law_table(mut moved_db, "accounts", std.codec.key_u64(), was_old_codec()))
-    let moved_old = result.unwrap(table(mut moved_db, "accounts", std.codec.key_u64(),
-        was_old_codec()))
+    let moved_old = result.unwrap(
+        table(mut moved_db, "accounts", std.codec.key_u64(), was_old_codec()))
     let second = run(mut moved_db, None, moved_old, fn(mut tx, call_env) -> Result[(), Error] {
         put(mut tx, call_env, 1, WasOld(balance: 10))
     })
@@ -592,11 +593,11 @@ pub fn law_was_paths(c: Clock) -> bool waits {
         _ => return false
     }
     let moved_stored = snapshot(moved_db)
-    let moved = result.unwrap(table(mut moved_db, "accounts", std.codec.key_u64(),
-        was_moved_codec()))
+    let moved = result.unwrap(
+        table(mut moved_db, "accounts", std.codec.key_u64(), was_moved_codec()))
     let moved_shape = view moved
-    let moved_row = option.unwrap(result.unwrap(get(result.unwrap(reader(moved_db, 0u64)),
-        moved_stored, moved_shape, 1)))
+    let moved_row = option.unwrap(
+        result.unwrap(get(result.unwrap(reader(moved_db, 0u64)), moved_stored, moved_shape, 1)))
     moved_row.balance == 10 && moved_row.bonus == 7
 }
 
@@ -659,8 +660,8 @@ pub fn law_catalog_invalid(c: Clock) -> bool waits {
     // A prepared catalog keeps the counter a sequence table was created with.
     meta.record = CatalogSeqTable(902)
     let rebound = result.unwrap(encode_catalog(meta))
-    match transfer.validate_delta(transfer.CatalogChange(key: clone(seq_key), before: Some(clone(
-        seq)), after: Some(clone(seq))), 1000) {
+    match transfer.validate_delta(transfer.CatalogChange(key: clone(seq_key),
+        before: Some(clone(seq)), after: Some(clone(seq))), 1000) {
         Ok(()) => (),
         _ => return false,
     }
@@ -675,14 +676,15 @@ pub fn law_catalog_invalid(c: Clock) -> bool waits {
     meta.by = result.unwrap(catalog.prefix(meta.id))
     let built = result.unwrap(encode_catalog(meta))
     let table_key = result.unwrap(catalog.table_key("built"))
-    if let Error(ImportMalformed) = transfer.validate_delta(transfer.CatalogChange(key: clone(
-        table_key), before: Some(clone(another)), after: Some(take built)), 1000) {} else {
+    if let Error(ImportMalformed) = transfer.validate_delta(transfer.CatalogChange(
+        key: clone(table_key), before: Some(clone(another)), after: Some(take built)),
+        1000) {} else {
         return false
     }
     meta.id = 1000
     let mut added: List[transfer.CatalogChange] = list.new()
-    list.push(mut added, transfer.CatalogChange(key: clone(table_key), before: None, after: Some(
-        result.unwrap(encode_catalog(meta)))))
+    list.push(mut added, transfer.CatalogChange(key: clone(table_key), before: None,
+        after: Some(result.unwrap(encode_catalog(meta)))))
     if let Ok(()) = transfer.validate_table_lines(added, 1000) {
         return false
     }
@@ -766,31 +768,32 @@ pub fn law_index_refusal(c: Clock) -> bool waits {
         return false
     }
     let mut d = result.unwrap(declare(db, Migrate))
-    let mut declared = result.unwrap(declare_table(mut d, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))
-    let a = result.unwrap(index(mut d, mut declared, "a", Many, code.describe(bucket),
-        std.codec.key_u64()))
-    let b = result.unwrap(index(mut d, mut declared, "b", Many, code.describe(quotient),
-        std.codec.key_u64()))
-    let _ = result.unwrap(index(mut d, mut declared, "c", Many, code.describe(reject_999),
-        std.codec.key_u64()))
+    let mut declared = result.unwrap(
+        declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64()))
+    let a = result.unwrap(
+        index(mut d, mut declared, "a", Many, code.describe(bucket), std.codec.key_u64()))
+    let b = result.unwrap(
+        index(mut d, mut declared, "b", Many, code.describe(quotient), std.codec.key_u64()))
+    let _ = result.unwrap(
+        index(mut d, mut declared, "c", Many, code.describe(reject_999), std.codec.key_u64()))
     let _ = result.unwrap(finish(mut d, take declared))
     let _ = result.unwrap(seal(mut db, take d))
     if !check_index_put_refusal(mut db, t, 999, false) || !check_index_put_refusal(mut db, t, 1999,
         false) || !check_index_put_refusal(mut db, t, 100, true) {
         return false
     }
-    let mut first = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), a, Included(
-        3), Included(3)))
-    let mut second = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(
-        24), Included(24)))
-    let mut absent = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(
-        249), Included(249)))
-    let mut absent_second = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), b,
-        Included(499), Included(499)))
-    match (result.unwrap(next(law_reader(first.capture), mut first)), result.unwrap(next(law_reader(
-        second.capture), mut second)), result.unwrap(next(law_reader(absent.capture), mut absent)),
-        result.unwrap(next(law_reader(absent_second.capture), mut absent_second))) {
+    let mut first = result.unwrap(
+        find(result.unwrap(reader(db, 0u64)), snapshot(db), a, Included(3), Included(3)))
+    let mut second = result.unwrap(
+        find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(24), Included(24)))
+    let mut absent = result.unwrap(
+        find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(249), Included(249)))
+    let mut absent_second = result.unwrap(
+        find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(499), Included(499)))
+    match (result.unwrap(next(law_reader(first.capture), mut first)), result.unwrap(
+        next(law_reader(second.capture), mut second)), result.unwrap(
+        next(law_reader(absent.capture), mut absent)), result.unwrap(
+        next(law_reader(absent_second.capture), mut absent_second))) {
         (Some((1, 99)), Some((1, 99)), None, None) => true,
         _ => false
     }
@@ -832,17 +835,17 @@ fn validation_refusal[K, V](mut tx: Tx, t: Table[K, V], key: K, value: V, expect
 
 pub fn law_put_validation(c: Clock) -> bool waits {
     let mut db = test_db(c, 1073741824)
-    let refusing = std.codec.make(code.describe(write_validation_encode), code.describe(
-        write_validation_decode), code.describe(write_validation_schema), 8)
+    let refusing = std.codec.make(code.describe(write_validation_encode),
+        code.describe(write_validation_decode), code.describe(write_validation_schema), 8)
     let byte_codec = std.codec.of_bytes()
     let mut d = result.unwrap(declare(db, Migrate))
-    let mut declared = result.unwrap(declare_table(mut d, "refusing", std.codec.key_u64(),
-        refusing))
-    let _ = result.unwrap(index(mut d, mut declared, "a", Many, code.describe(bucket),
-        std.codec.key_u64()))
+    let mut declared = result.unwrap(
+        declare_table(mut d, "refusing", std.codec.key_u64(), refusing))
+    let _ = result.unwrap(
+        index(mut d, mut declared, "a", Many, code.describe(bucket), std.codec.key_u64()))
     let t = result.unwrap(finish(mut d, take declared))
-    let bytes_declared = result.unwrap(declare_table(mut d, "bytes", std.codec.key_bytes(),
-        byte_codec))
+    let bytes_declared = result.unwrap(
+        declare_table(mut d, "bytes", std.codec.key_bytes(), byte_codec))
     let byte_table = result.unwrap(finish(mut d, take bytes_declared))
     let _ = result.unwrap(seal(mut db, take d))
     let outcome = result.unwrap(run(mut db, None, (copy_env(t), copy_env(byte_table)), fn(mut tx,
@@ -864,10 +867,10 @@ pub fn law_put_validation(c: Clock) -> bool waits {
         // Install a raw fixture with a valid schema tag and a value the current
         // reader rejects. The attempted indexed overwrite has to read it.
         let mut old: Bytes = list.with_capacity(10)
-        format.le(mut old, int.widen(call_env.0 .readers.current), 2) ?=> |problem| Full(Allocation(
-            problem))
+        format.le(mut old, int.widen(call_env.0.readers.current), 2) ?=> |problem| Full(
+            Allocation(problem))
         std.codec.put_u64(mut old, 99)
-        put_bytes(mut tx, call_env.0 .id, types.key_word(1), old)?
+        put_bytes(mut tx, call_env.0.id, types.key_word(1), old)?
         let prior = write_state(tx)
         let rejected = match put(mut tx, call_env.0, 1, 100) {
             Error(Decode(Value(2))) => true,
@@ -913,15 +916,15 @@ fn is_foreign[T](take r: Result[T, Error]) -> bool {
 
 fn typed_foreign_at(c: Clock, other_id: StoreId) -> bool waits {
     let mut a = test_db(c, 1073741824)
-    let mut b = memory_at(c, other_id, result.unwrap(bind_settings(Memory, 1074790400u64,
-        default_settings())))
+    let mut b = memory_at(c, other_id,
+        result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())))
     let (t, ix) = result.unwrap(law_indexed(mut a, "rows", std.codec.key_u64(), std.codec.of_u64(),
         "i", code.describe(bucket), std.codec.key_u64()))
     let sh = view t
     let other = snapshot(b)
-    if !is_foreign(get(result.unwrap(reader(b, 0u64)), other, sh, 1)) || !is_foreign(scan(
-        result.unwrap(reader(b, 0u64)), other, sh, Unbounded, Unbounded)) || !is_foreign(find(
-        result.unwrap(reader(b, 0u64)), other, ix, Unbounded, Unbounded)) {
+    if !is_foreign(get(result.unwrap(reader(b, 0u64)), other, sh, 1)) || !is_foreign(
+        scan(result.unwrap(reader(b, 0u64)), other, sh, Unbounded, Unbounded)) || !is_foreign(
+        find(result.unwrap(reader(b, 0u64)), other, ix, Unbounded, Unbounded)) {
         return false
     }
     let commit_ticket = Ticket(store: a.store, open: 0, mark: Journal(0, 0, 0))
@@ -1419,6 +1422,47 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_activate(mut pair, code.describe(ev_old_alone))
 }
 
+@test
+fn test_evolution_validation_tombstone(c: Clock) -> Result[(), Error] waits {
+    let mut serving = ev_tag_store(c)?
+    let snapshot_codec: std.codec.Codec[CatalogSnapshot] = std.codec.of()
+    let mut before: Bytes = list.new()
+    result.unwrap(std.codec.encode(snapshot_codec, mut before, catalog_snapshot(serving, 7u32)?))
+    let report = rehearse_evolution(serving, code.describe(ev_cut))?
+    if list.len(report.validation) != 1 || report.validation[0].scanned != 2u64 ||
+        report.validation[0].refused != 1u64 {
+        fail("rehearsal did not scan and count the retained rows")
+    }
+    let first = "table accounts refused 1 of 2 rows, first key 0x0000000000000002"
+    if evolution_validation_refusal(report.validation[0]) != Some(clone(first)) {
+        fail("rehearsal did not identify the removed variant's key")
+    }
+    let mut declaration = declare(serving, Migrate)?
+    enable_evolution_validation(mut declaration)
+    ev_cut(mut declaration)?
+    let staged = finish_migration(serving, take declaration)?
+    match validate_migration(serving, staged) {
+        Error(ValidationFailed(line)) if line == first => (),
+        _ => fail("preparation did not refuse the same retained row"),
+    }
+    let mut after: Bytes = list.new()
+    result.unwrap(std.codec.encode(snapshot_codec, mut after, catalog_snapshot(serving, 7u32)?))
+    if after != before {
+        fail("EV-7: validation refusal changed the active catalog")
+    }
+    let old = bind_declaration(mut serving, Open, fn(mut d: Declare) -> Result[Table[u64, EvTag],
+        Error] {
+        let t = declare_table(mut d, "accounts", std.codec.key_u64(), std.codec.make(
+            code.describe(tag_put), code.describe(tag_take), code.describe(tag_schema), 12))?
+        finish(mut d, take t)
+    })?
+    match get(reader(serving, 0u64)?, snapshot(serving), old, 2u64)? {
+        Some(Marked(5u64)) => (),
+        _ => fail("EV-7: OLD could not read its retained row after validation refused"),
+    }
+    close(take serving)
+}
+
 fn ev_rollback(take plan: EvolutionPlan) -> Rollback {
     let EvolutionPlan(rollback: take verdict, ..) = take plan
     take verdict
@@ -1606,10 +1650,10 @@ pub fn law_desk_decode(c: Clock) -> bool waits {
     }
     let now = snapshot(db)
     let record = result.unwrap(catalog_entry(db, current.catalog_key))
-    let rows = result.unwrap(span_changes(result.unwrap(reader(db, 0u64)), now, result.unwrap(
-        failure_result_from_rep(catalog.prefix(current.id))), result.unwrap(failure_result_from_rep(
-        catalog.prefix(current.id + 1)))))
-    let expected: Inline[String, 2] =["{\"balance\":\"10\"}",
+    let rows = result.unwrap(span_changes(result.unwrap(reader(db, 0u64)), now,
+        result.unwrap(failure_result_from_rep(catalog.prefix(current.id))),
+        result.unwrap(failure_result_from_rep(catalog.prefix(current.id + 1)))))
+    let expected: Inline[String, 2] = ["{\"balance\":\"10\"}",
         "{\"balance\":\"20\",\"bonus\":\"9\"}"]
     if list.len(rows) != 2 {
         return false
@@ -1631,8 +1675,8 @@ pub fn law_desk_decode(c: Clock) -> bool waits {
         if found == list.len(record.schemas) {
             return false
         }
-        let described = result.unwrap(std.codec.restore_schema(record.schemas[found].schema,
-            list.new()))
+        let described = result.unwrap(
+            std.codec.restore_schema(record.schemas[found].schema, list.new()))
         let mut desk: Bytes = list.new()
         result.unwrap(std.json.write_walked(described, raw, mut desk))
         let typed = if number == 0 {
@@ -1683,6 +1727,21 @@ fn ev_platform_refused(c: Clock, tasks: Tasks, taken: CatalogSnapshot, good: Cat
 // skipped: both snapshots are planned.
 @test
 fn test_snapshot_platform(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    // The decoder checks the fixed header before interpreting any catalog rows.
+    let mut foreign: Bytes = list.new()
+    std.codec.put_u64(mut foreign, 20u64)
+    std.codec.put_u32(mut foreign, EV_DESCRIBE)
+    match decode_catalog_snapshot(foreign, EV_DESCRIBE) {
+        Error(NewStore(FormatWord(20u64, 21u64))) => (),
+        _ => fail("EV-8: decoded a foreign format's catalog body"),
+    }
+    let mut foreign_layout: Bytes = list.new()
+    std.codec.put_u64(mut foreign_layout, 21u64)
+    std.codec.put_u32(mut foreign_layout, 5u32)
+    match decode_catalog_snapshot(foreign_layout, EV_DESCRIBE) {
+        Error(NewStore(DescribeLayout(5u64, 6u64))) => (),
+        _ => fail("EV-8: decoded a foreign Describe layout's catalog body"),
+    }
     let old = ev_old_store(c)?
     let good = catalog_snapshot(old, EV_DESCRIBE)?
     let mut format_word: CatalogSnapshot = clone(good)
@@ -1777,4 +1836,62 @@ fn test_check_against_release(c: Clock, tasks: Tasks) -> Result[(), Error] waits
     ev_check_same(old, c, tasks, was_old, code.describe(ev_cell), "SE202")?
     ev_check_same(pair, c, tasks, code.describe(ev_pair), code.describe(ev_old), "SE201")?
     Ok(())
+}
+
+fn rehearsal_lookup_old(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, EvOne]), Error] {
+    let orgs: Table[u64, u64] = ev_declared(mut d, "orgs")?
+    Ok((take orgs, ev_write_one(mut d)?))
+}
+
+fn rehearsal_org_for(row: u64) -> u64 {
+    if row < 5u64 {
+        7u64
+    } else {
+        9u64
+    }
+}
+
+fn rehearsal_lookup_first(mut l: Lookup, orgs: Table[u64, u64], take row: EvKeptOne) -> Result[
+    EvKeptTwo, ()] {
+    let Some(value) = look_table(mut l, orgs, rehearsal_org_for(row.a)) ?=> |_| () else {
+        return Error(())
+    }
+    Ok(EvKeptTwo(a: row.a, b: value))
+}
+
+fn rehearsal_lookup_second(mut l: Lookup, orgs: Table[u64, u64], take row: EvKeptTwo) -> Result[
+    EvRow, ()] {
+    let Some(value) = look_table(mut l, orgs, rehearsal_org_for(row.a)) ?=> |_| () else {
+        return Error(())
+    }
+    Ok(EvRow(a: row.a, b: row.b, c: value + row.b))
+}
+
+fn rehearsal_lookup_new(mut d: Declare) -> Result[Table[u64, EvRow], Error] {
+    let orgs: Table[u64, u64] = ev_declared(mut d, "orgs")?
+    let declared_reads = read_list(1u64, [reads_table(orgs)])
+    evolve(mut d, "rows", declared_reads, orgs, code.describe(rehearsal_lookup_first))?
+    evolve(mut d, "rows", declared_reads, orgs, code.describe(rehearsal_lookup_second))?
+    ev_declared(mut d, "rows")
+}
+
+@test
+fn test_rehearsal_largest_fan_in(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824u64)
+    let (orgs, rows) = bind_declaration(mut db, Migrate, rehearsal_lookup_old)?
+    ev_put(mut db, orgs, 7u64, 10u64)?
+    ev_put(mut db, orgs, 9u64, 20u64)?
+    for id in 1u64 .. 7u64 {
+        ev_put(mut db, rows, id, EvOne(a: id))?
+    }
+    let report = rehearse_evolution(db, code.describe(rehearsal_lookup_new))?
+    if !ev_one_build(report, "evolve", 6u64) || list.len(report.fan_in) != 1u64 {
+        fail("rehearsal did not build all six rows and report the lookup")
+    }
+    let peak = view report.fan_in[0u64]
+    if peak.lookup != "orgs" || peak.key != b"\x00\x00\x00\x00\x00\x00\x00\x07" || peak.rows !=
+        4u64 {
+        fail("fan-in must count source rows once across both hops and pick the largest key")
+    }
+    close(take db)
 }

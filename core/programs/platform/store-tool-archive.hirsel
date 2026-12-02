@@ -36,6 +36,7 @@ fn archive_failure(err: Stderr, e: store.Error) -> Result[(), Exit] waits {
         Lost => refused(err, "Lost"),
         Remote(NotFound) => refused(err, "Lost"),
         Conflict(detail) => refused(err, detail),
+        NewStore(found) => refused(err, store.new_store_text(found)),
         Foreign => refused(err, "Foreign"),
         _ => refused(err, store_refusal(e)),
     }
@@ -50,8 +51,8 @@ fn archive_holds(obj: std.json.Writer, mut out: String, mut fields: std.json.Ite
             std.json.element(a, mut a_out, mut items)
             std.json.object(a, mut a_out, 2, scoped fn(row: std.json.Writer, mut row_out: String,
                 mut f: std.json.Items) {
-                std.json.field_string(row, mut row_out, mut f, "child", id_hex(hold.child.hi,
-                    hold.child.lo))
+                std.json.field_string(row, mut row_out, mut f, "child",
+                    id_hex(hold.child.hi, hold.child.lo))
                 counter_field(row, mut row_out, mut f, "base", hold.boundary.base_ordinal)
                 counter_field(row, mut row_out, mut f, "until_ms", hold.until_ms)
                 counter_field(row, mut row_out, mut f, "stamp", hold.stamp)
@@ -65,8 +66,8 @@ fn review_text(v: store.ArchiveReview) -> String {
     std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
-            std.json.field_string(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
-                v.head.store.lo))
+            std.json.field_string(obj, mut obj_out, mut fields, "parent",
+                id_hex(v.head.store.hi, v.head.store.lo))
             let mut tag: Bytes = list.new()
             s3.push_tag(mut tag, v.tag)
             let mut etag = string.new()
@@ -163,7 +164,7 @@ pub fn archive_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r
         }
     }
     if string.starts_with(verb, "preview-") {
-        return preview_command(work, tasks, c, r, out, err, mut src, parent, verb, argv)
+        return preview_command(work, tasks, c, r, out, err, take src, parent, verb, argv)
     }
     if verb == "describe" {
         return archive_review(mut src, parent, work, out, err, DescribeArchive)
@@ -189,7 +190,7 @@ fn approved_expiry(argv: Args) -> Result[store.ExpiryPlan, Exit] {
     if list.len(bytes_in) == 0 || list.len(bytes_in) > 64 {
         return Error(usage())
     }
-    let mut octets: Inline[u8, 64] =[0; 64]
+    let mut octets: Inline[u8, 64] = [0; 64]
     for i in 0u64 .. list.len(bytes_in) {
         octets[i] = bytes_in[i]
     }
@@ -219,8 +220,8 @@ fn expiry_command(mut src: s3.Client, parent: store.StoreId, work: Dir, out: Std
     } else {
         None
     }
-    let answer = match store.archive_expire(mut src, parent, store.ArchiveExpirySettings(
-        keep_from: cutoff), None, approved, work, ARCHIVE_OP_MS) {
+    let answer = match store.archive_expire(mut src, parent,
+        store.ArchiveExpirySettings(keep_from: cutoff), None, approved, work, ARCHIVE_OP_MS) {
         Ok(take result) => take result,
         Error(e) => return archive_failure(err, e),
     }

@@ -110,7 +110,11 @@ pub(super) fn preview_json(preview: &Preview) -> serde_json::Value {
 }
 
 fn migration_json(m: &Migration) -> serde_json::Value {
-    serde_json::json!({"digest": hex::encode(&m.digest), "changes": m.changes})
+    serde_json::json!({
+        "digest": hex::encode(&m.digest),
+        "changes": m.changes,
+        "plan_digest": hex::encode(&m.plan_digest),
+    })
 }
 
 /// An entry path as `--held-entry` takes it: its text, or hex when it is not UTF-8.

@@ -140,7 +140,7 @@ pub(crate) enum HostReply {
     Exported(u64, String),
     /// The installed hash, then OLD's migration of the bound PREPARED: its digest and
     /// changed catalog keys.
-    Imported(Vec<u8>, Vec<u8>, Vec<Vec<u8>>),
+    Imported(Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<u8>),
     Installed(u64, bool),
     Drift,
     Aborted,

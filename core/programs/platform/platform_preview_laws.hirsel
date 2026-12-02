@@ -143,6 +143,7 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         assembled_new(mut u)
         let a = u.a
         helper_answers(mut u, helper_child(old, DescribeMode(a)), describe_answer())
+        old_says(mut u, old, PlaceSnapshot(list.new()))
         helper_answers(mut u, helper_child(old, PreviewMode(a, list.new())),
             preview_answer(image_two(), release_two()))
         old_says(mut u, old, PlaceExported(1u64, "export-2"))
@@ -174,7 +175,8 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         "010000000000000000000000" && fates[2u64] == fates[1u64],
         "L54: the repeated prepare did not get the decision's fates")
     let cut = apply(mut u, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
+        plan_digest: image_two())))))
     pump(mut u, take cut)
     answer(mut u, old, PlaceInstalled(2u64, true))
     expect(is_installed(status_of(mut u, held_d)), "L54: the decided deploy was not Installed")
@@ -220,6 +222,9 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut was, entry_of(4u8, 1u8))
     let described = result.unwrap(runner.encode_describe(describing(image(), take was)))
     helper_answers(mut r, helper_child(old, DescribeMode(a)), clone(described))
+    expect(asked_of(r, 1u64) == 0u64, "deploy asked OLD to export before its catalog check")
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    expect(asked_of(r, 1u64) == 0u64, "deploy asked OLD to export before NEW accepted its catalog")
     let mut now: List[runner.Exported] = list.new()
     list.push(mut now, entry_of(3u8, 1u8))
     list.push(mut now, entry_of(2u8, 2u8))
@@ -244,12 +249,14 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     assembled_new(mut r)
     let repeated = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(repeated)), take described)
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(repeated, list.new())), take preview_bytes)
     old_says(mut r, old, PlaceExported(1u64, "export-2"))
     helper_answers(mut r, helper_child(old, PrepareMode(repeated, "export-2", list.new())),
         trigger_answer())
     let cut = apply(mut r, Got(Placed(clone(old), PlaceImported(image_two(),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))
+        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new(),
+        plan_digest: image_two())))))
     pump(mut r, take cut)
     answer(mut r, old, PlaceInstalled(2u64, true))
     expect(committed_once(r), "L54: the proposed source did not install NEW once")
@@ -373,11 +380,43 @@ fn source_refusals(c: Clock, rnd: Random) waits {
     let old = child_of("g", incarnation, 1u64)
     let a = r.a
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
         preview_answer(image_two(), release_two()))
     expect(phase_failed(status_of(mut r, missing), UncompiledClass,
         "candidate removes or changes a required release entry") && old_serves(r) && asked_of(r,
         1u64) == 0u64, "L54: a missing release entry reached export")
+    let breaking = request_id(55u64)
+    let _ = begin_with(mut r, breaking, release_source("", 2u8))
+    source_admitted(mut r, launcher.no_grants())
+    assembled_new(mut r)
+    let second = r.a
+    helper_answers(mut r, helper_child(old, DescribeMode(second)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    let why = "SE105 accounts.balance"
+    let mut refusal_bytes: Bytes = list.new()
+    list.push(mut refusal_bytes, 1u8)
+    result.unwrap(std.codec.encode(std.codec.of_string(), mut refusal_bytes, why))
+    helper_answers(mut r, helper_child(old, PreviewMode(second, list.new())), take refusal_bytes)
+    expect(phase_failed(status_of(mut r, breaking), InvalidClass, why) && old_serves(r) && asked_of(
+        r, 1u64) == 0u64 && asked_of(r, 3u64) == 0u64,
+        "EV-7: refused evolution touched OLD's export state")
+    let mismatched = request_id(56u64)
+    let _ = begin_with(mut r, mismatched, release_source("", 2u8))
+    source_admitted(mut r, launcher.no_grants())
+    assembled_new(mut r)
+    let mut newer = describe_answer()
+    // Describe's u32 layout follows its four-byte marker.
+    let mut at = 4u64
+    let supported = result.unwrap(std.codec.take_u32(newer, mut at))
+    let layout = supported + 1u32
+    newer[4u64] = int.narrow(layout)
+    let third = r.a
+    helper_answers(mut r, helper_child(old, DescribeMode(third)), take newer)
+    let boundary = store.new_store_text(DescribeLayout(int.widen(layout), int.widen(supported)))
+    expect(phase_failed(status_of(mut r, mismatched), InvalidClass, boundary) && old_serves(r) &&
+        asked_of(r, 1u64) == 0u64 && asked_of(r, 3u64) == 0u64,
+        "EV-8: a different Describe layout reached export or hid the platform refusal")
     let reopened = restart(take r, 4u64)
     let refused_status = match request_row(reopened.h, granted) {
         Ok(Some(saved)) => match saved.status {
@@ -471,6 +510,7 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
             let next_attempt = migration.a
             helper_answers(mut migration, helper_child(old, DescribeMode(next_attempt)),
                 describe_answer())
+            old_says(mut migration, old, PlaceSnapshot(list.new()))
             helper_answers(mut migration, helper_child(old, PreviewMode(next_attempt, list.new())),
                 preview_answer(image_two(), release_two()))
             inventory[0u64] = image_two()
@@ -480,8 +520,8 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
         helper_answers(mut migration,
             helper_child(old, PrepareMode(importing, "export-1", list.new())),
             plan_bytes(operator.no_triggers()))
-        old_says(mut migration, old, PlaceImported(image_two(),
-            runner.ImportedMigration(digest: image_two(), changes: clone(inventory))))
+        old_says(mut migration, old, PlaceImported(image_two(), runner.ImportedMigration(
+            digest: image_two(), changes: clone(inventory), plan_digest: image_two())))
         old_says(mut migration, old, PlaceAborted)
         expect(asked_of(migration, 2u64) == 0u64, "unapproved migration reached cutover")
         let Some(AwaitDecision(plan)) = status_of(mut migration, id) else {
@@ -1243,6 +1283,13 @@ fn cold_law_owner(r: Rig, name: String, witness: Option[u64]) -> launcher.Child 
 
 fn cold_law_export(mut r: Rig, owner: launcher.Child) -> launcher.Attempt waits {
     old_says(mut r, owner, cold_law_opened(1u64))
+    expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            Command(c, HostSnapshot) => launcher.same_child(c, owner),
+            _ => false,
+        }
+    }), "catalog snapshot missed the control owner")
+    old_says(mut r, owner, PlaceSnapshot(list.new()))
     let mut preview: Option[launcher.Attempt] = None
     for q in r.asked {
         if let Start(l) = q {
@@ -1328,8 +1375,8 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
     open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 82u8, 1u8))
     let owner = cold_law_owner(r, name, None)
     let a = cold_law_prepare(mut r, owner, Some(Release))
-    old_says(mut r, owner, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: image_two(), changes: list.new())))
+    old_says(mut r, owner, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: list.new(), plan_digest: image_two())))
     expect(list.any(r.asked, fn(q: launcher.Request) -> bool {
         match q {
             Command(child, HostCutover(id, digest, _, _)) => launcher.same_child(child, owner) &&
@@ -1424,6 +1471,7 @@ fn open_prep_attempt(r: Rig, old: launcher.Child) -> launcher.Attempt {
 fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launcher.Attempt waits {
     let a = open_prep_attempt(r, old)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
         preview_answer(image(), release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
@@ -1434,8 +1482,8 @@ fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launch
 fn open_install(mut r: Rig, old: launcher.Child, a: launcher.Attempt) waits {
     let mut changes: List[Bytes] = list.new()
     list.push(mut changes, clone(string.as_bytes("a new table")))
-    old_says(mut r, old, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: image_two(), changes: take changes)))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: take changes, plan_digest: image_two())))
     let mut events: List[launcher.Event] = list.new()
     list.push(mut events, CutoverResult(clone(old), a, PlaceInstalled(2u64, false)))
     feed(mut r, take events)
@@ -1558,8 +1606,8 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let cleared = last(r, cleared_name)
     open_place_ask(mut r, hub, 11u64, open_upgrade_request("cleared", 83u8, 0u8))
     let cut = open_to_import(mut r, cleared, plan_bytes(operator.no_triggers()))
-    old_says(mut r, cleared, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: image_two(), changes: list.new())))
+    old_says(mut r, cleared, PlaceImported(image_two(), runner.ImportedMigration(
+        digest: image_two(), changes: list.new(), plan_digest: image_two())))
     op_wake(mut r, old_name)
     answer_opened(mut r, old_name, 1u64)
     let old = last(r, old_name)
@@ -1630,8 +1678,8 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     open_place_ask(mut r, hub, 8u64, open_upgrade_request("kept", 82u8, 0u8))
     expect(open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
         "new moves must refuse an unpublished target after approval")
-    old_says(mut r, old, PlaceImported(image_two(),
-        runner.ImportedMigration(digest: image_two(), changes: list.new())))
+    old_says(mut r, old, PlaceImported(image_two(), runner.ImportedMigration(digest: image_two(),
+        changes: list.new(), plan_digest: image_two())))
     old_says(mut r, old, PlaceAborted)
     let old_row = option.unwrap(must(group_row(r.h, old_name), "OLD remains registered"))
     expect(open_place_answer(r, hub, 7u64) == Some(bytes_of(1u64, 4u8)) && asked_of(r, 2u64) ==
@@ -1690,13 +1738,14 @@ fn child_prepare(mut r: Rig, old: launcher.Child, assembly: Bytes) waits {
         fail("R4: approval did not start preparing a live child")
     }
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
         preview_answer(assembly, release_two()))
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
         plan_bytes(operator.no_triggers()))
-    old_says(mut r, old, PlaceImported(clone(assembly),
-        runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))
+    old_says(mut r, old, PlaceImported(clone(assembly), runner.ImportedMigration(
+        digest: digest_of(list.new()), changes: list.new(), plan_digest: image_two())))
 }
 
 fn selected_for_serving(r: Rig, c: launcher.Child) -> bool {

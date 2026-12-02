@@ -82,13 +82,13 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         !history.history_origin_same_bytes(o4.permit_attempt, o2.attempt) {
         fail("a claim changed the inherited entry's name or ORIGIN")
     }
-    // Format 12 head is refused with Unsupported(12) (no-shims clean cutover).
+    // Format 12 head reports its format and this release's.
     let mut format12: Bytes = list.new()
     assert(std.base64.decode(mut format12, string.as_bytes(
         "AQABADgAAAAFgl+6ta57yEhJUlNUT1JFDAAAAAcBAAAJAAAAAAAAAAoAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAoAABAIgAAABrpm/F53MsogEAAAAAAAAACwAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAABAAAAAAAAAL0AAAAAAAAAAScAAAAAAAABAAAAAAAAAAEAAAAAAAAAvQAAAAAAAAABJwAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQAAEAOgAAAGIV85gSXfLaARgAaHR0cHM6Ly9zMy5hbWF6b25hd3MuY29tCQB1cy1lYXN0LTEGAGJ1Y2tldAAAAQYAYnVja2V0Ag==")))
     match failure_result_from_rep(history.history_decode_head(format12)) {
-        Error(Unsupported(12)) => (),
-        _ => fail("Format 12 head was not refused with Unsupported(12)"),
+        Error(NewStore(FormatWord(12, 21))) => (),
+        _ => fail("Format 12 head did not report the platform boundary"),
     }
     // Current-format malformed heads: entry from future epoch, equal positions with
     // different refs, unknown authority style, and retired AUTHORITY kind 0x0050.

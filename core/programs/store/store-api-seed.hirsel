@@ -182,8 +182,8 @@ pub fn emit[K, V](mut out: Seed, t: Target[K, V], key: K, value: V) -> Result[()
     failure_result_from_rep(catalog.over_ceiling(out.workspace, out.ceiling))?
     map.insert(mut out.keys[at], clone(encoded), list.len(out.written[at]))
     list.push(mut out.sources[at], clone(out.source))
-    list.push(mut out.written[at], page_layout.Row(key: take encoded, value: take raw,
-        charge: charge))
+    list.push(mut out.written[at],
+        page_layout.Row(key: take encoded, value: take raw, charge: charge))
     Ok(())
 }
 
@@ -201,8 +201,8 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
             return Error(Foreign)
         }
         if let Some(_) = d.targets[owned.slot].owner {
-            return Error(Exists(failure_result_from_rep(catalog.named(
-                d.targets[owned.slot].name))?))
+            return Error(
+                Exists(failure_result_from_rep(catalog.named(d.targets[owned.slot].name))?))
         }
         d.targets[owned.slot].owner = Some(clone(name))
         list.push(mut slots, owned.slot)
@@ -270,7 +270,8 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
         limit: d.plan.schema.value_limit, workspace: d.plan.schema.live,
         ceiling: d.plan.schema.ceiling, conflict: None)
     let scope = lookup_scope(d, reads)
-    let read = match fold_rows(d.plan, t, mut out, scope, env, fold) {
+    let read = match fold_rows(d.plan.schema.roots.collections, t, mut out, scope, env, fold,
+        mut d.plan.evolution.lookup_counts) {
         Ok(rows_read) => rows_read,
         Error(Changed(take key)) => {
             let rows = stored_rows(d.plan, t.id)
@@ -284,9 +285,10 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
     }
     if let Some((take target_name, take conflict)) = replace(mut out.conflict, None) {
         let rows = stored_rows(d.plan, t.id)
-        list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: SeedConflict(
-            take conflict), collection: clone(target_name), index: None, path: string.new(),
-            schema: None, rows: rows, stored: string.new(), declared: string.new()))
+        list.push(mut d.plan.evolution.refusals, EvolutionRefusal(
+            reason: SeedConflict(take conflict), collection: clone(target_name), index: None,
+            path: string.new(), schema: None, rows: rows, stored: string.new(),
+            declared: string.new()))
         d.plan.evolution.stopped = true
         return Error(Conflict(failure_result_from_rep(catalog.named(target_name))?))
     }
@@ -304,10 +306,10 @@ fn run_seed[K, V, E: inert, A](mut d: Declare, name: String, take source: Option
 // Call `fold` on every row of the source table, each with a fresh lookup on
 // `scope`, and return how many it read. A row over its reads is
 // `Changed(hex of the row's key)`.
-fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed, scope: Arc[
-    LookupScope], env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(),
-    A]]) -> Result[u64, Error] {
-    let Some(source_root) = page_layout.collection_child(plan.schema.roots.collections.root,
+fn fold_rows[K, V, E: inert, A](source: pages.PageTree, t: Table[K, V], mut out: Seed, scope: Arc[
+    LookupScope], env: E, fold: StaticFn[fn(mut Seed, mut Lookup, E, K, take V) -> Result[(), A]],
+    mut lookup_counts: LookupCounts) -> Result[u64, Error] {
+    let Some(source_root) = page_layout.collection_child(source.root,
         failure_result_from_rep(catalog.prefix(t.id))?) else {
         return Error(Stale(t.id))
     }
@@ -338,6 +340,7 @@ fn fold_rows[K, V, E: inert, A](plan: SchemaPlan, t: Table[K, V], mut out: Seed,
             }
             return Error(MigrationFault)
         }
+        count_lookup_row(mut lookup_counts, l.observed)
         if let Some(_) = out.conflict {
             return Ok(read)
         }
@@ -366,8 +369,8 @@ fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, target
         }
         next_id = after
         let mut schemas: List[catalog.ValueSchema] = list.new()
-        list.push(mut schemas, catalog.ValueSchema(number: 0, fingerprint: std.codec.fingerprint_of(
-            held.schema), schema: clone(held.schema)))
+        list.push(mut schemas, catalog.ValueSchema(number: 0,
+            fingerprint: std.codec.fingerprint_of(held.schema), schema: clone(held.schema)))
         let origin = match pages.get_page_row(base_catalog, k) {
             Some(original) => {
                 let prior = decode_catalog(original)?
@@ -390,17 +393,17 @@ fn stage_seed_targets(mut plan: SchemaPlan, base_catalog: pages.PageTree, target
         failure_result_from_rep(maintenance.sort_bulk_rows(mut rows))?
         let written = list.len(rows)
         if written == 0 {
-            failure_result_from_rep(catalog.define_store_collection(mut roots.collections, id, 1,
-                mut ids))?
+            failure_result_from_rep(
+                catalog.define_store_collection(mut roots.collections, id, 1, mut ids))?
         } else {
-            failure_result_from_rep(catalog.bulk_store_collection(mut roots.collections, id, 1,
-                rows, mut ids))?
+            failure_result_from_rep(
+                catalog.bulk_store_collection(mut roots.collections, id, 1, rows, mut ids))?
         }
         roots = failure_result_from_rep(catalog.catalog_insert(mut ids, roots, k, raw))?
         if plan.evolution.planning {
-            list.push(mut plan.evolution.builds, Build(table: failure_result_from_rep(catalog.named(
-                held.name))?, index: None, cause: Some(clone(cause)), read: read, written: written,
-                deferred: None))
+            list.push(mut plan.evolution.builds, Build(
+                table: failure_result_from_rep(catalog.named(held.name))?, index: None,
+                cause: Some(clone(cause)), read: read, written: written, deferred: None))
         }
     }
     if !plan.schema.retained {

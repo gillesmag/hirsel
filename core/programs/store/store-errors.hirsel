@@ -65,4 +65,6 @@ pub type Error: shareable + cross =
     | Stream(StreamRefusal)
     | Latched(StreamLatch)
     | UnsupportedDescribeVersion(u32, u32)
+    | PlanMismatch(Bytes)
+    | ValidationFailed(String)
     | NewStore(PlatformNumber)

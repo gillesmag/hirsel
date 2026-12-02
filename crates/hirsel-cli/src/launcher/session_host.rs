@@ -209,12 +209,13 @@ impl Wire for HostReply {
                 w.u64(*version);
                 w.bytes(name.as_bytes());
             }
-            Self::Imported(hash, digest, changes) => {
+            Self::Imported(hash, digest, changes, plan_digest) => {
                 w.u32(4);
                 w.bytes(hash);
                 w.bytes(digest);
                 w.len(changes.len());
                 changes.iter().for_each(|change| w.bytes(change));
+                w.bytes(plan_digest);
             }
             Self::Installed(version, waiting) => {
                 w.u32(5);
@@ -283,10 +284,15 @@ impl Wire for HostReply {
             1 => Self::Current(r.u64()?, r.bytes()?),
             2 => Self::Refused(r.string()?),
             3 => Self::Exported(r.u64()?, r.string()?),
-            4 => Self::Imported(r.bytes()?, r.bytes()?, {
-                let n = r.count(4)?;
-                (0..n).map(|_| r.bytes()).collect::<io::Result<_>>()?
-            }),
+            4 => Self::Imported(
+                r.bytes()?,
+                r.bytes()?,
+                {
+                    let n = r.count(4)?;
+                    (0..n).map(|_| r.bytes()).collect::<io::Result<_>>()?
+                },
+                r.bytes()?,
+            ),
             5 => Self::Installed(r.u64()?, r.bool()?),
             6 => Self::Drift,
             7 => Self::Aborted,

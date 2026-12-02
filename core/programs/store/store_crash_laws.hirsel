@@ -173,8 +173,8 @@ fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
                 } else {
                     Some(1)
                 }
-                if get(result.unwrap(reader(db, 0u64)), at_b, sh, 0)? != k0 || get(result.unwrap(
-                    reader(db, 0u64)), at_b, sh, 95)? != Some(96u64) {
+                if get(result.unwrap(reader(db, 0u64)), at_b, sh, 0)? != k0 || get(
+                    result.unwrap(reader(db, 0u64)), at_b, sh, 95)? != Some(96u64) {
                     good = false
                 }
                 version(at_b)
@@ -229,8 +229,8 @@ fn crash_install_init_with(d: Dir, c: Clock, r: Random, tasks: Tasks, options: O
 
 fn crash_install_prepared(mut db: Db, d: Dir, c: Clock, tasks: Tasks, attempt: Bytes) -> Result[(
     Dir, u64), DeployError] waits {
-    let copying = begin_export(mut db, tasks, d, deploy_result(failure_result_from_rep(types.copied(
-        attempt)))?, 1u64, 4194304u64)?
+    let copying = begin_export(mut db, tasks, d,
+        deploy_result(failure_result_from_rep(types.copied(attempt)))?, 1u64, 4194304u64)?
     let exported = match task.join(take copying) {
         Ok(take answer) => (take answer)?,
         Error(_) => return Error(ExportMismatch),
@@ -240,8 +240,8 @@ fn crash_install_prepared(mut db: Db, d: Dir, c: Clock, tasks: Tasks, attempt: B
 
 fn crash_import(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: Bytes, image: u8,
     journal_cap: u64) -> Result[Inline[u8, 32], DeployError] waits {
-    crash_import_with(mut db, scratch, c, tasks, attempt, image, journal_cap, disk_crash_options(
-        "install"))
+    crash_import_with(mut db, scratch, c, tasks, attempt, image, journal_cap,
+        disk_crash_options("install"))
 }
 
 // crash_import with the child opened under `options`, whose resident limit
@@ -255,7 +255,7 @@ fn crash_import_with(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: 
         release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(32u64, 68u8),
         resident_limit: resident, pack_bytes: 1048576u64, checkpoint_bytes: 4096u64,
         journal_limit: journal_cap, limits: None)
-    write_prepared(mut source, staged, scratch, take header)?
+    write_prepared(mut source, staged, scratch, take header, install_fixture_bytes(32, 24))?
     let checked = validate_prepared(scratch)?
     let work = reserve_import(mut db, take checked)?
     let assembled = import_trees(take work)?
@@ -290,10 +290,10 @@ fn export_refuses_a_second_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let mut db = deploy_result(open_funded(tasks, directory, c, r, disk_crash_options("install")))?
     let first = install_fixture_bytes(16, 7)
     let second = install_fixture_bytes(16, 8)
-    let _ = begin_export_copy(mut db, scratch, deploy_result(failure_result_from_rep(types.copied(
-        first)))?, 0)?
-    if let Error(AttemptBusy) = begin_export_copy(mut db, scratch, deploy_result(
-        failure_result_from_rep(types.copied(second)))?, 0) {} else {
+    let _ = begin_export_copy(mut db, scratch,
+        deploy_result(failure_result_from_rep(types.copied(first)))?, 0)?
+    if let Error(AttemptBusy) = begin_export_copy(mut db, scratch,
+        deploy_result(failure_result_from_rep(types.copied(second)))?, 0) {} else {
         fail("a second export replaced the current lease")
     }
     release_export(mut db, second)
@@ -301,18 +301,18 @@ fn export_refuses_a_second_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         fail("the refused attempt could release the first export")
     }
     release_export(mut db, first)
-    let _ = begin_export_copy(mut db, scratch, deploy_result(failure_result_from_rep(types.copied(
-        second)))?, 0)?
+    let _ = begin_export_copy(mut db, scratch,
+        deploy_result(failure_result_from_rep(types.copied(second)))?, 0)?
     release_export(mut db, second)
     deploy_result(close(take db))
 }
 
 fn crash_prepared_meta(d: Dir) -> Result[Bytes, DeployError] waits {
-    let mut file = scratch_result(failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED",
-        Read))))?
+    let mut file = scratch_result(
+        failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read))))?
     // AP1b gives 216 + 32 bytes for this fixture's 32-byte describe and no limits.
-    let frame = scratch_result(failure_result_from_rep(manifest.read_disk_bytes(mut file,
-        "PREPARED", 72, 16 + 248)))?
+    let frame = scratch_result(
+        failure_result_from_rep(manifest.read_disk_bytes(mut file, "PREPARED", 72, 16 + 248)))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))?
     let kind: u16 = list.word_le(frame, 0)
     let width: u32 = list.word_le(frame, 4)
@@ -343,8 +343,8 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         _ => fail("cutover accepted a superseded candidate"),
     }
     let (scratch_limit, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
-    let before = deploy_result(failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
-        manifest.MANIFEST_LIMIT)))?
+    let before = deploy_result(failure_result_from_rep(
+        manifest.disk_read_paged_file(d, "MANIFEST", manifest.MANIFEST_LIMIT)))?
     let blocked = crash_import(mut db, scratch_limit, c, tasks, attempt, 66u8, 16781391u64)?
     let limited_meta = crash_prepared_meta(scratch_limit)?
     let fitted: u64 = list.word_le(fitted_meta, 216)
@@ -359,8 +359,8 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
             16781391 => (),
         _ => fail("cutover ignored NEW's journal floor"),
     }
-    let after = deploy_result(failure_result_from_rep(manifest.disk_read_paged_file(d, "MANIFEST",
-        manifest.MANIFEST_LIMIT)))?
+    let after = deploy_result(failure_result_from_rep(
+        manifest.disk_read_paged_file(d, "MANIFEST", manifest.MANIFEST_LIMIT)))?
     if version(snapshot(db)) != base || before != after || disk_state(db).options.journal_limit !=
         268435456 {
         fail("a refused install changed OLD")
@@ -394,8 +394,8 @@ fn crash_install_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     deploy_result(close(take db))?
     let reopened = deploy_result(open_funded(tasks, d, c, r, disk_crash_options("install")))?
-    let migrated = deploy_result(system_table(reopened, "rows", std.codec.key_u64(),
-        std.codec.of_u64()))?
+    let migrated = deploy_result(
+        system_table(reopened, "rows", std.codec.key_u64(), std.codec.of_u64()))?
     let _ = deploy_result(system_table(reopened, "kept", std.codec.key_u64(), std.codec.of_u64()))?
     if deploy_result(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), migrated,
         0u64))? != Some(1077u64) {
@@ -463,8 +463,8 @@ fn crash_install_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: b
     }
     if installed {
         let other = system_table(db, "other", std.codec.key_u64(), std.codec.of_u64())?
-        if list.len(index_catalog(db, other.id)?) != 1 || page_row_count(pages.holder_heads(
-            db.holders)[0].roots.streams) != 0u64 {
+        if list.len(index_catalog(db, other.id)?) != 1 || page_row_count(
+            pages.holder_heads(db.holders)[0].roots.streams) != 0u64 {
             return Ok(false)
         }
         let _ = declare_after(mut db, Migrate)?
@@ -693,37 +693,37 @@ fn disk_crash_read_only(d: Dir, c: Clock, torn: bool) -> Result[(), Error] waits
 fn disk_test_read_only_snapshot(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let child = disk_test_directory(d)
-    if let Error(NotFound) = open_read_only_funded(child, c, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings()))) {} else {
+    if let Error(NotFound) = open_read_only_funded(child, c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))) {} else {
         fail("read-only open of an empty directory must refuse")
     }
-    let mut db = open_funded(tasks, child, c, r, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings())))?
+    let mut db = open_funded(tasks, child, c, r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let opened_rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut db, opened_rows, 7, 70) {
         fail("could not commit first row")
     }
-    let final_item = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0,
-        0))
+    let final_item = Ticket(store: db.store, open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0))
     durable(mut db, final_item)?
     close(take db)?
-    let saved = open_read_only_funded(child, c, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings())))?
+    let saved = open_read_only_funded(child, c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
     let rows = read_only_table(saved, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if version(read_only_snapshot(saved)) != 2 || read_only_get(saved, rows, 7)? != Some(70u64) {
         fail("read-only open missed a durable journal row")
     }
-    let mut again = open_funded(tasks, child, c, r, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings())))?
+    let mut again = open_funded(tasks, child, c, r,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
     let again_rows = table(mut again, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !typed_put(mut again, again_rows, 7, 71) {
         fail("could not commit replacement row")
     }
     checkpoint(mut again)?
     close(take again)?
-    let newer = open_read_only_funded(child, c, result.unwrap(bind_settings(Directory,
-        2147483648u64, default_settings())))?
+    let newer = open_read_only_funded(child, c,
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings())))?
     if version(read_only_snapshot(saved)) != 2 || read_only_get(saved, rows, 7)? != Some(70u64) ||
         version(read_only_snapshot(newer)) != 3 || read_only_get(newer, rows, 7)? != Some(71u64) {
         fail("read-only reads changed after the writer replaced the row")
@@ -778,8 +778,9 @@ fn lix_expected(id: u32, model: List[Option[u64]]) -> Result[List[Bytes], Error]
 
 fn lix_entries(db: Db, id: u32) -> Result[List[Bytes], Error] {
     let s = snapshot(db)
-    let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
-        catalog.prefix(id))?), failure_result_from_rep(catalog.prefix(id + 1))?)?
+    let mut cursor = byte_cursor(s.roots.collections,
+        Included(failure_result_from_rep(catalog.prefix(id))?),
+        failure_result_from_rep(catalog.prefix(id + 1))?)?
     let mut out: List[Bytes] = list.new()
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, _)) = failure_result_from_rep(catalog.next_bytes(
@@ -995,14 +996,14 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
 
 @test
 fn test_index_build_law(c: Clock) -> Result[(), Error] waits {
-    let initials: Inline[u64, 4] =[0, 1, 17, 40]
+    let initials: Inline[u64, 4] = [0, 1, 17, 40]
     for initial in initials {
         for seed in 0u64 .. 8 {
             lix_case(c, seed * 7919 + initial, initial)?
         }
     }
-    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 12289]
-    let duplicates: Inline[u64, 10] =[1, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 2]
+    let sizes: Inline[u64, 6] = [0, 1, 4095, 4096, 4097, 12289]
+    let duplicates: Inline[u64, 10] = [1, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 2]
     for rows in sizes {
         lix_duplicate_case(c, rows, None)?
         for duplicate in duplicates {

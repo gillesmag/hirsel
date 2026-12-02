@@ -171,6 +171,21 @@ fn create(
     Ok(())
 }
 
+pub(crate) fn rehearsal_image(child: &str, work: &File) -> Result<(), Failure> {
+    let (path, _) = paths(child)?;
+    let admitted: Admission = pitr_decision::read(&path)?
+        .ok_or_else(|| Failure::input("hold", "unknown Preview child"))?;
+    let mut args = admitted.args(child);
+    args.push(attempt()?);
+    let point = admitted
+        .archive
+        .invoke_role(work, "preview-rehearse", &args, READ)?;
+    if point["boundary"] != admitted.point.boundary {
+        return Err(Failure::damaged("rehearsal restored a different boundary"));
+    }
+    Ok(())
+}
+
 fn execute(req: Request<StoreOption>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let subject = req.positional.ok_or_else(|| {
         Failure::input("target", "expected a Place archive descriptor or child ID")
