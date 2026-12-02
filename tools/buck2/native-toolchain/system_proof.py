@@ -44,7 +44,7 @@ def darwin_symbols(clang, lld, kit, work):
     print("Mach-O: literal class, private audio reexport, and public ownership links passed")
 
 
-def version_binding(readelf, image, libraries):
+def version_binding(readelf, image, libraries, *, glibc_floor=None):
     sections = run(readelf, "--version-info", "--dyn-syms", "--wide", image, capture_output=True).stdout
     owners = {}
     for line in sections.splitlines():
@@ -52,6 +52,13 @@ def version_binding(readelf, image, libraries):
             soname = match[1]
         if match := re.search(r"Name: (\S+).*Version: (\d+)", line):
             owners[match[2]] = (soname, match[1])
+    if glibc_floor is not None:
+        for owner, version in sorted(set(owners.values())):
+            if version.startswith("GLIBC_"):
+                match = re.fullmatch(r"GLIBC_(\d+(?:\.\d+)+)", version)
+                if match is None or tuple(map(int, match[1].split("."))) > glibc_floor:
+                    floor = ".".join(map(str, glibc_floor))
+                    raise SystemExit(f"{image}: {owner} requires {version}, outside the glibc {floor} floor")
     resolved = {}
     for name, version, index in re.findall(r"\bUND\s+([^@\s]+)@(\S+) \((\d+)\)", sections):
         if index in owners:
@@ -71,6 +78,17 @@ def version_binding(readelf, image, libraries):
             raise SystemExit(f"{image}: version bindings {actual} differ from {expected}")
         compared.update(actual)
     print(f"ELF: linked version needs {compared}")
+
+
+def sqlite_floor(kit, work, sqlite, glibc):
+    libraries = kit / "x86_64-unknown-linux-gnu" / "lib"
+    image = work / "sqlite-floor.so"
+    # Link every member against the audited DSOs alone. libc_nonshared.a can
+    # satisfy fstat even though a host DSO only provides it at GLIBC_2.33.
+    run(kit / "ld.lld", "-shared", "-z", "defs", "--whole-archive", sqlite, "--no-whole-archive",
+        libraries / "libc.so.6", libraries / "libm.so.6", libraries / "libpthread.so.0", "-o", image)
+    version_binding("readelf", image, [("libc.so.6", glibc, {"__fxstat"})], glibc_floor=(2, 28))
+    print("ELF: every SQLite archive member links within the glibc 2.28 floor")
 
 
 def linux_image(llvm, kit, work, source, sqlite, glibc, xkb):
@@ -115,6 +133,7 @@ def main():
     os.environ["LC_ALL"] = "C"
     darwin_symbols(llvm / "bin/clang", kit / "ld.lld", kit, work)
     glibc = json.loads(glibc.read_text())["targets"]["x86_64-unknown-linux-gnu"]["libc.so.6"]
+    sqlite_floor(kit, work, sqlite, glibc)
     linux_image(llvm, kit, work, source, sqlite, glibc, json.loads(xkb.read_text()))
 
 

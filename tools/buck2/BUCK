@@ -53,10 +53,10 @@ http_file(
 
 http_file(
     name = "sqlite-test-x86",
-    urls = ["https://raw.githubusercontent.com/hirsel-lang/sqlite/eea43d16cce46071abd8e9a912789f17f59b2b5c/libhirsel_sqlite.a"],
+    urls = ["https://raw.githubusercontent.com/hirsel-lang/sqlite/45d35331debebd8f7e8b018147851b99c490aae1/libhirsel_sqlite.a"],
     out = "libhirsel_sqlite.a",
-    sha256 = "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962",
-    size_bytes = 1600658,
+    sha256 = "c97c768ac50cc6bfe01d72dc150a5ce8c952a888d07942ef9f09e09308ddc83d",
+    size_bytes = 1600666,
     visibility = ["PUBLIC"],
 )
 

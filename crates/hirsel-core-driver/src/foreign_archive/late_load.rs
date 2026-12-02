@@ -42,7 +42,7 @@ const REVIEWS: &[Review] = &[
     // formats are fixed narrow strings and a serial. It exports no callback
     // registration or sqlite3_auto_extension interface.
     Review {
-        archive: "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962",
+        archive: "c97c768ac50cc6bfe01d72dc150a5ce8c952a888d07942ef9f09e09308ddc83d",
         target: "x86_64-unknown-linux-gnu",
         direct_loads: &[],
         transitive_loads: &[],

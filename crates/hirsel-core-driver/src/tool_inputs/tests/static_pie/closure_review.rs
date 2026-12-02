@@ -51,7 +51,7 @@ fn audited_closures_match_traced_launch() {
                 "hfl_",
                 include_str!("foreign_wait.c"),
             ),
-            "58dd46a5c705d254b17afc00b53c9c7423051f4f29d424027bef9a2e7c031962" => (
+            "c97c768ac50cc6bfe01d72dc150a5ce8c952a888d07942ef9f09e09308ddc83d" => (
                 input("HIRSEL_SQLITE_TEST_X86"),
                 "sqlite@1/native",
                 "hsq_",

@@ -87,8 +87,8 @@ def unpack(kind, output, archives, linker=None):
             unpack_deb(archive, tree, rooted_links=True)
         normalize_links(tree)
         if kind == "glibc-sysroot":
-            (unwind,) = (tree / "lib").glob("*-linux-gnu/libgcc_s.so.1")
-            unwind.with_suffix("").symlink_to(unwind.name)
+            for unwind in (tree / "lib").glob("*-linux-gnu/libgcc_s.so.1"):
+                unwind.with_suffix("").symlink_to(unwind.name)
             copy_tree(tree / "lib", output / "lib")
             for name in ("include", "lib"):
                 copy_tree(tree / "usr" / name, output / "usr" / name)

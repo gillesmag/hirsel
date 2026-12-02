@@ -39,6 +39,17 @@ unpack_toolchain(
 )
 
 unpack_toolchain(
+    name = "glibc-x86_64-sysroot",
+    kind = "glibc-sysroot",
+    archives = [
+        ":link-kit-glibc-amd64",
+        ":link-kit-glibc-dev-amd64",
+        ":link-kit-linux-headers-amd64",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+unpack_toolchain(
     name = "glibc-aarch64-sysroot",
     kind = "glibc-sysroot",
     archives = [
