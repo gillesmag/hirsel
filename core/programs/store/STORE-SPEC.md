@@ -613,6 +613,15 @@ pub fn next_i8_entry[K, T](mut r: IndexEntries[(), K, List[i8]], visit: scoped[v
 | `Failed(Conflict(name))` | the body returned `Ok` after a uniqueness conflict | none |
 | `Refused(c)` | isolate or, in a store with a journal, the commit encode ran out of capacity, or the commit would pass `resident_limit` (§1.11; `c.requested` is the account after it, `c.available` the limit) | none |
 
+**Committed refusals.** If a refusal must update application state, such as
+marking a ceremony spent or setting `NeedsConsent`, write that state and
+return `Ok(Refused(reason))` from the body, where `Refused` is a variant of the
+application's result type. Return the refusal to the caller after matching
+`Committed(done)` and reading `done.value`. Await `durable(mut db, done.ticket)`
+first if the refusal depends on those writes surviving a crash. A body that
+returns `Error(reason)` discards its staged data writes even when a reply
+stream keeps the reply.
+
 - Every read and write takes the one `Table`: a read needs only the key codec and the Readers, and a Table is `shareable + send`, so one query body runs under `run` and under `look` on any task. `put` and `delete` find the table's extractors in the database's registry through those operations (§1.2), so a Table carries none. `lookup`, `lookup_prefix` and `entries` take the `Index`.
 - **A put's bytes.** `put` encodes its row, the 2-byte schema tag and then the value's encoding, into one buffer reserved at the row's exact length, which `std.codec.encoded_len` counts first without allocating. So a put of a value whose encoding is v bytes peaks, inside the body's byte bound, at about 2·v: the value and its v + 2-byte row, plus a small fixed staging cost. It never holds a growing buffer's old and new copies, which would peak near 3.25·v. For a 262,144-byte `Bytes` value, a body bound of 655,360 bytes (five halves of the value) admits the put and 524,288 (twice the value) refuses it (`test_put_row_presized`).
 - **What reads record.** `range` records, per `next`, the gap it inspected up to and including the row it returns, and at exhaustion the rest of the interval. `count` records one `Span` of its bounds. `lookup` records, per `next_indexed`, the index gap it scanned in full (J, K) order, ties included, and a `Point` on the primary key of the row it returns; exhaustion records the terminal gap. So a write past the last entry a top-k body took does not hit it. `entries` records index gaps only. The unique probe in `put` records `Point(ix ‖ J)` (§1.2).

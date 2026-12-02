@@ -144,6 +144,12 @@ SHA-256 executable digest, target and `n_place`, privately supplied by the runti
 type arguments with their dictionaries, have identity bytes; sizes never enter them; the runner is a library over v1, not a language form; the code revision
 is `code.revision` (PROG-9).
 
+Returning `Error` from a `store.run` body aborts its staged data writes. A
+transaction that records a refusal in the Store returns the refusal as an
+application variant inside `Ok`, so the writes can commit. The caller checks
+for `Committed` before using that value. The [Store transaction spec](../../core/programs/store/STORE-SPEC.md#13-transactions)
+defines the commit and reply-stream outcomes.
+
 **R14.** A callable signature carries an invocation-allocation promise, `noalloc`
 ([LANG-8](language.md#lang-8-signatures)); omission permits allocation. Cleanup allocation is
 the computed bound `noalloc_drop` ([OWN-4](ownership.md#own-4-bounds)). Absence of

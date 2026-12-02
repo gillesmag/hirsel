@@ -242,6 +242,12 @@ tests: Some(Tests(
 
 Bind `store@1` in `hirsel.hcfg` by adding `("store", Toolchain(package: "store", major: 1, authority: []))` to `dependencies`. Declare tables and secondary indexes in a `store.declare` block, seal the schema, write rows atomically through `store.run`, and query snapshots with `store.get` and `store.find`. For durable on-disk storage, pass a `Dir` capability to `store.open(tasks, dir, clock, random, opts)`.
 
+If an operation refuses a request and still needs to record a state change,
+return the refusal inside `Ok`. For example, put the spent marker in the
+transaction and return `Ok(CeremonySpent)`. Read that value from `Committed`
+and await its ticket if the marker must survive a crash before you report the
+refusal. Returning `Error` from the body discards the marker.
+
 ```hirsel
 type Account: send {
   id: u64,
